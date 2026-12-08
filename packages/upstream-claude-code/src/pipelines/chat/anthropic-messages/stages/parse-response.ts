@@ -1,15 +1,26 @@
 import { logWarn } from '../../../../log.ts';
 import type { ClaudeCodeUpstreamData } from '../../../../models.ts';
-import { getHeader, type Result } from '@floway-dev/pipeline';
+import {
+  err,
+  getHeader,
+  ok,
+  optional,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   decodeAnthropicMessagesStream,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { SseFrame } from '@floway-dev/protocols/common';
-import type {
-  HttpTransportError,
-  UpstreamParseContext,
-  UpstreamStreamError,
+import type { SseFrame, SseReadableFrame } from '@floway-dev/protocols/common';
+import {
+  decodeUpstreamSseStream,
+  resolveUpstream2xxBody,
+  unexpectedNonSseError,
+  upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportError,
+  type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 const STREAM_DIAGNOSTIC_FRAME_LIMIT = 3;
@@ -33,15 +44,13 @@ const formatStreamError = (error: UpstreamStreamError): string => {
   return oneLineError(error.message);
 };
 
-// Wraps `decodeAnthropicMessagesStream` with bounded diagnostic frame capture
-// so prematurely closed or errored Claude Code streams emit an actionable
-// structured warning without logging successful or client-aborted streams.
-export const decodeClaudeCodeAnthropicMessagesStream = async function* (
-  bytes: AsyncIterable<Result<Uint8Array, HttpTransportError>>,
+const decodeClaudeCodeAnthropicMessagesFrames = async function* (
+  frames: AsyncIterable<Result<SseReadableFrame, HttpTransportError>>,
   signal: AbortSignal,
-  context: UpstreamParseContext<'anthropicMessages'>,
+  upstreamId: string,
+  upstreamModelId: string,
+  head: HttpResponseHead,
 ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, void, void> {
-  const upstreamModelId = (context.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
   let rawSseFrameCount = 0;
   const rawSseFrames: StreamDiagnosticFrame[] = [];
   const observeRawSseFrame = (frame: SseFrame): void => {
@@ -59,10 +68,10 @@ export const decodeClaudeCodeAnthropicMessagesStream = async function* (
   let streamError: string | null = null;
 
   const headerOrNull = (name: string): string | null =>
-    getHeader(context.head.headers, name) ?? null;
+    getHeader(head.headers, name) ?? null;
 
   try {
-    for await (const item of decodeAnthropicMessagesStream(bytes, { signal, onSseFrame: observeRawSseFrame })) {
+    for await (const item of decodeAnthropicMessagesStream(frames, { signal, onSseFrame: observeRawSseFrame })) {
       if (!item.ok) {
         streamError = formatStreamError(item.error);
         yield item;
@@ -78,7 +87,7 @@ export const decodeClaudeCodeAnthropicMessagesStream = async function* (
   } finally {
     if (!signal.aborted && (terminalEvent === null || streamError !== null)) {
       logWarn('claude_code_messages_stream_incomplete', {
-        upstream_id: context.upstream.id,
+        upstream_id: upstreamId,
         model: upstreamModelId,
         request_id: headerOrNull('request-id'),
         cf_ray: headerOrNull('cf-ray'),
@@ -91,3 +100,57 @@ export const decodeClaudeCodeAnthropicMessagesStream = async function* (
     }
   }
 };
+
+// Replaces the generic `anthropicMessages` parse stage to attach bounded SSE
+// frame diagnostics so prematurely closed or errored Claude Code streams emit
+// an actionable structured warning without logging successful or client-aborted
+// streams.
+export const claudeCodeParseAnthropicMessagesResponseStage = upstreamOpSpaces.anthropicMessages.stage.step({
+  name: 'claude-code:anthropicMessages:parse-response',
+  request: {
+    needs: {
+      upstream: required,
+      model: required,
+    },
+  },
+  response: {
+    needs: {
+      'http.head': required,
+      'http.body': optional,
+      'http.error': optional,
+    },
+    consumes: ['http.body', 'http.error'],
+    provides: {
+      response: required,
+    },
+  },
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { 'http.body': body, 'http.error': error, ...rest } = res;
+    const resolved = resolveUpstream2xxBody(scope, res['http.head'], body, error);
+    if (!resolved.ok) {
+      return { ...rest, response: resolved };
+    }
+
+    if (resolved.value.body.kind !== 'sse') {
+      return {
+        ...rest,
+        response: err(unexpectedNonSseError(resolved.value.head, resolved.value.body)),
+      };
+    }
+
+    const upstreamId = req.upstream.id;
+    const upstreamModelId = (req.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
+    const head = resolved.value.head;
+
+    const stream = decodeUpstreamSseStream(
+      scope,
+      resolved.value.body.stream,
+      (frames, signal) => decodeClaudeCodeAnthropicMessagesFrames(frames, signal, upstreamId, upstreamModelId, head),
+    );
+    return {
+      ...rest,
+      response: ok(stream),
+    };
+  },
+});

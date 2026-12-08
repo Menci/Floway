@@ -17,7 +17,7 @@ import {
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
-  openaiApiErrorBytes,
+  openaiApiErrorPayload,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type HttpPipelineRequest,
@@ -29,23 +29,27 @@ import {
   required,
   type CompiledPipeline,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
-import { isJsonMediaType, isMultipartFormDataMediaType } from '@floway-dev/protocols/common';
+import {
+  isJsonMediaType,
+  isJsonObject,
+  isMultipartFormDataMediaType,
+} from '@floway-dev/protocols/common';
 import {
   isOpenAIImagesErrorEvent,
   type OpenAIImageEditReference,
 } from '@floway-dev/protocols/openai-images';
 import {
   isBase64ImageDataUrl,
+  type HttpRequestBody,
   type HttpResponseHead,
   type OpenAIImagesEditsRequest,
   type OpenAIImagesEditsSource,
-  type UploadedFile,
-  type UpstreamOutcome,
+  type ProtocolError,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 export interface OpenAIImagesEditsSubRequestInput {
   'http.headers': HttpHeaders;
@@ -54,24 +58,9 @@ export interface OpenAIImagesEditsSubRequestInput {
 }
 
 export interface OpenAIImagesEditsSubRequestOutput {
-  http: HttpResponseHead | null;
-  outcome: UpstreamOutcome<'openaiImagesEdits'>;
+  'http.head': HttpResponseHead | null;
+  response: Result<UpstreamProtocolResponse<'openaiImagesEdits'>, ProtocolError>;
 }
-
-const toArrayBufferBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
-  if (bytes.buffer instanceof ArrayBuffer) {
-    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  }
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy;
-};
-
-const fileToUploadedFile = async (file: File): Promise<UploadedFile> => ({
-  name: file.name,
-  mediaType: file.type,
-  bytes: new Uint8Array(await file.arrayBuffer()),
-});
 
 const openaiImageEditSource = (value: unknown, path: string): OpenAIImagesEditsSource | string => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -95,17 +84,14 @@ type PreparedJsonEdits =
   | { readonly type: 'ok'; readonly model: string; readonly request: OpenAIImagesEditsRequest }
   | { readonly type: 'invalid'; readonly message: string };
 
-const prepareJsonOpenAIImagesEdit = (bytes: Uint8Array): PreparedJsonEdits => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(textDecoder.decode(bytes)) as unknown;
-  } catch {
+const prepareJsonOpenAIImagesEdit = (rawBody: HttpRequestBody): PreparedJsonEdits => {
+  if (rawBody.kind !== 'json') {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be valid JSON.' };
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  if (!isJsonObject(rawBody.value)) {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be an object.' };
   }
-  const body = parsed as Record<string, unknown>;
+  const body = rawBody.value;
   if (typeof body.model !== 'string' || body.model.length === 0) {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must include a model string.' };
   }
@@ -136,39 +122,32 @@ const prepareJsonOpenAIImagesEdit = (bytes: Uint8Array): PreparedJsonEdits => {
   };
 };
 
-// Parses multipart uploads into byte-valued UploadedFile records immediately at
-// ingress so no File or Blob objects are carried across pipeline requests.
-const prepareMultipartOpenAIImagesEdit = async (
-  bytes: Uint8Array,
-  contentType: string,
-): Promise<PreparedJsonEdits> => {
-  let form: FormData;
-  try {
-    form = await new Response(toArrayBufferBytes(bytes), {
-      headers: { 'content-type': contentType },
-    }).formData();
-  } catch {
+const prepareMultipartOpenAIImagesEdit = (
+  rawBody: HttpRequestBody,
+): PreparedJsonEdits => {
+  if (rawBody.kind !== 'multipart') {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be valid multipart/form-data.' };
   }
-  const model = form.get('model');
-  if (typeof model !== 'string' || model.length === 0) {
+  const modelPart = rawBody.parts.find(part => part.name === 'model');
+  if (modelPart === undefined || typeof modelPart.value !== 'string' || modelPart.value.length === 0) {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must include a model field.' };
   }
+  const model = modelPart.value;
   const images: OpenAIImagesEditsSource[] = [];
   let mask: OpenAIImagesEditsSource | undefined;
   const parameters: Record<string, string> = {};
-  for (const [name, value] of form.entries()) {
+  for (const { name, value } of rawBody.parts) {
     if (name === 'model') continue;
     if (name === 'image' || name === 'image[]') {
-      if (!(value instanceof File)) {
+      if (typeof value === 'string') {
         return { type: 'invalid', message: `OpenAI Images Edits ${name} fields must be files.` };
       }
-      images.push({ type: 'upload', file: await fileToUploadedFile(value) });
+      images.push({ type: 'upload', file: value });
     } else if (name === 'mask') {
-      if (!(value instanceof File)) {
+      if (typeof value === 'string') {
         return { type: 'invalid', message: 'OpenAI Images Edits mask field must be a file.' };
       }
-      mask = { type: 'upload', file: await fileToUploadedFile(value) };
+      mask = { type: 'upload', file: value };
     } else {
       if (typeof value !== 'string') {
         return { type: 'invalid', message: `OpenAI Images Edits ${name} field must be text.` };
@@ -203,8 +182,7 @@ const parseOpenAIImagesEditsHttpStage = gatewayHttpSpaces.openaiImagesEdits.stag
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -212,9 +190,11 @@ const parseOpenAIImagesEditsHttpStage = gatewayHttpSpaces.openaiImagesEdits.stag
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']] as [string, string][],
-        'http.body': openaiApiErrorBytes(message, 'api_error'),
+        'http.head': {
+          status: 400,
+          headers: [['content-type', 'application/json']] as [string, string][],
+        },
+        'http.body': { kind: 'json' as const, value: openaiApiErrorPayload(message, 'api_error') },
       };
     };
 
@@ -223,12 +203,11 @@ const parseOpenAIImagesEditsHttpStage = gatewayHttpSpaces.openaiImagesEdits.stag
       return invalid('OpenAI Images Edits request body must use application/json or multipart/form-data.');
     }
 
-    const bytes = rawBody ?? new Uint8Array(0);
     let prepared: PreparedJsonEdits;
     if (isJsonMediaType(contentType)) {
-      prepared = prepareJsonOpenAIImagesEdit(bytes);
+      prepared = prepareJsonOpenAIImagesEdit(rawBody);
     } else if (isMultipartFormDataMediaType(contentType)) {
-      prepared = await prepareMultipartOpenAIImagesEdit(bytes, contentType);
+      prepared = prepareMultipartOpenAIImagesEdit(rawBody);
     } else {
       return invalid('OpenAI Images Edits request body must use application/json or multipart/form-data.');
     }

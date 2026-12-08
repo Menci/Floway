@@ -1,9 +1,9 @@
 import { test } from 'vitest';
 
 import { decodeAnthropicMessagesStream, parseAnthropicMessagesStream } from '../../src/anthropic-messages/stream.ts';
-import { streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
+import { decodeSSEFrames, streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
 import type { SseFrame } from '../../src/common/sse.ts';
-import { byteChunks, collectAsync, formatSseFrames, hangingByteChunks, sseFrame, sseFrameBody } from '../common/test-utils.ts';
+import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrameBody, sseFrames } from '../common/test-utils.ts';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
@@ -29,7 +29,7 @@ test('decodeAnthropicMessagesStream completes immediately on message_stop or [DO
   const observed: SseFrame[] = [];
 
   const stopItems = await collectAsync(decodeAnthropicMessagesStream(
-    hangingByteChunks(formatSseFrames(
+    hangingSseFrames(formatSseFrames(
       sseFrame(JSON.stringify(ping), 'ping'),
       sseFrame(JSON.stringify(stop), 'message_stop'),
     )),
@@ -43,7 +43,7 @@ test('decodeAnthropicMessagesStream completes immediately on message_stop or [DO
   ]);
 
   const doneItems = await collectAsync(decodeAnthropicMessagesStream(
-    hangingByteChunks(formatSseFrames(
+    hangingSseFrames(formatSseFrames(
       sseFrame(JSON.stringify(ping), 'ping'),
       sseFrame('[DONE]'),
     )),
@@ -57,20 +57,20 @@ test('decodeAnthropicMessagesStream emits event: error as a typed Ok event witho
     error: { type: 'overloaded_error', message: 'Overloaded' },
   };
   const errorItems = await collectAsync(decodeAnthropicMessagesStream(
-    hangingByteChunks(formatSseFrames(sseFrame(JSON.stringify(errorEvent), 'error'))),
+    hangingSseFrames(formatSseFrames(sseFrame(JSON.stringify(errorEvent), 'error'))),
   ));
   assertEquals(errorItems, [streamOk(errorEvent)]);
 
   const ping = { type: 'ping' as const };
   const eofItems = await collectAsync(decodeAnthropicMessagesStream(
-    byteChunks(formatSseFrames(sseFrame(JSON.stringify(ping), 'ping'))),
+    sseFrames(formatSseFrames(sseFrame(JSON.stringify(ping), 'ping'))),
   ));
   assertEquals(eofItems, [streamOk(ping)]);
 });
 
 test('decodeAnthropicMessagesStream emits terminal Err on malformed JSON, transport failure, and abort-first', async () => {
   const ping = { type: 'ping' as const };
-  const malformed = await collectAsync(decodeAnthropicMessagesStream(byteChunks(
+  const malformed = await collectAsync(decodeAnthropicMessagesStream(sseFrames(
     formatSseFrames(sseFrame(JSON.stringify(ping), 'ping'), sseFrame('not json', 'message_delta'), sseFrame('{"type":"message_stop"}', 'message_stop')),
   )));
   assertEquals(malformed.length, 2);
@@ -79,7 +79,7 @@ test('decodeAnthropicMessagesStream emits terminal Err on malformed JSON, transp
 
   const transportError = new Error('reset');
   assertEquals(
-    await collectAsync(decodeAnthropicMessagesStream(byteChunks(
+    await collectAsync(decodeAnthropicMessagesStream(sseFrames(
       formatSseFrames(sseFrame(JSON.stringify(ping), 'ping')),
       streamErr(transportError),
     ))),
@@ -93,7 +93,7 @@ test('decodeAnthropicMessagesStream emits terminal Err on malformed JSON, transp
     yield streamErr(new Error('network error'));
   })();
   assertEquals(
-    await collectAsync(decodeAnthropicMessagesStream(abortedSource, { signal: abortTransport.signal })),
+    await collectAsync(decodeAnthropicMessagesStream(decodeSSEFrames(abortedSource), { signal: abortTransport.signal })),
     [streamOk(ping), streamErr({ kind: 'aborted', reason: 'cancelled' })],
   );
 
@@ -104,7 +104,7 @@ test('decodeAnthropicMessagesStream emits terminal Err on malformed JSON, transp
     abortAfterStop.abort('late');
   })();
   assertEquals(
-    await collectAsync(decodeAnthropicMessagesStream(completedBeforeAbort, { signal: abortAfterStop.signal })),
+    await collectAsync(decodeAnthropicMessagesStream(decodeSSEFrames(completedBeforeAbort), { signal: abortAfterStop.signal })),
     [streamOk(stop)],
   );
 });

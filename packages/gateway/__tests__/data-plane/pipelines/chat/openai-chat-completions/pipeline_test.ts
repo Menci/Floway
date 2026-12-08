@@ -36,7 +36,6 @@ import {
 import {
   createHostScope,
   createStream,
-  isStream,
   ok,
   type CompiledPipeline,
   type HttpHeaders,
@@ -46,30 +45,34 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  streamOutcome,
+  serializeBufferedHttpResponseBody,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type AnthropicMessagesUpstreamPayload,
   type FlagDefaults,
+  type HttpRequestBody,
+  type HttpResponseHead,
+  type ProtocolError,
   type UpstreamOp,
   type UpstreamOpSpace,
-  type UpstreamOutcome,
   type UpstreamPipelineMap,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
+const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_chat_1',
@@ -156,8 +159,8 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     },
     scope: StageScope<UpstreamServices>,
   ) => Promise<{
-    readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
-    readonly outcome: UpstreamOutcome<Op>;
+    readonly 'http.head': HttpResponseHead | null;
+    readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
     readonly usageModelKey?: string;
   }>,
 ) => {
@@ -177,11 +180,11 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 };
 
 const runHttpEntry = async (
-  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
-  services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
+  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>,
+  services: GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
-    readonly body: Uint8Array | null;
+    readonly body: HttpRequestBody;
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
@@ -199,29 +202,24 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyBytes: Uint8Array;
-  if (isStream(res['http.body'])) {
-    const chunks: Uint8Array[] = [];
-    for await (const item of host.open(res['http.body'])) {
-      if (item.ok) chunks.push(item.value);
+  let bodyText: string;
+  const body = res['http.body'];
+  if (body.kind === 'sse') {
+    const parts: string[] = [];
+    for await (const item of host.open(body.stream)) {
+      if (item.ok) parts.push(serializeSseFrame(item.value));
     }
-    const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
-    bodyBytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bodyBytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    bodyText = parts.join('');
   } else {
-    bodyBytes = res['http.body'] ?? new Uint8Array(0);
+    bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
   }
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['http.status'],
-    headers: res['http.headers'],
-    bodyText: textDecoder.decode(bodyBytes),
+    status: res['http.head'].status,
+    headers: res['http.head'].headers,
+    bodyText,
   };
 };
 
@@ -254,7 +252,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, prompt_cache_hit_tokens: 8, reasoning_tokens: 2 } as never,
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -265,7 +263,7 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     for (const field of ['prompt_cache_options', 'user'] as const) {
       const bad = await runHttpEntry(entries.generate, env.services, {
-        body: encodeJsonBody({ model: 'gpt-5', messages: [{ role: 'user', content: 'hi' }], [field]: null }),
+        body: jsonBody({ model: 'gpt-5', messages: [{ role: 'user', content: 'hi' }], [field]: null }),
       });
       expect(bad.status).toBe(400);
       expect(JSON.parse(bad.bodyText)).toEqual({
@@ -280,7 +278,7 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     // Without stream_options.include_usage: upstream still receives include_usage: true, client does NOT see choices:[], billing still records usage!
     const withoutUsage = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'gpt-5', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'gpt-5', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(withoutUsage.status).toBe(200);
     expect(observedPayloads[0]?.stream_options?.include_usage).toBe(true);
@@ -289,7 +287,7 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     // With stream_options.include_usage: true: client receives normalized nested usage chunk.
     const withUsage = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'gpt-5', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'gpt-5', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(withUsage.status).toBe(200);
     expect(withUsage.bodyText).toContain('"choices":[]');
@@ -336,7 +334,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } },
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -347,13 +345,13 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     // Non-streaming: stream panic propagates out of collectStream as stage panic (RangeError).
     await expect(runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'gpt-exclusive', messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'gpt-exclusive', messages: [{ role: 'user', content: 'hi' }] }),
     })).rejects.toThrow(RangeError);
 
     // Streaming: mid-stream RangeError caught by encode-http, logged, and rendered as SSE error frame.
     const logs: LogEntry[] = [];
     const sseRes = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'gpt-exclusive', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'gpt-exclusive', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     }, { logs });
     expect(sseRes.status).toBe(200);
     expect(sseRes.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
@@ -438,7 +436,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             }],
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -448,7 +446,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     });
 
     const turn1 = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({
+      body: jsonBody({
         model: 'deepseek-r1',
         prompt_cache_key: 'should-strip',
         tool_choice: 'required',
@@ -519,7 +517,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           });
           yield ok({ type: 'message_stop' });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -544,7 +542,7 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     const res = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'must-not-leak']],
-      body: encodeJsonBody({ model: 'claude-via-chat', messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'claude-via-chat', messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(res.status).toBe(200);
     expect(observedBeta).toEqual([]);

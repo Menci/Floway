@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { config, profile, rawModel, recentState, record, speedCatalog, usage } from './fixtures.ts';
 import { kimiCodeUpstreamPlugin } from '../src/index.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
-import { compile, createHostScope, getHeader, type HttpHeaders, type Result, type Stream } from '@floway-dev/pipeline';
+import { compile, createHostScope, getHeader, isStream, ok, type HttpHeaders, type Result, type Stream } from '@floway-dev/pipeline';
 import { priceRequest } from '@floway-dev/protocols/common';
 import { stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -17,8 +17,6 @@ import {
   type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 const frames = {
   chat: 'data: {"id":"turn","object":"chat.completion.chunk","created":1,"model":"kimi-for-coding","choices":[{"index":0,"delta":{"content":"PONG"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
@@ -63,8 +61,8 @@ const runPipeline = async <Op extends UpstreamOp>(
   let response!: UpstreamPipelineResponse<Op>;
   try {
     response = await call;
-    if (response.outcome.kind === 'stream') {
-      const stream = response.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+    if (response.response.ok && isStream(response.response.value)) {
+      const stream = response.response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
       for await (const item of host.open(stream)) events.push(item);
     }
   } finally {
@@ -118,8 +116,8 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
       expect(captured).toMatchObject({ ...payload, model: 'kimi-for-coding', stream: true });
       // Same model key as model.upstreamModelId -> usageModelKey is omitted.
       expect(run.response.usageModelKey).toBeUndefined();
-      expect(run.response.outcome.kind).toBe('stream');
-      expect(getHeader(run.response.http?.headers ?? [], 'x-upstream')).toBe('kept');
+      expect(run.response.response.ok).toBe(true);
+      expect(getHeader(run.response['http.head']?.headers ?? [], 'x-upstream')).toBe('kept');
       expect(run.events.every(item => item.ok)).toBe(true);
       const values = run.events.map(item => (item.ok ? item.value : null));
       expect(JSON.stringify(values)).toContain('PONG');
@@ -151,15 +149,16 @@ test.each([400, 429])('Kimi Code preserves upstream status %i, headers and body 
       messages: [],
     }, { repo: stateRepo.repo });
 
-    expect(run.response.outcome.kind).toBe('error');
-    if (run.response.outcome.kind !== 'error') throw new Error('Expected upstream failure');
+    expect(run.response.response.ok).toBe(false);
+    if (run.response.response.ok) throw new Error('Expected upstream failure');
     expect(run.response.usageModelKey).toBeUndefined();
-    expect(run.response.http?.status).toBe(status);
-    expect(run.response.outcome.error.status).toBe(status);
-    expect(run.response.outcome.error.source).toBe('upstream');
-    expect(getHeader(run.response.outcome.error.headers ?? [], 'x-upstream')).toBe('kept');
-    expect(JSON.parse(textDecoder.decode(run.response.outcome.error.body ?? new Uint8Array(0)))).toEqual({
-      error: { message, type: 'invalid_request_error' },
+    expect(run.response['http.head']?.status).toBe(status);
+    expect(run.response.response.error.status).toBe(status);
+    expect(run.response.response.error.source).toBe('upstream');
+    expect(getHeader(run.response.response.error.headers ?? [], 'x-upstream')).toBe('kept');
+    expect(run.response.response.error.body).toEqual({
+      kind: 'json',
+      value: { error: { message, type: 'invalid_request_error' } },
     });
     expect(probeUrls).toEqual(status === 429 ? ['https://api.kimi.com/coding/v1/usages'] : []);
   });
@@ -190,8 +189,8 @@ for (const protocol of ['chat', 'responses'] as const) {
         : await runPipeline('openaiResponses', rec, model, { ...common, input: [] });
 
       expect(run.response.usageModelKey).toBe(rawId === model.upstreamModelId ? undefined : rawId);
-      expect(run.response.outcome.kind).toBe('stream');
-      expect(getHeader(run.response.http?.headers ?? [], 'x-upstream')).toBe('kept');
+      expect(run.response.response.ok).toBe(true);
+      expect(getHeader(run.response['http.head']?.headers ?? [], 'x-upstream')).toBe('kept');
       const events = run.events.map(item => {
         if (!item.ok) throw new Error(`Unexpected stream error: ${JSON.stringify(item.error)}`);
         return item.value;
@@ -227,7 +226,7 @@ test.each([
       anthropicBeta: [],
     });
     expect(run.response.usageModelKey).toBe(rawId === model.upstreamModelId ? undefined : rawId);
-    expect(run.response.outcome.kind).toBe('stream');
+    expect(run.response.response.ok).toBe(true);
     const events = run.events.map(item => {
       if (!item.ok) throw new Error('Unexpected stream error');
       return item.value;
@@ -256,15 +255,18 @@ test('Anthropic refuses fast on a standard-only model before issuing any inferen
       body: { model: model.id, speed: 'fast', max_tokens: 64, messages: [] },
       anthropicBeta: [],
     });
-    expect(run.response.http).toBeNull();
+    expect(run.response['http.head']).toBeNull();
     expect(run.response.usageModelKey).toBeUndefined();
-    expect(run.response.outcome.kind).toBe('error');
-    if (run.response.outcome.kind !== 'error') throw new Error('Expected unsupported speed error');
-    expect(run.response.outcome.error.source).toBe('local');
-    expect(run.response.outcome.error.status).toBe(400);
-    expect(JSON.parse(textDecoder.decode(run.response.outcome.error.body ?? new Uint8Array(0)))).toMatchObject({
-      type: 'error',
-      error: { type: 'invalid_request_error' },
+    expect(run.response.response.ok).toBe(false);
+    if (run.response.response.ok) throw new Error('Expected unsupported speed error');
+    expect(run.response.response.error.source).toBe('local');
+    expect(run.response.response.error.status).toBe(400);
+    expect(run.response.response.error.body).toMatchObject({
+      kind: 'json',
+      value: {
+        type: 'error',
+        error: { type: 'invalid_request_error' },
+      },
     });
     expect(requests).toBe(1);
   });
@@ -293,7 +295,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
           ? await runPipeline('openaiResponses', rec, model, { model: model.id, service_tier: 'priority', input: [] })
           : await runPipeline('anthropicMessages', rec, model, { body: { model: model.id, speed: 'fast', max_tokens: 64, messages: [] }, anthropicBeta: [] });
       expect(run.response.usageModelKey).toBe('kimi-for-coding-highspeed');
-      expect(run.response.outcome.kind).toBe('stream');
+      expect(run.response.response.ok).toBe(true);
       expect(run.events.every(item => item.ok)).toBe(true);
     });
   });
@@ -312,15 +314,18 @@ for (const protocol of ['chat', 'messages'] as const) {
       const run = protocol === 'chat'
         ? await runPipeline('openaiChatCompletions', rec, model, { model: model.id, service_tier: 'standard', messages: [] })
         : await runPipeline('anthropicMessages', rec, model, { body: { model: model.id, speed: 'standard', max_tokens: 64, messages: [] }, anthropicBeta: [] });
-      expect(run.response.http).toBeNull();
+      expect(run.response['http.head']).toBeNull();
       expect(run.response.usageModelKey).toBeUndefined();
-      expect(run.response.outcome.kind).toBe('error');
-      if (run.response.outcome.kind !== 'error') throw new Error('Expected fast-only model error');
-      expect(run.response.outcome.error.source).toBe('local');
-      expect(run.response.outcome.error.status).toBe(400);
-      expect(JSON.parse(textDecoder.decode(run.response.outcome.error.body ?? new Uint8Array(0)))).toMatchObject({
-        ...(protocol === 'messages' ? { type: 'error' } : {}),
-        error: { type: 'invalid_request_error' },
+      expect(run.response.response.ok).toBe(false);
+      if (run.response.response.ok) throw new Error('Expected fast-only model error');
+      expect(run.response.response.error.source).toBe('local');
+      expect(run.response.response.error.status).toBe(400);
+      expect(run.response.response.error.body).toMatchObject({
+        kind: 'json',
+        value: {
+          ...(protocol === 'messages' ? { type: 'error' } : {}),
+          error: { type: 'invalid_request_error' },
+        },
       });
       expect(requests).toBe(1);
     });
@@ -345,12 +350,12 @@ for (const speed of ['standard', 'fast'] as const) {
       });
       expect(run.response.usageModelKey).toBeUndefined();
       if (speed === 'fast') {
-        expect(run.response.http?.status).toBe(200);
-        expect(run.response.outcome).toEqual({ kind: 'result', value: { input_tokens: 7 } });
+        expect(run.response['http.head']?.status).toBe(200);
+        expect(run.response.response).toEqual(ok({ input_tokens: 7 }));
       } else {
-        expect(run.response.http).toBeNull();
-        expect(run.response.outcome.kind).toBe('error');
-        if (run.response.outcome.kind === 'error') expect(run.response.outcome.error.status).toBe(400);
+        expect(run.response['http.head']).toBeNull();
+        expect(run.response.response.ok).toBe(false);
+        if (!run.response.response.ok) expect(run.response.response.error.status).toBe(400);
       }
       expect(counts).toBe(speed === 'fast' ? 1 : 0);
     });
@@ -370,7 +375,7 @@ test('chat completions stream completeness honors payload.n expectedChoices', as
       messages: [{ role: 'user', content: 'hi' }],
       n: 2,
     });
-    expect(run.response.outcome.kind).toBe('stream');
+    expect(run.response.response.ok).toBe(true);
     const last = run.events.at(-1);
     expect(last?.ok).toBe(false);
     if (last && !last.ok) expect(last.error.kind).toBe('incomplete');
@@ -391,7 +396,7 @@ test('active usage and account probes persist state via detach when state is sta
       model: model.id,
       messages: [{ role: 'user', content: 'hi' }],
     }, { repo: stateRepo.repo });
-    expect(run.response.outcome.kind).toBe('stream');
+    expect(run.response.response.ok).toBe(true);
     expect(stateRepo.read().usageProbe?.observation?.data).toEqual(usage());
     expect(stateRepo.read().accountProbe?.observation?.data.userId).toBe('fake-user');
   });

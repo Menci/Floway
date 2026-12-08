@@ -18,6 +18,7 @@ import {
 } from '../lib/session-store.ts';
 import { openaiResponsesWebSocketEdgeSpace } from '../space.ts';
 import {
+  err,
   ok,
   optional,
   required,
@@ -34,7 +35,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { streamOutcome, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { ProtocolError, UpstreamStreamError } from '@floway-dev/upstream';
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -289,24 +290,24 @@ export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses
   },
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'upstream.head': required,
+      response: required,
     },
     provides: {
-      outcome: required,
+      response: required,
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'upstream.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const originalPayload = req.payload;
     const prepared = await prepareSessionInput(originalPayload, scope.services, undefined);
     if (!prepared.ok) {
       return {
-        http: null,
-        outcome: { kind: 'error', error: prepared.error },
+        'upstream.head': null,
+        response: err(prepared.error),
       };
     }
 
@@ -314,11 +315,11 @@ export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses
       ...req,
       payload: prepared.prepared.hydratedPayload,
     });
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
     return {
       ...res,
-      outcome: streamOutcome(wrapOpenAIResponsesSessionOutputStream(scope, res.outcome.stream, {
+      response: ok(wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
         store: prepared.prepared.store,
         wsSession: undefined,
         responseId: createOpenAIResponsesResponseId(),
@@ -341,24 +342,24 @@ export const openaiResponsesCompactSessionStage = gatewayHttpSpaces.openaiRespon
   },
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'upstream.head': required,
+      response: required,
     },
     provides: {
-      outcome: required,
+      response: required,
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'upstream.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const originalPayload = req.payload;
     const prepared = await prepareSessionInput(originalPayload, scope.services, undefined);
     if (!prepared.ok) {
       return {
-        http: null,
-        outcome: { kind: 'error', error: prepared.error },
+        'upstream.head': null,
+        response: err(prepared.error),
       };
     }
 
@@ -366,16 +367,16 @@ export const openaiResponsesCompactSessionStage = gatewayHttpSpaces.openaiRespon
       ...req,
       payload: prepared.prepared.hydratedPayload,
     });
-    if (res.outcome.kind !== 'result') return res;
+    if (!res.response.ok) return res;
 
     const persisted = await persistCompactionOutput(
       prepared.prepared.store,
-      res.outcome.value,
+      res.response.value,
       createOpenAIResponsesResponseId(),
     );
     return {
       ...res,
-      outcome: { kind: 'result', value: persisted },
+      response: ok(persisted),
     };
   },
 });
@@ -395,24 +396,24 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdge
   },
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     provides: {
-      outcome: required,
+      response: required,
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const originalPayload = req.payload;
     const prepared = await prepareSessionInput(originalPayload, scope.services, req['ws.sessionId']);
     if (!prepared.ok) {
       return {
-        http: null,
-        outcome: { kind: 'error', error: prepared.error },
+        'http.head': null,
+        response: err(prepared.error),
       };
     }
 
@@ -420,11 +421,11 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdge
       ...req,
       payload: prepared.prepared.hydratedPayload,
     });
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
     return {
       ...res,
-      outcome: streamOutcome(wrapOpenAIResponsesSessionOutputStream(scope, res.outcome.stream, {
+      response: ok(wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
         store: prepared.prepared.store,
         wsSession: prepared.prepared.wsSession,
         responseId: req['ws.responseId'] ?? createOpenAIResponsesResponseId(),

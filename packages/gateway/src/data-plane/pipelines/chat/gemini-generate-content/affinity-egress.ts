@@ -23,7 +23,7 @@ import {
   type GeminiGenerateContentResult as WireResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 interface GeminiGenerateContentCandidateWithParts extends WireCandidate {
   index: number;
@@ -472,20 +472,20 @@ export const geminiGenerateContentAffinityEgressStage = gatewayCoreSpaces.gemini
     needs: { candidate: required },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
-    const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, res.outcome.stream, {
+    const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, res.response.value, {
       codec: scope.services.affinityCodec,
       affinity: affinityIdentityForCandidate(req.candidate),
     });
     return {
       ...res,
-      outcome: streamOutcome(wrapped),
+      response: ok(wrapped),
     };
   },
 });

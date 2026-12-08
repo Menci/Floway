@@ -36,7 +36,7 @@ import {
 import {
   createHostScope,
   createStream,
-  isStream,
+  err,
   ok,
   type CompiledPipeline,
   type HttpHeaders,
@@ -45,31 +45,34 @@ import {
   type Space,
   type StageScope,
 } from '@floway-dev/pipeline';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  streamOutcome,
+  serializeBufferedHttpResponseBody,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
+  type HttpRequestBody,
+  type HttpResponseHead,
+  type ProtocolError,
   type UpstreamOp,
   type UpstreamOpSpace,
-  type UpstreamOutcome,
   type UpstreamPipelineMap,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const textEncoder = new TextEncoder();
+const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_gem_1',
@@ -156,8 +159,8 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     },
     scope: StageScope<UpstreamServices>,
   ) => Promise<{
-    readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
-    readonly outcome: UpstreamOutcome<Op>;
+    readonly 'http.head': HttpResponseHead | null;
+    readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
     readonly usageModelKey?: string;
   }>,
 ) => {
@@ -177,13 +180,13 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 };
 
 const runHttpEntry = async (
-  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
-  services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
+  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>,
+  services: GatewayServices,
   request: {
     readonly url: string;
     readonly method?: string;
     readonly headers?: HttpHeaders;
-    readonly body: Uint8Array | null;
+    readonly body: HttpRequestBody;
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
@@ -201,29 +204,24 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyBytes: Uint8Array;
-  if (isStream(res['http.body'])) {
-    const chunks: Uint8Array[] = [];
-    for await (const item of host.open(res['http.body'])) {
-      if (item.ok) chunks.push(item.value);
+  let bodyText: string;
+  const body = res['http.body'];
+  if (body.kind === 'sse') {
+    const parts: string[] = [];
+    for await (const item of host.open(body.stream)) {
+      if (item.ok) parts.push(serializeSseFrame(item.value));
     }
-    const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
-    bodyBytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bodyBytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    bodyText = parts.join('');
   } else {
-    bodyBytes = res['http.body'] ?? new Uint8Array(0);
+    bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
   }
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['http.status'],
-    headers: res['http.headers'],
-    bodyText: textDecoder.decode(bodyBytes),
+    status: res['http.head'].status,
+    headers: res['http.head'].headers,
+    bodyText,
   };
 };
 
@@ -246,13 +244,13 @@ describe('chat/gemini-generate-content pipeline', () => {
           });
         })());
         return {
-          http: { status: 200, statusText: 'OK', headers: [['x-goog-request-id', 'r_gem_1']] },
-          outcome: streamOutcome(stream),
+          'http.head': { status: 200, headers: [['x-goog-request-id', 'r_gem_1']] },
+          response: ok(stream),
         };
       }),
       geminiGenerateContentCountTokens: makeUpstreamStagePipeline('geminiGenerateContentCountTokens', async () => ({
-        http: { status: 200, statusText: 'OK', headers: [] },
-        outcome: { kind: 'result', value: { totalTokens: 19 } },
+        'http.head': { status: 200, headers: [] },
+        response: ok({ totalTokens: 19 }),
       })),
     });
 
@@ -264,7 +262,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     // Unknown action -> 404 Google RPC
     const unknownRes = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:bogusAction',
-      body: encodeJsonBody({ contents: [] }),
+      body: jsonBody({ contents: [] }),
     });
     expect(unknownRes.status).toBe(404);
     expect(JSON.parse(unknownRes.bodyText)).toMatchObject({ error: { code: 404, status: 'NOT_FOUND' } });
@@ -272,7 +270,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     // Malformed JSON -> 400 Google RPC
     const badJsonRes = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
-      body: textEncoder.encode('{bad'),
+      body: { kind: 'text', text: '{bad' },
     });
     expect(badJsonRes.status).toBe(400);
     expect(JSON.parse(badJsonRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
@@ -287,7 +285,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     // models/ prefix tolerated on :generateContent + usage metering (candidates + thoughts, cached split)
     const genRes = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/models/gemini-2.5-pro:generateContent',
-      body: encodeJsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     });
     expect(genRes.status).toBe(200);
     const genBody = JSON.parse(genRes.bodyText) as { candidates: Array<{ content: { parts: Array<{ text?: string; thoughtSignature?: string }> } }> };
@@ -305,7 +303,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     // :streamGenerateContent?alt=sse emits data: frames with no [DONE]
     const sseRes = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
-      body: encodeJsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     });
     expect(sseRes.status).toBe(200);
     expect(sseRes.bodyText).toContain('data: ');
@@ -315,7 +313,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     // :countTokens via action router (non-billable: aggregated requests stays at 2 from generate + stream)
     const countRes = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:countTokens',
-      body: encodeJsonBody({ generateContentRequest: { contents: [{ role: 'user', parts: [{ text: 'count me' }] }] } }),
+      body: jsonBody({ generateContentRequest: { contents: [{ role: 'user', parts: [{ text: 'count me' }] }] } }),
     });
     expect(countRes.status).toBe(200);
     expect(JSON.parse(countRes.bodyText)).toEqual({ totalTokens: 19 });
@@ -340,11 +338,12 @@ describe('chat/gemini-generate-content pipeline', () => {
         dialed.push(req.upstream.id);
         if (failA && req.upstream.id === 'up_gem_a') {
           return {
-            http: { status: 503, statusText: 'Unavailable', headers: [] },
-            outcome: {
-              kind: 'error',
-              error: { source: 'upstream', status: 503, body: textEncoder.encode('overloaded') },
-            },
+            'http.head': { status: 503, headers: [] },
+            response: err({
+              source: 'upstream',
+              status: 503,
+              body: { kind: 'text', text: 'overloaded' },
+            }),
           };
         }
         const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
@@ -363,7 +362,7 @@ describe('chat/gemini-generate-content pipeline', () => {
             }],
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -375,7 +374,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const turn1 = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
-      body: encodeJsonBody({ contents: [{ role: 'user', parts: [{ text: 'turn 1' }] }] }),
+      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'turn 1' }] }] }),
     });
     expect(turn1.status).toBe(200);
     expect(dialed).toEqual(['up_gem_a', 'up_gem_b']);
@@ -386,7 +385,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     dialed.length = 0;
     const turn2 = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
-      body: encodeJsonBody({
+      body: jsonBody({
         contents: [
           { role: 'user', parts: [{ text: 'turn 1' }] },
           turn1Body.candidates[0]!.content,
@@ -410,23 +409,20 @@ describe('chat/gemini-generate-content pipeline', () => {
       geminiGenerateContent: makeUpstreamStagePipeline('geminiGenerateContent', async (_req, scope) => {
         if (mode === 'rpc-array-error') {
           return {
-            http: { status: 400, statusText: 'Bad Request', headers: [['request-id', 'req_rpc_412']] },
-            outcome: {
-              kind: 'error',
-              error: {
-                source: 'upstream',
-                status: 400,
-                headers: [['content-type', 'application/json'], ['request-id', 'req_rpc_412']],
-                body: encodeJsonBody([{ error: { code: 412, status: 'FAILED_PRECONDITION', message: 'not ready' } }]),
-              },
-            },
+            'http.head': { status: 400, headers: [['request-id', 'req_rpc_412']] },
+            response: err({
+              source: 'upstream',
+              status: 400,
+              headers: [['content-type', 'application/json'], ['request-id', 'req_rpc_412']],
+              body: { kind: 'json', value: [{ error: { code: 412, status: 'FAILED_PRECONDITION', message: 'not ready' } }] },
+            }),
           };
         }
         const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({ candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'partial' }] } }] });
           if (mode === 'panic') throw new Error('gemini stream panic');
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -437,7 +433,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const errRes = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
-      body: encodeJsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     });
     expect(errRes.status).toBe(412);
     expect(errRes.headers.some(([name, v]) => name.toLowerCase() === 'request-id' && v === 'req_rpc_412')).toBe(true);
@@ -445,7 +441,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     mode = 'truncated';
     const truncRes = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
-      body: encodeJsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     });
     expect(truncRes.status).toBe(200);
     expect(truncRes.bodyText).toContain('without a terminal event');
@@ -454,7 +450,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     const logs: LogEntry[] = [];
     const panicRes = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
-      body: encodeJsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     }, { logs });
     expect(panicRes.status).toBe(200);
     expect(panicRes.bodyText).toContain('gemini stream panic');
@@ -515,7 +511,7 @@ describe('chat/gemini-generate-content pipeline', () => {
             choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -535,7 +531,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const res = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
-      body: encodeJsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     });
     expect(res.status).toBe(200);
     const body = JSON.parse(res.bodyText) as { candidates: Array<{ content: { parts: Array<{ text?: string; thought?: boolean }> } }> };
@@ -551,8 +547,8 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const plugin = makePlugin('custom', {
       anthropicMessagesCountTokens: makeUpstreamStagePipeline('anthropicMessagesCountTokens', async () => ({
-        http: { status: 200, statusText: 'OK', headers: [] },
-        outcome: { kind: 'result', value: { total_tokens: 33 } },
+        'http.head': { status: 200, headers: [] },
+        response: ok({ total_tokens: 33 }),
       })),
     });
 
@@ -563,7 +559,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const res = await runHttpEntry(entries.countTokens, env.services, {
       url: 'http://localhost/v1beta/models/claude-for-gem:countTokens',
-      body: encodeJsonBody({ contents: [{ role: 'user', parts: [{ text: 'count via anthropic' }] }] }),
+      body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'count via anthropic' }] }] }),
     });
     expect(res.status).toBe(200);
     expect(JSON.parse(res.bodyText)).toEqual({ totalTokens: 33 });

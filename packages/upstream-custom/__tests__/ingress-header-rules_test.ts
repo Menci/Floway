@@ -8,6 +8,7 @@ import {
   createHostScope,
   getHeader,
   isSecret,
+  isStream,
   required,
   type HostScope,
   type HttpHeaders,
@@ -147,8 +148,8 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHead
       return sseResponse('data: [DONE]\n\n');
     },
     async (res, host) => {
-      if (res.outcome.kind === 'stream') {
-        for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
+      if (res.response.ok) {
+        for await (const _item of host.open(res.response.value)) { /* drain */ }
       }
     },
   );
@@ -185,9 +186,9 @@ describe('custom ingress header rules', () => {
       space: upstreamBaseSpace,
       stage: filterCustomIngressHeadersStage,
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: { http: required },
+      responseSpec: { 'http.head': required },
       childRequestSpec: { 'http.headers': required },
-      childResponseSpec: { http: required },
+      childResponseSpec: { 'http.head': required },
       request: {
         'http.headers': [
           ['X-Route', 'from-client'],
@@ -199,7 +200,7 @@ describe('custom ingress header rules', () => {
       services: stubUpstreamServices(),
       next: async req => {
         forwardedHeaders = req['http.headers'];
-        return { http: null };
+        return { 'http.head': null };
       },
     });
 
@@ -276,8 +277,8 @@ describe('custom ingress header rules', () => {
 
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
     const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
-      if (res.outcome.kind === 'stream') {
-        for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
+      if (res.response.ok && isStream(res.response.value)) {
+        for await (const _item of host.open(res.response.value)) { /* drain */ }
       }
     };
     const messagesPayload = { body: { model: 'chat', max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] }, anthropicBeta: [] };

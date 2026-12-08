@@ -3,14 +3,16 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from './lib/items.ts';
 import { wrapNonJsonOpenAIResponsesError } from './space.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
-import { filterResponseHeaders, renderUpstreamErrorResponse } from '../../common/errors.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
+import { renderUpstreamErrorResponse } from '../../common/errors.ts';
 import {
+  jsonResponseHeaders,
   sseResponseHeaders,
   upstreamStreamErrorToError,
-  wrapSseByteStream,
+  wrapSseStream,
 } from '../../common/http-encode.ts';
-import { gatewayHttpSpaces } from '../../common/space.ts';
+import { gatewayHttpSpaces, type GatewayServices } from '../../common/space.ts';
+import { collectStream, type StreamCollector } from '../common/collect.ts';
 import {
   required,
   setHeader,
@@ -21,6 +23,7 @@ import {
   isJsonObject,
   sseCommentFrame,
   sseFrame,
+  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesErrorEvent,
@@ -32,22 +35,18 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  encodeJsonBody,
   internalDebugErrorFields,
+  jsonProtocolError,
+  sseHttpBody,
   toInternalDebugError,
   type HttpResponseHead,
-  type UpstreamStreamError,
 } from '@floway-dev/upstream';
-
-export { serializeSseFrame };
 
 export const OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS = DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-const utf8Encoder = new TextEncoder();
-
-const KEEP_ALIVE_BYTES = utf8Encoder.encode(serializeSseFrame(sseCommentFrame('keepalive')));
+const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
-const DONE_BYTES = utf8Encoder.encode(serializeSseFrame(sseFrame('[DONE]')));
+const DONE_FRAME = sseFrame('[DONE]');
 
 const ERROR_HTTP_STATUS = new Map<string, number>([
   ['invalid_request_error', 400],
@@ -87,44 +86,28 @@ export const openAIResponsesErrorHttpStatus = (
   return 502;
 };
 
-const internalOpenAIResponsesErrorBody = (error: unknown): Uint8Array => {
+const internalOpenAIResponsesErrorPayload = (error: unknown): Record<string, unknown> => {
   const debug = toInternalDebugError(error);
-  return encodeJsonBody({
+  return {
     error: {
       type: debug.type,
       message: debug.message,
       provider_specific_fields: internalDebugErrorFields(debug),
     },
-  });
+  };
 };
 
-export const openaiResponsesPanicResponse = (error: unknown): Response => {
-  const debug = toInternalDebugError(error);
-  return Response.json(
-    {
-      error: {
-        type: debug.type,
-        message: debug.message,
-        provider_specific_fields: internalDebugErrorFields(debug),
-      },
-    },
-    { status: 502 },
-  );
-};
+export const openaiResponsesPanicResponse = (error: unknown): Response =>
+  Response.json(internalOpenAIResponsesErrorPayload(error), { status: 502 });
 
-const buildJsonHeaders = (upstreamHeaders: HttpHeaders | undefined): HttpHeaders => {
-  let headers = filterResponseHeaders(upstreamHeaders ?? [], { stripContentType: true });
-  headers = setHeader(headers, 'content-type', 'application/json');
-  headers = setHeader(
-    headers,
-    OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
-    OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
-  );
-  return headers;
-};
+const buildJsonHeaders = (head: HttpResponseHead | null): HttpHeaders => setHeader(
+  jsonResponseHeaders(head),
+  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+);
 
-const buildSseHeaders = (http: Pick<HttpResponseHead, 'headers'> | null): HttpHeaders => setHeader(
-  sseResponseHeaders(http),
+const buildSseHeaders = (head: Pick<HttpResponseHead, 'headers'> | null): HttpHeaders => setHeader(
+  sseResponseHeaders(head),
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 );
@@ -134,6 +117,72 @@ const errorEventWithoutSequence = (
 ): Record<string, unknown> => {
   const { sequence_number: _sequenceNumber, ...body } = event;
   return body;
+};
+
+// Always returns `continue` from `push` so `collectStream` drains through
+// native `{ done: true }` and egress metering/performance settle cleanly
+// before host teardown abort.
+const createOpenAIResponsesCollector = (
+  dump: GatewayServices['dump'],
+): StreamCollector<OpenAIResponsesStreamEventEx, OpenAIResponsesResultEx> => {
+  let terminalResponse: OpenAIResponsesResultEx | undefined;
+  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
+
+  return {
+    push: event => {
+      dump?.frame(eventFrame(event));
+      if (isOpenAIResponsesErrorEvent(event)) {
+        errorEvent = event;
+      }
+      if (
+        terminalResponse === undefined
+        && (event.type === 'response.completed'
+          || event.type === 'response.incomplete'
+          || event.type === 'response.failed')
+      ) {
+        terminalResponse = event.response;
+      }
+      return { kind: 'continue' };
+    },
+    finish: () => {
+      if (terminalResponse !== undefined) {
+        if (terminalResponse.status === 'failed' && errorEvent !== undefined) {
+          dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
+          return {
+            kind: 'error',
+            error: jsonProtocolError(
+              openAIResponsesErrorHttpStatus(errorEvent),
+              errorEventWithoutSequence(errorEvent),
+              'upstream',
+            ),
+          };
+        }
+        if (terminalResponse.status === 'failed') {
+          dump?.failed('OpenAI Responses response.failed');
+        }
+        return { kind: 'done', value: terminalResponse };
+      }
+
+      if (errorEvent !== undefined) {
+        dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
+        return {
+          kind: 'error',
+          error: jsonProtocolError(
+            openAIResponsesErrorHttpStatus(errorEvent),
+            errorEventWithoutSequence(errorEvent),
+            'upstream',
+          ),
+        };
+      }
+
+      const missingError = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
+      dump?.failed(missingError);
+      return {
+        kind: 'error',
+        error: jsonProtocolError(502, internalOpenAIResponsesErrorPayload(missingError), 'upstream'),
+      };
+    },
+  };
 };
 
 export interface EncodeOpenAIResponsesHttpOptions {
@@ -154,135 +203,79 @@ export const createEncodeOpenAIResponsesHttpStage = (
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'upstream.head': required,
+        response: required,
       },
-      consumes: ['http', 'outcome'],
+      consumes: ['upstream.head', 'response'],
       provides: {
-        'http.status': required,
-        'http.headers': required,
+        'http.head': required,
         'http.body': required,
       },
     },
     execute: async (req, scope) => {
       const { delivery } = req;
       const res = await scope.next(req);
-      const { http, outcome, ...rest } = res;
+      const { 'upstream.head': upstreamHead, response, ...rest } = res;
 
-      if (outcome.kind === 'error') {
-        const rendered = renderUpstreamErrorResponse(outcome.error, {
-          http,
+      if (!response.ok) {
+        const rendered = renderUpstreamErrorResponse(response.error, {
+          head: upstreamHead,
           wrapNonJson: wrapNonJsonOpenAIResponsesError,
         });
         return {
           ...rest,
-          'http.status': rendered.status,
-          'http.headers': rendered.headers,
+          'http.head': rendered.head,
           'http.body': rendered.body,
         };
       }
 
       if (!delivery.stream) {
-        let terminalResponse: OpenAIResponsesResultEx | undefined;
-        let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
-        let streamErr: UpstreamStreamError | undefined;
-        const reader = scope.open(outcome.stream);
-        try {
-          // Drain through native `{ done: true }` so egress metering and
-          // performance settle cleanly before host teardown abort.
-          for await (const item of reader) {
-            if (!item.ok) {
-              streamErr = item.error;
-              while (!(await reader.next()).done) {
-                // Drain terminal tail so egress settles before host teardown abort.
-              }
-              break;
-            }
-            const event = item.value;
-            scope.services.dump?.frame(eventFrame(event));
-            if (isOpenAIResponsesErrorEvent(event)) {
-              errorEvent = event;
-            }
-            if (
-              terminalResponse === undefined
-              && (event.type === 'response.completed'
-                || event.type === 'response.incomplete'
-                || event.type === 'response.failed')
-            ) {
-              terminalResponse = event.response;
-            }
-          }
-        } finally {
-          reader.discard();
-        }
-
-        if (streamErr !== undefined) {
-          const error = upstreamStreamErrorToError(streamErr);
-          scope.services.dump?.failed(error);
+        const collected = await collectStream(
+          scope,
+          response.value,
+          createOpenAIResponsesCollector(scope.services.dump),
+          streamErr => {
+            const error = upstreamStreamErrorToError(streamErr);
+            scope.services.dump?.failed(error);
+            return jsonProtocolError(502, internalOpenAIResponsesErrorPayload(error), 'upstream');
+          },
+        );
+        if (!collected.ok) {
+          const rendered = renderUpstreamErrorResponse(collected.error, {
+            head: upstreamHead,
+            wrapNonJson: wrapNonJsonOpenAIResponsesError,
+          });
           return {
             ...rest,
-            'http.status': 502,
-            'http.headers': [['content-type', 'application/json']],
-            'http.body': internalOpenAIResponsesErrorBody(error),
+            'http.head': rendered.head,
+            'http.body': rendered.body,
           };
         }
-
-        if (terminalResponse !== undefined) {
-          if (terminalResponse.status === 'failed' && errorEvent !== undefined) {
-            scope.services.dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-            return {
-              ...rest,
-              'http.status': openAIResponsesErrorHttpStatus(errorEvent),
-              'http.headers': [['content-type', 'application/json']],
-              'http.body': encodeJsonBody(errorEventWithoutSequence(errorEvent)),
-            };
-          }
-          if (terminalResponse.status === 'failed') {
-            scope.services.dump?.failed('OpenAI Responses response.failed');
-          }
-          return {
-            ...rest,
-            'http.status': http?.status ?? 200,
-            'http.headers': buildJsonHeaders(http?.headers),
-            'http.body': encodeJsonBody(terminalResponse),
-          };
-        }
-
-        if (errorEvent !== undefined) {
-          scope.services.dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-          return {
-            ...rest,
-            'http.status': openAIResponsesErrorHttpStatus(errorEvent),
-            'http.headers': [['content-type', 'application/json']],
-            'http.body': encodeJsonBody(errorEventWithoutSequence(errorEvent)),
-          };
-        }
-
-        const missingError = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
-        scope.services.dump?.failed(missingError);
         return {
           ...rest,
-          'http.status': 502,
-          'http.headers': [['content-type', 'application/json']],
-          'http.body': internalOpenAIResponsesErrorBody(missingError),
+          'http.head': {
+            status: upstreamHead?.status ?? 200,
+            headers: buildJsonHeaders(upstreamHead),
+          },
+          'http.body': { kind: 'json', value: collected.value },
         };
       }
 
-      const sseStream = wrapSseByteStream(scope, outcome.stream, producer => {
+      const sseStream = wrapSseStream(scope, response.value, producer => {
         let announced: OpenAIResponsesResultEx | undefined;
         let upstreamFailure: OpenAIResponsesErrorEx | undefined;
         let nextSequence = 0;
         let emittedTerminal = false;
         const completedItems = new Map<number, OpenAIResponsesResultEx['output'][number]>();
 
-        const encodeEvent = (event: OpenAIResponsesStreamEventEx): Uint8Array => {
+        const encodeEvent = (event: OpenAIResponsesStreamEventEx): SseWritableFrame => {
           const frame = eventFrame(event);
           producer.services.dump?.frame(frame);
-          return utf8Encoder.encode(serializeSseFrame(openaiResponsesProtocolFrameToSSEFrame(frame)));
+          return openaiResponsesProtocolFrameToSSEFrame(frame);
         };
 
-        const buildFailedTrailer = (failure: OpenAIResponsesErrorEx): readonly Uint8Array[] => {
-          if (announced === undefined) return [DONE_BYTES];
+        const buildFailedTrailer = (failure: OpenAIResponsesErrorEx): readonly SseWritableFrame[] => {
+          if (announced === undefined) return [DONE_FRAME];
           // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L419-L444
           const output = [...completedItems]
             .sort(([left], [right]) => left - right)
@@ -299,11 +292,11 @@ export const createEncodeOpenAIResponsesHttpStage = (
                 error: failure,
               },
             }),
-            DONE_BYTES,
+            DONE_FRAME,
           ];
         };
 
-        const buildFailureChunks = (error: unknown): readonly Uint8Array[] => {
+        const buildFailureFrames = (error: unknown): readonly SseWritableFrame[] => {
           if (upstreamFailure !== undefined) return buildFailedTrailer(upstreamFailure);
           const debug = toInternalDebugError(error);
           const failure: OpenAIResponsesErrorEx = {
@@ -327,7 +320,7 @@ export const createEncodeOpenAIResponsesHttpStage = (
         };
 
         return {
-          keepAliveBytes: KEEP_ALIVE_BYTES,
+          keepAliveFrame: KEEP_ALIVE_FRAME,
           keepAliveIntervalMs,
           panicLogMessage: 'OpenAI Responses streaming panic',
           onEvent: rawEvent => {
@@ -350,31 +343,33 @@ export const createEncodeOpenAIResponsesHttpStage = (
               producer.services.dump?.failed(upstreamFailure.message);
             }
 
-            const chunks: Uint8Array[] = [encodeEvent(event)];
+            const frames: SseWritableFrame[] = [encodeEvent(event)];
             if (isOpenAIResponsesTerminalEvent(event)) {
               emittedTerminal = true;
               if (event.type === 'response.failed') {
                 producer.services.dump?.failed(event.response.error?.message ?? 'OpenAI Responses response.failed');
               }
-              chunks.push(DONE_BYTES);
+              frames.push(DONE_FRAME);
             }
-            return chunks;
+            return frames;
           },
           onEof: () => {
             if (emittedTerminal) return [];
             if (upstreamFailure !== undefined) return buildFailedTrailer(upstreamFailure);
             return [];
           },
-          onStreamError: streamError => buildFailureChunks(streamError),
-          onPanic: panic => buildFailureChunks(panic),
+          onStreamError: streamError => buildFailureFrames(streamError),
+          onPanic: panic => buildFailureFrames(panic),
         };
       });
 
       return {
         ...rest,
-        'http.status': http?.status ?? 200,
-        'http.headers': buildSseHeaders(http),
-        'http.body': sseStream,
+        'http.head': {
+          status: upstreamHead?.status ?? 200,
+          headers: buildSseHeaders(upstreamHead),
+        },
+        'http.body': sseHttpBody(sseStream),
       };
     },
   });

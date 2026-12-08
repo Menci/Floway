@@ -34,7 +34,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 interface OpenAIResponsesBlobLocation {
   readonly itemIndex: number;
@@ -605,22 +605,22 @@ export const openaiResponsesAffinityEgressStage = gatewayCoreSpaces.openaiRespon
   },
   response: {
     needs: {
-      outcome: required,
+      response: required,
     },
     provides: {
-      outcome: required,
+      response: required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
     const options: AffinityEgressOptions = {
       codec: scope.services.affinityCodec,
       affinity: affinityIdentityForCandidate(req.candidate),
     };
     return {
       ...res,
-      outcome: streamOutcome(wrapOpenAIResponsesAffinityStream(scope, res.outcome.stream, options)),
+      response: ok(wrapOpenAIResponsesAffinityStream(scope, res.response.value, options)),
     };
   },
 });
@@ -634,25 +634,22 @@ export const openaiResponsesCompactAffinityEgressStage = gatewayCoreSpaces.opena
   },
   response: {
     needs: {
-      outcome: required,
+      response: required,
     },
     provides: {
-      outcome: required,
+      response: required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'result') return res;
+    if (!res.response.ok) return res;
     const options: AffinityEgressOptions = {
       codec: scope.services.affinityCodec,
       affinity: affinityIdentityForCandidate(req.candidate),
     };
     return {
       ...res,
-      outcome: {
-        kind: 'result',
-        value: await applyOpenAIResponsesAffinityToCompaction(res.outcome.value, options),
-      },
+      response: ok(await applyOpenAIResponsesAffinityToCompaction(res.response.value, options)),
     };
   },
 });

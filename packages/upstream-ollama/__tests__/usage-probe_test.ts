@@ -9,7 +9,7 @@ import {
   isOllamaUsageEnabled,
   refreshOllamaUsageProbe,
 } from '../src/usage-probe.ts';
-import { compile, createHostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope, ok } from '@floway-dev/pipeline';
 import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineResponse, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
@@ -95,8 +95,8 @@ const callChat = async (
       stubUpstreamServices({ fetcher: () => fetcher, repo }),
     );
     const res = await call;
-    if (res.outcome.kind === 'stream') {
-      for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
+    if (res.response.ok) {
+      for await (const _item of host.open(res.response.value)) { /* drain */ }
     }
   } finally {
     if (call !== null) host.cancel(call);
@@ -196,7 +196,7 @@ describe('Ollama usage probe', () => {
     );
     try {
       const res = await call;
-      expect(res.outcome).toEqual({ kind: 'result', value: { input_tokens: 5 } });
+      expect(res.response).toEqual(ok({ input_tokens: 5 }));
       expect('usageModelKey' in res).toBe(false);
     } finally {
       host.cancel(call);

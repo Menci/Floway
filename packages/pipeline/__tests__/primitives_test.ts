@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  carryResources,
   compile,
   createHostScope,
+  createStream,
   defineSpace,
   deleteHeader,
   err,
@@ -18,7 +20,7 @@ import {
   secret,
   setHeader,
 } from '../src/index.ts';
-import type { HttpHeaders, LogEntry } from '../src/index.ts';
+import type { HttpHeaders, LogEntry, Result, Stream } from '../src/index.ts';
 import { isResult } from '../src/result.ts';
 import { unwrapSecret } from '../src/transport.ts';
 
@@ -34,6 +36,62 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     expect(isResult(b)).toBe(true);
     expect(isResult({ ok: true })).toBe(false);
     expect(isResult(null)).toBe(false);
+  });
+
+  it('auto-carries direct and carried Resources through ok() across pipeline custody transfer', async () => {
+    const space = defineSpace<
+      Record<never, never>,
+      {
+        direct: Result<Stream<string, never>, string>;
+        nested: Result<{ readonly stream: Stream<string, never> }, string>;
+      }
+    >();
+
+    const compiled = compile(space.compose('ok-resource-carry', {
+      request: {},
+      response: { direct: required, nested: required },
+      stages: [space.stage.terminal({
+        name: 'emit-streams',
+        response: { direct: required, nested: required },
+        execute: async (_req, scope) => {
+          const directStream = createStream<Result<string, never>>(scope, () => (async function* () {
+            yield ok('direct-item');
+          })());
+          const nestedStream = createStream<Result<string, never>>(scope, () => (async function* () {
+            yield ok('nested-item');
+          })());
+          return {
+            direct: ok(directStream),
+            nested: ok(carryResources({ stream: nestedStream }, nestedStream)),
+          };
+        },
+      })],
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const call = host.run(compiled, {}, {});
+    const res = await call;
+
+    const directItems: string[] = [];
+    expect(res.direct.ok).toBe(true);
+    if (res.direct.ok) {
+      for await (const item of host.open(res.direct.value)) {
+        if (item.ok) directItems.push(item.value);
+      }
+    }
+
+    const nestedItems: string[] = [];
+    expect(res.nested.ok).toBe(true);
+    if (res.nested.ok) {
+      for await (const item of host.open(res.nested.value.stream)) {
+        if (item.ok) nestedItems.push(item.value);
+      }
+    }
+
+    host.cancel(call);
+    host.close();
+    expect(directItems).toEqual(['direct-item']);
+    expect(nestedItems).toEqual(['nested-item']);
   });
 
   it('redacts Secret across string, JSON, and inspect while confining unwrapping strictly to unwrapSecret', () => {

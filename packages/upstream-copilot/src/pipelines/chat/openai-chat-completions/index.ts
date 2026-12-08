@@ -6,8 +6,7 @@ import { compressImagesStage } from './stages/compress-images.ts';
 import { setInitiatorHeaderStage } from './stages/set-initiator-header.ts';
 import { setVisionHeaderStage } from './stages/set-vision-header.ts';
 import { required } from '@floway-dev/pipeline';
-import { decodeOpenAIChatCompletionsStream, type OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { encodeJsonBody } from '@floway-dev/upstream';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
 const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx): string | undefined =>
   body.reasoning_effort && body.reasoning_effort !== 'none' ? body.reasoning_effort : undefined;
@@ -55,9 +54,6 @@ export const copilotOpenAIChatCompletionsPipeline = composeCopilotBespokePipelin
   ],
   buildRequest: ({ payload, rawModelId }) => ({
     path: '/chat/completions',
-    contentType: 'application/json',
-    body: encodeJsonBody({ ...payload, model: rawModelId, stream: true }),
+    body: { kind: 'json', value: { ...payload, model: rawModelId, stream: true } },
   }),
-  decode: (bytes, signal, { payload }) =>
-    decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
 });

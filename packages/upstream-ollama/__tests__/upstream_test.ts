@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { ollamaUpstreamPlugin } from '../src/index.ts';
-import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope, isStream, ok, type HostScope } from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -12,8 +12,6 @@ import {
   type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_ollama',
@@ -200,10 +198,7 @@ describe('ollamaUpstreamPlugin', () => {
       },
     );
 
-    expect(res.outcome.kind).toBe('result');
-    if (res.outcome.kind === 'result') {
-      expect(JSON.parse(textDecoder.decode(res.outcome.value))).toEqual({ text: 'hello' });
-    }
+    expect(res.response).toEqual(ok({ kind: 'json', value: { text: 'hello' } }));
     expect(observedForm?.get('model')).toBe('qwen-audio:latest');
     expect(observedHeaders?.get('authorization')).toBe('Bearer ollama_test');
   });
@@ -236,9 +231,9 @@ describe('ollamaUpstreamPlugin', () => {
         );
       },
       async (result, host) => {
-        expect(result.outcome.kind).toBe('stream');
-        if (result.outcome.kind !== 'stream') return;
-        for await (const item of host.open(result.outcome.stream)) {
+        expect(result.response.ok).toBe(true);
+        if (!result.response.ok) return;
+        for await (const item of host.open(result.response.value)) {
           if (!item.ok) errors.push(item.error.kind);
         }
       },
@@ -255,7 +250,7 @@ describe('ollamaUpstreamPlugin', () => {
     expect('max_completion_tokens' in (chatBody ?? {})).toBe(false);
   });
 
-  test('decision returns raw Uint8Array bytes over System One without arming probes', async () => {
+  test('decision returns buffered JSON over System One without arming probes', async () => {
     const record = buildRecord();
     const models = await withMockedFetch(
       request => new URL(request.url).pathname === '/api/tags' ? jsonResponse({ models: [] }) : new Response('', { status: 404 }),
@@ -287,10 +282,12 @@ describe('ollamaUpstreamPlugin', () => {
     );
 
     expect(observedUrl).toBe('https://ollama.com/v1/systemone');
-    expect(res.outcome.kind).toBe('result');
-    if (res.outcome.kind === 'result') {
-      expect(res.outcome.value).toBeInstanceOf(Uint8Array);
-      expect(textDecoder.decode(res.outcome.value)).toBe(rawBody);
+    expect(res.response.ok).toBe(true);
+    if (res.response.ok) {
+      expect(res.response.value.kind).toBe('json');
+      if (res.response.value.kind === 'json') {
+        expect(JSON.stringify(res.response.value.value)).toBe(rawBody);
+      }
     }
   });
 
@@ -319,8 +316,8 @@ describe('ollamaUpstreamPlugin', () => {
     };
 
     const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
-      if (res.outcome.kind === 'stream') {
-        for await (const item of host.open(res.outcome.stream)) expect(item.ok).toBe(true);
+      if (res.response.ok && isStream(res.response.value)) {
+        for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
       }
     };
 

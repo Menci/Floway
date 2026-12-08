@@ -1,5 +1,5 @@
 import { gatewayCoreSpace } from './space.ts';
-import { dynamic, required } from '@floway-dev/pipeline';
+import { dynamic, err, required } from '@floway-dev/pipeline';
 import {
   jsonProtocolError,
   UPSTREAM_PIPELINE_REQUEST,
@@ -7,7 +7,6 @@ import {
   upstreamOpSpaces,
   type UpstreamOp,
   type UpstreamOpSpace,
-  type UpstreamOutcome,
   type UpstreamPipeline,
   type UpstreamPlugin,
   type UpstreamServices,
@@ -45,8 +44,8 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
       name: stageName,
       request: UPSTREAM_PIPELINE_REQUEST,
       shortCircuit: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
       to: dynamic({
         space: upstreamSpace,
@@ -59,20 +58,17 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
         const target = scope.to[req.upstream.kind];
         if (target === undefined) {
           return {
-            http: null,
-            outcome: {
-              kind: 'error',
-              error: jsonProtocolError(
-                400,
-                {
-                  error: {
-                    message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
-                    type: 'invalid_request_error',
-                  },
+            'http.head': null,
+            response: err(jsonProtocolError(
+              400,
+              {
+                error: {
+                  message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
+                  type: 'invalid_request_error',
                 },
-                'local',
-              ),
-            } as UpstreamOutcome<Op>,
+              },
+              'local',
+            )),
           };
         }
         const res = await target(req);
@@ -86,8 +82,8 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
     name: stageName,
     request: UPSTREAM_PIPELINE_REQUEST,
     shortCircuit: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     to: dynamic({
       space: upstreamSpace,
@@ -99,20 +95,17 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
       const target = scope.to[req.upstream.kind];
       if (target === undefined) {
         return {
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: jsonProtocolError(
-              400,
-              {
-                error: {
-                  message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
-                  type: 'invalid_request_error',
-                },
+          'http.head': null,
+          response: err(jsonProtocolError(
+            400,
+            {
+              error: {
+                message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
+                type: 'invalid_request_error',
               },
-              'local',
-            ),
-          } as UpstreamOutcome<Op>,
+            },
+            'local',
+          )),
         };
       }
       return await target(req);

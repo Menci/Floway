@@ -22,13 +22,11 @@ import {
   createHostScope,
   err,
   getHeaders,
+  isStream,
   type HostScope,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
-import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
-import { decodeOpenAICompletionsStream } from '@floway-dev/protocols/openai-completions';
 import {
   stubUpstreamModel,
   stubUpstreamServices,
@@ -36,7 +34,6 @@ import {
 } from '@floway-dev/test-utils';
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 const runUpstreamPipeline = async <Op extends UpstreamOp>(
   pipeline: UpstreamPipeline<Op, UpstreamServices>,
@@ -85,15 +82,15 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
   return { response, background };
 };
 
-describe('composeUpstreamPipeline and parse-response', () => {
-  test('maps pre-header transport failures to http: null and 502 upstream ProtocolError', async () => {
+describe('composeUpstreamPipeline, parse-http-response, and parse-response', () => {
+  test('maps pre-header transport failures to http.head: null and 502 upstream ProtocolError', async () => {
     const pipeline = composeUpstreamPipeline({
       op: 'rerank',
       prepare: ({ upstream }) => ({
         url: `https://${upstream.id}.example.test/rerank`,
         method: 'POST',
         headers: [['content-type', 'application/json']],
-        body: textEncoder.encode('{}'),
+        body: { kind: 'json', value: {} },
       }),
     });
 
@@ -114,17 +111,20 @@ describe('composeUpstreamPipeline and parse-response', () => {
       services,
     );
 
-    expect(response.http).toBeNull();
-    expect(response.outcome.kind).toBe('error');
-    if (response.outcome.kind === 'error') {
-      expect(response.outcome.error.source).toBe('upstream');
-      expect(response.outcome.error.status).toBe(502);
-      expect(textDecoder.decode(response.outcome.error.body ?? new Uint8Array())).toContain('ECONNREFUSED');
+    expect(response['http.head']).toBeNull();
+    expect(response.response.ok).toBe(false);
+    if (!response.response.ok) {
+      expect(response.response.error.source).toBe('upstream');
+      expect(response.response.error.status).toBe(502);
+      expect(response.response.error.body).toMatchObject({ kind: 'text' });
+      if (response.response.error.body.kind === 'text') {
+        expect(response.response.error.body.text).toContain('ECONNREFUSED');
+      }
     }
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('preserves already-received HttpResponseHead on post-header body abort', async () => {
+  test('preserves already-received HttpResponseHead on post-header body abort with local error source', async () => {
     const controller = new AbortController();
     const pipeline = composeUpstreamPipeline({
       op: 'rerank',
@@ -132,7 +132,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         url: 'https://api.example.test/rerank',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
       }),
     });
 
@@ -167,76 +167,95 @@ describe('composeUpstreamPipeline and parse-response', () => {
       { signal: controller.signal },
     );
 
-    expect(response.http).not.toBeNull();
-    expect(response.http!.status).toBe(200);
-    expect(getHeaders(response.http!.headers, 'x-request-id')).toEqual(['req-post-header']);
-    expect(response.outcome.kind).toBe('error');
-    if (response.outcome.kind === 'error') {
-      expect(response.outcome.error.source).toBe('upstream');
-      expect(response.outcome.error.status).toBe(502);
+    expect(response['http.head']).not.toBeNull();
+    expect(response['http.head']!.status).toBe(200);
+    expect(getHeaders(response['http.head']!.headers, 'x-request-id')).toEqual(['req-post-header']);
+    expect(response.response.ok).toBe(false);
+    if (!response.response.ok) {
+      expect(response.response.error.source).toBe('local');
+      expect(response.response.error.body).toEqual({ kind: 'text', text: 'client disconnected' });
     }
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('truncates oversized non-SSE bodies into a 1024-char diagnostic snippet and discards the remaining stream cleanly', async () => {
-    let readerCancelled = false;
-    const pipeline = composeUpstreamPipeline({
+  test('truncates oversized non-SSE bodies into a 1024-char diagnostic snippet and discards unexpected SSE on scalar ops cleanly', async () => {
+    const chatPipeline = composeUpstreamPipeline({
       op: 'openaiChatCompletions',
       prepare: () => ({
         url: 'https://api.example.test/v1/chat/completions',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
       }),
-      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
-    const services = stubUpstreamServices({
-      fetcher: () => async () => {
-        let sent = 0;
-        const stream = new ReadableStream<Uint8Array>({
-          pull(ctrl) {
-            sent += 1;
-            if (sent === 1) {
-              ctrl.enqueue(textEncoder.encode(`<html><body>${'E'.repeat(20_000)}</body></html>`));
-            }
-            // Keep stream open until snippet truncation discards it.
-          },
-          cancel() {
-            readerCancelled = true;
-          },
-        });
-        return new Response(stream, {
-          status: 200,
-          headers: { 'content-type': 'text/html' },
-        });
-      },
+    const htmlServices = stubUpstreamServices({
+      fetcher: () => async () => new Response(`<html><body>${'E'.repeat(20_000)}</body></html>`, {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      }),
     });
 
     const { response, background } = await runUpstreamPipeline(
-      pipeline,
+      chatPipeline,
       {
         'http.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
       },
-      services,
+      htmlServices,
     );
 
-    expect(response.http?.status).toBe(200);
-    expect(response.outcome.kind).toBe('error');
-    if (response.outcome.kind === 'error') {
-      expect(response.outcome.error.source).toBe('upstream');
-      expect(response.outcome.error.status).toBe(502);
-      const message = textDecoder.decode(response.outcome.error.body ?? new Uint8Array());
-      expect(message).toContain('text/html');
-      expect(message).toContain('<html><body>EEEE');
-      expect(message).toContain('...[truncated]');
-      expect(message).not.toContain('<unreadable>');
+    expect(response['http.head']?.status).toBe(200);
+    expect(response.response.ok).toBe(false);
+    if (!response.response.ok) {
+      expect(response.response.error.source).toBe('upstream');
+      expect(response.response.error.status).toBe(502);
+      expect(response.response.error.body.kind).toBe('text');
+      if (response.response.error.body.kind === 'text') {
+        expect(response.response.error.body.text).toContain('text/html');
+        expect(response.response.error.body.text).toContain('<html><body>EEEE');
+        expect(response.response.error.body.text).toContain('...[truncated]');
+      }
     }
-    expect(readerCancelled).toBe(true);
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
+
+    // Scalar-only op receiving unexpected 200 text/event-stream must discard the SSE resource cleanly.
+    let scalarSseCancelled = false;
+    const embeddingsPipeline = composeUpstreamPipeline({
+      op: 'openaiEmbeddings',
+      prepare: () => ({
+        url: 'https://api.example.test/v1/embeddings',
+        method: 'POST',
+        headers: [],
+        body: { kind: 'none' },
+      }),
+    });
+    const sseServices = stubUpstreamServices({
+      fetcher: () => async () => new Response(
+        new ReadableStream<Uint8Array>({
+          cancel() {
+            scalarSseCancelled = true;
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
+    });
+
+    const scalarRun = await runUpstreamPipeline(
+      embeddingsPipeline,
+      {
+        'http.headers': [],
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel(),
+        payload: { model: 'm', input: 'hi' },
+      },
+      sseServices,
+    );
+    expect(scalarRun.response.response.ok).toBe(false);
+    expect(scalarSseCancelled).toBe(true);
+    expect(scalarRun.background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
   test('completes stream immediately on [DONE] and message_stop while HTTP body stays open, discarding remaining stream with zero custody leak', async () => {
@@ -247,9 +266,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
         url: 'https://api.example.test/v1/chat/completions',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
       }),
-      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const chatServices = stubUpstreamServices({
@@ -289,9 +307,9 @@ describe('composeUpstreamPipeline and parse-response', () => {
       chatServices,
       {
         onResponse: async (res, host) => {
-          expect(res.outcome.kind).toBe('stream');
-          if (res.outcome.kind !== 'stream') return;
-          for await (const item of host.open(res.outcome.stream)) {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value)) {
             expect(item.ok).toBe(true);
             if (item.ok) chatEvents.push(item.value);
           }
@@ -310,9 +328,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
         url: 'https://api.example.test/v1/messages',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
       }),
-      decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
     });
 
     const anthropicServices = stubUpstreamServices({
@@ -354,9 +371,9 @@ describe('composeUpstreamPipeline and parse-response', () => {
       anthropicServices,
       {
         onResponse: async (res, host) => {
-          expect(res.outcome.kind).toBe('stream');
-          if (res.outcome.kind !== 'stream') return;
-          for await (const item of host.open(res.outcome.stream)) {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value)) {
             expect(item.ok).toBe(true);
             if (item.ok) anthropicEvents.push(item.value.type);
           }
@@ -376,9 +393,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
         url: 'https://api.example.test/v1/chat/completions',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
       }),
-      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const services = stubUpstreamServices({
@@ -400,9 +416,9 @@ describe('composeUpstreamPipeline and parse-response', () => {
       services,
       {
         onResponse: async (res, host) => {
-          expect(res.outcome.kind).toBe('stream');
-          if (res.outcome.kind !== 'stream') return;
-          for await (const item of host.open(res.outcome.stream)) {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value)) {
             items.push(item);
           }
         },
@@ -426,7 +442,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
           url: 'https://api.example.test/v1/embeddings',
           method: 'POST',
           headers: req['http.headers'],
-          body: null,
+          body: { kind: 'none' },
           usageModelKey: 'dispatched-variant-model',
         };
       },
@@ -459,7 +475,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       ['X-Custom-Trace', 'trace-1'],
     ]);
     expect(filteredRun.response.usageModelKey).toBe('dispatched-variant-model');
-    expect(filteredRun.response.outcome).toEqual({ kind: 'result', value: { data: [] } });
+    expect(filteredRun.response.response).toEqual({ ok: true, value: { data: [] } });
 
     // When dispatched key matches model.upstreamModelId, usageModelKey is omitted.
     const sameKeyRun = await runUpstreamPipeline(
@@ -474,7 +490,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
     );
     expect('usageModelKey' in sameKeyRun.response).toBe(false);
 
-    // On error outcomes, usageModelKey is omitted even when prepare supplied a different key.
+    // On error responses, usageModelKey is omitted even when prepare supplied a different key.
     const errorServices = stubUpstreamServices({
       fetcher: () => async () => new Response('{"error":"bad"}', {
         status: 400,
@@ -491,7 +507,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
       errorServices,
     );
-    expect(errorRun.response.outcome.kind).toBe('error');
+    expect(errorRun.response.response.ok).toBe(false);
     expect('usageModelKey' in errorRun.response).toBe(false);
 
     // Without header filter stage, inbound headers pass straight into prepare unchanged.
@@ -504,7 +520,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
           url: 'https://api.example.test/v1/embeddings',
           method: 'POST',
           headers: [['content-type', 'application/json']],
-          body: null,
+          body: { kind: 'none' },
         };
       },
     });
@@ -542,11 +558,11 @@ describe('composeUpstreamPipeline and parse-response', () => {
       }),
     );
     expect(fetchCalled).toBe(false);
-    expect(rejectRun.response.http).toBeNull();
-    expect(rejectRun.response.outcome.kind).toBe('error');
-    if (rejectRun.response.outcome.kind === 'error') {
-      expect(rejectRun.response.outcome.error.source).toBe('local');
-      expect(rejectRun.response.outcome.error.status).toBe(400);
+    expect(rejectRun.response['http.head']).toBeNull();
+    expect(rejectRun.response.response.ok).toBe(false);
+    if (!rejectRun.response.response.ok) {
+      expect(rejectRun.response.response.error.source).toBe('local');
+      expect(rejectRun.response.response.error.status).toBe(400);
     }
   });
 
@@ -560,7 +576,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       url: 'https://api.example.test/v1/messages/count_tokens',
       method: 'POST',
       headers: [['content-type', 'application/json']],
-      body: null,
+      body: { kind: 'none' },
       usageModelKey: 'different-dispatched-model',
     } as unknown as PreparedUpstreamHttpRequest<'anthropicMessagesCountTokens'>);
 
@@ -588,7 +604,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       }),
     );
 
-    expect(countRun.response.outcome).toEqual({ kind: 'result', value: { input_tokens: 12 } });
+    expect(countRun.response.response).toEqual({ ok: true, value: { input_tokens: 12 } });
     expect('usageModelKey' in countRun.response).toBe(false);
 
     const alphaSearchPipeline = composeUpstreamPipeline({
@@ -597,7 +613,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         url: 'https://api.example.test/v1/search',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
         usageModelKey: 'different-search-model',
       } as unknown as PreparedUpstreamHttpRequest<'alphaSearch'>),
     });
@@ -615,7 +631,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       }),
     );
 
-    expect(searchRun.response.outcome.kind).toBe('result');
+    expect(searchRun.response.response).toEqual({ ok: true, value: { kind: 'json', value: { results: [] } } });
     expect('usageModelKey' in searchRun.response).toBe(false);
   });
 
@@ -627,9 +643,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
         url: 'https://api.example.test/v1/chat/completions',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
       }),
-      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const services = stubUpstreamServices({
@@ -665,9 +680,9 @@ describe('composeUpstreamPipeline and parse-response', () => {
       services,
       {
         onResponse: async (res, host) => {
-          expect(res.outcome.kind).toBe('stream');
-          if (res.outcome.kind !== 'stream') return;
-          for await (const item of host.open(res.outcome.stream)) {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value)) {
             if (!item.ok) {
               observedErrorKind = item.error.kind;
               break;
@@ -689,9 +704,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
         url: 'https://api.example.test/v1/chat/completions',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
       }),
-      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const services = stubUpstreamServices({
@@ -728,9 +742,9 @@ describe('composeUpstreamPipeline and parse-response', () => {
       services,
       {
         onResponse: async (res, host) => {
-          expect(res.outcome.kind).toBe('stream');
-          if (res.outcome.kind !== 'stream') return;
-          for await (const item of host.open(res.outcome.stream)) {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          for await (const item of host.open(res.response.value)) {
             items.push(item);
           }
         },
@@ -759,9 +773,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
         url: 'https://api.example.test/v1/completions',
         method: 'POST',
         headers: [],
-        body: null,
+        body: { kind: 'none' },
       }),
-      decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
     });
 
     const jsonRun = await runUpstreamPipeline(
@@ -779,7 +792,10 @@ describe('composeUpstreamPipeline and parse-response', () => {
         ),
       }),
     );
-    expect(jsonRun.response.outcome.kind).toBe('result');
+    expect(jsonRun.response.response.ok).toBe(true);
+    if (jsonRun.response.response.ok) {
+      expect(isStream(jsonRun.response.response.value)).toBe(false);
+    }
 
     const streamTexts: string[] = [];
     await runUpstreamPipeline(
@@ -798,9 +814,9 @@ describe('composeUpstreamPipeline and parse-response', () => {
       }),
       {
         onResponse: async (res, host) => {
-          expect(res.outcome.kind).toBe('stream');
-          if (res.outcome.kind !== 'stream') return;
-          for await (const item of host.open(res.outcome.stream)) {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok || !isStream(res.response.value)) return;
+          for await (const item of host.open(res.response.value)) {
             if (item.ok && 'choices' in item.value) streamTexts.push(item.value.choices[0]?.text ?? '');
           }
         },

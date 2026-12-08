@@ -43,6 +43,7 @@ import {
 } from '../common/index.ts';
 import {
   compile,
+  err,
   required,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
@@ -63,8 +64,8 @@ const COUNT_TOKENS_TARGET_REQUEST = {
 } as const;
 
 const COUNT_TOKENS_TARGET_RESPONSE = {
-  http: required,
-  outcome: required,
+  'http.head': required,
+  response: required,
 } as const;
 
 export const createAnthropicMessagesCountTokensEntry = (deps: {
@@ -170,8 +171,8 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
         const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload.body);
         if (prepared.type === 'invalid-request') {
           return {
-            http: null,
-            outcome: { kind: 'error', error: buildWebSearchInvalidRequestError(prepared.message) },
+            'http.head': null,
+            response: err(buildWebSearchInvalidRequestError(prepared.message)),
           };
         }
         if (prepared.payload !== payload.body) {
@@ -192,8 +193,8 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
       if (trip.type === 'input-error') {
         scope.services.dump?.error('gateway', req.candidate.upstream.id);
         return {
-          http: null,
-          outcome: { kind: 'error', error: anthropicMessagesInputError(trip) },
+          'http.head': null,
+          response: err(anthropicMessagesInputError(trip)),
         };
       }
 
@@ -215,8 +216,8 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
       });
       return {
         ...targetRes,
-        http: reshaped.http,
-        outcome: reshaped.outcome,
+        'http.head': reshaped['http.head'],
+        response: reshaped.response,
       };
     },
   });

@@ -25,18 +25,17 @@ import {
   type ChatGPTRequestIdentity,
   type ChatGPTTurnMetadataOptions,
 } from '../../../common/lib/codex-request.ts';
-import { optional, required, transformStream, type HttpHeaders, type Step } from '@floway-dev/pipeline';
-import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
+import { ok, optional, required, transformStream, type HttpHeaders, type Step, type Stream } from '@floway-dev/pipeline';
+import { toCompactPayloadShape, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
-  encodeJsonBody,
-  streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   upstreamOpSpaces,
+  type HttpRequestBody,
   type UpstreamModel,
-  type UpstreamOutcome,
   type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
+  type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 type ChatGPTResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
@@ -86,7 +85,7 @@ const buildChatGPTOpenAIResponsesCompactBody = (
 interface PreparedChatGPTResponsesWire {
   readonly url: string;
   readonly headers: HttpHeaders;
-  readonly body: Uint8Array;
+  readonly body: HttpRequestBody;
   readonly movedFields: ChatGPTResponsesLiteRequest['movedFields'];
 }
 
@@ -136,13 +135,13 @@ const prepareChatGPTResponsesWire = (args: {
       turnMetadataJson: turnMetadataJson.header,
       responsesLite,
     }),
-    body: encodeJsonBody(wireBody),
+    body: { kind: 'json', value: wireBody },
     movedFields: encoded?.movedFields ?? {},
   };
 };
 
-// Prepares Codex Responses / Compact wire bytes and headers once above
-// `auth-retry` so a 401 retry reuses the exact encoded bytes and request
+// Prepares Codex Responses / Compact wire body and headers once above
+// `auth-retry` so a 401 retry reuses the exact body payload and request
 // identity. On streaming Responses success, wraps the event stream to restore
 // Lite-moved fields and recover terminal output omissions.
 export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp>(
@@ -163,11 +162,11 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
       provides: {
-        outcome: required,
+        response: required,
         usageModelKey: optional,
       },
     },
@@ -190,10 +189,11 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
         'http.body': prepared.body,
       });
 
-      let outcome: UpstreamOutcome<Op> = res.outcome;
-      if (op === 'openaiResponses' && outcome.kind === 'stream') {
+      let response = res.response;
+      if (op === 'openaiResponses' && response.ok) {
+        const stream = response.value as Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
         const hasMovedFields = Object.keys(prepared.movedFields).length > 0;
-        const wrapped = transformStream(scope, outcome.stream, reader => (async function* () {
+        const wrapped = transformStream(scope, stream, reader => (async function* () {
           try {
             const projected = hasMovedFields
               ? projectMovedChatGPTResponsesFields(reader, prepared.movedFields)
@@ -206,14 +206,14 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
             reader.discard();
           }
         })());
-        outcome = streamOutcome(wrapped) as UpstreamOutcome<Op>;
+        response = ok(wrapped) as UpstreamResponse<Op>['response'];
       }
 
       const dispatchedModelKey = req.model.id;
-      const emitUsageModelKey = dispatchedModelKey !== req.model.upstreamModelId && outcome.kind !== 'error';
+      const emitUsageModelKey = dispatchedModelKey !== req.model.upstreamModelId && response.ok;
       return {
         ...res,
-        outcome,
+        response,
         ...(emitUsageModelKey ? { usageModelKey: dispatchedModelKey } : {}),
       };
     },

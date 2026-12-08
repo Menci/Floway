@@ -24,7 +24,7 @@ import {
   makeTestCandidate,
   TEST_SERVER_SECRET,
 } from '../../common/test-fixtures.ts';
-import { compile, createHostScope, createStream, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
+import { compile, createHostScope, createStream, defineSpace, err, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -161,32 +161,32 @@ describe('chat/common domain libraries', () => {
     expect(picker.canServe({ openaiEmbeddings: {} })).toBe(false);
 
     const okCount = reshapeTranslatedCountTokens<'anthropicMessagesCountTokens', 'geminiGenerateContentCountTokens'>(
-      { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'result', value: { totalTokens: 123 } } },
+      { 'http.head': { status: 200, headers: [] }, response: ok({ totalTokens: 123 }) },
       {
         translateError: () => undefined,
         extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(okCount.outcome).toEqual({ kind: 'result', value: { input_tokens: 123 } });
+    expect(okCount.response).toEqual(ok({ input_tokens: 123 }));
 
     const badCount = reshapeTranslatedCountTokens<'anthropicMessagesCountTokens', 'geminiGenerateContentCountTokens'>(
-      { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'result', value: { totalTokens: 'oops' } } },
+      { 'http.head': { status: 200, headers: [] }, response: ok({ totalTokens: 'oops' }) },
       {
         translateError: () => undefined,
         extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(badCount.outcome.kind).toBe('error');
-    if (badCount.outcome.kind === 'error') {
-      expect(badCount.outcome.error.status).toBe(502);
+    expect(badCount.response.ok).toBe(false);
+    if (!badCount.response.ok) {
+      expect(badCount.response.error.status).toBe(502);
     }
 
     const translatedErr = reshapeTranslatedCountTokens<'anthropicMessagesCountTokens', 'geminiGenerateContentCountTokens'>(
       {
-        http: { status: 400, statusText: 'Bad Request', headers: [] },
-        outcome: { kind: 'error', error: jsonProtocolError(400, { error: { message: 'bad' } }, 'upstream') },
+        'http.head': { status: 400, headers: [] },
+        response: err(jsonProtocolError(400, { error: { message: 'bad' } }, 'upstream')),
       },
       {
         translateError: status => ({
@@ -198,11 +198,14 @@ describe('chat/common domain libraries', () => {
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(translatedErr.outcome.kind).toBe('error');
-    if (translatedErr.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(translatedErr.outcome.error.body!))).toEqual({
-        type: 'error',
-        error: { message: 'translated-bad' },
+    expect(translatedErr.response.ok).toBe(false);
+    if (!translatedErr.response.ok) {
+      expect(translatedErr.response.error.body).toEqual({
+        kind: 'json',
+        value: {
+          type: 'error',
+          error: { message: 'translated-bad' },
+        },
       });
     }
   });

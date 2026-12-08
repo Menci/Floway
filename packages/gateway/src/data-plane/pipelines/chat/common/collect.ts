@@ -1,11 +1,12 @@
-import type {
-  Scope,
-  Stream,
+import {
+  err,
+  ok,
+  type Result,
+  type Scope,
+  type Stream,
 } from '@floway-dev/pipeline';
 import type {
   ProtocolError,
-  UpstreamErrorOutcome,
-  UpstreamResultOutcome,
   UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -28,32 +29,32 @@ export const collectStream = async <TEvent, TResult>(
   stream: Stream<TEvent, UpstreamStreamError>,
   collector: StreamCollector<TEvent, TResult>,
   onStreamError: (error: UpstreamStreamError) => ProtocolError,
-): Promise<UpstreamResultOutcome<TResult> | UpstreamErrorOutcome> => {
+): Promise<Result<TResult, ProtocolError>> => {
   const reader = scope.open(stream);
   try {
-    let errorOutcome: UpstreamErrorOutcome | null = null;
+    let collectedError: ProtocolError | null = null;
     for await (const item of reader) {
       if (!item.ok) {
         while (!(await reader.next()).done) {
           // Drain past terminal Err to native EOF so egress settles synchronously.
         }
-        return errorOutcome ?? { kind: 'error', error: onStreamError(item.error) };
+        return err(collectedError ?? onStreamError(item.error));
       }
-      if (errorOutcome !== null) continue;
+      if (collectedError !== null) continue;
       const step = collector.push(item.value);
       if (step.kind === 'done') {
         reader.discard();
-        return { kind: 'result', value: step.value };
+        return ok(step.value);
       }
       if (step.kind === 'error') {
-        errorOutcome = { kind: 'error', error: step.error };
+        collectedError = step.error;
       }
     }
-    if (errorOutcome !== null) return errorOutcome;
+    if (collectedError !== null) return err(collectedError);
     const final = collector.finish();
     return final.kind === 'done'
-      ? { kind: 'result', value: final.value }
-      : { kind: 'error', error: final.error };
+      ? ok(final.value)
+      : err(final.error);
   } catch (error) {
     reader.discard();
     throw error;

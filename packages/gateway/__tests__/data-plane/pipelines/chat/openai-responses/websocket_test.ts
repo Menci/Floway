@@ -121,7 +121,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       onGenerate: async ({ payload }) => {
         seenPayloads.push(payload);
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({
               text: seenPayloads.length === 1 ? 'WS turn 1' : 'WS turn 2',
@@ -183,7 +183,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     const plugin = createStubResponsesPlugin({
       onGenerate: async () => {
         upstreamCalls += 1;
-        return { outcome: { kind: 'events', events: makeSimpleResponseEvents().map(e => ok(e)) } };
+        return { response: { kind: 'events', events: makeSimpleResponseEvents().map(e => ok(e)) } };
       },
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
@@ -221,7 +221,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         seenPayloads.push(payload);
         if (seenPayloads.length === 1) {
           return {
-            outcome: {
+            response: {
               kind: 'generator',
               async *create() {
                 const base: OpenAIResponsesResultEx = {
@@ -261,7 +261,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
           };
         }
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({ text: 'Recovered after interrupt', messageId: 'msg_after_int' }).map(e => ok(e)),
           },
@@ -338,7 +338,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
           throw new Error('pre-header ws panic');
         }
         return {
-          outcome: {
+          response: {
             kind: 'generator',
             async *create() {
               const events = makeSimpleResponseEvents({ text: 'after ws keepalive', messageId: 'msg_ka_1' });

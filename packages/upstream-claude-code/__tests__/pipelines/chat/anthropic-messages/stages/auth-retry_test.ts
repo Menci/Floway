@@ -6,7 +6,7 @@ import type {
   ClaudeCodeAccountCredential,
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
-import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { err, getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
@@ -99,7 +99,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -111,10 +111,10 @@ describe('claudeCodeAuthAndRetryStage', () => {
     });
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response.http).toBeNull();
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      expect(result.response.outcome.error.status).toBe(503);
+    expect(result.response['http.head']).toBeNull();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.status).toBe(503);
     }
   });
 
@@ -144,7 +144,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -156,11 +156,11 @@ describe('claudeCodeAuthAndRetryStage', () => {
     });
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response.http).toBeNull();
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      expect(result.response.outcome.error.status).toBe(429);
-      expect(getHeader(result.response.outcome.error.headers ?? [], 'retry-after')).toBeTruthy();
+    expect(result.response['http.head']).toBeNull();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.status).toBe(429);
+      expect(getHeader(result.response.response.error.headers ?? [], 'retry-after')).toBeTruthy();
     }
   });
 
@@ -181,7 +181,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -197,36 +197,30 @@ describe('claudeCodeAuthAndRetryStage', () => {
 
         if (observedBearers.length === 1) {
           return {
-            http: { status: 401, statusText: 'Unauthorized', headers: [['content-type', 'application/json']] as HttpHeaders },
-            outcome: {
-              kind: 'error' as const,
-              error: {
-                status: 401,
-                source: 'upstream' as const,
-                body: new TextEncoder().encode(JSON.stringify({ error: { type: 'authentication_error', message: 'expired' } })),
-              },
-            },
+            'http.head': { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
+            response: err({
+              status: 401,
+              source: 'upstream' as const,
+              body: { kind: 'json' as const, value: { error: { type: 'authentication_error', message: 'expired' } } },
+            }),
           };
         }
 
         expect(childSignals[0]!.aborted).toBe(true);
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] as HttpHeaders },
-          outcome: {
-            kind: 'error' as const,
-            error: { status: 200, source: 'upstream' as const, body: null },
-          },
+          'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders },
+          response: err({ status: 200, source: 'upstream' as const, body: { kind: 'none' as const } }),
         };
       },
     });
 
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_new']);
-    expect(result.response.http?.status).toBe(200);
+    expect(result.response['http.head']?.status).toBe(200);
     expect(currentState().accounts[0].accessToken?.token).toBe('at_new');
     expect(currentState().accounts[0].refreshToken).toBe('rt_v2');
   });
 
-  test('OAuth /v1/oauth/token 429 + Retry-After converts to failover-eligible ProtocolError with http: null', async () => {
+  test('OAuth /v1/oauth/token 429 + Retry-After converts to failover-eligible ProtocolError with http.head: null', async () => {
     seedAccount({ accessToken: null });
     const raw429 = { error: 'rate_limit_error', error_description: 'Token endpoint limited' };
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify(raw429), {
@@ -241,7 +235,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -253,14 +247,14 @@ describe('claudeCodeAuthAndRetryStage', () => {
     });
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response.http).toBeNull();
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      const { error } = result.response.outcome;
+    expect(result.response['http.head']).toBeNull();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      const { error } = result.response.response;
       expect(error.source).toBe('upstream');
       expect(error.status).toBe(429);
       expect(getHeader(error.headers ?? [], 'retry-after')).toBe('55');
-      expect(JSON.parse(new TextDecoder().decode(error.body!))).toEqual(raw429);
+      expect(error.body).toEqual({ kind: 'json', value: raw429 });
     }
     expect(currentState().accounts[0].state).toBe('active');
   });
@@ -278,7 +272,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -289,21 +283,18 @@ describe('claudeCodeAuthAndRetryStage', () => {
       next: async (_childReq, childScope) => {
         firstChildSignal = childScope.signal;
         return {
-          http: { status: 401, statusText: 'Unauthorized', headers: [] as HttpHeaders },
-          outcome: {
-            kind: 'error' as const,
-            error: { status: 401, source: 'upstream' as const, body: null },
-          },
+          'http.head': { status: 401, headers: [] as HttpHeaders },
+          response: err({ status: 401, source: 'upstream' as const, body: { kind: 'none' as const } }),
         };
       },
     });
 
     expect(firstChildSignal.aborted).toBe(true);
-    expect(result.response.http).toBeNull();
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      expect(result.response.outcome.error.status).toBe(429);
-      expect(getHeader(result.response.outcome.error.headers ?? [], 'retry-after')).toBe('12');
+    expect(result.response['http.head']).toBeNull();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.status).toBe(429);
+      expect(getHeader(result.response.response.error.headers ?? [], 'retry-after')).toBe('12');
     }
   });
 
@@ -317,16 +308,13 @@ describe('claudeCodeAuthAndRetryStage', () => {
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
     const nextSpy = vi.fn(async () => ({
-      http: { status: 401, statusText: 'Unauthorized', headers: [['x-req', '1']] as HttpHeaders },
-      outcome: {
-        kind: 'error' as const,
-        error: {
-          status: 401,
-          source: 'upstream' as const,
-          headers: [['x-req', '1']] as HttpHeaders,
-          body: new TextEncoder().encode(JSON.stringify({ error: { type: 'authentication_error', message: 'still expired' } })),
-        },
-      },
+      'http.head': { status: 401, headers: [['x-req', '1']] as HttpHeaders },
+      response: err({
+        status: 401,
+        source: 'upstream' as const,
+        headers: [['x-req', '1']] as HttpHeaders,
+        body: { kind: 'json' as const, value: { error: { type: 'authentication_error', message: 'still expired' } } },
+      }),
     }));
 
     const result = await runStepStageContract({
@@ -335,7 +323,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -348,7 +336,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(nextSpy).toHaveBeenCalledTimes(1);
-    expect(result.response.http?.status).toBe(401);
+    expect(result.response['http.head']?.status).toBe(401);
     expect(currentState().accounts[0].accessToken?.token).toBe('at_fresh');
   });
 });

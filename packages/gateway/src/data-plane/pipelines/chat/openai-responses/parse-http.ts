@@ -1,48 +1,35 @@
 import { openaiResponsesInputProtocolError } from './space.ts';
 import { gatewayHttpSpaces } from '../../common/space.ts';
 import { required } from '@floway-dev/pipeline';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   canonicalizeOpenAIResponsesPayload,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import type { ProtocolError } from '@floway-dev/upstream';
-
-const utf8Decoder = new TextDecoder();
+import type { HttpRequestBody, ProtocolError } from '@floway-dev/upstream';
 
 export type ParsedOpenAIResponsesRequestBody =
   | { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload }
   | { readonly ok: false; readonly error: ProtocolError };
 
-// Parses an inbound HTTP OpenAI Responses JSON body with standard `JSON.parse`
-// and canonicalizes shorthand EasyInputMessage entries.
+// Validates a pre-parsed inbound HTTP OpenAI Responses JSON body and
+// canonicalizes shorthand EasyInputMessage entries.
 export const parseOpenAIResponsesJsonBody = (
-  body: Uint8Array | null,
+  body: HttpRequestBody,
 ): ParsedOpenAIResponsesRequestBody => {
-  if (body === null || body.byteLength === 0) {
+  if (body.kind !== 'json' || !isJsonObject(body.value)) {
     return {
       ok: false,
       error: openaiResponsesInputProtocolError({
-        message: 'OpenAI Responses request body must be a JSON object.',
+        message: body.kind === 'text' || body.kind === 'multipart'
+          ? 'OpenAI Responses request body must be valid JSON.'
+          : 'OpenAI Responses request body must be a JSON object.',
         param: null,
         code: 'invalid_json',
       }),
     };
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(utf8Decoder.decode(body)) as unknown;
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return {
-      ok: false,
-      error: openaiResponsesInputProtocolError({
-        message: `OpenAI Responses request body must be valid JSON: ${detail}`,
-        param: null,
-        code: 'invalid_json',
-      }),
-    };
-  }
-  const canonical = canonicalizeOpenAIResponsesPayload(parsed);
+  const canonical = canonicalizeOpenAIResponsesPayload(body.value);
   if (!('input' in canonical)) {
     return {
       ok: false,
@@ -68,8 +55,7 @@ export const parseOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.s
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -84,8 +70,10 @@ export const parseOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.s
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       return {
-        'http.status': parsed.error.status ?? 400,
-        'http.headers': parsed.error.headers ?? [['content-type', 'application/json']],
+        'http.head': {
+          status: parsed.error.status ?? 400,
+          headers: parsed.error.headers ?? [['content-type', 'application/json']],
+        },
         'http.body': parsed.error.body,
       };
     }

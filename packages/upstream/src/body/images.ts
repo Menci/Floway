@@ -1,6 +1,6 @@
 import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from './image-data-url.ts';
-import { encodeJsonBody } from './json.ts';
-import { encodeMultipartFormData, type MultipartFormEntry, type SerializedHttpBody, type UploadedFile } from './multipart.ts';
+import type { UploadedFile } from './multipart.ts';
+import type { HttpMultipartPart, HttpRequestBody } from '../pipeline/http.ts';
 import type { OpenAIImageEditReference } from '@floway-dev/protocols/openai-images';
 
 // Each source stores one authoritative representation. Multipart requires
@@ -65,7 +65,7 @@ export const serializeOpenAIImagesEditsJsonPayload = (
   };
 };
 
-const serializeMultipartBody = (request: OpenAIImagesEditsRequest, model: string): SerializedHttpBody | null => {
+const buildMultipartParts = (request: OpenAIImagesEditsRequest, model: string): HttpMultipartPart[] | null => {
   const sources = [...request.images, ...(request.mask === undefined ? [] : [request.mask])];
   const compatibleSources = sources.every(source =>
     source.type === 'upload'
@@ -83,25 +83,25 @@ const serializeMultipartBody = (request: OpenAIImagesEditsRequest, model: string
   const mask = request.mask === undefined ? undefined : toUploadedFile(request.mask, images.length);
   if (mask === null) return null;
 
-  const entries: MultipartFormEntry[] = [];
+  const parts: HttpMultipartPart[] = [];
   for (const [name, value] of Object.entries(request.parameters)) {
-    entries.push({ name, value: String(value) });
+    parts.push({ name, value: String(value) });
   }
   const imageField = images.length === 1 ? 'image' : 'image[]';
-  for (const image of images) entries.push({ name: imageField, value: image });
-  if (mask !== undefined) entries.push({ name: 'mask', value: mask });
-  entries.push({ name: 'model', value: model });
-  return encodeMultipartFormData(entries);
+  for (const image of images) parts.push({ name: imageField, value: image });
+  if (mask !== undefined) parts.push({ name: 'mask', value: mask });
+  parts.push({ name: 'model', value: model });
+  return parts;
 };
 
 export const serializeOpenAIImagesEditsRequest = (
   request: OpenAIImagesEditsRequest,
   model: string,
-): SerializedHttpBody => {
-  const multipart = serializeMultipartBody(request, model);
-  if (multipart !== null) return multipart;
+): HttpRequestBody => {
+  const parts = buildMultipartParts(request, model);
+  if (parts !== null) return { kind: 'multipart', parts };
   return {
-    body: encodeJsonBody(serializeOpenAIImagesEditsJsonPayload(request, model)),
-    contentType: 'application/json',
+    kind: 'json',
+    value: serializeOpenAIImagesEditsJsonPayload(request, model),
   };
 };

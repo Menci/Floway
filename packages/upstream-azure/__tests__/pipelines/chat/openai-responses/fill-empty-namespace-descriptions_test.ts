@@ -4,7 +4,7 @@ import {
   fillEmptyNamespaceDescriptionsCompactStage,
   fillEmptyNamespaceDescriptionsStage,
 } from '../../../../src/pipelines/chat/openai-responses/fill-empty-namespace-descriptions.ts';
-import { required } from '@floway-dev/pipeline';
+import { err, required } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesCompactPayload,
   CanonicalOpenAIResponsesPayload,
@@ -20,9 +20,9 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
       space: upstreamOpSpaces.openaiResponses,
       stage: fillEmptyNamespaceDescriptionsStage,
       requestSpec: { payload: required },
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { 'http.head': required, response: required },
       childRequestSpec: { payload: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {
         payload: {
           model: 'gpt-prod',
@@ -55,7 +55,7 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
       services: stubUpstreamServices(),
       next: async req => {
         forwarded = req.payload;
-        return { http: null, outcome: { kind: 'error' as const, error: { source: 'local' as const, status: 400, body: null } } };
+        return { 'http.head': null, response: err({ source: 'local' as const, status: 400, body: { kind: 'none' as const } }) };
       },
     });
 
@@ -87,9 +87,9 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
       space: upstreamOpSpaces.openaiResponsesCompact,
       stage: fillEmptyNamespaceDescriptionsCompactStage,
       requestSpec: { payload: required },
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { 'http.head': required, response: required },
       childRequestSpec: { payload: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {
         payload: {
           model: 'gpt-prod',
@@ -108,7 +108,7 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
       services: stubUpstreamServices(),
       next: async req => {
         forwarded = req.payload;
-        return { http: null, outcome: { kind: 'error' as const, error: { source: 'local' as const, status: 400, body: null } } };
+        return { 'http.head': null, response: err({ source: 'local' as const, status: 400, body: { kind: 'none' as const } }) };
       },
     });
 

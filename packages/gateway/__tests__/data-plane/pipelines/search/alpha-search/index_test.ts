@@ -24,18 +24,21 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   createHostScope,
+  ok,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
-  encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
-  type UpstreamOutcome,
+  type HttpResponseHead,
+  type ProtocolError,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -153,8 +156,8 @@ const createMockAlphaSearchPlugin = (
     headers: HttpHeaders;
     payload: Record<string, unknown>;
   }) => {
-    http: { status: number; statusText: string; headers: [string, string][] } | null;
-    outcome: UpstreamOutcome<'alphaSearch'>;
+    'http.head': HttpResponseHead | null;
+    response: Result<UpstreamProtocolResponse<'alphaSearch'>, ProtocolError>;
     usageModelKey?: string;
   },
 ): UpstreamPlugin => {
@@ -291,9 +294,8 @@ describe('pipelines/search/alpha-search', () => {
       capturedHeaders = headers;
       capturedPayload = payload;
       return {
-        http: {
+        'http.head': {
           status: 200,
-          statusText: 'OK',
           headers: [
             ['content-type', 'application/json'],
             ['x-codex-trace', 'alpha-1'],
@@ -301,10 +303,10 @@ describe('pipelines/search/alpha-search', () => {
             ['set-cookie', 'session=drop-me'],
           ],
         },
-        outcome: {
-          kind: 'result',
-          value: encodeJsonBody({ encrypted_output: 'opaque', output: 'passthrough result' }),
-        },
+        response: ok({
+          kind: 'json',
+          value: { encrypted_output: 'opaque', output: 'passthrough result' },
+        }),
         // Non-billable dispatch must strip any emitted usageModelKey.
         usageModelKey: 'should-not-bill',
       };
@@ -366,7 +368,7 @@ describe('pipelines/search/alpha-search', () => {
     host.close();
 
     await Promise.all([...bg, ...subBg]);
-    expect(subRes.outcome.kind).toBe('result');
+    expect(subRes.response.ok).toBe(true);
     expect('usageModelKey' in subRes).toBe(false);
     expect(await env.repo.usage.listAll()).toHaveLength(0);
     expect(await env.repo.performance.listAll()).toHaveLength(0);

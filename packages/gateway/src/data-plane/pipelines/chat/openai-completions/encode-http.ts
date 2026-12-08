@@ -1,14 +1,15 @@
 import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
 import {
   filterResponseHeaders,
   gatewayHttpSpaces,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
-  wrapSseByteStream,
+  wrapSseStream,
   type GatewayServices,
 } from '../../common/index.ts';
 import {
+  isStream,
   required,
   setHeader,
   type HttpHeaders,
@@ -19,11 +20,12 @@ import {
   isOpenAIUsageOnlyEventShape,
   sseCommentFrame,
   sseFrame,
+  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
 import {
-  encodeJsonBody,
   jsonProtocolError,
+  sseHttpBody,
   toInternalDebugError,
   type HttpResponseHead,
   type ProtocolError,
@@ -31,9 +33,8 @@ import {
 
 export type { OpenAICompletionsDelivery } from '../../common/index.ts';
 
-const textEncoder = new TextEncoder();
-const KEEP_ALIVE_BYTES = textEncoder.encode(serializeSseFrame(sseCommentFrame('keepalive')));
-const DONE_BYTES = textEncoder.encode(serializeSseFrame(sseFrame('[DONE]')));
+const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
+const DONE_FRAME = sseFrame('[DONE]');
 
 export const openaiCompletionsGatewayError = (status: number, message: string): ProtocolError =>
   jsonProtocolError(status, { error: { message, type: 'invalid_request_error' } }, 'local');
@@ -50,14 +51,14 @@ export const openaiCompletionsPanicResponse = (error: unknown): Response =>
 const encodeOpenAISseFailure = (
   error: unknown,
   dump: GatewayServices['dump'],
-): Uint8Array => {
+): SseWritableFrame => {
   const payload = openaiInternalErrorPayload(toInternalDebugError(error));
   dump?.frame(eventFrame(payload));
-  return textEncoder.encode(serializeSseFrame(sseFrame(JSON.stringify(payload))));
+  return sseFrame(JSON.stringify(payload));
 };
 
-const jsonHeadersFromUpstream = (http: HttpResponseHead | null): HttpHeaders => {
-  const filtered = http === null ? [] : filterResponseHeaders(http.headers, { stripContentType: true });
+const jsonHeadersFromUpstream = (head: HttpResponseHead | null): HttpHeaders => {
+  const filtered = head === null ? [] : filterResponseHeaders(head.headers, { stripContentType: true });
   return setHeader(filtered, 'content-type', 'application/json');
 };
 
@@ -78,24 +79,23 @@ export const createEncodeOpenAICompletionsHttpStage = (
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'upstream.head': required,
+        response: required,
       },
-      consumes: ['http', 'outcome'],
+      consumes: ['upstream.head', 'response'],
       provides: {
-        'http.status': required,
-        'http.headers': required,
+        'http.head': required,
         'http.body': required,
       },
     },
     execute: async (req, scope) => {
       const { delivery, ...nextReq } = req;
       const res = await scope.next(nextReq);
-      const { http, outcome, ...restRes } = res;
+      const { 'upstream.head': upstreamHead, response, ...restRes } = res;
 
-      if (outcome.kind === 'error') {
-        const rendered = renderUpstreamErrorResponse(outcome.error, {
-          http,
+      if (!response.ok) {
+        const rendered = renderUpstreamErrorResponse(response.error, {
+          head: upstreamHead,
           wrapNonJson: (text, status) => ({
             error: {
               message: text.trim() || `Upstream returned HTTP ${status}.`,
@@ -105,25 +105,26 @@ export const createEncodeOpenAICompletionsHttpStage = (
         });
         return {
           ...restRes,
-          'http.status': rendered.status,
-          'http.headers': rendered.headers,
+          'http.head': rendered.head,
           'http.body': rendered.body,
         };
       }
 
-      if (outcome.kind === 'result') {
+      if (!isStream(response.value)) {
         return {
           ...restRes,
-          'http.status': http?.status ?? 200,
-          'http.headers': jsonHeadersFromUpstream(http),
-          'http.body': encodeJsonBody(outcome.value),
+          'http.head': {
+            status: upstreamHead?.status ?? 200,
+            headers: jsonHeadersFromUpstream(upstreamHead),
+          },
+          'http.body': { kind: 'json', value: response.value },
         };
       }
 
-      const byteStream = wrapSseByteStream(scope, outcome.stream, () => {
+      const sseStream = wrapSseStream(scope, response.value, () => {
         let sawErrorEvent = false;
         return {
-          keepAliveBytes: KEEP_ALIVE_BYTES,
+          keepAliveFrame: KEEP_ALIVE_FRAME,
           keepAliveIntervalMs,
           panicLogMessage: 'Mid-stream panic while encoding OpenAI Completions SSE response',
           onEvent: (event, producer) => {
@@ -131,17 +132,17 @@ export const createEncodeOpenAICompletionsHttpStage = (
             if (isOpenAICompletionsErrorEvent(event)) {
               sawErrorEvent = true;
               producer.services.dump?.failed('Upstream SSE reported an error');
-              return [textEncoder.encode(serializeSseFrame(sseFrame(JSON.stringify(event))))];
+              return [sseFrame(JSON.stringify(event))];
             }
             if (!delivery.includeUsageChunk && isOpenAIUsageOnlyEventShape(event)) {
               return [];
             }
-            return [textEncoder.encode(serializeSseFrame(sseFrame(JSON.stringify(event))))];
+            return [sseFrame(JSON.stringify(event))];
           },
           onEof: producer => {
             if (sawErrorEvent) return [];
             producer.services.dump?.frame(doneFrame());
-            return [DONE_BYTES];
+            return [DONE_FRAME];
           },
           onStreamError: (streamError, producer) => [encodeOpenAISseFailure(streamError, producer.services.dump)],
           onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
@@ -150,9 +151,11 @@ export const createEncodeOpenAICompletionsHttpStage = (
 
       return {
         ...restRes,
-        'http.status': http?.status ?? 200,
-        'http.headers': sseResponseHeaders(http),
-        'http.body': byteStream,
+        'http.head': {
+          status: upstreamHead?.status ?? 200,
+          headers: sseResponseHeaders(upstreamHead),
+        },
+        'http.body': sseHttpBody(sseStream),
       };
     },
   });

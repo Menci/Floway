@@ -1,7 +1,7 @@
-import type { HttpTransportError, ProtocolError } from './http.ts';
+import type { DownstreamHttpResponseBody, HttpTransportError } from './http.ts';
 import type { OpenAIAudioTranscriptionRequest } from '../body/audio.ts';
 import type { OpenAIImagesEditsRequest } from '../body/images.ts';
-import { carryResources, type Stream } from '@floway-dev/pipeline';
+import type { Stream } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
@@ -101,22 +101,22 @@ export interface UpstreamOpMap {
   readonly openaiAudioTranscriptions: {
     readonly request: OpenAIAudioTranscriptionRequest;
     readonly event: OpenAIAudioTranscriptionStreamItem;
-    readonly result: Uint8Array;
+    readonly result: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
   };
   readonly rerank: {
     readonly request: CanonicalRerankRequest;
     readonly event: never;
-    readonly result: Uint8Array;
+    readonly result: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
   };
   readonly decision: {
     readonly request: CanonicalDecisionRequest;
     readonly event: never;
-    readonly result: Uint8Array;
+    readonly result: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
   };
   readonly alphaSearch: {
     readonly request: Record<string, unknown>;
     readonly event: never;
-    readonly result: Uint8Array;
+    readonly result: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
   };
 }
 
@@ -126,32 +126,9 @@ export type UpstreamStreamEvent<Op extends UpstreamOp> = UpstreamOpMap[Op]['even
 export type UpstreamResult<Op extends UpstreamOp> = UpstreamOpMap[Op]['result'];
 export type UpstreamStreamError = ProtocolStreamError<HttpTransportError>;
 
-export type UpstreamOpScalarFormat = 'json' | 'bytes' | null;
-
-type ExpectedScalarFormat<Op extends UpstreamOp> =
-  [UpstreamResult<Op>] extends [never]
-    ? null
-    : [Uint8Array] extends [UpstreamResult<Op>]
-        ? 'bytes'
-        : 'json';
-
-export const UPSTREAM_OP_SCALAR_FORMAT = {
-  openaiChatCompletions: null,
-  openaiResponses: null,
-  openaiResponsesCompact: 'json',
-  anthropicMessages: null,
-  anthropicMessagesCountTokens: 'json',
-  geminiGenerateContent: null,
-  geminiGenerateContentCountTokens: 'json',
-  openaiCompletions: 'json',
-  openaiEmbeddings: 'json',
-  openaiImagesGenerations: 'json',
-  openaiImagesEdits: 'json',
-  openaiAudioTranscriptions: 'bytes',
-  rerank: 'bytes',
-  decision: 'bytes',
-  alphaSearch: 'bytes',
-} as const satisfies { readonly [Op in UpstreamOp]: ExpectedScalarFormat<Op> };
+export type UpstreamProtocolResponse<Op extends UpstreamOp> =
+  | ([UpstreamStreamEvent<Op>] extends [never] ? never : Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>)
+  | UpstreamResult<Op>;
 
 export type NonBillableUpstreamOp =
   | 'anthropicMessagesCountTokens'
@@ -163,31 +140,3 @@ export const NON_BILLABLE_UPSTREAM_OPS: ReadonlySet<UpstreamOp> = new Set<NonBil
   'geminiGenerateContentCountTokens',
   'alphaSearch',
 ]);
-
-declare const STREAM_OUTCOME_BRAND: unique symbol;
-
-export interface UpstreamStreamOutcome<TEvent> {
-  readonly kind: 'stream';
-  readonly stream: Stream<TEvent, UpstreamStreamError>;
-  readonly [STREAM_OUTCOME_BRAND]: true;
-}
-
-export const streamOutcome = <TEvent>(
-  stream: Stream<TEvent, UpstreamStreamError>,
-): UpstreamStreamOutcome<TEvent> =>
-  carryResources({ kind: 'stream', stream } as UpstreamStreamOutcome<TEvent>, stream);
-
-export interface UpstreamResultOutcome<TResult> {
-  readonly kind: 'result';
-  readonly value: TResult;
-}
-
-export interface UpstreamErrorOutcome {
-  readonly kind: 'error';
-  readonly error: ProtocolError;
-}
-
-export type UpstreamOutcome<Op extends UpstreamOp> =
-  | ([UpstreamStreamEvent<Op>] extends [never] ? never : UpstreamStreamOutcome<UpstreamStreamEvent<Op>>)
-  | ([UpstreamResult<Op>] extends [never] ? never : UpstreamResultOutcome<UpstreamResult<Op>>)
-  | UpstreamErrorOutcome;

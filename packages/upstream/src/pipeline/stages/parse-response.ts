@@ -1,20 +1,14 @@
-import type { UpstreamModel } from '../../catalog/model.ts';
 import {
-  abortedTransportError,
   upstreamHttpProtocolError,
+  type DownstreamHttpResponseBody,
   type HttpResponseHead,
   type HttpTransportError,
   type ProtocolError,
+  type UpstreamHttpResponseBody,
 } from '../http.ts';
-import {
-  streamOutcome,
-  UPSTREAM_OP_SCALAR_FORMAT,
-  type UpstreamOp,
-  type UpstreamOutcome,
-  type UpstreamRequestPayload,
-  type UpstreamResult,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
+import type {
+  UpstreamOp,
+  UpstreamStreamError,
 } from '../ops.ts';
 import {
   upstreamOpSpaces,
@@ -22,12 +16,12 @@ import {
   type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
-  type UpstreamSnapshot,
 } from '../space.ts';
 import {
   err,
   getHeader,
   ok,
+  optional,
   required,
   transformStream,
   type Result,
@@ -36,130 +30,87 @@ import {
   type Step,
   type Stream,
 } from '@floway-dev/pipeline';
-import { isEventStreamMediaType } from '@floway-dev/protocols/common';
+import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
+import type { SseReadableFrame } from '@floway-dev/protocols/common';
+import { decodeGeminiGenerateContentStream } from '@floway-dev/protocols/gemini-generate-content';
+import { decodeOpenAIAudioTranscriptionsStream } from '@floway-dev/protocols/openai-audio';
+import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
+import {
+  decodeOpenAICompletionsStream,
+  type OpenAICompletionsResult,
+} from '@floway-dev/protocols/openai-completions';
+import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
+import {
+  decodeOpenAIResponsesStream,
+  type OpenAIResponsesCompactionResultEx,
+} from '@floway-dev/protocols/openai-responses';
 
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
-const NON_SSE_SNIPPET_MAX_BYTES = 16 * 1024;
 const NON_SSE_SNIPPET_CHARS = 1024;
 
-export type UpstreamStreamDecoder<TEvent> = (
-  bytes: AsyncIterable<Result<Uint8Array, HttpTransportError>>,
+export type UpstreamSseFrameDecoder<TEvent> = (
+  frames: AsyncIterable<Result<SseReadableFrame, HttpTransportError>>,
   signal: AbortSignal,
 ) => AsyncIterable<Result<TEvent, UpstreamStreamError>>;
 
-export interface UpstreamParseContext<Op extends UpstreamOp> {
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModel;
-  readonly payload: UpstreamRequestPayload<Op>;
-  readonly head: HttpResponseHead;
-}
+export const upstreamSynthesisError = (message: string): ProtocolError => ({
+  source: 'upstream',
+  status: 502,
+  body: { kind: 'text', text: message },
+});
 
-export type UpstreamContextStreamDecoder<Op extends UpstreamOp> = (
-  bytes: AsyncIterable<Result<Uint8Array, HttpTransportError>>,
-  signal: AbortSignal,
-  context: UpstreamParseContext<Op>,
-) => AsyncIterable<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>;
-
-type ScalarOnlyUpstreamOp = {
-  [Op in UpstreamOp]: [UpstreamStreamEvent<Op>] extends [never] ? Op : never;
-}[UpstreamOp];
-
-export type ParseResponseOptions<Op extends UpstreamOp> = {
-  readonly name?: string;
-} & ([UpstreamStreamEvent<Op>] extends [never]
-  ? { readonly decode?: never }
-  : { readonly decode: UpstreamContextStreamDecoder<Op> });
-
-const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
-  if (totalBytes === 0) return new Uint8Array(0);
-  if (chunks.length === 1) return chunks[0]!;
-  const out = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
+const transportFailureError = (error: HttpTransportError): ProtocolError => {
+  if (error.kind === 'aborted') {
+    const message = error.reason instanceof Error
+      ? error.reason.message
+      : 'Upstream request aborted';
+    return {
+      source: 'local',
+      body: { kind: 'text', text: message },
+    };
   }
-  return out;
+  return upstreamSynthesisError(error.message);
 };
 
-const readUpstreamBody = async (
-  scope: Pick<Scope, 'open' | 'signal'>,
-  bodyStream: Stream<Uint8Array, HttpTransportError> | null,
-): Promise<Result<Uint8Array | null, HttpTransportError>> => {
-  if (bodyStream === null) return ok(null);
-
-  const reader = scope.open(bodyStream);
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-
-  for await (const item of reader) {
-    if (!item.ok) {
-      reader.discard();
-      return err(
-        scope.signal.aborted
-          ? abortedTransportError(scope.signal)
-          : item.error,
-      );
-    }
-    const chunk = item.value;
-    if (chunk.byteLength === 0) continue;
-    totalBytes += chunk.byteLength;
-    chunks.push(chunk);
-  }
-
-  return ok(concatChunks(chunks, totalBytes));
-};
-
-// Reads at most NON_SSE_SNIPPET_MAX_BYTES for error diagnostics and discards
-// the remainder cleanly so a large non-SSE response never blocks diagnostics
-// or collapses to `<unreadable>`.
-const readBodySnippet = async (
-  scope: Pick<Scope, 'open'>,
-  bodyStream: Stream<Uint8Array, HttpTransportError> | null,
-): Promise<string> => {
-  if (bodyStream === null) return '<empty>';
-
-  const reader = scope.open(bodyStream);
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  let truncatedByBytes = false;
-
-  for await (const item of reader) {
-    if (!item.ok) {
-      reader.discard();
-      return '<unreadable>';
-    }
-    const chunk = item.value;
-    if (chunk.byteLength === 0) continue;
-    if (totalBytes + chunk.byteLength > NON_SSE_SNIPPET_MAX_BYTES) {
-      const remaining = NON_SSE_SNIPPET_MAX_BYTES - totalBytes;
-      if (remaining > 0) {
-        chunks.push(chunk.subarray(0, remaining));
-        totalBytes += remaining;
-      }
-      truncatedByBytes = true;
-      reader.discard();
-      break;
-    }
-    chunks.push(chunk);
-    totalBytes += chunk.byteLength;
-  }
-
-  if (totalBytes === 0) return '<empty>';
-  const text = textDecoder.decode(concatChunks(chunks, totalBytes));
+const formatNonSseSnippet = (
+  body: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>,
+): string => {
+  if (body.kind === 'none') return '<empty>';
+  const text = body.kind === 'text' ? body.text : JSON.stringify(body.value);
+  if (text.length === 0) return '<empty>';
   if (text.length > NON_SSE_SNIPPET_CHARS) {
     return `${text.slice(0, NON_SSE_SNIPPET_CHARS)}...[truncated]`;
   }
-  return truncatedByBytes ? `${text}...[truncated]` : text;
+  return text;
 };
 
-const parseStream = <TEvent>(
-  scope: StageScope<any>,
-  bodyStream: Stream<Uint8Array, HttpTransportError>,
-  decoder: UpstreamStreamDecoder<TEvent>,
+export const unexpectedNonSseError = (
+  head: HttpResponseHead,
+  body: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>,
+): ProtocolError => {
+  const contentType = getHeader(head.headers, 'content-type') ?? '';
+  return upstreamSynthesisError(
+    `Upstream returned ${head.status} with content-type "${contentType || 'unknown'}" instead of text/event-stream. Body: ${formatNonSseSnippet(body)}`,
+  );
+};
+
+const invalidJsonResponseError = (
+  head: HttpResponseHead,
+  body: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>,
+): ProtocolError => {
+  if (body.kind === 'none') {
+    return upstreamSynthesisError(`Upstream returned invalid JSON (${head.status}): empty body`);
+  }
+  return upstreamSynthesisError(
+    `Upstream returned invalid JSON (${head.status}): ${formatNonSseSnippet(body)}`,
+  );
+};
+
+export const decodeUpstreamSseStream = <TEvent>(
+  scope: StageScope<UpstreamServices>,
+  sseStream: Stream<SseReadableFrame, HttpTransportError>,
+  decoder: UpstreamSseFrameDecoder<TEvent>,
 ): Stream<TEvent, UpstreamStreamError> =>
-  transformStream(scope, bodyStream, (reader, producer) => (async function* () {
+  transformStream(scope, sseStream, (reader, producer) => (async function* () {
     try {
       for await (const item of decoder(reader, producer.signal)) {
         yield item;
@@ -170,150 +121,326 @@ const parseStream = <TEvent>(
     }
   })());
 
-const upstreamSynthesisError = (message: string): ProtocolError => ({
-  source: 'upstream',
-  status: 502,
-  body: textEncoder.encode(message),
-});
+export type ResolvedUpstream2xxBody = Exclude<UpstreamHttpResponseBody, { readonly kind: 'error' }>;
 
-const transportFailureError = (error: HttpTransportError): ProtocolError => {
-  if (error.kind === 'aborted') {
-    const message = error.reason instanceof Error
-      ? error.reason.message
-      : 'Upstream request aborted';
-    return upstreamSynthesisError(message);
+export const resolveUpstream2xxBody = (
+  scope: Pick<Scope, 'discard'>,
+  head: HttpResponseHead | null,
+  body: UpstreamHttpResponseBody | undefined,
+  error: HttpTransportError | undefined,
+): Result<{ readonly head: HttpResponseHead; readonly body: ResolvedUpstream2xxBody }, ProtocolError> => {
+  if (head === null) {
+    if (error === undefined) {
+      throw new Error('Invariant broken: http.head is null without http.error');
+    }
+    return err(transportFailureError(error));
   }
-  return upstreamSynthesisError(error.message);
+
+  if (body === undefined) {
+    throw new Error('Invariant broken: http.head is present without http.body');
+  }
+
+  if (body.kind === 'error') {
+    return err(transportFailureError(body.error));
+  }
+
+  if (head.status < 200 || head.status >= 300) {
+    if (body.kind === 'sse') {
+      scope.discard(body.stream);
+      return err(upstreamHttpProtocolError(head, { kind: 'none' }));
+    }
+    return err(upstreamHttpProtocolError(head, body));
+  }
+
+  return ok({ head, body });
 };
 
-const responseContentType = (head: HttpResponseHead): string =>
-  getHeader(head.headers, 'content-type') ?? '';
-
-export function createParseResponseStage<Op extends ScalarOnlyUpstreamOp>(
+const createPureSseParseStage = <
+  Op extends 'openaiChatCompletions' | 'openaiResponses' | 'anthropicMessages' | 'geminiGenerateContent',
+>(
   op: Op,
-  options?: { readonly name?: string },
-): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
-export function createParseResponseStage<Op extends UpstreamOp>(
-  op: Op,
-  options: ParseResponseOptions<Op>,
-): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
-export function createParseResponseStage<Op extends UpstreamOp>(
-  op: Op,
-  options?: { readonly name?: string; readonly decode?: UpstreamContextStreamDecoder<Op> },
-): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> {
+  decode: (
+    frames: AsyncIterable<Result<SseReadableFrame, HttpTransportError>>,
+    signal: AbortSignal,
+    req: UpstreamRequest<Op>,
+  ) => AsyncIterable<Result<UpstreamResponse<Op>['response'] extends Result<Stream<infer E, UpstreamStreamError>, ProtocolError> ? E : never, UpstreamStreamError>>,
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
-  const scalarFormat = UPSTREAM_OP_SCALAR_FORMAT[op];
-  const decode = options?.decode;
-  const name = options?.name ?? `upstream:${op}:parse-response`;
-
   return space.stage.step({
-    name,
+    name: `upstream:${op}:parse-response`,
     request: {
-      needs: {
-        upstream: required,
-        model: required,
-        payload: required,
-      },
+      needs: { payload: required },
     },
     response: {
-      needs: { 'http.result': required },
-      consumes: ['http.result'],
+      needs: {
+        'http.head': required,
+        'http.body': optional,
+        'http.error': optional,
+      },
+      consumes: ['http.body', 'http.error'],
       provides: {
-        http: required,
-        outcome: required,
+        response: required,
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { 'http.result': httpResult, ...rest } = res;
-
-      const finish = (http: HttpResponseHead | null, outcome: UpstreamOutcome<Op>) => ({
-        ...rest,
-        http,
-        outcome,
-      });
-
-      if (!httpResult.ok) {
-        return finish(null, {
-          kind: 'error',
-          error: transportFailureError(httpResult.error),
-        } as UpstreamOutcome<Op>);
+      const { 'http.body': body, 'http.error': error, ...rest } = res;
+      const resolved = resolveUpstream2xxBody(scope, res['http.head'], body, error);
+      if (!resolved.ok) {
+        return { ...rest, response: resolved };
       }
 
-      const { head, body } = httpResult.value;
-
-      if (head.status < 200 || head.status >= 300) {
-        const bodyResult = await readUpstreamBody(scope, body);
-        if (!bodyResult.ok) {
-          return finish(head, {
-            kind: 'error',
-            error: transportFailureError(bodyResult.error),
-          } as UpstreamOutcome<Op>);
-        }
-        return finish(head, {
-          kind: 'error',
-          error: upstreamHttpProtocolError(head, bodyResult.value),
-        } as UpstreamOutcome<Op>);
-      }
-
-      const contentType = responseContentType(head);
-
-      if (decode !== undefined && isEventStreamMediaType(contentType)) {
-        if (body === null) {
-          return finish(head, {
-            kind: 'error',
-            error: upstreamSynthesisError(`Upstream returned ${head.status} event-stream with empty body`),
-          } as UpstreamOutcome<Op>);
-        }
-        const context: UpstreamParseContext<Op> = {
-          upstream: req.upstream,
-          model: req.model,
-          payload: req.payload,
-          head,
+      if (resolved.value.body.kind !== 'sse') {
+        return {
+          ...rest,
+          response: err(unexpectedNonSseError(resolved.value.head, resolved.value.body)),
         };
-        const stream = parseStream(scope, body, (bytes, signal) => decode(bytes, signal, context));
-        return finish(head, streamOutcome(stream) as UpstreamOutcome<Op>);
       }
 
-      if (scalarFormat === null) {
-        const snippet = await readBodySnippet(scope, body);
-        return finish(head, {
-          kind: 'error',
-          error: upstreamSynthesisError(
-            `Upstream returned ${head.status} with content-type "${contentType || 'unknown'}" instead of text/event-stream. Body: ${snippet}`,
-          ),
-        } as UpstreamOutcome<Op>);
-      }
-
-      const bodyResult = await readUpstreamBody(scope, body);
-      if (!bodyResult.ok) {
-        return finish(head, {
-          kind: 'error',
-          error: transportFailureError(bodyResult.error),
-        } as UpstreamOutcome<Op>);
-      }
-
-      if (scalarFormat === 'bytes') {
-        return finish(head, {
-          kind: 'result',
-          value: (bodyResult.value ?? new Uint8Array(0)) as UpstreamResult<Op>,
-        } as UpstreamOutcome<Op>);
-      }
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(textDecoder.decode(bodyResult.value ?? new Uint8Array(0))) as unknown;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return finish(head, {
-          kind: 'error',
-          error: upstreamSynthesisError(`Upstream returned invalid JSON (${head.status}): ${message}`),
-        } as UpstreamOutcome<Op>);
-      }
-      return finish(head, {
-        kind: 'result',
-        value: parsed as UpstreamResult<Op>,
-      } as UpstreamOutcome<Op>);
+      const stream = decodeUpstreamSseStream(
+        scope,
+        resolved.value.body.stream,
+        (frames, signal) => decode(frames, signal, req as unknown as UpstreamRequest<Op>),
+      );
+      return {
+        ...rest,
+        response: ok(stream) as UpstreamResponse<Op>['response'],
+      };
     },
   });
-}
+};
+
+const createScalarJsonParseStage = <
+  Op extends 'openaiResponsesCompact' | 'anthropicMessagesCountTokens' | 'geminiGenerateContentCountTokens' | 'openaiEmbeddings',
+>(
+  op: Op,
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  return space.stage.step({
+    name: `upstream:${op}:parse-response`,
+    response: {
+      needs: {
+        'http.head': required,
+        'http.body': optional,
+        'http.error': optional,
+      },
+      consumes: ['http.body', 'http.error'],
+      provides: {
+        response: required,
+      },
+    },
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      const { 'http.body': body, 'http.error': error, ...rest } = res;
+      const resolved = resolveUpstream2xxBody(scope, res['http.head'], body, error);
+      if (!resolved.ok) {
+        return { ...rest, response: resolved };
+      }
+
+      const resolvedBody = resolved.value.body;
+      if (resolvedBody.kind === 'sse') {
+        scope.discard(resolvedBody.stream);
+        return {
+          ...rest,
+          response: err(upstreamSynthesisError(
+            `Upstream returned ${resolved.value.head.status} text/event-stream for non-streaming operation`,
+          )),
+        };
+      }
+      if (resolvedBody.kind !== 'json') {
+        return {
+          ...rest,
+          response: err(invalidJsonResponseError(resolved.value.head, resolvedBody)),
+        };
+      }
+
+      return {
+        ...rest,
+        response: ok(resolvedBody.value as OpenAIResponsesCompactionResultEx & Record<string, unknown>) as UpstreamResponse<Op>['response'],
+      };
+    },
+  });
+};
+
+const createScalarBufferedParseStage = <
+  Op extends 'rerank' | 'decision' | 'alphaSearch',
+>(
+  op: Op,
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  return space.stage.step({
+    name: `upstream:${op}:parse-response`,
+    response: {
+      needs: {
+        'http.head': required,
+        'http.body': optional,
+        'http.error': optional,
+      },
+      consumes: ['http.body', 'http.error'],
+      provides: {
+        response: required,
+      },
+    },
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      const { 'http.body': body, 'http.error': error, ...rest } = res;
+      const resolved = resolveUpstream2xxBody(scope, res['http.head'], body, error);
+      if (!resolved.ok) {
+        return { ...rest, response: resolved };
+      }
+
+      const resolvedBody = resolved.value.body;
+      if (resolvedBody.kind === 'sse') {
+        scope.discard(resolvedBody.stream);
+        return {
+          ...rest,
+          response: err(upstreamSynthesisError(
+            `Upstream returned ${resolved.value.head.status} text/event-stream for non-streaming operation`,
+          )),
+        };
+      }
+
+      return {
+        ...rest,
+        response: ok(resolvedBody),
+      };
+    },
+  });
+};
+
+const createSseOrJsonParseStage = <
+  Op extends 'openaiCompletions' | 'openaiImagesGenerations' | 'openaiImagesEdits',
+>(
+  op: Op,
+  decode: UpstreamSseFrameDecoder<
+    Op extends 'openaiCompletions'
+      ? import('@floway-dev/protocols/openai-completions').OpenAICompletionsStreamEventEx
+      : import('@floway-dev/protocols/openai-images').OpenAIImagesStreamItem
+  >,
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  return space.stage.step({
+    name: `upstream:${op}:parse-response`,
+    response: {
+      needs: {
+        'http.head': required,
+        'http.body': optional,
+        'http.error': optional,
+      },
+      consumes: ['http.body', 'http.error'],
+      provides: {
+        response: required,
+      },
+    },
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      const { 'http.body': body, 'http.error': error, ...rest } = res;
+      const resolved = resolveUpstream2xxBody(scope, res['http.head'], body, error);
+      if (!resolved.ok) {
+        return { ...rest, response: resolved };
+      }
+
+      const resolvedBody = resolved.value.body;
+      if (resolvedBody.kind === 'sse') {
+        const stream = decodeUpstreamSseStream(scope, resolvedBody.stream, decode);
+        return {
+          ...rest,
+          response: ok(stream) as UpstreamResponse<Op>['response'],
+        };
+      }
+
+      if (resolvedBody.kind !== 'json') {
+        return {
+          ...rest,
+          response: err(invalidJsonResponseError(resolved.value.head, resolvedBody)),
+        };
+      }
+
+      return {
+        ...rest,
+        response: ok(resolvedBody.value as OpenAICompletionsResult & Record<string, unknown>) as UpstreamResponse<Op>['response'],
+      };
+    },
+  });
+};
+
+const parseOpenAIAudioTranscriptionsResponseStage = upstreamOpSpaces.openaiAudioTranscriptions.stage.step({
+  name: 'upstream:openaiAudioTranscriptions:parse-response',
+  response: {
+    needs: {
+      'http.head': required,
+      'http.body': optional,
+      'http.error': optional,
+    },
+    consumes: ['http.body', 'http.error'],
+    provides: {
+      response: required,
+    },
+  },
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { 'http.body': body, 'http.error': error, ...rest } = res;
+    const resolved = resolveUpstream2xxBody(scope, res['http.head'], body, error);
+    if (!resolved.ok) {
+      return { ...rest, response: resolved };
+    }
+
+    const resolvedBody = resolved.value.body;
+    if (resolvedBody.kind === 'sse') {
+      const stream = decodeUpstreamSseStream(
+        scope,
+        resolvedBody.stream,
+        (frames, signal) => decodeOpenAIAudioTranscriptionsStream(frames, { signal }),
+      );
+      return { ...rest, response: ok(stream) };
+    }
+
+    return { ...rest, response: ok(resolvedBody) };
+  },
+});
+
+export type UpstreamParseResponseStageMap = {
+  readonly [Op in UpstreamOp]: Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
+};
+
+export const upstreamParseResponseStages: UpstreamParseResponseStageMap = Object.freeze({
+  openaiChatCompletions: createPureSseParseStage(
+    'openaiChatCompletions',
+    (frames, signal, req) => decodeOpenAIChatCompletionsStream(frames, {
+      signal,
+      expectedChoices: req.payload.n ?? 1,
+    }),
+  ),
+  openaiResponses: createPureSseParseStage(
+    'openaiResponses',
+    (frames, signal) => decodeOpenAIResponsesStream(frames, { signal }),
+  ),
+  openaiResponsesCompact: createScalarJsonParseStage('openaiResponsesCompact'),
+  anthropicMessages: createPureSseParseStage(
+    'anthropicMessages',
+    (frames, signal) => decodeAnthropicMessagesStream(frames, { signal }),
+  ),
+  anthropicMessagesCountTokens: createScalarJsonParseStage('anthropicMessagesCountTokens'),
+  geminiGenerateContent: createPureSseParseStage(
+    'geminiGenerateContent',
+    (frames, signal) => decodeGeminiGenerateContentStream(frames, { signal }),
+  ),
+  geminiGenerateContentCountTokens: createScalarJsonParseStage('geminiGenerateContentCountTokens'),
+  openaiCompletions: createSseOrJsonParseStage(
+    'openaiCompletions',
+    (frames, signal) => decodeOpenAICompletionsStream(frames, { signal }),
+  ),
+  openaiEmbeddings: createScalarJsonParseStage('openaiEmbeddings'),
+  openaiImagesGenerations: createSseOrJsonParseStage(
+    'openaiImagesGenerations',
+    (frames, signal) => decodeOpenAIImagesStream(frames, { signal }),
+  ),
+  openaiImagesEdits: createSseOrJsonParseStage(
+    'openaiImagesEdits',
+    (frames, signal) => decodeOpenAIImagesStream(frames, { signal }),
+  ),
+  openaiAudioTranscriptions: parseOpenAIAudioTranscriptionsResponseStage,
+  rerank: createScalarBufferedParseStage('rerank'),
+  decision: createScalarBufferedParseStage('decision'),
+  alphaSearch: createScalarBufferedParseStage('alphaSearch'),
+});

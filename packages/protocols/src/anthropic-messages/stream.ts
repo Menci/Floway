@@ -1,6 +1,5 @@
 import type { AnthropicMessagesStreamEventEx } from './index.ts';
 import {
-  decodeSSEFrames,
   decodeTargetStreamFrames,
   type ProtocolStreamError,
   streamOk,
@@ -8,7 +7,7 @@ import {
 } from '../common/decode-stream.ts';
 import { parseTargetStreamFrames } from '../common/parse-events.ts';
 import { parseSSEStream } from '../common/parse-sse.ts';
-import { doneFrame, eventFrame, type ProtocolFrame, type SseFrame } from '../common/sse.ts';
+import { doneFrame, eventFrame, type ProtocolFrame, type SseFrame, type SseReadableFrame } from '../common/sse.ts';
 
 export interface ParseAnthropicMessagesStreamOptions {
   signal?: AbortSignal | undefined;
@@ -43,13 +42,13 @@ export interface DecodeAnthropicMessagesStreamOptions {
 }
 
 export const decodeAnthropicMessagesStream = async function* <TTransport = unknown>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
   options: DecodeAnthropicMessagesStreamOptions = {},
 ): AsyncGenerator<StreamResult<AnthropicMessagesStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
   const { signal, onSseFrame } = options;
 
   for await (const frame of decodeTargetStreamFrames<AnthropicMessagesStreamEventEx, TTransport>(
-    decodeSSEFrames(bytes, { signal }),
+    frames,
     {
       protocol: 'Anthropic Messages',
       malformedJsonEventName: 'message',

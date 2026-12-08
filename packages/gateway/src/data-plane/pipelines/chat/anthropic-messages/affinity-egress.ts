@@ -15,7 +15,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 interface OpenBlock {
   readonly type: string;
@@ -207,12 +207,12 @@ export const anthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthropicM
     },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
     const userAgent = getHeader(req['http.headers'], 'user-agent') ?? null;
     const serializeEnabled = shouldSerializeStreamItems(
@@ -220,14 +220,14 @@ export const anthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthropicM
       'anthropicMessages',
       userAgent,
     );
-    const serialized = serializeAnthropicMessagesStream(scope, res.outcome.stream, serializeEnabled);
+    const serialized = serializeAnthropicMessagesStream(scope, res.response.value, serializeEnabled);
     const wrapped = wrapAnthropicMessagesAffinityEgress(scope, serialized, {
       codec: scope.services.affinityCodec,
       affinity: affinityIdentityForCandidate(req.candidate),
     });
     return {
       ...res,
-      outcome: streamOutcome(wrapped),
+      response: ok(wrapped),
     };
   },
 });

@@ -23,7 +23,6 @@ import { gatewayHttpSpaces } from '../../../../../src/data-plane/pipelines/commo
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { compile, createStream, ok, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { encodeJsonBody, streamOutcome } from '@floway-dev/upstream';
 
 describe('OpenAI Responses pipeline composition and HTTP transport', () => {
   it('composes HTTP, compact, and WebSocket entries and serves streaming HTTP with metering and reasoning header', async () => {
@@ -37,7 +36,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       onGenerate: async ({ payload }) => {
         seenPayloads.push(payload);
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({
               text: 'Streamed hello',
@@ -148,7 +147,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
 
     const plugin = createStubResponsesPlugin({
       onGenerate: async () => ({
-        outcome: {
+        response: {
           kind: 'generator',
           async *create() {
             const events = makeSimpleResponseEvents({ text: 'partial' });
@@ -185,14 +184,14 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
     const miniEntry = compile(gatewayHttpSpaces.openaiResponses.compose('test:slow-stream', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.head': required, 'http.body': required },
       stages: [
         parseOpenAIResponsesHttpStage,
         createEncodeOpenAIResponsesHttpStage({ keepAliveIntervalMs: 15 }),
         gatewayHttpSpaces.openaiResponses.stage.terminal({
           name: 'test:slow-stream',
           request: { payload: required },
-          response: { http: required, outcome: required },
+          response: { 'upstream.head': required, response: required },
           execute: async (_req, scope) => {
             const stream = createStream(scope, () => (async function* () {
               await new Promise(resolve => setTimeout(resolve, 45));
@@ -201,8 +200,8 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
               }
             })());
             return {
-              http: { status: 200, statusText: 'OK', headers: [] },
-              outcome: streamOutcome(stream),
+              'upstream.head': { status: 200, headers: [] },
+              response: ok(stream),
             };
           },
         }),
@@ -225,14 +224,14 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
 
     const plugin = createStubResponsesPlugin({
       onGenerate: async () => ({
-        http: { status: 429, statusText: 'Too Many Requests', headers: [['content-type', 'text/plain'], ['retry-after', '3']] },
-        outcome: {
+        'http.head': { status: 429, headers: [['content-type', 'text/plain'], ['retry-after', '3']] },
+        response: {
           kind: 'error',
           error: {
             source: 'upstream',
             status: 429,
             headers: [['content-type', 'text/plain'], ['retry-after', '3']],
-            body: new TextEncoder().encode('rate limited upstream'),
+            body: { kind: 'text', text: 'rate limited upstream' },
           },
         },
       }),
@@ -280,7 +279,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       onGenerate: async ({ payload }) => {
         captured.push(payload);
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({
               model: 'gpt-shaped',
@@ -408,14 +407,14 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const upstreamErrBody = { error: { message: 'bad param', type: 'invalid_request_error', param: 'tools', code: 'bad_tools' } };
     const plugin = createStubResponsesPlugin({
       onGenerate: async () => ({
-        http: { status: 400, statusText: 'Bad Request', headers: [['content-type', 'application/json']] },
-        outcome: {
+        'http.head': { status: 400, headers: [['content-type', 'application/json']] },
+        response: {
           kind: 'error',
           error: {
             source: 'upstream',
             status: 400,
             headers: [['content-type', 'application/json']],
-            body: encodeJsonBody(upstreamErrBody),
+            body: { kind: 'json', value: upstreamErrBody },
           },
         },
       }),

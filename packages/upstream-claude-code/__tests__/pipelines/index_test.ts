@@ -149,8 +149,8 @@ const runMessages = async (args: {
   let response!: UpstreamPipelineResponse<'anthropicMessages'>;
   try {
     response = await call;
-    if (response.outcome.kind === 'stream') {
-      for await (const item of host.open(response.outcome.stream)) {
+    if (response.response.ok) {
+      for await (const item of host.open(response.response.value)) {
         if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
         events.push(item.value);
       }
@@ -168,7 +168,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
     const { response, events } = await runMessages({ body: { stream: false } });
 
-    expect(response.outcome.kind).toBe('stream');
+    expect(response.response.ok).toBe(true);
     expect(events.map(e => e.type)).toEqual(['message_start', 'message_stop']);
     const [url, init] = fetchSpy.mock.calls[0]!;
     expect(url).toBe('https://api.anthropic.com/v1/messages?beta=true');
@@ -240,11 +240,11 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, upstreamBody, quotaHeaders));
 
     const first = await runMessages({ model: fableModel });
-    expect(first.response.http?.status).toBe(429);
-    expect(first.response.outcome.kind).toBe('error');
-    if (first.response.outcome.kind === 'error') {
-      expect(getHeader(first.response.outcome.error.headers ?? [], 'retry-after')).toBe(quotaHeaders['retry-after']);
-      expect(JSON.parse(new TextDecoder().decode(first.response.outcome.error.body!))).toEqual(upstreamBody);
+    expect(first.response['http.head']?.status).toBe(429);
+    expect(first.response.response.ok).toBe(false);
+    if (!first.response.response.ok) {
+      expect(getHeader(first.response.response.error.headers ?? [], 'retry-after')).toBe(quotaHeaders['retry-after']);
+      expect(first.response.response.error.body).toEqual({ kind: 'json', value: upstreamBody });
     }
     expect(readQuotaEntry()).toMatchObject({
       modelId: 'claude-fable-5-1',
@@ -252,9 +252,9 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     });
 
     const again = await runMessages({ model: fableModel });
-    expect(again.response.http).toBeNull();
-    expect(again.response.outcome.kind).toBe('error');
-    if (again.response.outcome.kind === 'error') expect(again.response.outcome.error.status).toBe(429);
+    expect(again.response['http.head']).toBeNull();
+    expect(again.response.response.ok).toBe(false);
+    if (!again.response.response.ok) expect(again.response.response.error.status).toBe(429);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     for (const modelId of ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5']) {
@@ -266,7 +266,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
         upstreamData: { upstreamModelId: modelId },
       });
       const res = await runMessages({ model: sibling });
-      expect(res.response.outcome.kind).toBe('stream');
+      expect(res.response.response.ok).toBe(true);
       const wireBody = await readJsonRequest(fetchSpy.mock.calls.at(-1)![1] as RequestInit) as AnthropicMessagesPayload;
       expect(wireBody.model).toBe(modelId);
     }
@@ -285,7 +285,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
       .mockResolvedValueOnce(sseResponse());
 
     const { response } = await runMessages();
-    expect(response.outcome.kind).toBe('stream');
+    expect(response.response.ok).toBe(true);
     expect(currentState().accounts[0].accessToken?.token).toBe('at_new');
     expect(currentState().accounts[0].refreshToken).toBe('rt_v2');
   });
@@ -295,10 +295,10 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(400, upstreamBody));
 
     const { response } = await runMessages();
-    expect(response.http?.status).toBe(400);
-    expect(response.outcome.kind).toBe('error');
-    if (response.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(response.outcome.error.body!))).toEqual(upstreamBody);
+    expect(response['http.head']?.status).toBe(400);
+    expect(response.response.ok).toBe(false);
+    if (!response.response.ok) {
+      expect(response.response.error.body).toEqual({ kind: 'json', value: upstreamBody });
     }
     const account = currentState().accounts[0];
     expect(account.state).toBe('refresh_failed');
@@ -311,12 +311,12 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, { error: 'rate_limit_error' }, { 'retry-after': '120' }));
 
     const { response } = await runMessages();
-    expect(response.http).toBeNull();
-    expect(response.outcome.kind).toBe('error');
-    if (response.outcome.kind === 'error') {
-      expect(response.outcome.error.status).toBe(429);
-      expect(response.outcome.error.source).toBe('upstream');
-      expect(getHeader(response.outcome.error.headers ?? [], 'retry-after')).toBe('120');
+    expect(response['http.head']).toBeNull();
+    expect(response.response.ok).toBe(false);
+    if (!response.response.ok) {
+      expect(response.response.error.status).toBe(429);
+      expect(response.response.error.source).toBe('upstream');
+      expect(getHeader(response.response.error.headers ?? [], 'retry-after')).toBe('120');
     }
     expect(currentState().accounts[0].state).toBe('active');
   });
@@ -335,7 +335,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     }));
 
     const { response, events } = await runMessages();
-    expect(response.outcome.kind).toBe('stream');
+    expect(response.response.ok).toBe(true);
     expect(events.map(event => event.type)).toEqual(['message_start']);
 
     const incompleteLog = warnSpy.mock.calls

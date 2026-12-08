@@ -45,7 +45,6 @@ import {
   type OAuthTokenResolution,
   type ProtocolError,
   type UpstreamOp,
-  type UpstreamOutcome,
   type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
@@ -99,13 +98,13 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
     },
     shortCircuit: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     execute: async (req, scope) => {
       const { identity, account } = await readChatGPTActiveAccount(
@@ -116,8 +115,8 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       const fallbackPlanType = identity.planType ?? undefined;
 
       const inPlaceError = (error: ProtocolError) => ({
-        http: null,
-        outcome: { kind: 'error', error } as UpstreamOutcome<Op>,
+        'http.head': null,
+        response: err(error) as UpstreamResponse<Op>['response'],
       });
 
       if (account.state !== 'active') {
@@ -212,12 +211,12 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       });
       const firstRes = await firstCall;
 
-      if (firstRes.http?.status !== 401 || firstRes.outcome.kind !== 'error') {
-        observeQuota(firstRes.http);
+      if (firstRes['http.head']?.status !== 401 || firstRes.response.ok) {
+        observeQuota(firstRes['http.head']);
         return firstRes;
       }
 
-      const firstErr = parseChatGPTUpstreamError(firstRes.outcome.error.body);
+      const firstErr = parseChatGPTUpstreamError(firstRes.response.error.body);
       if (account.refresh_token === null) {
         // An access-only credential cannot recover from a rejected bearer, so
         // the row is marked best-effort — a storage failure must never replace
@@ -289,8 +288,8 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       });
       const retryRes = await retryCall;
 
-      if (retryRes.http?.status === 401 && retryRes.outcome.kind === 'error') {
-        const retryErr = parseChatGPTUpstreamError(retryRes.outcome.error.body);
+      if (retryRes['http.head']?.status === 401 && !retryRes.response.ok) {
+        const retryErr = parseChatGPTUpstreamError(retryRes.response.error.body);
         if (retryErr.code === 'token_invalidated') {
           scope.cancel(retryCall);
           await persistTerminal('session_terminated', retryErr.message);
@@ -298,7 +297,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
         }
       }
 
-      observeQuota(retryRes.http);
+      observeQuota(retryRes['http.head']);
       return retryRes;
     },
   });

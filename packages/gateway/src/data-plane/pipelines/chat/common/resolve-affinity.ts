@@ -11,9 +11,9 @@ import {
   type GatewayCoreOpResponse,
   type GatewayServices,
 } from '../../common/space.ts';
-import { required, type Scope, type Step } from '@floway-dev/pipeline';
+import { err, required, type Scope, type Step } from '@floway-dev/pipeline';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
-import type { ProtocolError, UpstreamOutcome, UpstreamRequestPayload } from '@floway-dev/upstream';
+import type { ProtocolError, UpstreamRequestPayload } from '@floway-dev/upstream';
 
 export type AffinityResolveScope = Pick<Scope, 'signal'> & { readonly services: GatewayServices };
 
@@ -50,8 +50,8 @@ export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
       consumes: ['candidates'],
     },
     shortCircuit: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     execute: async (req, scope) => {
       const analysis = await options.analyze(req.payload, scope);
@@ -59,8 +59,8 @@ export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
       if ('kind' in selection) {
         scope.services.dump?.error('gateway');
         return {
-          http: null,
-          outcome: { kind: 'error', error: options.routingUnavailableError(selection.message) } as UpstreamOutcome<Op>,
+          'http.head': null,
+          response: err(options.routingUnavailableError(selection.message)),
         };
       }
       const attemptTargets: AttemptTarget<UpstreamRequestPayload<Op>>[] = selection.entries.map(entry => ({

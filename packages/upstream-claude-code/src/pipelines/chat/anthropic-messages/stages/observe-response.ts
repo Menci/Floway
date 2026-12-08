@@ -16,8 +16,6 @@ import {
   type UpstreamsRepoSlim,
 } from '@floway-dev/upstream';
 
-const textDecoder = new TextDecoder();
-
 const persistClaudeCodeQuotaSnapshot = async (
   repo: UpstreamRuntimeRepo,
   upstreamId: string,
@@ -88,7 +86,7 @@ const persistClaudeCodeTerminalAccountState = async (
 };
 
 // Mounted directly above `parseResponse`: passively inspects parsed 400/403
-// `outcome.error` bodies for org-disabled/banned sentinels (zero stream cloning)
+// `response.error` bodies for org-disabled/banned sentinels (zero stream cloning)
 // and parses `anthropic-ratelimit-unified-*` headers on 2xx/429 responses,
 // persisting both via `scope.detach`.
 export const claudeCodeObserveResponseStage = upstreamOpSpaces.anthropicMessages.stage.step({
@@ -101,15 +99,15 @@ export const claudeCodeObserveResponseStage = upstreamOpSpaces.anthropicMessages
   },
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.http === null) return res;
+    if (res['http.head'] === null) return res;
 
-    const { status, headers } = res.http;
+    const { status, headers } = res['http.head'];
     const upstreamModelId = (req.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
 
     if ((status >= 200 && status < 300) || status === 429) {
@@ -126,10 +124,13 @@ export const claudeCodeObserveResponseStage = upstreamOpSpaces.anthropicMessages
       }
     }
 
-    if ((status === 400 || status === 403) && res.outcome.kind === 'error') {
-      const bodyText = res.outcome.error.body === null
-        ? ''
-        : textDecoder.decode(res.outcome.error.body);
+    if ((status === 400 || status === 403) && !res.response.ok) {
+      const errorBody = res.response.error.body;
+      const bodyText = errorBody.kind === 'text'
+        ? errorBody.text
+        : errorBody.kind === 'json'
+          ? JSON.stringify(errorBody.value)
+          : '';
       const sentinel = detectClaudeCodeTerminalSentinel(status, bodyText);
       if (sentinel !== null) {
         logWarn('claude_code_terminal_sentinel_detected', {

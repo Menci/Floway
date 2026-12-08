@@ -13,15 +13,18 @@ import {
 import type { DumpTranslationSnapshot } from '../../../dump/accumulator.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
+  err,
   getHeader,
   required,
+  type Result,
   type Scope,
   type Step,
 } from '@floway-dev/pipeline';
 import type {
   HttpResponseHead,
+  ProtocolError,
   UpstreamOp,
-  UpstreamOutcome,
+  UpstreamProtocolResponse,
   UpstreamRequestPayload,
 } from '@floway-dev/upstream';
 
@@ -33,15 +36,15 @@ export interface FailoverStageOptions {
 }
 
 interface FailoverResponse<Op extends UpstreamOp> {
-  readonly http: HttpResponseHead | null;
-  readonly outcome: UpstreamOutcome<Op>;
+  readonly 'http.head': HttpResponseHead | null;
+  readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
 }
 
 // RFC 9110 §10.2.3 Retry-After parsing: delta-seconds or HTTP-date.
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3
 const retryTimeForError = <Op extends UpstreamOp>(res: FailoverResponse<Op>): number | null => {
-  if (res.outcome.kind !== 'error') return null;
-  const headers = res.outcome.error.headers ?? res.http?.headers;
+  if (res.response.ok) return null;
+  const headers = res.response.error.headers ?? res['http.head']?.headers;
   if (headers === undefined) return null;
   const raw = getHeader(headers, 'retry-after');
   if (raw === undefined) return null;
@@ -93,11 +96,8 @@ const runFailoverLoop = async <
           return winner.res;
         }
         return {
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: { source: 'local', body: null },
-          } as UpstreamOutcome<Op>,
+          'http.head': null,
+          response: err({ source: 'local', body: { kind: 'none' } }),
         };
       }
 
@@ -106,8 +106,8 @@ const runFailoverLoop = async <
       const call = next(attemptReq);
       const res = await call;
 
-      // Any non-error outcome (`stream` or `result`) ends candidate selection immediately.
-      if (res.outcome.kind !== 'error') {
+      // Any ok response ends candidate selection immediately.
+      if (res.response.ok) {
         if (selected !== null) {
           scope.cancel(selected.call);
           selected = null;
@@ -151,8 +151,8 @@ const runFailoverLoop = async <
     if (winner.translationSnapshot !== undefined) {
       scope.services.dump?.restoreUpstreamTranslation(winner.translationSnapshot);
     }
-    if (winner.res.outcome.kind === 'error') {
-      const errorKind = winner.res.outcome.error.source === 'upstream' ? 'upstream' : 'gateway';
+    if (!winner.res.response.ok) {
+      const errorKind = winner.res.response.error.source === 'upstream' ? 'upstream' : 'gateway';
       scope.services.dump?.error(errorKind, winner.candidate.upstream.id);
     }
     return winner.res;
@@ -200,13 +200,13 @@ export function createFailoverStage<Op extends UpstreamOp>(
       },
       response: {
         needs: {
-          http: required,
-          outcome: required,
+          'http.head': required,
+          response: required,
         },
       },
       shortCircuit: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
       execute: async (req, scope) => {
         const { attemptTargets, ...rest } = req;
@@ -251,13 +251,13 @@ export function createFailoverStage<Op extends UpstreamOp>(
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
     },
     shortCircuit: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     execute: async (req, scope) => {
       const { candidates, ...rest } = req;

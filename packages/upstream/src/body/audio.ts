@@ -1,4 +1,5 @@
-import { encodeMultipartFormData, type MultipartFormEntry, type SerializedHttpBody, type UploadedFile } from './multipart.ts';
+import type { UploadedFile } from './multipart.ts';
+import type { HttpMultipartPart, HttpRequestBody } from '../pipeline/http.ts';
 
 // Buffered multipart carrier for OpenAI-compatible audio transcription.
 // Entries stay ordered and may repeat, matching FormData semantics. Uploaded
@@ -18,26 +19,26 @@ type OpenAIAudioTranscriptionModelField =
   | { readonly type: 'replace'; readonly value: string }
   | { readonly type: 'omit' };
 
-const serializeOpenAIAudioTranscriptionRequest = (
+const buildOpenAIAudioTranscriptionBody = (
   request: OpenAIAudioTranscriptionRequest,
   modelField: OpenAIAudioTranscriptionModelField,
-): SerializedHttpBody => {
-  const entries: MultipartFormEntry[] = [];
+): HttpRequestBody => {
+  const parts: HttpMultipartPart[] = [];
   for (const entry of request.entries) {
     if (entry.name === 'model') {
-      if (modelField.type === 'replace') entries.push({ name: entry.name, value: modelField.value });
+      if (modelField.type === 'replace') parts.push({ name: entry.name, value: modelField.value });
     } else {
-      entries.push(entry);
+      parts.push(entry);
     }
   }
-  return encodeMultipartFormData(entries);
+  return { kind: 'multipart', parts };
 };
 
 export const serializeModelFieldOpenAIAudioTranscriptionRequest = (
   request: OpenAIAudioTranscriptionRequest,
   model: string,
-): SerializedHttpBody => serializeOpenAIAudioTranscriptionRequest(request, { type: 'replace', value: model });
+): HttpRequestBody => buildOpenAIAudioTranscriptionBody(request, { type: 'replace', value: model });
 
 export const serializeModelPathOpenAIAudioTranscriptionRequest = (
   request: OpenAIAudioTranscriptionRequest,
-): SerializedHttpBody => serializeOpenAIAudioTranscriptionRequest(request, { type: 'omit' });
+): HttpRequestBody => buildOpenAIAudioTranscriptionBody(request, { type: 'omit' });

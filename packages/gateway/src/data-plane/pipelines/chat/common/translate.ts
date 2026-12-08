@@ -16,12 +16,10 @@ import {
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
 import {
-  encodeJsonBody,
-  streamOutcome,
+  serializeBufferedHttpResponseBody,
   type HttpResponseHead,
   type ProtocolError,
-  type UpstreamErrorOutcome,
-  type UpstreamOutcome,
+  type UpstreamProtocolResponse,
   type UpstreamRequestPayload,
   type UpstreamStreamError,
   type UpstreamStreamEvent,
@@ -38,19 +36,19 @@ export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
   },
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     provides: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
   },
 } as const);
 
 export interface TranslationTargetResponse<TargetOp extends ChatTargetApi> {
-  readonly http: HttpResponseHead | null;
-  readonly outcome: UpstreamOutcome<TargetOp>;
+  readonly 'http.head': HttpResponseHead | null;
+  readonly response: Result<UpstreamProtocolResponse<TargetOp>, ProtocolError>;
 }
 
 export interface PairwiseTranslationOptions<
@@ -80,19 +78,19 @@ export interface PairwiseTranslationOptions<
 
 export type PairwiseTranslationResult<
   SourceOp extends ChatTargetApi,
-  TargetRes extends { readonly http: HttpResponseHead | null },
+  TargetRes extends { readonly 'http.head': HttpResponseHead | null },
 > =
   | {
     readonly kind: 'in-place';
     readonly response: {
-      readonly http: null;
-      readonly outcome: UpstreamOutcome<SourceOp>;
+      readonly 'http.head': null;
+      readonly response: Result<UpstreamProtocolResponse<SourceOp>, ProtocolError>;
     };
   }
   | {
     readonly kind: 'handoff';
-    readonly response: Omit<TargetRes, 'outcome'> & {
-      readonly outcome: UpstreamOutcome<SourceOp>;
+    readonly response: Omit<TargetRes, 'response'> & {
+      readonly response: Result<UpstreamProtocolResponse<SourceOp>, ProtocolError>;
     };
   };
 
@@ -120,11 +118,8 @@ export const executePairwiseTranslation = async <
     return {
       kind: 'in-place',
       response: {
-        http: null,
-        outcome: {
-          kind: 'error',
-          error: options.renderInputError(trip),
-        } as UpstreamOutcome<SourceOp>,
+        'http.head': null,
+        response: err(options.renderInputError(trip)),
       },
     };
   }
@@ -132,8 +127,8 @@ export const executePairwiseTranslation = async <
   scope.services.dump?.setUpstreamTargetApi(targetApi);
   const targetRes = await options.callTarget(trip.target);
 
-  if (targetRes.outcome.kind === 'stream') {
-    const translatedStream = transformStream(scope, targetRes.outcome.stream, reader =>
+  if (targetRes.response.ok) {
+    const translatedStream = transformStream(scope, targetRes.response.value, reader =>
       (async function* (): AsyncGenerator<Result<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>> {
         let sourceErr: UpstreamStreamError | null = null;
         const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<UpstreamStreamEvent<TargetOp>>> {
@@ -178,37 +173,35 @@ export const executePairwiseTranslation = async <
       kind: 'handoff',
       response: {
         ...targetRes,
-        outcome: streamOutcome(translatedStream) as UpstreamOutcome<SourceOp>,
+        response: ok(translatedStream as UpstreamProtocolResponse<SourceOp>),
       },
     };
   }
 
-  const upstreamError = (targetRes.outcome as UpstreamErrorOutcome).error;
+  const upstreamError = targetRes.response.error;
   if (upstreamError.source === 'upstream') {
-    const status = protocolErrorStatus(upstreamError, targetRes.http);
-    const rawHeaders = protocolErrorHeaders(upstreamError, targetRes.http);
+    const status = protocolErrorStatus(upstreamError, targetRes['http.head']);
+    const rawHeaders = protocolErrorHeaders(upstreamError, targetRes['http.head']);
     const wireLines = headersToPlainEntries(rawHeaders);
+    const errorBytes = serializeBufferedHttpResponseBody(upstreamError.body);
     scope.services.dump?.upstreamApiError({
       status,
       headers: wireLines,
-      body: upstreamError.body,
+      body: errorBytes,
     });
-    if (upstreamError.body !== null) {
-      const rewritten = trip.error(status, new Headers(wireLines), upstreamError.body);
+    if (errorBytes !== null) {
+      const rewritten = trip.error(status, new Headers(wireLines), errorBytes);
       if (rewritten !== undefined) {
         return {
           kind: 'handoff',
           response: {
             ...targetRes,
-            outcome: {
-              kind: 'error',
-              error: {
-                source: 'upstream',
-                status: rewritten.status,
-                headers: headersFromWebHeaders(rewritten.headers),
-                body: encodeJsonBody(rewritten.body),
-              },
-            } as UpstreamOutcome<SourceOp>,
+            response: err({
+              source: 'upstream',
+              status: rewritten.status,
+              headers: headersFromWebHeaders(rewritten.headers),
+              body: { kind: 'json', value: rewritten.body },
+            }),
           },
         };
       }
@@ -218,10 +211,7 @@ export const executePairwiseTranslation = async <
     kind: 'handoff',
     response: {
       ...targetRes,
-      outcome: {
-        kind: 'error',
-        error: upstreamError,
-      } as UpstreamOutcome<SourceOp>,
+      response: err(upstreamError),
     },
   };
 };

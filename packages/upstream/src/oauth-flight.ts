@@ -1,11 +1,28 @@
-import type { ProtocolError } from './pipeline/http.ts';
-import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { parseBufferedHttpBody } from './body/http.ts';
+import type { DownstreamHttpResponseBody, ProtocolError } from './pipeline/http.ts';
+import { getHeader, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 
 // Bounded well below workerd's 30-second waitUntil ceiling so a hung refresh
 // cannot outlive isolate teardown or keep an in-isolate registry entry alive.
 export const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 
 const textEncoder = new TextEncoder();
+
+type BufferedErrorBody = Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
+
+const normalizeRateLimitBody = (
+  body: BufferedErrorBody | Uint8Array | string | null | undefined,
+  headers?: HttpHeaders,
+): BufferedErrorBody => {
+  if (body === undefined || body === null) return { kind: 'none' };
+  if (typeof body === 'string') {
+    return parseBufferedHttpBody(textEncoder.encode(body), headers === undefined ? undefined : getHeader(headers, 'content-type'));
+  }
+  if (body instanceof Uint8Array) {
+    return parseBufferedHttpBody(body, headers === undefined ? undefined : getHeader(headers, 'content-type'));
+  }
+  return body;
+};
 
 export type OAuthDetach = (worker: () => void | Promise<void>) => void;
 
@@ -21,25 +38,20 @@ export class OAuthRefreshTimeoutError extends Error {
 
 export class OAuthTokenRateLimitError extends Error {
   readonly status: number;
-  readonly body: Uint8Array | null;
+  readonly body: BufferedErrorBody;
   readonly retryAfter: string | null;
   readonly headers: HttpHeaders;
 
   constructor(args: {
     readonly status?: number;
     readonly message: string;
-    readonly body?: Uint8Array | string | null;
+    readonly body?: BufferedErrorBody | Uint8Array | string | null;
     readonly retryAfter?: string | null;
     readonly headers?: HttpHeaders;
   }) {
     super(args.message);
     this.name = 'OAuthTokenRateLimitError';
     this.status = args.status ?? 429;
-    this.body = args.body === undefined || args.body === null
-      ? null
-      : typeof args.body === 'string'
-        ? textEncoder.encode(args.body)
-        : args.body;
     const retryAfter = args.retryAfter ?? null;
     this.retryAfter = retryAfter;
     let headers: HttpHeaders = args.headers === undefined
@@ -49,6 +61,7 @@ export class OAuthTokenRateLimitError extends Error {
       headers = setHeader(headers, 'retry-after', retryAfter);
     }
     this.headers = headers;
+    this.body = normalizeRateLimitBody(args.body, headers);
   }
 
   toProtocolError(): ProtocolError {
@@ -61,15 +74,10 @@ export const isOAuthTokenRateLimitError = (error: unknown): error is OAuthTokenR
 
 export const oauthRateLimitProtocolError = (
   status: number,
-  body: Uint8Array | string | null,
+  body: BufferedErrorBody | Uint8Array | string | null,
   retryAfterHeader?: string | null,
   extraHeaders?: HttpHeaders,
 ): ProtocolError => {
-  const bytes = body === null
-    ? null
-    : typeof body === 'string'
-      ? textEncoder.encode(body)
-      : body;
   let headers: HttpHeaders = extraHeaders === undefined
     ? []
     : extraHeaders.map(([name, value]): [string, HttpHeaders[number][1]] => [name, value]);
@@ -79,7 +87,7 @@ export const oauthRateLimitProtocolError = (
   return {
     status,
     source: 'upstream',
-    body: bytes,
+    body: normalizeRateLimitBody(body, headers),
     ...(headers.length === 0 ? {} : { headers }),
   };
 };

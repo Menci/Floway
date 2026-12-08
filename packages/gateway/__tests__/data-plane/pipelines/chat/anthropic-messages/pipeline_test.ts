@@ -37,7 +37,7 @@ import {
 import {
   createHostScope,
   createStream,
-  isStream,
+  err,
   ok,
   type CompiledPipeline,
   type HttpHeaders,
@@ -47,29 +47,32 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  encodeJsonBody,
   jsonProtocolError,
   OPTIONAL_FLAG_IDS,
-  streamOutcome,
+  serializeBufferedHttpResponseBody,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type AnthropicMessagesUpstreamPayload,
   type FlagDefaults,
+  type HttpRequestBody,
+  type HttpResponseHead,
+  type ProtocolError,
   type UpstreamOp,
   type UpstreamOpSpace,
-  type UpstreamOutcome,
   type UpstreamPipelineMap,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const textEncoder = new TextEncoder();
+const jsonBody = (value: unknown): HttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_anth_1',
@@ -220,8 +223,8 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     },
     scope: StageScope<UpstreamServices>,
   ) => Promise<{
-    readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
-    readonly outcome: UpstreamOutcome<Op>;
+    readonly 'http.head': HttpResponseHead | null;
+    readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
     readonly usageModelKey?: string;
   }>,
 ) => {
@@ -241,13 +244,13 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 };
 
 const runHttpEntry = async (
-  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
-  services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
+  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>,
+  services: GatewayServices,
   request: {
     readonly url?: string;
     readonly method?: string;
     readonly headers?: HttpHeaders;
-    readonly body: Uint8Array | null;
+    readonly body: HttpRequestBody;
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
@@ -265,30 +268,24 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyBytes: Uint8Array;
-  if (isStream(res['http.body'])) {
-    const chunks: Uint8Array[] = [];
-    for await (const item of host.open(res['http.body'])) {
-      if (item.ok) chunks.push(item.value);
+  let bodyText: string;
+  const body = res['http.body'];
+  if (body.kind === 'sse') {
+    const parts: string[] = [];
+    for await (const item of host.open(body.stream)) {
+      if (item.ok) parts.push(serializeSseFrame(item.value));
     }
-    const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
-    bodyBytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bodyBytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    bodyText = parts.join('');
   } else {
-    bodyBytes = res['http.body'] ?? new Uint8Array(0);
+    bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
   }
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['http.status'],
-    headers: res['http.headers'],
-    bodyText: textDecoder.decode(bodyBytes),
-    bodyBytes,
+    status: res['http.head'].status,
+    headers: res['http.head'].headers,
+    bodyText,
   };
 };
 
@@ -309,7 +306,7 @@ describe('chat/anthropic-messages pipeline', () => {
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           for (const event of makeAnthropicEvents('ok')) yield ok(event);
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -319,19 +316,19 @@ describe('chat/anthropic-messages pipeline', () => {
     });
 
     const betaRes = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'claude-sonnet-4', max_tokens: 16, anthropic_beta: ['foo'], messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, anthropic_beta: ['foo'], messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(betaRes.status).toBe(400);
     expect(JSON.parse(betaRes.bodyText)).toMatchObject({ error: { type: 'invalid_request_error', param: 'anthropic_beta' } });
 
     const invalidRes = await runHttpEntry(entries.generate, env.services, {
-      body: textEncoder.encode('{not-json'),
+      body: { kind: 'text', text: '{not-json' },
     });
     expect(invalidRes.status).toBe(400);
 
     const okRes = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'interleaved-thinking-2025-05-14, fast-mode-2026-02-01']],
-      body: encodeJsonBody({ model: 'claude-sonnet-4', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(okRes.status).toBe(200);
     expect(observedBeta).toEqual(['interleaved-thinking-2025-05-14', 'fast-mode-2026-02-01']);
@@ -360,7 +357,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const res = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['user-agent', 'claude-cli/2.1.226 (external, cli)']],
-      body: encodeJsonBody({
+      body: jsonBody({
         model: 'claude-sonnet-4',
         max_tokens: 1,
         messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }],
@@ -403,8 +400,8 @@ describe('chat/anthropic-messages pipeline', () => {
           })) yield ok(event);
         })());
         return {
-          http: { status: 200, statusText: 'OK', headers: [['x-request-id', 'req_1']] },
-          outcome: streamOutcome(stream),
+          'http.head': { status: 200, headers: [['x-request-id', 'req_1']] },
+          response: ok(stream),
         };
       }),
     });
@@ -415,7 +412,7 @@ describe('chat/anthropic-messages pipeline', () => {
     });
 
     const okRes = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(okRes.status).toBe(200);
     const usageRows = await env.repo.usage.listAll();
@@ -433,7 +430,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     mode = 'in-stream-error';
     const errRes = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(errRes.status).toBe(529);
     expect(JSON.parse(errRes.bodyText)).toEqual({
@@ -470,7 +467,7 @@ describe('chat/anthropic-messages pipeline', () => {
           }
           // truncated: ends without message_stop
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -481,7 +478,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const logs: LogEntry[] = [];
     const panicRes = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     }, { logs });
     expect(panicRes.status).toBe(200);
     expect(panicRes.bodyText).toContain('event: message_start');
@@ -491,7 +488,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     scenario = 'truncated';
     const truncRes = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(truncRes.status).toBe(200);
     expect(truncRes.bodyText).toContain('event: error');
@@ -570,7 +567,7 @@ describe('chat/anthropic-messages pipeline', () => {
           });
           yield ok({ type: 'message_stop' });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -581,7 +578,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const res = await runHttpEntry(entries.generate, customServices, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'claude-code-20250219,fast-mode-2026-02-01']],
-      body: encodeJsonBody({
+      body: jsonBody({
         model: 'claude-sonnet-4',
         max_tokens: 64,
         system: 'x-anthropic-billing-header: cch=abcdef12;\nReal system prompt',
@@ -653,12 +650,12 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const plugin = makePlugin('custom', {
       anthropicMessagesCountTokens: makeUpstreamStagePipeline('anthropicMessagesCountTokens', async () => ({
-        http: { status: 200, statusText: 'OK', headers: [['x-count', 'native']] },
-        outcome: { kind: 'result', value: { input_tokens: 42 } },
+        'http.head': { status: 200, headers: [['x-count', 'native']] },
+        response: ok({ input_tokens: 42 }),
       })),
       geminiGenerateContentCountTokens: makeUpstreamStagePipeline('geminiGenerateContentCountTokens', async () => ({
-        http: { status: 200, statusText: 'OK', headers: [] },
-        outcome: { kind: 'result', value: { totalTokens: 77 } },
+        'http.head': { status: 200, headers: [] },
+        response: ok({ totalTokens: 77 }),
       })),
     });
 
@@ -669,14 +666,14 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const nativeRes = await runHttpEntry(entries.countTokens, env.services, {
       url: 'http://localhost/v1/messages/count_tokens',
-      body: encodeJsonBody({ model: 'claude-native', messages: [{ role: 'user', content: 'hello' }] }),
+      body: jsonBody({ model: 'claude-native', messages: [{ role: 'user', content: 'hello' }] }),
     });
     expect(nativeRes.status).toBe(200);
     expect(JSON.parse(nativeRes.bodyText)).toEqual({ input_tokens: 42 });
 
     const translatedRes = await runHttpEntry(entries.countTokens, env.services, {
       url: 'http://localhost/v1/messages/count_tokens',
-      body: encodeJsonBody({ model: 'gemini-only', messages: [{ role: 'user', content: 'hello' }] }),
+      body: jsonBody({ model: 'gemini-only', messages: [{ role: 'user', content: 'hello' }] }),
     });
     expect(translatedRes.status).toBe(200);
     expect(JSON.parse(translatedRes.bodyText)).toEqual({ input_tokens: 77 });
@@ -719,7 +716,7 @@ describe('chat/anthropic-messages pipeline', () => {
             usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 },
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -744,7 +741,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const res = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['user-agent', 'ai-sdk-anthropic/4.0.71']],
-      body: encodeJsonBody({ model: 'gpt-via-anth', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'gpt-via-anth', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(res.status).toBe(200);
     const body = JSON.parse(res.bodyText) as { content: Array<{ type: string; text?: string }> };
@@ -771,8 +768,8 @@ describe('chat/anthropic-messages pipeline', () => {
         dialed.push(req.upstream.id);
         if (failFirst && req.upstream.id === 'up_a') {
           return {
-            http: { status: 503, statusText: 'Unavailable', headers: [['retry-after', '5']] },
-            outcome: { kind: 'error', error: jsonProtocolError(503, { type: 'error', error: { type: 'overloaded_error', message: 'retry' } }, 'upstream') },
+            'http.head': { status: 503, headers: [['retry-after', '5']] },
+            response: err(jsonProtocolError(503, { type: 'error', error: { type: 'overloaded_error', message: 'retry' } }, 'upstream')),
           };
         }
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
@@ -787,7 +784,7 @@ describe('chat/anthropic-messages pipeline', () => {
           yield ok(makeAnthropicEvents()[4]!);
           yield ok({ type: 'message_stop' });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -797,7 +794,7 @@ describe('chat/anthropic-messages pipeline', () => {
     });
 
     const turn1 = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'turn 1' }] }),
+      body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'turn 1' }] }),
     });
     expect(turn1.status).toBe(200);
     expect(dialed).toEqual(['up_a', 'up_b']);
@@ -807,7 +804,7 @@ describe('chat/anthropic-messages pipeline', () => {
     failFirst = false;
     dialed.length = 0;
     const turn2 = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({
+      body: jsonBody({
         model: 'claude-sonnet-4',
         max_tokens: 64,
         messages: [
@@ -841,7 +838,7 @@ describe('chat/anthropic-messages pipeline', () => {
           yield ok(makeAnthropicEvents()[4]!);
           yield ok({ type: 'message_stop' });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       }),
     });
 
@@ -853,7 +850,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const res = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['user-agent', 'ai-sdk-anthropic/4.0.71']],
-      body: encodeJsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(res.status).toBe(200);
     expect(res.bodyText).toContain('event: ping');

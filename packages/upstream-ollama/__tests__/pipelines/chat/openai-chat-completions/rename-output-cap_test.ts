@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { renameOutputCapStage } from '../../../../src/pipelines/chat/openai-chat-completions/rename-output-cap.ts';
-import { required } from '@floway-dev/pipeline';
+import { err, required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
 import { upstreamOpSpaces } from '@floway-dev/upstream';
@@ -20,9 +20,9 @@ describe('Ollama rename-output-cap stage', () => {
       space: upstreamOpSpaces.openaiChatCompletions,
       stage: renameOutputCapStage,
       requestSpec: { payload: required },
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { 'http.head': required, response: required },
       childRequestSpec: { payload: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {
         payload: {
           model: 'gpt-oss:120b',
@@ -34,8 +34,8 @@ describe('Ollama rename-output-cap stage', () => {
       next: async req => {
         forwarded = req.payload;
         return {
-          http: null,
-          outcome: { kind: 'error' as const, error: { source: 'local' as const, status: 400, body: null } },
+          'http.head': null,
+          response: err({ source: 'local' as const, status: 400, body: { kind: 'none' as const } }),
         };
       },
     });

@@ -12,7 +12,7 @@ import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { createStream, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { runStepStageContract } from '@floway-dev/test-utils';
-import { jsonProtocolError, streamOutcome, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
+import { jsonProtocolError, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
@@ -20,9 +20,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const collectSpace = defineSpace<
       GatewayCoreOpRequest<'anthropicMessages'>,
       GatewayCoreOpResponse<'anthropicMessages'> & {
-        collected:
-          | { readonly kind: 'result'; readonly value: AnthropicMessagesResult }
-          | { readonly kind: 'error'; readonly error: ProtocolError };
+        collected: Result<AnthropicMessagesResult, ProtocolError>;
       },
       GatewayServices
     >();
@@ -31,20 +29,20 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const collectStage = collectSpace.stage.step({
       name: 'test:collect',
       response: {
-        needs: { http: required, outcome: required },
-        consumes: ['outcome'],
+        needs: { 'http.head': required, response: required },
+        consumes: ['response'],
         provides: { collected: required },
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
-        const { outcome, ...rest } = res;
-        if (outcome.kind !== 'stream') {
-          return { ...rest, collected: outcome };
+        const { response, ...rest } = res;
+        if (!response.ok) {
+          return { ...rest, collected: response };
         }
         let text = '';
         const collected = await collectStream(
           scope,
-          outcome.stream,
+          response.value,
           {
             push: event => {
               if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -79,9 +77,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       space: collectSpace,
       stage: collectStage,
       requestSpec: {},
-      responseSpec: { http: required, collected: required },
+      responseSpec: { 'http.head': required, collected: required },
       childRequestSpec: {},
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {},
       services: env.services,
       next: async (_req, scope) => {
@@ -95,12 +93,12 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
             drainedRemainder = true;
           }
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       },
     });
 
-    expect(earlyDone.response.collected.kind).toBe('result');
-    if (earlyDone.response.collected.kind === 'result') {
+    expect(earlyDone.response.collected.ok).toBe(true);
+    if (earlyDone.response.collected.ok) {
       expect(earlyDone.response.collected.value.content).toEqual([{ type: 'text', text: 'hello' }]);
     }
     expect(drainedRemainder).toBe(true);
@@ -110,9 +108,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       space: collectSpace,
       stage: collectStage,
       requestSpec: {},
-      responseSpec: { http: required, collected: required },
+      responseSpec: { 'http.head': required, collected: required },
       childRequestSpec: {},
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {},
       services: env.services,
       next: async (_req, scope) => {
@@ -120,7 +118,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           yield ok({ type: 'ping' as const });
           throw new Error('live stream boom');
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
       },
     })).rejects.toThrow('live stream boom');
   });
@@ -147,21 +145,21 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       space,
       stage: completeness,
       requestSpec: {},
-      responseSpec: { outcome: required },
+      responseSpec: { response: required },
       childRequestSpec: {},
-      childResponseSpec: { outcome: required },
+      childResponseSpec: { response: required },
       request: {},
       services: env.services,
       next: async (_req, scope) => ({
-        outcome: streamOutcome(
+        response: ok(
           createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'ping' as const });
           })()),
         ),
       }),
       onResponse: async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const item of host.open(res.outcome.stream)) truncatedItems.push(item);
+        if (res.response.ok) {
+          for await (const item of host.open(res.response.value)) truncatedItems.push(item);
         }
       },
     });
@@ -177,14 +175,14 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       space,
       stage: completeness,
       requestSpec: {},
-      responseSpec: { outcome: required },
+      responseSpec: { response: required },
       childRequestSpec: {},
-      childResponseSpec: { outcome: required },
+      childResponseSpec: { response: required },
       request: {},
       services: env.services,
       signal: controller.signal,
       next: async (_req, scope) => ({
-        outcome: streamOutcome(
+        response: ok(
           createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'ping' as const });
             controller.abort('client-gone');
@@ -192,8 +190,8 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         ),
       }),
       onResponse: async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const item of host.open(res.outcome.stream)) abortedItems.push(item);
+        if (res.response.ok) {
+          for await (const item of host.open(res.response.value)) abortedItems.push(item);
         }
       },
     });

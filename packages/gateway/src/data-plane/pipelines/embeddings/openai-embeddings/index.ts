@@ -15,7 +15,7 @@ import {
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
-  openaiApiErrorBytes,
+  openaiApiErrorPayload,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type HttpPipelineRequest,
@@ -26,10 +26,9 @@ import {
   required,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 export const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
   if (!body || typeof body !== 'object') return null;
@@ -54,8 +53,7 @@ const parseOpenAIEmbeddingsHttpStage = gatewayHttpSpaces.openaiEmbeddings.stage.
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -63,22 +61,21 @@ const parseOpenAIEmbeddingsHttpStage = gatewayHttpSpaces.openaiEmbeddings.stage.
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']] as [string, string][],
-        'http.body': openaiApiErrorBytes(message, 'api_error'),
+        'http.head': {
+          status: 400,
+          headers: [['content-type', 'application/json']] as [string, string][],
+        },
+        'http.body': { kind: 'json' as const, value: openaiApiErrorPayload(message, 'api_error') },
       };
     };
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(textDecoder.decode(rawBody ?? new Uint8Array(0))) as unknown;
-    } catch {
+    if (rawBody.kind !== 'json') {
       return invalid('OpenAI Embeddings request body must be valid JSON.');
     }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isJsonObject(rawBody.value)) {
       return invalid('OpenAI Embeddings request body must be an object.');
     }
-    const body = parsed as Record<string, unknown>;
+    const body = rawBody.value;
     if (typeof body.model !== 'string' || body.model.length === 0) {
       return invalid('OpenAI Embeddings request body must include a model string.');
     }

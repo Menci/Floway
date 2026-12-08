@@ -31,20 +31,9 @@ export const abortedProtocolStreamError = (signal: AbortSignal): ProtocolStreamE
     ? { kind: 'aborted' }
     : { kind: 'aborted', reason: signal.reason };
 
-export interface DecodeSSEFramesOptions {
-  signal?: AbortSignal | undefined;
-}
-
 export const decodeSSEFrames = async function* <TTransport = unknown>(
   bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
-  options: DecodeSSEFramesOptions = {},
-): AsyncGenerator<StreamResult<SseReadableFrame, ProtocolStreamError<TTransport>>, void, void> {
-  const { signal } = options;
-  if (signal?.aborted) {
-    yield streamErr(abortedProtocolStreamError(signal));
-    return;
-  }
-
+): AsyncGenerator<StreamResult<SseReadableFrame, TTransport>, void, void> {
   const decoder = new TextDecoder();
   let pendingFrames: SseReadableFrame[] = [];
 
@@ -65,50 +54,22 @@ export const decodeSSEFrames = async function* <TTransport = unknown>(
 
   for await (const chunk of bytes) {
     if (!chunk.ok) {
-      yield streamErr(signal?.aborted
-        ? abortedProtocolStreamError(signal)
-        : { kind: 'transport', error: chunk.error });
+      yield chunk;
       return;
     }
 
-    try {
-      parser.feed(decoder.decode(chunk.value, { stream: true }));
-    } catch (error) {
-      if (signal?.aborted) {
-        yield streamErr(abortedProtocolStreamError(signal));
-        return;
-      }
-      yield streamErr({
-        kind: 'parse',
-        message: error instanceof Error ? error.message : String(error),
-        cause: error,
-      });
-      return;
-    }
+    parser.feed(decoder.decode(chunk.value, { stream: true }));
 
     for (const frame of takePendingFrames()) {
       yield streamOk(frame);
     }
   }
 
-  try {
-    const finalChunk = decoder.decode();
-    if (finalChunk) parser.feed(finalChunk);
-    // Preserve the contract that a final data line is consumable even when the
-    // peer closes without writing the terminating blank line.
-    parser.feed('\n\n');
-  } catch (error) {
-    if (signal?.aborted) {
-      yield streamErr(abortedProtocolStreamError(signal));
-      return;
-    }
-    yield streamErr({
-      kind: 'parse',
-      message: error instanceof Error ? error.message : String(error),
-      cause: error,
-    });
-    return;
-  }
+  const finalChunk = decoder.decode();
+  if (finalChunk) parser.feed(finalChunk);
+  // Preserve the contract that a final data line is consumable even when the
+  // peer closes without writing the terminating blank line.
+  parser.feed('\n\n');
 
   for (const frame of takePendingFrames()) {
     yield streamOk(frame);
@@ -124,14 +85,20 @@ export interface DecodeTargetStreamFramesOptions {
 }
 
 export const decodeTargetStreamFrames = async function* <TEvent, TTransport = unknown>(
-  frames: AsyncIterable<StreamResult<SseReadableFrame, ProtocolStreamError<TTransport>>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
   options: DecodeTargetStreamFramesOptions,
 ): AsyncGenerator<StreamResult<ParsedTargetStreamFrame<TEvent>, ProtocolStreamError<TTransport>>, void, void> {
   const { signal } = options;
+  if (signal?.aborted) {
+    yield streamErr(abortedProtocolStreamError(signal));
+    return;
+  }
 
   for await (const item of frames) {
     if (!item.ok) {
-      yield signal?.aborted ? streamErr(abortedProtocolStreamError(signal)) : item;
+      yield streamErr(signal?.aborted
+        ? abortedProtocolStreamError(signal)
+        : { kind: 'transport', error: item.error });
       return;
     }
 

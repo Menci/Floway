@@ -5,14 +5,11 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { isJsonMediaType } from '@floway-dev/protocols/common';
-import {
-  encodeJsonBody,
-  type HttpResponseHead,
-  type ProtocolError,
+import type {
+  DownstreamHttpResponseBody,
+  HttpResponseHead,
+  ProtocolError,
 } from '@floway-dev/upstream';
-
-const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
-const forgivingUtf8Decoder = new TextDecoder();
 
 // Headers that intermediaries must strip, that describe transport framing we
 // re-encode, or that would bind an upstream session cookie to a gateway client.
@@ -46,39 +43,20 @@ export const filterResponseHeaders = (
     return true;
   });
 
-export const isJsonBytes = (bytes: Uint8Array | null, contentType?: string | null): boolean => {
-  if (bytes === null || bytes.byteLength === 0) return false;
-  let text: string;
-  try {
-    text = fatalUtf8Decoder.decode(bytes).trim();
-  } catch {
-    return false;
-  }
-  if (text.length === 0) return false;
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (contentType != null && contentType !== '' && isJsonMediaType(contentType)) return true;
-    return typeof parsed === 'object' && parsed !== null;
-  } catch {
-    return false;
-  }
-};
+export const protocolErrorStatus = (error: ProtocolError, head: HttpResponseHead | null): number =>
+  error.status ?? head?.status ?? 502;
 
-export const protocolErrorStatus = (error: ProtocolError, http: HttpResponseHead | null): number =>
-  error.status ?? http?.status ?? 502;
-
-export const protocolErrorHeaders = (error: ProtocolError, http: HttpResponseHead | null): HttpHeaders =>
-  error.headers ?? http?.headers ?? [];
+export const protocolErrorHeaders = (error: ProtocolError, head: HttpResponseHead | null): HttpHeaders =>
+  error.headers ?? head?.headers ?? [];
 
 export interface RenderUpstreamErrorOptions {
-  readonly http?: HttpResponseHead | null;
+  readonly head?: HttpResponseHead | null;
   readonly wrapNonJson: (text: string, status: number) => unknown;
 }
 
 export interface RenderedHttpError {
-  readonly status: number;
-  readonly headers: HttpHeaders;
-  readonly body: Uint8Array;
+  readonly head: HttpResponseHead;
+  readonly body: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
 }
 
 // Preserves upstream status and headers by default, keeping JSON bodies as
@@ -88,29 +66,30 @@ export const renderUpstreamErrorResponse = (
   error: ProtocolError,
   options: RenderUpstreamErrorOptions,
 ): RenderedHttpError => {
-  const http = options.http ?? null;
-  const status = protocolErrorStatus(error, http);
-  const rawHeaders = protocolErrorHeaders(error, http);
+  const upstreamHead = options.head ?? null;
+  const status = protocolErrorStatus(error, upstreamHead);
+  const rawHeaders = protocolErrorHeaders(error, upstreamHead);
   const contentType = getHeader(rawHeaders, 'content-type') ?? null;
   const filtered = filterResponseHeaders(rawHeaders);
 
-  if (isJsonBytes(error.body, contentType)) {
+  if (error.body.kind === 'json') {
     const headers = contentType !== null && isJsonMediaType(contentType)
       ? filtered
       : setHeader(filtered, 'content-type', 'application/json');
     return {
-      status,
-      headers,
-      body: error.body!,
+      head: { status, headers },
+      body: error.body,
     };
   }
 
-  const originalText = error.body === null ? '' : forgivingUtf8Decoder.decode(error.body);
+  const originalText = error.body.kind === 'text' ? error.body.text : '';
   const wrapped = options.wrapNonJson(originalText, status);
   return {
-    status,
-    headers: setHeader(filtered, 'content-type', 'application/json'),
-    body: encodeJsonBody(wrapped),
+    head: {
+      status,
+      headers: setHeader(filtered, 'content-type', 'application/json'),
+    },
+    body: { kind: 'json', value: wrapped },
   };
 };
 
@@ -119,11 +98,11 @@ export interface OpenAIApiErrorExtra {
   readonly code?: string | null;
 }
 
-export const openaiApiErrorBytes = (
+export const openaiApiErrorPayload = (
   message: string,
   type = 'invalid_request_error',
   extra?: OpenAIApiErrorExtra,
-): Uint8Array => encodeJsonBody({
+): Record<string, unknown> => ({
   error: {
     message,
     type,

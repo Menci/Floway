@@ -11,12 +11,10 @@ import {
   type AnthropicMessagesPayload,
 } from '@floway-dev/protocols/anthropic-messages';
 import { isJsonObject } from '@floway-dev/protocols/common';
-import {
-  encodeJsonBody,
-  type AnthropicMessagesUpstreamPayload,
+import type {
+  AnthropicMessagesUpstreamPayload,
+  HttpRequestBody,
 } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 export type ParsedAnthropicHttpRequest =
   | {
@@ -29,55 +27,45 @@ export type ParsedAnthropicHttpRequest =
   | {
     readonly ok: false;
     readonly status: number;
-    readonly body: Uint8Array;
+    readonly body: Record<string, unknown>;
   };
 
 // Reject `anthropic_beta` / `betas` in the body; the Anthropic Messages protocol
 // carries them via the `anthropic-beta` HTTP header.
-const bodyBetaRejection = (record: Record<string, unknown>): Uint8Array | null => {
+const bodyBetaRejection = (record: Record<string, unknown>): Record<string, unknown> | null => {
   const param = Object.hasOwn(record, 'anthropic_beta')
     ? 'anthropic_beta'
     : Object.hasOwn(record, 'betas')
       ? 'betas'
       : null;
   if (param === null) return null;
-  return encodeJsonBody({
+  return {
     error: {
       message: `${param} in the Anthropic Messages request body is not supported; send Anthropic beta flags with the anthropic-beta HTTP header.`,
       type: 'invalid_request_error',
       param,
     },
-  });
+  };
 };
 
 export const parseAnthropicMessagesHttpBody = (
-  rawBody: Uint8Array | null,
+  rawBody: HttpRequestBody,
   headers: HttpHeaders,
 ): ParsedAnthropicHttpRequest => {
-  if (rawBody === null || rawBody.byteLength === 0) {
+  if (rawBody.kind !== 'json') {
     return {
       ok: false,
       status: 400,
-      body: encodeJsonBody(anthropicMessagesErrorBody('invalid_request_error', 'Request body must be valid JSON.')),
+      body: anthropicMessagesErrorBody('invalid_request_error', 'Request body must be valid JSON.'),
     };
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(textDecoder.decode(rawBody)) as unknown;
-  } catch {
-    return {
-      ok: false,
-      status: 400,
-      body: encodeJsonBody(anthropicMessagesErrorBody('invalid_request_error', 'Request body must be valid JSON.')),
-    };
-  }
-
+  const parsed = rawBody.value;
   if (!isJsonObject(parsed)) {
     return {
       ok: false,
       status: 400,
-      body: encodeJsonBody(anthropicMessagesErrorBody('invalid_request_error', 'Request body must be a JSON object.')),
+      body: anthropicMessagesErrorBody('invalid_request_error', 'Request body must be a JSON object.'),
     };
   }
 
@@ -90,7 +78,7 @@ export const parseAnthropicMessagesHttpBody = (
     return {
       ok: false,
       status: 400,
-      body: encodeJsonBody(anthropicMessagesErrorBody('invalid_request_error', 'Request body must include a model string.')),
+      body: anthropicMessagesErrorBody('invalid_request_error', 'Request body must include a model string.'),
     };
   }
 
@@ -130,8 +118,7 @@ export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessag
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -147,9 +134,11 @@ export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessag
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       return {
-        'http.status': parsed.status,
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': parsed.body,
+        'http.head': {
+          status: parsed.status,
+          headers: [['content-type', 'application/json']],
+        },
+        'http.body': { kind: 'json', value: parsed.body },
       };
     }
 
@@ -180,8 +169,7 @@ export const parseAnthropicCountTokensHttpStage = gatewayHttpSpaces.anthropicMes
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -197,9 +185,11 @@ export const parseAnthropicCountTokensHttpStage = gatewayHttpSpaces.anthropicMes
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       return {
-        'http.status': parsed.status,
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': parsed.body,
+        'http.head': {
+          status: parsed.status,
+          headers: [['content-type', 'application/json']],
+        },
+        'http.body': { kind: 'json', value: parsed.body },
       };
     }
 

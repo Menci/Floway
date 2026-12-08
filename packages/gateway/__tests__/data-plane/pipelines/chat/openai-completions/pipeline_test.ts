@@ -20,7 +20,6 @@ import {
   createHostScope,
   createStream,
   err,
-  isStream,
   ok,
   type CompiledPipeline,
   type HttpHeaders,
@@ -28,27 +27,29 @@ import {
   type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   OpenAICompletionsPayload,
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
 import {
-  encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  streamOutcome,
+  serializeBufferedHttpResponseBody,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
-  type UpstreamOutcome,
+  type HttpRequestBody,
+  type HttpResponseHead,
+  type ProtocolError,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const textEncoder = new TextEncoder();
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_cmpl_1',
@@ -97,8 +98,8 @@ const makeCompletionsPlugin = (
     },
     scope: StageScope<UpstreamServices>,
   ) => Promise<{
-    readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
-    readonly outcome: UpstreamOutcome<'openaiCompletions'>;
+    readonly 'http.head': HttpResponseHead | null;
+    readonly response: Result<UpstreamProtocolResponse<'openaiCompletions'>, ProtocolError>;
     readonly usageModelKey?: string;
   }>,
 ): UpstreamPlugin => {
@@ -130,7 +131,7 @@ const runHttpEntry = async (
   services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
-    readonly body: Uint8Array | null;
+    readonly body: HttpRequestBody;
   },
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
@@ -148,29 +149,24 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyBytes: Uint8Array;
-  if (isStream(res['http.body'])) {
-    const chunks: Uint8Array[] = [];
-    for await (const item of host.open(res['http.body'])) {
-      if (item.ok) chunks.push(item.value);
+  let bodyText: string;
+  if (res['http.body'].kind === 'sse') {
+    const parts: string[] = [];
+    for await (const item of host.open(res['http.body'].stream)) {
+      if (item.ok) parts.push(serializeSseFrame(item.value));
     }
-    const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
-    bodyBytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bodyBytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    bodyText = parts.join('');
   } else {
-    bodyBytes = res['http.body'] ?? new Uint8Array(0);
+    const serialized = serializeBufferedHttpResponseBody(res['http.body']);
+    bodyText = serialized === null ? '' : textDecoder.decode(serialized);
   }
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['http.status'],
-    headers: res['http.headers'],
-    bodyText: textDecoder.decode(bodyBytes),
+    status: res['http.head'].status,
+    headers: res['http.head'].headers,
+    bodyText,
   };
 };
 
@@ -183,39 +179,36 @@ describe('chat/openai-completions flat pipeline', () => {
     ]);
 
     const plugin = makeCompletionsPlugin(async () => ({
-      http: { status: 200, statusText: 'OK', headers: [['x-cmpl', 'yes']] },
-      outcome: {
-        kind: 'result',
-        value: {
-          id: 'cmpl_json_1',
-          object: 'text_completion',
-          created: 1,
-          model: 'davinci-002',
-          choices: [{ index: 0, text: 'hello world', finish_reason: 'stop' }],
-          usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13, prompt_tokens_details: { cached_tokens: 4 } },
-        },
-      },
+      'http.head': { status: 200, headers: [['x-cmpl', 'yes']] },
+      response: ok({
+        id: 'cmpl_json_1',
+        object: 'text_completion',
+        created: 1,
+        model: 'davinci-002',
+        choices: [{ index: 0, text: 'hello world', finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13, prompt_tokens_details: { cached_tokens: 4 } },
+      }),
     }));
 
     const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
 
     const invalidJson = await runHttpEntry(entries.generate, env.services, {
-      body: textEncoder.encode('not-json'),
+      body: { kind: 'text', text: 'not-json' },
     });
     expect(invalidJson.status).toBe(400);
 
     const missingModel = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'does-not-exist', prompt: 'hi' }),
+      body: { kind: 'json', value: { model: 'does-not-exist', prompt: 'hi' } },
     });
     expect(missingModel.status).toBe(404);
 
     const unsupported = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'chat-only', prompt: 'hi' }),
+      body: { kind: 'json', value: { model: 'chat-only', prompt: 'hi' } },
     });
     expect(unsupported.status).toBe(400);
 
     const okRes = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'davinci-002', prompt: 'hi' }),
+      body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi' } },
     });
     expect(okRes.status).toBe(200);
     expect(JSON.parse(okRes.bodyText)).toMatchObject({ id: 'cmpl_json_1' });
@@ -276,14 +269,14 @@ describe('chat/openai-completions flat pipeline', () => {
           usage: { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 },
         });
       })());
-      return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+      return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
     });
 
     const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
 
     // Client omits stream_options.include_usage -> stripped from client SSE, preserved in dump & billing.
     const res = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'davinci-002', prompt: 'hi', stream: true }),
+      body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi', stream: true } },
     });
     expect(res.status).toBe(200);
     expect((observedPayloads[0]?.stream_options as { include_usage?: boolean }).include_usage).toBe(true);
@@ -316,7 +309,7 @@ describe('chat/openai-completions flat pipeline', () => {
     // Client opts in -> usage chunk is forwarded.
     const optedInEnv = createTestPipelineEnv({ repo: baseEnv.repo });
     const withUsage = await runHttpEntry(entries.generate, optedInEnv.services, {
-      body: encodeJsonBody({ model: 'davinci-002', prompt: 'hi', stream: true, stream_options: { include_usage: true } }),
+      body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi', stream: true, stream_options: { include_usage: true } } },
     });
     expect(withUsage.bodyText).toContain('"prompt_tokens":7');
   });
@@ -335,18 +328,15 @@ describe('chat/openai-completions flat pipeline', () => {
     const plugin = makeCompletionsPlugin(async (_req, scope) => {
       if (mode === 'json-bad-flag') {
         return {
-          http: { status: 200, statusText: 'OK', headers: [] },
-          outcome: {
-            kind: 'result',
-            value: {
-              id: 'cmpl_bad',
-              object: 'text_completion',
-              created: 1,
-              model: 'davinci-exclusive',
-              choices: [{ index: 0, text: 'ok', finish_reason: 'stop' }],
-              usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, prompt_tokens_details: { cached_tokens: 20 } },
-            },
-          },
+          'http.head': { status: 200, headers: [] },
+          response: ok({
+            id: 'cmpl_bad',
+            object: 'text_completion',
+            created: 1,
+            model: 'davinci-exclusive',
+            choices: [{ index: 0, text: 'ok', finish_reason: 'stop' }],
+            usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, prompt_tokens_details: { cached_tokens: 20 } },
+          }),
         };
       }
       const stream = createStream<Result<OpenAICompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
@@ -374,21 +364,21 @@ describe('chat/openai-completions flat pipeline', () => {
           usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, prompt_tokens_details: { cached_tokens: 20 } },
         });
       })());
-      return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+      return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
     });
 
     const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
 
     // Non-streaming: RangeError propagates out of computeUsage synchronously.
     await expect(runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'davinci-exclusive', prompt: 'hi' }),
+      body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi' } },
     })).rejects.toThrow(RangeError);
 
     // Streaming: RangeError in finish() panics stream -> caught by encode-http, logged, SSE error emitted.
     mode = 'sse-bad-flag';
     const logs: LogEntry[] = [];
     const ssePanic = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'davinci-exclusive', prompt: 'hi', stream: true }),
+      body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
     }, { logs });
     expect(ssePanic.status).toBe(200);
     expect(ssePanic.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
@@ -397,7 +387,7 @@ describe('chat/openai-completions flat pipeline', () => {
     // Premature EOF Err -> emits OpenAI SSE error frame without [DONE].
     mode = 'sse-incomplete';
     const incomplete = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'davinci-exclusive', prompt: 'hi', stream: true }),
+      body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
     });
     expect(incomplete.bodyText).toContain('without a [DONE] sentinel');
     expect(incomplete.bodyText).not.toContain('data: [DONE]');
@@ -405,7 +395,7 @@ describe('chat/openai-completions flat pipeline', () => {
     // Native in-band error event -> forwarded verbatim without [DONE].
     mode = 'sse-native-error';
     const nativeErr = await runHttpEntry(entries.generate, env.services, {
-      body: encodeJsonBody({ model: 'davinci-exclusive', prompt: 'hi', stream: true }),
+      body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
     });
     expect(nativeErr.bodyText).toContain('"vendor_failure"');
     expect(nativeErr.bodyText).not.toContain('data: [DONE]');

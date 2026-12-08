@@ -8,9 +8,9 @@ import {
   enumerateModelCandidates,
   type GatewayModelCandidate,
 } from '../../upstreams/resolution.ts';
-import { required, type Step } from '@floway-dev/pipeline';
+import { err, required, type Step } from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
-import type { ProtocolError, UpstreamOp, UpstreamOutcome } from '@floway-dev/upstream';
+import type { ProtocolError, UpstreamOp } from '@floway-dev/upstream';
 
 export interface ResolveCandidatesStageOptions {
   readonly name?: string;
@@ -34,8 +34,8 @@ export const createResolveCandidatesStage = <Op extends UpstreamOp>(
       provides: { candidates: required },
     },
     shortCircuit: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     execute: async (req, scope) => {
       scope.services.dump?.requestedModel(req.modelId);
@@ -59,8 +59,8 @@ export const createResolveCandidatesStage = <Op extends UpstreamOp>(
           ? options.unsupportedModelError(req.modelId)
           : options.missingModelError(req.modelId);
         return {
-          http: null,
-          outcome: { kind: 'error', error } as UpstreamOutcome<Op>,
+          'http.head': null,
+          response: err(error),
         };
       }
 

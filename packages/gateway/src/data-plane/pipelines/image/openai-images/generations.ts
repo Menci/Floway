@@ -17,7 +17,7 @@ import {
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
-  openaiApiErrorBytes,
+  openaiApiErrorPayload,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type HttpPipelineRequest,
@@ -28,18 +28,19 @@ import {
   required,
   type CompiledPipeline,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   isOpenAIImagesErrorEvent,
   type OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
 import type {
   HttpResponseHead,
-  UpstreamOutcome,
+  ProtocolError,
   UpstreamPlugin,
+  UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 export interface OpenAIImagesGenerationsSubRequestInput {
   'http.headers': HttpHeaders;
@@ -48,8 +49,8 @@ export interface OpenAIImagesGenerationsSubRequestInput {
 }
 
 export interface OpenAIImagesGenerationsSubRequestOutput {
-  http: HttpResponseHead | null;
-  outcome: UpstreamOutcome<'openaiImagesGenerations'>;
+  'http.head': HttpResponseHead | null;
+  response: Result<UpstreamProtocolResponse<'openaiImagesGenerations'>, ProtocolError>;
 }
 
 const parseOpenAIImagesGenerationsHttpStage = gatewayHttpSpaces.openaiImagesGenerations.stage.step({
@@ -67,8 +68,7 @@ const parseOpenAIImagesGenerationsHttpStage = gatewayHttpSpaces.openaiImagesGene
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -76,22 +76,21 @@ const parseOpenAIImagesGenerationsHttpStage = gatewayHttpSpaces.openaiImagesGene
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']] as [string, string][],
-        'http.body': openaiApiErrorBytes(message, 'api_error'),
+        'http.head': {
+          status: 400,
+          headers: [['content-type', 'application/json']] as [string, string][],
+        },
+        'http.body': { kind: 'json' as const, value: openaiApiErrorPayload(message, 'api_error') },
       };
     };
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(textDecoder.decode(rawBody ?? new Uint8Array(0))) as unknown;
-    } catch {
+    if (rawBody.kind !== 'json') {
       return invalid('OpenAI Images Generations request body must be valid JSON.');
     }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isJsonObject(rawBody.value)) {
       return invalid('OpenAI Images Generations request body must be an object.');
     }
-    const body = parsed as Record<string, unknown>;
+    const body = rawBody.value;
     if (typeof body.model !== 'string' || body.model.length === 0) {
       return invalid('OpenAI Images Generations request body must include a model string.');
     }

@@ -6,7 +6,6 @@ import type {
   AnthropicMessagesStreamEventEx,
   AnthropicMessagesThinkingDisplay,
 } from '@floway-dev/protocols/anthropic-messages';
-import { streamOutcome } from '@floway-dev/upstream';
 
 const CLAUDE_VERSION_PATTERN = /(?:^|-)(\d+)\.(\d+)(?=-|$)/;
 
@@ -102,8 +101,8 @@ export const promoteThinkingDisplayStage = space.stage.step({
     provides: { payload: required },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const downstreamDisplay = resolveAnthropicMessagesDownstreamThinkingDisplay(req.payload.body, req.model.id);
@@ -129,9 +128,9 @@ export const promoteThinkingDisplayStage = space.stage.step({
     }
 
     const res = await scope.next(nextReq);
-    if (!shouldExposeOmitted || res.outcome.kind !== 'stream') return res;
+    if (!shouldExposeOmitted || !res.response.ok) return res;
 
-    const stream = transformStream(scope, res.outcome.stream, reader => (async function* () {
+    const stream = transformStream(scope, res.response.value, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -148,7 +147,7 @@ export const promoteThinkingDisplayStage = space.stage.step({
 
     return {
       ...res,
-      outcome: streamOutcome(stream),
+      response: ok(stream),
     };
   },
 });

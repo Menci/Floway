@@ -3,7 +3,6 @@ import type { OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsStreamEven
 import { isOpenAIChatCompletionsTerminalFinishReason } from './reassemble.ts';
 import {
   abortedProtocolStreamError,
-  decodeSSEFrames,
   decodeTargetStreamFrames,
   type ProtocolStreamError,
   streamErr,
@@ -13,7 +12,7 @@ import {
 import { isJsonObject } from '../common/json.ts';
 import { parseTargetStreamFrames } from '../common/parse-events.ts';
 import { parseSSEStream } from '../common/parse-sse.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '../common/sse.ts';
+import { doneFrame, eventFrame, type ProtocolFrame, type SseReadableFrame } from '../common/sse.ts';
 
 export interface ParseOpenAIChatCompletionsStreamOptions {
   signal?: AbortSignal | undefined;
@@ -45,14 +44,14 @@ export interface DecodeOpenAIChatCompletionsStreamOptions {
 }
 
 export const decodeOpenAIChatCompletionsStream = async function* <TTransport = unknown>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
   options: DecodeOpenAIChatCompletionsStreamOptions = {},
 ): AsyncGenerator<StreamResult<OpenAIChatCompletionsStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
   const { signal, expectedChoices = 1 } = options;
   const finishedChoices = new Set<number>();
 
   for await (const frame of decodeTargetStreamFrames<OpenAIChatCompletionsStreamEventEx, TTransport>(
-    decodeSSEFrames(bytes, { signal }),
+    frames,
     {
       protocol: 'OpenAI Chat Completions',
       signal,

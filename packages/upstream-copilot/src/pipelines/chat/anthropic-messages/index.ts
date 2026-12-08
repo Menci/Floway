@@ -14,9 +14,9 @@ import { setInteractionIdHeaderStage } from './stages/set-interaction-id-header.
 import { createSetVisionHeaderStage } from './stages/set-vision-header.ts';
 import { stripCacheControlExtensionsStage } from './stages/strip-cache-control-extensions.ts';
 import { stripEagerInputStreamingStage } from './stages/strip-eager-input-streaming.ts';
-import { deleteHeader, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
-import { decodeAnthropicMessagesStream, type AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { encodeJsonBody, jsonProtocolError } from '@floway-dev/upstream';
+import { deleteHeader, err, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import { jsonProtocolError } from '@floway-dev/upstream';
 
 const anthropicMessagesReasoningEffort = (body: AnthropicMessagesPayload): string | undefined =>
   body.output_config?.effort ?? undefined;
@@ -35,8 +35,8 @@ const selectMessagesVariantStage = messagesSpace.stage.step({
     provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const { body, anthropicBeta } = req.payload;
@@ -50,21 +50,18 @@ const selectMessagesVariantStage = messagesSpace.stage.step({
       const upstreamData = req.model.upstreamData as CopilotUpstreamData;
       if (!copilotModelSupportsFastVariant(upstreamData.rawModels)) {
         return {
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: jsonProtocolError(
-              400,
-              {
-                type: 'error',
-                error: {
-                  type: 'invalid_request_error',
-                  message: `'${req.model.id}' does not support the \`speed\` parameter.`,
-                },
+          'http.head': null,
+          response: err(jsonProtocolError(
+            400,
+            {
+              type: 'error',
+              error: {
+                type: 'invalid_request_error',
+                message: `'${req.model.id}' does not support the \`speed\` parameter.`,
               },
-              'local',
-            ),
-          },
+            },
+            'local',
+          )),
         };
       }
     }
@@ -146,11 +143,9 @@ export const copilotAnthropicMessagesPipeline = composeCopilotBespokePipeline({
   ],
   buildRequest: ({ payload, rawModelId, headers }) => ({
     path: '/v1/messages',
-    contentType: 'application/json',
     headers: applyAnthropicBetaHeader(headers, payload.anthropicBeta),
-    body: encodeJsonBody({ ...payload.body, model: rawModelId, stream: true }),
+    body: { kind: 'json', value: { ...payload.body, model: rawModelId, stream: true } },
   }),
-  decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
 });
 
 export const copilotAnthropicMessagesCountTokensPipeline = composeCopilotBespokePipeline({
@@ -165,8 +160,7 @@ export const copilotAnthropicMessagesCountTokensPipeline = composeCopilotBespoke
   ],
   buildRequest: ({ payload, rawModelId, headers }) => ({
     path: '/v1/messages/count_tokens',
-    contentType: 'application/json',
     headers: applyAnthropicBetaHeader(headers, payload.anthropicBeta),
-    body: encodeJsonBody({ ...payload.body, model: rawModelId }),
+    body: { kind: 'json', value: { ...payload.body, model: rawModelId } },
   }),
 });

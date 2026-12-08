@@ -5,8 +5,7 @@ export {
 } from './dispatch-upstream.ts';
 export {
   filterResponseHeaders,
-  isJsonBytes,
-  openaiApiErrorBytes,
+  openaiApiErrorPayload,
   protocolErrorHeaders,
   protocolErrorStatus,
   renderUpstreamErrorResponse,
@@ -31,9 +30,9 @@ export {
   sseResponseHeaders,
   upstreamStreamErrorToError,
   wrapNonJsonApiError,
-  wrapSseByteStream,
+  wrapSseStream,
   type CreateEncodeScalarHttpStageOptions,
-  type SseByteStreamHandlers,
+  type SseStreamHandlers,
 } from './http-encode.ts';
 export {
   allowsBody,
@@ -72,8 +71,11 @@ export {
   createEnterHttpCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
+  gatewayChatCoreSpace,
+  gatewayCoreSpace,
   gatewayCoreSpaces,
   gatewayHttpBaseSpace,
+  gatewayHttpSpace,
   gatewayHttpSpaces,
   type AnthropicMessagesDelivery,
   type AttemptTarget,
@@ -98,7 +100,6 @@ export {
   type GatewayHttpSpaceMap,
   type GatewayServices,
   type GeminiGenerateContentDelivery,
-  type HttpResponseStreamError,
   type OpenAIChatCompletionsDelivery,
   type OpenAICompletionsDelivery,
   type OpenAIResponsesCompactDelivery,

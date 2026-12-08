@@ -52,7 +52,7 @@ describe('refreshClaudeCodeAccessToken', () => {
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.status).toBe(429);
     expect(rateLimit.retryAfter).toBe('90');
-    expect(JSON.parse(new TextDecoder().decode(rateLimit.body!))).toEqual(rawBody);
+    expect(rateLimit.body).toEqual({ kind: 'json', value: rawBody });
 
     const protocolError = rateLimit.toProtocolError();
     expect(protocolError.status).toBe(429);
@@ -76,6 +76,6 @@ describe('refreshClaudeCodeAccessToken', () => {
     expect(caught).toBeInstanceOf(OAuthTokenRateLimitError);
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.retryAfter).toBe('15');
-    expect(new TextDecoder().decode(rateLimit.body!)).toBe('Too Many Requests');
+    expect(rateLimit.body).toEqual({ kind: 'text', text: 'Too Many Requests' });
   });
 });

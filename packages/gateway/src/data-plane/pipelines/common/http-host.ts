@@ -6,7 +6,6 @@ import {
   type GatewayServices,
   type PipelineRuntimeBindings,
 } from './services.ts';
-import type { HttpResponseStreamError } from './space.ts';
 import { DumpAccumulator } from '../../../dump/accumulator.ts';
 import {
   apiKeyFromContext,
@@ -22,14 +21,22 @@ import {
   filterHeaders,
   headersFromWebHeaders,
   headersToPlainEntries,
-  isStream,
   type CompiledPipeline,
   type HttpHeaders,
   type LogSink,
-  type Stream,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { toInternalDebugError } from '@floway-dev/upstream';
+import { serializeSseFrame } from '@floway-dev/protocols/common';
+import {
+  parseHttpRequestBody,
+  serializeBufferedHttpResponseBody,
+  toInternalDebugError,
+  type DownstreamHttpResponseBody,
+  type HttpRequestBody,
+  type HttpResponseHead,
+} from '@floway-dev/upstream';
+
+const textEncoder = new TextEncoder();
 
 export const FLOWAY_AUTH_HEADERS = [
   'authorization',
@@ -52,13 +59,12 @@ export interface HttpPipelineRequest {
   'http.url': string;
   'http.method': string;
   'http.headers': HttpHeaders;
-  'http.body': Uint8Array | null;
+  'http.body': HttpRequestBody;
 }
 
 export interface HttpPipelineResponse {
-  'http.status': number;
-  'http.headers': HttpHeaders;
-  'http.body': Uint8Array | Stream<Uint8Array, HttpResponseStreamError> | null;
+  'http.head': HttpResponseHead;
+  'http.body': DownstreamHttpResponseBody;
 }
 
 export interface ServePipelineHttpOptions<
@@ -82,15 +88,6 @@ const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
   const pairs: Array<[string, string]> = [];
   headers.forEach((value, name) => { pairs.push([name, value]); });
   return pairs;
-};
-
-const toOwnedBodyInit = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
-  if (bytes.buffer instanceof ArrayBuffer) {
-    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  }
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy;
 };
 
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
@@ -188,15 +185,16 @@ export const servePipelineHttp = async <
     ...(options.onLog === undefined ? {} : { onLog: options.onLog }),
   });
 
-  const initialBody: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
-  // Release local reference after handing bytes into the pipeline request and dump preparation.
+  const rawBytes: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
+  // Release local reference after handing bytes into dump preparation and body parsing.
   requestBody.bytes = new Uint8Array(0);
+  const parsedBody = await parseHttpRequestBody(rawBytes, c.req.raw.headers.get('content-type'));
 
   const baseRequest: HttpPipelineRequest = {
     'http.url': c.req.url,
     'http.method': c.req.method,
     'http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
-    'http.body': initialBody,
+    'http.body': parsedBody,
   };
   const extraRequest = options.extraRequest?.(c);
   const initialRequest = (extraRequest === undefined ? baseRequest : { ...baseRequest, ...extraRequest }) as I;
@@ -228,18 +226,18 @@ export const servePipelineHttp = async <
     return response;
   }
 
-  const status = res['http.status'];
-  const wireLines = headersToPlainEntries(res['http.headers']);
+  const { status, headers } = res['http.head'];
+  const wireLines = headersToPlainEntries(headers);
   const responseHeaders = new Headers(wireLines);
   const body = res['http.body'];
 
-  if (!isStream(body)) {
+  if (body.kind !== 'sse') {
     host.cancel(call);
     host.close();
 
-    const allowedBody = allowsBody(status) ? body : null;
+    const allowedBytes = allowsBody(status) ? serializeBufferedHttpResponseBody(body) : null;
     if (dump !== null) {
-      const capturedBytes = allowedBody ?? new Uint8Array(0);
+      const capturedBytes = allowedBytes ?? new Uint8Array(0);
       submitDumpWrite(dump, {
         status,
         headers: wireLines,
@@ -249,14 +247,11 @@ export const servePipelineHttp = async <
         streamError: null,
       }, waitUntil, options.onLog);
     }
-    return new Response(
-      allowedBody === null ? null : toOwnedBodyInit(allowedBody),
-      { status, headers: responseHeaders },
-    );
+    return new Response(allowedBytes, { status, headers: responseHeaders });
   }
 
   if (!allowsBody(status)) {
-    host.discard(body);
+    host.discard(body.stream);
     host.cancel(call);
     host.close();
     if (dump !== null) {
@@ -273,7 +268,7 @@ export const servePipelineHttp = async <
   }
 
   dump?.setWantsStream(true);
-  const reader = host.open(body);
+  const reader = host.open(body.stream);
   const capturedChunks: Uint8Array[] = [];
   let totalBytes = 0;
   let streamError: string | null = null;
@@ -325,7 +320,7 @@ export const servePipelineHttp = async <
             controller.error(errCause);
             return;
           }
-          const chunk = item.value;
+          const chunk = textEncoder.encode(serializeSseFrame(item.value));
           if (chunk.byteLength === 0) continue;
           if (dump !== null) {
             capturedChunks.push(chunk.slice());

@@ -18,6 +18,7 @@ import {
 } from '../common/stream-compatibility.ts';
 import {
   createStream,
+  err,
   getHeader,
   ok,
   required,
@@ -33,7 +34,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
+import { hasFlag, type UpstreamStreamError } from '@floway-dev/upstream';
 
 export const normalizeAssistantInputStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:normalize-assistant-input',
@@ -72,8 +73,8 @@ export const agentMessageShimStage = gatewayCoreSpaces.openaiResponses.stage.ste
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
@@ -93,11 +94,8 @@ export const agentMessageShimStage = gatewayCoreSpaces.openaiResponses.stage.ste
       const lowered = lowerAgentMessageContent(item);
       if (!lowered.ok) {
         return {
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: openaiResponsesInputProtocolError({ message: lowered.message, param: lowered.param }),
-          },
+          'http.head': null,
+          response: err(openaiResponsesInputProtocolError({ message: lowered.message, param: lowered.param })),
         };
       }
       loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
@@ -127,8 +125,8 @@ export const standaloneToolOutputShimStage = gatewayCoreSpaces.openaiResponses.s
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
@@ -148,11 +146,8 @@ export const standaloneToolOutputShimStage = gatewayCoreSpaces.openaiResponses.s
       const lowered = lowerStandaloneToolOutputContent(item, index);
       if (!lowered.ok) {
         return {
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: openaiResponsesInputProtocolError({ message: lowered.message, param: lowered.param }),
-          },
+          'http.head': null,
+          response: err(openaiResponsesInputProtocolError({ message: lowered.message, param: lowered.param })),
         };
       }
       loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
@@ -415,20 +410,20 @@ export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step(
   },
   response: {
     needs: {
-      outcome: required,
+      response: required,
     },
     provides: {
-      outcome: required,
+      response: required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
     const declaredExclusive = hasFlag(req.candidate.model, 'usage-exclusive-cached-tokens');
     const identity = `${req.candidate.upstream.id}/${req.candidate.model.id}`;
 
-    const wrappedStream = transformStream(scope, res.outcome.stream, reader =>
+    const wrappedStream = transformStream(scope, res.response.value, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
@@ -453,7 +448,7 @@ export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step(
 
     return {
       ...res,
-      outcome: streamOutcome(wrappedStream),
+      response: ok(wrappedStream),
     };
   },
 });
@@ -526,21 +521,21 @@ export const serializeStreamItemsStage = gatewayCoreSpaces.openaiResponses.stage
   },
   response: {
     needs: {
-      outcome: required,
+      response: required,
     },
     provides: {
-      outcome: required,
+      response: required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
     const userAgent = getHeader(req['http.headers'], 'user-agent') ?? null;
     const enabled = shouldSerializeStreamItems(req.model.enabledFlags, 'openaiResponses', userAgent);
     if (!enabled) return res;
     return {
       ...res,
-      outcome: streamOutcome(serializeOpenAIResponsesStream(scope, res.outcome.stream, true)),
+      response: ok(serializeOpenAIResponsesStream(scope, res.response.value, true)),
     };
   },
 });
@@ -559,8 +554,8 @@ export const answerWebSocketWarmupStage = gatewayCoreSpaces.openaiResponses.stag
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     if (req.payload.generate !== false) return await scope.next(req);
@@ -591,8 +586,8 @@ export const answerWebSocketWarmupStage = gatewayCoreSpaces.openaiResponses.stag
       })());
 
     return {
-      http: null,
-      outcome: streamOutcome(stream),
+      'http.head': null,
+      response: ok(stream),
     };
   },
 });

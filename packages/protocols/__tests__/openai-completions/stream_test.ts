@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
+import { decodeSSEFrames, streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
 import { eventFrame } from '../../src/common/sse.ts';
 import {
   decodeOpenAICompletionsStream,
@@ -9,7 +9,7 @@ import {
   reassembleOpenAICompletionsEvents,
   type OpenAICompletionsStreamEventEx,
 } from '../../src/openai-completions/index.ts';
-import { byteChunks, collectAsync, formatSseFrames, hangingByteChunks, sseFrame } from '../common/test-utils.ts';
+import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrames } from '../common/test-utils.ts';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 const completionChunk = (text: string, finishReason: string | null = null, extra: Record<string, unknown> = {}) => ({
@@ -25,7 +25,7 @@ test('decodeOpenAICompletionsStream completes immediately on [DONE] without wait
   const first = completionChunk('hello');
   const second = completionChunk(' world', 'stop');
 
-  const items = await collectAsync(decodeOpenAICompletionsStream(hangingByteChunks(formatSseFrames(
+  const items = await collectAsync(decodeOpenAICompletionsStream(hangingSseFrames(formatSseFrames(
     sseFrame(JSON.stringify(first)),
     sseFrame(JSON.stringify(second)),
     sseFrame('[DONE]'),
@@ -36,14 +36,14 @@ test('decodeOpenAICompletionsStream completes immediately on [DONE] without wait
 
 test('decodeOpenAICompletionsStream emits wire error payloads as typed Ok events without waiting for EOF and ignores null or empty errors', async () => {
   const objectError = { error: { code: 'vendor_failure', message: 'upstream completion failed' } };
-  const objectItems = await collectAsync(decodeOpenAICompletionsStream(hangingByteChunks(formatSseFrames(
+  const objectItems = await collectAsync(decodeOpenAICompletionsStream(hangingSseFrames(formatSseFrames(
     sseFrame(JSON.stringify(objectError)),
   ))));
   assertEquals(objectItems, [streamOk(objectError)]);
   assertEquals(objectItems[0]?.ok === true && isOpenAICompletionsErrorEvent(objectItems[0].value), true);
 
   const stringError = { error: 'rate limit' };
-  const stringItems = await collectAsync(decodeOpenAICompletionsStream(hangingByteChunks(formatSseFrames(
+  const stringItems = await collectAsync(decodeOpenAICompletionsStream(hangingSseFrames(formatSseFrames(
     sseFrame(JSON.stringify(stringError)),
   ))));
   assertEquals(stringItems, [streamOk(stringError)]);
@@ -62,7 +62,7 @@ test('decodeOpenAICompletionsStream emits wire error payloads as typed Ok events
   const nullError = completionChunk('ok', null, { error: null });
   const emptyError = completionChunk('!', 'stop', { error: '' });
   assertEquals(
-    await collectAsync(decodeOpenAICompletionsStream(byteChunks(formatSseFrames(
+    await collectAsync(decodeOpenAICompletionsStream(sseFrames(formatSseFrames(
       sseFrame(JSON.stringify(nullError)),
       sseFrame(JSON.stringify(emptyError)),
       sseFrame('[DONE]'),
@@ -75,14 +75,14 @@ test('decodeOpenAICompletionsStream rejects premature EOF without [DONE] and han
   const partial = completionChunk('partial');
 
   assertEquals(
-    await collectAsync(decodeOpenAICompletionsStream(byteChunks(formatSseFrames(sseFrame(JSON.stringify(partial)))))),
+    await collectAsync(decodeOpenAICompletionsStream(sseFrames(formatSseFrames(sseFrame(JSON.stringify(partial)))))),
     [
       streamOk(partial),
       streamErr({ kind: 'incomplete', message: 'OpenAI Completions stream ended without a [DONE] sentinel.' }),
     ],
   );
 
-  const malformed = await collectAsync(decodeOpenAICompletionsStream(byteChunks(formatSseFrames(
+  const malformed = await collectAsync(decodeOpenAICompletionsStream(sseFrames(formatSseFrames(
     sseFrame(JSON.stringify(partial)),
     sseFrame('{bad'),
     sseFrame('[DONE]'),
@@ -93,7 +93,7 @@ test('decodeOpenAICompletionsStream rejects premature EOF without [DONE] and han
 
   const transportError = new Error('read failed');
   assertEquals(
-    await collectAsync(decodeOpenAICompletionsStream(byteChunks(
+    await collectAsync(decodeOpenAICompletionsStream(sseFrames(
       formatSseFrames(sseFrame(JSON.stringify(partial))),
       streamErr(transportError),
       formatSseFrames(sseFrame('[DONE]')),
@@ -108,7 +108,7 @@ test('decodeOpenAICompletionsStream rejects premature EOF without [DONE] and han
     yield streamErr(new Error('socket reset'));
   })();
   assertEquals(
-    await collectAsync(decodeOpenAICompletionsStream(abortedTransportSource, { signal: abortOnTransport.signal })),
+    await collectAsync(decodeOpenAICompletionsStream(decodeSSEFrames(abortedTransportSource), { signal: abortOnTransport.signal })),
     [streamOk(partial), streamErr({ kind: 'aborted', reason: 'cancelled' })],
   );
 
@@ -118,7 +118,7 @@ test('decodeOpenAICompletionsStream rejects premature EOF without [DONE] and han
     abortOnPrematureEof.abort('stopped');
   })();
   assertEquals(
-    await collectAsync(decodeOpenAICompletionsStream(abortedEofSource, { signal: abortOnPrematureEof.signal })),
+    await collectAsync(decodeOpenAICompletionsStream(decodeSSEFrames(abortedEofSource), { signal: abortOnPrematureEof.signal })),
     [streamOk(partial), streamErr({ kind: 'aborted', reason: 'stopped' })],
   );
 
@@ -129,7 +129,7 @@ test('decodeOpenAICompletionsStream rejects premature EOF without [DONE] and han
     yield streamErr(new Error('late reset'));
   })();
   assertEquals(
-    await collectAsync(decodeOpenAICompletionsStream(completedSource, { signal: abortAfterDone.signal })),
+    await collectAsync(decodeOpenAICompletionsStream(decodeSSEFrames(completedSource), { signal: abortAfterDone.signal })),
     [streamOk(partial)],
   );
 });

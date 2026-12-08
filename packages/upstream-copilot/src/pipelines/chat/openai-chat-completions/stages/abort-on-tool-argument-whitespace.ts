@@ -1,8 +1,8 @@
 import { copilotOpSpaces } from '../../../dispatch.ts';
 import { checkWhitespaceOverflow } from '../../common/whitespace-overflow.ts';
-import { err, required, transformStream } from '@floway-dev/pipeline';
+import { err, ok, required, transformStream } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent, type OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
-import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 /**
  * Copilot has been observed to emit only whitespace (`\r`, `\n`, `\t`) inside
@@ -50,14 +50,14 @@ const space = copilotOpSpaces.openaiChatCompletions;
 export const abortOnToolArgumentWhitespaceStage = space.stage.step({
   name: 'copilot:openai-chat-completions:abort-on-tool-argument-whitespace',
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
-    const stream = transformStream(scope, res.outcome.stream, reader => (async function* () {
+    const stream = transformStream(scope, res.response.value, reader => (async function* () {
       const whitespaceByIndex = new Map<number, number>();
       try {
         for await (const item of reader) {
@@ -82,7 +82,7 @@ export const abortOnToolArgumentWhitespaceStage = space.stage.step({
 
     return {
       ...res,
-      outcome: streamOutcome(stream),
+      response: ok(stream),
     };
   },
 });

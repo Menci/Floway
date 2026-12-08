@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customUpstreamPlugin } from '../src/index.ts';
-import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope, ok, type HostScope } from '@floway-dev/pipeline';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import {
   directFetcher,
@@ -108,9 +108,9 @@ describe('custom Gemini support', () => {
         return sseResponse('data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}]}\n\n');
       },
       async (result, host) => {
-        expect(result.outcome.kind).toBe('stream');
-        if (result.outcome.kind !== 'stream') return;
-        for await (const item of host.open(result.outcome.stream)) {
+        expect(result.response.ok).toBe(true);
+        if (!result.response.ok) return;
+        for await (const item of host.open(result.response.value)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -149,8 +149,8 @@ describe('custom Gemini support', () => {
         return sseResponse('data: {"candidates":[{"finishReason":"STOP"}]}\n\n');
       },
       async (result, host) => {
-        if (result.outcome.kind === 'stream') {
-          for await (const _item of host.open(result.outcome.stream)) { /* drain */ }
+        if (result.response.ok) {
+          for await (const _item of host.open(result.response.value)) { /* drain */ }
         }
       },
     );
@@ -186,8 +186,8 @@ describe('custom Gemini support', () => {
       },
     );
 
-    expect(res.http?.status).toBe(200);
-    expect(res.outcome).toEqual({ kind: 'result', value: { totalTokens: 12 } });
+    expect(res['http.head']?.status).toBe(200);
+    expect(res.response).toEqual(ok({ totalTokens: 12 }));
     expect('usageModelKey' in res).toBe(false);
     expect(observedUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:countTokens');
     expect(observedBody).toEqual({

@@ -18,10 +18,11 @@ import {
   createHostScope,
   createStream,
   err,
+  isStream,
   ok,
   required,
 } from '@floway-dev/pipeline';
-import { jsonProtocolError, streamOutcome } from '@floway-dev/upstream';
+import { jsonProtocolError } from '@floway-dev/upstream';
 
 describe('egress metering stage', () => {
   it('computes streaming usage, stamps TTFT/TPOT, feeds dump, and keeps usage out of egress exit', async () => {
@@ -48,7 +49,7 @@ describe('egress metering stage', () => {
     const space = gatewayCoreSpaces.openaiChatCompletions;
     const pipeline = space.compose('test:metering-stream', {
       request: { candidate: required, payload: required },
-      response: { http: required, outcome: required },
+      response: { 'http.head': required, response: required },
       stages: [
         createMeteringStage('openaiChatCompletions', {
           operation: 'chat',
@@ -78,7 +79,7 @@ describe('egress metering stage', () => {
         space.stage.terminal({
           name: 'test:mock-upstream',
           request: { candidate: required },
-          response: { http: required, outcome: required },
+          response: { 'http.head': required, response: required },
           execute: async (req, scope) => {
             // Trigger capture fetch so inference dial hook stamps upstreamCallStartedAt.
             await (await scope.services.fetcher(req.candidate.upstream, { capture: true })('https://upstream.test/chat', { method: 'POST' })).text();
@@ -100,8 +101,8 @@ describe('egress metering stage', () => {
               });
             })());
             return {
-              http: { status: 200, statusText: 'OK', headers: [] },
-              outcome: streamOutcome(stream),
+              'http.head': { status: 200, headers: [] },
+              response: ok(stream),
             };
           },
         }),
@@ -120,9 +121,9 @@ describe('egress metering stage', () => {
     const res = await call;
 
     expect('usage' in res).toBe(false);
-    expect(res.outcome.kind).toBe('stream');
-    if (res.outcome.kind === 'stream') {
-      for await (const _item of host.open(res.outcome.stream)) {
+    expect(res.response.ok).toBe(true);
+    if (res.response.ok && isStream(res.response.value)) {
+      for await (const _item of host.open(res.response.value)) {
         // drain to native done
       }
     }
@@ -164,7 +165,7 @@ describe('egress metering stage', () => {
 
     const makePipeline = (mode: 'local-error' | 'aborted-err' | 'done-then-aborted' | 'inband-error') => space.compose(`test:metering-${mode}`, {
       request: { candidate: required, payload: required },
-      response: { http: required, outcome: required },
+      response: { 'http.head': required, response: required },
       stages: [
         createMeteringStage('openaiChatCompletions', {
           operation: 'chat',
@@ -178,10 +179,10 @@ describe('egress metering stage', () => {
         }),
         space.stage.terminal({
           name: `test:${mode}`,
-          response: { http: required, outcome: required },
+          response: { 'http.head': required, response: required },
           execute: async (_req, scope) => {
             if (mode === 'local-error') {
-              return { http: null, outcome: { kind: 'error', error: jsonProtocolError(400, {}, 'local') } };
+              return { 'http.head': null, response: err(jsonProtocolError(400, {}, 'local')) };
             }
             const stream = createStream(scope, () => (async function* () {
               if (mode === 'aborted-err') {
@@ -194,7 +195,7 @@ describe('egress metering stage', () => {
               }
               yield ok({ id: 'ok', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
             })());
-            return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+            return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
           },
         }),
       ],
@@ -213,8 +214,8 @@ describe('egress metering stage', () => {
       const call = host.run(compile(makePipeline(mode)), { candidate, payload: { model: 'm', messages: [] } }, env.services);
       const res = await call;
       if (abortTiming === 'before-read') controller.abort();
-      if (res.outcome.kind === 'stream') {
-        for await (const _item of host.open(res.outcome.stream)) {
+      if (res.response.ok && isStream(res.response.value)) {
+        for await (const _item of host.open(res.response.value)) {
           // drain
         }
       }
@@ -257,7 +258,7 @@ describe('egress metering stage', () => {
     const space = gatewayCoreSpaces.openaiEmbeddings;
     const pipeline = space.compose('test:metering-scalar', {
       request: { candidate: required, payload: required },
-      response: { http: required, outcome: required },
+      response: { 'http.head': required, response: required },
       stages: [
         createMeteringStage('openaiEmbeddings', {
           operation: 'embeddings',
@@ -274,10 +275,10 @@ describe('egress metering stage', () => {
         }),
         space.stage.terminal({
           name: 'test:scalar',
-          response: { http: required, outcome: required },
+          response: { 'http.head': required, response: required },
           execute: async () => ({
-            http: { status: 200, statusText: 'OK', headers: [] },
-            outcome: { kind: 'result', value: { data: [] } },
+            'http.head': { status: 200, headers: [] },
+            response: ok({ data: [] }),
           }),
         }),
       ],

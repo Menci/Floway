@@ -13,6 +13,7 @@ import {
 import {
   headersToWireLines,
   isAbortError,
+  parseBufferedHttpBody,
   textProtocolError,
   type Fetcher,
   type FetchInit,
@@ -92,7 +93,7 @@ export const isCopilotTokenFetchError = (error: unknown): error is CopilotTokenF
 export const copilotTokenFetchProtocolError = (error: CopilotTokenFetchError): ProtocolError => ({
   status: error.status,
   headers: headersFromWebHeaders(error.headers),
-  body: textEncoder.encode(error.body),
+  body: parseBufferedHttpBody(textEncoder.encode(error.body), error.headers.get('content-type')),
   source: 'upstream',
 });
 

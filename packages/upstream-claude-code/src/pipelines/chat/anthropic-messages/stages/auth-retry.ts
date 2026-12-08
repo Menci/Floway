@@ -64,13 +64,13 @@ export const claudeCodeAuthAndRetryStage = upstreamOpSpaces.anthropicMessages.st
   },
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const upstreamModelId = (req.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
@@ -82,8 +82,8 @@ export const claudeCodeAuthAndRetryStage = upstreamOpSpaces.anthropicMessages.st
     const account = state.accounts[0];
 
     const inPlaceError = (error: ProtocolError) => ({
-      http: null,
-      outcome: { kind: 'error' as const, error },
+      'http.head': null,
+      response: err(error),
     });
 
     if (account.state !== 'active') {
@@ -157,8 +157,8 @@ export const claudeCodeAuthAndRetryStage = upstreamOpSpaces.anthropicMessages.st
     const firstRes = await firstCall;
 
     if (
-      firstRes.outcome.kind === 'error'
-      && firstRes.http?.status === 401
+      !firstRes.response.ok
+      && firstRes['http.head']?.status === 401
       && !initial.value.freshlyMinted
     ) {
       // Cached token rejected: cancel the prior child call before invalidating

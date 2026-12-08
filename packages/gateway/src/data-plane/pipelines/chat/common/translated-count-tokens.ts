@@ -4,14 +4,22 @@ import {
   protocolErrorHeaders,
   protocolErrorStatus,
 } from '../../common/errors.ts';
-import { headersFromWebHeaders, headersToPlainEntries, setHeader } from '@floway-dev/pipeline';
+import {
+  err,
+  headersFromWebHeaders,
+  headersToPlainEntries,
+  ok,
+  setHeader,
+  type Result,
+} from '@floway-dev/pipeline';
 import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
 import type { TranslateTrip } from '@floway-dev/translate';
 import {
-  encodeJsonBody,
   jsonProtocolError,
+  serializeBufferedHttpResponseBody,
   type HttpResponseHead,
-  type UpstreamOutcome,
+  type ProtocolError,
+  type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
@@ -37,29 +45,30 @@ export const reshapeTranslatedCountTokens = <
   TargetOp extends CountTokensUpstreamOp,
 >(
   targetRes: {
-    readonly http: HttpResponseHead | null;
-    readonly outcome: UpstreamOutcome<TargetOp>;
+    readonly 'http.head': HttpResponseHead | null;
+    readonly response: Result<UpstreamProtocolResponse<TargetOp>, ProtocolError>;
   },
   options: ReshapeTranslatedCountTokensOptions,
 ): {
-  readonly http: HttpResponseHead | null;
-  readonly outcome: UpstreamOutcome<SourceOp>;
+  readonly 'http.head': HttpResponseHead | null;
+  readonly response: Result<UpstreamProtocolResponse<SourceOp>, ProtocolError>;
 } => {
-  if (targetRes.outcome.kind === 'error') {
-    const upstreamError = targetRes.outcome.error;
-    const status = protocolErrorStatus(upstreamError, targetRes.http);
-    const rawHeaders = protocolErrorHeaders(upstreamError, targetRes.http);
+  if (!targetRes.response.ok) {
+    const upstreamError = targetRes.response.error;
+    const status = protocolErrorStatus(upstreamError, targetRes['http.head']);
+    const rawHeaders = protocolErrorHeaders(upstreamError, targetRes['http.head']);
     const wireLines = headersToPlainEntries(rawHeaders);
+    const errorBytes = serializeBufferedHttpResponseBody(upstreamError.body);
 
     if (upstreamError.source === 'upstream') {
       options.dump?.upstreamApiError({
         status,
         headers: wireLines,
-        body: upstreamError.body,
+        body: errorBytes,
       });
     }
 
-    const bodyBytes = upstreamError.body ?? new Uint8Array(0);
+    const bodyBytes = errorBytes ?? new Uint8Array(0);
     const translated = options.translateError(status, new Headers(wireLines), bodyBytes);
     if (translated !== undefined) {
       const headers = setHeader(
@@ -68,16 +77,13 @@ export const reshapeTranslatedCountTokens = <
         'application/json',
       );
       return {
-        http: targetRes.http,
-        outcome: {
-          kind: 'error',
-          error: {
-            source: upstreamError.source,
-            status: translated.status,
-            headers,
-            body: encodeJsonBody(translated.body),
-          },
-        } as UpstreamOutcome<SourceOp>,
+        'http.head': targetRes['http.head'],
+        response: err({
+          source: upstreamError.source,
+          status: translated.status,
+          headers,
+          body: { kind: 'json', value: translated.body },
+        }),
       };
     }
 
@@ -89,58 +95,42 @@ export const reshapeTranslatedCountTokens = <
         'application/json',
       );
       return {
-        http: targetRes.http,
-        outcome: {
-          kind: 'error',
-          error: {
-            source: upstreamError.source,
-            status,
-            headers,
-            body: encodeJsonBody(options.fallbackErrorBody(status, text)),
-          },
-        } as UpstreamOutcome<SourceOp>,
+        'http.head': targetRes['http.head'],
+        response: err({
+          source: upstreamError.source,
+          status,
+          headers,
+          body: { kind: 'json', value: options.fallbackErrorBody(status, text) },
+        }),
       };
     }
 
     return {
-      http: targetRes.http,
-      outcome: {
-        kind: 'error',
-        error: upstreamError,
-      } as UpstreamOutcome<SourceOp>,
+      'http.head': targetRes['http.head'],
+      response: err(upstreamError),
     };
   }
 
-  if (targetRes.outcome.kind !== 'result') {
-    throw new Error('Invariant broken: count_tokens target returned unexpected stream outcome');
-  }
-
-  const decoded = targetRes.outcome.value;
+  const decoded = targetRes.response.value;
   const count = isJsonObject(decoded) ? options.extractCount(decoded) : undefined;
   if (typeof count !== 'number') {
     return {
-      http: targetRes.http,
-      outcome: {
-        kind: 'error',
-        error: jsonProtocolError(
-          502,
-          {
-            error: {
-              message: 'Invalid upstream token counting response.',
-              type: 'api_error',
-            },
+      'http.head': targetRes['http.head'],
+      response: err(jsonProtocolError(
+        502,
+        {
+          error: {
+            message: 'Invalid upstream token counting response.',
+            type: 'api_error',
           },
-          'upstream',
-        ),
-      } as UpstreamOutcome<SourceOp>,
+        },
+        'upstream',
+      )),
     };
   }
 
   return {
-    http: targetRes.http,
-    outcome: {
-      kind: 'result',
-      value: options.encodeCount(count),
-    } as UpstreamOutcome<SourceOp>,
+    'http.head': targetRes['http.head'],
+    response: ok(options.encodeCount(count)),
   };
 };

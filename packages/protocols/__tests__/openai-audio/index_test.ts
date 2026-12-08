@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { StreamResult } from '../../src/common/index.ts';
+import { decodeSSEFrames, type StreamResult } from '../../src/common/index.ts';
 import { decodeOpenAIAudioTranscriptionsStream } from '../../src/openai-audio/index.ts';
 
 const encoder = new TextEncoder();
@@ -30,7 +30,7 @@ describe('decodeOpenAIAudioTranscriptionsStream', () => {
     })();
 
     const items = [];
-    for await (const item of decodeOpenAIAudioTranscriptionsStream(chunks)) {
+    for await (const item of decodeOpenAIAudioTranscriptionsStream(decodeSSEFrames(chunks))) {
       items.push(item);
     }
 
@@ -50,7 +50,7 @@ describe('decodeOpenAIAudioTranscriptionsStream', () => {
     })();
 
     const items = [];
-    for await (const item of decodeOpenAIAudioTranscriptionsStream(chunks)) {
+    for await (const item of decodeOpenAIAudioTranscriptionsStream(decodeSSEFrames(chunks))) {
       items.push(item);
     }
 
@@ -64,7 +64,7 @@ describe('decodeOpenAIAudioTranscriptionsStream', () => {
   it('emits incomplete error on premature EOF or [DONE] without transcript.text.done', async () => {
     const eofItems = [];
     for await (const item of decodeOpenAIAudioTranscriptionsStream(
-      chunksFrom(['data: {"type":"transcript.text.delta","delta":"partial"}\n\n']),
+      decodeSSEFrames(chunksFrom(['data: {"type":"transcript.text.delta","delta":"partial"}\n\n'])),
     )) {
       eofItems.push(item);
     }
@@ -79,7 +79,7 @@ describe('decodeOpenAIAudioTranscriptionsStream', () => {
 
     const doneItems = [];
     for await (const item of decodeOpenAIAudioTranscriptionsStream(
-      chunksFrom(['data: {"type":"transcript.text.delta","delta":"partial"}\n\ndata: [DONE]\n\n']),
+      decodeSSEFrames(chunksFrom(['data: {"type":"transcript.text.delta","delta":"partial"}\n\ndata: [DONE]\n\n'])),
     )) {
       doneItems.push(item);
     }
@@ -95,7 +95,7 @@ describe('decodeOpenAIAudioTranscriptionsStream', () => {
     })();
 
     const items = [];
-    for await (const item of decodeOpenAIAudioTranscriptionsStream(chunks, { signal: controller.signal })) {
+    for await (const item of decodeOpenAIAudioTranscriptionsStream(decodeSSEFrames(chunks), { signal: controller.signal })) {
       items.push(item);
     }
     expect(items).toHaveLength(2);

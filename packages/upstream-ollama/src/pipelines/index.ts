@@ -9,15 +9,10 @@ import {
   type HttpHeaders,
   type Logger,
 } from '@floway-dev/pipeline';
-import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
-import { decodeOpenAIAudioTranscriptionsStream } from '@floway-dev/protocols/openai-audio';
-import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
-import { decodeOpenAICompletionsStream } from '@floway-dev/protocols/openai-completions';
-import { decodeOpenAIResponsesStream, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
+import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
   composeUpstreamPipeline,
-  encodeJsonBody,
   joinBaseAndPath,
   serializeModelFieldOpenAIAudioTranscriptionRequest,
   upstreamBaseSpace,
@@ -34,12 +29,11 @@ const configFromSnapshot = (upstream: UpstreamSnapshot): OllamaUpstreamConfig =>
 export const ollamaHeaders = (
   config: OllamaUpstreamConfig,
   options: {
-    readonly contentType?: string;
     readonly anthropicBeta?: readonly string[];
   } = {},
 ): HttpHeaders => [
   ...(config.apiKey !== undefined ? [['Authorization', secret(`Bearer ${config.apiKey}`)] as [string, ReturnType<typeof secret<string>>]] : []),
-  ['Content-Type', options.contentType ?? 'application/json'],
+  ['Content-Type', 'application/json'],
   ...(options.anthropicBeta !== undefined && options.anthropicBeta.length > 0
     ? [['anthropic-beta', options.anthropicBeta.join(',')] as [string, string]]
     : []),
@@ -88,11 +82,11 @@ const armOllamaProbesStage = upstreamBaseSpace.stage.step({
     needs: { upstream: required },
   },
   response: {
-    needs: { http: required },
+    needs: { 'http.head': required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.http !== null) {
+    if (res['http.head'] !== null) {
       const config = configFromSnapshot(req.upstream);
       if (isOllamaUsageEnabled(config)) {
         const upstream = req.upstream;
@@ -116,11 +110,9 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         url: joinBaseAndPath(config.baseUrl, '/v1/chat/completions'),
         method: 'POST',
         headers: ollamaHeaders(config),
-        body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
+        body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       };
     },
-    decode: (bytes, signal, { payload }) =>
-      decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
   }),
 
   openaiResponses: composeUpstreamPipeline({
@@ -133,10 +125,9 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         url: joinBaseAndPath(config.baseUrl, '/v1/responses'),
         method: 'POST',
         headers: ollamaHeaders(config),
-        body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
+        body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       };
     },
-    decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
   }),
 
   openaiResponsesCompact: composeUpstreamPipeline({
@@ -149,7 +140,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         url: joinBaseAndPath(config.baseUrl, '/v1/responses/compact'),
         method: 'POST',
         headers: ollamaHeaders(config),
-        body: encodeJsonBody({ ...toCompactPayloadShape(payload), model: model.upstreamModelId }),
+        body: { kind: 'json', value: { ...toCompactPayloadShape(payload), model: model.upstreamModelId } },
       };
     },
   }),
@@ -164,10 +155,9 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         url: joinBaseAndPath(config.baseUrl, '/v1/messages'),
         method: 'POST',
         headers: ollamaHeaders(config, { anthropicBeta: payload.anthropicBeta }),
-        body: encodeJsonBody({ ...payload.body, stream: true, model: model.upstreamModelId }),
+        body: { kind: 'json', value: { ...payload.body, stream: true, model: model.upstreamModelId } },
       };
     },
-    decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
   }),
 
   // Token counting consumes neither usage windows nor account quota, so it omits
@@ -181,7 +171,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         url: joinBaseAndPath(config.baseUrl, '/v1/messages/count_tokens'),
         method: 'POST',
         headers: ollamaHeaders(config, { anthropicBeta: payload.anthropicBeta }),
-        body: encodeJsonBody({ ...payload.body, model: model.upstreamModelId }),
+        body: { kind: 'json', value: { ...payload.body, model: model.upstreamModelId } },
       };
     },
   }),
@@ -196,10 +186,9 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         url: joinBaseAndPath(config.baseUrl, '/v1/completions'),
         method: 'POST',
         headers: ollamaHeaders(config),
-        body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       };
     },
-    decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
   }),
 
   openaiEmbeddings: composeUpstreamPipeline({
@@ -212,7 +201,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         url: joinBaseAndPath(config.baseUrl, '/v1/embeddings'),
         method: 'POST',
         headers: ollamaHeaders(config),
-        body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       };
     },
   }),
@@ -227,15 +216,13 @@ export const ollamaPipelines: UpstreamPipelineMap = {
     before: [armOllamaProbesStage],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
-      const serialized = serializeModelFieldOpenAIAudioTranscriptionRequest(payload, model.upstreamModelId);
       return {
         url: joinBaseAndPath(config.baseUrl, '/v1/audio/transcriptions'),
         method: 'POST',
-        headers: ollamaHeaders(config, { contentType: serialized.contentType }),
-        body: serialized.body,
+        headers: ollamaHeaders(config),
+        body: serializeModelFieldOpenAIAudioTranscriptionRequest(payload, model.upstreamModelId),
       };
     },
-    decode: (bytes, signal) => decodeOpenAIAudioTranscriptionsStream(bytes, { signal }),
   }),
 
   decision: composeUpstreamPipeline({
@@ -250,7 +237,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         url: joinBaseAndPath(config.baseUrl, path),
         method: 'POST',
         headers: ollamaHeaders(config),
-        body: encodeJsonBody(serializeDecisionRequest(target.protocol, model.upstreamModelId, payload)),
+        body: { kind: 'json', value: serializeDecisionRequest(target.protocol, model.upstreamModelId, payload) },
       };
     },
   }),

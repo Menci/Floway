@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { createShapeChatGPTResponsesStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shape.ts';
-import { required } from '@floway-dev/pipeline';
+import { err, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 import { UPSTREAM_PIPELINE_REQUEST, UPSTREAM_PIPELINE_RESPONSE, upstreamOpSpaces } from '@floway-dev/upstream';
@@ -19,7 +19,7 @@ const runShape = async (
     requestSpec: UPSTREAM_PIPELINE_REQUEST,
     responseSpec: UPSTREAM_PIPELINE_RESPONSE,
     childRequestSpec: { payload: required },
-    childResponseSpec: { http: required, outcome: required },
+    childResponseSpec: { 'http.head': required, response: required },
     request: {
       'http.headers': [],
       upstream: stubUpstreamSnapshot({ kind: 'chatgpt' }),
@@ -35,8 +35,8 @@ const runShape = async (
     next: async childReq => {
       received = childReq.payload;
       return {
-        http: null,
-        outcome: { kind: 'error' as const, error: { body: null, source: 'upstream' as const, status: 500 } },
+        'http.head': null,
+        response: err({ body: { kind: 'none' as const }, source: 'upstream' as const, status: 500 }),
       };
     },
   });

@@ -32,20 +32,21 @@ import {
 } from '../../common/index.ts';
 import {
   compile,
+  err,
   filterHeaders,
+  ok,
   required,
   type CompiledPipeline,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
 import {
-  encodeJsonBody,
   jsonProtocolError,
   type HttpResponseHead,
-  type UpstreamOutcome,
+  type ProtocolError,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 const ALPHA_SEARCH_CORE_REQUEST = {
   'http.headers': required,
@@ -97,8 +98,8 @@ export interface AlphaSearchSubRequestInput {
 }
 
 export interface AlphaSearchSubRequestOutput {
-  http: HttpResponseHead | null;
-  outcome: UpstreamOutcome<'alphaSearch'>;
+  'http.head': HttpResponseHead | null;
+  response: Result<UpstreamProtocolResponse<'alphaSearch'>, ProtocolError>;
 }
 
 const filtersFromSettings = (settings: AlphaSearchRequest['settings']): WebSearchFilters => {
@@ -154,16 +155,15 @@ const resolvePassthroughCandidates = async (
   return candidates.filter(candidate => candidate.upstream.id === config.upstreamId);
 };
 
-const jsonOkOutcome = (body: Record<string, unknown>): AlphaSearchSubRequestOutput => ({
-  http: {
+const jsonOkResponse = (body: Record<string, unknown>): AlphaSearchSubRequestOutput => ({
+  'http.head': {
     status: 200,
-    statusText: 'OK',
     headers: [['content-type', 'application/json']],
   },
-  outcome: {
-    kind: 'result',
-    value: encodeJsonBody(body),
-  },
+  response: ok({
+    kind: 'json',
+    value: body,
+  }),
 });
 
 const parseAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
@@ -180,8 +180,7 @@ const parseAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -189,20 +188,19 @@ const parseAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']] as [string, string][],
-        'http.body': encodeJsonBody({ error: message }),
+        'http.head': {
+          status: 400,
+          headers: [['content-type', 'application/json']] as [string, string][],
+        },
+        'http.body': { kind: 'json' as const, value: { error: message } },
       };
     };
 
-    let raw: unknown;
-    try {
-      raw = JSON.parse(textDecoder.decode(rawBody ?? new Uint8Array(0))) as unknown;
-    } catch {
+    if (rawBody.kind !== 'json') {
       return invalid('Malformed JSON in request body');
     }
 
-    const validated = alphaSearchRequestSchema.safeParse(raw);
+    const validated = alphaSearchRequestSchema.safeParse(rawBody.value);
     if (!validated.success) {
       const issue = validated.error.issues[0];
       return invalid(issue?.message ?? 'Invalid input');
@@ -219,38 +217,38 @@ const encodeAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
   name: 'alphaSearch:encode-http',
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'upstream.head': required,
+      response: required,
     },
-    consumes: ['http', 'outcome'],
+    consumes: ['upstream.head', 'response'],
     provides: {
-      'http.status': required,
-      'http.headers': required,
+      'http.head': required,
       'http.body': required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { http, outcome, ...rest } = res;
+    const { 'upstream.head': upstreamHead, response, ...rest } = res;
 
-    if (outcome.kind === 'error') {
-      const rendered = renderUpstreamErrorResponse(outcome.error, {
-        http,
+    if (!response.ok) {
+      const rendered = renderUpstreamErrorResponse(response.error, {
+        head: upstreamHead,
         wrapNonJson: wrapNonJsonError,
       });
       return {
         ...rest,
-        'http.status': rendered.status,
-        'http.headers': rendered.headers,
+        'http.head': rendered.head,
         'http.body': rendered.body,
       };
     }
 
     return {
       ...rest,
-      'http.status': http?.status ?? 200,
-      'http.headers': filterResponseHeaders(http?.headers ?? []),
-      'http.body': outcome.value,
+      'http.head': {
+        status: upstreamHead?.status ?? 200,
+        headers: filterResponseHeaders(upstreamHead?.headers ?? []),
+      },
+      'http.body': response.value,
     };
   },
 });
@@ -263,10 +261,21 @@ const enterAlphaSearchCoreStage = gatewayHttpSpaces.alphaSearch.stage.branch({
       space: gatewayCoreSpaces.alphaSearch,
       response: {
         needs: GATEWAY_CORE_RESPONSE,
+        consumes: ['http.head'],
+        provides: {
+          'upstream.head': required,
+        },
       },
     },
   },
-  execute: async (req, scope) => await scope.to.core(req),
+  execute: async (req, scope) => {
+    const res = await scope.to.core(req);
+    const { 'http.head': upstreamHead, ...rest } = res;
+    return {
+      ...rest,
+      'upstream.head': upstreamHead,
+    };
+  },
 });
 
 const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.step({
@@ -283,8 +292,8 @@ const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.step({
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();
@@ -297,8 +306,8 @@ const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.step({
       if (candidates.length === 0) {
         scope.services.dump?.error('gateway');
         return {
-          http: null,
-          outcome: { kind: 'error', error: searchModelNotFoundError() },
+          'http.head': null,
+          response: err(searchModelNotFoundError()),
         };
       }
 
@@ -320,14 +329,14 @@ const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.step({
       assertLocalWebSearchSupport(body.commands ?? {});
     } catch (error) {
       if (error instanceof UnsupportedLocalWebSearchFeatureError) {
-        return jsonOkOutcome({ encrypted_output: null, output: error.message });
+        return jsonOkResponse({ encrypted_output: null, output: error.message });
       }
       throw error;
     }
 
     const parsed = parseWebSearchOperations(body.commands ?? {});
     if (parsed.kind !== 'ops' || parsed.ops.length === 0) {
-      return jsonOkOutcome({
+      return jsonOkResponse({
         encrypted_output: null,
         output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',
       });
@@ -344,7 +353,7 @@ const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.step({
 
     const batch = await startBatchFetch(parsed, session);
     const blocks = await Promise.all(parsed.ops.map(op => executeOperationToText(op, session, batch)));
-    return jsonOkOutcome({ encrypted_output: null, output: blocks.join('\n\n') });
+    return jsonOkResponse({ encrypted_output: null, output: blocks.join('\n\n') });
   },
 });
 
@@ -360,8 +369,8 @@ const resolveAlphaSearchSubRequestStage = gatewayCoreSpaces.alphaSearch.stage.st
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();
@@ -371,8 +380,8 @@ const resolveAlphaSearchSubRequestStage = gatewayCoreSpaces.alphaSearch.stage.st
     );
     if (candidates.length === 0) {
       return {
-        http: null,
-        outcome: { kind: 'error', error: searchModelNotFoundError() },
+        'http.head': null,
+        response: err(searchModelNotFoundError()),
       };
     }
 

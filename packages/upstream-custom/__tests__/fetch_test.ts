@@ -109,8 +109,8 @@ describe('custom transport URLs and auth styles', () => {
       },
       fetcher,
       async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );
@@ -154,8 +154,8 @@ describe('custom transport URLs and auth styles', () => {
       },
       fetcher,
       async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );
@@ -214,8 +214,8 @@ describe('custom transport URLs and auth styles', () => {
         return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       },
       async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );
@@ -256,8 +256,8 @@ describe('custom transport URLs and auth styles', () => {
       { 'http.headers': [], upstream: snapshot, model, payload: { model: 'local', messages: [{ role: 'user', content: 'hi' }] } },
       fetcher,
       async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );
@@ -271,8 +271,8 @@ describe('custom transport URLs and auth styles', () => {
       },
       fetcher,
       async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );

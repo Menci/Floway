@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
 import { chatgptUpstreamPlugin } from '../src/upstream.ts';
-import { compile, createHostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope, isStream } from '@floway-dev/pipeline';
 import { readJsonRequest, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
   directFetcher,
@@ -161,9 +161,9 @@ describe('chatgptUpstreamPlugin', () => {
     }, stubUpstreamServices({ repo: runtimeRepo }));
 
     const res = await call;
-    expect(res.outcome.kind).toBe('stream');
-    if (res.outcome.kind === 'stream') {
-      for await (const _item of host.open(res.outcome.stream)) {
+    expect(res.response.ok).toBe(true);
+    if (res.response.ok) {
+      for await (const _item of host.open(res.response.value)) {
         // Drain stream to completion.
       }
     }
@@ -223,8 +223,8 @@ describe('chatgptUpstreamPlugin', () => {
     host.close();
     await Promise.allSettled(bg);
 
-    expect(res.http?.status).toBe(200);
-    expect(res.outcome.kind).toBe('result');
+    expect(res['http.head']?.status).toBe(200);
+    expect(res.response.ok && !isStream(res.response.value)).toBe(true);
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe('https://chatgpt.com/backend-api/codex/images/edits');
     expect(new Headers((init as RequestInit).headers).get('originator')).toBe('chatgpt_cca');

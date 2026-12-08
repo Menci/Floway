@@ -12,12 +12,13 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../common/test-fixtures.ts';
-import { required } from '@floway-dev/pipeline';
+import { ok, required, type Result } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
-import type {
-  DecisionProtocol,
-  DecisionTarget,
-  ModelPricing,
+import {
+  parseJSONWithRawNumbers,
+  type DecisionProtocol,
+  type DecisionTarget,
+  type ModelPricing,
 } from '@floway-dev/protocols/common';
 import {
   serializeDecisionRequest,
@@ -30,16 +31,16 @@ import {
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
-  type UpstreamOutcome,
+  type HttpResponseHead,
+  type ProtocolError,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
   OPTIONAL_FLAG_IDS.map(id => [id, false]),
 ) as FlagDefaults;
-
-const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 const makeDecisionUpstream = (id = 'up_decision'): UpstreamRecord => ({
   id,
@@ -87,8 +88,8 @@ const seedDecisionModel = async (
 
 const createMockDecisionPlugin = (
   handler: (input: { payload: CanonicalDecisionRequest; target: DecisionTarget }) => {
-    http: { status: number; statusText: string; headers: [string, string][] } | null;
-    outcome: UpstreamOutcome<'decision'>;
+    'http.head': HttpResponseHead | null;
+    response: Result<UpstreamProtocolResponse<'decision'>, ProtocolError>;
   },
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.decision;
@@ -98,7 +99,7 @@ const createMockDecisionPlugin = (
     stages: [space.stage.terminal({
       name: 'mock:decision',
       request: UPSTREAM_PIPELINE_REQUEST,
-      response: { http: required, outcome: required },
+      response: { 'http.head': required, response: required },
       execute: async req => handler({
         payload: req.payload,
         target: req.model.decisionTarget!,
@@ -156,13 +157,13 @@ describe('pipelines/decision', () => {
       );
       // Trailing zeroes on probability (`0.500000`) would be stripped by standard JSON.parse.
       return {
-        http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-        outcome: {
-          kind: 'result',
-          value: utf8(
+        'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+        response: ok({
+          kind: 'json',
+          value: parseJSONWithRawNumbers(
             '{"model":"s1","answers":{"is_bug":{"type":"noul","noul":0.500000}},"usage":{"input_tokens":56,"output_tokens":1}}',
           ),
-        },
+        }),
       };
     });
 
@@ -193,8 +194,8 @@ describe('pipelines/decision', () => {
     await seedDecisionModel(env, { protocol: 'typesafe-systemone' });
 
     const malformedApp = mountDecisionApp(env, 'typesafe-systemone', [createMockDecisionPlugin(() => ({
-      http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-      outcome: { kind: 'result', value: utf8('not-json-same-dialect') },
+      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+      response: ok({ kind: 'text', text: 'not-json-same-dialect' }),
     }))], bg);
 
     const res = await malformedApp.request('http://localhost/decision', {
@@ -219,8 +220,8 @@ describe('pipelines/decision', () => {
     await seedDecisionModel(envParse, { protocol: 'typesafe-systemone' });
 
     const unparseableApp = mountDecisionApp(envParse, 'openai-decisions', [createMockDecisionPlugin(() => ({
-      http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/plain']] },
-      outcome: { kind: 'result', value: utf8('upstream is unavailable') },
+      'http.head': { status: 200, headers: [['content-type', 'text/plain']] },
+      response: ok({ kind: 'text', text: 'upstream is unavailable' }),
     }))], bgParse);
 
     const parseRes = await unparseableApp.request('http://localhost/decision', {
@@ -243,15 +244,15 @@ describe('pipelines/decision', () => {
     await seedDecisionModel(envRender, { protocol: 'openai-decisions' });
 
     const renderFailApp = mountDecisionApp(envRender, 'typesafe-systemone', [createMockDecisionPlugin(() => ({
-      http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-      outcome: {
-        kind: 'result',
-        value: utf8(JSON.stringify({
+      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+      response: ok({
+        kind: 'json',
+        value: {
           model: 'raw-decision',
           answers: [{ type: 'refusal', name: 'flag' }],
           usage: { input_tokens: 33, output_tokens: 1 },
-        })),
-      },
+        },
+      }),
     }))], bgRender);
 
     const renderRes = await renderFailApp.request('http://localhost/decision', {

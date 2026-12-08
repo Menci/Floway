@@ -62,7 +62,7 @@ class ResourceHandle<T> implements Resource<T> {
 }
 
 const resourceInternals = new WeakMap<object, ResourceInternal>();
-const carriedResourcesMap = new WeakMap<object, readonly object[]>();
+const carriedResourcesMap = new WeakMap<object, readonly Resource<unknown>[]>();
 
 export const isResource = (value: unknown): value is Resource<unknown> =>
   typeof value === 'object' && value !== null && resourceInternals.has(value);
@@ -70,7 +70,7 @@ export const isResource = (value: unknown): value is Resource<unknown> =>
 export const getResourceInternal = (resource: unknown): ResourceInternal | undefined =>
   typeof resource === 'object' && resource !== null ? resourceInternals.get(resource) : undefined;
 
-export const getCarriedResources = (value: object): readonly object[] | undefined =>
+export const getCarriedResources = (value: object): readonly Resource<unknown>[] | undefined =>
   carriedResourcesMap.get(value);
 
 export const carryResources = <T extends object>(
@@ -84,7 +84,7 @@ export const carryResources = <T extends object>(
 
   const items = Array.isArray(resources) ? resources : [resources];
   const existing = carriedResourcesMap.get(value);
-  const handles: object[] = existing !== undefined ? [...existing] : [];
+  const handles: Resource<unknown>[] = existing !== undefined ? [...existing] : [];
   const seen = new Set<object>(handles);
 
   for (const item of items) {

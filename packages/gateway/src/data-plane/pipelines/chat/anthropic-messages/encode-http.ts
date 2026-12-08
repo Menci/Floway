@@ -1,22 +1,18 @@
-import { serializeSseFrame, DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
 import {
-  filterResponseHeaders,
   gatewayHttpSpaces,
+  jsonResponseHeaders,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
   upstreamStreamErrorToError,
-  wrapSseByteStream,
+  wrapSseStream,
   type GatewayServices,
 } from '../../common/index.ts';
 import {
   collectStream,
   type StreamCollector,
 } from '../common/index.ts';
-import {
-  required,
-  setHeader,
-  type HttpHeaders,
-} from '@floway-dev/pipeline';
+import { required } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   anthropicMessagesProtocolFrameToSSEFrame,
@@ -26,22 +22,23 @@ import {
   type AnthropicMessagesResult,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { eventFrame, sseFrame } from '@floway-dev/protocols/common';
+import {
+  eventFrame,
+  sseFrame,
+  type SseWritableFrame,
+} from '@floway-dev/protocols/common';
 import type { TranslateInputError } from '@floway-dev/translate';
 import {
-  encodeJsonBody,
   internalDebugErrorFields,
   jsonProtocolError,
+  sseHttpBody,
   toInternalDebugError,
   type HttpResponseHead,
   type InternalDebugError,
   type ProtocolError,
 } from '@floway-dev/upstream';
 
-const textEncoder = new TextEncoder();
-const KEEP_ALIVE_BYTES = textEncoder.encode(
-  serializeSseFrame(sseFrame(JSON.stringify({ type: 'ping' }), 'ping')),
-);
+const KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
 
 // Anthropic documents each Messages API error type with its HTTP status, and
 // `@anthropic-ai/sdk` maps those statuses to typed error subclasses.
@@ -134,23 +131,18 @@ export const anthropicMessagesPanicResponse = (error: unknown): Response =>
 const encodeAnthropicSseFailure = (
   error: unknown,
   recordFrame?: (frame: ReturnType<typeof eventFrame>) => void,
-): Uint8Array => {
+): SseWritableFrame => {
   const payload = internalAnthropicMessagesErrorPayload(toInternalDebugError(error));
   const event = { ...payload, error: { ...payload.error, type: 'api_error' } };
   recordFrame?.(eventFrame(event));
-  return textEncoder.encode(serializeSseFrame(sseFrame(JSON.stringify(event), 'error')));
-};
-
-const jsonHeadersFromUpstream = (http: HttpResponseHead | null): HttpHeaders => {
-  const filtered = http === null ? [] : filterResponseHeaders(http.headers, { stripContentType: true });
-  return setHeader(filtered, 'content-type', 'application/json');
+  return sseFrame(JSON.stringify(event), 'error');
 };
 
 export const renderAnthropicMessagesError = (
   error: ProtocolError,
-  http: HttpResponseHead | null,
+  head: HttpResponseHead | null,
 ) => renderUpstreamErrorResponse(error, {
-  http,
+  head,
   wrapNonJson: (text, status) => anthropicMessagesErrorBody(
     'api_error',
     text.trim() || `Upstream returned HTTP ${status}.`,
@@ -158,7 +150,7 @@ export const renderAnthropicMessagesError = (
 });
 
 const createAnthropicCollector = (
-  http: HttpResponseHead | null,
+  head: HttpResponseHead | null,
   dump: GatewayServices['dump'],
 ): StreamCollector<AnthropicMessagesStreamEventEx, AnthropicMessagesResult> => {
   const accumulator = createAnthropicMessagesEventAccumulator();
@@ -188,7 +180,7 @@ const createAnthropicCollector = (
             anthropicMessagesErrorHttpStatus(errorEvent),
             errorEvent,
             'upstream',
-            http?.headers,
+            head?.headers,
           ),
         };
       }
@@ -226,27 +218,25 @@ export const createEncodeAnthropicMessagesHttpStage = (
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'upstream.head': required,
+        response: required,
       },
-      consumes: ['http', 'outcome'],
+      consumes: ['upstream.head', 'response'],
       provides: {
-        'http.status': required,
-        'http.headers': required,
+        'http.head': required,
         'http.body': required,
       },
     },
     execute: async (req, scope) => {
       const { delivery, ...nextReq } = req;
       const res = await scope.next(nextReq);
-      const { http, outcome, ...restRes } = res;
+      const { 'upstream.head': upstreamHead, response, ...restRes } = res;
 
-      if (outcome.kind === 'error') {
-        const rendered = renderAnthropicMessagesError(outcome.error, http);
+      if (!response.ok) {
+        const rendered = renderAnthropicMessagesError(response.error, upstreamHead);
         return {
           ...restRes,
-          'http.status': rendered.status,
-          'http.headers': rendered.headers,
+          'http.head': rendered.head,
           'http.body': rendered.body,
         };
       }
@@ -254,8 +244,8 @@ export const createEncodeAnthropicMessagesHttpStage = (
       if (!delivery.stream) {
         const collected = await collectStream(
           scope,
-          outcome.stream,
-          createAnthropicCollector(http, scope.services.dump),
+          response.value,
+          createAnthropicCollector(upstreamHead, scope.services.dump),
           streamError => {
             const cause = upstreamStreamErrorToError(streamError);
             scope.services.dump?.failed(cause);
@@ -266,25 +256,26 @@ export const createEncodeAnthropicMessagesHttpStage = (
             );
           },
         );
-        if (collected.kind === 'error') {
-          const rendered = renderAnthropicMessagesError(collected.error, http);
+        if (!collected.ok) {
+          const rendered = renderAnthropicMessagesError(collected.error, upstreamHead);
           return {
             ...restRes,
-            'http.status': rendered.status,
-            'http.headers': rendered.headers,
+            'http.head': rendered.head,
             'http.body': rendered.body,
           };
         }
         return {
           ...restRes,
-          'http.status': http?.status ?? 200,
-          'http.headers': jsonHeadersFromUpstream(http),
-          'http.body': encodeJsonBody(collected.value),
+          'http.head': {
+            status: upstreamHead?.status ?? 200,
+            headers: jsonResponseHeaders(upstreamHead),
+          },
+          'http.body': { kind: 'json', value: collected.value },
         };
       }
 
-      const byteStream = wrapSseByteStream(scope, outcome.stream, () => ({
-        keepAliveBytes: KEEP_ALIVE_BYTES,
+      const sseStream = wrapSseStream(scope, response.value, () => ({
+        keepAliveFrame: KEEP_ALIVE_FRAME,
         keepAliveIntervalMs,
         panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
         onEvent: (event, producer) => {
@@ -294,7 +285,7 @@ export const createEncodeAnthropicMessagesHttpStage = (
             producer.services.dump?.failed('Upstream SSE reported an error');
           }
           const sse = anthropicMessagesProtocolFrameToSSEFrame(frame);
-          return sse === null ? [] : [textEncoder.encode(serializeSseFrame(sse))];
+          return sse === null ? [] : [sse];
         },
         onStreamError: (streamError, producer) => [
           encodeAnthropicSseFailure(streamError, frame => producer.services.dump?.frame(frame)),
@@ -306,9 +297,11 @@ export const createEncodeAnthropicMessagesHttpStage = (
 
       return {
         ...restRes,
-        'http.status': http?.status ?? 200,
-        'http.headers': sseResponseHeaders(http),
-        'http.body': byteStream,
+        'http.head': {
+          status: upstreamHead?.status ?? 200,
+          headers: sseResponseHeaders(upstreamHead),
+        },
+        'http.body': sseHttpBody(sseStream),
       };
     },
   });
@@ -318,35 +311,35 @@ export const encodeAnthropicCountTokensHttpStage = gatewayHttpSpaces.anthropicMe
   name: 'anthropic-messages:count-tokens:encode-http',
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'upstream.head': required,
+      response: required,
     },
-    consumes: ['http', 'outcome'],
+    consumes: ['upstream.head', 'response'],
     provides: {
-      'http.status': required,
-      'http.headers': required,
+      'http.head': required,
       'http.body': required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { http, outcome, ...restRes } = res;
+    const { 'upstream.head': upstreamHead, response, ...restRes } = res;
 
-    if (outcome.kind === 'error') {
-      const rendered = renderAnthropicMessagesError(outcome.error, http);
+    if (!response.ok) {
+      const rendered = renderAnthropicMessagesError(response.error, upstreamHead);
       return {
         ...restRes,
-        'http.status': rendered.status,
-        'http.headers': rendered.headers,
+        'http.head': rendered.head,
         'http.body': rendered.body,
       };
     }
 
     return {
       ...restRes,
-      'http.status': http?.status ?? 200,
-      'http.headers': jsonHeadersFromUpstream(http),
-      'http.body': encodeJsonBody(outcome.value),
+      'http.head': {
+        status: upstreamHead?.status ?? 200,
+        headers: jsonResponseHeaders(upstreamHead),
+      },
+      'http.body': { kind: 'json', value: response.value },
     };
   },
 });

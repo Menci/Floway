@@ -1,9 +1,25 @@
-import { gatewayHttpSpaces, openaiApiErrorBytes } from '../../common/index.ts';
+import {
+  gatewayHttpSpaces,
+  openaiApiErrorPayload,
+  type OpenAIApiErrorExtra,
+} from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
-const textDecoder = new TextDecoder();
+const badRequestResponse = (
+  message: string,
+  extra?: OpenAIApiErrorExtra,
+) => ({
+  'http.head': {
+    status: 400,
+    headers: [['content-type', 'application/json']] as const,
+  },
+  'http.body': {
+    kind: 'json' as const,
+    value: openaiApiErrorPayload(message, 'invalid_request_error', extra),
+  },
+});
 
 export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatCompletions.stage.step({
   name: 'openai-chat-completions:parse-http',
@@ -21,8 +37,7 @@ export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatC
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -33,34 +48,15 @@ export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatC
       ...rest
     } = req;
 
-    if (rawBody === null || rawBody.byteLength === 0) {
+    if (rawBody.kind !== 'json') {
       scope.services.dump?.error('gateway');
-      return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': openaiApiErrorBytes('OpenAI Chat Completions request body must be valid JSON.'),
-      };
+      return badRequestResponse('OpenAI Chat Completions request body must be valid JSON.');
     }
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(textDecoder.decode(rawBody)) as unknown;
-    } catch {
-      scope.services.dump?.error('gateway');
-      return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': openaiApiErrorBytes('OpenAI Chat Completions request body must be valid JSON.'),
-      };
-    }
-
+    const parsed = rawBody.value;
     if (!isJsonObject(parsed)) {
       scope.services.dump?.error('gateway');
-      return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': openaiApiErrorBytes('OpenAI Chat Completions request body must be an object.'),
-      };
+      return badRequestResponse('OpenAI Chat Completions request body must be an object.');
     }
 
     const payload = parsed as unknown as OpenAIChatCompletionsPayloadEx;
@@ -71,24 +67,15 @@ export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatC
         : undefined;
     if (nullableField !== undefined) {
       scope.services.dump?.error('gateway');
-      return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': openaiApiErrorBytes(
-          `Invalid '${nullableField}': expected ${nullableField === 'user' ? 'a string' : 'an object'} when present.`,
-          'invalid_request_error',
-          { param: nullableField, code: null },
-        ),
-      };
+      return badRequestResponse(
+        `Invalid '${nullableField}': expected ${nullableField === 'user' ? 'a string' : 'an object'} when present.`,
+        { param: nullableField, code: null },
+      );
     }
 
     if (typeof payload.model !== 'string' || payload.model.length === 0) {
       scope.services.dump?.error('gateway');
-      return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': openaiApiErrorBytes('OpenAI Chat Completions request body must include a model string.'),
-      };
+      return badRequestResponse('OpenAI Chat Completions request body must include a model string.');
     }
 
     return await scope.next({

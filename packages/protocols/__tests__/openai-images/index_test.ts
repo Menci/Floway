@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { decodeSSEFrames } from '../../src/common/index.ts';
 import {
   decodeOpenAIImagesStream,
   isOpenAIImagesCompletedEvent,
@@ -9,16 +10,17 @@ import {
 
 const encoder = new TextEncoder();
 
-const chunks = async function* (lines: readonly string[]) {
-  for (const line of lines) {
-    yield { ok: true as const, value: encoder.encode(line) };
-  }
-};
+const frames = (lines: readonly string[]) =>
+  decodeSSEFrames((async function* () {
+    for (const line of lines) {
+      yield { ok: true as const, value: encoder.encode(line) };
+    }
+  })());
 
 describe('decodeOpenAIImagesStream', () => {
   it('decodes partial_image frames followed by a completed event and ends cleanly', async () => {
     const items = [];
-    for await (const item of decodeOpenAIImagesStream(chunks([
+    for await (const item of decodeOpenAIImagesStream(frames([
       'event: image_generation.partial_image\n',
       'data: {"type":"image_generation.partial_image","partial_image_index":0,"b64_json":"AAA=","output_format":"png"}\n\n',
       'event: image_generation.completed\n',
@@ -40,7 +42,7 @@ describe('decodeOpenAIImagesStream', () => {
 
   it('decodes in-band error events and terminates without synthesizing incomplete', async () => {
     const items = [];
-    for await (const item of decodeOpenAIImagesStream(chunks([
+    for await (const item of decodeOpenAIImagesStream(frames([
       'event: error\n',
       'data: {"type":"error","error":{"type":"image_generation_error","code":"content_policy_violation","message":"Blocked"}}\n\n',
     ]))) {
@@ -56,7 +58,7 @@ describe('decodeOpenAIImagesStream', () => {
 
   it('yields an incomplete stream error when EOF arrives without a completed event', async () => {
     const items = [];
-    for await (const item of decodeOpenAIImagesStream(chunks([
+    for await (const item of decodeOpenAIImagesStream(frames([
       'data: {"type":"image_edit.partial_image","partial_image_index":0,"b64_json":"AAA="}\n\n',
     ]))) {
       items.push(item);

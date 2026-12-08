@@ -3,6 +3,7 @@ import { parseCopilotUpstreamConfig } from '../config.ts';
 import { detachCopilotQuotaCapture } from '../quota.ts';
 import {
   defineSpace,
+  err,
   optional,
   required,
   type HttpHeaders,
@@ -10,23 +11,21 @@ import {
   type Step,
 } from '@floway-dev/pipeline';
 import {
-  createParseResponseStage,
   httpTerminal,
   NON_BILLABLE_UPSTREAM_OPS,
+  parseHttpResponseStage,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
-  type ParseResponseOptions,
-  type UpstreamContextStreamDecoder,
+  upstreamParseResponseStages,
+  type HttpRequestBody,
   type UpstreamModel,
-  type UpstreamOutcome,
   type UpstreamPipeline,
   type UpstreamRequest,
   type UpstreamRequestPayload,
   type UpstreamResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
-  type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export type CopilotBespokeOp =
@@ -85,12 +84,12 @@ export const copilotQuotaCaptureStage = upstreamBaseSpace.stage.step({
     needs: { upstream: required },
   },
   response: {
-    needs: { http: required },
+    needs: { 'http.head': required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.http !== null) {
-      detachCopilotQuotaCapture(req.upstream.id, res.http.headers, scope);
+    if (res['http.head'] !== null) {
+      detachCopilotQuotaCapture(req.upstream.id, res['http.head'].headers, scope);
     }
     return res;
   },
@@ -98,12 +97,11 @@ export const copilotQuotaCaptureStage = upstreamBaseSpace.stage.step({
 
 export interface BuiltCopilotHttpRequest {
   readonly path: string;
-  readonly body: Uint8Array | null;
-  readonly contentType: string | null;
+  readonly body: HttpRequestBody;
   readonly headers?: HttpHeaders;
 }
 
-export type ComposeCopilotBespokePipelineOptions<Op extends CopilotBespokeOp> = {
+export interface ComposeCopilotBespokePipelineOptions<Op extends CopilotBespokeOp> {
   readonly op: Op;
   readonly name: string;
   readonly before: readonly Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>[];
@@ -114,9 +112,7 @@ export type ComposeCopilotBespokePipelineOptions<Op extends CopilotBespokeOp> = 
     readonly rawModelId: string;
     readonly headers: HttpHeaders;
   }) => BuiltCopilotHttpRequest;
-} & ([UpstreamStreamEvent<Op>] extends [never]
-  ? { readonly decode?: never }
-  : { readonly decode: UpstreamContextStreamDecoder<Op> });
+}
 
 export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
   options: ComposeCopilotBespokePipelineOptions<Op>,
@@ -144,16 +140,16 @@ export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
       provides: {
         usageModelKey: optional,
       },
     },
     shortCircuit: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     execute: async (req, scope) => {
       const {
@@ -170,11 +166,8 @@ export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
       );
       if (!tokenResult.ok) {
         return {
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: tokenResult.error,
-          } as UpstreamOutcome<Op>,
+          'http.head': null,
+          response: err(tokenResult.error),
         };
       }
 
@@ -188,7 +181,7 @@ export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
 
       const wireHeaders = buildCopilotHeaders(
         tokenResult.value.token,
-        built.contentType,
+        null,
         built.headers ?? copilotHeaders,
       );
 
@@ -200,14 +193,14 @@ export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
         'http.body': built.body,
       });
 
-      if (res.http !== null) {
-        detachCopilotQuotaCapture(req.upstream.id, res.http.headers, scope);
+      if (res['http.head'] !== null) {
+        detachCopilotQuotaCapture(req.upstream.id, res['http.head'].headers, scope);
       }
 
       if (
         isBillable
         && rawModelId !== req.model.upstreamModelId
-        && res.outcome.kind !== 'error'
+        && res.response.ok
       ) {
         return {
           ...res,
@@ -218,11 +211,11 @@ export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
     },
   });
 
-  const parseOptions = (
-    options.decode === undefined
-      ? { name: `${options.name}:parse-response` }
-      : { name: `${options.name}:parse-response`, decode: options.decode }
-  ) as unknown as ParseResponseOptions<Op>;
+  const parseResponseStage = upstreamParseResponseStages[options.op] as unknown as Step<
+    CopilotOpRequest<Op>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >;
 
   return space.compose(options.name, {
     request: UPSTREAM_PIPELINE_REQUEST,
@@ -230,7 +223,8 @@ export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
     stages: [
       ...options.before,
       dispatchStage,
-      createParseResponseStage(options.op, parseOptions),
+      parseResponseStage,
+      parseHttpResponseStage,
       httpTerminal,
     ],
   });

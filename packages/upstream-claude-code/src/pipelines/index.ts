@@ -1,11 +1,11 @@
-import { decodeClaudeCodeAnthropicMessagesStream } from './chat/anthropic-messages/lib/stream-diagnostics.ts';
 import { claudeCodeAuthAndRetryStage } from './chat/anthropic-messages/stages/auth-retry.ts';
 import { claudeCodeObserveResponseStage } from './chat/anthropic-messages/stages/observe-response.ts';
+import { claudeCodeParseAnthropicMessagesResponseStage } from './chat/anthropic-messages/stages/parse-response.ts';
 import { claudeCodePrepareStage } from './chat/anthropic-messages/stages/prepare.ts';
 import {
   createHeaderFilterStage,
-  createParseResponseStage,
   httpTerminal,
+  parseHttpResponseStage,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
@@ -42,10 +42,8 @@ const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages'
       claudeCodePrepareStage,
       claudeCodeAuthAndRetryStage,
       claudeCodeObserveResponseStage,
-      createParseResponseStage('anthropicMessages', {
-        name: 'claude-code:anthropicMessages:parse-response',
-        decode: decodeClaudeCodeAnthropicMessagesStream,
-      }),
+      claudeCodeParseAnthropicMessagesResponseStage,
+      parseHttpResponseStage,
       httpTerminal,
     ],
   });

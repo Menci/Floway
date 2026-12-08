@@ -1,6 +1,5 @@
 import { copilotOpSpaces } from '../../../dispatch.ts';
 import { ok, required, transformStream } from '@floway-dev/pipeline';
-import { streamOutcome } from '@floway-dev/upstream';
 
 /**
  * Anthropic Fast Mode is a per-request opt-in carried by `speed: "fast"` on
@@ -36,8 +35,8 @@ export const handleSpeedFastStage = space.stage.step({
     provides: { payload: required },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const speed = req.payload.body.speed;
@@ -50,9 +49,9 @@ export const handleSpeedFastStage = space.stage.step({
     }
 
     const res = await scope.next(nextReq);
-    if (!stampFast || res.outcome.kind !== 'stream') return res;
+    if (!stampFast || !res.response.ok) return res;
 
-    const stream = transformStream(scope, res.outcome.stream, reader => (async function* () {
+    const stream = transformStream(scope, res.response.value, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -79,7 +78,7 @@ export const handleSpeedFastStage = space.stage.step({
 
     return {
       ...res,
-      outcome: streamOutcome(stream),
+      response: ok(stream),
     };
   },
 });

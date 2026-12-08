@@ -14,6 +14,15 @@ const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) =>
 
 export const isRawNumber = (value: unknown): boolean => jsonWithRawCheck.isRawJSON?.(value) === true;
 
+export const readFiniteJsonNumber = (value: unknown): number | undefined => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (isRawNumber(value)) {
+    const parsed = Number((value as { readonly rawJSON: string }).rawJSON);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+};
+
 // Read a numeric answer field, keeping an exact source token when the parser
 // preserved one and rejecting anything that is not a finite number.
 // The token is returned as-is: a rebuilt `{ rawJSON }` object loses the

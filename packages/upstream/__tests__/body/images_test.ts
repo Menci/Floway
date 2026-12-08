@@ -1,7 +1,9 @@
 import { test } from 'vitest';
 
+import { serializeHttpRequestBody } from '../../src/body/http.ts';
 import { serializeOpenAIImagesEditsJsonPayload, serializeOpenAIImagesEditsRequest } from '../../src/body/images.ts';
 import type { UploadedFile } from '../../src/body/multipart.ts';
+import { getHeader } from '@floway-dev/pipeline';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 const textEncoder = new TextEncoder();
@@ -17,7 +19,7 @@ const parseFormData = async (body: Uint8Array, contentType: string): Promise<For
   await new Response(body.slice(), { headers: { 'content-type': contentType } }).formData();
 
 test('serializeOpenAIImagesEditsRequest preserves reference fields and encodes mixed uploads as JSON data URLs', () => {
-  const serialized = serializeOpenAIImagesEditsRequest({
+  const body = serializeOpenAIImagesEditsRequest({
     images: [
       { type: 'reference', reference: { image_url: 'https://example.test/image.png', detail: 'future-field' } },
       { type: 'upload', file: upload('inline', 'inline.png', 'image/png') },
@@ -26,8 +28,10 @@ test('serializeOpenAIImagesEditsRequest preserves reference fields and encodes m
     parameters: { prompt: 'edit', background: null },
   }, 'gpt-image');
 
-  assertEquals(serialized.contentType, 'application/json');
-  assertEquals(JSON.parse(textDecoder.decode(serialized.body)), {
+  assertEquals(body.kind, 'json');
+  const wire = serializeHttpRequestBody(body, []);
+  assertEquals(getHeader(wire.headers, 'content-type'), 'application/json');
+  assertEquals(JSON.parse(textDecoder.decode(wire.body!)), {
     prompt: 'edit',
     background: null,
     images: [
@@ -60,8 +64,11 @@ test('serializeOpenAIImagesEditsRequest uses singular image for one upload and i
     images: [{ type: 'upload', file: first }],
     parameters: { prompt: 'single' },
   }, 'gpt-image');
-  assert(single.contentType.startsWith('multipart/form-data; boundary='));
-  const singleForm = await parseFormData(single.body, single.contentType);
+  assertEquals(single.kind, 'multipart');
+  const singleWire = serializeHttpRequestBody(single, []);
+  const singleContentType = getHeader(singleWire.headers, 'content-type') ?? '';
+  assert(singleContentType.startsWith('multipart/form-data; boundary='));
+  const singleForm = await parseFormData(singleWire.body!, singleContentType);
   const singleImage = singleForm.get('image');
   assert(singleImage instanceof File);
   assertEquals(singleImage.name, 'first.png');
@@ -75,8 +82,11 @@ test('serializeOpenAIImagesEditsRequest uses singular image for one upload and i
     mask: { type: 'inline', reference: { image_url: 'data:image/png;base64,bWFzaw==' } },
     parameters: { prompt: 'multiple', n: 2 },
   }, 'gpt-image');
-  assert(multiple.contentType.startsWith('multipart/form-data; boundary='));
-  const multipleForm = await parseFormData(multiple.body, multiple.contentType);
+  assertEquals(multiple.kind, 'multipart');
+  const multipleWire = serializeHttpRequestBody(multiple, []);
+  const multipleContentType = getHeader(multipleWire.headers, 'content-type') ?? '';
+  assert(multipleContentType.startsWith('multipart/form-data; boundary='));
+  const multipleForm = await parseFormData(multipleWire.body!, multipleContentType);
   const files = multipleForm.getAll('image[]');
   assertEquals(files.length, 2);
   assert(files[0] instanceof File && files[1] instanceof File);

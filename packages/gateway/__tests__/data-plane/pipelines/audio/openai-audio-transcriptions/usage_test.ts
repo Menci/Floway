@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
 import { openaiAudioTranscriptionUsageMeasurement } from '../../../../../src/data-plane/pipelines/audio/openai-audio-transcriptions/usage.ts';
+import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('audio transcription usage preserves duration seconds as a base-unit metric', () => {
@@ -14,7 +15,7 @@ test('audio transcription usage preserves duration seconds as a base-unit metric
   });
 });
 
-test('audio transcription usage reads Whisper verbose JSON duration', () => {
+test('audio transcription usage reads Whisper verbose JSON duration including raw JSON numbers', () => {
   assertEquals(openaiAudioTranscriptionUsageMeasurement({
     task: 'transcribe',
     duration: 91.8,
@@ -24,6 +25,15 @@ test('audio transcription usage reads Whisper verbose JSON duration', () => {
     pricingFacts: {},
     dumpTokenUsage: null,
   });
+
+  assertEquals(
+    openaiAudioTranscriptionUsageMeasurement(parseJSONWithRawNumbers('{"task":"transcribe","duration":12.0,"text":"hi"}')),
+    {
+      quantities: { input_audio_seconds: '12' },
+      pricingFacts: {},
+      dumpTokenUsage: null,
+    },
+  );
 });
 
 test('audio transcription usage accepts partial details and leaves unclassified input general', () => {

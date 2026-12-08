@@ -22,6 +22,7 @@ import {
 import { openaiResponsesTarget, upstreamStreamErrorMessage } from '../../space.ts';
 import {
   getHeader,
+  isStream,
   type HttpHeaders,
   type StreamReader,
 } from '@floway-dev/pipeline';
@@ -106,8 +107,6 @@ const editSupportedMime = (mime: string): EditMime | null => {
 
 const editFileExt = (mime: EditMime): string =>
   (mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png');
-
-const utf8Decoder = new TextDecoder();
 
 export const isHostedImageGenerationTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesImageGenerationTool =>
   tool.type === 'image_generation';
@@ -838,21 +837,15 @@ const isRetryableImageError = (code: string, type?: string): boolean =>
   RETRYABLE_IMAGE_ERROR_CODES.has(code) || (type !== undefined && RETRYABLE_IMAGE_ERROR_CODES.has(type));
 
 const imageOutcomeFromProtocolError = (error: ProtocolError, status: number): ImageOutcome => {
-  const raw = error.body === null ? '' : utf8Decoder.decode(error.body);
   let parsedType: string | undefined;
   let parsedCode: string | undefined;
   let parsedMessage: string | undefined;
-  if (raw.length > 0) {
-    try {
-      const parsed = JSON.parse(raw) as { error?: { message?: unknown; code?: unknown; type?: unknown } };
-      const errObj = parsed.error;
-      if (errObj !== undefined && errObj !== null) {
-        if (typeof errObj.type === 'string') parsedType = errObj.type;
-        if (typeof errObj.code === 'string') parsedCode = errObj.code;
-        if (typeof errObj.message === 'string') parsedMessage = errObj.message;
-      }
-    } catch {
-      // Non-JSON error body falls through to default message.
+  if (error.body.kind === 'json' && isJsonObject(error.body.value)) {
+    const errObj = error.body.value.error;
+    if (isJsonObject(errObj)) {
+      if (typeof errObj.type === 'string') parsedType = errObj.type;
+      if (typeof errObj.code === 'string') parsedCode = errObj.code;
+      if (typeof errObj.message === 'string') parsedMessage = errObj.message;
     }
   }
   const fallbackCode = error.source === 'local' && status === 404
@@ -1132,21 +1125,21 @@ const runImageSubRequestWithRetries = async function* (args: {
     let retryDelayMs: number | null = null;
     try {
       const { response: res } = sub;
-      if (res.outcome.kind === 'result') {
-        return imageTerminal(prompt, action, extractImageOutcomeFromResult(res.outcome.value));
-      }
-      if (res.outcome.kind === 'stream') {
-        const outcome = yield* consumeImageStream(
-          producerCtx.producer.open(res.outcome.stream),
-          producerCtx.producer.signal,
-        );
-        return imageTerminal(prompt, action, outcome);
+      if (res.response.ok) {
+        if (isStream(res.response.value)) {
+          const outcome = yield* consumeImageStream(
+            producerCtx.producer.open(res.response.value),
+            producerCtx.producer.signal,
+          );
+          return imageTerminal(prompt, action, outcome);
+        }
+        return imageTerminal(prompt, action, extractImageOutcomeFromResult(res.response.value));
       }
 
-      const status = protocolErrorStatus(res.outcome.error, res.http);
-      const headers = protocolErrorHeaders(res.outcome.error, res.http);
+      const status = protocolErrorStatus(res.response.error, res['http.head']);
+      const headers = protocolErrorHeaders(res.response.error, res['http.head']);
       if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
-        return imageTerminal(prompt, action, imageOutcomeFromProtocolError(res.outcome.error, status));
+        return imageTerminal(prompt, action, imageOutcomeFromProtocolError(res.response.error, status));
       }
 
       const base = 1000 * 2 ** retry;

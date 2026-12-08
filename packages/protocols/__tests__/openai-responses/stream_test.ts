@@ -1,10 +1,10 @@
 import { test } from 'vitest';
 
-import { streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
+import { decodeSSEFrames, streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
 import { type SseFrame } from '../../src/common/sse.ts';
 import type { OpenAIResponsesResultEx } from '../../src/openai-responses/index.ts';
 import { decodeOpenAIResponsesStream, parseOpenAIResponsesStream } from '../../src/openai-responses/stream.ts';
-import { byteChunks, collectAsync, formatSseFrames, hangingByteChunks, sseFrame, sseFrameBody } from '../common/test-utils.ts';
+import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrameBody, sseFrames } from '../common/test-utils.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
@@ -139,7 +139,7 @@ test('parseOpenAIResponsesStream fast-paths when ping interleaves the wrappers',
 });
 
 test('decodeOpenAIResponsesStream completes immediately on terminal event or [DONE] without waiting for EOF', async () => {
-  const structuredItems = await collectAsync(decodeOpenAIResponsesStream(hangingByteChunks(formatSseFrames(
+  const structuredItems = await collectAsync(decodeOpenAIResponsesStream(hangingSseFrames(formatSseFrames(
     sseFrame(JSON.stringify({ response: { ...makeResponse('in_progress'), output: [] }, sequence_number: 0 }), 'response.created'),
     sseFrame(JSON.stringify({ type: 'ping' })),
     sseFrame(JSON.stringify({}), 'ping'),
@@ -156,7 +156,7 @@ test('decodeOpenAIResponsesStream completes immediately on terminal event or [DO
     [0, 1, 2],
   );
 
-  const doneItems = await collectAsync(decodeOpenAIResponsesStream(hangingByteChunks(formatSseFrames(
+  const doneItems = await collectAsync(decodeOpenAIResponsesStream(hangingSseFrames(formatSseFrames(
     sseFrame(JSON.stringify({ response: { ...makeResponse('in_progress'), output: [] } }), 'response.created'),
     sseFrame('[DONE]'),
   ))));
@@ -170,7 +170,7 @@ test('decodeOpenAIResponsesStream emits error events as typed Ok, fast-path expa
   const error = { type: 'error' as const, code: null, param: 'model', message: 'Limit reached', sequence_number: 1 };
   const failed = makeResponse('failed', { error: { code: 'rate_limit_exceeded', message: 'Limit reached' } });
 
-  const items = await collectAsync(decodeOpenAIResponsesStream(hangingByteChunks(formatSseFrames(
+  const items = await collectAsync(decodeOpenAIResponsesStream(hangingSseFrames(formatSseFrames(
     sseFrame(JSON.stringify({ type: 'response.created', response: { ...failed, status: 'in_progress', output: [], error: null }, sequence_number: 0 })),
     sseFrame(JSON.stringify(error), 'error'),
     sseFrame(JSON.stringify({ type: 'response.failed', response: failed, sequence_number: 2 })),
@@ -190,14 +190,14 @@ test('decodeOpenAIResponsesStream emits error events as typed Ok, fast-path expa
 });
 
 test('decodeOpenAIResponsesStream converts malformed JSON, malformed fast-path expansion, transport Err, and abort-first into terminal Err', async () => {
-  const badFastPath = await collectAsync(decodeOpenAIResponsesStream(byteChunks(formatSseFrames(
+  const badFastPath = await collectAsync(decodeOpenAIResponsesStream(sseFrames(formatSseFrames(
     sseFrame(JSON.stringify({ response: makeResponse('in_progress') }), 'response.completed'),
     sseFrame('[DONE]'),
   ))));
   assertEquals(badFastPath.length, 1);
   assertEquals(badFastPath[0]?.ok === false && badFastPath[0].error.kind === 'parse', true);
 
-  const malformed = await collectAsync(decodeOpenAIResponsesStream(byteChunks(formatSseFrames(
+  const malformed = await collectAsync(decodeOpenAIResponsesStream(sseFrames(formatSseFrames(
     sseFrame('{bad', 'response.created'),
     sseFrame('[DONE]'),
   ))));
@@ -206,7 +206,7 @@ test('decodeOpenAIResponsesStream converts malformed JSON, malformed fast-path e
 
   const transportError = new Error('upstream reset');
   assertEquals(
-    await collectAsync(decodeOpenAIResponsesStream(byteChunks(
+    await collectAsync(decodeOpenAIResponsesStream(sseFrames(
       formatSseFrames(sseFrame(JSON.stringify({ response: { ...makeResponse('in_progress'), output: [] }, sequence_number: 0 }), 'response.created')),
       streamErr(transportError),
     ))),
@@ -225,7 +225,7 @@ test('decodeOpenAIResponsesStream converts malformed JSON, malformed fast-path e
     yield streamErr(new Error('socket closed'));
   })();
   assertEquals(
-    await collectAsync(decodeOpenAIResponsesStream(abortedSource, { signal: abortOnTransport.signal })),
+    await collectAsync(decodeOpenAIResponsesStream(decodeSSEFrames(abortedSource), { signal: abortOnTransport.signal })),
     [
       streamOk({ type: 'response.created', response: { ...makeResponse('in_progress'), output: [] }, sequence_number: 0 }),
       streamErr({ kind: 'aborted', reason: 'stop' }),
@@ -240,12 +240,12 @@ test('decodeOpenAIResponsesStream converts malformed JSON, malformed fast-path e
     )));
     abortAfterComplete.abort('late');
   })();
-  const completedItems = await collectAsync(decodeOpenAIResponsesStream(completedSource, { signal: abortAfterComplete.signal }));
+  const completedItems = await collectAsync(decodeOpenAIResponsesStream(decodeSSEFrames(completedSource), { signal: abortAfterComplete.signal }));
   assertEquals(completedItems.every(item => item.ok), true);
   assertEquals(completedItems.length, 2);
 
   // Normal EOF before terminal ends cleanly so gateway egress owns missing-terminal validation.
-  const eofItems = await collectAsync(decodeOpenAIResponsesStream(byteChunks(formatSseFrames(
+  const eofItems = await collectAsync(decodeOpenAIResponsesStream(sseFrames(formatSseFrames(
     sseFrame(JSON.stringify({ response: { ...makeResponse('in_progress'), output: [] }, sequence_number: 0 }), 'response.created'),
   ))));
   assertEquals(eofItems, [

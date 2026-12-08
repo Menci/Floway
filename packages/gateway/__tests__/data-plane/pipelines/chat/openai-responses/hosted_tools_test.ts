@@ -23,9 +23,7 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
@@ -182,7 +180,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         seenRounds.push(payload);
         if (seenRounds.length === 1) {
           return {
-            outcome: {
+            response: {
               kind: 'events',
               events: makeFunctionCallTurnEvents({
                 model: 'gpt-search',
@@ -196,7 +194,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           };
         }
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({
               model: 'gpt-search',
@@ -213,7 +211,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       subRequests: createStubSubRequests({
         onAlphaSearch: async () => {
           alphaCalls += 1;
-          return { http: null, outcome: { kind: 'result', value: encodeJsonBody({ output: '' }) } };
+          return { 'http.head': null, response: ok({ kind: 'json', value: { output: '' } }) };
         },
       }),
     });
@@ -276,7 +274,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         round += 1;
         if (round === 1) {
           return {
-            outcome: {
+            response: {
               kind: 'events',
               events: makeFunctionCallTurnEvents({
                 model: 'gpt-alpha',
@@ -289,7 +287,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           };
         }
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({ model: 'gpt-alpha', text: 'Alpha answer' }).map(e => ok(e)),
           },
@@ -303,11 +301,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         onAlphaSearch: async (_req, services) => {
           observedSubRequestDumps.push(services.dump);
           return {
-            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-            outcome: {
-              kind: 'result',
-              value: encodeJsonBody({ output: 'Alpha Hit: https://alpha.test' }),
-            },
+            'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+            response: ok({ kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
           };
         },
       }),
@@ -349,7 +344,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         round += 1;
         if (round === 1) {
           return {
-            outcome: {
+            response: {
               kind: 'events',
               events: makeFunctionCallTurnEvents({
                 model: 'gpt-img',
@@ -362,7 +357,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           };
         }
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({ model: 'gpt-img', text: 'Here is your lighthouse.' }).map(e => ok(e)),
           },
@@ -380,14 +375,11 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
             dump: services.dump,
           });
           return {
-            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-            outcome: {
-              kind: 'result',
-              value: {
-                created: 1_700_000_000,
-                data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
-              },
-            },
+            'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+            response: ok({
+              created: 1_700_000_000,
+              data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+            }),
           };
         },
       }),
@@ -460,8 +452,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
                   yield ok({ frame: sseFrame(JSON.stringify(done), 'image_generation.completed'), event: done });
                 })());
                 return {
-                  http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-                  outcome: streamOutcome(stream),
+                  'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+                  response: ok(stream),
                 };
               },
             }),
@@ -478,7 +470,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         round += 1;
         if (round === 1) {
           return {
-            outcome: {
+            response: {
               kind: 'events',
               events: makeFunctionCallTurnEvents({
                 model: 'gpt-img-partials',
@@ -491,7 +483,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           };
         }
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({ model: 'gpt-img-partials', text: 'Done!' }).map(e => ok(e)),
           },
@@ -567,7 +559,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         round += 1;
         if (round === 1) {
           return {
-            outcome: {
+            response: {
               kind: 'events',
               events: makeFunctionCallTurnEvents({
                 model: 'gpt-panic-r2',

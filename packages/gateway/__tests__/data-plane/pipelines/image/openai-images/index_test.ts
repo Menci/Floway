@@ -18,7 +18,7 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../../common/test-fixtures.ts';
-import { createHostScope, required } from '@floway-dev/pipeline';
+import { createHostScope, ok, required, type Result } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
   OPTIONAL_FLAG_IDS,
@@ -26,10 +26,12 @@ import {
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
+  type HttpResponseHead,
   type OpenAIImagesEditsRequest,
+  type ProtocolError,
   type UpstreamModel,
-  type UpstreamOutcome,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamRequestPayload,
 } from '@floway-dev/upstream';
@@ -74,12 +76,12 @@ const seedImageModel = async (
 
 const createMockImagesPlugin = (handlers: {
   generations?: (payload: UpstreamRequestPayload<'openaiImagesGenerations'>) => {
-    http: { status: number; statusText: string; headers: [string, string][] } | null;
-    outcome: UpstreamOutcome<'openaiImagesGenerations'>;
+    'http.head': HttpResponseHead | null;
+    response: Result<UpstreamProtocolResponse<'openaiImagesGenerations'>, ProtocolError>;
   };
   edits?: (payload: OpenAIImagesEditsRequest) => {
-    http: { status: number; statusText: string; headers: [string, string][] } | null;
-    outcome: UpstreamOutcome<'openaiImagesEdits'>;
+    'http.head': HttpResponseHead | null;
+    response: Result<UpstreamProtocolResponse<'openaiImagesEdits'>, ProtocolError>;
   };
 }): UpstreamPlugin => {
   const genSpace = upstreamOpSpaces.openaiImagesGenerations;
@@ -93,7 +95,7 @@ const createMockImagesPlugin = (handlers: {
         stages: [genSpace.stage.terminal({
           name: 'mock:images-generations',
           request: UPSTREAM_PIPELINE_REQUEST,
-          response: { http: required, outcome: required },
+          response: { 'http.head': required, response: required },
           execute: async req => handlers.generations!(req.payload),
         })],
       });
@@ -106,7 +108,7 @@ const createMockImagesPlugin = (handlers: {
         stages: [editSpace.stage.terminal({
           name: 'mock:images-edits',
           request: UPSTREAM_PIPELINE_REQUEST,
-          response: { http: required, outcome: required },
+          response: { 'http.head': required, response: required },
           execute: async req => handlers.edits!(req.payload),
         })],
       });
@@ -170,19 +172,16 @@ describe('pipelines/image/openai-images', () => {
       generations: payload => {
         seenPayloads.push(payload as Record<string, unknown>);
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: {
-            kind: 'result',
-            value: {
-              data: [{ b64_json: 'aGVsbG8=' }],
-              usage: {
-                input_tokens: 15,
-                input_tokens_details: { text_tokens: 5, image_tokens: 10 },
-                output_tokens: 40,
-                output_tokens_details: { image_tokens: 40 },
-              },
+          'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+          response: ok({
+            data: [{ b64_json: 'aGVsbG8=' }],
+            usage: {
+              input_tokens: 15,
+              input_tokens_details: { text_tokens: 5, image_tokens: 10 },
+              output_tokens: 40,
+              output_tokens_details: { image_tokens: 40 },
             },
-          },
+          }),
         };
       },
     });
@@ -221,7 +220,7 @@ describe('pipelines/image/openai-images', () => {
     host.close();
     await Promise.all(subBg);
 
-    expect(subRes.outcome).toMatchObject({ kind: 'result', value: { data: [{ b64_json: 'aGVsbG8=' }] } });
+    expect(subRes.response).toMatchObject({ ok: true, value: { data: [{ b64_json: 'aGVsbG8=' }] } });
     expect((await env.repo.usage.listAll())[0]!.requests).toBe(2);
   });
 
@@ -240,11 +239,8 @@ describe('pipelines/image/openai-images', () => {
       edits: payload => {
         seenEdits.push(payload);
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: {
-            kind: 'result',
-            value: { data: [{ b64_json: 'aGk=' }], usage: { input_tokens: 7, output_tokens: 11 } },
-          },
+          'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+          response: ok({ data: [{ b64_json: 'aGk=' }], usage: { input_tokens: 7, output_tokens: 11 } }),
         };
       },
     });
@@ -331,7 +327,7 @@ describe('pipelines/image/openai-images', () => {
     host.close();
 
     await Promise.all([...bg, ...subBg]);
-    expect(subRes.outcome.kind).toBe('result');
+    expect(subRes.response.ok).toBe(true);
     const [perf] = await env.repo.performance.listAll();
     expect(perf).toMatchObject({ operation: 'image_edit', requests: 3, errorsNoOutput: 0 });
   });

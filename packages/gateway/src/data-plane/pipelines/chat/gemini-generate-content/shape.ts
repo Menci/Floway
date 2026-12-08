@@ -37,7 +37,7 @@ import {
   type GeminiGenerateContentStreamEvent,
   type GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
-import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 export const geminiGenerateContentGenerateTarget = chatTargetPicker([
   'geminiGenerateContent',
@@ -314,8 +314,8 @@ export const geminiGenerateContentShapeBodyStage = gatewayCoreSpaces.geminiGener
     },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const targetApi = geminiGenerateContentGenerateTarget.pick(req.model.endpoints);
@@ -327,13 +327,13 @@ export const geminiGenerateContentShapeBodyStage = gatewayCoreSpaces.geminiGener
     const cleaned = shapeGeminiTranslatedPayload(req.payload);
     const res = await scope.next(cleaned === req.payload ? req : { ...req, payload: cleaned });
 
-    if (res.outcome.kind !== 'stream' || includeThoughts) {
+    if (!res.response.ok || includeThoughts) {
       return res;
     }
 
     return {
       ...res,
-      outcome: streamOutcome(suppressThoughtPartsStream(scope, res.outcome.stream)),
+      response: ok(suppressThoughtPartsStream(scope, res.response.value)),
     };
   },
 });

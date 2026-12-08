@@ -33,7 +33,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       onGenerate: async ({ payload }) => {
         seenGenPayloads.push(payload);
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({
               model: 'gpt-compact-native',
@@ -56,8 +56,8 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
           usage: { input_tokens: 80, output_tokens: 15, total_tokens: 95 },
         };
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: { kind: 'result', value: result },
+          'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+          response: ok(result),
         };
       },
     });
@@ -127,16 +127,13 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
 
     const plugin = createStubResponsesPlugin({
       onCompact: async () => ({
-        http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-        outcome: {
-          kind: 'result',
-          value: {
-            id: 'resp_cmp_missing_usage',
-            object: 'response.compaction',
-            created_at: 1_700_000_000,
-            output: [{ type: 'compaction', id: 'cmp_1', encrypted_content: 'abc' }],
-          } as unknown as OpenAIResponsesCompactionResultEx,
-        },
+        'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+        response: ok({
+          id: 'resp_cmp_missing_usage',
+          object: 'response.compaction',
+          created_at: 1_700_000_000,
+          output: [{ type: 'compaction', id: 'cmp_1', encrypted_content: 'abc' }],
+        } as unknown as OpenAIResponsesCompactionResultEx),
       }),
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
@@ -167,7 +164,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         if (seenGenPayloads.length === 1) {
           // Turn 1 (cache-sharing prompt) returns empty text -> triggers fallback to turn 2!
           return {
-            outcome: {
+            response: {
               kind: 'events',
               events: makeSimpleResponseEvents({
                 model: 'gpt-compact-shim',
@@ -181,7 +178,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         if (seenGenPayloads.length === 2) {
           // Turn 2 (legacy system prompt) returns actual handoff summary.
           return {
-            outcome: {
+            response: {
               kind: 'events',
               events: makeSimpleResponseEvents({
                 model: 'gpt-compact-shim',
@@ -194,8 +191,8 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         }
         // Turn 3 (subsequent /v1/responses consuming the shim compaction item).
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: {
+          'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({
               model: 'gpt-compact-shim',
@@ -259,7 +256,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
 
     const plugin = createStubResponsesPlugin({
       onGenerate: async () => ({
-        outcome: {
+        response: {
           kind: 'events',
           events: makeSimpleResponseEvents({
             model: 'gpt-trigger-shim',
@@ -309,28 +306,25 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       onCompact: async req => {
         seenCompactPayloads.push(req.payload as unknown as Record<string, unknown>);
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: {
-            kind: 'result',
-            value: {
-              id: 'cmp_collab_1',
-              object: 'response.compaction',
-              created_at: 1_700_000_000,
-              output: [
-                {
-                  type: 'function_call',
-                  id: 'fc_1',
-                  call_id: 'call_1',
-                  namespace: 'collaboration-optimize',
-                  name: 'spawn_agent',
-                  arguments: '{"task":"verify"}',
-                  status: 'completed',
-                },
-                { type: 'compaction', id: 'cmp_item_1', encrypted_content: 'enc_blob' },
-              ],
-              usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
-            },
-          },
+          'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+          response: ok({
+            id: 'cmp_collab_1',
+            object: 'response.compaction',
+            created_at: 1_700_000_000,
+            output: [
+              {
+                type: 'function_call',
+                id: 'fc_1',
+                call_id: 'call_1',
+                namespace: 'collaboration-optimize',
+                name: 'spawn_agent',
+                arguments: '{"task":"verify"}',
+                status: 'completed',
+              },
+              { type: 'compaction', id: 'cmp_item_1', encrypted_content: 'enc_blob' },
+            ],
+            usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
+          }),
         };
       },
     });

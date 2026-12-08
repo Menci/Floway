@@ -12,7 +12,7 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../common/test-fixtures.ts';
-import { required } from '@floway-dev/pipeline';
+import { ok, required, type Result } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import type {
   ModelPricing,
@@ -26,8 +26,10 @@ import {
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
-  type UpstreamOutcome,
+  type HttpResponseHead,
+  type ProtocolError,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -35,8 +37,6 @@ import {
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
   OPTIONAL_FLAG_IDS.map(id => [id, false]),
 ) as FlagDefaults;
-
-const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 const makeRerankUpstream = (id: string, sortOrder = 0): UpstreamRecord => ({
   id,
@@ -85,8 +85,8 @@ const seedRerankModel = async (
 
 const createMockRerankPlugin = (
   handler: (input: { upstream: UpstreamSnapshot; payload: CanonicalRerankRequest }) => {
-    http: { status: number; statusText: string; headers: [string, string][] } | null;
-    outcome: UpstreamOutcome<'rerank'>;
+    'http.head': HttpResponseHead | null;
+    response: Result<UpstreamProtocolResponse<'rerank'>, ProtocolError>;
   },
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.rerank;
@@ -96,7 +96,7 @@ const createMockRerankPlugin = (
     stages: [space.stage.terminal({
       name: 'mock:rerank',
       request: UPSTREAM_PIPELINE_REQUEST,
-      response: { http: required, outcome: required },
+      response: { 'http.head': required, response: required },
       execute: async req => handler({
         upstream: req.upstream,
         payload: req.payload,
@@ -145,17 +145,18 @@ describe('pipelines/rerank', () => {
       pricing: { entries: [{ rates: { input_tokens: '0.0000005' } }] },
     });
 
-    const rawBody = JSON.stringify({
+    const payload = {
       model: 'raw-reranker',
       object: 'list',
       usage: { total_tokens: 18 },
       results: [{ index: 0, relevance_score: 0.8, vendor_ext: true }],
       vendor_top: 'kept',
-    });
+    };
+    const rawBody = JSON.stringify(payload);
 
     const app = mountRerankApp(env, 'jina-v1', [createMockRerankPlugin(() => ({
-      http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-      outcome: { kind: 'result', value: utf8(rawBody) },
+      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+      response: ok({ kind: 'json', value: payload }),
     }))], bg);
 
     const res = await app.request('http://localhost/rerank', {
@@ -169,13 +170,13 @@ describe('pipelines/rerank', () => {
     const [usage] = await env.repo.usage.listAll();
     expect(usage!.metrics).toEqual([{ metric: 'input_tokens', quantity: '18', unitPrice: '0.0000005' }]);
 
-    // Malformed same-protocol 2xx body: forwards original bytes verbatim and bills request-only.
+    // Malformed same-protocol 2xx body: forwards original text verbatim and bills request-only.
     const envBad = createTestPipelineEnv();
     const bgBad: Promise<unknown>[] = [];
     await seedRerankModel(envBad, { protocol: 'jina-v1' });
     const badApp = mountRerankApp(envBad, 'jina-v1', [createMockRerankPlugin(() => ({
-      http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-      outcome: { kind: 'result', value: utf8('{not-json') },
+      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+      response: ok({ kind: 'text', text: '{not-json' }),
     }))], bgBad);
     const badRes = await badApp.request('http://localhost/rerank', {
       method: 'POST',
@@ -199,19 +200,18 @@ describe('pipelines/rerank', () => {
     const plugin = createMockRerankPlugin(() => {
       dispatchCount += 1;
       return {
-        http: {
+        'http.head': {
           status: 200,
-          statusText: 'OK',
           headers: [['content-type', 'application/json'], ['x-api-warning', 'trial quota']],
         },
-        outcome: {
-          kind: 'result',
-          value: utf8(JSON.stringify({
+        response: ok({
+          kind: 'json',
+          value: {
             id: 'req-1',
             results: [{ index: 1, relevance_score: 0.9 }],
             meta: { billed_units: { search_units: 3 }, tokens: { input_tokens: 20 } },
-          })),
-        },
+          },
+        }),
       };
     });
 
@@ -270,21 +270,20 @@ describe('pipelines/rerank', () => {
     await seedRerankModel(env, { protocol: 'jina-v1' });
 
     const plugin = createMockRerankPlugin(() => ({
-      http: {
+      'http.head': {
         status: 200,
-        statusText: 'OK',
         headers: [['content-type', 'application/json'], ['x-upstream-id', 'jina-bad-index']],
       },
-      outcome: {
-        kind: 'result',
-        value: utf8(JSON.stringify({
+      response: ok({
+        kind: 'json',
+        value: {
           model: 'raw-reranker',
           object: 'list',
           usage: { total_tokens: 7 },
           // Index 5 is outside the 1-document request array!
           results: [{ index: 5, relevance_score: 0.9 }],
-        })),
-      },
+        },
+      }),
     }));
 
     const app = mountRerankApp(env, 'voyage-v1', [plugin], bg);
@@ -330,28 +329,28 @@ describe('pipelines/rerank', () => {
       triedUpstreams.push(upstream.id);
       if (upstream.id === 'up_bad') {
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: {
-            kind: 'result',
-            value: utf8(JSON.stringify({
+          'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+          response: ok({
+            kind: 'json',
+            value: {
               model: 'raw-reranker',
               object: 'list',
               results: [{ index: 99, relevance_score: 0.9 }],
-            })),
-          },
+            },
+          }),
         };
       }
       return {
-        http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-        outcome: {
-          kind: 'result',
-          value: utf8(JSON.stringify({
+        'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+        response: ok({
+          kind: 'json',
+          value: {
             model: 'raw-reranker',
             object: 'list',
             usage: { total_tokens: 5 },
             results: [{ index: 0, relevance_score: 0.95 }],
-          })),
-        },
+          },
+        }),
       };
     })], bgFailover);
 

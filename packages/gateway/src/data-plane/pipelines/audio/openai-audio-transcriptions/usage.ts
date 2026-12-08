@@ -4,7 +4,7 @@ import {
   tokenUsage,
   type UsageMeasurement,
 } from '../../../shared/telemetry/usage.ts';
-import { parseDecimalString } from '@floway-dev/protocols/common';
+import { isRawNumber, parseDecimalString, readFiniteJsonNumber } from '@floway-dev/protocols/common';
 
 // OpenAI transcription responses discriminate usage by `type`. Token-based
 // models split input_token_details into text and audio metrics; without that
@@ -14,11 +14,15 @@ import { parseDecimalString } from '@floway-dev/protocols/common';
 // only, while malformed fields under a known discriminator remain observable.
 // https://github.com/openai/openai-openapi/blob/db3e53198a66732cfe161339ea63bf36fc0137ad/openapi.yaml#L36378-L36562
 const audioDurationMeasurement = (seconds: unknown, label: string): UsageMeasurement => {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
+  const numeric = readFiniteJsonNumber(seconds);
+  if (numeric === undefined || numeric < 0) {
     throw new Error(`Audio transcription ${label} must be a finite non-negative number`);
   }
+  const decimalText = isRawNumber(seconds)
+    ? (seconds as { readonly rawJSON: string }).rawJSON
+    : String(numeric);
   return {
-    quantities: { input_audio_seconds: parseDecimalString(String(seconds)) },
+    quantities: { input_audio_seconds: parseDecimalString(decimalText) },
     pricingFacts: {},
     dumpTokenUsage: null,
   };

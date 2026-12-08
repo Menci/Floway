@@ -1,7 +1,6 @@
 import type { OpenAICompletionsErrorEvent, OpenAICompletionsStreamEventEx } from './index.ts';
 import {
   abortedProtocolStreamError,
-  decodeSSEFrames,
   decodeTargetStreamFrames,
   type ProtocolStreamError,
   streamErr,
@@ -9,6 +8,7 @@ import {
   type StreamResult,
 } from '../common/decode-stream.ts';
 import { openaiErrorPayloadMessage } from '../common/openai-stream.ts';
+import type { SseReadableFrame } from '../common/sse.ts';
 
 export const openaiCompletionsErrorPayloadMessage = (value: unknown): string | null =>
   openaiErrorPayloadMessage(value);
@@ -23,13 +23,13 @@ export interface DecodeOpenAICompletionsStreamOptions {
 }
 
 export const decodeOpenAICompletionsStream = async function* <TTransport = unknown>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
   options: DecodeOpenAICompletionsStreamOptions = {},
 ): AsyncGenerator<StreamResult<OpenAICompletionsStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
   const { signal } = options;
 
   for await (const frame of decodeTargetStreamFrames<OpenAICompletionsStreamEventEx, TTransport>(
-    decodeSSEFrames(bytes, { signal }),
+    frames,
     {
       protocol: 'OpenAI Completions',
       signal,

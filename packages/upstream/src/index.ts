@@ -7,6 +7,15 @@ export {
 export type { OpenAIAudioTranscriptionFormEntry, OpenAIAudioTranscriptionRequest } from './body/audio.ts';
 
 export {
+  parseBufferedHttpBody,
+  parseHttpRequestBody,
+  serializeBufferedHttpResponseBody,
+  serializeHttpRequestBody,
+  toOwnedBytes,
+} from './body/http.ts';
+export type { SerializedRequestWire } from './body/http.ts';
+
+export {
   base64ToBytes,
   bytesToBase64,
   isBase64ImageDataUrl,
@@ -20,7 +29,7 @@ export {
 export type { OpenAIImagesEditsRequest, OpenAIImagesEditsSource } from './body/images.ts';
 
 export { encodeJsonBody, sha256Json, sha256JsonHex } from './body/json.ts';
-export type { SerializedHttpBody, UploadedFile } from './body/multipart.ts';
+export type { UploadedFile } from './body/multipart.ts';
 
 export {
   hasFlag,
@@ -123,30 +132,37 @@ export type {
   UpstreamPrepareScope,
 } from './pipeline/compose.ts';
 
-export { jsonProtocolError, textProtocolError } from './pipeline/http.ts';
+export {
+  abortedTransportError,
+  jsonProtocolError,
+  sseHttpBody,
+  textProtocolError,
+  upstreamHttpProtocolError,
+} from './pipeline/http.ts';
 export type {
+  DownstreamHttpResponseBody,
+  HttpMultipartPart,
+  HttpRequestBody,
   HttpResponseHead,
   HttpTransportError,
-  HttpTransportResponse,
-  HttpTransportResult,
   ProtocolError,
+  RawHttpResponse,
+  RawHttpResponseResult,
+  UpstreamHttpResponseBody,
 } from './pipeline/http.ts';
 
-export { NON_BILLABLE_UPSTREAM_OPS, streamOutcome } from './pipeline/ops.ts';
+export { NON_BILLABLE_UPSTREAM_OPS } from './pipeline/ops.ts';
 export type {
   AnthropicMessagesUpstreamPayload,
   NonBillableUpstreamOp,
   OpenAIAudioTranscriptionStreamItem,
-  UpstreamErrorOutcome,
   UpstreamOp,
   UpstreamOpMap,
-  UpstreamOutcome,
+  UpstreamProtocolResponse,
   UpstreamRequestPayload,
   UpstreamResult,
-  UpstreamResultOutcome,
   UpstreamStreamError,
   UpstreamStreamEvent,
-  UpstreamStreamOutcome,
 } from './pipeline/ops.ts';
 
 export {
@@ -177,12 +193,19 @@ export type { InboundHeaderMatcher } from './pipeline/stages/filter-headers.ts';
 
 export { headersToWireLines, httpTerminal } from './pipeline/stages/http-terminal.ts';
 
-export { createParseResponseStage } from './pipeline/stages/parse-response.ts';
+export { parseHttpResponseStage } from './pipeline/stages/parse-http-response.ts';
+
+export {
+  decodeUpstreamSseStream,
+  resolveUpstream2xxBody,
+  unexpectedNonSseError,
+  upstreamParseResponseStages,
+  upstreamSynthesisError,
+} from './pipeline/stages/parse-response.ts';
 export type {
-  ParseResponseOptions,
-  UpstreamContextStreamDecoder,
-  UpstreamParseContext,
-  UpstreamStreamDecoder,
+  ResolvedUpstream2xxBody,
+  UpstreamParseResponseStageMap,
+  UpstreamSseFrameDecoder,
 } from './pipeline/stages/parse-response.ts';
 
 export type { UpstreamGetModelsOptions, UpstreamPlugin } from './plugin.ts';

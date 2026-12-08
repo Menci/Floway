@@ -36,6 +36,7 @@ import {
 } from '../../../../../tools/web-search/operations.ts';
 import { protocolErrorStatus } from '../../../../common/errors.ts';
 import { openaiResponsesTarget } from '../../space.ts';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,
@@ -48,15 +49,13 @@ import {
   type OpenAIResponsesWebSearchAction,
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
-import { hasFlag } from '@floway-dev/upstream';
+import { hasFlag, type ProtocolError } from '@floway-dev/upstream';
 
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_tool.py
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_preview_tool.py
 export const WEB_SEARCH_HOSTED_TYPES: ReadonlySet<string> = new Set<string>(WEB_SEARCH_HOSTED_TYPE_NAMES);
 
 export const SHIM_TOOL_NAME = 'web_search';
-
-const utf8Decoder = new TextDecoder();
 
 const formatUserLocation = (loc: NonNullable<OpenAIResponsesWebSearchTool['user_location']>): string => {
   const parts: string[] = [];
@@ -444,17 +443,11 @@ interface UpstreamAlphaErrorDetails {
   readonly name?: string;
 }
 
-const parseAlphaUpstreamError = (raw: string): UpstreamAlphaErrorDetails | undefined => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw) as unknown;
-  } catch {
-    return undefined;
-  }
-  if (parsed === null || typeof parsed !== 'object') return undefined;
-  const error = (parsed as { error?: unknown }).error;
-  if (error === null || typeof error !== 'object') return undefined;
-  const { message, name } = error as { message?: unknown; name?: unknown };
+const parseAlphaUpstreamError = (body: ProtocolError['body']): UpstreamAlphaErrorDetails | undefined => {
+  if (body.kind !== 'json' || !isJsonObject(body.value)) return undefined;
+  const error = body.value.error;
+  if (!isJsonObject(error)) return undefined;
+  const { message, name } = error;
   if (typeof message !== 'string') return undefined;
   return {
     message,
@@ -481,33 +474,34 @@ const executeAlphaSearchViaSubRequest = async (args: {
     },
   });
 
-  if (res.outcome.kind === 'error') {
-    const status = protocolErrorStatus(res.outcome.error, res.http);
-    const raw = res.outcome.error.body === null ? '' : utf8Decoder.decode(res.outcome.error.body);
-    const details = parseAlphaUpstreamError(raw);
+  if (!res.response.ok) {
+    const status = protocolErrorStatus(res.response.error, res['http.head']);
+    const details = parseAlphaUpstreamError(res.response.error.body);
     if (details?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
       return unsupportedLocalWebSearchFeatureIr(action, details.message);
     }
+    const raw = res.response.error.body.kind === 'json'
+      ? JSON.stringify(res.response.error.body.value)
+      : res.response.error.body.kind === 'text'
+        ? res.response.error.body.text
+        : '';
     throw new Error(details?.message ?? `OpenAI search upstream returned HTTP ${status}: ${raw}`);
   }
 
-  const raw = utf8Decoder.decode(res.outcome.value);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw) as unknown;
-  } catch {
+  const bodyValue = res.response.value;
+  if (bodyValue.kind !== 'json') {
     throw new Error('OpenAI search upstream returned a non-JSON success body');
   }
-  if (parsed === null || typeof parsed !== 'object' || typeof (parsed as { output?: unknown }).output !== 'string') {
+  if (!isJsonObject(bodyValue.value) || typeof bodyValue.value.output !== 'string') {
     throw new Error('OpenAI search upstream response must include an output string');
   }
-  const body = parsed as { output: string };
+  const output = bodyValue.value.output;
   return {
     action,
-    results: body.output === ''
+    results: output === ''
       ? []
-      : [{ type: 'text_result', url: '', title: 'OpenAI search output', snippet: body.output }],
-    outputText: body.output,
+      : [{ type: 'text_result', url: '', title: 'OpenAI search output', snippet: output }],
+    outputText: output,
   };
 };
 

@@ -4,11 +4,11 @@
 // https://github.com/openai/openai-openapi/blob/db3e53198a66732cfe161339ea63bf36fc0137ad/openapi.yaml#L61780-L61924
 
 import {
-  decodeSSEFrames,
   decodeTargetStreamFrames,
   openaiErrorPayloadMessage,
   type ProtocolStreamError,
   type SseFrame,
+  type SseReadableFrame,
   type StreamResult,
 } from '../common/index.ts';
 
@@ -38,12 +38,12 @@ export interface DecodeOpenAIAudioTranscriptionsStreamOptions {
 }
 
 export const decodeOpenAIAudioTranscriptionsStream = async function* <TTransportError>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransportError>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransportError>>,
   options: DecodeOpenAIAudioTranscriptionsStreamOptions = {},
 ): AsyncGenerator<StreamResult<OpenAIAudioTranscriptionStreamItem, ProtocolStreamError<TTransportError>>, void, void> {
   const { signal } = options;
-  for await (const frame of decodeTargetStreamFrames<OpenAIAudioTranscriptionStreamEvent, TTransportError>(
-    decodeSSEFrames(bytes, signal === undefined ? {} : { signal }),
+  for await (const frame of decodeTargetStreamFrames<OpenAIAudioTranscriptionStreamItem['event'], TTransportError>(
+    frames,
     {
       protocol: 'OpenAI Audio Transcriptions',
       ...(signal === undefined ? {} : { signal }),

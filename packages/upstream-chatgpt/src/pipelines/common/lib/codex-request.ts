@@ -289,26 +289,25 @@ export const buildCodexWireHeaders = (args: {
   return headers;
 };
 
-const textDecoder = new TextDecoder();
-
 export const parseChatGPTUpstreamError = (
-  body: Uint8Array | null,
+  body: ProtocolError['body'],
 ): { readonly code: string | null; readonly message: string } => {
-  const rawText = body === null ? '' : textDecoder.decode(body);
-  try {
-    const obj = JSON.parse(rawText) as { error?: { code?: unknown; message?: unknown }; detail?: unknown };
-    const code = obj.error && typeof obj.error === 'object' && typeof obj.error.code === 'string'
+  if (body.kind === 'none') return { code: null, message: '' };
+  if (body.kind === 'json') {
+    const obj = isObject(body.value)
+      ? body.value as { error?: { code?: unknown; message?: unknown }; detail?: unknown }
+      : null;
+    const code = obj?.error && typeof obj.error === 'object' && typeof obj.error.code === 'string'
       ? obj.error.code
       : null;
-    const message = obj.error && typeof obj.error === 'object' && typeof obj.error.message === 'string'
+    const message = obj?.error && typeof obj.error === 'object' && typeof obj.error.message === 'string'
       ? obj.error.message
-      : typeof obj.detail === 'string'
+      : typeof obj?.detail === 'string'
         ? obj.detail
-        : rawText.slice(0, 256);
+        : JSON.stringify(body.value).slice(0, 256);
     return { code, message };
-  } catch {
-    return { code: null, message: rawText.slice(0, 256) };
   }
+  return { code: null, message: body.text.slice(0, 256) };
 };
 
 export const chatgptSynthetic503 = (message: string): ProtocolError =>

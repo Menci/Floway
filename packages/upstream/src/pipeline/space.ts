@@ -1,5 +1,16 @@
-import type { HttpResponseHead, HttpTransportResult } from './http.ts';
-import type { UpstreamOp, UpstreamOutcome, UpstreamRequestPayload } from './ops.ts';
+import type {
+  HttpRequestBody,
+  HttpResponseHead,
+  HttpTransportError,
+  ProtocolError,
+  RawHttpResponseResult,
+  UpstreamHttpResponseBody,
+} from './http.ts';
+import type {
+  UpstreamOp,
+  UpstreamProtocolResponse,
+  UpstreamRequestPayload,
+} from './ops.ts';
 import type { FlagOverrides } from '../catalog/flags.ts';
 import type { ModelPrefixConfig } from '../catalog/model-prefix.ts';
 import type { ProxyFallbackEntry, UpstreamKind, UpstreamModel, UpstreamRecord } from '../catalog/model.ts';
@@ -12,6 +23,7 @@ import {
   type HttpHeaders,
   type PickSpec,
   type Pipeline,
+  type Result,
   type Space,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
@@ -64,14 +76,16 @@ export interface UpstreamBaseRequest {
   'http.headers': HttpHeaders;
   'http.url': string;
   'http.method': string;
-  'http.body': Uint8Array | null;
+  'http.body': HttpRequestBody;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
 }
 
 export interface UpstreamBaseResponse {
-  'http.result': HttpTransportResult;
-  http: HttpResponseHead | null;
+  'http.raw': RawHttpResponseResult;
+  'http.head': HttpResponseHead | null;
+  'http.body': UpstreamHttpResponseBody;
+  'http.error': HttpTransportError;
   usageModelKey: string;
 }
 
@@ -86,7 +100,7 @@ export interface UpstreamRequest<Op extends UpstreamOp> extends UpstreamBaseRequ
 }
 
 export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
-  outcome: UpstreamOutcome<Op>;
+  response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
 }
 
 export const UPSTREAM_PIPELINE_REQUEST = {
@@ -97,8 +111,8 @@ export const UPSTREAM_PIPELINE_REQUEST = {
 } as const;
 
 export const UPSTREAM_PIPELINE_RESPONSE = {
-  http: required,
-  outcome: required,
+  'http.head': required,
+  response: required,
   usageModelKey: optional,
 } as const;
 

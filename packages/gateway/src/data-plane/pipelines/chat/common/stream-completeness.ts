@@ -4,13 +4,20 @@ import {
   type GatewayCoreOpResponse,
   type GatewayServices,
 } from '../../common/space.ts';
-import { err, required, transformStream, type Step } from '@floway-dev/pipeline';
 import {
-  streamOutcome,
-  type UpstreamOp,
-  type UpstreamOutcome,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
+  err,
+  isStream,
+  ok,
+  required,
+  transformStream,
+  type Step,
+  type Stream,
+} from '@floway-dev/pipeline';
+import type {
+  UpstreamOp,
+  UpstreamProtocolResponse,
+  UpstreamStreamError,
+  UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export interface StreamCompletenessTracker<TEvent> {
@@ -37,14 +44,15 @@ export const createStreamCompletenessStage = <Op extends UpstreamOp>(
   return space.stage.step({
     name: stageName,
     response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
+      needs: { response: required },
+      provides: { response: required },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      if (res.outcome.kind !== 'stream') return res;
+      if (!res.response.ok || !isStream(res.response.value)) return res;
 
-      const wrappedStream = transformStream(scope, res.outcome.stream, (reader, producer) => (async function* () {
+      const stream = res.response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+      const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
         const tracker = options.createTracker();
         for await (const item of reader) {
           if (!item.ok) {
@@ -72,7 +80,7 @@ export const createStreamCompletenessStage = <Op extends UpstreamOp>(
 
       return {
         ...res,
-        outcome: streamOutcome(wrappedStream) as UpstreamOutcome<Op>,
+        response: ok(wrappedStream as UpstreamProtocolResponse<Op>),
       };
     },
   });

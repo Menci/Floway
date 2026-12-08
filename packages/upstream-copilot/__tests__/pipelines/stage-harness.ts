@@ -1,6 +1,7 @@
 import { copilotOpSpaces, type CopilotBespokeOp, type CopilotOpRequest } from '../../src/pipelines/dispatch.ts';
 import {
   createStream,
+  isStream,
   ok,
   required,
   type HttpHeaders,
@@ -9,21 +10,21 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
-import {
-  streamOutcome,
-  type UpstreamModel,
-  type UpstreamOutcome,
-  type UpstreamRequestPayload,
-  type UpstreamResponse,
-  type UpstreamServices,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
+import type {
+  ProtocolError,
+  UpstreamModel,
+  UpstreamProtocolResponse,
+  UpstreamRequestPayload,
+  UpstreamResponse,
+  UpstreamServices,
+  UpstreamStreamError,
+  UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export interface RunCopilotStageResult<Op extends CopilotBespokeOp> {
   readonly forwardedPayload: UpstreamRequestPayload<Op>;
   readonly forwardedHeaders: HttpHeaders;
-  readonly outcome: UpstreamOutcome<Op>;
+  readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
   readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
 }
 
@@ -35,7 +36,7 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
   readonly model?: UpstreamModel;
   readonly services?: UpstreamServices;
   readonly streamEvents?: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] | (() => AsyncIterable<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>);
-  readonly outcome?: UpstreamOutcome<Op>;
+  readonly response?: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
   readonly onStream?: (stream: Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>, read: <T, E>(s: Stream<T, E>) => AsyncIterable<Result<T, E>>) => Promise<void>;
 }): Promise<RunCopilotStageResult<Op>> => {
   const space = copilotOpSpaces[options.op];
@@ -55,8 +56,8 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
       'copilot.headers': required,
     },
     responseSpec: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     childRequestSpec: {
       'http.headers': required,
@@ -67,8 +68,8 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
       'copilot.headers': required,
     },
     childResponseSpec: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     request: {
       'http.headers': [],
@@ -82,8 +83,8 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
     next: async (childReq, childScope) => {
       forwardedPayload = childReq.payload;
       forwardedHeaders = childReq['copilot.headers'];
-      if (options.outcome !== undefined) {
-        return { http: null, outcome: options.outcome };
+      if (options.response !== undefined) {
+        return { 'http.head': null, response: options.response };
       }
       if (options.streamEvents !== undefined) {
         const source = options.streamEvents;
@@ -95,19 +96,19 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
           }
         })());
         return {
-          http: { status: 200, statusText: 'OK', headers: [] },
-          outcome: streamOutcome(stream) as UpstreamOutcome<Op>,
+          'http.head': { status: 200, headers: [] },
+          response: ok(stream) as Result<UpstreamProtocolResponse<Op>, ProtocolError>,
         };
       }
       const emptyStream = createStream<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>(childScope, () => (async function* () {})());
       return {
-        http: { status: 200, statusText: 'OK', headers: [] },
-        outcome: streamOutcome(emptyStream) as unknown as UpstreamOutcome<Op>,
+        'http.head': { status: 200, headers: [] },
+        response: ok(emptyStream) as unknown as Result<UpstreamProtocolResponse<Op>, ProtocolError>,
       };
     },
     onResponse: async (res, host) => {
-      if (res.outcome.kind === 'stream') {
-        const stream = res.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+      if (res.response.ok && isStream(res.response.value)) {
+        const stream = res.response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
         if (options.onStream !== undefined) {
           await options.onStream(stream, s => host.open(s));
         } else {
@@ -120,7 +121,7 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
   return {
     forwardedPayload,
     forwardedHeaders,
-    outcome: contract.response.outcome,
+    response: contract.response.response,
     events: collected,
   };
 };

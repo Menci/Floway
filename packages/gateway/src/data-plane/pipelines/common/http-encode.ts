@@ -4,12 +4,12 @@ import {
   type GatewayHttpEdgeRequest,
   type GatewayHttpEdgeResponse,
   type GatewayServices,
-  type HttpResponseStreamError,
 } from './space.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../shared/sse.ts';
 import {
   err,
   getHeader,
+  isStream,
   ok,
   required,
   setHeader,
@@ -21,11 +21,12 @@ import {
   type Stream,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import { isJsonMediaType } from '@floway-dev/protocols/common';
+import { isJsonMediaType, type SseWritableFrame } from '@floway-dev/protocols/common';
 import {
-  encodeJsonBody,
   jsonProtocolError,
+  type DownstreamHttpResponseBody,
   type HttpResponseHead,
+  type HttpTransportError,
   type ProtocolError,
   type UpstreamOp,
   type UpstreamStreamError,
@@ -39,8 +40,7 @@ export const HTTP_PIPELINE_REQUEST = {
 } as const;
 
 export const HTTP_PIPELINE_RESPONSE = {
-  'http.status': required,
-  'http.headers': required,
+  'http.head': required,
   'http.body': required,
 } as const;
 
@@ -90,9 +90,9 @@ export const upstreamStreamErrorToError = (error: UpstreamStreamError): Error =>
   }
 };
 
-export const sseResponseHeaders = (http: Pick<HttpResponseHead, 'headers'> | null): HttpHeaders => setHeader(
+export const sseResponseHeaders = (head: Pick<HttpResponseHead, 'headers'> | null): HttpHeaders => setHeader(
   setHeader(
-    filterResponseHeaders(http?.headers ?? [], { stripContentType: true }),
+    filterResponseHeaders(head?.headers ?? [], { stripContentType: true }),
     'content-type',
     'text/event-stream; charset=utf-8',
   ),
@@ -100,8 +100,8 @@ export const sseResponseHeaders = (http: Pick<HttpResponseHead, 'headers'> | nul
   'no-cache',
 );
 
-export const jsonResponseHeaders = (http: HttpResponseHead | null): HttpHeaders => {
-  const filtered = filterResponseHeaders(http?.headers ?? []);
+export const jsonResponseHeaders = (head: HttpResponseHead | null): HttpHeaders => {
+  const filtered = filterResponseHeaders(head?.headers ?? []);
   const contentType = getHeader(filtered, 'content-type') ?? null;
   return contentType !== null && isJsonMediaType(contentType)
     ? filtered
@@ -165,31 +165,31 @@ const waitForStepOrKeepAlive = <TEvent>(
   );
 });
 
-export interface SseByteStreamHandlers<TEvent> {
-  readonly keepAliveBytes: Uint8Array;
+export interface SseStreamHandlers<TEvent> {
+  readonly keepAliveFrame: SseWritableFrame;
   readonly keepAliveIntervalMs?: number;
   readonly panicLogMessage: string;
   readonly onEvent: (
     event: TEvent,
     producer: StageScope<GatewayServices>,
-  ) => readonly Uint8Array[];
-  readonly onEof?: (producer: StageScope<GatewayServices>) => readonly Uint8Array[];
+  ) => readonly SseWritableFrame[];
+  readonly onEof?: (producer: StageScope<GatewayServices>) => readonly SseWritableFrame[];
   readonly onStreamError: (
     error: Error,
     producer: StageScope<GatewayServices>,
-  ) => readonly Uint8Array[];
+  ) => readonly SseWritableFrame[];
   readonly onPanic: (
     panic: unknown,
     producer: StageScope<GatewayServices>,
-  ) => readonly Uint8Array[];
+  ) => readonly SseWritableFrame[];
 }
 
-export const wrapSseByteStream = <TEvent>(
+export const wrapSseStream = <TEvent>(
   scope: StageScope<GatewayServices>,
   stream: Stream<TEvent, UpstreamStreamError>,
-  createHandlers: (producer: StageScope<GatewayServices>) => SseByteStreamHandlers<TEvent>,
-): Stream<Uint8Array, HttpResponseStreamError> =>
-  transformStream<TEvent, UpstreamStreamError, Result<Uint8Array, HttpResponseStreamError>, StageScope<GatewayServices>>(
+  createHandlers: (producer: StageScope<GatewayServices>) => SseStreamHandlers<TEvent>,
+): Stream<SseWritableFrame, HttpTransportError> =>
+  transformStream<TEvent, UpstreamStreamError, Result<SseWritableFrame, HttpTransportError>, StageScope<GatewayServices>>(
     scope,
     stream,
     (reader: StreamReader<TEvent, UpstreamStreamError>, producer: StageScope<GatewayServices>) =>
@@ -205,7 +205,7 @@ export const wrapSseByteStream = <TEvent>(
             pending ??= reader.next();
             const raced = await waitForStepOrKeepAlive(pending, signal, keepAliveIntervalMs);
             if (raced.kind === 'keepalive') {
-              if (!signal.aborted) yield ok(handlers.keepAliveBytes);
+              if (!signal.aborted) yield ok(handlers.keepAliveFrame);
               continue;
             }
             if (raced.kind === 'aborted') {
@@ -223,8 +223,8 @@ export const wrapSseByteStream = <TEvent>(
             if (step.done) {
               reachedNativeDone = true;
               if (handlers.onEof !== undefined && !signal.aborted) {
-                for (const chunk of handlers.onEof(producer)) {
-                  yield ok(chunk);
+                for (const frame of handlers.onEof(producer)) {
+                  yield ok(frame);
                 }
               }
               return;
@@ -240,8 +240,8 @@ export const wrapSseByteStream = <TEvent>(
               }
               const streamError = upstreamStreamErrorToError(item.error);
               producer.services.dump?.failed(streamError);
-              for (const chunk of handlers.onStreamError(streamError, producer)) {
-                yield ok(chunk);
+              for (const frame of handlers.onStreamError(streamError, producer)) {
+                yield ok(frame);
               }
               // Read to native `{ done: true }` so egress metering and performance
               // settle cleanly before host teardown aborts the call scope.
@@ -250,8 +250,8 @@ export const wrapSseByteStream = <TEvent>(
               return;
             }
 
-            for (const chunk of handlers.onEvent(item.value, producer)) {
-              yield ok(chunk);
+            for (const frame of handlers.onEvent(item.value, producer)) {
+              yield ok(frame);
             }
           }
         } catch (panic) {
@@ -259,8 +259,8 @@ export const wrapSseByteStream = <TEvent>(
           if (!signal.aborted) {
             producer.log.error(handlers.panicLogMessage, panic);
             producer.services.dump?.failed(panic);
-            for (const chunk of handlers.onPanic(panic, producer)) {
-              yield ok(chunk);
+            for (const frame of handlers.onPanic(panic, producer)) {
+              yield ok(frame);
             }
             reader.discard();
             return;
@@ -277,7 +277,7 @@ export const wrapSseByteStream = <TEvent>(
 
 export interface CreateEncodeScalarHttpStageOptions {
   readonly name: string;
-  readonly bodyEncoding: 'json' | 'bytes';
+  readonly bodyEncoding: 'json' | 'buffered';
   readonly wrapNonJson?: (text: string, status: number) => Record<string, unknown>;
 }
 
@@ -292,46 +292,56 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
     name: options.name,
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'upstream.head': required,
+        response: required,
       },
-      consumes: ['http', 'outcome'],
+      consumes: ['upstream.head', 'response'],
       provides: {
-        'http.status': required,
-        'http.headers': required,
+        'http.head': required,
         'http.body': required,
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { http, outcome, ...rest } = res;
+      const { 'upstream.head': upstreamHead, response, ...rest } = res;
 
-      if (outcome.kind === 'error') {
-        const rendered = renderUpstreamErrorResponse(outcome.error, {
-          http,
+      if (!response.ok) {
+        const rendered = renderUpstreamErrorResponse(response.error, {
+          head: upstreamHead,
           wrapNonJson,
         });
         return {
           ...rest,
-          'http.status': rendered.status,
-          'http.headers': rendered.headers,
+          'http.head': rendered.head,
           'http.body': rendered.body,
         };
       }
 
-      if (outcome.kind !== 'result') {
-        throw new Error(`${options.name}: expected scalar result outcome`);
+      if (isStream(response.value)) {
+        throw new Error(`${options.name}: expected scalar response`);
       }
 
-      const body = options.bodyEncoding === 'bytes'
-        ? (outcome.value as Uint8Array)
-        : encodeJsonBody(outcome.value);
+      if (options.bodyEncoding === 'buffered') {
+        const body = response.value as Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
+        return {
+          ...rest,
+          'http.head': {
+            status: upstreamHead?.status ?? 200,
+            headers: body.kind === 'json'
+              ? jsonResponseHeaders(upstreamHead)
+              : filterResponseHeaders(upstreamHead?.headers ?? []),
+          },
+          'http.body': body,
+        };
+      }
 
       return {
         ...rest,
-        'http.status': http?.status ?? 200,
-        'http.headers': jsonResponseHeaders(http),
-        'http.body': body,
+        'http.head': {
+          status: upstreamHead?.status ?? 200,
+          headers: jsonResponseHeaders(upstreamHead),
+        },
+        'http.body': { kind: 'json', value: response.value },
       };
     },
   });

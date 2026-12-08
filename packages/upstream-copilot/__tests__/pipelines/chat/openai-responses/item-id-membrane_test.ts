@@ -337,16 +337,16 @@ test('normalizes a generated compaction without touching retained compact messag
     { type, id: 'cmp_raw', encrypted_content: 'compact state' },
   ]);
 
-  const { outcome } = await runCopilotStage({
+  const { response: compactResponse } = await runCopilotStage({
     op: 'openaiResponsesCompact',
     stage: compactMembrane,
     payload: { model: 'test-model', input: [] },
-    outcome: { kind: 'result', value: compactResult },
+    response: ok(compactResult),
   });
 
-  if (outcome.kind !== 'result') throw new Error('expected compact result');
-  expect('id' in outcome.value.output[0] ? outcome.value.output[0].id : undefined).toBe('msg_retained');
-  const compaction = outcome.value.output[1];
+  if (!compactResponse.ok) throw new Error('expected compact result');
+  expect('id' in compactResponse.value.output[0] ? compactResponse.value.output[0].id : undefined).toBe('msg_retained');
+  const compaction = compactResponse.value.output[1];
   if (!isOpenAIResponsesCompactionItem(compaction) || typeof compaction.encrypted_content !== 'string') {
     throw new Error('expected compaction ciphertext');
   }

@@ -19,7 +19,6 @@ export {
   decodeTargetStreamFrames,
   streamErr,
   streamOk,
-  type DecodeSSEFramesOptions,
   type DecodeTargetStreamFramesOptions,
   type ProtocolStreamError,
   type StreamErr,
@@ -28,6 +27,15 @@ export {
 } from './decode-stream.ts';
 export * from './preferences.ts';
 
-export { isJsonObject, isRawNumber, jsonInteger, parseJsonNumber, parseJSONWithRawNumbers, type JsonNumber, type JsonObject } from './json.ts';
+export {
+  isJsonObject,
+  isRawNumber,
+  jsonInteger,
+  parseJsonNumber,
+  parseJSONWithRawNumbers,
+  readFiniteJsonNumber,
+  type JsonNumber,
+  type JsonObject,
+} from './json.ts';
 export { captureExtras } from './reassemble-extras.ts';
 export type { OpenWire } from './open-wire.ts';

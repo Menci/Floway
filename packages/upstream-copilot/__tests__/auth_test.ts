@@ -332,7 +332,7 @@ test('resolveCopilotToken preserves 429 + Retry-After as a failover-eligible ups
   expect(result.error.source).toBe('upstream');
   expect(result.error.status).toBe(429);
   expect(getHeader(result.error.headers ?? [], 'retry-after')).toBe('42');
-  expect(new TextDecoder().decode(result.error.body ?? new Uint8Array(0))).toBe('rate limited');
+  expect(result.error.body).toEqual({ kind: 'text', text: 'rate limited' });
 });
 
 test('buildCopilotHeaders wraps the bearer token in Secret and honors empty-string delete sentinels', () => {

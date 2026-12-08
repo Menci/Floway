@@ -368,7 +368,6 @@ export {
   OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS,
   openaiResponsesPanicResponse,
   openAIResponsesErrorHttpStatus,
-  serializeSseFrame,
   type EncodeOpenAIResponsesHttpOptions,
 } from './encode-http.ts';
 export {

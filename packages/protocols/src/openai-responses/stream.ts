@@ -1,7 +1,6 @@
 import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesResultEx, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from './index.ts';
 import {
   abortedProtocolStreamError,
-  decodeSSEFrames,
   decodeTargetStreamFrames,
   type ProtocolStreamError,
   streamErr,
@@ -10,7 +9,7 @@ import {
 } from '../common/decode-stream.ts';
 import { parseTargetStreamFrames } from '../common/parse-events.ts';
 import { parseSSEStream } from '../common/parse-sse.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '../common/sse.ts';
+import { doneFrame, eventFrame, type ProtocolFrame, type SseReadableFrame } from '../common/sse.ts';
 
 export interface ParseOpenAIResponsesStreamOptions {
   signal?: AbortSignal | undefined;
@@ -117,7 +116,7 @@ export interface DecodeOpenAIResponsesStreamOptions {
 }
 
 export const decodeOpenAIResponsesStream = async function* <TTransport = unknown>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
   options: DecodeOpenAIResponsesStreamOptions = {},
 ): AsyncGenerator<StreamResult<OpenAIResponsesStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
   const { signal } = options;
@@ -126,7 +125,7 @@ export const decodeOpenAIResponsesStream = async function* <TTransport = unknown
   const { stamp, stampNext } = sequencer();
 
   for await (const frame of decodeTargetStreamFrames<OpenAIResponsesStreamEventEx, TTransport>(
-    decodeSSEFrames(bytes, { signal }),
+    frames,
     {
       protocol: 'OpenAI Responses',
       malformedJsonEventName: 'response',

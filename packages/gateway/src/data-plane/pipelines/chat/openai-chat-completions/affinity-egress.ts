@@ -18,7 +18,7 @@ import {
   type OpenAIChatCompletionsStreamEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 export interface EncryptedReasoningDetail extends Record<string, unknown> {
   type: 'reasoning.encrypted';
@@ -191,20 +191,20 @@ export const openaiChatCompletionsAffinityEgressStage = gatewayCoreSpaces.openai
     needs: { candidate: required },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
-    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, res.outcome.stream, {
+    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, res.response.value, {
       codec: scope.services.affinityCodec,
       affinity: affinityIdentityForCandidate(req.candidate),
     });
     return {
       ...res,
-      outcome: streamOutcome(wrapped),
+      response: ok(wrapped),
     };
   },
 });

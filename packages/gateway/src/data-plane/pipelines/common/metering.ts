@@ -14,27 +14,28 @@ import {
 } from '../../shared/telemetry/usage.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
+  isStream,
+  ok,
   optional,
   required,
   transformStream,
+  type Result,
   type StageScope,
   type Step,
+  type Stream,
 } from '@floway-dev/pipeline';
-import {
-  streamOutcome,
-  type HttpResponseHead,
-  type PerformanceOperation,
-  type PerformanceTelemetryContext,
-  type ProtocolError,
-  type TelemetryModelIdentity,
-  type UpstreamErrorOutcome,
-  type UpstreamOp,
-  type UpstreamOutcome,
-  type UpstreamRequestPayload,
-  type UpstreamResult,
-  type UpstreamResultOutcome,
-  type UpstreamStreamEvent,
-  type UpstreamStreamOutcome,
+import type {
+  HttpResponseHead,
+  PerformanceOperation,
+  PerformanceTelemetryContext,
+  ProtocolError,
+  TelemetryModelIdentity,
+  UpstreamOp,
+  UpstreamProtocolResponse,
+  UpstreamRequestPayload,
+  UpstreamResult,
+  UpstreamStreamError,
+  UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 const NUMERIC_TOKEN_KEYS = [
@@ -107,7 +108,7 @@ export interface MeteringUsageContext<Op extends UpstreamOp> {
   readonly candidate: GatewayModelCandidate;
   readonly identity: TelemetryModelIdentity;
   readonly payload: UpstreamRequestPayload<Op>;
-  readonly http: HttpResponseHead | null;
+  readonly head: HttpResponseHead | null;
 }
 
 export interface MeteringUsageOptions<Op extends UpstreamOp> {
@@ -138,7 +139,7 @@ export interface MeteringStageOptions<Op extends UpstreamOp> {
 
 export interface ScalarMeteringRecord {
   readonly telemetry: PerformanceTelemetryContext;
-  readonly outcome: { readonly kind: 'error'; readonly error: ProtocolError } | { readonly kind: 'result' };
+  readonly response: Result<unknown, ProtocolError>;
   readonly entries: readonly UsageEntry[];
   readonly finishedAt: number;
 }
@@ -200,12 +201,12 @@ export const recordScalarMetering = (
   scope: Pick<StageScope<GatewayServices>, 'services' | 'signal' | 'detach'>,
   record: ScalarMeteringRecord,
 ): void => {
-  const { telemetry, outcome, entries, finishedAt } = record;
+  const { telemetry, response, entries, finishedAt } = record;
   emitUsageEntries(scope, entries);
 
-  if (outcome.kind === 'error') {
+  if (!response.ok) {
     // Local errors and aborted calls are excluded from performance recording.
-    if (outcome.error.source === 'local' || scope.signal.aborted) return;
+    if (response.error.source === 'local' || scope.signal.aborted) return;
     scope.services.dump?.setTtftMs(null);
     scope.detach(async services => {
       await persistPerformanceSample(services.gatewayRepo, {
@@ -243,12 +244,15 @@ export const createMeteringStage = <Op extends UpstreamOp>(
   const usageOptions = options.usage;
 
   const executeMetering = async <
-    TRest extends { readonly http: HttpResponseHead | null; readonly outcome: UpstreamOutcome<Op> },
+    TRest extends {
+      readonly 'http.head': HttpResponseHead | null;
+      readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
+    },
   >(
     req: { readonly candidate: GatewayModelCandidate; readonly payload: UpstreamRequestPayload<Op> },
     res: {
-      readonly http: HttpResponseHead | null;
-      readonly outcome: UpstreamOutcome<Op>;
+      readonly 'http.head': HttpResponseHead | null;
+      readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
       readonly usageModelKey?: string;
     },
     usageModelKey: string | undefined,
@@ -257,7 +261,7 @@ export const createMeteringStage = <Op extends UpstreamOp>(
     getUpstreamCallStartedAt: () => number | null,
     markFirstOutputToken: () => number,
     getFirstOutputTokenAt: () => number | null,
-  ): Promise<Omit<TRest, 'outcome'> & { readonly outcome: UpstreamOutcome<Op> }> => {
+  ): Promise<Omit<TRest, 'response'> & { readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError> }> => {
     const telemetry = performanceTelemetryForCandidate(
       req.candidate,
       options.operation,
@@ -267,42 +271,40 @@ export const createMeteringStage = <Op extends UpstreamOp>(
       candidate: req.candidate,
       identity: telemetryIdentityForCandidate(req.candidate, usageModelKey),
       payload: req.payload,
-      http: res.http,
+      head: res['http.head'],
     };
 
-    const outcome = res.outcome as
-      | UpstreamStreamOutcome<UpstreamStreamEvent<Op>>
-      | UpstreamResultOutcome<UpstreamResult<Op>>
-      | UpstreamErrorOutcome;
+    const response = res.response;
 
-    if (outcome.kind === 'error') {
+    if (!response.ok) {
       const entries = usageOptions?.extractFromError !== undefined
-        ? usageOptions.extractFromError(outcome.error, context)
+        ? usageOptions.extractFromError(response.error, context)
         : [];
       recordScalarMetering(scope, {
         telemetry,
-        outcome,
+        response,
         entries,
         finishedAt: performance.now(),
       });
       return rest;
     }
 
-    if (outcome.kind === 'result') {
+    if (!isStream(response.value)) {
       // Runs synchronously so fail-loud validation errors (such as
       // `foldsExclusiveCacheTokens` RangeError) propagate as stage panics.
       const entries = usageOptions?.extractFromResult !== undefined
-        ? usageOptions.extractFromResult(outcome.value, context)
+        ? usageOptions.extractFromResult(response.value as UpstreamResult<Op>, context)
         : [];
       recordScalarMetering(scope, {
         telemetry,
-        outcome,
+        response,
         entries,
         finishedAt: performance.now(),
       });
       return rest;
     }
 
+    const stream = response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
     const isFirstOutputToken = options.isFirstOutputToken as
       | ((event: UpstreamStreamEvent<Op>) => boolean)
       | undefined;
@@ -322,7 +324,7 @@ export const createMeteringStage = <Op extends UpstreamOp>(
       }));
     }
 
-    const wrappedStream = transformStream(scope, outcome.stream, (reader, producer) => (async function* () {
+    const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
       let reachedNativeDone = false;
       let sawErr = false;
       let sawNonAbortErr = false;
@@ -417,7 +419,7 @@ export const createMeteringStage = <Op extends UpstreamOp>(
 
     return {
       ...rest,
-      outcome: streamOutcome(wrappedStream) as UpstreamOutcome<Op>,
+      response: ok(wrappedStream as UpstreamProtocolResponse<Op>),
     };
   };
 
@@ -432,11 +434,11 @@ export const createMeteringStage = <Op extends UpstreamOp>(
       },
       response: {
         needs: {
-          http: required,
-          outcome: required,
+          'http.head': required,
+          response: required,
         },
         provides: {
-          outcome: required,
+          response: required,
         },
       },
       execute: async (req, scope) => {
@@ -475,13 +477,13 @@ export const createMeteringStage = <Op extends UpstreamOp>(
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
         usageModelKey: optional,
       },
       consumes: ['usageModelKey'],
       provides: {
-        outcome: required,
+        response: required,
       },
     },
     execute: async (req, scope) => {

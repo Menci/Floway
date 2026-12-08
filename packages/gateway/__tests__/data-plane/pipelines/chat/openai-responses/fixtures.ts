@@ -35,6 +35,7 @@ import {
   compile,
   createHostScope,
   createStream,
+  err,
   ok,
   required,
   type CompiledPipeline,
@@ -52,19 +53,18 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
   type HttpResponseHead,
   type OpenAIImagesEditsRequest,
+  type ProtocolError,
   type UpstreamKind,
   type UpstreamModel,
-  type UpstreamOutcome,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
@@ -123,11 +123,11 @@ export interface StubResponsesHandlers {
     readonly headers: HttpHeaders;
     readonly services: { readonly fetcher: GatewayServices['fetcher'] };
   }) => Promise<{
-    readonly http?: HttpResponseHead | null;
-    readonly outcome:
+    readonly 'http.head'?: HttpResponseHead | null;
+    readonly response:
       | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[] }
       | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> }
-      | { readonly kind: 'error'; readonly error: Extract<UpstreamOutcome<'openaiResponses'>, { kind: 'error' }>['error'] };
+      | { readonly kind: 'error'; readonly error: ProtocolError };
   }>;
   readonly onCompact?: (args: {
     readonly upstreamId: string;
@@ -135,8 +135,8 @@ export interface StubResponsesHandlers {
     readonly payload: CanonicalOpenAIResponsesCompactPayload;
     readonly headers: HttpHeaders;
   }) => Promise<{
-    readonly http: HttpResponseHead | null;
-    readonly outcome: UpstreamOutcome<'openaiResponsesCompact'>;
+    readonly 'http.head': HttpResponseHead | null;
+    readonly response: Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, ProtocolError>;
   }>;
 }
 
@@ -257,8 +257,8 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
               for (const event of events) yield ok(event);
             })());
             return {
-              http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-              outcome: streamOutcome(stream),
+              'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+              response: ok(stream),
             };
           }
           const handled = await handlers.onGenerate({
@@ -268,20 +268,22 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
             headers: req['http.headers'],
             services: { fetcher: scope.services.fetcher },
           });
-          const http = handled.http ?? { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] };
-          if (handled.outcome.kind === 'error') {
-            return { http, outcome: { kind: 'error', error: handled.outcome.error } };
+          const head = handled['http.head'] === undefined
+            ? { status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders }
+            : handled['http.head'];
+          if (handled.response.kind === 'error') {
+            return { 'http.head': head, response: err(handled.response.error) };
           }
-          if (handled.outcome.kind === 'generator') {
-            const create = handled.outcome.create;
+          if (handled.response.kind === 'generator') {
+            const create = handled.response.create;
             const stream = createStream(scope, () => create());
-            return { http, outcome: streamOutcome(stream) };
+            return { 'http.head': head, response: ok(stream) };
           }
-          const items = handled.outcome.events;
+          const items = handled.response.events;
           const stream = createStream(scope, () => (async function* () {
             for (const item of items) yield item;
           })());
-          return { http, outcome: streamOutcome(stream) };
+          return { 'http.head': head, response: ok(stream) };
         },
       }),
     ],
@@ -320,8 +322,8 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
             usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
           };
           return {
-            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-            outcome: { kind: 'result', value: result },
+            'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+            response: ok(result),
           };
         },
       }),
@@ -365,11 +367,8 @@ export const createStubPeerBodies = (
         request: CHAT_BODY_REQUEST,
         response: CHAT_BODY_RESPONSE,
         execute: async () => ({
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: { source: 'local', status: 501, headers: [], body: null },
-          },
+          'http.head': null,
+          response: err<ProtocolError>({ source: 'local', status: 501, headers: [], body: { kind: 'none' } }),
         }),
       }),
     ],
@@ -384,11 +383,8 @@ export const createStubPeerBodies = (
         request: CHAT_BODY_REQUEST,
         response: CHAT_BODY_RESPONSE,
         execute: async () => ({
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: { source: 'local', status: 501, headers: [], body: null },
-          },
+          'http.head': null,
+          response: err<ProtocolError>({ source: 'local', status: 501, headers: [], body: { kind: 'none' } }),
         }),
       }),
     ],
@@ -428,8 +424,8 @@ export const createStubPeerBodies = (
             }
           })());
           return {
-            http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-            outcome: streamOutcome(stream),
+            'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+            response: ok(stream),
           };
         },
       }),
@@ -447,15 +443,15 @@ export interface StubSubRequestHandlers {
   readonly onImageGenerations?: (
     req: { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
     services: GatewayServices,
-  ) => Promise<{ http: HttpResponseHead | null; outcome: UpstreamOutcome<'openaiImagesGenerations'> }>;
+  ) => Promise<{ 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'openaiImagesGenerations'>, ProtocolError> }>;
   readonly onImageEdits?: (
     req: { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
     services: GatewayServices,
-  ) => Promise<{ http: HttpResponseHead | null; outcome: UpstreamOutcome<'openaiImagesEdits'> }>;
+  ) => Promise<{ 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'openaiImagesEdits'>, ProtocolError> }>;
   readonly onAlphaSearch?: (
     req: { 'http.headers': HttpHeaders; payload: Record<string, unknown> },
     services: GatewayServices,
-  ) => Promise<{ http: HttpResponseHead | null; outcome: UpstreamOutcome<'alphaSearch'> }>;
+  ) => Promise<{ 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'alphaSearch'>, ProtocolError> }>;
 }
 
 export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): HostedToolsSubRequestEntries => {
@@ -465,25 +461,22 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
 
   const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = compile(imgGenSpace.compose('test-subreq:imageGenerations', {
     request: { 'http.headers': required, modelId: required, payload: required },
-    response: { http: required, outcome: required },
+    response: { 'http.head': required, response: required },
     stages: [
       imgGenSpace.stage.terminal({
         name: 'test-subreq:imageGenerations',
         request: { 'http.headers': required, modelId: required, payload: required },
-        response: { http: required, outcome: required },
+        response: { 'http.head': required, response: required },
         execute: async (req, scope) => {
           if (handlers.onImageGenerations !== undefined) {
             return await handlers.onImageGenerations(req, scope.services);
           }
           return {
-            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-            outcome: {
-              kind: 'result',
-              value: {
-                created: 1_700_000_000,
-                data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
-              },
-            },
+            'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+            response: ok({
+              created: 1_700_000_000,
+              data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+            }),
           };
         },
       }),
@@ -492,25 +485,22 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
 
   const imageEdits: HostedToolsSubRequestEntries['imageEdits'] = compile(imgEditSpace.compose('test-subreq:imageEdits', {
     request: { 'http.headers': required, modelId: required, payload: required },
-    response: { http: required, outcome: required },
+    response: { 'http.head': required, response: required },
     stages: [
       imgEditSpace.stage.terminal({
         name: 'test-subreq:imageEdits',
         request: { 'http.headers': required, modelId: required, payload: required },
-        response: { http: required, outcome: required },
+        response: { 'http.head': required, response: required },
         execute: async (req, scope) => {
           if (handlers.onImageEdits !== undefined) {
             return await handlers.onImageEdits(req, scope.services);
           }
           return {
-            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-            outcome: {
-              kind: 'result',
-              value: {
-                created: 1_700_000_000,
-                data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
-              },
-            },
+            'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+            response: ok({
+              created: 1_700_000_000,
+              data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+            }),
           };
         },
       }),
@@ -519,22 +509,19 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
 
   const alphaSearch: HostedToolsSubRequestEntries['alphaSearch'] = compile(alphaSpace.compose('test-subreq:alphaSearch', {
     request: { 'http.headers': required, payload: required },
-    response: { http: required, outcome: required },
+    response: { 'http.head': required, response: required },
     stages: [
       alphaSpace.stage.terminal({
         name: 'test-subreq:alphaSearch',
         request: { 'http.headers': required, payload: required },
-        response: { http: required, outcome: required },
+        response: { 'http.head': required, response: required },
         execute: async (req, scope) => {
           if (handlers.onAlphaSearch !== undefined) {
             return await handlers.onAlphaSearch(req, scope.services);
           }
           return {
-            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-            outcome: {
-              kind: 'result',
-              value: encodeJsonBody({ output: '' }),
-            },
+            'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+            response: ok({ kind: 'json', value: { output: '' } }),
           };
         },
       }),

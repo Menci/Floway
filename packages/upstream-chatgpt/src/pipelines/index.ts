@@ -26,24 +26,21 @@ import {
   required,
   setHeader,
   type HttpHeaders,
-  type Step,
 } from '@floway-dev/pipeline';
-import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
-import { decodeOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
 import {
   createHeaderFilterStage,
-  createParseResponseStage,
-  encodeJsonBody,
   httpTerminal,
+  parseHttpResponseStage,
   serializeOpenAIImagesEditsJsonPayload,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
   upstreamOpSpaces,
+  upstreamParseResponseStages,
+  type HttpRequestBody,
+  type RawHttpResponse,
   type UpstreamPipeline,
   type UpstreamPipelineMap,
-  type UpstreamRequest,
-  type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
@@ -65,32 +62,29 @@ export const CHATGPT_INBOUND_HEADER_ALLOWLIST = [
 
 // Codex backend serves SSE without setting `content-type: text/event-stream`
 // on some 2xx responses (only `x-codex-*` and CDN headers arrive). Stamp the
-// missing content-type onto `http.result` before `parse-response` inspects it.
+// missing content-type onto `http.raw` before `parse-http-response` inspects it.
 const codexDefaultEventStreamContentTypeStage = upstreamBaseSpace.stage.step({
   name: 'chatgpt:openaiResponses:default-sse-content-type',
   response: {
-    needs: { 'http.result': required },
-    provides: { 'http.result': required },
+    needs: { 'http.raw': required },
+    provides: { 'http.raw': required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const httpResult = res['http.result'];
-    if (!httpResult.ok) return res;
-    const { head, body } = httpResult.value;
+    const raw = res['http.raw'];
+    if (!raw.ok) return res;
+    const { head, body } = raw.value;
     if (head.status < 200 || head.status >= 300 || body === null) return res;
     if ((getHeader(head.headers, 'content-type') ?? '') !== '') return res;
     return {
       ...res,
-      'http.result': carryResources(
-        ok({
-          head: {
-            ...head,
-            headers: setHeader(head.headers, 'content-type', 'text/event-stream'),
-          },
-          body,
-        }),
+      'http.raw': ok(carryResources<RawHttpResponse>({
+        head: {
+          ...head,
+          headers: setHeader(head.headers, 'content-type', 'text/event-stream'),
+        },
         body,
-      ),
+      }, body)),
     };
   },
 });
@@ -104,10 +98,8 @@ const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', Up
       createShapeChatGPTResponsesStage('openaiResponses'),
       createPrepareChatGPTResponsesStage('openaiResponses'),
       createChatGPTAuthAndRetryStage('openaiResponses', { quotaPolicy: 'always' }),
-      createParseResponseStage('openaiResponses', {
-        name: 'chatgpt:openaiResponses:parse-response',
-        decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
-      }),
+      upstreamParseResponseStages.openaiResponses,
+      parseHttpResponseStage,
       codexDefaultEventStreamContentTypeStage,
       httpTerminal,
     ],
@@ -122,9 +114,8 @@ const createOpenAIResponsesCompactPipeline = (): UpstreamPipeline<'openaiRespons
       createShapeChatGPTResponsesStage('openaiResponsesCompact'),
       createPrepareChatGPTResponsesStage('openaiResponsesCompact'),
       createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      createParseResponseStage('openaiResponsesCompact', {
-        name: 'chatgpt:openaiResponsesCompact:parse-response',
-      }),
+      upstreamParseResponseStages.openaiResponsesCompact,
+      parseHttpResponseStage,
       httpTerminal,
     ],
   });
@@ -144,8 +135,8 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
     },
     execute: async (req, scope) => {
@@ -170,7 +161,7 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
           turnMetadataJson,
           responsesLite: false,
         }),
-        'http.body': encodeJsonBody({ ...req.payload, id: requestId, model: req.model.id }),
+        'http.body': { kind: 'json', value: { ...req.payload, id: requestId, model: req.model.id } },
       });
     },
   });
@@ -182,7 +173,8 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:alphaSearch:filter-headers'),
       prepareStage,
       createChatGPTAuthAndRetryStage('alphaSearch', { quotaPolicy: 'always' }),
-      createParseResponseStage('alphaSearch', { name: 'chatgpt:alphaSearch:parse-response' }),
+      upstreamParseResponseStages.alphaSearch,
+      parseHttpResponseStage,
       httpTerminal,
     ],
   });
@@ -200,8 +192,10 @@ const buildImageWireHeaders = (inbound: HttpHeaders, turnId: string): HttpHeader
 const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImagesEdits'>(
   op: Op,
   path: string,
-  encodeBody: (payload: Op extends 'openaiImagesEdits' ? Parameters<typeof serializeOpenAIImagesEditsJsonPayload>[0] : Record<string, unknown>, modelId: string) => Uint8Array,
-  parseResponseStage: Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>,
+  buildBody: (
+    payload: Op extends 'openaiImagesEdits' ? Parameters<typeof serializeOpenAIImagesEditsJsonPayload>[0] : Record<string, unknown>,
+    modelId: string,
+  ) => HttpRequestBody,
 ): UpstreamPipeline<Op, UpstreamServices> => {
   const space = upstreamOpSpaces[op];
   const prepareStage = space.stage.step({
@@ -217,8 +211,8 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
       provides: {
         usageModelKey: optional,
@@ -226,7 +220,7 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
     },
     execute: async (req, scope) => {
       const turnId = trimHeader(req['http.headers'], 'x-codex-image-turn-id') ?? uuidV7();
-      const body = encodeBody(
+      const body = buildBody(
         req.payload as Op extends 'openaiImagesEdits' ? Parameters<typeof serializeOpenAIImagesEditsJsonPayload>[0] : Record<string, unknown>,
         req.model.id,
       );
@@ -238,7 +232,7 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
         'http.body': body,
       });
       const dispatchedModelKey = req.model.id;
-      const emitUsageModelKey = dispatchedModelKey !== req.model.upstreamModelId && res.outcome.kind !== 'error';
+      const emitUsageModelKey = dispatchedModelKey !== req.model.upstreamModelId && res.response.ok;
       return {
         ...res,
         ...(emitUsageModelKey ? { usageModelKey: dispatchedModelKey } : {}),
@@ -253,7 +247,8 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, `chatgpt:${op}:filter-headers`),
       prepareStage,
       createChatGPTAuthAndRetryStage(op, { quotaPolicy: 'when-present', checkImagePlan: true }),
-      parseResponseStage,
+      upstreamParseResponseStages[op],
+      parseHttpResponseStage,
       httpTerminal,
     ],
   });
@@ -266,19 +261,11 @@ export const chatgptPipelines: UpstreamPipelineMap = {
   openaiImagesGenerations: createImagePipeline(
     'openaiImagesGenerations',
     CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH,
-    (payload, modelId) => encodeJsonBody({ ...payload, model: modelId }),
-    createParseResponseStage('openaiImagesGenerations', {
-      name: 'chatgpt:openaiImagesGenerations:parse-response',
-      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
-    }),
+    (payload, modelId) => ({ kind: 'json', value: { ...payload, model: modelId } }),
   ),
   openaiImagesEdits: createImagePipeline(
     'openaiImagesEdits',
     CHATGPT_OPENAI_IMAGES_EDITS_PATH,
-    (payload, modelId) => encodeJsonBody(serializeOpenAIImagesEditsJsonPayload(payload, modelId)),
-    createParseResponseStage('openaiImagesEdits', {
-      name: 'chatgpt:openaiImagesEdits:parse-response',
-      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
-    }),
+    (payload, modelId) => ({ kind: 'json', value: serializeOpenAIImagesEditsJsonPayload(payload, modelId) }),
   ),
 };

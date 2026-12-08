@@ -31,7 +31,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         seenPayloads.push(payload);
         const replyText = seenPayloads.length === 1 ? 'First turn answer' : 'Second turn answer';
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({
               text: replyText,
@@ -143,7 +143,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       onGenerate: async ({ upstreamId }) => {
         dialedUpstreams.push(upstreamId);
         return {
-          outcome: {
+          response: {
             kind: 'events',
             events: makeSimpleResponseEvents({ model: 'gpt-collab', text: `Served by ${upstreamId}` }).map(e => ok(e)),
           },
@@ -304,7 +304,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
             response: { ...base, status: 'completed', output: [fnItem], usage: { input_tokens: 5, output_tokens: 5, total_tokens: 10 } },
           },
         ];
-        return { outcome: { kind: 'events', events: events.map(e => ok(e)) } };
+        return { response: { kind: 'events', events: events.map(e => ok(e)) } };
       },
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });

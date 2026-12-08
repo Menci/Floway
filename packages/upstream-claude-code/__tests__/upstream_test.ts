@@ -108,8 +108,8 @@ const runMessages = async (args: {
   }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
   try {
     const res = await call;
-    if (res.outcome.kind === 'stream') {
-      for await (const _item of host.open(res.outcome.stream)) {
+    if (res.response.ok) {
+      for await (const _item of host.open(res.response.value)) {
         // Drain stream to completion.
       }
     }

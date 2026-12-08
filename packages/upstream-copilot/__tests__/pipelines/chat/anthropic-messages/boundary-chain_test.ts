@@ -78,8 +78,8 @@ test('Claude Code SDK compact request: Claude-agent overrides compact intent, st
     }, stubUpstreamServices({ fetcher: () => testFetcher, repo }));
     try {
       const res = await call;
-      if (res.outcome.kind === 'stream') {
-        for await (const _item of host.open(res.outcome.stream)) {
+      if (res.response.ok) {
+        for await (const _item of host.open(res.response.value)) {
           // drain
         }
       }

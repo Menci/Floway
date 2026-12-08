@@ -1,6 +1,6 @@
 import { gatewayCoreSpaces } from '../../../common/space.ts';
 import { openaiResponsesInputProtocolError } from '../space.ts';
-import { ok, required, transformStream, type Result } from '@floway-dev/pipeline';
+import { err, ok, required, transformStream, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -13,7 +13,6 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  streamOutcome,
   type ProtocolError,
   type UpstreamModel,
   type UpstreamStreamError,
@@ -447,23 +446,23 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
   },
   response: {
     needs: {
-      outcome: required,
+      response: required,
     },
     provides: {
-      outcome: required,
+      response: required,
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const rewritten = rewriteCollaborationShimPayload(req.payload, req.model);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return {
-        http: null,
-        outcome: { kind: 'error', error: rewritten.error },
+        'http.head': null,
+        response: err(rewritten.error),
       };
     }
 
@@ -471,10 +470,10 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
       ...req,
       payload: rewritten.payload,
     });
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
-    const wrappedStream = transformStream(scope, res.outcome.stream, reader =>
+    const wrappedStream = transformStream(scope, res.response.value, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
@@ -495,7 +494,7 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
 
     return {
       ...res,
-      outcome: streamOutcome(wrappedStream),
+      response: ok(wrappedStream),
     };
   },
 });

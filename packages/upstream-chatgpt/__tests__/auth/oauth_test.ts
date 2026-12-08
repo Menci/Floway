@@ -37,8 +37,7 @@ describe('refreshChatGPTAccessToken', () => {
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.status).toBe(429);
     expect(rateLimit.retryAfter).toBe('42');
-    expect(rateLimit.body).not.toBeNull();
-    expect(JSON.parse(new TextDecoder().decode(rateLimit.body!))).toEqual(rawBody);
+    expect(rateLimit.body).toEqual({ kind: 'json', value: rawBody });
 
     const protocolError = rateLimit.toProtocolError();
     expect(protocolError.status).toBe(429);

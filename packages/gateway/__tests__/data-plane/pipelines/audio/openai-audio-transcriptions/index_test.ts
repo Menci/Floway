@@ -30,14 +30,15 @@ import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIAudioTranscriptionStreamItem } from '@floway-dev/protocols/openai-audio';
 import {
   OPTIONAL_FLAG_IDS,
-  streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
+  type HttpResponseHead,
   type OpenAIAudioTranscriptionRequest,
-  type UpstreamOutcome,
+  type ProtocolError,
   type UpstreamPlugin,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamStreamError,
@@ -46,8 +47,6 @@ import {
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
   OPTIONAL_FLAG_IDS.map(id => [id, false]),
 ) as FlagDefaults;
-
-const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 const makeAudioUpstreamRecord = (id: string): UpstreamRecord => ({
   id,
@@ -112,8 +111,8 @@ const createMockAudioPlugin = (
     payload: OpenAIAudioTranscriptionRequest,
     scope: StageScope<UpstreamServices>,
   ) => {
-    http: { status: number; statusText: string; headers: [string, string][] } | null;
-    outcome: UpstreamOutcome<'openaiAudioTranscriptions'>;
+    'http.head': HttpResponseHead | null;
+    response: Result<UpstreamProtocolResponse<'openaiAudioTranscriptions'>, ProtocolError>;
   },
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.openaiAudioTranscriptions;
@@ -123,7 +122,7 @@ const createMockAudioPlugin = (
     stages: [space.stage.terminal({
       name: 'mock:openaiAudioTranscriptions',
       request: UPSTREAM_PIPELINE_REQUEST,
-      response: { http: required, outcome: required },
+      response: { 'http.head': required, response: required },
       execute: async (req, scope) => handler(req.payload, scope),
     })],
   });
@@ -175,17 +174,16 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const jsonPlugin = createMockAudioPlugin(payload => {
       seenRequest = payload;
       return {
-        http: {
+        'http.head': {
           status: 200,
-          statusText: 'OK',
           headers: [
             ['content-type', 'Application/Vnd.OpenAI+JSON; charset=utf-8'],
             ['x-provider-trace', 'trace-a'],
           ],
         },
-        outcome: {
-          kind: 'result',
-          value: utf8(JSON.stringify({
+        response: ok({
+          kind: 'json',
+          value: {
             text: 'hello world',
             usage: {
               type: 'tokens',
@@ -194,8 +192,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
               output_tokens: 45,
               total_tokens: 59,
             },
-          })),
-        },
+          },
+        }),
       };
     });
 
@@ -243,8 +241,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const bgMalformed: Promise<unknown>[] = [];
     await seedAudioModel(envMalformed);
     const malformedApp = mountAudioApp(envMalformed, [createMockAudioPlugin(() => ({
-      http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-      outcome: { kind: 'result', value: utf8('not valid json') },
+      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
+      response: ok({ kind: 'text', text: 'not valid json' }),
     }))], bgMalformed);
     const malformedRes = await malformedApp.request('http://localhost/v1/audio/transcriptions', {
       method: 'POST',
@@ -257,8 +255,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
 
     // Non-JSON response (text/vtt) forwards exact bytes & content-type verbatim.
     const vttApp = mountAudioApp(envMalformed, [createMockAudioPlugin(() => ({
-      http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/vtt']] },
-      outcome: { kind: 'result', value: utf8('WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n') },
+      'http.head': { status: 200, headers: [['content-type', 'text/vtt']] },
+      response: ok({ kind: 'text', text: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' }),
     }))], bgMalformed);
     const vttRes = await vttApp.request('http://localhost/v1/audio/transcriptions', {
       method: 'POST',
@@ -310,8 +308,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield ok({ frame: sseFrame(JSON.stringify(done)), event: done });
       })());
       return {
-        http: { status: 201, statusText: 'Created', headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] },
-        outcome: streamOutcome(stream),
+        'http.head': { status: 201, headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] },
+        response: ok(stream),
       };
     });
 
@@ -349,8 +347,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield ok({ frame: sseFrame(JSON.stringify(errorEvent)), event: errorEvent });
       })());
       return {
-        http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-        outcome: streamOutcome(stream),
+        'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+        response: ok(stream),
       };
     })], bgWireErr);
 
@@ -377,8 +375,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield err({ kind: 'incomplete', message: 'stream truncated' });
       })());
       return {
-        http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-        outcome: streamOutcome(stream),
+        'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+        response: ok(stream),
       };
     })], bgErr);
 
@@ -404,8 +402,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         throw new Error('decoder exploded mid-stream');
       })());
       return {
-        http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-        outcome: streamOutcome(stream),
+        'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+        response: ok(stream),
       };
     })], bgPanic, { logs });
 

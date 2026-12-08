@@ -371,12 +371,13 @@ describe('resolveOAuthAccessToken and rate-limit ProtocolError', () => {
     const protocolError = err.toProtocolError();
     expect(protocolError.status).toBe(429);
     expect(protocolError.source).toBe('upstream');
-    expect(new TextDecoder().decode(protocolError.body ?? new Uint8Array())).toBe('{"error":"rate_limit_exceeded"}');
+    expect(protocolError.body).toEqual({ kind: 'json', value: { error: 'rate_limit_exceeded' } });
     expect(getHeader(protocolError.headers ?? [], 'retry-after')).toBe('45');
 
     const direct = oauthRateLimitProtocolError(429, new TextEncoder().encode('slow down'), '12');
     expect(direct.status).toBe(429);
     expect(direct.source).toBe('upstream');
+    expect(direct.body).toEqual({ kind: 'text', text: 'slow down' });
     expect(getHeader(direct.headers ?? [], 'retry-after')).toBe('12');
   });
 });

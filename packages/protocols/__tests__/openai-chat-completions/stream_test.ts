@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
+import { decodeSSEFrames, streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
 import { eventFrame } from '../../src/common/sse.ts';
 import {
   collectOpenAIChatCompletionsProtocolEventsToResult,
@@ -10,7 +10,7 @@ import {
   parseOpenAIChatCompletionsStream,
   type OpenAIChatCompletionsStreamEventEx,
 } from '../../src/openai-chat-completions/index.ts';
-import { byteChunks, collectAsync, formatSseFrames, hangingByteChunks, sseFrame, sseFrameBody } from '../common/test-utils.ts';
+import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrameBody, sseFrames } from '../common/test-utils.ts';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
@@ -71,7 +71,7 @@ test('decodeOpenAIChatCompletionsStream completes immediately on [DONE] without 
   const first = chatChunk([{ index: 0, delta: { content: 'hello' }, finish_reason: null }]);
   const second = chatChunk([{ index: 0, delta: {}, finish_reason: 'stop' }]);
 
-  const items = await collectAsync(decodeOpenAIChatCompletionsStream(hangingByteChunks(
+  const items = await collectAsync(decodeOpenAIChatCompletionsStream(hangingSseFrames(
     formatSseFrames(
       sseFrame(JSON.stringify(first)),
       sseFrame(JSON.stringify(second)),
@@ -84,14 +84,14 @@ test('decodeOpenAIChatCompletionsStream completes immediately on [DONE] without 
 
 test('decodeOpenAIChatCompletionsStream emits object and string wire error payloads as typed Ok events and ignores null or empty error fields', async () => {
   const objectError = { error: { type: 'server_error', message: 'upstream chat failed' } };
-  const objectItems = await collectAsync(decodeOpenAIChatCompletionsStream(hangingByteChunks(
+  const objectItems = await collectAsync(decodeOpenAIChatCompletionsStream(hangingSseFrames(
     formatSseFrames(sseFrame(JSON.stringify(objectError))),
   )));
   assertEquals(objectItems, [streamOk(objectError)]);
   assertEquals(objectItems[0]?.ok === true && isOpenAIChatCompletionsErrorEvent(objectItems[0].value), true);
 
   const stringError = { error: 'rate limit' };
-  const stringItems = await collectAsync(decodeOpenAIChatCompletionsStream(hangingByteChunks(
+  const stringItems = await collectAsync(decodeOpenAIChatCompletionsStream(hangingSseFrames(
     formatSseFrames(sseFrame(JSON.stringify(stringError))),
   )));
   assertEquals(stringItems, [streamOk(stringError)]);
@@ -113,7 +113,7 @@ test('decodeOpenAIChatCompletionsStream emits object and string wire error paylo
 
   const nullErrorChunk = chatChunk([{ index: 0, delta: { content: 'a' }, finish_reason: null }], { error: null });
   const emptyErrorChunk = chatChunk([{ index: 0, delta: { content: 'b' }, finish_reason: 'stop' }], { error: '' });
-  const normalItems = await collectAsync(decodeOpenAIChatCompletionsStream(byteChunks(
+  const normalItems = await collectAsync(decodeOpenAIChatCompletionsStream(sseFrames(
     formatSseFrames(
       sseFrame(JSON.stringify(nullErrorChunk)),
       sseFrame(JSON.stringify(emptyErrorChunk)),
@@ -124,7 +124,7 @@ test('decodeOpenAIChatCompletionsStream emits object and string wire error paylo
 
 test('decodeOpenAIChatCompletionsStream enforces expectedChoices on EOF without [DONE] and ignores empty finish_reason', async () => {
   const emptyFinish = chatChunk([{ index: 0, delta: { content: 'hi' }, finish_reason: '' }]);
-  const incompleteSingle = await collectAsync(decodeOpenAIChatCompletionsStream(byteChunks(
+  const incompleteSingle = await collectAsync(decodeOpenAIChatCompletionsStream(sseFrames(
     formatSseFrames(sseFrame(JSON.stringify(emptyFinish))),
   )));
   assertEquals(incompleteSingle, [
@@ -135,7 +135,7 @@ test('decodeOpenAIChatCompletionsStream enforces expectedChoices on EOF without 
   const choice0Done = chatChunk([{ index: 0, delta: { content: 'a' }, finish_reason: 'stop' }]);
   const outOfRangeDone = chatChunk([{ index: 2, delta: { content: 'x' }, finish_reason: 'stop' }]);
   const incompleteMulti = await collectAsync(decodeOpenAIChatCompletionsStream(
-    byteChunks(formatSseFrames(sseFrame(JSON.stringify(choice0Done)), sseFrame(JSON.stringify(outOfRangeDone)))),
+    sseFrames(formatSseFrames(sseFrame(JSON.stringify(choice0Done)), sseFrame(JSON.stringify(outOfRangeDone)))),
     { expectedChoices: 2 },
   ));
   assertEquals(incompleteMulti, [
@@ -146,7 +146,7 @@ test('decodeOpenAIChatCompletionsStream enforces expectedChoices on EOF without 
 
   const choice1Done = chatChunk([{ index: 1, delta: { content: 'b' }, finish_reason: 'length' }]);
   const completeMulti = await collectAsync(decodeOpenAIChatCompletionsStream(
-    byteChunks(formatSseFrames(sseFrame(JSON.stringify(choice0Done)), sseFrame(JSON.stringify(choice1Done)))),
+    sseFrames(formatSseFrames(sseFrame(JSON.stringify(choice0Done)), sseFrame(JSON.stringify(choice1Done)))),
     { expectedChoices: 2 },
   ));
   assertEquals(completeMulti, [streamOk(choice0Done), streamOk(choice1Done)]);
@@ -155,7 +155,7 @@ test('decodeOpenAIChatCompletionsStream enforces expectedChoices on EOF without 
 test('decodeOpenAIChatCompletionsStream handles malformed JSON, transport Err, and abort-first semantics with nothing after Err', async () => {
   const first = chatChunk([{ index: 0, delta: { content: 'a' }, finish_reason: null }]);
 
-  const malformed = await collectAsync(decodeOpenAIChatCompletionsStream(byteChunks(
+  const malformed = await collectAsync(decodeOpenAIChatCompletionsStream(sseFrames(
     formatSseFrames(sseFrame(JSON.stringify(first)), sseFrame('{not-json'), sseFrame('[DONE]')),
   )));
   assertEquals(malformed.length, 2);
@@ -163,7 +163,7 @@ test('decodeOpenAIChatCompletionsStream handles malformed JSON, transport Err, a
   assertEquals(malformed[1]?.ok === false && malformed[1].error.kind === 'parse', true);
 
   const transportErr = new Error('connection dropped');
-  const transportItems = await collectAsync(decodeOpenAIChatCompletionsStream(byteChunks(
+  const transportItems = await collectAsync(decodeOpenAIChatCompletionsStream(sseFrames(
     formatSseFrames(sseFrame(JSON.stringify(first))),
     streamErr<Error>(transportErr),
     formatSseFrames(sseFrame('[DONE]')),
@@ -180,7 +180,7 @@ test('decodeOpenAIChatCompletionsStream handles malformed JSON, transport Err, a
     yield streamErr(new Error('socket closed'));
   })();
   assertEquals(
-    await collectAsync(decodeOpenAIChatCompletionsStream(abortedTransportSource, { signal: abortOnTransport.signal })),
+    await collectAsync(decodeOpenAIChatCompletionsStream(decodeSSEFrames(abortedTransportSource), { signal: abortOnTransport.signal })),
     [
       streamOk(first),
       streamErr({ kind: 'aborted', reason: 'caller-cancelled' }),
@@ -193,7 +193,7 @@ test('decodeOpenAIChatCompletionsStream handles malformed JSON, transport Err, a
     abortOnIncompleteEof.abort('stopped-early');
   })();
   assertEquals(
-    await collectAsync(decodeOpenAIChatCompletionsStream(abortedIncompleteSource, { signal: abortOnIncompleteEof.signal })),
+    await collectAsync(decodeOpenAIChatCompletionsStream(decodeSSEFrames(abortedIncompleteSource), { signal: abortOnIncompleteEof.signal })),
     [
       streamOk(first),
       streamErr({ kind: 'aborted', reason: 'stopped-early' }),
@@ -207,7 +207,7 @@ test('decodeOpenAIChatCompletionsStream handles malformed JSON, transport Err, a
     abortAfterComplete.abort('late-cancel');
   })();
   assertEquals(
-    await collectAsync(decodeOpenAIChatCompletionsStream(completeBeforeAbort, { signal: abortAfterComplete.signal })),
+    await collectAsync(decodeOpenAIChatCompletionsStream(decodeSSEFrames(completeBeforeAbort), { signal: abortAfterComplete.signal })),
     [streamOk(finished)],
   );
 });

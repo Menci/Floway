@@ -45,6 +45,7 @@ import {
   SidecarDomain,
 } from '../common/index.ts';
 import {
+  err,
   required,
   type Pipeline,
 } from '@floway-dev/pipeline';
@@ -65,8 +66,8 @@ const COUNT_TOKENS_TARGET_REQUEST = {
 } as const;
 
 const COUNT_TOKENS_TARGET_RESPONSE = {
-  http: required,
-  outcome: required,
+  'http.head': required,
+  response: required,
 } as const;
 
 export const createGeminiGenerateContentCountTokensPipeline = (deps: {
@@ -127,8 +128,8 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
             const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload.body);
             if (prepared.type === 'invalid-request') {
               return {
-                http: null,
-                outcome: { kind: 'error', error: buildWebSearchInvalidRequestError(prepared.message) },
+                'http.head': null,
+                response: err(buildWebSearchInvalidRequestError(prepared.message)),
               };
             }
             if (prepared.payload !== payload.body) {
@@ -196,8 +197,8 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
       if (trip.type === 'input-error') {
         scope.services.dump?.error('gateway', req.candidate.upstream.id);
         return {
-          http: null,
-          outcome: { kind: 'error', error: geminiGenerateContentInputError(trip) },
+          'http.head': null,
+          response: err(geminiGenerateContentInputError(trip)),
         };
       }
 
@@ -221,8 +222,8 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
       });
       return {
         ...targetRes,
-        http: reshaped.http,
-        outcome: reshaped.outcome,
+        'http.head': reshaped['http.head'],
+        response: reshaped.response,
       };
     },
   });

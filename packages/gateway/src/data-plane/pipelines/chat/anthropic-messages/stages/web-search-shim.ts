@@ -10,6 +10,7 @@ import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { chatTargetPicker } from '../../common/index.ts';
 import { internalAnthropicMessagesErrorPayload } from '../encode-http.ts';
 import {
+  err,
   ok,
   required,
   transformStream,
@@ -41,7 +42,6 @@ import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   hasFlag,
   jsonProtocolError,
-  streamOutcome,
   toInternalDebugError,
   type FlagId,
   type ProtocolError,
@@ -910,12 +910,12 @@ export const anthropicMessagesWebSearchShimStage = gatewayCoreSpaces.anthropicMe
     },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const targetApi = anthropicMessagesGenerateTarget.pick(req.model.endpoints);
@@ -926,8 +926,8 @@ export const anthropicMessagesWebSearchShimStage = gatewayCoreSpaces.anthropicMe
     const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload.body);
     if (prepared.type === 'invalid-request') {
       return {
-        http: null,
-        outcome: { kind: 'error', error: buildWebSearchInvalidRequestError(prepared.message) },
+        'http.head': null,
+        response: err(buildWebSearchInvalidRequestError(prepared.message)),
       };
     }
     if (prepared.state.mode === 'inactive') {
@@ -942,15 +942,12 @@ export const anthropicMessagesWebSearchShimStage = gatewayCoreSpaces.anthropicMe
           ? 'Native Anthropic Messages web search requires an enabled search backend.'
           : `Native Anthropic Messages web search is missing the configured ${configured.backend} credential.`;
         return {
-          http: null,
-          outcome: {
-            kind: 'error',
-            error: jsonProtocolError(
-              500,
-              internalAnthropicMessagesErrorPayload(toInternalDebugError(new Error(message))),
-              'local',
-            ),
-          },
+          'http.head': null,
+          response: err(jsonProtocolError(
+            500,
+            internalAnthropicMessagesErrorPayload(toInternalDebugError(new Error(message))),
+            'local',
+          )),
         };
       }
       activeBackend = {
@@ -965,17 +962,17 @@ export const anthropicMessagesWebSearchShimStage = gatewayCoreSpaces.anthropicMe
       ...req,
       payload: { ...req.payload, body: prepared.payload },
     });
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
     const rewritten = rewriteAnthropicMessagesWebSearchStreamToNative(
       scope,
-      res.outcome.stream,
+      res.response.value,
       prepared.state,
       activeBackend,
     );
     return {
       ...res,
-      outcome: streamOutcome(rewritten),
+      response: ok(rewritten),
     };
   },
 });

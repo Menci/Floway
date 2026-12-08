@@ -20,6 +20,8 @@ import {
   compile,
   createHostScope,
   createStream,
+  err,
+  isStream,
   ok,
   optional,
   required,
@@ -28,7 +30,6 @@ import {
 import { runBranchStageContract, runStepStageContract } from '@floway-dev/test-utils';
 import {
   jsonProtocolError,
-  streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
@@ -85,34 +86,34 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       space,
       stage,
       requestSpec: { modelId: required },
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { 'http.head': required, response: required },
       childRequestSpec: { modelId: required, candidates: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: { modelId: 'unknown-model' },
       services: env.services,
       allowShortCircuit: true,
       next: async () => { throw new Error('should not call next'); },
     });
-    expect(missingResult.response.outcome.kind).toBe('error');
-    if (missingResult.response.outcome.kind === 'error') {
-      expect(missingResult.response.outcome.error.status).toBe(404);
+    expect(missingResult.response.response.ok).toBe(false);
+    if (!missingResult.response.response.ok) {
+      expect(missingResult.response.response.error.status).toBe(404);
     }
 
     const unsupportedResult = await runStepStageContract({
       space,
       stage,
       requestSpec: { modelId: required },
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { 'http.head': required, response: required },
       childRequestSpec: { modelId: required, candidates: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: { modelId: 'embed-1' },
       services: env.services,
       allowShortCircuit: true,
       next: async () => { throw new Error('should not call next'); },
     });
-    expect(unsupportedResult.response.outcome.kind).toBe('error');
-    if (unsupportedResult.response.outcome.kind === 'error') {
-      expect(unsupportedResult.response.outcome.error.status).toBe(400);
+    expect(unsupportedResult.response.response.ok).toBe(false);
+    if (!unsupportedResult.response.response.ok) {
+      expect(unsupportedResult.response.response.error.status).toBe(400);
     }
 
     expect(listProxiesSpy).not.toHaveBeenCalled();
@@ -144,15 +145,15 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       space,
       stage,
       requestSpec: { candidates: required, payload: required },
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { 'http.head': required, response: required },
       childRequestSpec: { payload: required, attemptTargets: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: { candidates: [c1, c2], payload: { model: 'm', messages: [] } },
       services: env.services,
       allowShortCircuit: true,
       next: async childReq => {
         seenTargets = childReq.attemptTargets;
-        return { http: null, outcome: { kind: 'error' as const, error: jsonProtocolError(500, {}, 'upstream') } };
+        return { 'http.head': null, response: err(jsonProtocolError(500, {}, 'upstream')) };
       },
     });
 
@@ -179,34 +180,34 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       space,
       stage: failover,
       requestSpec: { candidates: required },
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { 'http.head': required, response: required },
       childRequestSpec: { candidate: required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: { candidates: [c1, c2, c3] },
       services: env.services,
       allowShortCircuit: true,
       next: async childReq => {
         if (childReq.upstream.id === 'up_1') {
           return {
-            http: { status: 429, statusText: 'Too Many Requests', headers: [['retry-after', '60']] satisfies HttpHeaders },
-            outcome: { kind: 'error' as const, error: jsonProtocolError(429, { id: 'c1' }, 'upstream', [['retry-after', '60']]) },
+            'http.head': { status: 429, headers: [['retry-after', '60']] satisfies HttpHeaders },
+            response: err(jsonProtocolError(429, { id: 'c1' }, 'upstream', [['retry-after', '60']])),
           };
         }
         if (childReq.upstream.id === 'up_2') {
           return {
-            http: { status: 429, statusText: 'Too Many Requests', headers: [['retry-after', '5']] satisfies HttpHeaders },
-            outcome: { kind: 'error' as const, error: jsonProtocolError(429, { id: 'c2' }, 'upstream', [['retry-after', '5']]) },
+            'http.head': { status: 429, headers: [['retry-after', '5']] satisfies HttpHeaders },
+            response: err(jsonProtocolError(429, { id: 'c2' }, 'upstream', [['retry-after', '5']])),
           };
         }
         return {
-          http: { status: 503, statusText: 'Unavailable', headers: [] },
-          outcome: { kind: 'error' as const, error: jsonProtocolError(503, { id: 'c3' }, 'upstream') },
+          'http.head': { status: 503, headers: [] },
+          response: err(jsonProtocolError(503, { id: 'c3' }, 'upstream')),
         };
       },
     });
-    expect(allFail.response.outcome.kind).toBe('error');
-    if (allFail.response.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(allFail.response.outcome.error.body!))).toEqual({ id: 'c2' });
+    expect(allFail.response.response.ok).toBe(false);
+    if (!allFail.response.response.ok) {
+      expect(allFail.response.response.error.body).toEqual({ kind: 'json', value: { id: 'c2' } });
     }
 
     // Case 2: c1 errors, c2 returns stream -> c3 is never attempted.
@@ -216,9 +217,9 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       space,
       stage: failover,
       requestSpec: { candidates: required },
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { 'http.head': required, response: required },
       childRequestSpec: { candidate: required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: { candidates: [c1, c2, c3] },
       services: env.services,
       allowShortCircuit: true,
@@ -226,22 +227,22 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
         attempted.push(childReq.upstream.id);
         if (childReq.upstream.id === 'up_1') {
           return {
-            http: { status: 502, statusText: 'Bad Gateway', headers: [] },
-            outcome: { kind: 'error' as const, error: jsonProtocolError(502, { err: 'c1' }, 'upstream') },
+            'http.head': { status: 502, headers: [] },
+            response: err(jsonProtocolError(502, { err: 'c1' }, 'upstream')),
           };
         }
         const stream = createStream(childScope, () => (async function* () {
           yield ok({ id: '1', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
         })());
         return {
-          http: { status: 200, statusText: 'OK', headers: [] },
-          outcome: streamOutcome(stream),
+          'http.head': { status: 200, headers: [] },
+          response: ok(stream),
         };
       },
       onResponse: async (res, host) => {
-        expect(res.outcome.kind).toBe('stream');
-        if (res.outcome.kind === 'stream') {
-          for await (const item of host.open(res.outcome.stream)) {
+        expect(res.response.ok).toBe(true);
+        if (res.response.ok && isStream(res.response.value)) {
+          for await (const item of host.open(res.response.value)) {
             if (item.ok) drainedStreamEvents += 1;
           }
         }
@@ -268,8 +269,8 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
             request: UPSTREAM_PIPELINE_REQUEST,
             response: UPSTREAM_PIPELINE_RESPONSE,
             execute: async () => ({
-              http: { status: 200, statusText: 'OK', headers: [] },
-              outcome: { kind: 'result', value: { input_tokens: 42 } },
+              'http.head': { status: 200, headers: [] },
+              response: ok({ input_tokens: 42 }),
               usageModelKey: 'should-be-stripped',
             }),
           })],
@@ -283,7 +284,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const gwSpace = gatewayCoreSpaces.anthropicMessagesCountTokens;
     const pipeline = gwSpace.compose('test:dispatch-upstream', {
       request: UPSTREAM_PIPELINE_REQUEST,
-      response: { http: required, outcome: required },
+      response: { 'http.head': required, response: required },
       stages: [createDispatchUpstreamStage('anthropicMessagesCountTokens', { billable: false }).to(targets)],
     });
 
@@ -299,7 +300,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     host.cancel(call);
     host.close();
 
-    expect(res.outcome).toEqual({ kind: 'result', value: { input_tokens: 42 } });
+    expect(res.response).toEqual(ok({ input_tokens: 42 }));
     expect('usageModelKey' in res).toBe(false);
 
     // Empty plugin map `{}` compiles and returns local 400 in-place.
@@ -308,7 +309,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       space: gatewayCoreSpaces.openaiEmbeddings,
       stage: emptyStage,
       requestSpec: UPSTREAM_PIPELINE_REQUEST,
-      responseSpec: { http: required, outcome: required, usageModelKey: optional },
+      responseSpec: { 'http.head': required, response: required, usageModelKey: optional },
       request: {
         'http.headers': [],
         upstream: candidate.upstream,
@@ -319,10 +320,10 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       targets: {},
       allowShortCircuit: true,
     });
-    expect(emptyResult.response.outcome.kind).toBe('error');
-    if (emptyResult.response.outcome.kind === 'error') {
-      expect(emptyResult.response.outcome.error.source).toBe('local');
-      expect(emptyResult.response.outcome.error.status).toBe(400);
+    expect(emptyResult.response.response.ok).toBe(false);
+    if (!emptyResult.response.response.ok) {
+      expect(emptyResult.response.response.error.source).toBe('local');
+      expect(emptyResult.response.response.error.status).toBe(400);
     }
   });
 });

@@ -57,7 +57,7 @@ describe('httpTerminal', () => {
         upstream: required,
       },
       responseSpec: {
-        'http.result': required,
+        'http.raw': required,
       },
       request: {
         'http.url': 'https://api.example.test/v1/test',
@@ -67,15 +67,15 @@ describe('httpTerminal', () => {
           ['x-multi', 'first'],
           ['x-multi', 'second'],
         ],
-        'http.body': textEncoder.encode('payload-bytes'),
+        'http.body': { kind: 'text', text: 'payload-bytes' },
         upstream: stubUpstreamSnapshot(),
       },
       services,
       onResponse: async (res, host) => {
-        expect(res['http.result'].ok).toBe(true);
-        if (!res['http.result'].ok) return;
-        receivedHead = res['http.result'].value.head;
-        const body = res['http.result'].value.body;
+        expect(res['http.raw'].ok).toBe(true);
+        if (!res['http.raw'].ok) return;
+        receivedHead = res['http.raw'].value.head;
+        const body = res['http.raw'].value.body;
         expect(body).not.toBeNull();
         if (body === null) return;
         for await (const item of host.open(body)) {

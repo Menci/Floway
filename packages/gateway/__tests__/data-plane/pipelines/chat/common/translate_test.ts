@@ -25,7 +25,7 @@ import {
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { jsonProtocolError, streamOutcome } from '@floway-dev/upstream';
+import { jsonProtocolError } from '@floway-dev/upstream';
 
 describe('chat/common/translate (pairwise cross-space branch)', () => {
   it('translates streams across spaces, captures upstream frames + targetApi, and propagates upstream Err without synthetic completion', async () => {
@@ -58,11 +58,8 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           execute: async (_req, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
-                http: { status: 429, statusText: 'Too Many Requests', headers: [['content-type', 'application/json']] },
-                outcome: {
-                  kind: 'error',
-                  error: jsonProtocolError(429, { error: { message: 'target rate limit' } }, 'upstream'),
-                },
+                'http.head': { status: 429, headers: [['content-type', 'application/json']] },
+                response: err(jsonProtocolError(429, { error: { message: 'target rate limit' } }, 'upstream')),
               };
             }
             const stream = createStream(scope, () => (async function* () {
@@ -80,8 +77,8 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
               }
             })());
             return {
-              http: { status: 200, statusText: 'OK', headers: [] },
-              outcome: streamOutcome(stream),
+              'http.head': { status: 200, headers: [] },
+              response: ok(stream),
             };
           },
         })],
@@ -158,8 +155,8 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       }, env.services);
       const res = await call;
       const items: Array<{ ok: boolean; value?: unknown; error?: unknown }> = [];
-      if (res.outcome.kind === 'stream') {
-        for await (const item of host.open(res.outcome.stream)) {
+      if (res.response.ok) {
+        for await (const item of host.open(res.response.value)) {
           items.push(item);
         }
       }
@@ -169,10 +166,10 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     };
 
     const inputErrRes = await runScenario('input-error');
-    expect(inputErrRes.response.outcome.kind).toBe('error');
-    if (inputErrRes.response.outcome.kind === 'error') {
-      expect(inputErrRes.response.outcome.error.status).toBe(400);
-      expect(inputErrRes.response.outcome.error.source).toBe('local');
+    expect(inputErrRes.response.response.ok).toBe(false);
+    if (!inputErrRes.response.response.ok) {
+      expect(inputErrRes.response.response.error.status).toBe(400);
+      expect(inputErrRes.response.response.error.source).toBe('local');
     }
 
     const okRes = await runScenario('ok');
@@ -185,10 +182,11 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(errRes.items[1]).toEqual({ ok: false, error: { kind: 'incomplete', message: 'truncated upstream' } });
 
     const apiErrRes = await runScenario('upstream-api-error');
-    expect(apiErrRes.response.outcome.kind).toBe('error');
-    if (apiErrRes.response.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(apiErrRes.response.outcome.error.body!))).toEqual({
-        error: { message: 'rewritten for chat' },
+    expect(apiErrRes.response.response.ok).toBe(false);
+    if (!apiErrRes.response.response.ok) {
+      expect(apiErrRes.response.response.error.body).toEqual({
+        kind: 'json',
+        value: { error: { message: 'rewritten for chat' } },
       });
     }
 

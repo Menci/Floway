@@ -1,14 +1,16 @@
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
 import {
   filterResponseHeaders,
   gatewayHttpSpaces,
+  jsonResponseHeaders,
   protocolErrorHeaders,
   protocolErrorStatus,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
   upstreamStreamErrorToError,
-  wrapSseByteStream,
+  wrapSseStream,
   type GatewayServices,
+  type RenderedHttpError,
 } from '../../common/index.ts';
 import {
   collectStream,
@@ -17,9 +19,12 @@ import {
 import {
   required,
   setHeader,
-  type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { eventFrame, sseRawFrame } from '@floway-dev/protocols/common';
+import {
+  eventFrame,
+  sseRawFrame,
+  type SseWritableFrame,
+} from '@floway-dev/protocols/common';
 import {
   createGeminiGenerateContentEventAccumulator,
   geminiGenerateContentProtocolFrameToSSEFrame,
@@ -31,24 +36,21 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { TranslateInputError } from '@floway-dev/translate';
 import {
-  encodeJsonBody,
   internalDebugErrorFields,
   jsonProtocolError,
+  sseHttpBody,
   toInternalDebugError,
   type HttpResponseHead,
   type InternalDebugError,
   type ProtocolError,
 } from '@floway-dev/upstream';
 
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
-
 // GenerateContent defines no keep-alive event, and Google's Go SDK rejects
 // SSE comments: every `\n\n`-delimited block must start with `data:`, except
 // an empty one, which it skips.
 // https://github.com/googleapis/go-genai/blob/14c58404fc12605053e7f2fab4986cb442c2a6c6/api_client.go#L494-L553
 // https://github.com/googleapis/go-genai/blob/14c58404fc12605053e7f2fab4986cb442c2a6c6/api_client.go#L660-L663
-const KEEP_ALIVE_BYTES = textEncoder.encode(serializeSseFrame(sseRawFrame('\n\n')));
+const KEEP_ALIVE_FRAME: SseWritableFrame = sseRawFrame('\n\n');
 
 export const googleRpcHttpStatusCode = (status: number): number =>
   Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;
@@ -167,21 +169,13 @@ export const isGeminiGenerateContentErrorResponse = (
     && typeof payload.status === 'string';
 };
 
-const parseJsonSilent = (value: string): unknown => {
-  try {
-    return JSON.parse(value) as unknown;
-  } catch {
-    return undefined;
-  }
-};
-
 export const renderGeminiGenerateContentError = (
   error: ProtocolError,
-  http: HttpResponseHead | null,
-): { readonly status: number; readonly headers: HttpHeaders; readonly body: Uint8Array } => {
+  head: HttpResponseHead | null,
+): RenderedHttpError => {
   if (error.source === 'local') {
     return renderUpstreamErrorResponse(error, {
-      http,
+      head,
       wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
         gatewayRpcStatus(status),
         text.trim() || 'Gemini generateContent request failed.',
@@ -189,49 +183,56 @@ export const renderGeminiGenerateContentError = (
     });
   }
 
-  const rawStatus = protocolErrorStatus(error, http);
-  const rawHeaders = protocolErrorHeaders(error, http);
+  const rawStatus = protocolErrorStatus(error, head);
+  const rawHeaders = protocolErrorHeaders(error, head);
   const filteredHeaders = filterResponseHeaders(rawHeaders);
-  const message = error.body === null ? '' : textDecoder.decode(error.body).trim();
-  const parsed = message.length > 0 ? parseJsonSilent(message) : undefined;
-  // `:streamGenerateContent` returns non-2xx errors wrapped in a single-element JSON array.
-  // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
-  const unwrapped = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
-  if (isGeminiGenerateContentErrorResponse(unwrapped)) {
-    return {
-      status: googleRpcHttpStatusCode(unwrapped.error.code),
-      headers: setHeader(filteredHeaders, 'content-type', 'application/json'),
-      body: error.body!,
-    };
+
+  if (error.body.kind === 'json') {
+    // `:streamGenerateContent` returns non-2xx errors wrapped in a single-element JSON array.
+    // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
+    const parsed = error.body.value;
+    const unwrapped = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
+    if (isGeminiGenerateContentErrorResponse(unwrapped)) {
+      return {
+        head: {
+          status: googleRpcHttpStatusCode(unwrapped.error.code),
+          headers: setHeader(filteredHeaders, 'content-type', 'application/json'),
+        },
+        body: error.body,
+      };
+    }
   }
 
+  const message = error.body.kind === 'text'
+    ? error.body.text.trim()
+    : error.body.kind === 'json'
+      ? JSON.stringify(error.body.value)
+      : '';
   const status = gatewayRpcStatus(rawStatus);
   return {
-    status,
-    headers: setHeader(filteredHeaders, 'content-type', 'application/json'),
-    body: encodeJsonBody(
-      geminiGenerateContentRpcErrorPayload(status, message || 'Upstream Gemini generateContent request failed.'),
-    ),
+    head: {
+      status,
+      headers: setHeader(filteredHeaders, 'content-type', 'application/json'),
+    },
+    body: {
+      kind: 'json',
+      value: geminiGenerateContentRpcErrorPayload(status, message || 'Upstream Gemini generateContent request failed.'),
+    },
   };
 };
 
 const encodeGeminiSseFailure = (
   error: unknown,
   dump: GatewayServices['dump'],
-): Uint8Array => {
+): SseWritableFrame => {
   const payload = geminiGenerateContentInternalErrorPayload(500, toInternalDebugError(error));
   const frame = eventFrame<GeminiGenerateContentStreamEvent>(payload);
   dump?.frame(frame);
-  return textEncoder.encode(serializeSseFrame(geminiGenerateContentProtocolFrameToSSEFrame(frame)!));
-};
-
-const jsonHeadersFromUpstream = (http: HttpResponseHead | null): HttpHeaders => {
-  const filtered = http === null ? [] : filterResponseHeaders(http.headers, { stripContentType: true });
-  return setHeader(filtered, 'content-type', 'application/json');
+  return geminiGenerateContentProtocolFrameToSSEFrame(frame)!;
 };
 
 const createGeminiCollector = (
-  http: HttpResponseHead | null,
+  head: HttpResponseHead | null,
   dump: GatewayServices['dump'],
 ): StreamCollector<GeminiGenerateContentStreamEvent, GeminiGenerateContentResult> => {
   const accumulator = createGeminiGenerateContentEventAccumulator();
@@ -258,7 +259,7 @@ const createGeminiCollector = (
             googleRpcHttpStatusCode(errorEvent.error.code),
             errorEvent,
             'upstream',
-            http?.headers,
+            head?.headers,
           ),
         };
       }
@@ -284,27 +285,25 @@ export const createEncodeGeminiGenerateContentHttpStage = (
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'upstream.head': required,
+        response: required,
       },
-      consumes: ['http', 'outcome'],
+      consumes: ['upstream.head', 'response'],
       provides: {
-        'http.status': required,
-        'http.headers': required,
+        'http.head': required,
         'http.body': required,
       },
     },
     execute: async (req, scope) => {
       const { delivery, ...nextReq } = req;
       const res = await scope.next(nextReq);
-      const { http, outcome, ...restRes } = res;
+      const { 'upstream.head': upstreamHead, response, ...restRes } = res;
 
-      if (outcome.kind === 'error') {
-        const rendered = renderGeminiGenerateContentError(outcome.error, http);
+      if (!response.ok) {
+        const rendered = renderGeminiGenerateContentError(response.error, upstreamHead);
         return {
           ...restRes,
-          'http.status': rendered.status,
-          'http.headers': rendered.headers,
+          'http.head': rendered.head,
           'http.body': rendered.body,
         };
       }
@@ -312,8 +311,8 @@ export const createEncodeGeminiGenerateContentHttpStage = (
       if (!delivery.stream) {
         const collected = await collectStream(
           scope,
-          outcome.stream,
-          createGeminiCollector(http, scope.services.dump),
+          response.value,
+          createGeminiCollector(upstreamHead, scope.services.dump),
           streamError => {
             const cause = upstreamStreamErrorToError(streamError);
             scope.services.dump?.failed(cause);
@@ -324,25 +323,26 @@ export const createEncodeGeminiGenerateContentHttpStage = (
             );
           },
         );
-        if (collected.kind === 'error') {
-          const rendered = renderGeminiGenerateContentError(collected.error, http);
+        if (!collected.ok) {
+          const rendered = renderGeminiGenerateContentError(collected.error, upstreamHead);
           return {
             ...restRes,
-            'http.status': rendered.status,
-            'http.headers': rendered.headers,
+            'http.head': rendered.head,
             'http.body': rendered.body,
           };
         }
         return {
           ...restRes,
-          'http.status': http?.status ?? 200,
-          'http.headers': jsonHeadersFromUpstream(http),
-          'http.body': encodeJsonBody(collected.value),
+          'http.head': {
+            status: upstreamHead?.status ?? 200,
+            headers: jsonResponseHeaders(upstreamHead),
+          },
+          'http.body': { kind: 'json', value: collected.value },
         };
       }
 
-      const byteStream = wrapSseByteStream(scope, outcome.stream, () => ({
-        keepAliveBytes: KEEP_ALIVE_BYTES,
+      const sseStream = wrapSseStream(scope, response.value, () => ({
+        keepAliveFrame: KEEP_ALIVE_FRAME,
         keepAliveIntervalMs,
         panicLogMessage: 'Mid-stream panic while encoding Gemini GenerateContent SSE response',
         onEvent: (event, producer) => {
@@ -352,7 +352,7 @@ export const createEncodeGeminiGenerateContentHttpStage = (
             producer.services.dump?.failed('Upstream SSE reported an error');
           }
           const sse = geminiGenerateContentProtocolFrameToSSEFrame(frame);
-          return sse === null ? [] : [textEncoder.encode(serializeSseFrame(sse))];
+          return sse === null ? [] : [sse];
         },
         onStreamError: (streamError, producer) => [encodeGeminiSseFailure(streamError, producer.services.dump)],
         onPanic: (panic, producer) => [encodeGeminiSseFailure(panic, producer.services.dump)],
@@ -360,9 +360,11 @@ export const createEncodeGeminiGenerateContentHttpStage = (
 
       return {
         ...restRes,
-        'http.status': http?.status ?? 200,
-        'http.headers': sseResponseHeaders(http),
-        'http.body': byteStream,
+        'http.head': {
+          status: upstreamHead?.status ?? 200,
+          headers: sseResponseHeaders(upstreamHead),
+        },
+        'http.body': sseHttpBody(sseStream),
       };
     },
   });
@@ -372,23 +374,22 @@ export const encodeGeminiCountTokensHttpStage = gatewayHttpSpaces.geminiGenerate
   name: 'gemini-generate-content:count-tokens:encode-http',
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'upstream.head': required,
+      response: required,
     },
-    consumes: ['http', 'outcome'],
+    consumes: ['upstream.head', 'response'],
     provides: {
-      'http.status': required,
-      'http.headers': required,
+      'http.head': required,
       'http.body': required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { http, outcome, ...restRes } = res;
+    const { 'upstream.head': upstreamHead, response, ...restRes } = res;
 
-    if (outcome.kind === 'error') {
-      const rendered = renderUpstreamErrorResponse(outcome.error, {
-        http,
+    if (!response.ok) {
+      const rendered = renderUpstreamErrorResponse(response.error, {
+        head: upstreamHead,
         wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
           status,
           text.trim() || 'Upstream token counting request failed.',
@@ -396,17 +397,18 @@ export const encodeGeminiCountTokensHttpStage = gatewayHttpSpaces.geminiGenerate
       });
       return {
         ...restRes,
-        'http.status': rendered.status,
-        'http.headers': rendered.headers,
+        'http.head': rendered.head,
         'http.body': rendered.body,
       };
     }
 
     return {
       ...restRes,
-      'http.status': http?.status ?? 200,
-      'http.headers': jsonHeadersFromUpstream(http),
-      'http.body': encodeJsonBody(outcome.value),
+      'http.head': {
+        status: upstreamHead?.status ?? 200,
+        headers: jsonResponseHeaders(upstreamHead),
+      },
+      'http.body': { kind: 'json', value: response.value },
     };
   },
 });

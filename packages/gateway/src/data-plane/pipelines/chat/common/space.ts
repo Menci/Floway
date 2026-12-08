@@ -21,8 +21,8 @@ export const CHAT_BODY_REQUEST = {
 } as const;
 
 export const CHAT_BODY_RESPONSE = {
-  http: required,
-  outcome: required,
+  'http.head': required,
+  response: required,
 } as const;
 
 export type ChatBodyRequest<Op extends ChatTargetApi> = PickSpec<

@@ -1,6 +1,6 @@
 import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../lib/item-id-carrier.ts';
-import { ok, required, transformStream, type Step } from '@floway-dev/pipeline';
+import { ok, required, transformStream, type Step, type Stream } from '@floway-dev/pipeline';
 import { encodeHex } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
@@ -10,12 +10,10 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  streamOutcome,
-  type UpstreamOutcome,
-  type UpstreamResponse,
-  type UpstreamServices,
-  type UpstreamStreamOutcome,
+import type {
+  UpstreamResponse,
+  UpstreamServices,
+  UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 // OpenAI's published examples establish these item-specific prefixes. Keeping
@@ -289,27 +287,24 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
       provides: { payload: required },
     },
     response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
+      needs: { response: required },
+      provides: { response: required },
     },
     execute: async (req, scope) => {
       const payload = restoreInputItemIds(req.payload);
       const res = await scope.next({ ...req, payload });
-      if (res.outcome.kind === 'error') return res;
+      if (!res.response.ok) return res;
 
       if (op === 'openaiResponsesCompact') {
-        const resultOutcome = res.outcome as { readonly kind: 'result'; readonly value: OpenAIResponsesCompactionResultEx };
+        const compactValue = res.response.value as OpenAIResponsesCompactionResultEx;
         return {
           ...res,
-          outcome: {
-            kind: 'result',
-            value: normalizeCompactionResult(resultOutcome.value),
-          } as UpstreamOutcome<Op>,
+          response: ok(normalizeCompactionResult(compactValue)) as UpstreamResponse<Op>['response'],
         };
       }
 
-      const streamOutcomeValue = res.outcome as UpstreamStreamOutcome<OpenAIResponsesStreamEventEx>;
-      const stream = transformStream(scope, streamOutcomeValue.stream, reader => (async function* () {
+      const upstreamStream = res.response.value as Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
+      const stream = transformStream(scope, upstreamStream, reader => (async function* () {
         const state: StreamItemState = { items: new Map() };
         try {
           for await (const item of reader) {
@@ -325,7 +320,7 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
       })());
       return {
         ...res,
-        outcome: streamOutcome(stream) as UpstreamOutcome<Op>,
+        response: ok(stream) as UpstreamResponse<Op>['response'],
       };
     },
   });

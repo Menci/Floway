@@ -9,14 +9,13 @@ import { createSetInitiatorHeaderStage } from './stages/set-initiator-header.ts'
 import { createSetVisionHeaderStage } from './stages/set-vision-header.ts';
 import { createStripImageGenerationStage } from './stages/strip-image-generation.ts';
 import { createStripServiceTierStage } from './stages/strip-service-tier.ts';
-import { optional, required } from '@floway-dev/pipeline';
+import { err, ok, optional, required } from '@floway-dev/pipeline';
 import { isFastServiceTier } from '@floway-dev/protocols/common';
-import {
-  decodeOpenAIResponsesStream,
-  type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesResultEx,
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesResultEx,
 } from '@floway-dev/protocols/openai-responses';
-import { encodeJsonBody, textProtocolError } from '@floway-dev/upstream';
+import { textProtocolError } from '@floway-dev/upstream';
 
 const openaiResponsesReasoningEffort = (body: CanonicalOpenAIResponsesPayload): string | undefined =>
   body.reasoning?.effort && body.reasoning.effort !== 'none' ? body.reasoning.effort : undefined;
@@ -92,10 +91,8 @@ export const copilotOpenAIResponsesPipeline = composeCopilotBespokePipeline({
   ],
   buildRequest: ({ payload, rawModelId }) => ({
     path: '/responses',
-    contentType: 'application/json',
-    body: encodeJsonBody({ ...payload, model: rawModelId, stream: true }),
+    body: { kind: 'json', value: { ...payload, model: rawModelId, stream: true } },
   }),
-  decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
 });
 
 const reshapeCopilotCompactionResponseStage = compactSpace.stage.step({
@@ -104,34 +101,28 @@ const reshapeCopilotCompactionResponseStage = compactSpace.stage.step({
     needs: { payload: required },
   },
   response: {
-    needs: { outcome: required, usageModelKey: optional },
+    needs: { response: required, usageModelKey: optional },
     consumes: ['usageModelKey'],
-    provides: { outcome: required, usageModelKey: optional },
+    provides: { response: required, usageModelKey: optional },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'result') return res;
+    if (!res.response.ok) return res;
     const { usageModelKey, ...rest } = res;
     try {
       return {
         ...rest,
         ...(usageModelKey === undefined ? {} : { usageModelKey }),
-        outcome: {
-          kind: 'result',
-          value: compactionResponse(
-            req.payload.input,
-            res.outcome.value as unknown as OpenAIResponsesResultEx,
-          ),
-        },
+        response: ok(compactionResponse(
+          req.payload.input,
+          res.response.value as unknown as OpenAIResponsesResultEx,
+        )),
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {
         ...rest,
-        outcome: {
-          kind: 'error',
-          error: textProtocolError(502, message, 'upstream'),
-        },
+        response: err(textProtocolError(502, message, 'upstream')),
       };
     }
   },
@@ -157,12 +148,14 @@ export const copilotOpenAIResponsesCompactPipeline = composeCopilotBespokePipeli
   ],
   buildRequest: ({ payload, rawModelId }) => ({
     path: '/responses',
-    contentType: 'application/json',
-    body: encodeJsonBody({
-      ...payload,
-      input: [...payload.input, COMPACTION_TRIGGER],
-      stream: false,
-      model: rawModelId,
-    }),
+    body: {
+      kind: 'json',
+      value: {
+        ...payload,
+        input: [...payload.input, COMPACTION_TRIGGER],
+        stream: false,
+        model: rawModelId,
+      },
+    },
   }),
 });

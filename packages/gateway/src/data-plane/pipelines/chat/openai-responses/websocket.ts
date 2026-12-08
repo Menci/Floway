@@ -70,7 +70,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { eventFrame, isJsonMediaType } from '@floway-dev/protocols/common';
+import { eventFrame } from '@floway-dev/protocols/common';
 import {
   canonicalizeOpenAIResponsesPayload,
   isOpenAIResponsesTerminalEvent,
@@ -86,7 +86,8 @@ import {
   internalDebugErrorFields,
   toInternalDebugError,
   type HttpResponseHead,
-  type UpstreamOutcome,
+  type ProtocolError,
+  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -143,8 +144,8 @@ export interface OpenAIResponsesWebSocketRequest {
 }
 
 export interface OpenAIResponsesWebSocketResponse {
-  http: HttpResponseHead | null;
-  outcome: UpstreamOutcome<'openaiResponses'>;
+  'http.head': HttpResponseHead | null;
+  response: Result<UpstreamProtocolResponse<'openaiResponses'>, ProtocolError>;
 }
 
 export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
@@ -300,14 +301,14 @@ const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
   return pairs;
 };
 
-const parseMaybeJson = (body: Uint8Array | null, headers: HttpHeaders): unknown => {
-  const text = body === null ? '' : UTF8_DECODER.decode(body);
-  const contentType = getHeader(headers, 'content-type') ?? null;
-  if (contentType === null || !isJsonMediaType(contentType)) return { message: text };
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return { message: text };
+const errorPayloadFromBody = (body: ProtocolError['body']): unknown => {
+  switch (body.kind) {
+  case 'json':
+    return body.value;
+  case 'text':
+    return body.text.length > 0 ? { message: body.text } : {};
+  case 'none':
+    return {};
   }
 };
 
@@ -662,19 +663,19 @@ export const createOpenAIResponsesWebSocketHandler = (
         return;
       }
 
-      if (res.outcome.kind === 'error') {
+      if (!res.response.ok) {
         host.cancel(call);
         host.close();
-        const status = protocolErrorStatus(res.outcome.error, res.http);
-        const headers = protocolErrorHeaders(res.outcome.error, res.http);
+        const status = protocolErrorStatus(res.response.error, res['http.head']);
+        const headers = protocolErrorHeaders(res.response.error, res['http.head']);
         const retryAfter = getHeader(headers, 'retry-after');
-        const errorBody = normalizeErrorBody(parseMaybeJson(res.outcome.error.body, headers), status);
+        const errorBody = normalizeErrorBody(errorPayloadFromBody(res.response.error.body), status);
         failTurn(status, errorBody, retryAfter);
         dump?.finalize(status, []);
         return;
       }
 
-      const reader = host.open(res.outcome.stream);
+      const reader = host.open(res.response.value);
       let pendingNext = pendingWsFrameResult(reader.next());
       let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
       let lastResponse: OpenAIResponsesResultEx | undefined;

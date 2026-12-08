@@ -1,10 +1,8 @@
-import type { ProtocolError } from './http.ts';
+import type { HttpRequestBody, ProtocolError } from './http.ts';
 import {
   NON_BILLABLE_UPSTREAM_OPS,
   type NonBillableUpstreamOp,
   type UpstreamOp,
-  type UpstreamOutcome,
-  type UpstreamStreamEvent,
 } from './ops.ts';
 import {
   UPSTREAM_PIPELINE_REQUEST,
@@ -18,12 +16,10 @@ import {
   type UpstreamServices,
 } from './space.ts';
 import { httpTerminal } from './stages/http-terminal.ts';
+import { parseHttpResponseStage } from './stages/parse-http-response.ts';
+import { upstreamParseResponseStages } from './stages/parse-response.ts';
 import {
-  createParseResponseStage,
-  type ParseResponseOptions,
-  type UpstreamContextStreamDecoder,
-} from './stages/parse-response.ts';
-import {
+  err,
   optional,
   required,
   type HttpHeaders,
@@ -36,12 +32,12 @@ export type PreparedUpstreamHttpRequest<Op extends UpstreamOp = UpstreamOp> = {
   readonly url: string;
   readonly method: string;
   readonly headers: HttpHeaders;
-  readonly body: Uint8Array | null;
+  readonly body: HttpRequestBody;
 } & (Op extends NonBillableUpstreamOp
   ? { readonly usageModelKey?: never }
   : {
       // Dispatched model key when it differs from `model.upstreamModelId` on a
-      // billable operation. Emitted as `usageModelKey` only on non-error outcomes.
+      // billable operation. Emitted as `usageModelKey` only on non-error responses.
       readonly usageModelKey?: string;
     });
 
@@ -56,10 +52,10 @@ export interface UpstreamPrepareScope<S extends UpstreamServices = UpstreamServi
   readonly detach: (worker: (services: S, log: Logger) => void | Promise<void>) => void;
 }
 
-export type ComposeUpstreamPipelineOptions<
+export interface ComposeUpstreamPipelineOptions<
   Op extends UpstreamOp,
   S extends UpstreamServices = UpstreamServices,
-> = {
+> {
   readonly op: Op;
   readonly name?: string;
   readonly before?: readonly Step<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[];
@@ -67,9 +63,7 @@ export type ComposeUpstreamPipelineOptions<
     req: UpstreamPipelineRequest<Op>,
     scope: UpstreamPrepareScope<S>,
   ) => PrepareUpstreamRequestResult<Op> | Promise<PrepareUpstreamRequestResult<Op>>;
-} & ([UpstreamStreamEvent<Op>] extends [never]
-  ? { readonly decode?: never }
-  : { readonly decode: UpstreamContextStreamDecoder<Op> });
+}
 
 const isPreparedResult = <Op extends UpstreamOp>(
   value: PrepareUpstreamRequestResult<Op>,
@@ -99,16 +93,16 @@ export const composeUpstreamPipeline = <
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
       provides: {
         usageModelKey: optional,
       },
     },
     shortCircuit: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     execute: async (req, scope) => {
       const preparedOrResult = await options.prepare(req, scope);
@@ -116,11 +110,8 @@ export const composeUpstreamPipeline = <
       if (isPreparedResult(preparedOrResult)) {
         if (!preparedOrResult.ok) {
           return {
-            http: null,
-            outcome: {
-              kind: 'error',
-              error: preparedOrResult.error,
-            } as UpstreamOutcome<Op>,
+            'http.head': null,
+            response: err(preparedOrResult.error),
           };
         }
         prepared = preparedOrResult.value;
@@ -141,7 +132,7 @@ export const composeUpstreamPipeline = <
         isBillable
         && dispatchedModelKey !== undefined
         && dispatchedModelKey !== req.model.upstreamModelId
-        && res.outcome.kind !== 'error'
+        && res.response.ok
       ) {
         return {
           ...res,
@@ -152,11 +143,11 @@ export const composeUpstreamPipeline = <
     },
   });
 
-  const parseOptions = (
-    options.decode === undefined
-      ? { name: `${prefix}:parse-response` }
-      : { name: `${prefix}:parse-response`, decode: options.decode }
-  ) as unknown as ParseResponseOptions<Op>;
+  const parseResponseStage = upstreamParseResponseStages[options.op] as unknown as Step<
+    UpstreamRequest<Op>,
+    UpstreamResponse<Op>,
+    S
+  >;
 
   return space.compose(prefix, {
     request: UPSTREAM_PIPELINE_REQUEST,
@@ -164,7 +155,8 @@ export const composeUpstreamPipeline = <
     stages: [
       ...(options.before ?? []),
       prepareStage,
-      createParseResponseStage(options.op, parseOptions),
+      parseResponseStage,
+      parseHttpResponseStage,
       httpTerminal,
     ],
   });

@@ -42,7 +42,6 @@ import {
 import { billableServiceTier, type BillableUsage } from '@floway-dev/protocols/common';
 import {
   hasFlag,
-  streamOutcome,
   type AnthropicMessagesUpstreamPayload,
   type FlagId,
   type UpstreamStreamError,
@@ -198,8 +197,8 @@ export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.st
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     if (!isClaudeCodeProbe(req.payload.body, req['http.headers'])) {
@@ -237,8 +236,8 @@ export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.st
     })());
 
     return {
-      http: null,
-      outcome: streamOutcome(stream),
+      'http.head': null,
+      response: ok(stream),
     };
   },
 });

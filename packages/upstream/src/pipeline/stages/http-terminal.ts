@@ -1,8 +1,10 @@
+import { serializeHttpRequestBody } from '../../body/http.ts';
 import type { FetchInit } from '../../fetch.ts';
 import {
   abortedTransportError,
   type HttpResponseHead,
   type HttpTransportError,
+  type RawHttpResponse,
 } from '../http.ts';
 import { upstreamBaseSpace } from '../space.ts';
 import {
@@ -39,42 +41,36 @@ export const httpTerminal = upstreamBaseSpace.stage.terminal({
     upstream: required,
   },
   response: {
-    'http.result': required,
+    'http.raw': required,
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
-      return { 'http.result': err(abortedTransportError(scope.signal)) };
+      return { 'http.raw': err(abortedTransportError(scope.signal)) };
     }
 
-    const bodyBytes = req['http.body'];
-    const bodyInit: BodyInit | undefined = bodyBytes === null
-      ? undefined
-      : bodyBytes.buffer instanceof ArrayBuffer
-        ? new Uint8Array(bodyBytes.buffer, bodyBytes.byteOffset, bodyBytes.byteLength)
-        : bodyBytes.slice();
+    const serialized = serializeHttpRequestBody(req['http.body'], req['http.headers']);
 
     const init: FetchInit = {
       method: req['http.method'],
-      headers: headersToWireLines(req['http.headers']),
+      headers: headersToWireLines(serialized.headers),
       signal: scope.signal,
-      ...(bodyInit === undefined ? {} : { body: bodyInit }),
+      ...(serialized.body === undefined ? {} : { body: serialized.body }),
     };
 
     let response: Response;
     try {
       response = await scope.services.fetcher(req.upstream, { capture: true })(req['http.url'], init);
     } catch (error) {
-      return { 'http.result': err(toTransportError(error, scope.signal)) };
+      return { 'http.raw': err(toTransportError(error, scope.signal)) };
     }
 
     const head: HttpResponseHead = {
       status: response.status,
-      statusText: response.statusText,
       headers: headersFromWebHeaders(response.headers),
     };
 
     if (response.body === null) {
-      return { 'http.result': ok({ head, body: null }) };
+      return { 'http.raw': ok<RawHttpResponse>({ head, body: null }) };
     }
 
     const readable = response.body;
@@ -134,6 +130,6 @@ export const httpTerminal = upstreamBaseSpace.stage.terminal({
       }
     })());
 
-    return { 'http.result': carryResources(ok({ head, body }), body) };
+    return { 'http.raw': ok(carryResources<RawHttpResponse>({ head, body }, body)) };
   },
 });

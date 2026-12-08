@@ -5,25 +5,24 @@ import {
   defineSpace,
   required,
   type HttpHeaders,
+  type Result,
   type Space,
-  type Stream,
 } from '@floway-dev/pipeline';
 import type { AliasRules, PricingRuntimeFacts } from '@floway-dev/protocols/common';
 import type {
+  DownstreamHttpResponseBody,
+  HttpRequestBody,
   HttpResponseHead,
+  ProtocolError,
   TelemetryModelIdentity,
   UpstreamModel,
   UpstreamOp,
-  UpstreamOutcome,
+  UpstreamProtocolResponse,
   UpstreamRequestPayload,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export type { GatewayAuth, GatewayServices, PipelineRuntimeBindings };
-
-export type HttpResponseStreamError =
-  | { readonly kind: 'aborted'; readonly reason?: unknown }
-  | { readonly kind: 'stream'; readonly message: string; readonly cause?: unknown };
 
 export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;
@@ -80,13 +79,12 @@ export interface GatewayHttpBaseRequest {
   'http.url': string;
   'http.method': string;
   'http.headers': HttpHeaders;
-  'http.body': Uint8Array | null;
+  'http.body': HttpRequestBody;
 }
 
 export interface GatewayHttpBaseResponse {
-  'http.status': number;
-  'http.headers': HttpHeaders;
-  'http.body': Uint8Array | Stream<Uint8Array, HttpResponseStreamError> | null;
+  'http.head': HttpResponseHead;
+  'http.body': DownstreamHttpResponseBody;
 }
 
 export const gatewayHttpBaseSpace: Space<
@@ -110,8 +108,8 @@ export type GatewayHttpOpRequest<Op extends UpstreamOp> = Op extends keyof Gatew
   : GatewayHttpEdgeRequest<Op>;
 
 export interface GatewayHttpEdgeResponse<Op extends UpstreamOp> extends GatewayHttpBaseResponse {
-  http: HttpResponseHead | null;
-  outcome: UpstreamOutcome<Op>;
+  'upstream.head': HttpResponseHead | null;
+  response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
 }
 
 export type GatewayHttpOpSpace<Op extends UpstreamOp> = Space<
@@ -152,7 +150,7 @@ export interface GatewayCoreBaseRequest {
 }
 
 export interface GatewayCoreBaseResponse {
-  http: HttpResponseHead | null;
+  'http.head': HttpResponseHead | null;
   usageModelKey: string;
 }
 
@@ -161,7 +159,7 @@ export interface GatewayCoreOpRequest<Op extends UpstreamOp> extends GatewayCore
 }
 
 export interface GatewayCoreOpResponse<Op extends UpstreamOp> extends GatewayCoreBaseResponse {
-  outcome: UpstreamOutcome<Op>;
+  response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
 }
 
 export type GatewayChatCoreOp =
@@ -244,8 +242,8 @@ export const GATEWAY_CORE_REQUEST = {
 } as const;
 
 export const GATEWAY_CORE_RESPONSE = {
-  http: required,
-  outcome: required,
+  'http.head': required,
+  response: required,
 } as const;
 
 export const createEnterHttpCoreStage = <Op extends UpstreamOp>(
@@ -262,9 +260,20 @@ export const createEnterHttpCoreStage = <Op extends UpstreamOp>(
         space: coreSpace,
         response: {
           needs: GATEWAY_CORE_RESPONSE,
+          consumes: ['http.head'],
+          provides: {
+            'upstream.head': required,
+          },
         },
       },
     },
-    execute: async (req, scope) => await scope.to.core(req),
+    execute: async (req, scope) => {
+      const res = await scope.to.core(req);
+      const { 'http.head': upstreamHead, ...rest } = res;
+      return {
+        ...rest,
+        'upstream.head': upstreamHead,
+      };
+    },
   });
 };

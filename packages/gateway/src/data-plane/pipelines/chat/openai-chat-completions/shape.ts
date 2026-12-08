@@ -45,7 +45,6 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
-  streamOutcome,
   type FlagId,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
@@ -430,8 +429,8 @@ export const openaiChatCompletionsShapeEgressStage = gatewayCoreSpaces.openaiCha
     },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const flags = req.model.enabledFlags;
@@ -445,9 +444,9 @@ export const openaiChatCompletionsShapeEgressStage = gatewayCoreSpaces.openaiCha
     if (hasFlag(flags, 'vendor-mistral')) payload = normalizeVendorMistralOutbound(payload);
 
     const res = await scope.next(payload === req.payload ? req : { ...req, payload });
-    if (!isDeepSeek || res.outcome.kind !== 'stream') return res;
+    if (!isDeepSeek || !res.response.ok) return res;
 
-    const wrapped = transformStream(scope, res.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -468,7 +467,7 @@ export const openaiChatCompletionsShapeEgressStage = gatewayCoreSpaces.openaiCha
 
     return {
       ...res,
-      outcome: streamOutcome(wrapped),
+      response: ok(wrapped),
     };
   },
 });
@@ -554,17 +553,17 @@ export const openaiChatCompletionsNormalizeUsageStage = gatewayCoreSpaces.openai
     },
   },
   response: {
-    needs: { outcome: required },
-    provides: { outcome: required },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const declaredExclusive = hasFlag(req.model.enabledFlags, 'usage-exclusive-cached-tokens');
     const identity = `${req.upstream.id}/${req.model.id}`;
 
     const res = await scope.next(req);
-    if (res.outcome.kind !== 'stream') return res;
+    if (!res.response.ok) return res;
 
-    const wrapped = transformStream(scope, res.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -603,7 +602,7 @@ export const openaiChatCompletionsNormalizeUsageStage = gatewayCoreSpaces.openai
 
     return {
       ...res,
-      outcome: streamOutcome(wrapped),
+      response: ok(wrapped),
     };
   },
 });

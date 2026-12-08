@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customUpstreamPlugin } from '../src/index.ts';
-import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope, ok, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
@@ -15,8 +15,6 @@ import {
   type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 interface BuildOptions {
   ingressHeadersRules?: { key: string; value: string | null }[];
@@ -188,7 +186,7 @@ describe('customUpstreamPlugin', () => {
     expect(models.map(model => model.id)).toEqual(['chat-model']);
   });
 
-  test('rerank pipeline uses model target protocol, raw model id, canonical path, and returns Uint8Array bytes', async () => {
+  test('rerank pipeline uses model target protocol, raw model id, canonical path, and returns buffered JSON body', async () => {
     const record = buildCustomUpstream({ modelsFetchEnabled: false });
     const [model] = await customUpstreamPlugin.getModels(record, {
       fetcher: directFetcher,
@@ -221,11 +219,7 @@ describe('customUpstreamPlugin', () => {
 
     expect(requestUrl).toBe('https://custom.example.com/v2/rerank');
     expect(requestBody).toEqual({ model: 'raw-reranker', query: 'query', documents: ['one'], top_n: 1 });
-    expect(res.outcome.kind).toBe('result');
-    if (res.outcome.kind === 'result') {
-      expect(res.outcome.value).toBeInstanceOf(Uint8Array);
-      expect(JSON.parse(textDecoder.decode(res.outcome.value))).toEqual({ results: [] });
-    }
+    expect(res.response).toEqual(ok({ kind: 'json', value: { results: [] } }));
   });
 
   test('forces stream=true for streaming endpoints, leaves count_tokens/embeddings alone, and validates Chat Completions expectedChoices', async () => {
@@ -265,9 +259,9 @@ describe('customUpstreamPlugin', () => {
       { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', messages: [{ role: 'user', content: 'hi' }], n: 2 } },
       fetcher,
       async (res, host) => {
-        expect(res.outcome.kind).toBe('stream');
-        if (res.outcome.kind !== 'stream') return;
-        for await (const item of host.open(res.outcome.stream)) {
+        expect(res.response.ok).toBe(true);
+        if (!res.response.ok) return;
+        for await (const item of host.open(res.response.value)) {
           if (!item.ok) chatErrors.push(item.error.kind);
         }
       },
@@ -279,8 +273,8 @@ describe('customUpstreamPlugin', () => {
       { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: [] } },
       fetcher,
       async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const item of host.open(res.outcome.stream)) expect(item.ok).toBe(true);
+        if (res.response.ok) {
+          for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
         }
       },
     );
@@ -297,8 +291,8 @@ describe('customUpstreamPlugin', () => {
       },
       fetcher,
       async (res, host) => {
-        if (res.outcome.kind === 'stream') {
-          for await (const item of host.open(res.outcome.stream)) expect(item.ok).toBe(true);
+        if (res.response.ok) {
+          for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
         }
       },
     );

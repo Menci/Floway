@@ -1,6 +1,6 @@
-import { prepareJsonModelRequest } from '../../../shared/passthrough-request.ts';
-import { gatewayHttpSpaces, openaiApiErrorBytes } from '../../common/index.ts';
+import { gatewayHttpSpaces, openaiApiErrorPayload } from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAICompletionsPayload } from '@floway-dev/protocols/openai-completions';
 
 export const parseOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletions.stage.step({
@@ -19,8 +19,7 @@ export const parseOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletio
     },
   },
   shortCircuit: {
-    'http.status': required,
-    'http.headers': required,
+    'http.head': required,
     'http.body': required,
   },
   execute: async (req, scope) => {
@@ -30,19 +29,31 @@ export const parseOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletio
       'http.body': rawBody,
       ...rest
     } = req;
-
-    const prepared = prepareJsonModelRequest(rawBody ?? new Uint8Array(0), 'OpenAI Completions');
-    if (prepared.type === 'invalid') {
+    const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
-        'http.status': 400,
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': openaiApiErrorBytes(prepared.message),
+        'http.head': {
+          status: 400,
+          headers: [['content-type', 'application/json']] as [string, string][],
+        },
+        'http.body': { kind: 'json' as const, value: openaiApiErrorPayload(message) },
       };
-    }
+    };
 
-    const wantsStream = prepared.body.stream === true;
-    const streamOptions = prepared.body.stream_options as { include_usage?: unknown } | null | undefined;
+    if (rawBody.kind !== 'json') {
+      return invalid('OpenAI Completions request body must be valid JSON.');
+    }
+    if (!isJsonObject(rawBody.value)) {
+      return invalid('OpenAI Completions request body must be an object.');
+    }
+    const body = rawBody.value;
+    if (typeof body.model !== 'string' || body.model.length === 0) {
+      return invalid('OpenAI Completions request body must include a model string.');
+    }
+    const model = body.model;
+
+    const wantsStream = body.stream === true;
+    const streamOptions = body.stream_options as { include_usage?: unknown } | null | undefined;
     const includeUsageChunk = streamOptions?.include_usage === true;
 
     // For streaming requests, force `stream_options.include_usage: true` upstream
@@ -50,19 +61,19 @@ export const parseOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletio
     // `encode-http` strips the usage-only chunk when the client omitted it.
     const payload: OpenAICompletionsPayload = wantsStream
       ? {
-          ...prepared.body,
-          model: prepared.model,
+          ...body,
+          model,
           stream_options: { ...(streamOptions ?? {}), include_usage: true },
         }
       : {
-          ...prepared.body,
-          model: prepared.model,
+          ...body,
+          model,
         };
 
     return await scope.next({
       ...rest,
       delivery: { includeUsageChunk },
-      modelId: prepared.model,
+      modelId: model,
       payload,
     });
   },

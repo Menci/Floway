@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 
 import { claudeCodeObserveResponseStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/observe-response.ts';
 import type { ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../../../../../src/state.ts';
-import { required, type HttpHeaders } from '@floway-dev/pipeline';
+import { err, required, type HttpHeaders } from '@floway-dev/pipeline';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
@@ -75,7 +75,7 @@ beforeEach(() => {
 const space = upstreamOpSpaces.anthropicMessages;
 
 describe('claudeCodeObserveResponseStage', () => {
-  test('passively detects 400 organization disabled sentinel from outcome.error and persists via detach', async () => {
+  test('passively detects 400 organization disabled sentinel from response.error and persists via detach', async () => {
     const upstreamBody = { error: { type: 'invalid_request_error', message: 'This organization has been disabled' } };
     const result = await runStepStageContract({
       space,
@@ -83,30 +83,27 @@ describe('claudeCodeObserveResponseStage', () => {
       requestSpec: { upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        http: { status: 400, statusText: 'Bad Request', headers: [['content-type', 'application/json']] as HttpHeaders },
-        outcome: {
-          kind: 'error' as const,
-          error: {
-            status: 400,
-            source: 'upstream' as const,
-            headers: [['content-type', 'application/json']] as HttpHeaders,
-            body: new TextEncoder().encode(JSON.stringify(upstreamBody)),
-          },
-        },
+        'http.head': { status: 400, headers: [['content-type', 'application/json']] as HttpHeaders },
+        response: err({
+          status: 400,
+          source: 'upstream' as const,
+          headers: [['content-type', 'application/json']] as HttpHeaders,
+          body: { kind: 'json' as const, value: upstreamBody },
+        }),
       }),
     });
 
-    expect(result.response.http?.status).toBe(400);
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(result.response.outcome.error.body!))).toEqual(upstreamBody);
+    expect(result.response['http.head']?.status).toBe(400);
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.body).toEqual({ kind: 'json', value: upstreamBody });
     }
     expect(result.background).toHaveLength(1);
     const account = currentState().accounts[0];
@@ -115,7 +112,7 @@ describe('claudeCodeObserveResponseStage', () => {
     expect(account.accessToken).toBeNull();
   });
 
-  test('passively detects 403 OAuth banned sentinel from outcome.error and persists via detach', async () => {
+  test('passively detects 403 OAuth banned sentinel from response.error and persists via detach', async () => {
     const upstreamBody = {
       error: { type: 'permission_error', message: 'OAuth authentication is currently not allowed for this organization' },
     };
@@ -125,26 +122,23 @@ describe('claudeCodeObserveResponseStage', () => {
       requestSpec: { upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        http: { status: 403, statusText: 'Forbidden', headers: [['content-type', 'application/json']] as HttpHeaders },
-        outcome: {
-          kind: 'error' as const,
-          error: {
-            status: 403,
-            source: 'upstream' as const,
-            body: new TextEncoder().encode(JSON.stringify(upstreamBody)),
-          },
-        },
+        'http.head': { status: 403, headers: [['content-type', 'application/json']] as HttpHeaders },
+        response: err({
+          status: 403,
+          source: 'upstream' as const,
+          body: { kind: 'json' as const, value: upstreamBody },
+        }),
       }),
     });
 
-    expect(result.response.http?.status).toBe(403);
+    expect(result.response['http.head']?.status).toBe(403);
     expect(result.background).toHaveLength(1);
     expect(currentState().accounts[0].state).toBe('refresh_failed');
     expect(currentState().accounts[0].stateMessage).toMatch(/oauth authentication is currently not allowed/i);
@@ -157,22 +151,19 @@ describe('claudeCodeObserveResponseStage', () => {
       requestSpec: { upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        http: { status: 400, statusText: 'Bad Request', headers: [['content-type', 'application/json']] as HttpHeaders },
-        outcome: {
-          kind: 'error' as const,
-          error: {
-            status: 400,
-            source: 'upstream' as const,
-            body: new TextEncoder().encode(JSON.stringify({ error: { type: 'invalid_request_error', message: 'max_tokens invalid' } })),
-          },
-        },
+        'http.head': { status: 400, headers: [['content-type', 'application/json']] as HttpHeaders },
+        response: err({
+          status: 400,
+          source: 'upstream' as const,
+          body: { kind: 'json' as const, value: { error: { type: 'invalid_request_error', message: 'max_tokens invalid' } } },
+        }),
       }),
     });
 
@@ -187,25 +178,21 @@ describe('claudeCodeObserveResponseStage', () => {
       requestSpec: { upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        http: {
+        'http.head': {
           status: 200,
-          statusText: 'OK',
           headers: [
             ['anthropic-ratelimit-unified-status', 'allowed'],
             ['anthropic-ratelimit-unified-5h-utilization', '0.25'],
           ] as HttpHeaders,
         },
-        outcome: {
-          kind: 'error' as const,
-          error: { status: 200, source: 'upstream' as const, body: null },
-        },
+        response: err({ status: 200, source: 'upstream' as const, body: { kind: 'none' as const } }),
       }),
     });
 

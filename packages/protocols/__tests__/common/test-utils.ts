@@ -1,5 +1,5 @@
-import { streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
-import { sseFrame, type SseFrame } from '../../src/common/sse.ts';
+import { decodeSSEFrames, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
+import { sseFrame, type SseFrame, type SseReadableFrame } from '../../src/common/sse.ts';
 
 const encoder = new TextEncoder();
 
@@ -27,6 +27,16 @@ export const hangingByteChunks = <TTransport = Error>(
   yield* byteChunks(...items);
   await new Promise<never>(() => {});
 })();
+
+export const sseFrames = <TTransport = Error>(
+  ...items: (string | Uint8Array | StreamResult<Uint8Array, TTransport>)[]
+): AsyncGenerator<StreamResult<SseReadableFrame, TTransport>, void, void> =>
+  decodeSSEFrames(byteChunks(...items));
+
+export const hangingSseFrames = <TTransport = Error>(
+  ...items: (string | Uint8Array | StreamResult<Uint8Array, TTransport>)[]
+): AsyncGenerator<StreamResult<SseReadableFrame, TTransport>, void, void> =>
+  decodeSSEFrames(hangingByteChunks(...items));
 
 export const collectAsync = async <T>(source: AsyncIterable<T>): Promise<T[]> => {
   const collected: T[] = [];

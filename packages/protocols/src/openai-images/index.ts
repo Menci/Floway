@@ -1,9 +1,9 @@
 import {
-  decodeSSEFrames,
   decodeTargetStreamFrames,
   openaiErrorPayloadMessage,
   type ProtocolStreamError,
   type SseFrame,
+  type SseReadableFrame,
   type StreamResult,
 } from '../common/index.ts';
 
@@ -79,12 +79,12 @@ export interface DecodeOpenAIImagesStreamOptions {
 }
 
 export const decodeOpenAIImagesStream = async function* <TTransportError>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransportError>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransportError>>,
   options: DecodeOpenAIImagesStreamOptions = {},
 ): AsyncGenerator<StreamResult<OpenAIImagesStreamItem, ProtocolStreamError<TTransportError>>, void, void> {
   const { signal } = options;
   for await (const frame of decodeTargetStreamFrames<OpenAIImagesStreamEvent, TTransportError>(
-    decodeSSEFrames(bytes, signal === undefined ? {} : { signal }),
+    frames,
     {
       protocol: 'OpenAI Images',
       ...(signal === undefined ? {} : { signal }),

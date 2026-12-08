@@ -1,7 +1,6 @@
 import type { GeminiGenerateContentStreamEvent } from './index.ts';
 import { isGeminiGenerateContentTerminalEvent } from './to-result.ts';
 import {
-  decodeSSEFrames,
   decodeTargetStreamFrames,
   type ProtocolStreamError,
   streamOk,
@@ -9,7 +8,7 @@ import {
 } from '../common/decode-stream.ts';
 import { parseTargetStreamFrames } from '../common/parse-events.ts';
 import { parseSSEStream } from '../common/parse-sse.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '../common/sse.ts';
+import { doneFrame, eventFrame, type ProtocolFrame, type SseReadableFrame } from '../common/sse.ts';
 
 export interface ParseGeminiGenerateContentStreamOptions {
   signal?: AbortSignal | undefined;
@@ -51,13 +50,13 @@ export interface DecodeGeminiGenerateContentStreamOptions {
 }
 
 export const decodeGeminiGenerateContentStream = async function* <TTransport = unknown>(
-  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
   options: DecodeGeminiGenerateContentStreamOptions = {},
 ): AsyncGenerator<StreamResult<GeminiGenerateContentStreamEvent, ProtocolStreamError<TTransport>>, void, void> {
   const { signal } = options;
 
   for await (const frame of decodeTargetStreamFrames<GeminiGenerateContentStreamEvent, TTransport>(
-    decodeSSEFrames(bytes, { signal }),
+    frames,
     {
       protocol: 'Gemini generateContent',
       onRawFrame: true,

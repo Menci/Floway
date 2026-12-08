@@ -8,7 +8,7 @@ import type {
   ChatGPTUpstreamState,
 } from '../../../../src/state.ts';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
-import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { err, getHeader, isSecret, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
@@ -95,7 +95,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [['content-type', 'application/json']],
@@ -105,9 +105,8 @@ describe('createChatGPTAuthAndRetryStage', () => {
       next: async childReq => {
         seenHeaders = childReq['http.headers'];
         return {
-          http: {
+          'http.head': {
             status: 200,
-            statusText: 'OK',
             headers: [
               ['content-type', 'application/json'],
               ['x-codex-active-limit', 'premium'],
@@ -116,10 +115,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
               ['x-codex-primary-reset-after-seconds', '18000'],
             ] as HttpHeaders,
           },
-          outcome: {
-            kind: 'result' as const,
-            value: { id: 'cmp_1', object: 'response.compaction', output: [] },
-          },
+          response: ok({ id: 'cmp_1', object: 'response.compaction', output: [] }),
         };
       },
     });
@@ -130,7 +126,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
     expect(unwrapSecret(authHeader!)).toBe('Bearer at_cached');
     expect(getHeader(seenHeaders, 'chatgpt-account-id')).toBe('acc');
 
-    expect(result.response.outcome.kind).toBe('result');
+    expect(result.response.response.ok).toBe(true);
     expect(result.background.length).toBeGreaterThan(0);
     expect(currentState().accounts[0].quotaSnapshot?.premium.data.primary_used_percent).toBe(42);
   });
@@ -152,7 +148,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -167,16 +163,13 @@ describe('createChatGPTAuthAndRetryStage', () => {
 
         if (observedBearers.length === 1) {
           return {
-            http: { status: 401, statusText: 'Unauthorized', headers: [['content-type', 'application/json']] as HttpHeaders },
-            outcome: {
-              kind: 'error' as const,
-              error: {
-                status: 401,
-                source: 'upstream' as const,
-                headers: [['content-type', 'application/json']] as HttpHeaders,
-                body: new TextEncoder().encode(JSON.stringify({ error: { code: 'expired_token', message: 'expired' } })),
-              },
-            },
+            'http.head': { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
+            response: err({
+              status: 401,
+              source: 'upstream' as const,
+              headers: [['content-type', 'application/json']] as HttpHeaders,
+              body: { kind: 'json' as const, value: { error: { code: 'expired_token', message: 'expired' } } },
+            }),
           };
         }
 
@@ -184,23 +177,20 @@ describe('createChatGPTAuthAndRetryStage', () => {
         // retry executes.
         expect(childSignals[0]!.aborted).toBe(true);
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] as HttpHeaders },
-          outcome: {
-            kind: 'result' as const,
-            value: { id: 'cmp_retry', object: 'response.compaction', output: [] },
-          },
+          'http.head': { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
+          response: ok({ id: 'cmp_retry', object: 'response.compaction', output: [] }),
         };
       },
     });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_refreshed']);
-    expect(result.response.outcome.kind).toBe('result');
+    expect(result.response.response.ok).toBe(true);
     expect(currentState().accounts[0].refresh_token).toBe('rt_v2');
     expect(currentState().accounts[0].accessToken?.token).toBe('at_refreshed');
   });
 
-  test('OAuth /token 429 + Retry-After converts to failover-eligible ProtocolError with http: null', async () => {
+  test('OAuth /token 429 + Retry-After converts to failover-eligible ProtocolError with http.head: null', async () => {
     seedAccount({ accessToken: null });
     const raw429Body = { error: { code: 'rate_limit_exceeded', message: 'Slow down' } };
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify(raw429Body), {
@@ -215,7 +205,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -226,14 +216,14 @@ describe('createChatGPTAuthAndRetryStage', () => {
     });
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response.http).toBeNull();
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      const { error } = result.response.outcome;
+    expect(result.response['http.head']).toBeNull();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      const { error } = result.response.response;
       expect(error.source).toBe('upstream');
       expect(error.status).toBe(429);
       expect(getHeader(error.headers ?? [], 'retry-after')).toBe('75');
-      expect(JSON.parse(new TextDecoder().decode(error.body!))).toEqual(raw429Body);
+      expect(error.body).toEqual({ kind: 'json', value: raw429Body });
     }
     // Rate limit must NOT mark credential terminal.
     expect(currentState().accounts[0].state).toBe('active');
@@ -252,7 +242,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -262,25 +252,22 @@ describe('createChatGPTAuthAndRetryStage', () => {
       next: async (_childReq, childScope) => {
         firstChildSignal = childScope.signal;
         return {
-          http: { status: 401, statusText: 'Unauthorized', headers: [['content-type', 'application/json']] as HttpHeaders },
-          outcome: {
-            kind: 'error' as const,
-            error: {
-              status: 401,
-              source: 'upstream' as const,
-              body: new TextEncoder().encode(JSON.stringify({ error: { code: 'expired_token', message: 'expired' } })),
-            },
-          },
+          'http.head': { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
+          response: err({
+            status: 401,
+            source: 'upstream' as const,
+            body: { kind: 'json' as const, value: { error: { code: 'expired_token', message: 'expired' } } },
+          }),
         };
       },
     });
 
     expect(firstChildSignal.aborted).toBe(true);
-    expect(result.response.http).toBeNull();
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      expect(result.response.outcome.error.status).toBe(429);
-      expect(getHeader(result.response.outcome.error.headers ?? [], 'retry-after')).toBe('30');
+    expect(result.response['http.head']).toBeNull();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.status).toBe(429);
+      expect(getHeader(result.response.response.error.headers ?? [], 'retry-after')).toBe('30');
     }
   });
 
@@ -292,7 +279,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -302,24 +289,21 @@ describe('createChatGPTAuthAndRetryStage', () => {
       next: async (_childReq, childScope) => {
         childSignal = childScope.signal;
         return {
-          http: { status: 401, statusText: 'Unauthorized', headers: [['content-type', 'application/json']] as HttpHeaders },
-          outcome: {
-            kind: 'error' as const,
-            error: {
-              status: 401,
-              source: 'upstream' as const,
-              body: new TextEncoder().encode(JSON.stringify({ error: { code: 'token_invalidated', message: 'session ended' } })),
-            },
-          },
+          'http.head': { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
+          response: err({
+            status: 401,
+            source: 'upstream' as const,
+            body: { kind: 'json' as const, value: { error: { code: 'token_invalidated', message: 'session ended' } } },
+          }),
         };
       },
     });
 
     expect(childSignal.aborted).toBe(true);
-    expect(result.response.http).toBeNull();
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      expect(result.response.outcome.error.status).toBe(503);
+    expect(result.response['http.head']).toBeNull();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.status).toBe(503);
     }
     expect(currentState().accounts[0].state).toBe('session_terminated');
     expect(currentState().accounts[0].state_message).toMatch(/session ended/);
@@ -339,7 +323,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -347,24 +331,21 @@ describe('createChatGPTAuthAndRetryStage', () => {
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        http: { status: 401, statusText: 'Unauthorized', headers: [['x-upstream-marker', 'kept']] as HttpHeaders },
-        outcome: {
-          kind: 'error' as const,
-          error: {
-            status: 401,
-            source: 'upstream' as const,
-            headers: [['x-upstream-marker', 'kept']] as HttpHeaders,
-            body: new TextEncoder().encode(JSON.stringify(upstreamBody)),
-          },
-        },
+        'http.head': { status: 401, headers: [['x-upstream-marker', 'kept']] as HttpHeaders },
+        response: err({
+          status: 401,
+          source: 'upstream' as const,
+          headers: [['x-upstream-marker', 'kept']] as HttpHeaders,
+          body: { kind: 'json' as const, value: upstreamBody },
+        }),
       }),
     });
 
-    expect(result.response.http?.status).toBe(401);
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      expect(getHeader(result.response.outcome.error.headers ?? [], 'x-upstream-marker')).toBe('kept');
-      expect(JSON.parse(new TextDecoder().decode(result.response.outcome.error.body!))).toEqual(upstreamBody);
+    expect(result.response['http.head']?.status).toBe(401);
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(getHeader(result.response.response.error.headers ?? [], 'x-upstream-marker')).toBe('kept');
+      expect(result.response.response.error.body).toEqual({ kind: 'json', value: upstreamBody });
     }
     expect(repoStub.saveState).toHaveBeenCalledTimes(1);
   });
@@ -390,7 +371,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required, model: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -399,12 +380,12 @@ describe('createChatGPTAuthAndRetryStage', () => {
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] as HttpHeaders },
-        outcome: { kind: 'result' as const, value: { created: 1, data: [{ b64_json: 'aW1hZ2U=' }] } },
+        'http.head': { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
+        response: ok({ created: 1, data: [{ b64_json: 'aW1hZ2U=' }] }),
       }),
     });
 
-    expect(result.response.outcome.kind).toBe('result');
+    expect(result.response.response.ok).toBe(true);
     // Only the OAuth single-flight anchor ran in background — no quota persist
     // worker was detached and storage was never written.
     expect(result.background).toHaveLength(1);
@@ -427,15 +408,12 @@ describe('createChatGPTAuthAndRetryStage', () => {
     const nextSpy = vi.fn(async () => {
       seedAccount({ refresh_token: 'rt_winner', accessToken: winner });
       return {
-        http: { status: 401, statusText: 'Unauthorized', headers: [['content-type', 'application/json']] as HttpHeaders },
-        outcome: {
-          kind: 'error' as const,
-          error: {
-            status: 401,
-            source: 'upstream' as const,
-            body: new TextEncoder().encode(JSON.stringify({ error: { code: 'expired_token', message: 'expired' } })),
-          },
-        },
+        'http.head': { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
+        response: err({
+          status: 401,
+          source: 'upstream' as const,
+          body: { kind: 'json' as const, value: { error: { code: 'expired_token', message: 'expired' } } },
+        }),
       };
     });
 
@@ -448,7 +426,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -459,10 +437,10 @@ describe('createChatGPTAuthAndRetryStage', () => {
     });
 
     expect(nextSpy).toHaveBeenCalledTimes(1);
-    expect(result.response.http).toBeNull();
-    expect(result.response.outcome.kind).toBe('error');
-    if (result.response.outcome.kind === 'error') {
-      expect(result.response.outcome.error.status).toBe(403);
+    expect(result.response['http.head']).toBeNull();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.status).toBe(403);
     }
     expect(currentState().accounts[0].accessToken).toEqual(winner);
   });
@@ -489,7 +467,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       requestSpec: { 'http.headers': required, upstream: required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
-      childResponseSpec: { http: required, outcome: required },
+      childResponseSpec: { 'http.head': required, response: required },
       allowShortCircuit: true,
       request: {
         'http.headers': [],
@@ -505,30 +483,24 @@ describe('createChatGPTAuthAndRetryStage', () => {
           // our 401 invalidation CAS executes.
           seedAccount({ refresh_token: 'rt_sibling', accessToken: siblingWinner });
           return {
-            http: { status: 401, statusText: 'Unauthorized', headers: [['content-type', 'application/json']] as HttpHeaders },
-            outcome: {
-              kind: 'error' as const,
-              error: {
-                status: 401,
-                source: 'upstream' as const,
-                body: new TextEncoder().encode(JSON.stringify({ error: { code: 'expired_token', message: 'expired' } })),
-              },
-            },
+            'http.head': { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
+            response: err({
+              status: 401,
+              source: 'upstream' as const,
+              body: { kind: 'json' as const, value: { error: { code: 'expired_token', message: 'expired' } } },
+            }),
           };
         }
         return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] as HttpHeaders },
-          outcome: {
-            kind: 'result' as const,
-            value: { id: 'cmp_recovered', object: 'response.compaction', output: [] },
-          },
+          'http.head': { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
+          response: ok({ id: 'cmp_recovered', object: 'response.compaction', output: [] }),
         };
       },
     });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cold_mint', 'Bearer at_sibling_winner']);
-    expect(result.response.outcome.kind).toBe('result');
+    expect(result.response.response.ok).toBe(true);
     expect(currentState().accounts[0].accessToken).toEqual(siblingWinner);
   });
 });

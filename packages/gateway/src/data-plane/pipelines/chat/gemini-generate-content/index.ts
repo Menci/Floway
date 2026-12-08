@@ -69,10 +69,9 @@ import {
   routeGeminiGenerateContentViaOpenAIResponses,
   type TranslateTrip,
 } from '@floway-dev/translate';
-import {
-  encodeJsonBody,
-  type AnthropicMessagesUpstreamPayload,
-  type UpstreamPlugin,
+import type {
+  AnthropicMessagesUpstreamPayload,
+  UpstreamPlugin,
 } from '@floway-dev/upstream';
 
 export { geminiGenerateContentPanicResponse } from './encode-http.ts';
@@ -296,9 +295,11 @@ export const createGeminiGenerateContentEntries = (
             scope.services.dump?.error('gateway');
             const payload = geminiGenerateContentRpcErrorPayload(parsed.status, parsed.message);
             return {
-              'http.status': payload.error.code,
-              'http.headers': [['content-type', 'application/json']],
-              'http.body': encodeJsonBody(payload),
+              'http.head': {
+                status: payload.error.code,
+                headers: [['content-type', 'application/json']],
+              },
+              'http.body': { kind: 'json', value: payload },
             };
           }
           if (parsed.value.action === 'countTokens') {
@@ -310,9 +311,11 @@ export const createGeminiGenerateContentEntries = (
           scope.services.dump?.error('gateway');
           const payload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${parsed.value.action}`);
           return {
-            'http.status': payload.error.code,
-            'http.headers': [['content-type', 'application/json']],
-            'http.body': encodeJsonBody(payload),
+            'http.head': {
+              status: payload.error.code,
+              headers: [['content-type', 'application/json']],
+            },
+            'http.body': { kind: 'json', value: payload },
           };
         },
       }).to({

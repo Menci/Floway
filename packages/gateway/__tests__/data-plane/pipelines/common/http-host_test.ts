@@ -21,6 +21,8 @@ import {
   type LogEntry,
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import { sseFrame, sseRawFrame } from '@floway-dev/protocols/common';
+import { sseHttpBody, type HttpRequestBody } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
 
@@ -45,7 +47,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     let observedHeaders: HttpHeaders = [];
-    let observedBody: string | null = null;
+    let observedBody: HttpRequestBody | null = null;
 
     const entry = compile(gatewayHttpBaseSpace.compose('test:echo', {
       request: {
@@ -55,8 +57,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         'http.body': required,
       },
       response: {
-        'http.status': required,
-        'http.headers': required,
+        'http.head': required,
         'http.body': required,
       },
       stages: [gatewayHttpBaseSpace.stage.terminal({
@@ -66,18 +67,19 @@ describe('servePipelineHttp & DumpAccumulator', () => {
           'http.body': required,
         },
         response: {
-          'http.status': required,
-          'http.headers': required,
+          'http.head': required,
           'http.body': required,
         },
         execute: async (req, scope) => {
           observedHeaders = req['http.headers'];
-          observedBody = req['http.body'] === null ? null : new TextDecoder().decode(req['http.body']);
+          observedBody = req['http.body'];
           scope.services.dump?.requestedModel('gpt-test');
           return {
-            'http.status': 200,
-            'http.headers': [['content-type', 'application/json'], ['x-upstream', 'yes']],
-            'http.body': textEncoder.encode('{"ok":true}'),
+            'http.head': {
+              status: 200,
+              headers: [['content-type', 'application/json'], ['x-upstream', 'yes']],
+            },
+            'http.body': { kind: 'json', value: { ok: true } },
           };
         },
       })],
@@ -111,7 +113,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       expect(observedHeaders.some(([name]) => name.toLowerCase() === authHeader)).toBe(false);
     }
     expect(observedHeaders).toContainEqual(['x-custom-pass', 'kept']);
-    expect(observedBody).toBe('{"hello":"world"}');
+    expect(observedBody).toEqual({ kind: 'json', value: { hello: 'world' } });
 
     expect(env.dumpStubs.stored).toHaveLength(1);
     const record = env.dumpStubs.stored[0]!.record;
@@ -121,7 +123,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(record.capture?.response?.complete).toBe(true);
   });
 
-  it('streams chunks through one ReadableStream without teeing and captures exact bytes into dump', async () => {
+  it('streams SSE frames through one ReadableStream without teeing and captures exact bytes into dump', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
 
@@ -133,27 +135,27 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         'http.body': required,
       },
       response: {
-        'http.status': required,
-        'http.headers': required,
+        'http.head': required,
         'http.body': required,
       },
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:stream',
         response: {
-          'http.status': required,
-          'http.headers': required,
+          'http.head': required,
           'http.body': required,
         },
         execute: async (_req, scope) => {
           const stream = createStream(scope, () => (async function* () {
-            yield ok(textEncoder.encode('chunk-1\n'));
-            yield ok(new Uint8Array(0));
-            yield ok(textEncoder.encode('chunk-2\n'));
+            yield ok(sseFrame('chunk-1'));
+            yield ok(sseRawFrame(''));
+            yield ok(sseFrame('chunk-2'));
           })());
           return {
-            'http.status': 200,
-            'http.headers': [['content-type', 'text/event-stream']],
-            'http.body': stream,
+            'http.head': {
+              status: 200,
+              headers: [['content-type', 'text/event-stream']],
+            },
+            'http.body': sseHttpBody(stream),
           };
         },
       })],
@@ -166,16 +168,17 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       serviceOverrides: () => ({ externalResourceFetcher: async () => new Response(null, { status: 404 }) }),
     }));
 
+    const expectedWire = 'data: chunk-1\n\ndata: chunk-2\n\n';
     const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe('chunk-1\nchunk-2\n');
+    expect(await res.text()).toBe(expectedWire);
     await Promise.allSettled(bg);
 
     expect(env.dumpStubs.stored).toHaveLength(1);
     const stored = env.dumpStubs.stored[0]!.record;
-    expect(stored.meta.responseBytes).toBe(16);
+    expect(stored.meta.responseBytes).toBe(expectedWire.length);
     expect(stored.capture?.response).toEqual({
-      body: { encoding: 'utf8', data: 'chunk-1\nchunk-2\n' },
+      body: { encoding: 'utf8', data: expectedWire },
       complete: true,
       error: null,
     });
@@ -195,14 +198,13 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const noContentEntry = compile(gatewayHttpBaseSpace.compose('test:204', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.head': required, 'http.body': required },
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:204',
-        response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+        response: { 'http.head': required, 'http.body': required },
         execute: async () => ({
-          'http.status': 204,
-          'http.headers': [],
-          'http.body': textEncoder.encode('must-be-stripped'),
+          'http.head': { status: 204, headers: [] },
+          'http.body': { kind: 'text', text: 'must-be-stripped' },
         }),
       })],
     }));
@@ -219,10 +221,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const panicEntry = compile(gatewayHttpBaseSpace.compose('test:panic', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.head': required, 'http.body': required },
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:panic',
-        response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+        response: { 'http.head': required, 'http.body': required },
         execute: async () => {
           throw new Error('pre-header boom');
         },
@@ -261,14 +263,13 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const entry = compile(gatewayHttpBaseSpace.compose('test:ok', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.head': required, 'http.body': required },
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:ok',
-        response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+        response: { 'http.head': required, 'http.body': required },
         execute: async () => ({
-          'http.status': 200,
-          'http.headers': [],
-          'http.body': textEncoder.encode('ok'),
+          'http.head': { status: 200, headers: [] },
+          'http.body': { kind: 'text', text: 'ok' },
         }),
       })],
     }));
@@ -338,19 +339,18 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const entry = compile(gatewayHttpBaseSpace.compose('test:stream-err', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.head': required, 'http.body': required },
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:stream-err',
-        response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+        response: { 'http.head': required, 'http.body': required },
         execute: async (_req, scope) => {
           const stream = createStream(scope, () => (async function* () {
-            yield ok(textEncoder.encode('part-1'));
-            yield err({ kind: 'stream' as const, message: 'broken pipe' });
+            yield ok(sseRawFrame('part-1'));
+            yield err({ kind: 'transport' as const, message: 'broken pipe' });
           })());
           return {
-            'http.status': 200,
-            'http.headers': [['content-type', 'text/plain']],
-            'http.body': stream,
+            'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+            'http.body': sseHttpBody(stream),
           };
         },
       })],

@@ -13,7 +13,6 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
-  encodeJsonBody,
   UPSTREAM_PIPELINE_REQUEST,
   upstreamOpSpaces,
 } from '@floway-dev/upstream';
@@ -24,7 +23,7 @@ export const ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/message
 // fingerprint: shaped traffic preserves caller system blocks and allowlisted
 // headers verbatim, while unshaped traffic runs the re-mimicry transforms and
 // pins the full Claude Code header surface. Prepared above `auth-retry` so a
-// 401 retry reuses the exact wire bytes and headers.
+// 401 retry reuses the exact wire body and headers.
 export const claudeCodePrepareStage = upstreamOpSpaces.anthropicMessages.stage.step({
   name: 'claude-code:anthropicMessages:prepare',
   request: {
@@ -38,8 +37,8 @@ export const claudeCodePrepareStage = upstreamOpSpaces.anthropicMessages.stage.s
   },
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
     },
     provides: {
       usageModelKey: optional,
@@ -86,10 +85,10 @@ export const claudeCodePrepareStage = upstreamOpSpaces.anthropicMessages.stage.s
       'http.url': ANTHROPIC_MESSAGES_ENDPOINT,
       'http.method': 'POST',
       'http.headers': outboundHeaders,
-      'http.body': encodeJsonBody(wireBody),
+      'http.body': { kind: 'json', value: wireBody },
     });
 
-    const emitUsageModelKey = upstreamModelId !== req.model.upstreamModelId && res.outcome.kind !== 'error';
+    const emitUsageModelKey = upstreamModelId !== req.model.upstreamModelId && res.response.ok;
     return {
       ...res,
       ...(emitUsageModelKey ? { usageModelKey: upstreamModelId } : {}),

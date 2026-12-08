@@ -3,19 +3,15 @@ import { kimiCodeJsonHeaders, kimiCodeUrl } from '../fetch.ts';
 import { selectKimiCodeModel } from '../model-selection.ts';
 import { detachKimiCodeProbes } from '../probe.ts';
 import {
-  kimiCodeChatSpeedDecoder,
-  kimiCodeMessagesSpeedDecoder,
+  kimiCodeChatSpeedStage,
+  kimiCodeMessagesSpeedStage,
   kimiCodeMessagesWireBody,
-  kimiCodeResponsesSpeedDecoder,
+  kimiCodeResponsesSpeedStage,
 } from '../speed.ts';
 import { err, ok, required, type Result } from '@floway-dev/pipeline';
-import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
-import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
-import { decodeOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
 import {
   composeUpstreamPipeline,
-  encodeJsonBody,
   jsonProtocolError,
   upstreamBaseSpace,
   type ProtocolError,
@@ -79,15 +75,15 @@ const kimiCodeActiveProbeStage = upstreamBaseSpace.stage.step({
     needs: { upstream: required },
   },
   response: {
-    needs: { http: required },
+    needs: { 'http.head': required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (res.http !== null) {
+    if (res['http.head'] !== null) {
       const config = parseSnapshotConfig(req.upstream);
       // Quota exhaustion (429) and plan restrictions (403) warrant a current read.
       // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
-      const forceUsage = res.http.status === 429 || res.http.status === 403;
+      const forceUsage = res['http.head'].status === 429 || res['http.head'].status === 403;
       detachKimiCodeProbes(req.upstream, config, scope, forceUsage);
     }
     return res;
@@ -108,7 +104,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
   openaiChatCompletions: composeUpstreamPipeline({
     op: 'openaiChatCompletions',
     name: 'kimi-code:openai-chat-completions',
-    before: [kimiCodeActiveProbeStage],
+    before: [kimiCodeActiveProbeStage, kimiCodeChatSpeedStage],
     prepare: req => {
       const config = parseSnapshotConfig(req.upstream);
       const fast = isFastServiceTier(req.payload.service_tier);
@@ -125,25 +121,16 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         url: kimiCodeUrl(config, '/chat/completions'),
         method: 'POST',
         headers: kimiCodeJsonHeaders(config),
-        body: encodeJsonBody(wireBody),
+        body: { kind: 'json', value: wireBody },
         ...(modelId !== req.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
-    },
-    decode: (bytes, signal, { model, payload }) => {
-      const expectedChoices = payload.n ?? 1;
-      if (isFastServiceTier(payload.service_tier)) {
-        const selection = selectKimiCodeModel(model, true);
-        const tier = selection?.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-        return kimiCodeChatSpeedDecoder(tier, expectedChoices)(bytes, signal);
-      }
-      return decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices });
     },
   }),
 
   openaiResponses: composeUpstreamPipeline({
     op: 'openaiResponses',
     name: 'kimi-code:openai-responses',
-    before: [kimiCodeActiveProbeStage],
+    before: [kimiCodeActiveProbeStage, kimiCodeResponsesSpeedStage],
     prepare: req => {
       const config = parseSnapshotConfig(req.upstream);
       const fast = isFastServiceTier(req.payload.service_tier);
@@ -160,24 +147,16 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         url: kimiCodeUrl(config, '/responses'),
         method: 'POST',
         headers: kimiCodeJsonHeaders(config),
-        body: encodeJsonBody(wireBody),
+        body: { kind: 'json', value: wireBody },
         ...(modelId !== req.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
-    },
-    decode: (bytes, signal, { model, payload }) => {
-      if (isFastServiceTier(payload.service_tier)) {
-        const selection = selectKimiCodeModel(model, true);
-        const tier = selection?.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-        return kimiCodeResponsesSpeedDecoder(tier)(bytes, signal);
-      }
-      return decodeOpenAIResponsesStream(bytes, { signal });
     },
   }),
 
   anthropicMessages: composeUpstreamPipeline({
     op: 'anthropicMessages',
     name: 'kimi-code:anthropic-messages',
-    before: [kimiCodeActiveProbeStage],
+    before: [kimiCodeActiveProbeStage, kimiCodeMessagesSpeedStage],
     prepare: req => {
       const config = parseSnapshotConfig(req.upstream);
       const selection = selectMessagesModel(req.model, req.payload.body.speed);
@@ -192,16 +171,9 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         url: kimiCodeUrl(config, '/messages'),
         method: 'POST',
         headers: kimiCodeJsonHeaders(config, req.payload.anthropicBeta),
-        body: encodeJsonBody(wireBody),
+        body: { kind: 'json', value: wireBody },
         ...(modelId !== req.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
-    },
-    decode: (bytes, signal, { payload }) => {
-      const speed = payload.body.speed;
-      if (speed === 'fast' || speed === 'standard') {
-        return kimiCodeMessagesSpeedDecoder(speed === 'fast' ? 'fast' : 'standard')(bytes, signal);
-      }
-      return decodeAnthropicMessagesStream(bytes, { signal });
     },
   }),
 
@@ -221,7 +193,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         url: kimiCodeUrl(config, '/messages/count_tokens'),
         method: 'POST',
         headers: kimiCodeJsonHeaders(config, req.payload.anthropicBeta),
-        body: encodeJsonBody(wireBody),
+        body: { kind: 'json', value: wireBody },
       });
     },
   }),

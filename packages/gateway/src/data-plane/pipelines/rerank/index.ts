@@ -14,7 +14,7 @@ import {
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
-  openaiApiErrorBytes,
+  openaiApiErrorPayload,
   performanceTelemetryForCandidate,
   recordScalarMetering,
   telemetryIdentityForCandidate,
@@ -28,6 +28,8 @@ import {
 import {
   compile,
   defineSpace,
+  err,
+  ok,
   optional,
   required,
   type CompiledPipeline,
@@ -46,7 +48,6 @@ import {
   type ParsedRerankRequest,
 } from '@floway-dev/protocols/rerank';
 import {
-  encodeJsonBody,
   jsonProtocolError,
   toInternalDebugError,
   type UpstreamPlugin,
@@ -58,7 +59,6 @@ interface RerankCoreResponse extends GatewayCoreOpResponse<'rerank'> {
   rerankUsage: RerankUsage;
 }
 
-const textDecoder = new TextDecoder();
 const rerankCoreSpace = defineSpace<
   GatewayCoreOpRequest<'rerank'>,
   RerankCoreResponse,
@@ -66,14 +66,6 @@ const rerankCoreSpace = defineSpace<
 >();
 
 const apiErrorProtocolError = localApiError;
-
-const parseRerankJson = (bytes: Uint8Array): unknown => {
-  try {
-    return JSON.parse(textDecoder.decode(bytes)) as unknown;
-  } catch {
-    throw new Error('Rerank request body must be valid JSON');
-  }
-};
 
 const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
   gatewayHttpSpaces.rerank.stage.step({
@@ -91,22 +83,26 @@ const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
       },
     },
     shortCircuit: {
-      'http.status': required,
-      'http.headers': required,
+      'http.head': required,
       'http.body': required,
     },
     execute: async (req, scope) => {
-      const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
+      const { 'http.url': _url, 'http.method': _method, 'http.body': body, ...rest } = req;
       let parsedRequest: ParsedRerankRequest;
       try {
-        parsedRequest = parseRerankRequest(sourceProtocol, parseRerankJson(rawBody ?? new Uint8Array(0)));
+        if (body.kind !== 'json') {
+          throw new Error('Rerank request body must be valid JSON');
+        }
+        parsedRequest = parseRerankRequest(sourceProtocol, body.value);
       } catch (error) {
         scope.services.dump?.error('gateway');
         const message = error instanceof Error ? error.message : String(error);
         return {
-          'http.status': 400,
-          'http.headers': [['content-type', 'application/json']] as [string, string][],
-          'http.body': openaiApiErrorBytes(message, 'api_error'),
+          'http.head': {
+            status: 400,
+            headers: [['content-type', 'application/json']] as [string, string][],
+          },
+          'http.body': { kind: 'json' as const, value: openaiApiErrorPayload(message, 'api_error') },
         };
       }
 
@@ -120,7 +116,7 @@ const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
 
 const encodeRerankHttpStage = createEncodeScalarHttpStage('rerank', {
   name: 'rerank:encode-http',
-  bodyEncoding: 'bytes',
+  bodyEncoding: 'buffered',
 });
 
 const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step({
@@ -135,8 +131,8 @@ const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step({
     },
   },
   shortCircuit: {
-    http: required,
-    outcome: required,
+    'http.head': required,
+    response: required,
   },
   execute: async (req, scope) => {
     const model = req.modelId;
@@ -156,7 +152,7 @@ const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step({
       const error = sawModel
         ? apiErrorProtocolError(400, `Model ${model} does not support rerank.`)
         : apiErrorProtocolError(404, `Model ${model} is not available on any configured upstream.`);
-      return { http: null, outcome: { kind: 'error', error } };
+      return { 'http.head': null, response: err(error) };
     }
 
     const routable = candidates.flatMap(candidate =>
@@ -167,8 +163,8 @@ const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step({
     if (routable.length === 0) {
       scope.services.dump?.error('gateway');
       return {
-        http: null,
-        outcome: { kind: 'error', error: apiErrorProtocolError(400, `Model ${model} does not support rerank.`) },
+        'http.head': null,
+        response: err(apiErrorProtocolError(400, `Model ${model} does not support rerank.`)),
       };
     }
 
@@ -180,11 +176,10 @@ const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step({
       }))];
       scope.services.dump?.error('gateway');
       return {
-        http: null,
-        outcome: {
-          kind: 'error',
-          error: apiErrorProtocolError(400, `Model ${model} does not support this rerank request: ${reasons.join('; ')}.`),
-        },
+        'http.head': null,
+        response: err(
+          apiErrorProtocolError(400, `Model ${model} does not support this rerank request: ${reasons.join('; ')}.`),
+        ),
       };
     }
 
@@ -204,8 +199,8 @@ const rerankMeteringStage = rerankCoreSpace.stage.step({
   },
   response: {
     needs: {
-      http: required,
-      outcome: required,
+      'http.head': required,
+      response: required,
       usageModelKey: optional,
       rerankUsage: optional,
     },
@@ -236,7 +231,7 @@ const rerankMeteringStage = rerankCoreSpace.stage.step({
 
     recordScalarMetering(scope, {
       telemetry: performanceTelemetryForCandidate(req.candidate, 'rerank', scope.services),
-      outcome: res.outcome,
+      response: res.response,
       entries,
       finishedAt: performance.now(),
     });
@@ -244,10 +239,11 @@ const rerankMeteringStage = rerankCoreSpace.stage.step({
   },
 });
 
-// Decodes upstream bytes, extracts rerank usage into a typed response field,
-// and performs cross-dialect response translation below metering. Cross-dialect
-// parse/validation/render failures become ordinary 502 upstream errors so
-// performance settles as failed while any already-parsed upstream usage is still billed.
+// Inspects buffered upstream responses, extracts rerank usage into a typed
+// response field, and performs cross-dialect response translation below
+// metering. Cross-dialect parse/validation/render failures become ordinary 502
+// upstream errors so performance settles as failed while any already-parsed
+// upstream usage is still billed.
 const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =>
   rerankCoreSpace.stage.step({
     name: `rerank:${sourceProtocol}:decode-response`,
@@ -259,39 +255,36 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
     },
     response: {
       needs: {
-        http: required,
-        outcome: required,
+        'http.head': required,
+        response: required,
       },
       provides: {
-        outcome: required,
+        response: required,
         rerankUsage: optional,
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      if (res.outcome.kind !== 'result') return res;
+      if (!res.response.ok) return res;
 
       const target = req.model.rerankTarget;
       if (target === undefined) {
         throw new Error(`Rerank model ${req.model.id} has no outbound target`);
       }
 
-      const bytes = res.outcome.value;
+      const body = res.response.value;
       const sameProtocol = sourceProtocol === target.protocol;
 
       if (sameProtocol) {
-        let upstreamBody: unknown;
-        try {
-          upstreamBody = JSON.parse(textDecoder.decode(bytes)) as unknown;
-        } catch (error) {
+        if (body.kind !== 'json') {
           scope.log.warn(
             `rerank: failed to parse same-protocol 2xx upstream body for ${sourceProtocol}; usage row will be request-only`,
-            { error },
+            { bodyKind: body.kind },
           );
           return { ...res, rerankUsage: {} };
         }
         try {
-          const measuredUsage = parseRerankUsage(target.protocol, upstreamBody);
+          const measuredUsage = parseRerankUsage(target.protocol, body.value);
           return { ...res, rerankUsage: measuredUsage };
         } catch (error) {
           scope.log.warn(
@@ -304,30 +297,29 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
 
       let measuredUsage: RerankUsage = {};
       try {
-        const upstreamBody = JSON.parse(textDecoder.decode(bytes)) as unknown;
-        measuredUsage = parseRerankUsage(target.protocol, upstreamBody);
-        const canonical = parseRerankResponse(target.protocol, upstreamBody);
+        if (body.kind !== 'json') {
+          throw new Error('Rerank response body must be valid JSON');
+        }
+        measuredUsage = parseRerankUsage(target.protocol, body.value);
+        const canonical = parseRerankResponse(target.protocol, body.value);
         const rendered = renderRerankResponse(sourceProtocol, target.protocol, canonical, req.payload);
         return {
           ...res,
-          outcome: { kind: 'result', value: encodeJsonBody(rendered) },
+          response: ok({ kind: 'json', value: rendered }),
           rerankUsage: measuredUsage,
         };
       } catch (error) {
-        const safeHeaders = res.http === null
+        const safeHeaders = res['http.head'] === null
           ? undefined
-          : filterResponseHeaders(res.http.headers, { stripContentType: true });
+          : filterResponseHeaders(res['http.head'].headers, { stripContentType: true });
         return {
           ...res,
-          outcome: {
-            kind: 'error',
-            error: jsonProtocolError(
-              502,
-              { error: toInternalDebugError(error) },
-              'upstream',
-              safeHeaders,
-            ),
-          },
+          response: err(jsonProtocolError(
+            502,
+            { error: toInternalDebugError(error) },
+            'upstream',
+            safeHeaders,
+          )),
           rerankUsage: measuredUsage,
         };
       }
