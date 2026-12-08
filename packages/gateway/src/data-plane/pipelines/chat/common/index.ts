@@ -47,7 +47,7 @@ export {
   createResolveAffinityStage,
   type AffinityResolveScope,
   type ResolveAffinityStageOptions,
-} from './resolve-affinity.ts';
+} from './stages/resolve-affinity.ts';
 export {
   createSidecarCodecFactory,
   encodeCBORValue,
@@ -69,10 +69,10 @@ export {
   shouldSerializeStreamItems,
 } from './stream-compatibility.ts';
 export {
-  createStreamCompletenessStage,
-  type StreamCompletenessStageOptions,
+  createEnforceStreamCompletenessStage,
+  type EnforceStreamCompletenessStageOptions,
   type StreamCompletenessTracker,
-} from './stream-completeness.ts';
+} from './stages/enforce-stream-completeness.ts';
 export { chatTargetPicker } from './target-picker.ts';
 export {
   createTranslateEdge,

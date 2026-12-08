@@ -5,7 +5,7 @@ import {
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 const fillEmptyNamespaceDescription = (tool: OpenAIResponsesTool): OpenAIResponsesTool =>
   tool.type === 'namespace' && tool.description === ''
@@ -29,7 +29,7 @@ export const createFillEmptyNamespaceDescriptionsStage = <Op extends ResponsesOp
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
   return space.stage.step({
-    name: `copilot:${op}:fill-empty-namespace-descriptions`,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:fill-empty-namespace-descriptions`,
     request: {
       needs: { payload: required },
       provides: { payload: required },

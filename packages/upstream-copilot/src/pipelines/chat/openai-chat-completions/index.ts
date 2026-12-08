@@ -1,42 +1,10 @@
-import { rawModelFor } from '../../../models.ts';
-import { composeCopilotBespokePipeline, copilotOpSpaces } from '../../dispatch.ts';
+import { composeCopilotBespokePipeline } from '../../dispatch.ts';
 import { abortOnToolArgumentWhitespaceStage } from './stages/abort-on-tool-argument-whitespace.ts';
 import { attachCacheControlMarkersStage } from './stages/attach-cache-control-markers.ts';
 import { compressImagesStage } from './stages/compress-images.ts';
+import { selectVariantStage } from './stages/select-variant.ts';
 import { setInitiatorHeaderStage } from './stages/set-initiator-header.ts';
 import { setVisionHeaderStage } from './stages/set-vision-header.ts';
-import { required } from '@floway-dev/pipeline';
-import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-
-const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx): string | undefined =>
-  body.reasoning_effort && body.reasoning_effort !== 'none' ? body.reasoning_effort : undefined;
-
-const space = copilotOpSpaces.openaiChatCompletions;
-
-const selectChatVariantStage = space.stage.step({
-  name: 'copilot:openai-chat-completions:select-variant',
-  request: {
-    needs: { model: required, payload: required },
-    provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
-  },
-  execute: async (req, scope) => {
-    // No accelerated-lane hint here on purpose. Copilot's /chat/completions
-    // accepts `service_tier` only to ignore it, answering
-    // `service_tier: "default"` even on a request that carried `priority`.
-    // Selecting a `-fast` raw variant from this entry point would have GitHub
-    // charge us the fast rates while the response reports the base tier, which
-    // is the one combination our billing cannot see through.
-    const rawModel = rawModelFor(req.model, 'openaiChatCompletions', {
-      reasoningEffort: chatReasoningEffort(req.payload),
-    });
-
-    return await scope.next({
-      ...req,
-      'copilot.rawModelId': rawModel.id,
-      'copilot.headers': [],
-    });
-  },
-});
 
 // Order matters: payload-mutating stages run first so the header stages see
 // the final outgoing payload, then the header stages populate `copilot.headers`
@@ -45,7 +13,7 @@ export const copilotOpenAIChatCompletionsPipeline = composeCopilotBespokePipelin
   op: 'openaiChatCompletions',
   name: 'copilot:openai-chat-completions',
   before: [
-    selectChatVariantStage,
+    selectVariantStage,
     compressImagesStage,
     abortOnToolArgumentWhitespaceStage,
     attachCacheControlMarkersStage,

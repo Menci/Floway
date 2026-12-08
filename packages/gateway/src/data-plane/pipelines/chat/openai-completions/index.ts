@@ -4,16 +4,16 @@ import {
   openaiCompletionsPanicResponse,
   openaiCompletionsUnsupportedModelError,
   type EncodeOpenAICompletionsHttpOptions,
-} from './encode-http.ts';
-import { parseOpenAICompletionsHttpStage } from './parse-http.ts';
+} from './stages/encode-http.ts';
+import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import { openaiCompletionsUsageOptions } from './usage.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterHttpCoreStage,
-  createFailoverStage,
-  createMeteringStage,
+  createEnterCoreStage,
+  createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRunFailoverStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -31,7 +31,7 @@ import {
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { openaiCompletionsPanicResponse } from './encode-http.ts';
+export { openaiCompletionsPanicResponse } from './stages/encode-http.ts';
 export { tokenUsageFromOpenAICompletionsUsage } from './usage.ts';
 export type { OpenAICompletionsDelivery } from '../../common/index.ts';
 
@@ -55,36 +55,32 @@ export const createOpenAICompletionsEntries = (
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       createResolveCandidatesStage('openaiCompletions', {
-        name: 'openai-completions:resolve-candidates',
         kind: 'chat',
         supports: candidate => candidate.model.endpoints.openaiCompletions !== undefined,
         missingModelError: openaiCompletionsMissingModelError,
         unsupportedModelError: openaiCompletionsUnsupportedModelError,
       }),
-      createFailoverStage('openaiCompletions', {
-        name: 'openai-completions:failover',
+      createRunFailoverStage('openaiCompletions', {
         source: 'candidates',
       }),
-      createMeteringStage('openaiCompletions', {
-        name: 'openai-completions:metering',
+      createRecordMeteringStage('openaiCompletions', {
         operation: 'text_completion',
         isInBandError: isOpenAICompletionsErrorEvent,
         usage: openaiCompletionsUsageOptions,
       }),
       createDispatchUpstreamStage('openaiCompletions', {
-        name: 'openai-completions:dispatch-upstream',
         billable: true,
       }).to(buildUpstreamTargetsForOp(deps.plugins, 'openaiCompletions')),
     ],
   });
 
-  const pipeline = gatewayHttpSpaces.openaiCompletions.compose('gateway:openai-completions', {
+  const pipeline = gatewayHttpSpaces.openaiCompletions.compose('gateway:openai-completions:http', {
     request: HTTP_PIPELINE_REQUEST,
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAICompletionsHttpStage,
       createEncodeOpenAICompletionsHttpStage(deps.encodeOptions),
-      createEnterHttpCoreStage('openaiCompletions').to({ core }),
+      createEnterCoreStage('openaiCompletions').to({ core }),
     ],
   });
 

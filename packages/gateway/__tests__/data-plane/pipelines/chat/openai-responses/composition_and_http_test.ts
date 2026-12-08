@@ -9,16 +9,14 @@ import {
   parseSseEvents,
   seedUpstreamModel,
 } from './fixtures.ts';
-import {
-  createEncodeOpenAIResponsesHttpStage,
-  openaiResponsesPanicResponse,
-} from '../../../../../src/data-plane/pipelines/chat/openai-responses/encode-http.ts';
+import { openaiResponsesPanicResponse } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/encode-http.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/items.ts';
 import { normalizeOpenAIResponsesUsageObject } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/usage.ts';
-import { parseOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/parse-http.ts';
+import { createEncodeOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/encode-http.ts';
+import { parseOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/parse-http.ts';
 import { gatewayHttpSpaces } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { compile, createStream, ok, required } from '@floway-dev/pipeline';

@@ -7,7 +7,7 @@ import {
 import {
   encodeWebSearchCitationPayload,
   encodeWebSearchResultPayload,
-} from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/stages/web-search-shim.ts';
+} from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/lib/web-search-shim.ts';
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,

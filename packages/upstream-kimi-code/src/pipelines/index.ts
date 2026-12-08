@@ -1,19 +1,16 @@
 import { parseKimiCodeUpstreamConfig, type KimiCodeUpstreamConfig } from '../config.ts';
 import { kimiCodeJsonHeaders, kimiCodeUrl } from '../fetch.ts';
 import { selectKimiCodeModel } from '../model-selection.ts';
-import { detachKimiCodeProbes } from '../probe.ts';
-import {
-  kimiCodeChatSpeedStage,
-  kimiCodeMessagesSpeedStage,
-  kimiCodeMessagesWireBody,
-  kimiCodeResponsesSpeedStage,
-} from '../speed.ts';
-import { err, ok, required, type Result } from '@floway-dev/pipeline';
+import { kimiCodeMessagesWireBody } from '../speed.ts';
+import { stampKimiCodeMessagesSpeedStage } from './chat/anthropic-messages/stages/stamp-speed.ts';
+import { stampKimiCodeChatServiceTierStage } from './chat/openai-chat-completions/stages/stamp-service-tier.ts';
+import { stampKimiCodeResponsesServiceTierStage } from './chat/openai-responses/stages/stamp-service-tier.ts';
+import { triggerKimiCodeActiveProbeStage } from './common/stages/trigger-active-probe.ts';
+import { err, ok, type Result } from '@floway-dev/pipeline';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import {
   composeUpstreamPipeline,
   jsonProtocolError,
-  upstreamBaseSpace,
   type ProtocolError,
   type UpstreamModel,
   type UpstreamPipelineMap,
@@ -69,27 +66,6 @@ const selectMessagesModel = (
   return ok(selection);
 };
 
-const kimiCodeActiveProbeStage = upstreamBaseSpace.stage.step({
-  name: 'kimi-code:active-probe',
-  request: {
-    needs: { upstream: required },
-  },
-  response: {
-    needs: { 'http.head': required },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next(req);
-    if (res['http.head'] !== null) {
-      const config = parseSnapshotConfig(req.upstream);
-      // Quota exhaustion (429) and plan restrictions (403) warrant a current read.
-      // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
-      const forceUsage = res['http.head'].status === 429 || res['http.head'].status === 403;
-      detachKimiCodeProbes(req.upstream, config, scope, forceUsage);
-    }
-    return res;
-  },
-});
-
 // Forward thinking and effort unchanged. Observed responses echo the id that
 // was requested, so neither this layer nor the caller can tell which model
 // actually served a request the service routed differently; the documented
@@ -104,7 +80,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
   openaiChatCompletions: composeUpstreamPipeline({
     op: 'openaiChatCompletions',
     name: 'kimi-code:openai-chat-completions',
-    before: [kimiCodeActiveProbeStage, kimiCodeChatSpeedStage],
+    before: [triggerKimiCodeActiveProbeStage, stampKimiCodeChatServiceTierStage],
     prepare: req => {
       const config = parseSnapshotConfig(req.upstream);
       const fast = isFastServiceTier(req.payload.service_tier);
@@ -130,7 +106,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
   openaiResponses: composeUpstreamPipeline({
     op: 'openaiResponses',
     name: 'kimi-code:openai-responses',
-    before: [kimiCodeActiveProbeStage, kimiCodeResponsesSpeedStage],
+    before: [triggerKimiCodeActiveProbeStage, stampKimiCodeResponsesServiceTierStage],
     prepare: req => {
       const config = parseSnapshotConfig(req.upstream);
       const fast = isFastServiceTier(req.payload.service_tier);
@@ -156,7 +132,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
   anthropicMessages: composeUpstreamPipeline({
     op: 'anthropicMessages',
     name: 'kimi-code:anthropic-messages',
-    before: [kimiCodeActiveProbeStage, kimiCodeMessagesSpeedStage],
+    before: [triggerKimiCodeActiveProbeStage, stampKimiCodeMessagesSpeedStage],
     prepare: req => {
       const config = parseSnapshotConfig(req.upstream);
       const selection = selectMessagesModel(req.model, req.payload.body.speed);

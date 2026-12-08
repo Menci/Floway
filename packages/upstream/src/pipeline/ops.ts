@@ -130,6 +130,24 @@ export type UpstreamProtocolResponse<Op extends UpstreamOp> =
   | ([UpstreamStreamEvent<Op>] extends [never] ? never : Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>)
   | UpstreamResult<Op>;
 
+export const UPSTREAM_OP_SLUG = Object.freeze({
+  openaiChatCompletions: 'openai-chat-completions',
+  openaiResponses: 'openai-responses',
+  openaiResponsesCompact: 'openai-responses-compact',
+  anthropicMessages: 'anthropic-messages',
+  anthropicMessagesCountTokens: 'anthropic-messages-count-tokens',
+  geminiGenerateContent: 'gemini-generate-content',
+  geminiGenerateContentCountTokens: 'gemini-generate-content-count-tokens',
+  openaiCompletions: 'openai-completions',
+  openaiEmbeddings: 'openai-embeddings',
+  openaiImagesGenerations: 'openai-images-generations',
+  openaiImagesEdits: 'openai-images-edits',
+  openaiAudioTranscriptions: 'openai-audio-transcriptions',
+  rerank: 'rerank',
+  decision: 'decision',
+  alphaSearch: 'alpha-search',
+} as const satisfies Record<UpstreamOp, string>);
+
 export type NonBillableUpstreamOp =
   | 'anthropicMessagesCountTokens'
   | 'geminiGenerateContentCountTokens'

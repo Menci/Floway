@@ -14,7 +14,7 @@ import {
   stripSafetySettingsFromPayload,
   stripUnsupportedPartFieldsFromPayload,
   stripUnsupportedToolsFromPayload,
-} from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/shape.ts';
+} from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/lib/shape.ts';
 import { createOpenAIChatCompletionsBody } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import {
   gatewayCoreSpaces,

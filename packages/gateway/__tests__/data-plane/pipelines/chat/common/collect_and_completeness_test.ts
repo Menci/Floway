@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { collectStream } from '../../../../../src/data-plane/pipelines/chat/common/collect.ts';
-import { createStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stream-completeness.ts';
+import { createEnforceStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/enforce-stream-completeness.ts';
 import {
   gatewayCoreSpaces,
   type GatewayCoreOpRequest,
@@ -126,7 +126,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('stream-completeness emits Err(incomplete) on truncated 2xx EOF and Err(aborted) when aborted', async () => {
     const env = createTestPipelineEnv();
     const space = gatewayCoreSpaces.anthropicMessages;
-    const completeness = createStreamCompletenessStage('anthropicMessages', {
+    const completeness = createEnforceStreamCompletenessStage('anthropicMessages', {
       missingTerminalMessage: 'Missing message_stop',
       createTracker: () => {
         let done = false;

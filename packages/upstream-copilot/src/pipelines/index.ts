@@ -9,7 +9,8 @@ import {
   copilotOpenAIResponsesCompactPipeline,
   copilotOpenAIResponsesPipeline,
 } from './chat/openai-responses/index.ts';
-import { copilotQuotaCaptureStage, parseCopilotSnapshotAuth } from './dispatch.ts';
+import { captureQuotaStage } from './common/stages/capture-quota.ts';
+import { parseCopilotSnapshotAuth } from './dispatch.ts';
 import { err, ok } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
@@ -60,7 +61,7 @@ const composeCopilotStandardPipeline = <Op extends BillableCopilotOp>(
   composeUpstreamPipeline({
     op: spec.op,
     name: spec.name,
-    before: [copilotQuotaCaptureStage],
+    before: [captureQuotaStage],
     prepare: async (req: UpstreamPipelineRequest<Op>, scope: UpstreamPrepareScope<UpstreamServices>) => {
       const serialized = spec.serialize(req.model, req.payload);
       const auth = parseCopilotSnapshotAuth(req.upstream);

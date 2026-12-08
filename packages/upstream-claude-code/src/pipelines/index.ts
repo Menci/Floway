@@ -1,11 +1,11 @@
-import { claudeCodeAuthAndRetryStage } from './chat/anthropic-messages/stages/auth-retry.ts';
+import { claudeCodeAuthenticateAndRetryStage } from './chat/anthropic-messages/stages/authenticate-and-retry.ts';
+import { claudeCodeDecodeProtocolResponseStage } from './chat/anthropic-messages/stages/decode-protocol-response.ts';
 import { claudeCodeObserveResponseStage } from './chat/anthropic-messages/stages/observe-response.ts';
-import { claudeCodeParseAnthropicMessagesResponseStage } from './chat/anthropic-messages/stages/parse-response.ts';
-import { claudeCodePrepareStage } from './chat/anthropic-messages/stages/prepare.ts';
+import { claudeCodePrepareRequestStage } from './chat/anthropic-messages/stages/prepare-request.ts';
 import {
-  createHeaderFilterStage,
-  httpTerminal,
-  parseHttpResponseStage,
+  createFilterHeadersStage,
+  readHttpResponseStage,
+  sendHttpStage,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
@@ -31,20 +31,20 @@ export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST = [
 ] as const;
 
 const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages', UpstreamServices> =>
-  upstreamOpSpaces.anthropicMessages.compose('claude-code:anthropicMessages', {
+  upstreamOpSpaces.anthropicMessages.compose('claude-code:anthropic-messages', {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      createHeaderFilterStage(
+      createFilterHeadersStage(
         CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST,
-        'claude-code:anthropicMessages:filter-headers',
+        'claude-code:anthropic-messages:filter-headers',
       ),
-      claudeCodePrepareStage,
-      claudeCodeAuthAndRetryStage,
+      claudeCodePrepareRequestStage,
+      claudeCodeAuthenticateAndRetryStage,
       claudeCodeObserveResponseStage,
-      claudeCodeParseAnthropicMessagesResponseStage,
-      parseHttpResponseStage,
-      httpTerminal,
+      claudeCodeDecodeProtocolResponseStage,
+      readHttpResponseStage,
+      sendHttpStage,
     ],
   });
 

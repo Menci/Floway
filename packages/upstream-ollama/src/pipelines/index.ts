@@ -1,13 +1,9 @@
-import { isOllamaAccountProbeDue, refreshOllamaAccount } from '../account-probe.ts';
 import { parseOllamaUpstreamConfig, type OllamaUpstreamConfig } from '../config.ts';
-import { readOllamaUpstreamState } from '../state.ts';
-import { isOllamaUsageEnabled, isOllamaUsageProbeDue, refreshOllamaUsageProbe } from '../usage-probe.ts';
-import { renameOutputCapStage } from './chat/openai-chat-completions/rename-output-cap.ts';
+import { renameOutputCapStage } from './chat/openai-chat-completions/stages/rename-output-cap.ts';
+import { armOllamaProbesStage } from './common/stages/arm-probes.ts';
 import {
-  required,
   secret,
   type HttpHeaders,
-  type Logger,
 } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
@@ -15,9 +11,7 @@ import {
   composeUpstreamPipeline,
   joinBaseAndPath,
   serializeModelFieldOpenAIAudioTranscriptionRequest,
-  upstreamBaseSpace,
   type UpstreamPipelineMap,
-  type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -39,70 +33,10 @@ export const ollamaHeaders = (
     : []),
 ];
 
-const runOllamaActiveProbes = async (
-  upstream: UpstreamSnapshot,
-  config: OllamaUpstreamConfig,
-  services: UpstreamServices,
-  log: Logger,
-): Promise<void> => {
-  const row = await services.repo.upstreams.getById(upstream.id);
-  if (row === null) return;
-  const state = readOllamaUpstreamState(row.state);
-  const now = Date.now();
-  const tasks: Promise<void>[] = [];
-  const fetcher = services.fetcher(upstream);
-
-  if (isOllamaUsageProbeDue(state, now)) {
-    tasks.push(
-      refreshOllamaUsageProbe(upstream.id, config, fetcher, services.repo)
-        .then(() => undefined)
-        .catch((error: unknown) => {
-          log.warn(`Failed to refresh Ollama usage for ${upstream.id}`, { error });
-        }),
-    );
-  }
-  if (isOllamaAccountProbeDue(state, now)) {
-    tasks.push(
-      refreshOllamaAccount(upstream.id, config, fetcher, services.repo)
-        .then(() => undefined)
-        .catch((error: unknown) => {
-          log.warn(`Failed to refresh Ollama account for ${upstream.id}`, { error });
-        }),
-    );
-  }
-  if (tasks.length > 0) await Promise.all(tasks);
-};
-
-// Cloud inference arms a paired usage/balance refresh (1m debounce) and account
-// identity probe (24h debounce) via detached work once an HTTP response lands —
-// including rate-limited responses so balances explaining the refusal surface.
-const armOllamaProbesStage = upstreamBaseSpace.stage.step({
-  name: 'ollama:arm-probes',
-  request: {
-    needs: { upstream: required },
-  },
-  response: {
-    needs: { 'http.head': required },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next(req);
-    if (res['http.head'] !== null) {
-      const config = configFromSnapshot(req.upstream);
-      if (isOllamaUsageEnabled(config)) {
-        const upstream = req.upstream;
-        scope.detach(async (services, log) => {
-          await runOllamaActiveProbes(upstream, config, services, log);
-        });
-      }
-    }
-    return res;
-  },
-});
-
 export const ollamaPipelines: UpstreamPipelineMap = {
   openaiChatCompletions: composeUpstreamPipeline({
     op: 'openaiChatCompletions',
-    name: 'ollama:openaiChatCompletions',
+    name: 'ollama:openai-chat-completions',
     before: [armOllamaProbesStage, renameOutputCapStage],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
@@ -117,7 +51,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
 
   openaiResponses: composeUpstreamPipeline({
     op: 'openaiResponses',
-    name: 'ollama:openaiResponses',
+    name: 'ollama:openai-responses',
     before: [armOllamaProbesStage],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
@@ -132,7 +66,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
 
   openaiResponsesCompact: composeUpstreamPipeline({
     op: 'openaiResponsesCompact',
-    name: 'ollama:openaiResponsesCompact',
+    name: 'ollama:openai-responses-compact',
     before: [armOllamaProbesStage],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
@@ -147,7 +81,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
 
   anthropicMessages: composeUpstreamPipeline({
     op: 'anthropicMessages',
-    name: 'ollama:anthropicMessages',
+    name: 'ollama:anthropic-messages',
     before: [armOllamaProbesStage],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
@@ -164,7 +98,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
   // active probe arming and omits usageModelKey.
   anthropicMessagesCountTokens: composeUpstreamPipeline({
     op: 'anthropicMessagesCountTokens',
-    name: 'ollama:anthropicMessagesCountTokens',
+    name: 'ollama:anthropic-messages-count-tokens',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -178,7 +112,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
 
   openaiCompletions: composeUpstreamPipeline({
     op: 'openaiCompletions',
-    name: 'ollama:openaiCompletions',
+    name: 'ollama:openai-completions',
     before: [armOllamaProbesStage],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
@@ -193,7 +127,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
 
   openaiEmbeddings: composeUpstreamPipeline({
     op: 'openaiEmbeddings',
-    name: 'ollama:openaiEmbeddings',
+    name: 'ollama:openai-embeddings',
     before: [armOllamaProbesStage],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
@@ -212,7 +146,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
   // https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/middleware/openai.go#L682-L789
   openaiAudioTranscriptions: composeUpstreamPipeline({
     op: 'openaiAudioTranscriptions',
-    name: 'ollama:openaiAudioTranscriptions',
+    name: 'ollama:openai-audio-transcriptions',
     before: [armOllamaProbesStage],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);

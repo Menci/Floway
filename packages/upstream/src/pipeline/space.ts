@@ -61,7 +61,7 @@ export const toUpstreamSnapshot = (record: UpstreamRecord): UpstreamSnapshot => 
 });
 
 export interface FetcherOptions {
-  // Set only by `httpTerminal` for inference HTTP calls so gateway `HttpCapture`
+  // Set only by `sendHttpStage` for inference HTTP calls so gateway `HttpCapture`
   // and TTFT stamping exclude auxiliary token exchanges and detached probes.
   readonly capture?: boolean;
 }

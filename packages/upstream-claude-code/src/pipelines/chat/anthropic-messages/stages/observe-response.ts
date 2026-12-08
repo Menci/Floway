@@ -85,12 +85,12 @@ const persistClaudeCodeTerminalAccountState = async (
   });
 };
 
-// Mounted directly above `parseResponse`: passively inspects parsed 400/403
-// `response.error` bodies for org-disabled/banned sentinels (zero stream cloning)
-// and parses `anthropic-ratelimit-unified-*` headers on 2xx/429 responses,
-// persisting both via `scope.detach`.
+// Mounted directly above `decode-protocol-response`: passively inspects parsed
+// 400/403 `response.error` bodies for org-disabled/banned sentinels (zero
+// stream cloning) and parses `anthropic-ratelimit-unified-*` headers on
+// 2xx/429 responses, persisting both via `scope.detach`.
 export const claudeCodeObserveResponseStage = upstreamOpSpaces.anthropicMessages.stage.step({
-  name: 'claude-code:anthropicMessages:observe-response',
+  name: 'claude-code:anthropic-messages:observe-response',
   request: {
     needs: {
       upstream: required,

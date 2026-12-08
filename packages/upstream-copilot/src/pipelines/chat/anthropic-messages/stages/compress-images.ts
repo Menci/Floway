@@ -10,7 +10,7 @@ import type {
   AnthropicMessagesToolResultContentBlock,
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 // Per-model image caps for the Claude (Anthropic Messages) egress, measured from the real
 // /v1/messages generation path (count_tokens misreports the downscale here).
@@ -126,7 +126,7 @@ export const createCompressImagesStage = <Op extends AnthropicMessagesOp>(
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
   return space.stage.step({
-    name: `copilot:${op}:compress-images`,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:compress-images`,
     request: {
       needs: { payload: required, model: required },
       provides: { payload: required },

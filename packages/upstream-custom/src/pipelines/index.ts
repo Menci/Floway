@@ -8,10 +8,9 @@ import {
   geminiGenerateContentPath,
   pathOverrideFor,
 } from '../fetch.ts';
+import { filterCustomIngressHeadersStage } from './common/stages/filter-ingress-headers.ts';
 import {
-  filterHeaders,
   getHeaders,
-  required,
   secret,
   type HttpHeaderEntry,
   type HttpHeaders,
@@ -25,7 +24,6 @@ import {
   joinBaseAndPath,
   serializeModelFieldOpenAIAudioTranscriptionRequest,
   serializeOpenAIImagesEditsRequest,
-  upstreamBaseSpace,
   type UpstreamPipelineMap,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -34,36 +32,6 @@ const configFromSnapshot = (upstream: UpstreamSnapshot): CustomUpstreamConfig =>
   if (upstream.kind !== 'custom') throw new Error(`Expected custom upstream record, got ${upstream.kind}`);
   return parseCustomUpstreamConfig(upstream.config);
 };
-
-// Admission only carries inbound headers whose value comes from the client
-// (`value === null`). A configured rule supplies its own value in `prepare`, so
-// the client's copy is neither admitted nor forwarded.
-export const filterCustomIngressHeadersStage = upstreamBaseSpace.stage.step({
-  name: 'custom:filter-headers',
-  request: {
-    needs: {
-      'http.headers': required,
-      upstream: required,
-    },
-    provides: {
-      'http.headers': required,
-    },
-  },
-  execute: async (req, scope) => {
-    const config = configFromSnapshot(req.upstream);
-    const allowed = new Set<string>();
-    for (const rule of config.ingressHeadersRules) {
-      if (rule.value === null) allowed.add(rule.key);
-    }
-    const filtered = allowed.size === 0
-      ? []
-      : filterHeaders(req['http.headers'], name => allowed.has(name.toLowerCase()));
-    return await scope.next({
-      ...req,
-      'http.headers': filtered,
-    });
-  },
-});
 
 export const resolveCustomHeaders = (
   config: CustomUpstreamConfig,
@@ -132,7 +100,7 @@ const geminiModelIdOf = (upstreamModelId: string): string => upstreamModelId.rep
 export const customPipelines: UpstreamPipelineMap = {
   openaiChatCompletions: composeUpstreamPipeline({
     op: 'openaiChatCompletions',
-    name: 'custom:openaiChatCompletions',
+    name: 'custom:openai-chat-completions',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -147,7 +115,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   openaiResponses: composeUpstreamPipeline({
     op: 'openaiResponses',
-    name: 'custom:openaiResponses',
+    name: 'custom:openai-responses',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -162,7 +130,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   openaiResponsesCompact: composeUpstreamPipeline({
     op: 'openaiResponsesCompact',
-    name: 'custom:openaiResponsesCompact',
+    name: 'custom:openai-responses-compact',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -177,7 +145,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   anthropicMessages: composeUpstreamPipeline({
     op: 'anthropicMessages',
-    name: 'custom:anthropicMessages',
+    name: 'custom:anthropic-messages',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -194,7 +162,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   anthropicMessagesCountTokens: composeUpstreamPipeline({
     op: 'anthropicMessagesCountTokens',
-    name: 'custom:anthropicMessagesCountTokens',
+    name: 'custom:anthropic-messages-count-tokens',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -211,7 +179,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   geminiGenerateContent: composeUpstreamPipeline({
     op: 'geminiGenerateContent',
-    name: 'custom:geminiGenerateContent',
+    name: 'custom:gemini-generate-content',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -228,7 +196,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   geminiGenerateContentCountTokens: composeUpstreamPipeline({
     op: 'geminiGenerateContentCountTokens',
-    name: 'custom:geminiGenerateContentCountTokens',
+    name: 'custom:gemini-generate-content-count-tokens',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -251,7 +219,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   openaiCompletions: composeUpstreamPipeline({
     op: 'openaiCompletions',
-    name: 'custom:openaiCompletions',
+    name: 'custom:openai-completions',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -266,7 +234,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   openaiEmbeddings: composeUpstreamPipeline({
     op: 'openaiEmbeddings',
-    name: 'custom:openaiEmbeddings',
+    name: 'custom:openai-embeddings',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -281,7 +249,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   openaiImagesGenerations: composeUpstreamPipeline({
     op: 'openaiImagesGenerations',
-    name: 'custom:openaiImagesGenerations',
+    name: 'custom:openai-images-generations',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -296,7 +264,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   openaiImagesEdits: composeUpstreamPipeline({
     op: 'openaiImagesEdits',
-    name: 'custom:openaiImagesEdits',
+    name: 'custom:openai-images-edits',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -311,7 +279,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   openaiAudioTranscriptions: composeUpstreamPipeline({
     op: 'openaiAudioTranscriptions',
-    name: 'custom:openaiAudioTranscriptions',
+    name: 'custom:openai-audio-transcriptions',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
@@ -362,7 +330,7 @@ export const customPipelines: UpstreamPipelineMap = {
 
   alphaSearch: composeUpstreamPipeline({
     op: 'alphaSearch',
-    name: 'custom:alphaSearch',
+    name: 'custom:alpha-search',
     before: [filterCustomIngressHeadersStage],
     prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);

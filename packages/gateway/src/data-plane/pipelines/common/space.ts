@@ -245,35 +245,3 @@ export const GATEWAY_CORE_RESPONSE = {
   'http.head': required,
   response: required,
 } as const;
-
-export const createEnterHttpCoreStage = <Op extends UpstreamOp>(
-  op: Op,
-  options?: { readonly name?: string },
-) => {
-  const httpSpace = gatewayHttpSpace(op);
-  const coreSpace = gatewayCoreSpace(op);
-  return httpSpace.stage.branch({
-    name: options?.name ?? `gateway:${op}:enter-core`,
-    request: GATEWAY_CORE_REQUEST,
-    to: {
-      core: {
-        space: coreSpace,
-        response: {
-          needs: GATEWAY_CORE_RESPONSE,
-          consumes: ['http.head'],
-          provides: {
-            'upstream.head': required,
-          },
-        },
-      },
-    },
-    execute: async (req, scope) => {
-      const res = await scope.to.core(req);
-      const { 'http.head': upstreamHead, ...rest } = res;
-      return {
-        ...rest,
-        'upstream.head': upstreamHead,
-      };
-    },
-  });
-};

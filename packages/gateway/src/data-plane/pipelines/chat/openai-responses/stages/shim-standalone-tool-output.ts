@@ -1,0 +1,58 @@
+import { gatewayCoreSpaces } from '../../../common/space.ts';
+import { lowerStandaloneToolOutputContent } from '../lib/items.ts';
+import { openaiResponsesInputProtocolError, openaiResponsesTarget } from '../space.ts';
+import { err, required } from '@floway-dev/pipeline';
+import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import { hasFlag } from '@floway-dev/upstream';
+
+// Lowers `function_call_output` items without `call_id` to `<external_{name}>`
+// user messages when the target is not OpenAI Responses or when
+// `openai-responses-standalone-tool-output-shim` is enabled.
+// https://github.com/openai/codex/blob/8011b92bc82d4cc1b6dc3f35c0cd28768c797c97/codex-rs/context-fragments/src/additional_context.rs#L35-L46
+// https://github.com/openai/codex/issues/42088
+export const standaloneToolOutputShimStage = gatewayCoreSpaces.openaiResponses.stage.step({
+  name: 'gateway:openai-responses:shim-standalone-tool-output',
+  request: {
+    needs: {
+      model: required,
+      payload: required,
+    },
+    provides: {
+      payload: required,
+    },
+  },
+  shortCircuit: {
+    'http.head': required,
+    response: required,
+  },
+  execute: async (req, scope) => {
+    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    if (targetApi === 'openaiResponses' && !hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
+      return await scope.next(req);
+    }
+    if (!req.payload.input.some(item => item.type === 'function_call_output' && item.call_id == null)) {
+      return await scope.next(req);
+    }
+
+    const loweredInput: CanonicalOpenAIResponsesInputItem[] = [];
+    for (const [index, item] of req.payload.input.entries()) {
+      if (item.type !== 'function_call_output' || item.call_id != null) {
+        loweredInput.push(item);
+        continue;
+      }
+      const lowered = lowerStandaloneToolOutputContent(item, index);
+      if (!lowered.ok) {
+        return {
+          'http.head': null,
+          response: err(openaiResponsesInputProtocolError({ message: lowered.message, param: lowered.param })),
+        };
+      }
+      loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
+    }
+
+    return await scope.next({
+      ...req,
+      payload: { ...req.payload, input: loweredInput },
+    });
+  },
+});

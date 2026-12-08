@@ -4,47 +4,18 @@ import {
   upstreamStreamErrorToError,
 } from '../../common/http-encode.ts';
 import type {
-  GatewayServices,
   OpenAIResponsesCompactDelivery,
   OpenAIResponsesHttpDelivery,
 } from '../../common/index.ts';
 import { chatTargetPicker } from '../common/target-picker.ts';
-import { defineSpace, type HttpHeaders, type Result } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   jsonProtocolError,
-  type HttpResponseHead,
   type ProtocolError,
-  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 export { isAbortedUpstreamStreamError, upstreamStreamErrorToError };
 export type { OpenAIResponsesCompactDelivery, OpenAIResponsesHttpDelivery };
-
-export interface OpenAIResponsesWebSocketDelivery {
-  readonly createdAt: number;
-}
-
-export interface OpenAIResponsesWebSocketEdgeRequest {
-  'http.headers': HttpHeaders;
-  modelId: string;
-  payload: CanonicalOpenAIResponsesPayload;
-  delivery: OpenAIResponsesWebSocketDelivery;
-  'ws.responseId': string;
-  'ws.sessionId': string;
-}
-
-export interface OpenAIResponsesWebSocketEdgeResponse {
-  'http.head': HttpResponseHead | null;
-  response: Result<UpstreamProtocolResponse<'openaiResponses'>, ProtocolError>;
-}
-
-export const openaiResponsesWebSocketEdgeSpace = defineSpace<
-  OpenAIResponsesWebSocketEdgeRequest,
-  OpenAIResponsesWebSocketEdgeResponse,
-  GatewayServices
->();
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.

@@ -1,6 +1,6 @@
 import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
 import { required, type Step } from '@floway-dev/pipeline';
-import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 const ALLOWED_ANTHROPIC_BETAS = new Set([
   'interleaved-thinking-2025-05-14',
@@ -23,7 +23,7 @@ export const createNormalizeAnthropicBetaStage = <Op extends AnthropicMessagesOp
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
   return space.stage.step({
-    name: `copilot:${op}:normalize-anthropic-beta`,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:normalize-anthropic-beta`,
     request: {
       needs: { payload: required },
       provides: { payload: required },

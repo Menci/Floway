@@ -1,6 +1,6 @@
 import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
 import { required, type Step } from '@floway-dev/pipeline';
-import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
@@ -21,7 +21,7 @@ export const createStripServiceTierStage = <Op extends ResponsesOp>(
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
   return space.stage.step({
-    name: `copilot:${op}:strip-service-tier`,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:strip-service-tier`,
     request: {
       needs: { payload: required },
       provides: { payload: required },

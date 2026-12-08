@@ -8,7 +8,7 @@ import { filterHeaders, required, type Step } from '@floway-dev/pipeline';
 
 export type InboundHeaderMatcher = string | RegExp;
 
-export const createHeaderFilterStage = (
+export const createFilterHeadersStage = (
   allowlist: readonly InboundHeaderMatcher[],
   name = 'upstream:filter-headers',
 ): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> => {

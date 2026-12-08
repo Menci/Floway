@@ -1,94 +1,84 @@
 import {
-  analyzeOpenAIResponsesAffinity,
-  openaiResponsesAffinityEgressStage,
-} from './affinity-egress.ts';
-import {
-  compactTriggerShimStage,
   createOpenAIResponsesCompactEntry,
-} from './compact.ts';
-import {
-  encodeOpenAIResponsesHttpStage,
-  openaiResponsesPanicResponse,
-} from './encode-http.ts';
+  type CreateOpenAIResponsesCompactEntryDeps,
+} from './compact/index.ts';
+import { analyzeOpenAIResponsesAffinity } from './lib/affinity.ts';
+import { openaiResponsesPanicResponse } from './lib/encode-http.ts';
 import { billableUsageFromOpenAIResponsesEvent } from './lib/usage.ts';
-import { parseOpenAIResponsesHttpStage } from './parse-http.ts';
 import {
-  agentMessageShimStage,
-  applyAliasRulesStage,
-  applyRoleCompatibilityStage,
-  disableReasoningOnForcedToolChoiceStage,
-  forceStoreFalseStage,
-  normalizeAssistantInputStage,
-  normalizeEmptyToolsToolChoiceStage,
-  normalizeUsageStage,
-  nullUnresolvedFunctionCallNamespaceStage,
-  serializeStreamItemsStage,
-  standaloneToolOutputShimStage,
-  stripPromptCacheKeyStage,
-  vendorDeepSeekNormalizeStage,
-  vendorQwenNormalizeStage,
-} from './shape.ts';
-import {
-  openaiResponsesInputProtocolError,
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesTarget,
   openaiResponsesUnsupportedModelError,
 } from './space.ts';
-import { collaborationShimStage } from './stages/collaboration-shim.ts';
+import { openaiResponsesAffinityEgressStage } from './stages/apply-affinity-egress.ts';
+import { applyAliasRulesStage } from './stages/apply-alias-rules.ts';
+import { applyRoleCompatibilityStage } from './stages/apply-role-compatibility.ts';
+import { disableReasoningOnForcedToolChoiceStage } from './stages/disable-reasoning-on-forced-tool-choice.ts';
+import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
+import { enterOpenAIResponsesBodyStage } from './stages/enter-body.ts';
+import { forceStoreFalseStage } from './stages/force-store-false.ts';
+import { openaiResponsesHttpSessionStage } from './stages/manage-session.ts';
+import { normalizeAssistantInputStage } from './stages/normalize-assistant-input.ts';
+import { normalizeEmptyToolsToolChoiceStage } from './stages/normalize-empty-tools-tool-choice.ts';
+import { normalizeUsageStage } from './stages/normalize-usage.ts';
+import { vendorDeepSeekNormalizeStage } from './stages/normalize-vendor-deepseek.ts';
+import { vendorQwenNormalizeStage } from './stages/normalize-vendor-qwen.ts';
+import { nullUnresolvedFunctionCallNamespaceStage } from './stages/null-unresolved-function-call-namespace.ts';
+import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
+import { routeOpenAIResponsesBodyStage } from './stages/route-body.ts';
 import {
   createOpenAIResponsesHostedToolsStage,
   type HostedToolsSubRequestEntries,
-} from './stages/hosted-tools/index.ts';
-import { openaiResponsesHttpSessionStage } from './stages/session.ts';
+} from './stages/run-hosted-tools/index.ts';
+import { serializeStreamItemsStage } from './stages/serialize-stream-items.ts';
+import { agentMessageShimStage } from './stages/shim-agent-message.ts';
+import { collaborationShimStage } from './stages/shim-collaboration.ts';
+import { compactTriggerShimStage } from './stages/shim-compact-trigger.ts';
+import { standaloneToolOutputShimStage } from './stages/shim-standalone-tool-output.ts';
+import { stripPromptCacheKeyStage } from './stages/strip-prompt-cache-key.ts';
 import {
   createOpenAIResponsesWebSocketEntry,
   createOpenAIResponsesWebSocketHandler,
   type OpenAIResponsesWebSocketEntry,
   type OpenAIResponsesWebSocketHandlerDeps,
-} from './websocket.ts';
+} from './websocket/index.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
-import { buildUpstreamTargetsForOp, createDispatchUpstreamStage } from '../../common/dispatch-upstream.ts';
-import { createFailoverStage } from '../../common/failover.ts';
-import { HTTP_PIPELINE_REQUEST, HTTP_PIPELINE_RESPONSE } from '../../common/http-encode.ts';
-import type { HttpPipelineRequest, HttpPipelineResponse } from '../../common/http-host.ts';
 import {
-  createMeteringStage,
-  requestOnlyUsageEntry,
-  usageEntryFromTokenUsage,
-} from '../../common/metering.ts';
-import { createResolveCandidatesStage } from '../../common/resolve-candidates.ts';
-import {
-  createEnterHttpCoreStage,
+  buildUpstreamTargetsForOp,
+  createDispatchUpstreamStage,
+  createEnterCoreStage,
+  createRecordMeteringStage,
+  createResolveCandidatesStage,
+  createRunFailoverStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
+  requestOnlyUsageEntry,
+  usageEntryFromTokenUsage,
   type GatewayServices,
-} from '../../common/space.ts';
-import { isOpenAIResponsesFirstOutputToken } from '../common/first-output-token.ts';
-import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
+} from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
+  createEnforceStreamCompletenessStage,
+  createResolveAffinityStage,
+  isOpenAIResponsesFirstOutputToken,
   type ChatBodyPipeline,
   type ChatPeerBodies,
-} from '../common/space.ts';
-import { createStreamCompletenessStage } from '../common/stream-completeness.ts';
-import { createTranslateEdge, executePairwiseTranslation } from '../common/translate.ts';
+} from '../common/index.ts';
 import { compile, type CompiledPipeline } from '@floway-dev/pipeline';
-import type { BillableUsage, ProtocolFrame } from '@floway-dev/protocols/common';
-import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import type { BillableUsage } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesErrorEvent,
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  routeOpenAIResponsesViaAnthropicMessages,
-  routeOpenAIResponsesViaGeminiGenerateContent,
-  routeOpenAIResponsesViaOpenAIChatCompletions,
-} from '@floway-dev/translate';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface OpenAIResponsesPipelineDeps {
@@ -118,8 +108,7 @@ export const createOpenAIResponsesEgress = (
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      createMeteringStage('openaiResponses', {
-        name: 'openai-responses:metering',
+      createRecordMeteringStage('openaiResponses', {
         operation: 'chat',
         isFirstOutputToken: isOpenAIResponsesFirstOutputToken,
         isInBandError: event => event.type === 'error' || event.type === 'response.failed',
@@ -148,8 +137,7 @@ export const createOpenAIResponsesEgress = (
       normalizeUsageStage,
       vendorDeepSeekNormalizeStage,
       vendorQwenNormalizeStage,
-      createStreamCompletenessStage('openaiResponses', {
-        name: 'openai-responses:stream-completeness',
+      createEnforceStreamCompletenessStage('openaiResponses', {
         missingTerminalMessage: OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
         createTracker: () => {
           let complete = false;
@@ -164,91 +152,10 @@ export const createOpenAIResponsesEgress = (
         },
       }),
       createDispatchUpstreamStage('openaiResponses', {
-        name: 'openai-responses:dispatch-upstream',
         billable: true,
       }).to(buildUpstreamTargetsForOp(plugins, 'openaiResponses')),
     ],
   });
-
-const dispatchTargetStage = gatewayCoreSpaces.openaiResponses.stage.branch({
-  name: 'openai-responses:route-body',
-  request: CHAT_BODY_REQUEST,
-  shortCircuit: CHAT_BODY_RESPONSE,
-  to: {
-    self: {
-      response: {
-        needs: CHAT_BODY_RESPONSE,
-      },
-    },
-    anthropicMessages: createTranslateEdge('anthropicMessages'),
-    geminiGenerateContent: createTranslateEdge('geminiGenerateContent'),
-    openaiChatCompletions: createTranslateEdge('openaiChatCompletions'),
-  },
-  execute: async (req, scope) => {
-    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
-    if (targetApi === 'openaiResponses') {
-      return await scope.to.self(req);
-    }
-
-    if (targetApi === 'anthropicMessages') {
-      const translated = await executePairwiseTranslation({
-        sourceApi: 'openaiResponses',
-        targetApi: 'anthropicMessages',
-        candidate: req.candidate,
-        payload: req.payload,
-        scope,
-        translate: async (payload, options) => {
-          const trip = await routeOpenAIResponsesViaAnthropicMessages({ ...payload, stream: true as const }, options);
-          if (trip.type === 'input-error') return trip;
-          return { ...trip, target: { body: trip.target, anthropicBeta: [] } };
-        },
-        renderInputError: error => openaiResponsesInputProtocolError(error),
-        callTarget: targetPayload => scope.to.anthropicMessages({ ...req, payload: targetPayload }),
-      });
-      return translated.response;
-    }
-
-    if (targetApi === 'geminiGenerateContent') {
-      const translated = await executePairwiseTranslation({
-        sourceApi: 'openaiResponses',
-        targetApi: 'geminiGenerateContent',
-        candidate: req.candidate,
-        payload: req.payload,
-        scope,
-        translate: async (payload, options) => {
-          const trip = await routeOpenAIResponsesViaGeminiGenerateContent({ ...payload, stream: true as const }, options);
-          if (trip.type === 'input-error') return trip;
-          const { model: _model, ...target } = trip.target;
-          return { ...trip, target };
-        },
-        renderInputError: error => openaiResponsesInputProtocolError(error),
-        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
-      });
-      return translated.response;
-    }
-
-    const translated = await executePairwiseTranslation({
-      sourceApi: 'openaiResponses',
-      targetApi: 'openaiChatCompletions',
-      candidate: req.candidate,
-      payload: req.payload,
-      scope,
-      translate: async (payload, options) => {
-        const trip = await routeOpenAIResponsesViaOpenAIChatCompletions({ ...payload, stream: true as const }, options);
-        if (trip.type === 'input-error') return trip;
-        // `readOpenAIChatCompletionsEvents` handles `OpenAIChatCompletionsErrorEvent`
-        // (`chunk.error`) at runtime; widen only the target stream frame signature.
-        return {
-          ...trip,
-          events: frames => trip.events(frames as AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>),
-        };
-      },
-      renderInputError: error => openaiResponsesInputProtocolError(error),
-      callTarget: targetPayload => scope.to.openaiChatCompletions({ ...req, payload: targetPayload }),
-    });
-    return translated.response;
-  },
-});
 
 export const createOpenAIResponsesBody = (
   deps: OpenAIResponsesPipelineDeps,
@@ -268,7 +175,7 @@ export const createOpenAIResponsesBody = (
       disableReasoningOnForcedToolChoiceStage,
       normalizeEmptyToolsToolChoiceStage,
       stripPromptCacheKeyStage,
-      dispatchTargetStage.to({
+      routeOpenAIResponsesBodyStage.to({
         self: egress,
         anthropicMessages: deps.peerBodies.anthropicMessages,
         geminiGenerateContent: deps.peerBodies.geminiGenerateContent,
@@ -277,19 +184,6 @@ export const createOpenAIResponsesBody = (
     ],
   });
 };
-
-const enterBodyStage = gatewayCoreSpaces.openaiResponses.stage.branch({
-  name: 'openai-responses:enter-body',
-  request: CHAT_BODY_REQUEST,
-  to: {
-    body: {
-      response: {
-        needs: CHAT_BODY_RESPONSE,
-      },
-    },
-  },
-  execute: async (req, scope) => await scope.to.body(req),
-});
 
 export const createOpenAIResponsesEntries = (
   deps: OpenAIResponsesEntriesDeps,
@@ -301,39 +195,34 @@ export const createOpenAIResponsesEntries = (
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       createResolveCandidatesStage('openaiResponses', {
-        name: 'openai-responses:resolve-candidates',
         kind: 'chat',
         supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
         missingModelError: openaiResponsesMissingModelError,
         unsupportedModelError: openaiResponsesUnsupportedModelError,
       }),
       createResolveAffinityStage('openaiResponses', {
-        name: 'openai-responses:resolve-affinity',
         analyze: async (payload, scope) =>
           await analyzeOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
         pickTargetApi: endpoints => openaiResponsesTarget.pick(endpoints),
         routingUnavailableError: openaiResponsesRoutingUnavailableError,
       }),
-      createFailoverStage('openaiResponses', {
-        name: 'openai-responses:failover',
+      createRunFailoverStage('openaiResponses', {
         source: 'attemptTargets',
       }),
       openaiResponsesAffinityEgressStage,
       serializeStreamItemsStage,
-      enterBodyStage.to({ body }),
+      enterOpenAIResponsesBodyStage.to({ body }),
     ],
   });
 
-  const httpPipeline = gatewayHttpSpaces.openaiResponses.compose('gateway:openai-responses', {
+  const httpPipeline = gatewayHttpSpaces.openaiResponses.compose('gateway:openai-responses:http', {
     request: HTTP_PIPELINE_REQUEST,
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIResponsesHttpStage,
       encodeOpenAIResponsesHttpStage,
       openaiResponsesHttpSessionStage,
-      createEnterHttpCoreStage('openaiResponses', {
-        name: 'openai-responses:enter-core',
-      }).to({ core: httpCore }),
+      createEnterCoreStage('openaiResponses').to({ core: httpCore }),
     ],
   });
 
@@ -350,26 +239,15 @@ export const createOpenAIResponsesEntries = (
   };
 };
 
+export { createOpenAIResponsesCompactEntry, type CreateOpenAIResponsesCompactEntryDeps };
+export { openaiResponsesCompactAffinityEgressStage } from './compact/stages/apply-affinity-egress.ts';
+export { openaiResponsesCompactSessionStage } from './compact/stages/manage-session.ts';
 export {
   analyzeOpenAIResponsesAffinity,
   applyOpenAIResponsesAffinityToCompaction,
-  openaiResponsesAffinityEgressStage,
-  openaiResponsesCompactAffinityEgressStage,
   wrapOpenAIResponsesAffinityStream,
-} from './affinity-egress.ts';
-export {
-  compactTriggerShimStage,
-  createOpenAIResponsesCompactEntry,
-  type CreateOpenAIResponsesCompactEntryDeps,
-} from './compact.ts';
-export {
-  createEncodeOpenAIResponsesHttpStage,
-  encodeOpenAIResponsesHttpStage,
-  OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS,
-  openaiResponsesPanicResponse,
-  openAIResponsesErrorHttpStatus,
-  type EncodeOpenAIResponsesHttpOptions,
-} from './encode-http.ts';
+} from './lib/affinity.ts';
+export { hasCollaborationNamespace } from './lib/collaboration-shim.ts';
 export {
   completeOpenAIResponsesCompaction,
   containsCompactionTrigger,
@@ -378,10 +256,16 @@ export {
   SUMMARY_PREFIX,
 } from './lib/compact.ts';
 export {
+  OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS,
+  openAIResponsesErrorHttpStatus,
+  openaiResponsesPanicResponse,
+} from './lib/encode-http.ts';
+export {
   createOpenAIResponsesResponseId,
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from './lib/items.ts';
+export { parseOpenAIResponsesJsonBody } from './lib/parse-http.ts';
 export {
   completeOpenAIResponsesEventResource,
   completeResponseResource,
@@ -399,35 +283,31 @@ export {
   sumOpenAIResponsesUsage,
 } from './lib/usage.ts';
 export {
-  parseOpenAIResponsesHttpStage,
-  parseOpenAIResponsesJsonBody,
-} from './parse-http.ts';
-export {
   openaiResponsesInputProtocolError,
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesTarget,
   openaiResponsesUnsupportedModelError,
-  openaiResponsesWebSocketEdgeSpace,
   type OpenAIResponsesCompactDelivery,
   type OpenAIResponsesHttpDelivery,
   type OpenAIResponsesInputErrorDetails,
-  type OpenAIResponsesWebSocketDelivery,
-  type OpenAIResponsesWebSocketEdgeRequest,
-  type OpenAIResponsesWebSocketEdgeResponse,
 } from './space.ts';
-export { collaborationShimStage, hasCollaborationNamespace } from './stages/collaboration-shim.ts';
+export { openaiResponsesAffinityEgressStage } from './stages/apply-affinity-egress.ts';
+export {
+  createEncodeOpenAIResponsesHttpStage,
+  encodeOpenAIResponsesHttpStage,
+  type EncodeOpenAIResponsesHttpOptions,
+} from './stages/encode-http.ts';
+export { openaiResponsesHttpSessionStage } from './stages/manage-session.ts';
+export { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 export {
   createOpenAIResponsesHostedToolsStage,
   type CreateHostedToolsStageOptions,
   type HostedToolRegistration,
   type HostedToolsSubRequestEntries,
-} from './stages/hosted-tools/index.ts';
-export {
-  openaiResponsesCompactSessionStage,
-  openaiResponsesHttpSessionStage,
-  openaiResponsesWebSocketSessionStage,
-} from './stages/session.ts';
+} from './stages/run-hosted-tools/index.ts';
+export { collaborationShimStage } from './stages/shim-collaboration.ts';
+export { compactTriggerShimStage } from './stages/shim-compact-trigger.ts';
 export {
   createOpenAIResponsesWebSocketEntry,
   createOpenAIResponsesWebSocketHandler,
@@ -441,4 +321,11 @@ export {
   type OpenAIResponsesWebSocketResponse,
   type OpenAIResponsesWebSocketSocket,
   type OpenAIResponsesWebSocketUpgradeResolver,
-} from './websocket.ts';
+} from './websocket/index.ts';
+export {
+  openaiResponsesWebSocketEdgeSpace,
+  type OpenAIResponsesWebSocketDelivery,
+  type OpenAIResponsesWebSocketEdgeRequest,
+  type OpenAIResponsesWebSocketEdgeResponse,
+} from './websocket/space.ts';
+export { openaiResponsesWebSocketSessionStage } from './websocket/stages/manage-session.ts';

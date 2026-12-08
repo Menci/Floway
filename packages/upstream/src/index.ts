@@ -129,6 +129,7 @@ export type {
   ComposeUpstreamPipelineOptions,
   PreparedUpstreamHttpRequest,
   PrepareUpstreamRequestResult,
+  UpstreamPrepareFn,
   UpstreamPrepareScope,
 } from './pipeline/compose.ts';
 
@@ -151,7 +152,7 @@ export type {
   UpstreamHttpResponseBody,
 } from './pipeline/http.ts';
 
-export { NON_BILLABLE_UPSTREAM_OPS } from './pipeline/ops.ts';
+export { NON_BILLABLE_UPSTREAM_OPS, UPSTREAM_OP_SLUG } from './pipeline/ops.ts';
 export type {
   AnthropicMessagesUpstreamPayload,
   NonBillableUpstreamOp,
@@ -188,25 +189,28 @@ export type {
   UpstreamSnapshot,
 } from './pipeline/space.ts';
 
-export { createHeaderFilterStage } from './pipeline/stages/filter-headers.ts';
+export {
+  createDecodeProtocolResponseStage,
+  decodeProtocolResponseStages,
+} from './pipeline/stages/decode-protocol-response.ts';
+export type {
+  DecodeProtocolResponseHandlers,
+  DecodeProtocolResponseStageMap,
+  DecodeProtocolScalarContext,
+  DecodeProtocolScalarFn,
+  DecodeProtocolStreamContext,
+  DecodeProtocolStreamFn,
+  UpstreamScalarHttpBody,
+} from './pipeline/stages/decode-protocol-response.ts';
+
+export { createFilterHeadersStage } from './pipeline/stages/filter-headers.ts';
 export type { InboundHeaderMatcher } from './pipeline/stages/filter-headers.ts';
 
-export { headersToWireLines, httpTerminal } from './pipeline/stages/http-terminal.ts';
+export { createPrepareRequestStage } from './pipeline/stages/prepare-request.ts';
 
-export { parseHttpResponseStage } from './pipeline/stages/parse-http-response.ts';
+export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 
-export {
-  decodeUpstreamSseStream,
-  resolveUpstream2xxBody,
-  unexpectedNonSseError,
-  upstreamParseResponseStages,
-  upstreamSynthesisError,
-} from './pipeline/stages/parse-response.ts';
-export type {
-  ResolvedUpstream2xxBody,
-  UpstreamParseResponseStageMap,
-  UpstreamSseFrameDecoder,
-} from './pipeline/stages/parse-response.ts';
+export { headersToWireLines, sendHttpStage } from './pipeline/stages/send-http.ts';
 
 export type { UpstreamGetModelsOptions, UpstreamPlugin } from './plugin.ts';
 

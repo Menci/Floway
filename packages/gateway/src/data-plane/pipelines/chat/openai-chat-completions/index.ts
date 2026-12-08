@@ -1,29 +1,30 @@
-import { openaiChatCompletionsAffinityEgressStage } from './affinity-egress.ts';
+import { analyzeOpenAIChatCompletionsAffinity } from './lib/affinity.ts';
 import {
-  createEncodeOpenAIChatCompletionsHttpStage,
-  openaiChatCompletionsInputError,
   openaiChatCompletionsMissingModelError,
   openaiChatCompletionsPanicResponse,
   openaiChatCompletionsRoutingUnavailableError,
   openaiChatCompletionsUnsupportedModelError,
-  type EncodeOpenAIChatCompletionsHttpOptions,
-} from './encode-http.ts';
-import { parseOpenAIChatCompletionsHttpStage } from './parse-http.ts';
+} from './lib/encode-http.ts';
+import { openaiChatCompletionsTarget } from './lib/shape.ts';
+import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
+import { applyOpenAIChatCompletionsAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import {
-  analyzeOpenAIChatCompletionsAffinity,
-  openaiChatCompletionsNormalizeUsageStage,
-  openaiChatCompletionsShapeBodyStage,
-  openaiChatCompletionsShapeEgressStage,
-  openaiChatCompletionsTarget,
-  openaiChatCompletionsUsageOptions,
-} from './shape.ts';
+  createEncodeOpenAIChatCompletionsHttpStage,
+  type EncodeOpenAIChatCompletionsHttpOptions,
+} from './stages/encode-http.ts';
+import { enterOpenAIChatCompletionsBodyStage } from './stages/enter-body.ts';
+import { normalizeOpenAIChatCompletionsUsageStage } from './stages/normalize-usage.ts';
+import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
+import { routeOpenAIChatCompletionsBodyStage } from './stages/route-body.ts';
+import { shapeOpenAIChatCompletionsBodyStage } from './stages/shape-body.ts';
+import { shapeOpenAIChatCompletionsEgressStage } from './stages/shape-egress.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterHttpCoreStage,
-  createFailoverStage,
-  createMeteringStage,
+  createEnterCoreStage,
+  createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRunFailoverStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -38,8 +39,6 @@ import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
   createResolveAffinityStage,
-  createTranslateEdge,
-  executePairwiseTranslation,
   isOpenAIChatCompletionsFirstOutputToken,
   type ChatBodyPipeline,
   type ChatPeerBodies,
@@ -48,27 +47,12 @@ import {
   compile,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import {
-  isOpenAIChatCompletionsErrorEvent,
-  type OpenAIChatCompletionsStreamEventEx,
-} from '@floway-dev/protocols/openai-chat-completions';
-import {
-  routeOpenAIChatCompletionsViaAnthropicMessages,
-  routeOpenAIChatCompletionsViaGeminiGenerateContent,
-  routeOpenAIChatCompletionsViaOpenAIResponses,
-  type TranslateTrip,
-} from '@floway-dev/translate';
-import type {
-  AnthropicMessagesUpstreamPayload,
-  UpstreamPlugin,
-} from '@floway-dev/upstream';
+import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
+import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { openaiChatCompletionsPanicResponse } from './encode-http.ts';
+export { openaiChatCompletionsPanicResponse } from './lib/encode-http.ts';
+export { openaiChatCompletionsTarget } from './lib/shape.ts';
 export type { OpenAIChatCompletionsDelivery } from '../../common/index.ts';
-export { openaiChatCompletionsTarget } from './shape.ts';
 
 export interface CreateOpenAIChatCompletionsBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
@@ -85,125 +69,26 @@ export const createOpenAIChatCompletionsBody = (
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      createMeteringStage('openaiChatCompletions', {
-        name: 'openai-chat-completions:metering',
+      createRecordMeteringStage('openaiChatCompletions', {
         operation: 'chat',
         isFirstOutputToken: isOpenAIChatCompletionsFirstOutputToken,
         isInBandError: isOpenAIChatCompletionsErrorEvent,
         usage: openaiChatCompletionsUsageOptions,
       }),
-      openaiChatCompletionsNormalizeUsageStage,
-      openaiChatCompletionsShapeEgressStage,
+      normalizeOpenAIChatCompletionsUsageStage,
+      shapeOpenAIChatCompletionsEgressStage,
       createDispatchUpstreamStage('openaiChatCompletions', {
-        name: 'openai-chat-completions:dispatch-upstream',
         billable: true,
       }).to(buildUpstreamTargetsForOp(deps.plugins, 'openaiChatCompletions')),
     ],
-  });
-
-  const routeTail = gatewayCoreSpaces.openaiChatCompletions.stage.branch({
-    name: 'openai-chat-completions:route-body',
-    request: CHAT_BODY_REQUEST,
-    shortCircuit: CHAT_BODY_RESPONSE,
-    to: {
-      self: {
-        response: { needs: CHAT_BODY_RESPONSE },
-      },
-      anthropicMessages: createTranslateEdge('anthropicMessages'),
-      openaiResponses: createTranslateEdge('openaiResponses'),
-      geminiGenerateContent: createTranslateEdge('geminiGenerateContent'),
-    },
-    execute: async (req, scope) => {
-      const targetApi = openaiChatCompletionsTarget.pick(req.model.endpoints);
-      if (targetApi === 'openaiChatCompletions') {
-        return await scope.to.self(req);
-      }
-
-      if (targetApi === 'anthropicMessages') {
-        const translated = await executePairwiseTranslation({
-          sourceApi: 'openaiChatCompletions',
-          targetApi: 'anthropicMessages',
-          candidate: req.candidate,
-          payload: req.payload,
-          scope,
-          translate: async (payload, options) => {
-            const trip = await routeOpenAIChatCompletionsViaAnthropicMessages(
-              { ...payload, stream: true },
-              options,
-            );
-            if (trip.type === 'input-error') return trip;
-            return {
-              ...trip,
-              target: { body: trip.target, anthropicBeta: [] } satisfies AnthropicMessagesUpstreamPayload,
-              events: frames => trip.events(frames) as AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>>,
-            } satisfies TranslateTrip<
-              AnthropicMessagesUpstreamPayload,
-              OpenAIChatCompletionsStreamEventEx,
-              AnthropicMessagesStreamEventEx
-            >;
-          },
-          renderInputError: openaiChatCompletionsInputError,
-          callTarget: targetPayload => scope.to.anthropicMessages({ ...req, payload: targetPayload }),
-        });
-        return translated.response;
-      }
-
-      if (targetApi === 'openaiResponses') {
-        const translated = await executePairwiseTranslation({
-          sourceApi: 'openaiChatCompletions',
-          targetApi: 'openaiResponses',
-          candidate: req.candidate,
-          payload: req.payload,
-          scope,
-          translate: async (payload, options) => {
-            const trip = await routeOpenAIChatCompletionsViaOpenAIResponses(
-              { ...payload, stream: true },
-              options,
-            );
-            if (trip.type === 'input-error') return trip;
-            return {
-              ...trip,
-              events: frames => trip.events(frames) as AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>>,
-            };
-          },
-          renderInputError: openaiChatCompletionsInputError,
-          callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
-        });
-        return translated.response;
-      }
-
-      const translated = await executePairwiseTranslation({
-        sourceApi: 'openaiChatCompletions',
-        targetApi: 'geminiGenerateContent',
-        candidate: req.candidate,
-        payload: req.payload,
-        scope,
-        translate: async (payload, options) => {
-          const trip = await routeOpenAIChatCompletionsViaGeminiGenerateContent(
-            { ...payload, stream: true },
-            options,
-          );
-          if (trip.type === 'input-error') return trip;
-          const { model: _targetModel, ...targetBody } = trip.target;
-          return {
-            ...trip,
-            target: targetBody as GeminiGenerateContentPayload,
-            events: frames => trip.events(frames) as AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>>,
-          };
-        },
-        renderInputError: openaiChatCompletionsInputError,
-        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
-      });
-      return translated.response;
-    },
   });
 
   return gatewayCoreSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:body', {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      openaiChatCompletionsShapeBodyStage,
-      routeTail.to({
+      shapeOpenAIChatCompletionsBodyStage,
+      routeOpenAIChatCompletionsBodyStage.to({
         self: egress,
         anthropicMessages: deps.peerBodies.anthropicMessages,
         openaiResponses: deps.peerBodies.openaiResponses,
@@ -228,48 +113,36 @@ export const createOpenAIChatCompletionsEntries = (
 ): OpenAIChatCompletionsEntries => {
   const body = deps.body ?? createOpenAIChatCompletionsBody(deps);
 
-  const enterBodyStage = gatewayCoreSpaces.openaiChatCompletions.stage.branch({
-    name: 'openai-chat-completions:enter-body',
-    request: CHAT_BODY_REQUEST,
-    to: { body: { response: { needs: CHAT_BODY_RESPONSE } } },
-    execute: async (req, scope) => await scope.to.body(req),
-  });
-
   const core = gatewayCoreSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:core', {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       createResolveCandidatesStage('openaiChatCompletions', {
-        name: 'openai-chat-completions:resolve-candidates',
         kind: 'chat',
         supports: candidate => openaiChatCompletionsTarget.canServe(candidate.model.endpoints),
         missingModelError: openaiChatCompletionsMissingModelError,
         unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
       }),
       createResolveAffinityStage('openaiChatCompletions', {
-        name: 'openai-chat-completions:resolve-affinity',
         analyze: (payload, scope) => analyzeOpenAIChatCompletionsAffinity(payload, scope.services.affinityCodec),
         pickTargetApi: openaiChatCompletionsTarget.pick,
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
-      createFailoverStage('openaiChatCompletions', {
-        name: 'openai-chat-completions:failover',
+      createRunFailoverStage('openaiChatCompletions', {
         source: 'attemptTargets',
       }),
-      openaiChatCompletionsAffinityEgressStage,
-      enterBodyStage.to({ body }),
+      applyOpenAIChatCompletionsAffinityEgressStage,
+      enterOpenAIChatCompletionsBodyStage.to({ body }),
     ],
   });
 
-  const generatePipeline = gatewayHttpSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions', {
+  const generatePipeline = gatewayHttpSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:http', {
     request: HTTP_PIPELINE_REQUEST,
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIChatCompletionsHttpStage,
       createEncodeOpenAIChatCompletionsHttpStage(deps.encodeOptions),
-      createEnterHttpCoreStage('openaiChatCompletions', {
-        name: 'openai-chat-completions:enter-core',
-      }).to({ core }),
+      createEnterCoreStage('openaiChatCompletions').to({ core }),
     ],
   });
 

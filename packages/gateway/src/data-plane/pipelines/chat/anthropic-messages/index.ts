@@ -1,34 +1,35 @@
-import { anthropicMessagesAffinityEgressStage } from './affinity-egress.ts';
-import { createAnthropicMessagesCountTokensEntry } from './count-tokens.ts';
+import { createAnthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
+import { analyzeAnthropicMessagesAffinity } from './lib/affinity.ts';
 import {
-  anthropicMessagesInputError,
   anthropicMessagesMissingModelError,
   anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
+} from './lib/encode-http.ts';
+import { anthropicMessagesGenerateTarget } from './lib/shape.ts';
+import {
+  anthropicMessagesUsageOptions,
+  createAnthropicMessagesStreamCompletenessTracker,
+} from './lib/usage.ts';
+import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
+import { applyAnthropicMessagesAffinityEgressStage } from './stages/apply-affinity-egress.ts';
+import {
   createEncodeAnthropicMessagesHttpStage,
   type EncodeAnthropicMessagesHttpOptions,
-} from './encode-http.ts';
-import { parseAnthropicMessagesHttpStage } from './parse-http.ts';
-import {
-  analyzeAnthropicMessagesAffinity,
-  answerClaudeCodeProbeStage,
-  anthropicMessagesShapeBodyStage,
-  anthropicMessagesShapeEgressStage,
-  anthropicMessagesStreamCompletenessStage,
-  anthropicMessagesUsageOptions,
-} from './shape.ts';
-import {
-  anthropicMessagesGenerateTarget,
-  anthropicMessagesWebSearchShimStage,
-} from './stages/web-search-shim.ts';
+} from './stages/encode-http.ts';
+import { enterAnthropicMessagesBodyStage } from './stages/enter-body.ts';
+import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
+import { routeAnthropicMessagesBodyStage } from './stages/route-body.ts';
+import { shapeAnthropicMessagesBodyStage } from './stages/shape-body.ts';
+import { shapeAnthropicMessagesEgressStage } from './stages/shape-egress.ts';
+import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterHttpCoreStage,
-  createFailoverStage,
-  createMeteringStage,
+  createEnterCoreStage,
+  createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRunFailoverStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -42,9 +43,8 @@ import {
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
+  createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
-  createTranslateEdge,
-  executePairwiseTranslation,
   isAnthropicMessagesFirstOutputToken,
   type ChatBodyPipeline,
   type ChatPeerBodies,
@@ -54,27 +54,15 @@ import {
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import {
+  ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   isAnthropicMessagesErrorEvent,
-  type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import type {
-  OpenAIChatCompletionsStreamEvent,
-  OpenAIChatCompletionsStreamEventEx,
-} from '@floway-dev/protocols/openai-chat-completions';
-import {
-  routeAnthropicMessagesViaGeminiGenerateContent,
-  routeAnthropicMessagesViaOpenAIChatCompletions,
-  routeAnthropicMessagesViaOpenAIResponses,
-  type TranslateTrip,
-} from '@floway-dev/translate';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { anthropicMessagesPanicResponse } from './encode-http.ts';
+export { anthropicMessagesCountTokensTarget, createAnthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
+export { anthropicMessagesPanicResponse } from './lib/encode-http.ts';
+export { anthropicMessagesGenerateTarget } from './lib/shape.ts';
 export type { AnthropicMessagesDelivery } from '../../common/index.ts';
-export { anthropicMessagesGenerateTarget } from './stages/web-search-shim.ts';
-export { anthropicMessagesCountTokensTarget, createAnthropicMessagesCountTokensEntry } from './count-tokens.ts';
 
 export interface CreateAnthropicMessagesBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
@@ -88,108 +76,21 @@ export const createAnthropicMessagesBody = (
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      createMeteringStage('anthropicMessages', {
-        name: 'anthropic-messages:metering',
+      createRecordMeteringStage('anthropicMessages', {
         operation: 'chat',
         isFirstOutputToken: isAnthropicMessagesFirstOutputToken,
         isInBandError: isAnthropicMessagesErrorEvent,
         usage: anthropicMessagesUsageOptions,
       }),
-      anthropicMessagesShapeEgressStage,
-      anthropicMessagesStreamCompletenessStage,
+      shapeAnthropicMessagesEgressStage,
+      createEnforceStreamCompletenessStage('anthropicMessages', {
+        missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
+        createTracker: createAnthropicMessagesStreamCompletenessTracker,
+      }),
       createDispatchUpstreamStage('anthropicMessages', {
-        name: 'anthropic-messages:dispatch-upstream',
         billable: true,
       }).to(buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessages')),
     ],
-  });
-
-  const routeTail = gatewayCoreSpaces.anthropicMessages.stage.branch({
-    name: 'anthropic-messages:route-body',
-    request: CHAT_BODY_REQUEST,
-    shortCircuit: CHAT_BODY_RESPONSE,
-    to: {
-      self: {
-        response: { needs: CHAT_BODY_RESPONSE },
-      },
-      openaiResponses: createTranslateEdge('openaiResponses'),
-      openaiChatCompletions: createTranslateEdge('openaiChatCompletions'),
-      geminiGenerateContent: createTranslateEdge('geminiGenerateContent'),
-    },
-    execute: async (req, scope) => {
-      const targetApi = anthropicMessagesGenerateTarget.pick(req.model.endpoints);
-      if (targetApi === 'anthropicMessages') {
-        return await scope.to.self(req);
-      }
-
-      if (targetApi === 'openaiResponses') {
-        const translated = await executePairwiseTranslation({
-          sourceApi: 'anthropicMessages',
-          targetApi: 'openaiResponses',
-          candidate: req.candidate,
-          payload: req.payload,
-          scope,
-          translate: (payload, options) => routeAnthropicMessagesViaOpenAIResponses(
-            { ...payload.body, stream: true },
-            options,
-          ),
-          renderInputError: anthropicMessagesInputError,
-          callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
-        });
-        return translated.response;
-      }
-
-      if (targetApi === 'openaiChatCompletions') {
-        const translated = await executePairwiseTranslation({
-          sourceApi: 'anthropicMessages',
-          targetApi: 'openaiChatCompletions',
-          candidate: req.candidate,
-          payload: req.payload,
-          scope,
-          translate: async (payload, options) => {
-            const trip = await routeAnthropicMessagesViaOpenAIChatCompletions(
-              { ...payload.body, stream: true },
-              options,
-            );
-            if (trip.type === 'input-error') return trip;
-            return {
-              ...trip,
-              events: frames => trip.events(frames as AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>),
-            } satisfies TranslateTrip<
-              typeof trip.target,
-              AnthropicMessagesStreamEventEx,
-              OpenAIChatCompletionsStreamEventEx
-            >;
-          },
-          renderInputError: anthropicMessagesInputError,
-          callTarget: targetPayload => scope.to.openaiChatCompletions({ ...req, payload: targetPayload }),
-        });
-        return translated.response;
-      }
-
-      const translated = await executePairwiseTranslation({
-        sourceApi: 'anthropicMessages',
-        targetApi: 'geminiGenerateContent',
-        candidate: req.candidate,
-        payload: req.payload,
-        scope,
-        translate: async (payload, options) => {
-          const trip = await routeAnthropicMessagesViaGeminiGenerateContent(
-            { ...payload.body, stream: true },
-            options,
-          );
-          if (trip.type === 'input-error') return trip;
-          const { model: _targetModel, ...targetBody } = trip.target;
-          return {
-            ...trip,
-            target: targetBody as GeminiGenerateContentPayload,
-          };
-        },
-        renderInputError: anthropicMessagesInputError,
-        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
-      });
-      return translated.response;
-    },
   });
 
   return gatewayCoreSpaces.anthropicMessages.compose('gateway:anthropic-messages:body', {
@@ -197,9 +98,9 @@ export const createAnthropicMessagesBody = (
     response: CHAT_BODY_RESPONSE,
     stages: [
       answerClaudeCodeProbeStage,
-      anthropicMessagesWebSearchShimStage,
-      anthropicMessagesShapeBodyStage,
-      routeTail.to({
+      shimAnthropicMessagesWebSearchStage,
+      shapeAnthropicMessagesBodyStage,
+      routeAnthropicMessagesBodyStage.to({
         self: egress,
         openaiResponses: deps.peerBodies.openaiResponses,
         openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
@@ -225,48 +126,36 @@ export const createAnthropicMessagesEntries = (
 ): AnthropicMessagesEntries => {
   const body = deps.body ?? createAnthropicMessagesBody(deps);
 
-  const enterBodyStage = gatewayCoreSpaces.anthropicMessages.stage.branch({
-    name: 'anthropic-messages:enter-body',
-    request: CHAT_BODY_REQUEST,
-    to: { body: { response: { needs: CHAT_BODY_RESPONSE } } },
-    execute: async (req, scope) => await scope.to.body(req),
-  });
-
   const core = gatewayCoreSpaces.anthropicMessages.compose('gateway:anthropic-messages:core', {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       createResolveCandidatesStage('anthropicMessages', {
-        name: 'anthropic-messages:resolve-candidates',
         kind: 'chat',
         supports: candidate => anthropicMessagesGenerateTarget.canServe(candidate.model.endpoints),
         missingModelError: anthropicMessagesMissingModelError,
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages'),
       }),
       createResolveAffinityStage('anthropicMessages', {
-        name: 'anthropic-messages:resolve-affinity',
         analyze: (payload, scope) => analyzeAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
         pickTargetApi: anthropicMessagesGenerateTarget.pick,
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
-      createFailoverStage('anthropicMessages', {
-        name: 'anthropic-messages:failover',
+      createRunFailoverStage('anthropicMessages', {
         source: 'attemptTargets',
       }),
-      anthropicMessagesAffinityEgressStage,
-      enterBodyStage.to({ body }),
+      applyAnthropicMessagesAffinityEgressStage,
+      enterAnthropicMessagesBodyStage.to({ body }),
     ],
   });
 
-  const generatePipeline = gatewayHttpSpaces.anthropicMessages.compose('gateway:anthropic-messages', {
+  const generatePipeline = gatewayHttpSpaces.anthropicMessages.compose('gateway:anthropic-messages:http', {
     request: HTTP_PIPELINE_REQUEST,
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseAnthropicMessagesHttpStage,
       createEncodeAnthropicMessagesHttpStage(deps.encodeOptions),
-      createEnterHttpCoreStage('anthropicMessages', {
-        name: 'anthropic-messages:enter-core',
-      }).to({ core }),
+      createEnterCoreStage('anthropicMessages').to({ core }),
     ],
   });
 

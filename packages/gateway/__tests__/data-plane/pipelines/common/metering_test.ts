@@ -6,11 +6,11 @@ import {
   makeTestCandidate,
 } from './test-fixtures.ts';
 import {
-  createMeteringStage,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
 } from '../../../../src/data-plane/pipelines/common/metering.ts';
 import { gatewayCoreSpaces } from '../../../../src/data-plane/pipelines/common/space.ts';
+import { createRecordMeteringStage } from '../../../../src/data-plane/pipelines/common/stages/record-metering.ts';
 import { foldsExclusiveCacheTokens } from '../../../../src/data-plane/shared/telemetry/usage.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import {
@@ -51,7 +51,7 @@ describe('egress metering stage', () => {
       request: { candidate: required, payload: required },
       response: { 'http.head': required, response: required },
       stages: [
-        createMeteringStage('openaiChatCompletions', {
+        createRecordMeteringStage('openaiChatCompletions', {
           operation: 'chat',
           isFirstOutputToken: event =>
             'choices' in event && event.choices.some(c => typeof c.delta.content === 'string' && c.delta.content.length > 0),
@@ -167,7 +167,7 @@ describe('egress metering stage', () => {
       request: { candidate: required, payload: required },
       response: { 'http.head': required, response: required },
       stages: [
-        createMeteringStage('openaiChatCompletions', {
+        createRecordMeteringStage('openaiChatCompletions', {
           operation: 'chat',
           isInBandError: event => 'error' in event,
           usage: {
@@ -260,7 +260,7 @@ describe('egress metering stage', () => {
       request: { candidate: required, payload: required },
       response: { 'http.head': required, response: required },
       stages: [
-        createMeteringStage('openaiEmbeddings', {
+        createRecordMeteringStage('openaiEmbeddings', {
           operation: 'embeddings',
           usage: {
             extractFromResult: () => {

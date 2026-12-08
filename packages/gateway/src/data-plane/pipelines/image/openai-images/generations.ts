@@ -1,15 +1,14 @@
-import {
-  createEncodeOpenAIImagesHttpStage,
-  createOpenAIImagesStreamUsageAccumulator,
-} from './encode-http.ts';
+import { parseOpenAIImagesGenerationsHttpStage } from './generations/stages/parse-http.ts';
+import { createEncodeOpenAIImagesHttpStage } from './stages/encode-http.ts';
+import { createOpenAIImagesStreamUsageAccumulator } from './usage.ts';
 import { tokenUsageFromOpenAIImagesBody } from '../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterHttpCoreStage,
-  createFailoverStage,
-  createMeteringStage,
+  createEnterCoreStage,
+  createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRunFailoverStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -17,7 +16,6 @@ import {
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
-  openaiApiErrorPayload,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type HttpPipelineRequest,
@@ -25,12 +23,10 @@ import {
 } from '../../common/index.ts';
 import {
   compile,
-  required,
   type CompiledPipeline,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   isOpenAIImagesErrorEvent,
   type OpenAIImagesGenerationsPayload,
@@ -53,62 +49,7 @@ export interface OpenAIImagesGenerationsSubRequestOutput {
   response: Result<UpstreamProtocolResponse<'openaiImagesGenerations'>, ProtocolError>;
 }
 
-const parseOpenAIImagesGenerationsHttpStage = gatewayHttpSpaces.openaiImagesGenerations.stage.step({
-  name: 'openaiImagesGenerations:parse-http',
-  request: {
-    needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.body': required,
-    },
-    consumes: ['http.url', 'http.method', 'http.body'],
-    provides: {
-      modelId: required,
-      payload: required,
-    },
-  },
-  shortCircuit: {
-    'http.head': required,
-    'http.body': required,
-  },
-  execute: async (req, scope) => {
-    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
-    const invalid = (message: string) => {
-      scope.services.dump?.error('gateway');
-      return {
-        'http.head': {
-          status: 400,
-          headers: [['content-type', 'application/json']] as [string, string][],
-        },
-        'http.body': { kind: 'json' as const, value: openaiApiErrorPayload(message, 'api_error') },
-      };
-    };
-
-    if (rawBody.kind !== 'json') {
-      return invalid('OpenAI Images Generations request body must be valid JSON.');
-    }
-    if (!isJsonObject(rawBody.value)) {
-      return invalid('OpenAI Images Generations request body must be an object.');
-    }
-    const body = rawBody.value;
-    if (typeof body.model !== 'string' || body.model.length === 0) {
-      return invalid('OpenAI Images Generations request body must include a model string.');
-    }
-    const { model, ...payloadRest } = body;
-    if (body.stream === true) {
-      scope.services.dump?.setWantsStream(true);
-    }
-    return await scope.next({
-      ...rest,
-      modelId: model,
-      payload: payloadRest as OpenAIImagesGenerationsPayload,
-    });
-  },
-});
-
-const encodeOpenAIImagesGenerationsHttpStage = createEncodeOpenAIImagesHttpStage('openaiImagesGenerations', {
-  name: 'openaiImagesGenerations:encode-http',
-});
+const encodeOpenAIImagesGenerationsHttpStage = createEncodeOpenAIImagesHttpStage('openaiImagesGenerations');
 
 const createGenerationsCorePipeline = (
   name: string,
@@ -119,7 +60,6 @@ const createGenerationsCorePipeline = (
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       createResolveCandidatesStage('openaiImagesGenerations', {
-        name: 'openaiImagesGenerations:resolve-candidates',
         kind: 'image',
         supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
         missingModelError: modelId =>
@@ -127,9 +67,8 @@ const createGenerationsCorePipeline = (
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`),
       }),
-      createFailoverStage('openaiImagesGenerations', { name: 'openaiImagesGenerations:failover' }),
-      createMeteringStage('openaiImagesGenerations', {
-        name: 'openaiImagesGenerations:metering',
+      createRunFailoverStage('openaiImagesGenerations'),
+      createRecordMeteringStage('openaiImagesGenerations', {
         operation: 'image_generation',
         isInBandError: item => isOpenAIImagesErrorEvent(item.event),
         usage: {
@@ -140,7 +79,6 @@ const createGenerationsCorePipeline = (
         },
       }),
       createDispatchUpstreamStage('openaiImagesGenerations', {
-        name: 'openaiImagesGenerations:dispatch-upstream',
         billable: true,
       }).to(buildUpstreamTargetsForOp(plugins, 'openaiImagesGenerations')),
     ],
@@ -155,13 +93,13 @@ export const createOpenAIImagesGenerationsEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
   const core = createGenerationsCorePipeline('gateway:openai-images-generations:core', plugins);
-  return compile(gatewayHttpSpaces.openaiImagesGenerations.compose('gateway:openai-images-generations', {
+  return compile(gatewayHttpSpaces.openaiImagesGenerations.compose('gateway:openai-images-generations:http', {
     request: HTTP_PIPELINE_REQUEST,
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIImagesGenerationsHttpStage,
       encodeOpenAIImagesGenerationsHttpStage,
-      createEnterHttpCoreStage('openaiImagesGenerations').to({ core }),
+      createEnterCoreStage('openaiImagesGenerations').to({ core }),
     ],
   }));
 };

@@ -6,14 +6,14 @@ import {
   makeTestUpstreamModel,
 } from './test-fixtures.ts';
 import { defineAffinityRequest } from '../../../../src/data-plane/pipelines/chat/common/affinity.ts';
-import { createResolveAffinityStage } from '../../../../src/data-plane/pipelines/chat/common/resolve-affinity.ts';
+import { createResolveAffinityStage } from '../../../../src/data-plane/pipelines/chat/common/stages/resolve-affinity.ts';
+import { gatewayCoreSpaces } from '../../../../src/data-plane/pipelines/common/space.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-} from '../../../../src/data-plane/pipelines/common/dispatch-upstream.ts';
-import { createFailoverStage } from '../../../../src/data-plane/pipelines/common/failover.ts';
-import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/resolve-candidates.ts';
-import { gatewayCoreSpaces } from '../../../../src/data-plane/pipelines/common/space.ts';
+} from '../../../../src/data-plane/pipelines/common/stages/dispatch-upstream.ts';
+import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/stages/resolve-candidates.ts';
+import { createRunFailoverStage } from '../../../../src/data-plane/pipelines/common/stages/run-failover.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import {
@@ -173,7 +173,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const c3 = makeTestCandidate({ upstream: { id: 'up_3' } });
 
     const space = gatewayCoreSpaces.openaiChatCompletions;
-    const failover = createFailoverStage('openaiChatCompletions');
+    const failover = createRunFailoverStage('openaiChatCompletions');
 
     // Case 1: All fail with Retry-After -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins.
     const allFail = await runStepStageContract({

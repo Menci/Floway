@@ -1,7 +1,7 @@
 import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
 import { required, setHeader, type Step } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
@@ -31,7 +31,7 @@ export const createSetInitiatorHeaderStage = <Op extends ResponsesOp>(
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
   return space.stage.step({
-    name: `copilot:${op}:set-initiator-header`,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:set-initiator-header`,
     request: {
       needs: { payload: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },

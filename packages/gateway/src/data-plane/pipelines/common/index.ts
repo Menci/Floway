@@ -1,9 +1,4 @@
 export {
-  buildUpstreamTargetsForOp,
-  createDispatchUpstreamStage,
-  type DispatchUpstreamStageOptions,
-} from './dispatch-upstream.ts';
-export {
   filterResponseHeaders,
   openaiApiErrorPayload,
   protocolErrorHeaders,
@@ -15,13 +10,7 @@ export {
   type RenderUpstreamErrorOptions,
 } from './errors.ts';
 export {
-  createFailoverStage,
-  type FailoverSource,
-  type FailoverStageOptions,
-} from './failover.ts';
-export {
   abortedUpstreamStreamReason,
-  createEncodeScalarHttpStage,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   isAbortedUpstreamStreamError,
@@ -31,7 +20,6 @@ export {
   upstreamStreamErrorToError,
   wrapNonJsonApiError,
   wrapSseStream,
-  type CreateEncodeScalarHttpStageOptions,
   type SseStreamHandlers,
 } from './http-encode.ts';
 export {
@@ -44,13 +32,11 @@ export {
   type ServePipelineHttpOptions,
 } from './http-host.ts';
 export {
-  createMeteringStage,
   performanceTelemetryForCandidate,
   recordScalarMetering,
   requestOnlyUsageEntry,
   telemetryIdentityForCandidate,
   usageEntryFromTokenUsage,
-  type MeteringStageOptions,
   type MeteringUsageContext,
   type MeteringUsageOptions,
   type ScalarMeteringRecord,
@@ -58,17 +44,12 @@ export {
   type StreamUsageCompletionStatus,
 } from './metering.ts';
 export {
-  createResolveCandidatesStage,
-  type ResolveCandidatesStageOptions,
-} from './resolve-candidates.ts';
-export {
   createGatewayServices,
   resolveDefaultPipelineBindings,
   type CreateGatewayServicesOptions,
   type SubRequestServicesOverrides,
 } from './services.ts';
 export {
-  createEnterHttpCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayChatCoreSpace,
@@ -107,3 +88,29 @@ export {
   type PipelineRuntimeBindings,
   type UsageEntry,
 } from './space.ts';
+export {
+  buildUpstreamTargetsForOp,
+  createDispatchUpstreamStage,
+  type DispatchUpstreamStageOptions,
+} from './stages/dispatch-upstream.ts';
+export {
+  createEncodeScalarHttpStage,
+  type EncodeScalarHttpStageOptions,
+} from './stages/encode-scalar-http.ts';
+export {
+  createEnterCoreStage,
+  type EnterCoreStageOptions,
+} from './stages/enter-core.ts';
+export {
+  createRecordMeteringStage,
+  type RecordMeteringStageOptions,
+} from './stages/record-metering.ts';
+export {
+  createResolveCandidatesStage,
+  type ResolveCandidatesStageOptions,
+} from './stages/resolve-candidates.ts';
+export {
+  createRunFailoverStage,
+  type FailoverSource,
+  type RunFailoverStageOptions,
+} from './stages/run-failover.ts';

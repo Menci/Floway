@@ -6,6 +6,6 @@ export { SqlRepo } from './repo/sql.ts';
 export { MODEL_CATALOG_REVISION } from './repo/models-cache-contract.ts';
 export { initBackgroundSchedulerResolver } from './runtime/background.ts';
 export { initDumpBroker, initDumpStore } from './dump/registry.ts';
-export { initOpenAIResponsesWebSocketUpgradeResolver } from './data-plane/pipelines/chat/openai-responses/websocket.ts';
+export { initOpenAIResponsesWebSocketUpgradeResolver } from './data-plane/pipelines/chat/openai-responses/websocket/index.ts';
 export { runScheduledMaintenance } from './scheduled.ts';
 export type { UpstreamPlugin } from '@floway-dev/upstream';

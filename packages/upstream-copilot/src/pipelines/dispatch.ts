@@ -1,32 +1,34 @@
-import { buildCopilotHeaders, resolveCopilotToken, type CopilotAuth } from '../auth.ts';
+import type { CopilotAuth } from '../auth.ts';
 import { parseCopilotUpstreamConfig } from '../config.ts';
-import { detachCopilotQuotaCapture } from '../quota.ts';
+import { captureQuotaStage } from './common/stages/capture-quota.ts';
+import {
+  createCopilotDispatchRequestStage,
+  type CopilotBuildRequestFn,
+} from './common/stages/dispatch-request.ts';
 import {
   defineSpace,
-  err,
-  optional,
-  required,
   type HttpHeaders,
   type Space,
   type Step,
 } from '@floway-dev/pipeline';
 import {
-  httpTerminal,
-  NON_BILLABLE_UPSTREAM_OPS,
-  parseHttpResponseStage,
+  decodeProtocolResponseStages,
+  readHttpResponseStage,
+  sendHttpStage,
+  UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
-  upstreamParseResponseStages,
-  type HttpRequestBody,
-  type UpstreamModel,
   type UpstreamPipeline,
   type UpstreamRequest,
-  type UpstreamRequestPayload,
   type UpstreamResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+export type {
+  BuiltCopilotHttpRequest,
+  CopilotBuildRequestFn,
+} from './common/stages/dispatch-request.ts';
 
 export type CopilotBespokeOp =
   | 'anthropicMessages'
@@ -75,157 +77,39 @@ export const parseCopilotSnapshotAuth = (upstream: UpstreamSnapshot): CopilotAut
   };
 };
 
-// Shared quota-harvest stage for standard table-driven Copilot pipelines in
-// src/pipelines/index.ts. Bespoke chat pipelines perform the same harvest in
-// their dispatch stage below.
-export const copilotQuotaCaptureStage = upstreamBaseSpace.stage.step({
-  name: 'copilot:capture-quota',
-  request: {
-    needs: { upstream: required },
-  },
-  response: {
-    needs: { 'http.head': required },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next(req);
-    if (res['http.head'] !== null) {
-      detachCopilotQuotaCapture(req.upstream.id, res['http.head'].headers, scope);
-    }
-    return res;
-  },
-});
-
-export interface BuiltCopilotHttpRequest {
-  readonly path: string;
-  readonly body: HttpRequestBody;
-  readonly headers?: HttpHeaders;
-}
-
 export interface ComposeCopilotBespokePipelineOptions<Op extends CopilotBespokeOp> {
   readonly op: Op;
-  readonly name: string;
+  readonly name?: string;
   readonly before: readonly Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>[];
-  readonly buildRequest: (args: {
-    readonly upstream: UpstreamSnapshot;
-    readonly model: UpstreamModel;
-    readonly payload: UpstreamRequestPayload<Op>;
-    readonly rawModelId: string;
-    readonly headers: HttpHeaders;
-  }) => BuiltCopilotHttpRequest;
+  readonly buildRequest: CopilotBuildRequestFn<Op>;
 }
 
 export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
   options: ComposeCopilotBespokePipelineOptions<Op>,
 ): UpstreamPipeline<Op, UpstreamServices> => {
   const space = copilotOpSpaces[options.op];
-  const isBillable = !NON_BILLABLE_UPSTREAM_OPS.has(options.op);
-
-  const dispatchStage = space.stage.step({
-    name: `${options.name}:dispatch`,
-    request: {
-      needs: {
-        upstream: required,
-        model: required,
-        payload: required,
-        'copilot.rawModelId': required,
-        'copilot.headers': required,
-      },
-      consumes: ['copilot.rawModelId', 'copilot.headers'],
-      provides: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-      },
-    },
-    response: {
-      needs: {
-        'http.head': required,
-        response: required,
-      },
-      provides: {
-        usageModelKey: optional,
-      },
-    },
-    shortCircuit: {
-      'http.head': required,
-      response: required,
-    },
-    execute: async (req, scope) => {
-      const {
-        'copilot.rawModelId': rawModelId,
-        'copilot.headers': copilotHeaders,
-        ...rest
-      } = req;
-      const auth = parseCopilotSnapshotAuth(req.upstream);
-      const tokenResult = await resolveCopilotToken(
-        auth,
-        scope.services.fetcher(req.upstream),
-        scope.services.repo,
-        scope.signal,
-      );
-      if (!tokenResult.ok) {
-        return {
-          'http.head': null,
-          response: err(tokenResult.error),
-        };
-      }
-
-      const built = options.buildRequest({
-        upstream: req.upstream,
-        model: req.model,
-        payload: req.payload,
-        rawModelId,
-        headers: copilotHeaders,
-      });
-
-      const wireHeaders = buildCopilotHeaders(
-        tokenResult.value.token,
-        null,
-        built.headers ?? copilotHeaders,
-      );
-
-      const res = await scope.next({
-        ...rest,
-        'http.url': `${tokenResult.value.baseUrl}${built.path}`,
-        'http.method': 'POST',
-        'http.headers': wireHeaders,
-        'http.body': built.body,
-      });
-
-      if (res['http.head'] !== null) {
-        detachCopilotQuotaCapture(req.upstream.id, res['http.head'].headers, scope);
-      }
-
-      if (
-        isBillable
-        && rawModelId !== req.model.upstreamModelId
-        && res.response.ok
-      ) {
-        return {
-          ...res,
-          usageModelKey: rawModelId,
-        };
-      }
-      return res;
-    },
-  });
-
-  const parseResponseStage = upstreamParseResponseStages[options.op] as unknown as Step<
+  const pipelineName = options.name ?? `copilot:${UPSTREAM_OP_SLUG[options.op]}`;
+  const dispatchRequestStage = createCopilotDispatchRequestStage(
+    options.op,
+    options.buildRequest,
+    `${pipelineName}:dispatch-request`,
+  );
+  const decodeProtocolResponseStage = decodeProtocolResponseStages[options.op] as unknown as Step<
     CopilotOpRequest<Op>,
     UpstreamResponse<Op>,
     UpstreamServices
   >;
 
-  return space.compose(options.name, {
+  return space.compose(pipelineName, {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       ...options.before,
-      dispatchStage,
-      parseResponseStage,
-      parseHttpResponseStage,
-      httpTerminal,
+      captureQuotaStage,
+      dispatchRequestStage,
+      decodeProtocolResponseStage,
+      readHttpResponseStage,
+      sendHttpStage,
     ],
   });
 };

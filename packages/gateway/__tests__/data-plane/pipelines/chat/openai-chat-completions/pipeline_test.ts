@@ -15,7 +15,7 @@ import {
   normalizeVendorDeepSeekOutbound,
   normalizeVendorMistralOutbound,
   normalizeVendorQwenOutbound,
-} from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/shape.ts';
+} from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import {
   gatewayCoreSpaces,
   type GatewayChatCoreOpRequest,

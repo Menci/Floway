@@ -2,7 +2,7 @@ import type { ExecutionContext } from 'hono';
 import { expect, onTestFinished, test, vi } from 'vitest';
 
 import { hashOpenAIResponsesItem } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/items.ts';
-import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../src/data-plane/pipelines/chat/openai-responses/websocket.ts';
+import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../src/data-plane/pipelines/chat/openai-responses/websocket/index.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/shared/sse.ts';
 import { initDumpBroker, initDumpStore } from '../../../../../src/dump/registry.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';

@@ -2,7 +2,8 @@ import { describe, expect, test } from 'vitest';
 
 import { parseCustomUpstreamConfig, type CustomIngressHeaderRule } from '../src/config.ts';
 import { customUpstreamPlugin } from '../src/index.ts';
-import { filterCustomIngressHeadersStage, resolveCustomHeaders } from '../src/pipelines/index.ts';
+import { filterCustomIngressHeadersStage } from '../src/pipelines/common/stages/filter-ingress-headers.ts';
+import { resolveCustomHeaders } from '../src/pipelines/index.ts';
 import {
   compile,
   createHostScope,
@@ -174,6 +175,7 @@ describe('custom ingress header rules', () => {
   }
 
   test('filterCustomIngressHeadersStage admits only passthrough rules and drops configured-only and unconfigured headers', async () => {
+    expect(filterCustomIngressHeadersStage.name).toBe('custom:filter-ingress-headers');
     const record = buildCustomUpstream([
       { key: HEADER, value: null },
       { key: HEADER, value: 'one' },

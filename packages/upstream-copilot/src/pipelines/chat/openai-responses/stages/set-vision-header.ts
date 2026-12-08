@@ -1,7 +1,7 @@
 import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
 import { required, setHeader, type Step } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 /**
  * Copilot's OpenAI Responses endpoint requires the private
@@ -28,7 +28,7 @@ export const createSetVisionHeaderStage = <Op extends ResponsesOp>(
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
   return space.stage.step({
-    name: `copilot:${op}:set-vision-header`,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:set-vision-header`,
     request: {
       needs: { payload: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },

@@ -9,7 +9,7 @@ import {
   parseSseEvents,
   seedUpstreamModel,
 } from './fixtures.ts';
-import { createOpenAIImagesGenerationsSubRequestEntry } from '../../../../../src/data-plane/pipelines/image/openai-images/generations.ts';
+import { createOpenAIImagesGenerationsSubRequestEntry } from '../../../../../src/data-plane/pipelines/image/openai-images/index.ts';
 import type { LocalWebSearchService } from '../../../../../src/data-plane/tools/web-search/service.ts';
 import type { WebSearchBackend, WebSearchConfig } from '../../../../../src/data-plane/tools/web-search/types.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';

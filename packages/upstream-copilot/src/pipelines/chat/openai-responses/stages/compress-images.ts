@@ -11,7 +11,7 @@ import type {
   OpenAIResponsesOutputRefusal,
   OpenAIResponsesToolOutputContent,
 } from '@floway-dev/protocols/openai-responses';
-import { isBase64ImageDataUrl, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
+import { isBase64ImageDataUrl, UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 // A single client request can reach this boundary more than once — a
 // fallback candidate attempt, or another turn of the OpenAI Responses server-tool
@@ -98,7 +98,7 @@ export const createCompressImagesStage = <Op extends ResponsesOp>(
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
   return space.stage.step({
-    name: `copilot:${op}:compress-images`,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:compress-images`,
     request: {
       needs: { payload: required, model: required },
       provides: { payload: required },

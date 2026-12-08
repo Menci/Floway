@@ -16,7 +16,7 @@ import type {
   UpstreamPipelineResponse,
   UpstreamServices,
 } from '../../src/pipeline/space.ts';
-import { createHeaderFilterStage } from '../../src/pipeline/stages/filter-headers.ts';
+import { createFilterHeadersStage } from '../../src/pipeline/stages/filter-headers.ts';
 import {
   compile,
   createHostScope,
@@ -82,7 +82,7 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
   return { response, background };
 };
 
-describe('composeUpstreamPipeline, parse-http-response, and parse-response', () => {
+describe('composeUpstreamPipeline, read-http-response, and decode-protocol-response', () => {
   test('maps pre-header transport failures to http.head: null and 502 upstream ProtocolError', async () => {
     const pipeline = composeUpstreamPipeline({
       op: 'rerank',
@@ -431,11 +431,11 @@ describe('composeUpstreamPipeline, parse-http-response, and parse-response', () 
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('applies createHeaderFilterStage in before, emits usageModelKey conditionally, and supports in-place prepare errors', async () => {
+  test('applies createFilterHeadersStage in before, emits usageModelKey conditionally, and supports in-place prepare errors', async () => {
     let seenHeadersFiltered: HttpHeaders = [];
     const filteredPipeline = composeUpstreamPipeline({
       op: 'openaiEmbeddings',
-      before: [createHeaderFilterStage(['x-allowed', /^x-custom-/])],
+      before: [createFilterHeadersStage(['x-allowed', /^x-custom-/])],
       prepare: req => {
         seenHeadersFiltered = req['http.headers'];
         return {
@@ -536,7 +536,7 @@ describe('composeUpstreamPipeline, parse-http-response, and parse-response', () 
     );
     expect(seenHeadersUnfiltered).toEqual([['x-anything', '1']]);
 
-    // In-place prepare error short-circuits before httpTerminal without dialing.
+    // In-place prepare error short-circuits before sendHttpStage without dialing.
     let fetchCalled = false;
     const rejectPipeline = composeUpstreamPipeline({
       op: 'openaiEmbeddings',
@@ -697,7 +697,7 @@ describe('composeUpstreamPipeline, parse-http-response, and parse-response', () 
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('propagates mid-stream httpTerminal transport Err cleanly through stream decoding', async () => {
+  test('propagates mid-stream sendHttpStage transport Err cleanly through stream decoding', async () => {
     const pipeline = composeUpstreamPipeline({
       op: 'openaiChatCompletions',
       prepare: () => ({

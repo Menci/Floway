@@ -5,10 +5,7 @@ import {
   azureOpenAiV1Url,
   azureResourceRootUrl,
 } from '../endpoint.ts';
-import {
-  fillEmptyNamespaceDescriptionsCompactStage,
-  fillEmptyNamespaceDescriptionsStage,
-} from './chat/openai-responses/fill-empty-namespace-descriptions.ts';
+import { createFillEmptyNamespaceDescriptionsStage } from './chat/openai-responses/stages/fill-empty-namespace-descriptions.ts';
 import { secret, type HttpHeaders } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
@@ -49,7 +46,7 @@ export const anthropicHeaders = (config: AzureUpstreamConfig, anthropicBeta: rea
 export const azurePipelines: UpstreamPipelineMap = {
   openaiChatCompletions: composeUpstreamPipeline({
     op: 'openaiChatCompletions',
-    name: 'azure:openaiChatCompletions',
+    name: 'azure:openai-chat-completions',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -63,8 +60,8 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   openaiResponses: composeUpstreamPipeline({
     op: 'openaiResponses',
-    name: 'azure:openaiResponses',
-    before: [fillEmptyNamespaceDescriptionsStage],
+    name: 'azure:openai-responses',
+    before: [createFillEmptyNamespaceDescriptionsStage('openaiResponses')],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -78,8 +75,8 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   openaiResponsesCompact: composeUpstreamPipeline({
     op: 'openaiResponsesCompact',
-    name: 'azure:openaiResponsesCompact',
-    before: [fillEmptyNamespaceDescriptionsCompactStage],
+    name: 'azure:openai-responses-compact',
+    before: [createFillEmptyNamespaceDescriptionsStage('openaiResponsesCompact')],
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -93,7 +90,7 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   anthropicMessages: composeUpstreamPipeline({
     op: 'anthropicMessages',
-    name: 'azure:anthropicMessages',
+    name: 'azure:anthropic-messages',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -107,7 +104,7 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   anthropicMessagesCountTokens: composeUpstreamPipeline({
     op: 'anthropicMessagesCountTokens',
-    name: 'azure:anthropicMessagesCountTokens',
+    name: 'azure:anthropic-messages-count-tokens',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -121,7 +118,7 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   openaiCompletions: composeUpstreamPipeline({
     op: 'openaiCompletions',
-    name: 'azure:openaiCompletions',
+    name: 'azure:openai-completions',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -135,7 +132,7 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   openaiEmbeddings: composeUpstreamPipeline({
     op: 'openaiEmbeddings',
-    name: 'azure:openaiEmbeddings',
+    name: 'azure:openai-embeddings',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -149,7 +146,7 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   openaiImagesGenerations: composeUpstreamPipeline({
     op: 'openaiImagesGenerations',
-    name: 'azure:openaiImagesGenerations',
+    name: 'azure:openai-images-generations',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -163,7 +160,7 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   openaiImagesEdits: composeUpstreamPipeline({
     op: 'openaiImagesEdits',
-    name: 'azure:openaiImagesEdits',
+    name: 'azure:openai-images-edits',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {
@@ -177,7 +174,7 @@ export const azurePipelines: UpstreamPipelineMap = {
 
   openaiAudioTranscriptions: composeUpstreamPipeline({
     op: 'openaiAudioTranscriptions',
-    name: 'azure:openaiAudioTranscriptions',
+    name: 'azure:openai-audio-transcriptions',
     prepare: ({ upstream, model, payload }) => {
       const config = configFromSnapshot(upstream);
       return {

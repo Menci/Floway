@@ -12,7 +12,7 @@ import {
   KEEP_ALIVE_EVENT_TYPE,
   type OpenAIResponsesWebSocketHandlers,
   type OpenAIResponsesWebSocketSocket,
-} from '../../../../../src/data-plane/pipelines/chat/openai-responses/websocket.ts';
+} from '../../../../../src/data-plane/pipelines/chat/openai-responses/websocket/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../../common/test-fixtures.ts';
 import { ok } from '@floway-dev/pipeline';

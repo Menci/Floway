@@ -6,7 +6,7 @@ import {
   type OpenAIResponsesTool,
   type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 /**
  * A Copilot gateway filters public `image_generation` from Responses requests,
@@ -100,7 +100,7 @@ export const createStripImageGenerationStage = <Op extends ResponsesOp>(
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
   return space.stage.step({
-    name: `copilot:${op}:strip-image-generation`,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:strip-image-generation`,
     request: {
       needs: { payload: required },
       provides: { payload: required },
