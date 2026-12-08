@@ -300,8 +300,6 @@ const buildConversation = (
   const contents: NormalizedContent[] = [];
   let hoisting = true;
   let pendingEmptyModelBoundary = false;
-  let pendingToolResults: BuiltToolResult[] = [];
-  let pendingUserParts: GeminiGenerateContentPart[] = [];
 
   const flushEmptyModelBoundary = (): void => {
     if (!pendingEmptyModelBoundary) return;
@@ -320,35 +318,13 @@ const buildConversation = (
     }
   };
 
-  const flushClientRun = (): void => {
-    if (pendingToolResults.length === 0 && pendingUserParts.length === 0) return;
-    flushEmptyModelBoundary();
-    const ordered = pendingToolResults.toSorted((a, b) => a.order - b.order);
-    const responseParts = ordered.map(entry => entry.responsePart);
-    const trailingParts = [
-      ...ordered.flatMap(entry => entry.liftedParts),
-      ...pendingUserParts,
-    ];
-    pendingToolResults = [];
-    pendingUserParts = [];
-    // Gemini 3.5+/3.8+ rejects trailing user turns that mix `functionResponse`
-    // with sibling text/media parts ("Requests ending with a model turn are not
-    // supported."). Emit tool responses in their own user turn and any lifted
-    // attachments or following user parts in a separate user turn.
-    // https://github.com/farion1231/cc-switch/issues/8988
-    if (responseParts.length > 0) contents.push({ role: 'user', parts: responseParts });
-    if (trailingParts.length > 0) contents.push({ role: 'user', parts: trailingParts });
-  };
-
   for (const piece of turns) {
     if (piece.kind === 'restored') {
-      flushClientRun();
       hoisting = false;
       appendModelParts(klona(piece.turn.flatMap(entry => entry.parts)));
       continue;
     }
     if (piece.kind === 'assistant') {
-      flushClientRun();
       hoisting = false;
       const last = contents.at(-1);
       const hasPriorFunctionCall = last?.role === 'model' && last.parts.some(part => part.functionCall !== undefined);
@@ -356,25 +332,41 @@ const buildConversation = (
       continue;
     }
 
+    const toolResults: BuiltToolResult[] = [];
+    const userParts: GeminiGenerateContentPart[] = [];
     for (const item of piece.items) {
       if (item.type === 'tool_result') {
         hoisting = false;
-        pendingToolResults.push(buildToolResult(item, matchedToolResults));
+        toolResults.push(buildToolResult(item, matchedToolResults));
         continue;
       }
       if (item.type === 'instruction' || (item.type === 'message' && item.role !== 'user')) {
-        // GenerateContent `contents` only admits `'user'` and `'model'` roles; non-leading
-        // system/developer turns lower inline into user text parts.
-        (hoisting ? systemParts : pendingUserParts).push(...item.content.flatMap(part => (part.text === '' ? [] : [{ text: part.text }])));
+        // GenerateContent `contents` only admits `'user'` and `'model'` roles; non-hoisted
+        // instruction/system/developer items lower inline into user text parts.
+        (hoisting ? systemParts : userParts).push(...item.content.flatMap(part => (part.text === '' ? [] : [{ text: part.text }])));
         if (item.type === 'instruction') hoisting = false;
         continue;
       }
       hoisting = false;
-      pendingUserParts.push(...userMessageParts(item));
+      userParts.push(...userMessageParts(item));
     }
+    if (toolResults.length === 0 && userParts.length === 0) continue;
+    flushEmptyModelBoundary();
+    const ordered = toolResults.toSorted((a, b) => a.order - b.order);
+    const responseParts = ordered.map(entry => entry.responsePart);
+    const trailingParts = [
+      ...ordered.flatMap(entry => entry.liftedParts),
+      ...userParts,
+    ];
+    // Gemini 3.5+/3.8+ rejects trailing user turns that mix `functionResponse`
+    // with sibling text/media parts ("Requests ending with a model turn are not
+    // supported."). Emit tool responses in their own user turn and any lifted
+    // attachments or following user parts in a separate user turn.
+    // https://github.com/farion1231/cc-switch/issues/8988
+    if (responseParts.length > 0) contents.push({ role: 'user', parts: responseParts });
+    if (trailingParts.length > 0) contents.push({ role: 'user', parts: trailingParts });
   }
 
-  flushClientRun();
   return { systemParts, contents };
 };
 

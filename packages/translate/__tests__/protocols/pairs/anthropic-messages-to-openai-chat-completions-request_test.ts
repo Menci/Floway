@@ -125,7 +125,7 @@ test('buildTargetPayload drops filtered-native tool_choice and rewrites assistan
   ]);
 });
 
-test('buildTargetPayload preserves mixed user/tool_result chronology', async () => {
+test('buildTargetPayload groups contiguous tool results before interleaved user messages', async () => {
   const result = await buildWithTestSidecar({
     model: 'gpt-test',
     max_tokens: 256,
@@ -157,10 +157,10 @@ test('buildTargetPayload preserves mixed user/tool_result chronology', async () 
         { id: 'toolu_2', type: 'function', function: { name: 'second_lookup', arguments: '{}' } },
       ],
     },
-    { role: 'user', content: 'First question.' },
     { role: 'tool', tool_call_id: 'toolu_1', content: 'first' },
-    { role: 'user', content: 'Follow-up.' },
     { role: 'tool', tool_call_id: 'toolu_2', content: 'second' },
+    { role: 'user', content: 'First question.' },
+    { role: 'user', content: 'Follow-up.' },
   ]);
 });
 
