@@ -35,6 +35,7 @@ import {
   type makeTestUpstreamSnapshot,
 } from '../../common/test-fixtures.ts';
 import {
+  carryResources,
   createHostScope,
   createStream,
   err,
@@ -58,7 +59,7 @@ import {
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
+  upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamOp,
   type UpstreamPipelineMap,
@@ -184,7 +185,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     scope: StageScope<UpstreamServices>,
   ) => Promise<UpstreamPipelineResponse<Op>>,
 ) => {
-  const space = upstreamOpSpace(op);
+  const space = upstreamOpSpaces[op];
   const requestSpec = op === 'anthropicMessages' || op === 'anthropicMessagesCountTokens'
     ? UPSTREAM_ANTHROPIC_OPEN_REQUEST
     : UPSTREAM_OPEN_REQUEST;
@@ -271,7 +272,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         })());
         return {
           'outbound.http.head': ok({ status: 200, headers: [['x-goog-request-id', 'r_gem_1']] }),
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       }),
       geminiGenerateContentCountTokens: makeUpstreamStagePipeline('geminiGenerateContentCountTokens', async req => {
@@ -404,7 +405,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         })());
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       }),
     });
@@ -456,7 +457,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       makeTestUpstreamModel({ id: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } }),
     ]);
 
-    const geminiSpace = upstreamOpSpace('geminiGenerateContent');
+    const geminiSpace = upstreamOpSpaces.geminiGenerateContent;
     const rpcErrorPlugin = makePlugin('custom', {
       geminiGenerateContent: geminiSpace.compose('test:upstream:gemini-rpc-array-error', {
         request: UPSTREAM_OPEN_REQUEST,
@@ -509,7 +510,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         })());
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       }),
     });
@@ -592,7 +593,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         })());
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       }),
     });

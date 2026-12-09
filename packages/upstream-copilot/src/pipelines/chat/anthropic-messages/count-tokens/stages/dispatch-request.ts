@@ -6,10 +6,10 @@ import { compressAnthropicInlineImages } from '../../lib/payload.ts';
 import { optional, required } from '@floway-dev/pipeline';
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-  upstreamOpSpace,
+  upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
-export const copilotAnthropicMessagesCountTokensDispatchRequestStage = upstreamOpSpace('anthropicMessagesCountTokens').stage.step({
+export const copilotAnthropicMessagesCountTokensDispatchRequestStage = upstreamOpSpaces.anthropicMessagesCountTokens.stage.step({
   name: 'copilot:anthropic-messages-count-tokens:dispatch-request',
   request: {
     needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,

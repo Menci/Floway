@@ -7,19 +7,21 @@ import type {
   GatewayServices,
   InboundHttpRequest,
   InboundHttpResponse,
-  PipelineRuntimeBindings,
 } from './pipelines/common/index.ts';
 import { servePipelineHttp } from './pipelines/common/index.ts';
 import { createDataPlanePipelines } from './pipelines/index.ts';
 import { mountPublicRoute } from './public-route.ts';
 import type { AuthedContext, AuthVars } from '../middleware/auth.ts';
+import type { GatewayRuntimeBindings } from '../runtime/bindings.ts';
 import type { CompiledPipeline } from '@floway-dev/pipeline';
 import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
+export { initOpenAIResponsesWebSocketUpgradeResolver } from './pipelines/chat/openai-responses/websocket/index.ts';
+
 export interface MountDataPlaneOptions {
   readonly plugins: readonly UpstreamPlugin[];
-  readonly resolvePipelineBindings?: (c: Context) => PipelineRuntimeBindings;
+  readonly resolveRuntimeBindings?: (c: Context) => GatewayRuntimeBindings;
 }
 
 export const mountDataPlane = (
@@ -27,7 +29,7 @@ export const mountDataPlane = (
   options: MountDataPlaneOptions,
 ) => {
   const pipelines = createDataPlanePipelines(options.plugins);
-  const resolveBindings = options.resolvePipelineBindings;
+  const resolveBindings = options.resolveRuntimeBindings;
 
   const httpRoute = (
     entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,

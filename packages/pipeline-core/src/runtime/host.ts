@@ -259,6 +259,11 @@ const executeStage = async (
 
     return { response: res, resourcesToTransfer: discovered, fromOwner: stageState };
   } catch (error) {
+    // Inside stages, `throw` unconditionally means panic (bug or broken
+    // contract). Expected failures and caller aborts travel as return values
+    // (`Result`), so this catch only cleans up abnormal custody and rethrows
+    // verbatim — never wrap thrown errors into `Result` or special-case
+    // `AbortError` in the kernel.
     cleanupScopeAbnormalExit(stageState);
     throw error;
   }
@@ -307,11 +312,18 @@ const closeHostState = (rootState: ScopeState): void => {
     leakError = new Error('Host closed with unfulfilled resource custody');
   }
 
-  discardResources(rootState, [...rootState.ownedResources]);
+  // Cancel active calls before discarding owned resources so leaf I/O observes
+  // `signal.aborted === true` synchronously before any resource `dispose()` runs.
   for (const [promise, record] of [...rootState.activeCalls.entries()]) cancelCallRecord(rootState, promise, record);
+  discardResources(rootState, [...rootState.ownedResources]);
   if (leakError !== null) throw leakError;
 };
 
+// Stage, stream, and detached-worker panic domains are independent and propagate
+// strictly along explicit dependency edges (`await call`, `await reader.next()`).
+// Severed background panics are never silently swallowed — they submit to
+// `waitUntil` and invoke `onBackgroundError`. Do not add a global `run.done`
+// aggregator that conflates client delivery lifetime with background work.
 export const createHostScope = (options: HostScopeOptions): HostScope => {
   const assertions = options.assertions === true;
   const submitBackground: BackgroundSubmitter = (promise, source) => {

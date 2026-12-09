@@ -1,8 +1,9 @@
 import type { Context } from 'hono';
 
 import {
+  OPENAI_RESPONSES_WEBSOCKET_REQUEST,
   openaiResponsesWebSocketEdgeSpace,
-  type OpenAIResponsesWebSocketEdgeResponse,
+  type OpenAIResponsesWebSocketRequest,
 } from './space.ts';
 import { answerWebSocketWarmupStage } from './stages/answer-websocket-warmup.ts';
 import { enterWebSocketBodyStage } from './stages/enter-body.ts';
@@ -12,6 +13,7 @@ import { DumpAccumulator } from '../../../../../dump/accumulator.ts';
 import { apiKeyFromContext, type AuthedContext } from '../../../../../middleware/auth.ts';
 import type { ApiKey, Repo, User } from '../../../../../repo/types.ts';
 import { backgroundSchedulerFromContext } from '../../../../../runtime/background.ts';
+import type { GatewayRuntimeBindings } from '../../../../../runtime/bindings.ts';
 import { getRuntimeLocation } from '../../../../../runtime/runtime-info.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
@@ -22,12 +24,12 @@ import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
-  resolveDefaultPipelineBindings,
   stripFlowayAuthHeaders,
   type GatewayAuth,
+  type GatewayCoreOutput,
   type GatewayServices,
-  type PipelineRuntimeBindings,
 } from '../../../common/index.ts';
+import { resolveDefaultRuntimeBindings } from '../../../common/services.ts';
 import {
   createResolveAffinityStage,
   type ChatBodyPipeline,
@@ -60,10 +62,7 @@ import {
   createHostScope,
   getHeader,
   headersFromWebHeaders,
-  optional,
-  required,
   type CompiledPipeline,
-  type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
@@ -72,7 +71,6 @@ import {
   canonicalizeOpenAIResponsesPayload,
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
-  type CanonicalOpenAIResponsesPayload,
   type ClientOpenAIResponsesStreamEvent,
   type OpenAIResponsesErrorBody,
   type OpenAIResponsesOutputItemEx,
@@ -125,17 +123,11 @@ declare const WebSocketPair: {
   };
 };
 
-export interface OpenAIResponsesWebSocketRequest {
-  'inbound.http.headers': HttpHeaders;
-  modelId: string;
-  payload: CanonicalOpenAIResponsesPayload;
-  'inbound.ws.responseId'?: string;
-  'inbound.ws.sessionId'?: string;
-}
+export type { OpenAIResponsesWebSocketRequest };
 
 export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
   OpenAIResponsesWebSocketRequest,
-  OpenAIResponsesWebSocketEdgeResponse,
+  GatewayCoreOutput<'openaiResponses'>,
   GatewayServices
 >;
 
@@ -170,13 +162,7 @@ export const createOpenAIResponsesWebSocketEntry = (
   });
 
   const wsEdge = openaiResponsesWebSocketEdgeSpace.compose('gateway:openai-responses:websocket', {
-    request: {
-      'inbound.http.headers': required,
-      modelId: required,
-      payload: required,
-      'inbound.ws.responseId': optional,
-      'inbound.ws.sessionId': optional,
-    },
+    request: OPENAI_RESPONSES_WEBSOCKET_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       openaiResponsesWebSocketSessionStage,
@@ -397,7 +383,7 @@ const nextFrameOrKeepAlive = async (
 
 export interface OpenAIResponsesWebSocketHandlerDeps {
   readonly entry: OpenAIResponsesWebSocketEntry;
-  readonly resolveBindings?: (c: AuthedContext) => PipelineRuntimeBindings;
+  readonly resolveBindings?: (c: AuthedContext) => GatewayRuntimeBindings;
 }
 
 export const createOpenAIResponsesWebSocketHandler = (
@@ -454,7 +440,7 @@ export const createOpenAIResponsesWebSocketHandler = (
 
   const handleClientMessage = async (args: {
     readonly c: AuthedContext;
-    readonly bindings: PipelineRuntimeBindings;
+    readonly bindings: GatewayRuntimeBindings;
     readonly socket: OpenAIResponsesWebSocketSocket;
     readonly session: OpenAIResponsesWsSession;
     readonly wsSessionId: string;
@@ -604,7 +590,7 @@ export const createOpenAIResponsesWebSocketHandler = (
         services,
       );
 
-      let res: OpenAIResponsesWebSocketEdgeResponse;
+      let res: GatewayCoreOutput<'openaiResponses'>;
       try {
         res = await call;
       } catch (error) {
@@ -641,6 +627,16 @@ export const createOpenAIResponsesWebSocketHandler = (
       }
 
       const reader = host.open(res.response.value);
+      let callCancelled = false;
+      const teardownCall = (): void => {
+        // Cancel the call before discarding the stream reader so leaf upstream
+        // I/O observes `signal.aborted === true` synchronously before drain.
+        if (!callCancelled) {
+          callCancelled = true;
+          host.cancel(call);
+        }
+        reader.discard();
+      };
       let pendingNext = pendingWsFrameResult(reader.next());
       let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
       let lastResponse: OpenAIResponsesResultEx | undefined;
@@ -760,7 +756,7 @@ export const createOpenAIResponsesWebSocketHandler = (
         clearInterruptWarning();
 
         if (turn.interrupted && !turn.terminal) {
-          reader.discard();
+          teardownCall();
           // https://github.com/openai/codex/blob/12de0e395d3313bc564190d983cb4f5acf0be713/codex-rs/core/tests/suite/pending_input.rs#L1140-L1168
           for (const [outputIndex, itemId] of [...pendingItems].sort(([left], [right]) => left - right)) {
             const interruptedEvent: ClientOpenAIResponsesStreamEvent = {
@@ -838,8 +834,7 @@ export const createOpenAIResponsesWebSocketHandler = (
         clearInterruptWarning();
         turn.requestInterrupt = undefined;
         session.clearTurnCommit(turn.responseId);
-        reader.discard();
-        host.cancel(call);
+        teardownCall();
         host.close();
 
         const turnEndedFailed = streamFailed || sawSourceFailure || stoppedByDownstream || !completedNormally;
@@ -871,7 +866,7 @@ export const createOpenAIResponsesWebSocketHandler = (
 
   const createWebSocketEvents = (c: AuthedContext): OpenAIResponsesWebSocketHandlers => {
     const authenticatedRawKey = apiKeyFromContext(c).key;
-    const bindings = deps.resolveBindings?.(c) ?? resolveDefaultPipelineBindings();
+    const bindings = deps.resolveBindings?.(c) ?? resolveDefaultRuntimeBindings();
     const session = createOpenAIResponsesWsSession();
     const wsSessionId = registerOpenAIResponsesWsSession(session);
 

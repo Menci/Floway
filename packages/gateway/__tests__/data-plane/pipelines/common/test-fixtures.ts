@@ -1,7 +1,8 @@
-import { createGatewayServices, type GatewayAuth, type GatewayServices, type PipelineRuntimeBindings } from '../../../../src/data-plane/pipelines/common/services.ts';
+import { createGatewayServices, type GatewayAuth, type GatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
 import type { GatewayModelCandidate } from '../../../../src/data-plane/upstreams/resolution.ts';
 import type { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
+import type { GatewayRuntimeBindings } from '../../../../src/runtime/bindings.ts';
 import { installDumpStubs, type DumpStubHandle } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { createInMemoryImageProcessor, MemoryFileStore, type ImageCacheStore } from '@floway-dev/platform';
@@ -86,7 +87,7 @@ export const makeInMemoryImageCacheStore = (): ImageCacheStore => {
 export interface TestPipelineEnv {
   readonly repo: InMemoryRepo;
   readonly dumpStubs: DumpStubHandle;
-  readonly bindings: PipelineRuntimeBindings;
+  readonly bindings: GatewayRuntimeBindings;
   readonly services: GatewayServices;
 }
 
@@ -98,7 +99,7 @@ export const createTestPipelineEnv = (options: {
 } = {}): TestPipelineEnv => {
   const repo = options.repo ?? new InMemoryRepo();
   const dumpStubs = installDumpStubs(() => {}, () => {});
-  const bindings: PipelineRuntimeBindings = {
+  const bindings: GatewayRuntimeBindings = {
     repo: repo as Repo,
     imageProcessor: createInMemoryImageProcessor(),
     imageCacheStore: makeInMemoryImageCacheStore(),

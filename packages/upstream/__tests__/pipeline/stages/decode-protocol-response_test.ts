@@ -2,15 +2,16 @@ import { describe, expect, test } from 'vitest';
 
 import { parseJsonObjectFromBufferedBody } from '../../../src/http/body.ts';
 import {
-  sseHttpBody,
   UpstreamContractError,
   type HttpCaptureRecorder,
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '../../../src/http/types.ts';
+import { sseHttpBody } from '../../../src/pipeline/http.ts';
 import {
   UPSTREAM_OP_SLUG,
   type UpstreamOp,
+  type UpstreamOpMap,
   type UpstreamStreamError,
 } from '../../../src/pipeline/ops.ts';
 import {
@@ -20,8 +21,8 @@ import {
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
-  upstreamOpSpace,
-  type UpstreamOpBaseRequest,
+  upstreamOpSpaces,
+  type UpstreamBaseRequest,
   type UpstreamPipelineMap,
   type UpstreamResponse,
   type UpstreamServices,
@@ -40,6 +41,7 @@ import {
 } from '../helpers.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
 import {
+  carryResources,
   createStream,
   defineSpace,
   getHeader,
@@ -86,7 +88,11 @@ const buildClosedPipeline = <
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
 ) =>
-  defineSpace<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().compose(`test:${UPSTREAM_OP_SLUG[op]}`, {
+  defineSpace<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >().compose(`test:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -100,7 +106,7 @@ const buildClosedPipeline = <
 describe('createDecodeProtocolResponseStage', () => {
   test('composes closed-header and open-header pipelines contravariantly into UpstreamPipelineMap and keeps outbound.http.head unconsumed', async () => {
     const pipelines = {
-      openaiChatCompletions: upstreamOpSpace('openaiChatCompletions').compose('test:open-chat', {
+      openaiChatCompletions: upstreamOpSpaces.openaiChatCompletions.compose('test:open-chat', {
         request: UPSTREAM_OPEN_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -110,7 +116,7 @@ describe('createDecodeProtocolResponseStage', () => {
           createSendHttpStage(),
         ],
       }),
-      openaiResponses: upstreamOpSpace('openaiResponses').compose('test:closed-responses', {
+      openaiResponses: upstreamOpSpaces.openaiResponses.compose('test:closed-responses', {
         request: UPSTREAM_CLOSED_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -120,7 +126,7 @@ describe('createDecodeProtocolResponseStage', () => {
           createSendHttpStage(),
         ],
       }),
-      openaiResponsesCompact: upstreamOpSpace('openaiResponsesCompact').compose('test:closed-compact', {
+      openaiResponsesCompact: upstreamOpSpaces.openaiResponsesCompact.compose('test:closed-compact', {
         request: UPSTREAM_CLOSED_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -130,7 +136,7 @@ describe('createDecodeProtocolResponseStage', () => {
           createSendHttpStage(),
         ],
       }),
-      anthropicMessages: upstreamOpSpace('anthropicMessages').compose('test:closed-anthropic', {
+      anthropicMessages: upstreamOpSpaces.anthropicMessages.compose('test:closed-anthropic', {
         request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -140,7 +146,7 @@ describe('createDecodeProtocolResponseStage', () => {
           createSendHttpStage(),
         ],
       }),
-      anthropicMessagesCountTokens: upstreamOpSpace('anthropicMessagesCountTokens').compose('test:open-anthropic-count', {
+      anthropicMessagesCountTokens: upstreamOpSpaces.anthropicMessagesCountTokens.compose('test:open-anthropic-count', {
         request: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -156,11 +162,11 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // Outer observer stage inspects outbound.http.head while forwarding stream response intact.
     const observedOuterHeads: HttpResponseHead[] = [];
-    const observedPipeline = upstreamOpSpace('openaiChatCompletions').compose('test:observe-head', {
+    const observedPipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:observe-head', {
       request: UPSTREAM_CLOSED_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
-        upstreamOpSpace('openaiChatCompletions').stage.step({
+        upstreamOpSpaces.openaiChatCompletions.stage.step({
           name: 'test:observe-head-step',
           response: {
             needs: { 'outbound.http.head': required, response: required },
@@ -306,7 +312,7 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // 3. Anthropic Messages: completes immediately on message_stop while HTTP body stays open.
     let anthropicCancelled = false;
-    const anthropicPipeline = upstreamOpSpace('anthropicMessages').compose('test:anthropic-messages', {
+    const anthropicPipeline = upstreamOpSpaces.anthropicMessages.compose('test:anthropic-messages', {
       request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -896,7 +902,7 @@ describe('createDecodeProtocolResponseStage', () => {
     }
 
     // 3. AnthropicErrorBody
-    const anthropicPipeline = upstreamOpSpace('anthropicMessages').compose('test:anthropic-errors', {
+    const anthropicPipeline = upstreamOpSpaces.anthropicMessages.compose('test:anthropic-errors', {
       request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -1554,7 +1560,7 @@ describe('createDecodeProtocolResponseStage', () => {
       error: { kind: 'transport', error: { kind: 'transport', error: e3ResetError } },
     });
 
-    // Unopened decoded stream disposal propagates through transformStream to cancel socket without pulling a byte.
+    // Unopened decoded stream cancellation via call cancel propagates through transformStream to cancel socket without pulling a byte.
     let unopenedPulls = 0;
     let unopenedCancelled = false;
     const unopenedRun = await runPipeline(
@@ -1580,10 +1586,10 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
       {
-        onResponse: (res, host) => {
+        onResponse: (res, _host, cancel) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          host.discard(res.response.value);
+          cancel();
         },
       },
     );
@@ -1593,11 +1599,7 @@ describe('createDecodeProtocolResponseStage', () => {
   });
 
   test('enforces stage invariants when inner stage omits body for ok head or supplies SSE body for non-2xx head', async () => {
-    const space = defineSpace<
-      UpstreamOpBaseRequest<'openaiChatCompletions'>,
-      UpstreamResponse<'openaiChatCompletions'>,
-      UpstreamServices
-    >();
+    const space = upstreamOpSpaces.openaiChatCompletions;
 
     // Missing outbound.http.body when outbound.http.head is ok.
     const missingBodyPipeline = space.compose('test:invariant-missing-body', {
@@ -1630,7 +1632,8 @@ describe('createDecodeProtocolResponseStage', () => {
     )).rejects.toThrow('Invariant broken: outbound.http.body is missing for HTTP 200 response');
 
     // Non-2xx head with SSE body must discard stream and throw invariant error.
-    let disposed = false;
+    let drained = false;
+    let aborted = false;
     const non2xxSsePipeline = space.compose('test:invariant-non2xx-sse', {
       request: UPSTREAM_CLOSED_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
@@ -1645,14 +1648,19 @@ describe('createDecodeProtocolResponseStage', () => {
           },
           execute: async (_req, scope) => {
             const stream = createStream<Result<SseReadableFrame, HttpTransportFailure>>(scope, producer => {
-              producer.disposeSignal.addEventListener('abort', () => {
-                disposed = true;
-              }, { once: true });
+              drained = true;
+              if (producer.signal.aborted) {
+                aborted = true;
+              } else {
+                producer.signal.addEventListener('abort', () => {
+                  aborted = true;
+                }, { once: true });
+              }
               return (async function* () {})();
             });
             return {
               'outbound.http.head': ok({ status: 500, headers: [['content-type', 'text/event-stream']] }),
-              'outbound.http.body': ok(sseHttpBody(stream)),
+              'outbound.http.body': carryResources(ok(sseHttpBody(stream)), stream),
             };
           },
         }),
@@ -1668,6 +1676,7 @@ describe('createDecodeProtocolResponseStage', () => {
       },
       stubUpstreamServices(),
     )).rejects.toThrow('Invariant broken: non-2xx HTTP 500 response must not carry an SSE stream');
-    expect(disposed).toBe(true);
+    expect(drained).toBe(true);
+    expect(aborted).toBe(true);
   });
 });

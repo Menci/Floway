@@ -1,4 +1,3 @@
-import { parseCopilotUpstreamConfig } from './config.ts';
 import { githubApiOrigin } from './github-host.ts';
 import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamState } from './state.ts';
 import {
@@ -9,26 +8,19 @@ import {
   type Fetcher,
 } from '@floway-dev/http';
 import {
-  err,
   headersFromWebHeaders,
   headersToPlainEntries,
-  ok,
   secret,
   setHeader,
   type HttpHeaders,
   type Logger,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
-  abortedHttpTransportFailure,
-  abortedOperationError,
   formatBufferedBodySnippet,
   parseBufferedHttpBody,
   type HttpResponseHead,
-  type OperationErrorResponse,
   type UpstreamRuntimeRepo,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Version constants pinned to a known-good fingerprint that mirrors what a
@@ -191,22 +183,6 @@ export interface CopilotAuth {
   readonly githubToken: string;
 }
 
-export const parseCopilotSnapshotAuth = (upstream: UpstreamSnapshot): CopilotAuth => {
-  if (upstream.kind !== 'copilot') {
-    throw new Error(`Expected copilot upstream record, got ${upstream.kind}`);
-  }
-  const config = parseCopilotUpstreamConfig(
-    upstream.config,
-    (field, expected) => new Error(`Malformed copilot upstream config: ${field} must be ${expected}`),
-  );
-  return {
-    id: upstream.id,
-    version: upstream.version,
-    githubHost: config.githubHost,
-    githubToken: config.githubToken,
-  };
-};
-
 const loadValidCachedToken = async (
   upstreamId: string,
   version: number,
@@ -290,58 +266,6 @@ export async function getCopilotToken(
   inProcessTokenCache.set(auth.id, { version: auth.version, entry, cachedAt: Date.now() });
   await persistMintedTokenBestEffort(auth.id, auth.version, entry, repo, log);
   return entry;
-}
-
-// Pipeline-facing token resolver: keeps cache/DB/contract failures loud while
-// converting caller aborts, token-exchange HTTP errors (including 401/403/429
-// + Retry-After), and failover-eligible transport failures into
-// OperationErrorResponse values.
-export async function resolveCopilotToken(
-  auth: CopilotAuth,
-  fetcher: Fetcher,
-  repo: UpstreamRuntimeRepo,
-  signal: AbortSignal,
-  log?: Logger,
-): Promise<Result<CopilotTokenEntry, OperationErrorResponse<never>>> {
-  if (signal.aborted) {
-    return err({
-      'outbound.http.head': err(abortedHttpTransportFailure(signal)),
-      response: err(abortedOperationError(signal)),
-    });
-  }
-
-  let dialStartedAt: number | undefined;
-  const trackedFetcher: Fetcher = (url, init) => {
-    dialStartedAt = performance.now();
-    return fetcher(url, init);
-  };
-
-  try {
-    return ok(await getCopilotToken(auth, trackedFetcher, repo, signal, log));
-  } catch (error) {
-    if (signal.aborted || isAbortError(error)) {
-      return err({
-        'outbound.http.head': err(abortedHttpTransportFailure(signal, error)),
-        ...(dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt }),
-        response: err(abortedOperationError(signal, error)),
-      });
-    }
-    if (isCopilotTokenFetchError(error)) {
-      return err({
-        'outbound.http.head': ok(error.head),
-        ...(error.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': error.dialStartedAt }),
-        response: err({ kind: 'raw', body: error.body }),
-      });
-    }
-    if (isFailoverTransportError(error)) {
-      return err({
-        'outbound.http.head': err({ kind: 'transport', error }),
-        ...(dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt }),
-        response: err({ kind: 'transport', error }),
-      });
-    }
-    throw error;
-  }
 }
 
 // Pure exchange against /copilot_internal/v2/token — no caching, no

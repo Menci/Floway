@@ -11,12 +11,13 @@ import {
   type StreamUsageAccumulator,
 } from '../lib/metering.ts';
 import type {
-  GatewayCoreOpBaseRequest,
-  GatewayCoreOpResponse,
+  GatewayCoreBaseRequest,
+  GatewayCoreResponse,
   GatewayServices,
   UsageEntry,
 } from '../space.ts';
 import {
+  carryResources,
   defineSpace,
   isStream,
   ok,
@@ -29,11 +30,15 @@ import {
 import {
   UPSTREAM_OP_SLUG,
   type UpstreamOp,
+  type UpstreamOpMap,
   type UpstreamProtocolResponse,
   type UpstreamResult,
   type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
+
+type RecordMeteringStepRequest<Op extends UpstreamOp> =
+  Pick<GatewayCoreBaseRequest, 'upstream' | 'model'> & Pick<UpstreamOpMap[Op]['request'], 'payload'>;
 
 export interface RecordMeteringStageOptions<Op extends UpstreamOp> {
   readonly name?: string;
@@ -47,13 +52,18 @@ export interface RecordMeteringStageOptions<Op extends UpstreamOp> {
   readonly usage?: MeteringUsageOptions<Op>;
 }
 
+// Single unified metering + TTFT + performance stage. Co-locating stream-tail
+// observation with `producer.detach(...)` persistence eliminates cross-stage
+// `Promise`/`Future`/`Deferred` handles; `isInBandError` interprets valid
+// protocol error events on `Ok` items, and plain `UsageEntry[]` avoids
+// zero-consumer synthetic observation arms.
 export const createRecordMeteringStage = <Op extends UpstreamOp>(
   op: Op,
   options: RecordMeteringStageOptions<Op>,
-): Step<GatewayCoreOpBaseRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
+): Step<RecordMeteringStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const space = defineSpace<
-    GatewayCoreOpBaseRequest<Op>,
-    GatewayCoreOpResponse<Op>,
+    RecordMeteringStepRequest<Op>,
+    GatewayCoreResponse<Op>,
     GatewayServices
   >();
   const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:record-metering`;
@@ -159,119 +169,107 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
       const upstreamCallStartedAt = dialStartedAt ?? null;
       let firstOutputTokenAt: number | null = null;
 
-      const wrappedStream = transformStream(scope, stream, (reader, producer) => {
-        let generatorStarted = false;
+      const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
         const settleDumpMeta = (): void => {
           resolveDumpMeta?.();
           resolveDumpMeta = null;
         };
-        const onDispose = (): void => {
-          if (!generatorStarted) settleDumpMeta();
-        };
-        producer.disposeSignal.addEventListener('abort', onDispose, { once: true });
+        let reachedNativeDone = false;
+        let sawErr = false;
+        let sawNonAbortErr = false;
+        let sawInBandError = false;
+        let panicked = false;
+        let ttftMs: number | null = null;
 
-        return (async function* () {
-          generatorStarted = true;
-          let reachedNativeDone = false;
-          let sawErr = false;
-          let sawNonAbortErr = false;
-          let sawInBandError = false;
-          let panicked = false;
-          let ttftMs: number | null = null;
+        try {
+          for await (const item of reader) {
+            if (!item.ok) {
+              sawErr = true;
+              const isAbortErr = item.error.kind === 'aborted'
+                || (item.error.kind === 'transport' && item.error.error.kind === 'aborted');
+              if (!isAbortErr && !producer.signal.aborted) sawNonAbortErr = true;
+              yield item;
+              return;
+            }
+            if (firstOutputTokenAt === null && isFirstOutputToken?.(item.value)) {
+              firstOutputTokenAt = performance.now();
+              ttftMs = upstreamCallStartedAt !== null
+                ? Math.round(firstOutputTokenAt - upstreamCallStartedAt)
+                : null;
+              producer.services.dump?.setTtftMs(ttftMs);
+            }
+            if (isInBandError?.(item.value)) {
+              sawInBandError = true;
+            }
+            accumulator?.observe(item.value);
+            yield item;
+          }
+          reachedNativeDone = true;
+        } catch (error) {
+          panicked = true;
+          throw error;
+        } finally {
+          reader.discard();
+          let entries: readonly UsageEntry[] = [];
+          let hasUsageFinishError = false;
+          let usageFinishError: unknown = null;
 
           try {
-            for await (const item of reader) {
-              if (producer.disposeSignal.aborted) return;
-              if (!item.ok) {
-                sawErr = true;
-                const isAbortErr = item.error.kind === 'aborted'
-                  || (item.error.kind === 'transport' && item.error.error.kind === 'aborted');
-                if (!isAbortErr && !producer.signal.aborted) sawNonAbortErr = true;
-                yield item;
-                return;
-              }
-              if (firstOutputTokenAt === null && isFirstOutputToken?.(item.value)) {
-                firstOutputTokenAt = performance.now();
-                ttftMs = upstreamCallStartedAt !== null
-                  ? Math.round(firstOutputTokenAt - upstreamCallStartedAt)
-                  : null;
-                producer.services.dump?.setTtftMs(ttftMs);
-              }
-              if (isInBandError?.(item.value)) {
-                sawInBandError = true;
-              }
-              accumulator?.observe(item.value);
-              yield item;
-            }
-            if (producer.disposeSignal.aborted) return;
-            reachedNativeDone = true;
-          } catch (error) {
-            if (producer.disposeSignal.aborted) return;
-            panicked = true;
-            throw error;
-          } finally {
-            producer.disposeSignal.removeEventListener('abort', onDispose);
-            let entries: readonly UsageEntry[] = [];
-            let hasUsageFinishError = false;
-            let usageFinishError: unknown = null;
-
-            try {
-              if (accumulator !== null) {
-                try {
-                  entries = accumulator.finish({
-                    completedNormally: reachedNativeDone,
-                    aborted: !sawNonAbortErr && producer.signal.aborted,
-                    panicked,
-                  });
-                } catch (finishError) {
-                  hasUsageFinishError = true;
-                  usageFinishError = finishError;
-                }
-                emitUsageEntries(producer, entries);
-              }
-              if (firstOutputTokenAt === null) {
-                producer.services.dump?.setTtftMs(null);
-              }
-            } finally {
-              settleDumpMeta();
-            }
-
-            if (!panicked) {
-              const finishedAt = performance.now();
-              const succeeded = reachedNativeDone && !sawErr && !sawInBandError;
-              // Abort-first three-state rule:
-              // 1. succeeded -> record success even if signal.aborted is true;
-              // 2. sawNonAbortErr -> record error (already failed before any teardown abort);
-              // 3. !succeeded && signal.aborted -> exclude from performance recording;
-              // 4. !succeeded && !signal.aborted -> record error.
-              if (succeeded || sawNonAbortErr || !producer.signal.aborted) {
-                const failed = !succeeded;
-                const recordedTtftMs = ttftMs;
-                const recordedFirstOutputTokenAt = firstOutputTokenAt;
-                const outputTokens = sumOutputTokens(entries);
-                producer.detach(async services => {
-                  await persistPerformanceSample(services.gatewayRepo, {
-                    telemetry,
-                    failed,
-                    ttftMs: recordedTtftMs,
-                    firstOutputTokenAt: recordedFirstOutputTokenAt,
-                    outputTokens,
-                    requestFinishedAt: finishedAt,
-                  });
+            if (accumulator !== null) {
+              try {
+                entries = accumulator.finish({
+                  completedNormally: reachedNativeDone,
+                  aborted: !sawNonAbortErr && producer.signal.aborted,
+                  panicked,
                 });
+              } catch (finishError) {
+                hasUsageFinishError = true;
+                usageFinishError = finishError;
               }
+              emitUsageEntries(producer, entries);
             }
+            if (firstOutputTokenAt === null) {
+              producer.services.dump?.setTtftMs(null);
+            }
+          } finally {
+            settleDumpMeta();
+          }
 
-            if (hasUsageFinishError && !panicked) {
-              throw usageFinishError;
+          if (!panicked) {
+            const finishedAt = performance.now();
+            const succeeded = reachedNativeDone && !sawErr && !sawInBandError;
+            // Abort-first three-state rule:
+            // 1. succeeded -> record success even if signal.aborted is true;
+            // 2. sawNonAbortErr -> record error (already failed before any teardown abort);
+            // 3. !succeeded && signal.aborted -> exclude from performance recording;
+            // 4. !succeeded && !signal.aborted -> record error.
+            if (succeeded || sawNonAbortErr || !producer.signal.aborted) {
+              const failed = !succeeded;
+              const recordedTtftMs = ttftMs;
+              const recordedFirstOutputTokenAt = firstOutputTokenAt;
+              const outputTokens = sumOutputTokens(entries);
+              producer.detach(async services => {
+                await persistPerformanceSample(services.gatewayRepo, {
+                  telemetry,
+                  failed,
+                  ttftMs: recordedTtftMs,
+                  firstOutputTokenAt: recordedFirstOutputTokenAt,
+                  outputTokens,
+                  requestFinishedAt: finishedAt,
+                });
+              });
             }
           }
-        })();
-      });
+
+          if (hasUsageFinishError && !panicked) {
+            throw usageFinishError;
+          }
+        }
+      })());
 
       return {
         ...rest,
-        response: ok(wrappedStream as UpstreamProtocolResponse<Op>),
+        response: carryResources(ok(wrappedStream as UpstreamProtocolResponse<Op>), wrappedStream),
       };
     },
   });

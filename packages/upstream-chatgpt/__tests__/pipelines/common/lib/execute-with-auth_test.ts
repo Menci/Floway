@@ -13,8 +13,7 @@ import type {
   ChatGPTUpstreamState,
 } from '../../../../src/state.ts';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
-import { err, getHeader, isSecret, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
-import { unwrapSecret } from '@floway-dev/pipeline/transport';
+import { err, getHeader, isSecret, ok, required, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
 import {
   runStepStageContract,
   stubUpstreamModel,

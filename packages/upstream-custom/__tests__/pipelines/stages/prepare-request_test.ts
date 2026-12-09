@@ -6,8 +6,7 @@ import {
   createCustomAnthropicPrepareRequestStage,
   createCustomPrepareRequestStage,
 } from '../../../src/pipelines/stages/prepare-request.ts';
-import { createStream, err, getHeader, isSecret, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
-import { unwrapSecret } from '@floway-dev/pipeline/transport';
+import { carryResources, createStream, err, getHeader, isSecret, ok, required, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   runStepStageContract,
@@ -223,7 +222,7 @@ describe('custom prepare-request stage', () => {
         const stream = createStream(scope, () => (async function* () {})());
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       },
     });
@@ -259,10 +258,13 @@ describe('custom prepare-request stage', () => {
         payload: { contents: [] },
       },
       services: stubUpstreamServices(),
-      next: async (_req, scope) => ({
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: ok(createStream(scope, () => (async function* () {})())),
-      }),
+      next: async (_req, scope) => {
+        const stream = createStream(scope, () => (async function* () {})());
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: carryResources(ok(stream), stream),
+        };
+      },
     });
     expect(bareOk.response.response.ok).toBe(true);
     expect(bareOk.response.model).toBeUndefined();

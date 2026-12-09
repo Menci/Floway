@@ -19,10 +19,10 @@ import {
   required,
   secret,
   setHeader,
+  unwrapSecret,
 } from '../src/index.ts';
 import type { HttpHeaders, LogEntry, Result, Stream } from '../src/index.ts';
 import { isResult } from '../src/result.ts';
-import { unwrapSecret } from '../src/transport.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
@@ -38,7 +38,7 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     expect(isResult(null)).toBe(false);
   });
 
-  it('auto-carries direct and carried Resources through ok() across pipeline custody transfer', async () => {
+  it('keeps ok() pure and requires explicit carryResources when wrapping a Stream inside Result', async () => {
     const space = defineSpace<
       Record<never, never>,
       {
@@ -46,6 +46,35 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
         nested: Result<{ readonly stream: Stream<string, never> }, string>;
       }
     >();
+
+    const uncarried = compile(space.compose('ok-uncarried-rejects', {
+      request: {},
+      response: { direct: required, nested: required },
+      stages: [space.stage.terminal({
+        name: 'emit-uncarried',
+        response: { direct: required, nested: required },
+        execute: async (_req, scope) => {
+          const directStream = createStream<Result<string, never>>(scope, () => (async function* () {
+            yield ok('direct-item');
+          })());
+          const nestedStream = createStream<Result<string, never>>(scope, () => (async function* () {
+            yield ok('nested-item');
+          })());
+          return {
+            direct: ok(directStream),
+            nested: ok({ stream: nestedStream }),
+          };
+        },
+      })],
+    }));
+
+    const uncarriedBg: Promise<unknown>[] = [];
+    const uncarriedHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { uncarriedBg.push(p); } });
+    const uncarriedCall = uncarriedHost.run(uncarried, {}, {});
+    await expect(uncarriedCall).rejects.toThrow(/Undeclared resource discovered inside value/);
+    uncarriedHost.cancel(uncarriedCall);
+    uncarriedHost.close();
+    await Promise.allSettled(uncarriedBg);
 
     const compiled = compile(space.compose('ok-resource-carry', {
       request: {},
@@ -61,8 +90,8 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
             yield ok('nested-item');
           })());
           return {
-            direct: ok(directStream),
-            nested: ok(carryResources({ stream: nestedStream }, nestedStream)),
+            direct: carryResources(ok(directStream), directStream),
+            nested: carryResources(ok({ stream: nestedStream }), nestedStream),
           };
         },
       })],

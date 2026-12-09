@@ -13,22 +13,18 @@ import {
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
 import {
-  err,
   getHeader,
-  ok,
-  type Err,
   type HttpHeaderEntry,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  OperationError,
-  UpstreamSnapshot,
-  UpstreamStateRepo,
+import {
+  protocolErrorResponse,
+  type OperationError,
+  type OperationErrorResponse,
+  type UpstreamSnapshot,
+  type UpstreamStateRepo,
 } from '@floway-dev/upstream';
 
 export interface ChatGPTActiveAccount {
@@ -301,12 +297,6 @@ export const buildCodexWireHeaders = (args: {
   return headers;
 };
 
-export interface ChatGPTShortCircuitOutcome {
-  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt'?: number;
-  readonly response: Err<OperationError<OpenAIErrorBody>>;
-}
-
 const extractChatGPTErrorFromJson = (
   value: unknown,
 ): { readonly code: string | null; readonly message: string } => {
@@ -348,23 +338,13 @@ export const parseChatGPTUpstreamError = (
   }
 };
 
-export const chatgptSynthetic503 = (message: string): ChatGPTShortCircuitOutcome => ({
-  'outbound.http.head': ok({ status: 503, headers: [] }),
-  response: err({
-    kind: 'protocol',
-    error: { error: { type: 'chatgpt_upstream_unavailable', message } },
-  }),
-});
+export const chatgptSynthetic503 = (message: string): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(503, { error: { type: 'chatgpt_upstream_unavailable', message } });
 
-export const chatgptImageUnavailableError = (): ChatGPTShortCircuitOutcome => ({
-  'outbound.http.head': ok({ status: 403, headers: [] }),
-  response: err({
-    kind: 'protocol',
+export const chatgptImageUnavailableError = (): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(403, {
     error: {
-      error: {
-        type: 'image_tools_unavailable',
-        message: 'ChatGPT Free accounts do not provide Codex image tools.',
-      },
+      type: 'image_tools_unavailable',
+      message: 'ChatGPT Free accounts do not provide Codex image tools.',
     },
-  }),
-});
+  });

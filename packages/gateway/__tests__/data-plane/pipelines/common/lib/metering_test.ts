@@ -16,6 +16,7 @@ import {
   makeTestUpstreamSnapshot,
 } from '../test-fixtures.ts';
 import {
+  carryResources,
   compile,
   createHostScope,
   createStream,
@@ -25,8 +26,10 @@ import {
   optional,
   required,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
 import { openaiErrorBody } from '@floway-dev/protocols/common';
+import type { UpstreamStreamError, UpstreamStreamEvent } from '@floway-dev/upstream';
 
 describe('egress metering stage', () => {
   it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], consumes response model, leaves dialStartedAt for failover, and feeds dump', async () => {
@@ -110,7 +113,7 @@ describe('egress metering stage', () => {
               });
             })());
             return {
-              response: ok(stream),
+              response: carryResources(ok(stream), stream),
               'outbound.http.head': ok({ status: 200, headers: [] }),
               'outbound.http.dialStartedAt': dialStartedAt,
               model: { ...req.model, upstreamModelId: 'gpt-test-fast' },
@@ -285,14 +288,13 @@ describe('egress metering stage', () => {
     expect(transportPost2xx.usage[0]!.requests).toBe(1);
   });
 
-  it('does not mark a mid-pull disposed stream as completedNormally or succeeded, and resolves unopened dump metadata', async () => {
+  it('does not mark a mid-pull cancelled stream as completedNormally or succeeded, and resolves unopened dump metadata', async () => {
     const env = createTestPipelineEnv();
     const space = gatewayCoreSpaces.openaiChatCompletions;
     const upstream = makeTestUpstreamSnapshot({ id: 'up_dispose' });
     const model = makeTestUpstreamModel();
 
     let finishStatus: { completedNormally: boolean; aborted: boolean; panicked: boolean } | null = null;
-    const releasePull: { fn?: () => void } = {};
 
     const pipeline = space.compose('test:metering-dispose', {
       request: { upstream: required, model: required, payload: required },
@@ -314,7 +316,14 @@ describe('egress metering stage', () => {
           name: 'test:stalled-stream',
           response: { response: required, 'outbound.http.head': required },
           execute: async (_req, scope) => {
-            const stream = createStream(scope, producer => (async function* () {
+            const stream = createStream<
+              Result<UpstreamStreamEvent<'openaiChatCompletions'>, UpstreamStreamError>,
+              typeof scope
+            >(scope, producer => (async function* () {
+              if (producer.signal.aborted) {
+                yield err({ kind: 'aborted' as const });
+                return;
+              }
               yield ok({
                 id: 'c1',
                 object: 'chat.completion.chunk' as const,
@@ -323,12 +332,18 @@ describe('egress metering stage', () => {
                 choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }],
               });
               await new Promise<void>(resolve => {
-                releasePull.fn = resolve;
-                producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
+                if (producer.signal.aborted) {
+                  resolve();
+                  return;
+                }
+                producer.signal.addEventListener('abort', () => resolve(), { once: true });
               });
+              if (producer.signal.aborted) {
+                yield err({ kind: 'aborted' as const });
+              }
             })());
             return {
-              response: ok(stream),
+              response: carryResources(ok(stream), stream),
               'outbound.http.head': ok({ status: 200, headers: [] }),
             };
           },
@@ -347,24 +362,20 @@ describe('egress metering stage', () => {
     const first = await reader.next();
     expect(first.done).toBe(false);
 
-    // Start a second pull that blocks on upstream, then discard WITHOUT aborting host signal.
+    // Start a second pull that blocks on upstream, then cancel the call before discarding the reader.
     const inFlight = reader.next();
+    host.cancel(call);
     reader.discard();
-    releasePull.fn?.();
     await inFlight.catch(() => {});
 
-    host.cancel(call);
     host.close();
     await Promise.allSettled(bg);
 
-    expect(finishStatus).toEqual({ completedNormally: false, aborted: false, panicked: false });
+    expect(finishStatus).toEqual({ completedNormally: false, aborted: true, panicked: false });
     expect(await env.repo.usage.listAll()).toHaveLength(0);
-    const perfRows = await env.repo.performance.listAll();
-    expect(perfRows).toHaveLength(1);
-    expect(perfRows[0]!.errorsNoOutput).toBe(1);
-    expect(perfRows[0]!.neutral).toBe(0);
+    expect(await env.repo.performance.listAll()).toHaveLength(0);
 
-    // Unopened discard must settle dump metadata cleanly without hanging.
+    // Cancelling an unopened stream must settle dump metadata cleanly without hanging.
     const dumpTasks: Promise<unknown>[] = [];
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
@@ -380,9 +391,7 @@ describe('egress metering stage', () => {
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { dumpTasks.push(p); } });
     const call2 = host2.run(compile(pipeline), { upstream, model, payload: { messages: [] } }, envWithDump.services);
     const res2 = await call2;
-    if (res2.response.ok && isStream(res2.response.value)) {
-      host2.discard(res2.response.value);
-    }
+    expect(res2.response.ok && isStream(res2.response.value)).toBe(true);
     host2.cancel(call2);
     host2.close();
     await dump.writeCaptured({
@@ -432,7 +441,7 @@ describe('egress metering stage', () => {
               yield ok({ id: 'ok', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
             })());
             return {
-              response: ok(stream),
+              response: carryResources(ok(stream), stream),
               'outbound.http.head': ok({ status: 200, headers: [] }),
             };
           },

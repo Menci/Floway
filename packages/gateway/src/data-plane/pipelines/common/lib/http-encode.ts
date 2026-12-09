@@ -12,7 +12,6 @@ import {
   type Result,
   type StageScope,
   type Stream,
-  type StreamScope,
 } from '@floway-dev/pipeline';
 import {
   isJsonMediaType,
@@ -112,18 +111,12 @@ export const jsonResponseHeaders = (head: HttpResponseHead | null): HttpHeaders 
 type NextStepRace<TEvent> =
   | { readonly kind: 'step'; readonly step: IteratorResult<Result<TEvent, UpstreamStreamError>> }
   | { readonly kind: 'keepalive' }
-  | { readonly kind: 'aborted' }
-  | { readonly kind: 'disposed' };
+  | { readonly kind: 'aborted' };
 
 const waitForStepOrKeepAlive = <TEvent>(
   pending: Promise<IteratorResult<Result<TEvent, UpstreamStreamError>>>,
   signal: AbortSignal,
-  disposeSignal: AbortSignal,
 ): Promise<NextStepRace<TEvent>> => new Promise((resolve, reject) => {
-  if (disposeSignal.aborted) {
-    resolve({ kind: 'disposed' });
-    return;
-  }
   if (signal.aborted) {
     resolve({ kind: 'aborted' });
     return;
@@ -134,14 +127,6 @@ const waitForStepOrKeepAlive = <TEvent>(
   const cleanup = (): void => {
     clearTimeout(timer);
     signal.removeEventListener('abort', onAbort);
-    disposeSignal.removeEventListener('abort', onDispose);
-  };
-
-  const onDispose = (): void => {
-    if (settled) return;
-    settled = true;
-    cleanup();
-    resolve({ kind: 'disposed' });
   };
 
   const onAbort = (): void => {
@@ -151,7 +136,6 @@ const waitForStepOrKeepAlive = <TEvent>(
     resolve({ kind: 'aborted' });
   };
 
-  disposeSignal.addEventListener('abort', onDispose, { once: true });
   signal.addEventListener('abort', onAbort, { once: true });
 
   const timer = setTimeout(() => {
@@ -182,23 +166,23 @@ export interface SseStreamHandlers<TEvent> {
   readonly panicLogMessage: string;
   readonly onEvent: (
     event: TEvent,
-    producer: StreamScope<GatewayServices>,
+    producer: StageScope<GatewayServices>,
   ) => readonly SseWritableFrame[];
-  readonly onEof?: (producer: StreamScope<GatewayServices>) => readonly SseWritableFrame[];
+  readonly onEof?: (producer: StageScope<GatewayServices>) => readonly SseWritableFrame[];
   readonly onStreamError: (
     error: Error,
-    producer: StreamScope<GatewayServices>,
+    producer: StageScope<GatewayServices>,
   ) => readonly SseWritableFrame[];
   readonly onPanic: (
     panic: unknown,
-    producer: StreamScope<GatewayServices>,
+    producer: StageScope<GatewayServices>,
   ) => readonly SseWritableFrame[];
 }
 
 export const wrapSseStream = <TEvent>(
   scope: StageScope<GatewayServices>,
   stream: Stream<TEvent, UpstreamStreamError>,
-  createHandlers: (producer: StreamScope<GatewayServices>) => SseStreamHandlers<TEvent>,
+  createHandlers: (producer: StageScope<GatewayServices>) => SseStreamHandlers<TEvent>,
 ): Stream<SseWritableFrame, HttpTransportFailure> =>
   transformStream<TEvent, UpstreamStreamError, Result<SseWritableFrame, HttpTransportFailure>, StageScope<GatewayServices>>(
     scope,
@@ -207,22 +191,15 @@ export const wrapSseStream = <TEvent>(
       (async function* () {
         const handlers = createHandlers(producer);
         const signal = producer.signal;
-        const disposeSignal = producer.disposeSignal;
         let pending: Promise<IteratorResult<Result<TEvent, UpstreamStreamError>>> | null = null;
         let reachedNativeDone = false;
 
         try {
           while (true) {
-            if (disposeSignal.aborted) return;
             pending ??= reader.next();
-            const raced = await waitForStepOrKeepAlive(pending, signal, disposeSignal);
-            if (raced.kind === 'disposed') {
-              void pending.catch(() => {});
-              pending = null;
-              return;
-            }
+            const raced = await waitForStepOrKeepAlive(pending, signal);
             if (raced.kind === 'keepalive') {
-              if (!signal.aborted && !disposeSignal.aborted) yield ok(handlers.keepAliveFrame);
+              if (!signal.aborted) yield ok(handlers.keepAliveFrame);
               continue;
             }
             if (raced.kind === 'aborted') {
@@ -238,7 +215,6 @@ export const wrapSseStream = <TEvent>(
             pending = null;
             const { step } = raced;
             if (step.done) {
-              if (disposeSignal.aborted) return;
               reachedNativeDone = true;
               if (handlers.onEof !== undefined && !signal.aborted) {
                 for (const frame of handlers.onEof(producer)) {
@@ -250,7 +226,6 @@ export const wrapSseStream = <TEvent>(
 
             const item = step.value;
             if (!item.ok) {
-              if (disposeSignal.aborted) return;
               if (signal.aborted || isAbortedUpstreamStreamError(item.error)) {
                 const reason = abortedUpstreamStreamReason(item.error, signal);
                 yield err(reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
@@ -263,9 +238,8 @@ export const wrapSseStream = <TEvent>(
                 yield ok(frame);
               }
               // Read to native `{ done: true }` so egress metering and performance
-              // settle cleanly before host teardown aborts the call scope.
-              while (!disposeSignal.aborted && !(await reader.next()).done) { /* drain terminal tail */ }
-              if (disposeSignal.aborted) return;
+              // settle synchronously before host teardown aborts the call scope.
+              while (!(await reader.next()).done) { /* drain terminal tail */ }
               reachedNativeDone = true;
               return;
             }
@@ -276,10 +250,6 @@ export const wrapSseStream = <TEvent>(
           }
         } catch (panic) {
           if (pending !== null) void pending.catch(() => {});
-          if (disposeSignal.aborted) {
-            reader.discard();
-            return;
-          }
           if (!signal.aborted) {
             producer.log.error(handlers.panicLogMessage, panic);
             producer.services.dump?.failed(panic);

@@ -4,6 +4,7 @@ import {
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
+  carryResources,
   ok,
   optional,
   required,
@@ -59,7 +60,6 @@ export const wrapGeminiGenerateContentAffinityEgress = <S>(
     let terminated = false;
     try {
       for await (const item of reader) {
-        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           if (!terminated && pending !== undefined) {
             const wrapped = await wrapGeminiGenerateContentEventAffinity(
@@ -74,9 +74,6 @@ export const wrapGeminiGenerateContentAffinityEgress = <S>(
             pending = undefined;
           }
           if (!terminated) yield item;
-          while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
-            // Drain to native EOF so egress metering/performance settle cleanly.
-          }
           return;
         }
 
@@ -115,7 +112,7 @@ export const wrapGeminiGenerateContentAffinityEgress = <S>(
         pending = next;
       }
 
-      if (producer.disposeSignal.aborted) return;
+      if (producer.signal.aborted) return;
       if (pending !== undefined) {
         const wrapped = await wrapGeminiGenerateContentEventAffinity(
           pending,
@@ -492,7 +489,7 @@ export const applyGeminiGenerateContentAffinityEgressStage = gatewayCoreSpaces.g
     });
     return {
       ...res,
-      response: ok(wrapped),
+      response: carryResources(ok(wrapped), wrapped),
     };
   },
 });

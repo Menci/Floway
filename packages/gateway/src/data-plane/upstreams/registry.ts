@@ -1,4 +1,4 @@
-import type { FlagDefaults, UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
+import type { FlagDefaults, UpstreamDescriptor, UpstreamKind } from '@floway-dev/upstream';
 import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
 import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
 import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
@@ -8,7 +8,11 @@ import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
 import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
 import { vertexUpstreamPlugin } from '@floway-dev/upstream-vertex';
 
-const upstreamPluginsByKind: Record<UpstreamKind, UpstreamPlugin> = {
+// Exposes only the non-pipeline `UpstreamDescriptor` surface (`defaultFlags`,
+// `getModels`, `runScheduledTask`) to control-plane, scheduled maintenance,
+// and model-refresh callers. Data-plane pipelines receive `UpstreamPlugin[]`
+// opaquely via `createApp({ plugins })`.
+const upstreamDescriptorsByKind: Record<UpstreamKind, UpstreamDescriptor> = {
   copilot: copilotUpstreamPlugin,
   custom: customUpstreamPlugin,
   azure: azureUpstreamPlugin,
@@ -19,8 +23,8 @@ const upstreamPluginsByKind: Record<UpstreamKind, UpstreamPlugin> = {
   ollama: ollamaUpstreamPlugin,
 };
 
-export const getUpstreamPlugin = (kind: UpstreamKind): UpstreamPlugin =>
-  upstreamPluginsByKind[kind];
+export const getUpstreamDescriptor = (kind: UpstreamKind): UpstreamDescriptor =>
+  upstreamDescriptorsByKind[kind];
 
 export const flagDefaultsForKind = (kind: UpstreamKind): FlagDefaults =>
-  upstreamPluginsByKind[kind].defaultFlags;
+  upstreamDescriptorsByKind[kind].defaultFlags;

@@ -6,14 +6,14 @@ import { optional, required } from '@floway-dev/pipeline';
 import { isFastServiceTier } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_CLOSED_REQUEST,
-  upstreamOpSpace,
+  upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
 // Copilot has no native `/v1/responses/compact`, so compaction drives
 // `/responses` with `stream: false` + a trailing `compaction_trigger` input
 // item and decodes the `response.compaction` envelope in the protocol decoder
 // stage using the prepared pre-trigger input passed on `req.payload`.
-export const copilotOpenAIResponsesCompactDispatchRequestStage = upstreamOpSpace('openaiResponsesCompact').stage.step({
+export const copilotOpenAIResponsesCompactDispatchRequestStage = upstreamOpSpaces.openaiResponsesCompact.stage.step({
   name: 'copilot:openai-responses-compact:dispatch-request',
   request: {
     needs: UPSTREAM_CLOSED_REQUEST,

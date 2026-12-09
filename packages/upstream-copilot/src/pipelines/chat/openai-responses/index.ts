@@ -7,10 +7,10 @@ import {
   createSendHttpStage,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
+  upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
-export const copilotOpenAIResponsesPipeline = upstreamOpSpace('openaiResponses').compose('copilot:openai-responses', {
+export const copilotOpenAIResponsesPipeline = upstreamOpSpaces.openaiResponses.compose('copilot:openai-responses', {
   request: UPSTREAM_CLOSED_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
@@ -21,7 +21,7 @@ export const copilotOpenAIResponsesPipeline = upstreamOpSpace('openaiResponses')
   ],
 });
 
-export const copilotOpenAIResponsesCompactPipeline = upstreamOpSpace('openaiResponsesCompact').compose('copilot:openai-responses-compact', {
+export const copilotOpenAIResponsesCompactPipeline = upstreamOpSpaces.openaiResponsesCompact.compose('copilot:openai-responses-compact', {
   request: UPSTREAM_CLOSED_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [

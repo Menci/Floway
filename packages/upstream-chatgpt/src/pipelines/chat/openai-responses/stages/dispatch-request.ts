@@ -5,7 +5,7 @@ import {
 import { restoreChatGPTResponsesOutput } from '../../../../responses-output.ts';
 import { executeWithChatGPTAuth } from '../../../common/lib/execute-with-auth.ts';
 import { prepareChatGPTResponsesRequest } from '../lib/prepare.ts';
-import { ok, optional, required, transformStream } from '@floway-dev/pipeline';
+import { carryResources, ok, optional, required, transformStream } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPEN_REQUEST,
   upstreamOpSpaces,
@@ -76,13 +76,12 @@ export const chatgptOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.opena
     if (!res.response.ok) return res;
 
     const hasMovedFields = Object.keys(movedFields).length > 0;
-    const restored = transformStream(scope, res.response.value, (reader, producer) => (async function* () {
+    const restored = transformStream(scope, res.response.value, reader => (async function* () {
       try {
         const projected = hasMovedFields
           ? projectMovedChatGPTResponsesFields(reader, movedFields)
           : reader;
         for await (const item of restoreChatGPTResponsesOutput(projected)) {
-          if (producer.disposeSignal.aborted) return;
           yield item;
           if (!item.ok) return;
         }
@@ -93,7 +92,7 @@ export const chatgptOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.opena
 
     return {
       ...res,
-      response: ok(restored),
+      response: carryResources(ok(restored), restored),
     };
   },
 });

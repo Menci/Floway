@@ -66,8 +66,8 @@ import {
   createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
   isOpenAIResponsesFirstOutputToken,
+  type ChatBodyDeps,
   type ChatBodyPipeline,
-  type ChatPeerBodies,
 } from '../common/index.ts';
 import { compile, type CompiledPipeline } from '@floway-dev/pipeline';
 import type { BillableUsage } from '@floway-dev/protocols/common';
@@ -80,13 +80,11 @@ import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 export type { HostedToolsSubRequestEntries };
 
-export interface OpenAIResponsesPipelineDeps {
-  readonly plugins: readonly UpstreamPlugin[];
-  readonly peerBodies: Omit<ChatPeerBodies, 'openaiResponses'>;
+export interface CreateOpenAIResponsesBodyDeps extends ChatBodyDeps<'openaiResponses'> {
   readonly subRequests: HostedToolsSubRequestEntries;
 }
 
-export interface OpenAIResponsesEntriesDeps extends OpenAIResponsesPipelineDeps {
+export interface CreateOpenAIResponsesEntriesDeps extends CreateOpenAIResponsesBodyDeps {
   readonly body?: ChatBodyPipeline<'openaiResponses'>;
 }
 
@@ -157,7 +155,7 @@ const createOpenAIResponsesEgress = (
   });
 
 export const createOpenAIResponsesBody = (
-  deps: OpenAIResponsesPipelineDeps,
+  deps: CreateOpenAIResponsesBodyDeps,
 ): ChatBodyPipeline<'openaiResponses'> => {
   const egress = createOpenAIResponsesEgress(deps.plugins);
 
@@ -185,7 +183,7 @@ export const createOpenAIResponsesBody = (
 };
 
 export const createOpenAIResponsesEntries = (
-  deps: OpenAIResponsesEntriesDeps,
+  deps: CreateOpenAIResponsesEntriesDeps,
 ): OpenAIResponsesEntries => {
   const body = deps.body ?? createOpenAIResponsesBody(deps);
 

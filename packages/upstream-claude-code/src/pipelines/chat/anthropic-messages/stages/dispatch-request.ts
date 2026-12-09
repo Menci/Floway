@@ -38,11 +38,13 @@ import {
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
-  abortedHttpTransportFailure,
-  abortedOperationError,
+  abortedErrorResponse,
   formatBufferedBodySnippet,
   isOAuthTokenRateLimitError,
+  protocolErrorResponse,
+  rawErrorResponse,
   recordUpstreamMetrics,
+  transportErrorResponse,
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   upstreamOpSpaces,
   type OAuthDetach,
@@ -76,35 +78,26 @@ const isAllowedPassthroughHeader = (name: string): boolean => {
   return ALLOWED_PASSTHROUGH_HEADER_NAMES.has(lower) || ALLOWED_STAINLESS_HEADER_RE.test(lower);
 };
 
-type ClaudeCodeShortCircuitOutcome = OperationErrorResponse<AnthropicErrorBody>;
-
-const claudeCodeSynthetic503 = (message: string): ClaudeCodeShortCircuitOutcome => ({
-  'outbound.http.head': ok({ status: 503, headers: [] }),
-  response: err({
-    kind: 'protocol',
-    error: {
-      type: 'error',
-      error: { type: 'claude_code_upstream_unavailable', message },
-    },
-  }),
-});
+const claudeCodeSynthetic503 = (message: string): OperationErrorResponse<AnthropicErrorBody> =>
+  protocolErrorResponse(503, {
+    type: 'error',
+    error: { type: 'claude_code_upstream_unavailable', message },
+  });
 
 const claudeCodeSynthetic429 = (
   message: string,
   retryAtIso: string,
   now: Date,
-): ClaudeCodeShortCircuitOutcome => {
+): OperationErrorResponse<AnthropicErrorBody> => {
   const retryAfterSeconds = Math.max(0, Math.ceil((new Date(retryAtIso).getTime() - now.getTime()) / 1000));
-  return {
-    'outbound.http.head': ok({ status: 429, headers: [['retry-after', String(retryAfterSeconds)]] }),
-    response: err({
-      kind: 'protocol',
-      error: {
-        type: 'error',
-        error: { type: 'rate_limit_error', message },
-      },
-    }),
-  };
+  return protocolErrorResponse(
+    429,
+    {
+      type: 'error',
+      error: { type: 'rate_limit_error', message },
+    },
+    [['retry-after', String(retryAfterSeconds)]],
+  );
 };
 
 const extractErrorBodyText = (error: OperationError<AnthropicErrorBody>): string | null => {
@@ -216,13 +209,8 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
   execute: async (req, scope) => {
     const { 'inbound.http.headers': inboundHeaders, ...nextReq } = req;
 
-    const abortedOutcome = (reason?: unknown): ClaudeCodeShortCircuitOutcome => ({
-      'outbound.http.head': err(abortedHttpTransportFailure(scope.signal, reason)),
-      response: err(abortedOperationError(scope.signal, reason)),
-    });
-
     if (scope.signal.aborted) {
-      return abortedOutcome();
+      return abortedErrorResponse(scope.signal);
     }
 
     const upstreamModelId = req.model.upstreamModelId;
@@ -291,7 +279,7 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
 
     const acquireLease = async (
       initialAccount?: ClaudeCodeAccountCredential,
-    ): Promise<Result<ClaudeCodeAccessTokenLease, ClaudeCodeShortCircuitOutcome>> => {
+    ): Promise<Result<ClaudeCodeAccessTokenLease, OperationErrorResponse<AnthropicErrorBody>>> => {
       const authStartedAt = performance.now();
       try {
         const lease = await acquireClaudeCodeAccessTokenLease({
@@ -305,23 +293,23 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
         return ok(lease);
       } catch (error) {
         if (scope.signal.aborted) {
-          return err(abortedOutcome(error));
+          return err(abortedErrorResponse(scope.signal, error));
         }
         if (isOAuthTokenRateLimitError(error)) {
-          return err(error.toErrorResponse());
+          return err(rawErrorResponse(
+            { status: error.status, headers: error.headers },
+            error.body,
+            error.dialStartedAt,
+          ));
         }
         if (error instanceof ClaudeCodeOAuthSessionTerminatedError) {
           return err(claudeCodeSynthetic503(`Claude Code refresh failed: ${error.upstreamMessage}`));
         }
         if (isFailoverTransportError(error)) {
-          return err({
-            'outbound.http.head': err({ kind: 'transport', error }),
-            'outbound.http.dialStartedAt': authStartedAt,
-            response: err({ kind: 'transport', error }),
-          });
+          return err(transportErrorResponse(error, authStartedAt));
         }
         if (isAbortError(error)) {
-          return err(abortedOutcome(error));
+          return err(abortedErrorResponse(scope.signal, error));
         }
         throw error;
       }
@@ -356,11 +344,11 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
       // prepared body/headers. Setup tokens never invalidate or retry on 401.
       scope.cancel(firstCall);
       if (scope.signal.aborted) {
-        return abortedOutcome();
+        return abortedErrorResponse(scope.signal);
       }
       await lease.invalidate();
       if (scope.signal.aborted) {
-        return abortedOutcome();
+        return abortedErrorResponse(scope.signal);
       }
 
       const retryLeaseResult = await acquireLease();
@@ -368,7 +356,7 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
         return retryLeaseResult.error;
       }
       if (scope.signal.aborted) {
-        return abortedOutcome();
+        return abortedErrorResponse(scope.signal);
       }
 
       finalRes = await scope.next({

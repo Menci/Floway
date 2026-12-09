@@ -17,6 +17,7 @@ import {
   makeTestCandidate,
 } from '../../../common/test-fixtures.ts';
 import {
+  carryResources,
   compile,
   createHostScope,
   createStream,
@@ -86,7 +87,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             return {
               'outbound.http.head': ok({ status: 200, headers: [['x-target', 'responses']] }),
               'outbound.http.dialStartedAt': 100,
-              response: ok(stream),
+              response: carryResources(ok(stream), stream),
             };
           },
         })],
@@ -220,7 +221,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     }
   });
 
-  it('never emits doneFrame() or synthetic EOF events when the translated stream is disposed early', async () => {
+  it('never emits doneFrame() or synthetic EOF events when the translated stream is cancelled early', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
@@ -236,8 +237,8 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
     const candidate = makeTestCandidate();
     const observedFrames: ProtocolFrame<OpenAIResponsesStreamEventEx>[] = [];
-    let syntheticAfterLoop = false;
-    const releasePull: { fn?: () => void } = {};
+    let markSecondPullStarted!: () => void;
+    const secondPullStarted = new Promise<void>(resolve => { markSecondPullStarted = resolve; });
 
     const responsesSpace = gatewayCoreSpaces.openaiResponses;
     const chatSpace = gatewayCoreSpaces.openaiChatCompletions;
@@ -260,14 +261,16 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
               delta: 'partial',
               logprobs: [],
             } as OpenAIResponsesStreamEventEx);
-            await new Promise<void>(resolve => {
-              releasePull.fn = resolve;
-              producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
-            });
+            if (!producer.signal.aborted) {
+              await new Promise<void>(resolve => {
+                markSecondPullStarted();
+                producer.signal.addEventListener('abort', () => resolve(), { once: true });
+              });
+            }
           })());
           return {
             'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: ok(stream),
+            response: carryResources(ok(stream), stream),
           };
         },
       })],
@@ -304,7 +307,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
                   } as OpenAIChatCompletionsStreamEventEx);
                 }
               }
-              syntheticAfterLoop = true;
               yield eventFrame({
                 id: 'chunk_fake_eof',
                 object: 'chat.completion.chunk' as const,
@@ -328,25 +330,32 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       model: candidate.model,
       payload: { messages: [] },
     }, env.services);
-    const res = await call;
-    expect(res.response.ok).toBe(true);
-    if (!res.response.ok) throw new Error('expected stream');
+    let cancelled = false;
+    let secondDone = false;
+    try {
+      const res = await call;
+      expect(res.response.ok).toBe(true);
+      if (!res.response.ok) throw new Error('expected stream');
 
-    const reader = host.open(res.response.value);
-    const first = await reader.next();
-    expect(first.done).toBe(false);
+      const reader = host.open(res.response.value);
+      const first = await reader.next();
+      expect(first.done).toBe(false);
 
-    // Dispose mid-pull without aborting host signal.
-    const secondPull = reader.next();
-    reader.discard();
-    releasePull.fn?.();
-    await secondPull.catch(() => {});
+      // Cancel the owning call mid-pull before discarding the reader.
+      const secondPull = reader.next();
+      await secondPullStarted;
+      host.cancel(call);
+      cancelled = true;
+      reader.discard();
+      const second = await secondPull;
+      secondDone = second.done === true;
+    } finally {
+      if (!cancelled) host.cancel(call);
+      host.close();
+    }
 
-    host.cancel(call);
-    host.close();
-
+    expect(secondDone).toBe(true);
     expect(observedFrames.some(frame => frame.type === 'done')).toBe(false);
-    expect(syntheticAfterLoop).toBe(false);
 
     await dump.writeCaptured({
       status: 200,
@@ -392,7 +401,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           })());
           return {
             'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: ok(stream),
+            response: carryResources(ok(stream), stream),
           };
         },
       })],
@@ -465,7 +474,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           })());
           return {
             'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: ok(stream),
+            response: carryResources(ok(stream), stream),
           };
         },
       })],

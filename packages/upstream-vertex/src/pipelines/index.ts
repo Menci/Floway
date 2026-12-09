@@ -12,12 +12,10 @@ import { vertexAuthenticateRequestStage } from './stages/authenticate-request.ts
 import {
   createVertexAnthropicPrepareRequestStage,
   createVertexPrepareRequestStage,
-  type PreparedVertexHttpRequest,
   type VertexAnthropicOp,
-  type VertexAnthropicRequest,
   type VertexStandardOp,
 } from './stages/prepare-request.ts';
-import { defineSpace, type PickSpec } from '@floway-dev/pipeline';
+import type { PickSpec, Space } from '@floway-dev/pipeline';
 import {
   createDecodeProtocolResponseStage,
   createReadHttpResponseStage,
@@ -26,9 +24,12 @@ import {
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
-  type UpstreamOpBaseRequest,
+  upstreamOpSpaces,
+  type OutboundHttpRequest,
+  type UpstreamBaseRequest,
+  type UpstreamOpMap,
   type UpstreamPipelineMap,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -36,11 +37,15 @@ import {
 const composeVertexPipeline = <Op extends VertexStandardOp>(
   op: Op,
   build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: VertexUpstreamConfig,
-  ) => PreparedVertexHttpRequest,
+  ) => OutboundHttpRequest,
 ) =>
-  upstreamOpSpace(op).compose(`vertex:${UPSTREAM_OP_SLUG[op]}`, {
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`vertex:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -55,24 +60,25 @@ const composeVertexPipeline = <Op extends VertexStandardOp>(
 const composeVertexAnthropicPipeline = <Op extends VertexAnthropicOp>(
   op: Op,
   build: (
-    req: PickSpec<VertexAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
     config: VertexUpstreamConfig,
-  ) => PreparedVertexHttpRequest,
+  ) => OutboundHttpRequest,
 ) =>
-  defineSpace<VertexAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().compose(
-    `vertex:${UPSTREAM_OP_SLUG[op]}`,
-    {
-      request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
-      stages: [
-        createVertexAnthropicPrepareRequestStage(op, build),
-        vertexAuthenticateRequestStage,
-        createDecodeProtocolResponseStage(op),
-        createReadHttpResponseStage(),
-        createSendHttpStage(),
-      ],
-    },
-  );
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamRequest<'anthropicMessages'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`vertex:${UPSTREAM_OP_SLUG[op]}`, {
+    request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createVertexAnthropicPrepareRequestStage(op, build),
+      vertexAuthenticateRequestStage,
+      createDecodeProtocolResponseStage(op),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
+    ],
+  });
 
 export const vertexPipelines = {
   openaiChatCompletions: composeVertexPipeline(

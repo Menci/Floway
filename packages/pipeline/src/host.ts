@@ -16,6 +16,9 @@ const BACKGROUND_ERROR_LABELS: Readonly<Record<BackgroundErrorSource, string>> =
   'detached-worker': 'detached worker',
 };
 
+// `assertions` is auto-enabled solely under Vitest and never exposed to
+// production callers, keeping production runs free of deep-freeze and
+// graph-verification overhead while failing fast in tests.
 export type HostScopeOptions = Omit<CoreHostScopeOptions, 'assertions' | 'onBackgroundError'>;
 
 export const createHostScope = (options: HostScopeOptions): HostScope => {

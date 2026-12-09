@@ -3,7 +3,12 @@ import { jsonrepair } from 'jsonrepair';
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
-import { gatewayCoreSpaces, type GatewayServices } from '../../../../common/space.ts';
+import { gatewayCoreSpaces, type GatewayCoreOutput, type GatewayServices } from '../../../../common/space.ts';
+import type {
+  OpenAIImagesEditsSubRequestInput,
+  OpenAIImagesGenerationsSubRequestInput,
+} from '../../../../image/openai-images/index.ts';
+import type { AlphaSearchSubRequestInput } from '../../../../search/alpha-search/index.ts';
 import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
@@ -13,22 +18,18 @@ import {
   upstreamStreamErrorToError,
 } from '../../space.ts';
 import {
+  carryResources,
   err,
   ok,
   required,
   transformStream,
   type CompiledPipeline,
-  type HttpHeaders,
   type Result,
   type Scope,
+  type StageScope,
   type StreamReader,
-  type StreamScope,
 } from '@floway-dev/pipeline';
 import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
-import type {
-  OpenAIImagesEditsRequest,
-  OpenAIImagesGenerationsPayload,
-} from '@floway-dev/protocols/openai-images';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
@@ -55,43 +56,23 @@ import type {
   OperationError,
   OperationErrorResponse,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
   UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 export interface HostedToolsSubRequestEntries {
   readonly imageGenerations: CompiledPipeline<
-    { 'inbound.http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
-    {
-      'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-      response: Result<
-        UpstreamProtocolResponse<'openaiImagesGenerations'>,
-        UpstreamOperationError<'openaiImagesGenerations'>
-      >;
-    },
+    OpenAIImagesGenerationsSubRequestInput,
+    GatewayCoreOutput<'openaiImagesGenerations'>,
     GatewayServices
   >;
   readonly imageEdits: CompiledPipeline<
-    { 'inbound.http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
-    {
-      'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-      response: Result<
-        UpstreamProtocolResponse<'openaiImagesEdits'>,
-        UpstreamOperationError<'openaiImagesEdits'>
-      >;
-    },
+    OpenAIImagesEditsSubRequestInput,
+    GatewayCoreOutput<'openaiImagesEdits'>,
     GatewayServices
   >;
   readonly alphaSearch: CompiledPipeline<
-    { 'inbound.http.headers': HttpHeaders; payload: Record<string, unknown> },
-    {
-      'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-      response: Result<
-        UpstreamProtocolResponse<'alphaSearch'>,
-        UpstreamOperationError<'alphaSearch'>
-      >;
-    },
+    AlphaSearchSubRequestInput,
+    GatewayCoreOutput<'alphaSearch'>,
     GatewayServices
   >;
 }
@@ -102,7 +83,7 @@ interface HostedToolSubRequestHandle<O> {
 }
 
 export interface HostedToolProducerContext {
-  readonly producer: StreamScope<GatewayServices>;
+  readonly producer: StageScope<GatewayServices>;
   readonly subRequests: HostedToolsSubRequestEntries;
   readonly openSubRequest: <I, O>(
     entry: CompiledPipeline<I, O, GatewayServices>,
@@ -721,10 +702,12 @@ const expandServerToolHistory = async (
   return result;
 };
 
+const abortedStreamErrorFromSignal = (signal: AbortSignal): UpstreamStreamError =>
+  (signal.reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason: signal.reason });
+
 const deferHostedCallBatch = async function* (
   reader: StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
-  disposeSignal: AbortSignal,
 ): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
   let deferring = false;
   const deferredIndexes = new Set<number>();
@@ -732,7 +715,6 @@ const deferHostedCallBatch = async function* (
 
   try {
     for await (const item of reader) {
-      if (disposeSignal.aborted) return;
       if (!item.ok) {
         for (const batch of pending.values()) yield* batch;
         pending.clear();
@@ -763,12 +745,9 @@ const deferHostedCallBatch = async function* (
       }
     }
   } catch (error) {
-    if (!disposeSignal.aborted) {
-      for (const batch of pending.values()) yield* batch;
-    }
+    for (const batch of pending.values()) yield* batch;
     throw error;
   }
-  if (disposeSignal.aborted) return;
   for (const batch of pending.values()) yield* batch;
 };
 
@@ -812,16 +791,7 @@ const consumeTurnStreaming = async function* (args: {
       sequence_number: merge.sequenceNumber++,
     } as OpenAIResponsesStreamEventEx);
 
-  for await (const item of deferHostedCallBatch(reader, dispatchers, producerCtx.producer.disposeSignal)) {
-    if (producerCtx.producer.disposeSignal.aborted) {
-      return {
-        dispatchedSlots,
-        sawServerToolCall,
-        sawClientToolCall,
-        turnUsage,
-        terminalStatus: { kind: 'completed' },
-      };
-    }
+  for await (const item of deferHostedCallBatch(reader, dispatchers)) {
     if (!item.ok) {
       return {
         dispatchedSlots,
@@ -1014,13 +984,13 @@ const consumeTurnStreaming = async function* (args: {
     yield stamp(event);
   }
 
-  if (producerCtx.producer.disposeSignal.aborted) {
+  if (producerCtx.producer.signal.aborted && terminalStatus === undefined) {
     return {
       dispatchedSlots,
       sawServerToolCall,
       sawClientToolCall,
       turnUsage,
-      terminalStatus: { kind: 'completed' },
+      terminalStatus: { kind: 'stream-error', error: abortedStreamErrorFromSignal(producerCtx.producer.signal) },
     };
   }
 
@@ -1487,18 +1457,17 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                   producerCtx,
                 });
               } finally {
-                activeTurnReader.discard();
-                activeReaders.delete(activeTurnReader);
-                currentReader = null;
                 if (currentNextCall !== null) {
                   releaseCall(currentNextCall);
                   currentNextCall = null;
                 }
+                activeTurnReader.discard();
+                activeReaders.delete(activeTurnReader);
+                currentReader = null;
               }
 
               merge.accumulatedUsage = sumOpenAIResponsesUsage(merge.accumulatedUsage, turn.turnUsage);
               isFirstTurn = false;
-              if (producer.disposeSignal.aborted) return;
 
               if (turn.terminalStatus.kind === 'stream-error') {
                 const streamErr = turn.terminalStatus.error;
@@ -1520,6 +1489,11 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                   kind: 'failed',
                   error: responseErrorFromEvent(failure),
                 }, active);
+                return;
+              }
+
+              if (producer.signal.aborted) {
+                yield err(abortedStreamErrorFromSignal(producer.signal));
                 return;
               }
 
@@ -1601,7 +1575,10 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               currentPayload = nextPayload;
               loopState.iterationCount += 1;
 
-              if (producer.disposeSignal.aborted) return;
+              if (producer.signal.aborted) {
+                yield err(abortedStreamErrorFromSignal(producer.signal));
+                return;
+              }
               const nextCall = trackCall(producer.next({ ...turn1Req, payload: nextPayload }));
               currentNextCall = nextCall;
               let nextRes: Awaited<typeof nextCall>;
@@ -1615,9 +1592,10 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 throw panic;
               }
 
-              if (producer.disposeSignal.aborted) {
+              if (producer.signal.aborted) {
                 releaseCall(nextCall);
                 currentNextCall = null;
+                yield err(abortedStreamErrorFromSignal(producer.signal));
                 return;
               }
 
@@ -1649,18 +1627,21 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               currentReader = nextReader;
             }
           } finally {
-            for (const r of activeReaders) r.discard();
-            activeReaders.clear();
+            // Cancel active child calls before discarding readers so leaf
+            // upstream I/O observes `signal.aborted === true` synchronously
+            // before stream teardown drains.
             for (const call of [...activeCalls]) {
               activeCalls.delete(call);
               producer.cancel(call);
             }
+            for (const r of activeReaders) r.discard();
+            activeReaders.clear();
           }
         })());
 
       return {
         ...firstRes,
-        response: ok(wrappedStream),
+        response: carryResources(ok(wrappedStream), wrappedStream),
       };
     },
   });

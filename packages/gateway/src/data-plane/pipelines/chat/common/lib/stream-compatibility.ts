@@ -53,13 +53,9 @@ const serializeStreamItems = <T, S>(
     let terminated = false;
     try {
       for await (const item of reader) {
-        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           buffered = [];
           if (!terminated) yield item;
-          while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
-            // Drain to native EOF so egress metering/performance settle cleanly.
-          }
           return;
         }
         if (terminated) continue;
@@ -93,7 +89,7 @@ const serializeStreamItems = <T, S>(
           }
         }
       }
-      if (producer.disposeSignal.aborted) return;
+      if (producer.signal.aborted) return;
       if (!terminated && buffered.length > 0) {
         throw new Error('Cannot serialize an interleaved stream whose active item never closed');
       }

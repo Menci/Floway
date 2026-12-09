@@ -11,7 +11,12 @@ import {
   runProxiedRequest,
   type ProxyUriError,
 } from '@floway-dev/proxy';
-import type { ProxyFallbackEntry, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry } from '@floway-dev/upstream';
+
+interface UpstreamDialTarget {
+  readonly id: string;
+  readonly proxyFallbackList: readonly ProxyFallbackEntry[];
+}
 
 export class InvalidProxyConfigurationError extends Error {
   constructor(message: string, cause?: unknown) {
@@ -81,7 +86,7 @@ export interface OnDemandFetcherFactoryOptions {
 }
 
 interface OnDemandFetcherFactory {
-  readonly fetcher: (upstream: Pick<UpstreamSnapshot, 'id' | 'proxyFallbackList'>) => Fetcher;
+  readonly fetcher: (upstream: UpstreamDialTarget) => Fetcher;
   readonly sharedProxyCatalog: SharedProxyCatalog;
 }
 
@@ -91,7 +96,7 @@ export const createOnDemandFetcherFactory = (
   const sharedProxyCatalog = options.sharedProxyCatalog ?? createSharedProxyCatalog(options.repo);
   const cachedByUpstreamId = new Map<string, Fetcher>();
 
-  const fetcher = (upstream: Pick<UpstreamSnapshot, 'id' | 'proxyFallbackList'>): Fetcher => {
+  const fetcher = (upstream: UpstreamDialTarget): Fetcher => {
     const existing = cachedByUpstreamId.get(upstream.id);
     if (existing !== undefined) return existing;
 
@@ -166,7 +171,7 @@ export const createOnDemandFetcherFactory = (
 // every other upstream in the same request.
 const createFetcherResolver = async (
   runtimeLocation: string | null,
-  upstreams: readonly Pick<UpstreamRecord, 'id' | 'proxyFallbackList'>[],
+  upstreams: readonly UpstreamDialTarget[],
   validation: 'lazy' | 'eager',
   repo: Repo = getRepo(),
 ): Promise<(upstreamId: string) => Fetcher> => {
@@ -208,7 +213,7 @@ const createFetcherResolver = async (
     return createFetcher({
       repo,
       upstreamId,
-      fallbackList: configuredById.get(upstreamId)!,
+      fallbackList: [...configuredById.get(upstreamId)!],
       runtimeLocation,
       proxyById,
       runProxied: runProxiedRequest,
@@ -222,13 +227,13 @@ const createFetcherResolver = async (
 
 export const createPerRequestFetcher = (
   runtimeLocation: string | null,
-  upstreams: readonly Pick<UpstreamRecord, 'id' | 'proxyFallbackList'>[],
+  upstreams: readonly UpstreamDialTarget[],
   repo?: Repo,
 ): Promise<(upstreamId: string) => Fetcher> => createFetcherResolver(runtimeLocation, upstreams, 'lazy', repo);
 
 export const createValidatedPerRequestFetcher = (
   runtimeLocation: string | null,
-  upstreams: readonly Pick<UpstreamRecord, 'id' | 'proxyFallbackList'>[],
+  upstreams: readonly UpstreamDialTarget[],
   repo?: Repo,
 ): Promise<(upstreamId: string) => Fetcher> => createFetcherResolver(runtimeLocation, upstreams, 'eager', repo);
 

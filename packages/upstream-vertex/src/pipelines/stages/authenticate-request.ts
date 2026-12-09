@@ -1,4 +1,4 @@
-import { parseVertexUpstreamSnapshot, type VertexUpstreamConfig } from '../../config.ts';
+import type { VertexUpstreamConfig } from '../../config.ts';
 import {
   acquireVertexAccessToken,
   credentialsRequestHeaders,
@@ -6,10 +6,11 @@ import {
   type VertexAccessTokenLease,
   type VertexCredentials,
 } from '../../credentials.ts';
+import { parseVertexUpstreamSnapshot } from '../lib/config.ts';
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
   defineSpace,
-  err,
+  headersFromWebHeaders,
   optional,
   required,
   secret,
@@ -20,8 +21,9 @@ import {
   type Step,
 } from '@floway-dev/pipeline';
 import {
-  abortedHttpTransportFailure,
-  abortedOperationError,
+  abortedErrorResponse,
+  rawErrorResponse,
+  transportErrorResponse,
   type HttpResponseHead,
   type HttpTransportFailure,
   type OperationError,
@@ -42,14 +44,6 @@ interface VertexAuthResponse {
 }
 
 const vertexAuthSpace = defineSpace<VertexAuthRequest, VertexAuthResponse, UpstreamServices>();
-
-const abortedOutcome = (
-  signal: AbortSignal,
-  error?: unknown,
-): OperationErrorResponse<never> => ({
-  'outbound.http.head': err(abortedHttpTransportFailure(signal, error)),
-  response: err(abortedOperationError(signal, error)),
-});
 
 const attachAuthHeaders = (
   headers: HttpHeaders,
@@ -100,23 +94,23 @@ const acquireLease = async (
     if (scope.signal.aborted || isAbortError(error)) {
       return {
         ok: false,
-        response: abortedOutcome(scope.signal, error),
+        response: abortedErrorResponse(scope.signal, error),
       };
     }
     if (error instanceof VertexTokenExchangeError) {
       return {
         ok: false,
-        response: error.toErrorResponse(),
+        response: rawErrorResponse(
+          { status: error.status, headers: headersFromWebHeaders(error.headers) },
+          error.body,
+          error.dialStartedAt,
+        ),
       };
     }
     if (isFailoverTransportError(error)) {
       return {
         ok: false,
-        response: {
-          'outbound.http.head': err({ kind: 'transport', error }),
-          'outbound.http.dialStartedAt': dialStartedAt,
-          response: err({ kind: 'transport', error }),
-        },
+        response: transportErrorResponse(error, dialStartedAt),
       };
     }
     throw error;
@@ -147,7 +141,7 @@ export const vertexAuthenticateRequestStage: Step<
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
-      return abortedOutcome(scope.signal);
+      return abortedErrorResponse(scope.signal);
     }
 
     const { config, credentials } = parseVertexUpstreamSnapshot(req.upstream);
@@ -178,7 +172,7 @@ export const vertexAuthenticateRequestStage: Step<
     scope.cancel(firstCall);
     await firstLease.invalidate();
     if (scope.signal.aborted) {
-      return abortedOutcome(scope.signal);
+      return abortedErrorResponse(scope.signal);
     }
 
     const retryAttempt = await acquireLease(req.upstream, credentials, scope, true);

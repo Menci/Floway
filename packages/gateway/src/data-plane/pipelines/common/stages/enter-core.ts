@@ -1,31 +1,34 @@
 import {
   GATEWAY_CORE_RESPONSE,
-  type GatewayCoreModelRoutedBaseRequest,
-  type GatewayCoreOpResponse,
-  type GatewayHttpEdgeResponse,
-  type GatewayHttpModelRoutedBaseRequest,
+  type GatewayCoreResponse,
+  type GatewayHttpResponse,
   type GatewayServices,
+  type InboundHttpRequest,
   type ModelRoutedUpstreamOp,
 } from '../space.ts';
 import { defineSpace, required } from '@floway-dev/pipeline';
-import { UPSTREAM_OP_SLUG } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamOpMap } from '@floway-dev/upstream';
 
 export interface EnterCoreStageOptions {
   readonly name?: string;
 }
+
+type EnterCoreRequest<Op extends ModelRoutedUpstreamOp> =
+  Pick<InboundHttpRequest, 'inbound.http.headers'>
+  & { modelId: string; payload: UpstreamOpMap[Op]['request']['payload'] };
 
 export const createEnterCoreStage = <Op extends ModelRoutedUpstreamOp>(
   op: Op,
   options?: EnterCoreStageOptions,
 ) => {
   const httpSpace = defineSpace<
-    GatewayHttpModelRoutedBaseRequest<Op>,
-    GatewayHttpEdgeResponse<Op>,
+    EnterCoreRequest<Op>,
+    GatewayHttpResponse<Op>,
     GatewayServices
   >();
   const coreSpace = defineSpace<
-    GatewayCoreModelRoutedBaseRequest<Op>,
-    GatewayCoreOpResponse<Op>,
+    EnterCoreRequest<Op>,
+    GatewayCoreResponse<Op>,
     GatewayServices
   >();
   return httpSpace.stage.branch({

@@ -1,9 +1,9 @@
 import { sendHttp } from '../../http/send.ts';
 import {
   abortedHttpTransportFailure,
-  outboundHttpRawResponse,
   type HttpTransportFailure,
 } from '../../http/types.ts';
+import { outboundHttpRawResponse } from '../http.ts';
 import {
   upstreamBaseSpace,
   type UpstreamBaseRequest,
@@ -12,6 +12,7 @@ import {
 } from '../space.ts';
 import { HttpTransportError, isAbortError } from '@floway-dev/http';
 import {
+  carryResources,
   createStream,
   err,
   ok,
@@ -25,6 +26,11 @@ export interface SendHttpStageOptions {
   readonly name?: string;
 }
 
+// Pure outbound HTTP transport terminal: knows only HTTP request/response wire
+// primitives, never AI protocols, op policies, models, or usage. Exposes the
+// raw body as `Stream<Uint8Array, HttpTransportFailure> | null` (never an
+// ad-hoc `Resource`) and cancels the underlying WHATWG reader exclusively via
+// `producer.signal` when the owning call is aborted.
 export const createSendHttpStage = (
   options?: SendHttpStageOptions,
 ): Tail<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =>
@@ -43,12 +49,16 @@ export const createSendHttpStage = (
     },
     execute: async (req, scope) => {
       const sent = await sendHttp({
-        upstream: req.upstream,
+        upstreamId: req.upstream.id,
         url: req['outbound.http.url'],
         method: req['outbound.http.method'],
         headers: req['outbound.http.headers'],
         body: req['outbound.http.body'],
-      }, scope);
+      }, {
+        fetcher: scope.services.http.fetcher(req.upstream),
+        signal: scope.signal,
+        ...(scope.services.http.capture === undefined ? {} : { capture: scope.services.http.capture }),
+      });
 
       if (!sent.ok) {
         return {
@@ -67,133 +77,95 @@ export const createSendHttpStage = (
 
       const readable = sent.body;
       const recorder = sent.recorder;
-      const body = createStream<Result<Uint8Array, HttpTransportFailure>>(scope, producer => {
-        // Register disposeSignal eagerly inside setup so unopened O(1)
-        // disposal immediately cancels the socket and terminates capture.
-        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-        let started = false;
-        let cancelledByDispose = false;
-        let cancelledByAbort = false;
-        let reachedEof = false;
+      const body = createStream<Result<Uint8Array, HttpTransportFailure>>(scope, producer => (async function* () {
         let recorderTerminated = false;
-        const cancelState: { promise: Promise<void> | null } = { promise: null };
-
         const terminateRecorderCancel = (reason?: unknown): void => {
           if (recorderTerminated) return;
           recorderTerminated = true;
           recorder?.cancel(reason);
         };
 
-        const onDispose = (): void => {
-          cancelledByDispose = true;
-          terminateRecorderCancel();
-          if (reachedEof) return;
-          if (reader !== null) {
-            cancelState.promise ??= reader.cancel().catch(() => {});
-          } else if (!started) {
-            cancelState.promise ??= readable.cancel().catch(() => {});
-          }
+        if (producer.signal.aborted) {
+          terminateRecorderCancel(producer.signal.reason);
+          void readable.cancel(producer.signal.reason).catch(() => {});
+          yield err(abortedHttpTransportFailure(producer.signal));
+          return;
+        }
+
+        const reader = readable.getReader();
+        let cancelledByAbort = false;
+        let reachedEof = false;
+        const cancelState: { promise: Promise<void> | null } = { promise: null };
+
+        const onAbort = (): void => {
+          cancelledByAbort = true;
+          cancelState.promise ??= reader.cancel(producer.signal.reason).catch(() => {});
         };
-        producer.disposeSignal.addEventListener('abort', onDispose, { once: true });
+        producer.signal.addEventListener('abort', onAbort, { once: true });
 
-        return (async function* (): AsyncGenerator<Result<Uint8Array, HttpTransportFailure>, void, void> {
-          if (cancelledByDispose || producer.disposeSignal.aborted) {
-            terminateRecorderCancel();
-            producer.disposeSignal.removeEventListener('abort', onDispose);
-            return;
-          }
-          if (producer.signal.aborted) {
-            cancelledByAbort = true;
-            terminateRecorderCancel(producer.signal.reason);
-            producer.disposeSignal.removeEventListener('abort', onDispose);
-            void readable.cancel(producer.signal.reason).catch(() => {});
-            yield err(abortedHttpTransportFailure(producer.signal));
-            return;
-          }
-
-          started = true;
-          reader = readable.getReader();
-
-          const onAbort = (): void => {
-            cancelledByAbort = true;
-            cancelState.promise ??= reader?.cancel(producer.signal.reason).catch(() => {}) ?? null;
-          };
-          producer.signal.addEventListener('abort', onAbort, { once: true });
-
-          try {
-            while (true) {
-              let step: ReadableStreamReadResult<Uint8Array>;
-              try {
-                step = await reader.read();
-              } catch (error) {
-                if (cancelledByDispose || producer.disposeSignal.aborted) {
-                  terminateRecorderCancel();
-                  return;
-                }
-                if (cancelledByAbort || producer.signal.aborted || isAbortError(error)) {
-                  cancelledByAbort = true;
-                  terminateRecorderCancel(producer.signal.aborted ? producer.signal.reason : error);
-                  yield err(abortedHttpTransportFailure(producer.signal, error));
-                  return;
-                }
-                recorderTerminated = true;
-                recorder?.fail(error);
-                yield err({
-                  kind: 'transport',
-                  error: error instanceof Error ? error : new HttpTransportError(error),
-                });
-                return;
-              }
-
-              if (step.done) {
-                // Cancelling a WHATWG ReadableStreamDefaultReader resolves pending
-                // reads with `{ done: true }`, so track abort-initiated cancel to
-                // avoid misclassifying cancellation as natural EOF.
-                if (cancelledByDispose || producer.disposeSignal.aborted) {
-                  terminateRecorderCancel();
-                  return;
-                }
-                if (cancelledByAbort || producer.signal.aborted) {
-                  terminateRecorderCancel(producer.signal.reason);
-                  yield err(abortedHttpTransportFailure(producer.signal));
-                  return;
-                }
-                reachedEof = true;
-                recorderTerminated = true;
-                recorder?.finish();
-                return;
-              }
-
-              recorder?.recordChunk(step.value);
-              yield ok(step.value);
-            }
-          } finally {
-            producer.signal.removeEventListener('abort', onAbort);
-            producer.disposeSignal.removeEventListener('abort', onDispose);
-            if (!recorderTerminated) {
-              terminateRecorderCancel(cancelledByAbort ? producer.signal.reason : undefined);
-            }
-            if (cancelState.promise !== null) {
-              await cancelState.promise;
-            } else if (!reachedEof && !cancelledByAbort && !cancelledByDispose) {
-              try {
-                await reader.cancel();
-              } catch {
-                // Underlying stream already closed or errored.
-              }
-            }
+        try {
+          while (true) {
+            let step: ReadableStreamReadResult<Uint8Array>;
             try {
-              reader.releaseLock();
-            } catch {
-              // Lock already released.
+              step = await reader.read();
+            } catch (error) {
+              if (cancelledByAbort || producer.signal.aborted || isAbortError(error)) {
+                cancelledByAbort = true;
+                terminateRecorderCancel(producer.signal.aborted ? producer.signal.reason : error);
+                yield err(abortedHttpTransportFailure(producer.signal, error));
+                return;
+              }
+              recorderTerminated = true;
+              recorder?.fail(error);
+              yield err({
+                kind: 'transport',
+                error: error instanceof Error ? error : new HttpTransportError(error),
+              });
+              return;
             }
-            reader = null;
+
+            if (step.done) {
+              // Cancelling a WHATWG ReadableStreamDefaultReader resolves pending
+              // reads with `{ done: true }`, so track abort-initiated cancel to
+              // avoid misclassifying cancellation as natural EOF.
+              if (cancelledByAbort || producer.signal.aborted) {
+                terminateRecorderCancel(producer.signal.reason);
+                yield err(abortedHttpTransportFailure(producer.signal));
+                return;
+              }
+              reachedEof = true;
+              recorderTerminated = true;
+              recorder?.finish();
+              return;
+            }
+
+            recorder?.recordChunk(step.value);
+            yield ok(step.value);
           }
-        })();
-      });
+        } finally {
+          producer.signal.removeEventListener('abort', onAbort);
+          if (!recorderTerminated) {
+            terminateRecorderCancel(cancelledByAbort ? producer.signal.reason : undefined);
+          }
+          if (cancelState.promise !== null) {
+            await cancelState.promise;
+          } else if (!reachedEof && !cancelledByAbort) {
+            try {
+              await reader.cancel();
+            } catch {
+              // Underlying stream already closed or errored.
+            }
+          }
+          try {
+            reader.releaseLock();
+          } catch {
+            // Lock already released.
+          }
+        }
+      })());
 
       return {
-        'outbound.http.raw': ok(outboundHttpRawResponse(sent.head, body)),
+        'outbound.http.raw': carryResources(ok(outboundHttpRawResponse(sent.head, body)), body),
         'outbound.http.dialStartedAt': sent.dialStartedAt,
       };
     },

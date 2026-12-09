@@ -11,16 +11,17 @@ import type {
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
 import {
+  carryResources,
   createStream,
   err,
   getHeader,
   isSecret,
   ok,
   required,
+  unwrapSecret,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
@@ -175,7 +176,7 @@ describe('claudeCodeAnthropicMessagesDispatchRequestStage', () => {
               ['anthropic-ratelimit-unified-5h-utilization', '0.25'],
             ] as HttpHeaders,
           }),
-          response: ok(emptyStream),
+          response: carryResources(ok(emptyStream), emptyStream),
         };
       },
     });
@@ -347,7 +348,7 @@ describe('claudeCodeAnthropicMessagesDispatchRequestStage', () => {
         );
         return {
           'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders }),
-          response: ok(emptyStream),
+          response: carryResources(ok(emptyStream), emptyStream),
         };
       },
     });
@@ -716,7 +717,7 @@ describe('claudeCodeAnthropicMessagesDispatchRequestStage', () => {
             status: 200,
             headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders,
           }),
-          response: ok(emptyStream),
+          response: carryResources(ok(emptyStream), emptyStream),
         };
       },
     });

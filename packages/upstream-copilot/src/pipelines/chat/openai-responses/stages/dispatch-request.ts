@@ -6,7 +6,7 @@ import {
   normalizeStreamEvent,
 } from '../lib/item-id-membrane.ts';
 import { deriveResponsesHeaders, prepareResponsesPayload } from '../lib/payload.ts';
-import { ok, optional, required, transformStream } from '@floway-dev/pipeline';
+import { carryResources, ok, optional, required, transformStream } from '@floway-dev/pipeline';
 import { isFastServiceTier } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -14,7 +14,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   UPSTREAM_CLOSED_REQUEST,
-  upstreamOpSpace,
+  upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
 const WHITESPACE_ABORT_MESSAGE = 'Tool call arguments contained excessive whitespace, indicating a degenerate response.';
@@ -28,7 +28,7 @@ const whitespaceAbortErrorEvent = (): OpenAIResponsesStreamEventEx => ({
   code: 'api_error',
 });
 
-export const copilotOpenAIResponsesDispatchRequestStage = upstreamOpSpace('openaiResponses').stage.step({
+export const copilotOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.openaiResponses.stage.step({
   name: 'copilot:openai-responses:dispatch-request',
   request: {
     needs: UPSTREAM_CLOSED_REQUEST,
@@ -113,7 +113,7 @@ export const copilotOpenAIResponsesDispatchRequestStage = upstreamOpSpace('opena
 
     return {
       ...res,
-      response: ok(transformed),
+      response: carryResources(ok(transformed), transformed),
     };
   },
 });

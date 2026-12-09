@@ -10,10 +10,8 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-export type ChatGPTResponsesBody = CanonicalOpenAIResponsesPayload;
-
 export interface ChatGPTResponsesLiteRequest {
-  body: ChatGPTResponsesBody;
+  body: CanonicalOpenAIResponsesPayload;
   movedFields: {
     tools?: OpenAIResponsesTool[];
     instructions?: string;
@@ -144,10 +142,10 @@ const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): Canonic
 };
 
 export const encodeChatGPTResponsesLiteRequest = (
-  body: ChatGPTResponsesBody,
+  body: CanonicalOpenAIResponsesPayload,
   threadId: string,
 ): ChatGPTResponsesLiteRequest => {
-  const next: ChatGPTResponsesBody = { ...body };
+  const next: CanonicalOpenAIResponsesPayload = { ...body };
   const topLevelTools = Array.isArray(body.tools) ? body.tools : [];
   const input: CanonicalOpenAIResponsesInputItem[] = [...body.input];
   const threadNamespace = uuidV5(threadId, UUID_NAMESPACE_OID);

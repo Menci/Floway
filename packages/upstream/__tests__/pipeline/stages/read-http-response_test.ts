@@ -165,7 +165,7 @@ describe('createReadHttpResponseStage', () => {
     expect(emptyCaptureEvents).toEqual(['response:200', 'finish']);
   });
 
-  test('disposes unopened 2xx SSE stream in O(1) without pulling a byte and cleanly cancels mid-stream dispose', async () => {
+  test('cancels unopened 2xx SSE stream on call cancel without pulling a byte and interrupts mid-stream read on call cancel', async () => {
     const pipeline = buildReadHttpPipeline();
     let unopenedPulls = 0;
     let unopenedCancelled = false;
@@ -191,17 +191,16 @@ describe('createReadHttpResponseStage', () => {
             recordResponse: head => { unopenedCaptureEvents.push(`response:${head.status}`); },
             recordChunk: () => { unopenedCaptureEvents.push('chunk'); },
             finish: () => { unopenedCaptureEvents.push('finish'); },
-            cancel: reason => { unopenedCaptureEvents.push(reason === undefined ? 'cancel' : 'cancel:reason'); },
+            cancel: () => { unopenedCaptureEvents.push('cancel'); },
             fail: () => { unopenedCaptureEvents.push('fail'); },
           }),
         },
       }),
       {
-        onResponse: (res, host) => {
+        onResponse: (res, _host, cancel) => {
           expect(res['outbound.http.body']?.ok).toBe(true);
           if (!res['outbound.http.body']?.ok || res['outbound.http.body'].value.kind !== 'sse') return;
-          host.discard(res['outbound.http.body'].value.stream);
-          expect(unopenedCancelled).toBe(true);
+          cancel();
         },
       },
     );
@@ -211,7 +210,7 @@ describe('createReadHttpResponseStage', () => {
     expect(unopenedCaptureEvents).toEqual(['response:200', 'cancel']);
     expect(unopenedRun.background.every(item => item.status === 'fulfilled')).toBe(true);
 
-    // Mid-stream dispose cancels pending read cleanly without emitting an error item.
+    // Mid-stream call cancellation aborts the underlying reader and interrupts the pending pull.
     let midPulls = 0;
     let midCancelled = false;
     const midCaptureEvents: string[] = [];
@@ -239,13 +238,13 @@ describe('createReadHttpResponseStage', () => {
             recordResponse: head => { midCaptureEvents.push(`response:${head.status}`); },
             recordChunk: () => { midCaptureEvents.push('chunk'); },
             finish: () => { midCaptureEvents.push('finish'); },
-            cancel: reason => { midCaptureEvents.push(reason === undefined ? 'cancel:clean' : 'cancel:reason'); },
+            cancel: () => { midCaptureEvents.push('cancel'); },
             fail: () => { midCaptureEvents.push('fail'); },
           }),
         },
       }),
       {
-        onResponse: async (res, host) => {
+        onResponse: async (res, host, cancel) => {
           if (!res['outbound.http.body']?.ok || res['outbound.http.body'].value.kind !== 'sse') return;
           const reader = host.open(res['outbound.http.body'].value.stream);
           const first = await reader.next();
@@ -253,15 +252,23 @@ describe('createReadHttpResponseStage', () => {
 
           const pending = reader.next();
           await Promise.resolve();
-          reader.discard();
+          cancel();
 
-          expect(await pending).toEqual({ done: true, value: undefined });
+          const interrupted = await pending;
+          expect(interrupted.done).toBe(false);
+          if (!interrupted.done) {
+            expect(interrupted.value.ok).toBe(false);
+            if (!interrupted.value.ok) {
+              expect(interrupted.value.error.kind).toBe('aborted');
+            }
+          }
+          await expect(reader.next()).rejects.toThrow('Cannot read from StreamReader: custody has ended');
         },
       },
     );
 
     expect(midCancelled).toBe(true);
-    expect(midCaptureEvents).toEqual(['response:200', 'chunk', 'cancel:clean']);
+    expect(midCaptureEvents).toEqual(['response:200', 'chunk', 'cancel']);
     expect(midRun.background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 

@@ -7,24 +7,23 @@ import {
   sseResponseHeaders,
   wrapNonJsonApiError,
   wrapSseStream,
-  type GatewayHttpEdgeResponse,
-  type GatewayHttpOpBaseRequest,
+  type GatewayHttpResponse,
   type GatewayServices,
 } from '../../../common/index.ts';
 import type { OpenAIImagesOp } from '../lib/usage.ts';
-import { defineSpace, isStream, required, type Step } from '@floway-dev/pipeline';
+import { defineSpace, isStream, required, type Step, type Stream } from '@floway-dev/pipeline';
 import { eventFrame, sseCommentFrame, sseFrame, type SseWritableFrame } from '@floway-dev/protocols/common';
-import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
-import { UPSTREAM_OP_SLUG } from '@floway-dev/upstream';
+import { isOpenAIImagesErrorEvent, type OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
+import { UPSTREAM_OP_SLUG, type UpstreamStreamError } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 
 export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(
   op: Op,
-): Step<GatewayHttpOpBaseRequest<Op>, GatewayHttpEdgeResponse<Op>, GatewayServices> => {
+): Step<Record<never, never>, GatewayHttpResponse<Op>, GatewayServices> => {
   const space = defineSpace<
-    GatewayHttpOpBaseRequest<Op>,
-    GatewayHttpEdgeResponse<Op>,
+    Record<never, never>,
+    GatewayHttpResponse<Op>,
     GatewayServices
   >();
 
@@ -82,7 +81,8 @@ export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(
         return [sseFrame(JSON.stringify(payload))];
       };
 
-      const sseStream = wrapSseStream(scope, value, () => ({
+      const stream = value as Stream<OpenAIImagesStreamItem, UpstreamStreamError>;
+      const sseStream = wrapSseStream(scope, stream, () => ({
         keepAliveFrame: KEEP_ALIVE_FRAME,
         panicLogMessage: 'Mid-stream panic while encoding OpenAI Images SSE',
         onEvent: ({ frame, event }, producer) => {

@@ -12,14 +12,15 @@ import {
   stripEagerInputStreaming,
   stripKnownSpeed,
 } from '../lib/payload.ts';
-import { err, ok, optional, required, transformStream } from '@floway-dev/pipeline';
+import { carryResources, err, ok, optional, required, transformStream } from '@floway-dev/pipeline';
 import {
+  protocolErrorResponse,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-  upstreamOpSpace,
-  type UpstreamOperationError,
+  upstreamOpSpaces,
+  type UpstreamProtocolError,
 } from '@floway-dev/upstream';
 
-export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpace('anthropicMessages').stage.step({
+export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.anthropicMessages.stage.step({
   name: 'copilot:anthropic-messages:dispatch-request',
   request: {
     needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
@@ -57,19 +58,13 @@ export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpace('ant
     // `-fast` variant exists in this family.
     // https://docs.claude.com/en/build-with-claude/fast-mode
     if (req.payload.speed === 'fast' && !copilotModelSupportsFastVariant(candidates)) {
-      return {
-        'outbound.http.head': ok({ status: 400, headers: [] }),
-        response: err<UpstreamOperationError<'anthropicMessages'>>({
-          kind: 'protocol',
-          error: {
-            type: 'error',
-            error: {
-              type: 'invalid_request_error',
-              message: `'${req.model.id}' does not support the \`speed\` parameter.`,
-            },
-          },
-        }),
-      };
+      return protocolErrorResponse<UpstreamProtocolError<'anthropicMessages'>>(400, {
+        type: 'error',
+        error: {
+          type: 'invalid_request_error',
+          message: `'${req.model.id}' does not support the \`speed\` parameter.`,
+        },
+      });
     }
 
     const rawModel = rawModelFor(req.model, 'anthropicMessages', {
@@ -154,7 +149,7 @@ export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpace('ant
 
     return {
       ...res,
-      response: ok(transformed),
+      response: carryResources(ok(transformed), transformed),
     };
   },
 });

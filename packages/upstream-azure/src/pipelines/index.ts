@@ -11,11 +11,9 @@ import {
   createAzureAnthropicPrepareRequestStage,
   createAzurePrepareRequestStage,
   type AzureAnthropicOp,
-  type AzureAnthropicRequest,
   type AzureStandardOp,
-  type PreparedAzureHttpRequest,
 } from './stages/prepare-request.ts';
-import { defineSpace, type PickSpec } from '@floway-dev/pipeline';
+import type { PickSpec, Space } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
@@ -29,9 +27,12 @@ import {
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
-  type UpstreamOpBaseRequest,
+  upstreamOpSpaces,
+  type OutboundHttpRequest,
+  type UpstreamBaseRequest,
+  type UpstreamOpMap,
   type UpstreamPipelineMap,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -44,11 +45,15 @@ const AZURE_IMAGES_QUERY = 'api-version=preview';
 const composeAzurePipeline = <Op extends AzureStandardOp>(
   op: Op,
   build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: AzureUpstreamConfig,
-  ) => PreparedAzureHttpRequest,
+  ) => OutboundHttpRequest,
 ) =>
-  upstreamOpSpace(op).compose(`azure:${UPSTREAM_OP_SLUG[op]}`, {
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`azure:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -62,11 +67,15 @@ const composeAzurePipeline = <Op extends AzureStandardOp>(
 const composeAzureAnthropicPipeline = <Op extends AzureAnthropicOp>(
   op: Op,
   build: (
-    req: PickSpec<AzureAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
     config: AzureUpstreamConfig,
-  ) => PreparedAzureHttpRequest,
+  ) => OutboundHttpRequest,
 ) =>
-  defineSpace<AzureAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().compose(`azure:${UPSTREAM_OP_SLUG[op]}`, {
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamRequest<'anthropicMessages'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`azure:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

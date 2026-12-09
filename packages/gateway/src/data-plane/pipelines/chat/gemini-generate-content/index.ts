@@ -43,8 +43,8 @@ import {
   createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
   isGeminiGenerateContentFirstOutputToken,
+  type ChatBodyDeps,
   type ChatBodyPipeline,
-  type ChatPeerBodies,
 } from '../common/index.ts';
 import {
   compile,
@@ -54,15 +54,9 @@ import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-export interface CreateGeminiGenerateContentBodyDeps {
-  readonly plugins: readonly UpstreamPlugin[];
-  readonly peerBodies: ChatPeerBodies;
-}
 
 export const createGeminiGenerateContentBody = (
-  deps: CreateGeminiGenerateContentBodyDeps,
+  deps: ChatBodyDeps,
 ): ChatBodyPipeline<'geminiGenerateContent'> => {
   const egress = gatewayCoreSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:egress', {
     request: CHAT_BODY_REQUEST,
@@ -100,7 +94,7 @@ export const createGeminiGenerateContentBody = (
   });
 };
 
-export interface CreateGeminiGenerateContentEntriesDeps extends CreateGeminiGenerateContentBodyDeps {
+export interface CreateGeminiGenerateContentEntriesDeps extends ChatBodyDeps {
   readonly body?: ChatBodyPipeline<'geminiGenerateContent'>;
 }
 

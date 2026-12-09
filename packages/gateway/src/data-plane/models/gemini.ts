@@ -2,10 +2,10 @@ import { loadModelListingCatalog } from './load.ts';
 import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import { getRepo } from '../../repo/index.ts';
 import type { ModelAliasesRepo, User } from '../../repo/types.ts';
-import { gatewayErrorStatus } from '../pipelines/chat/gemini-generate-content/lib/encode-http.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
 import type { InternalModel } from '../upstreams/catalog.ts';
 import type { ModelPricing } from '@floway-dev/protocols/common';
+import { geminiGenerateContentStatusForHttpStatus } from '@floway-dev/protocols/gemini-generate-content';
 
 type GeminiGenerationMethod = 'generateContent' | 'streamGenerateContent' | 'countTokens';
 
@@ -46,7 +46,7 @@ const toGeminiModel = (model: InternalModel): GeminiModel => {
 
 const geminiError = (status: number, message: string): Response =>
   Response.json(
-    { error: { code: status, message, status: gatewayErrorStatus(status) } },
+    { error: { code: status, message, status: geminiGenerateContentStatusForHttpStatus(status) } },
     { status: status as 400 | 404 | 500 | 502 },
   );
 

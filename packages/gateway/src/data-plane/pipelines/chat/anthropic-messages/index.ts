@@ -43,8 +43,8 @@ import {
   createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
   isAnthropicMessagesFirstOutputToken,
+  type ChatBodyDeps,
   type ChatBodyPipeline,
-  type ChatPeerBodies,
 } from '../common/index.ts';
 import {
   compile,
@@ -54,15 +54,9 @@ import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   isAnthropicMessagesErrorEvent,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-export interface CreateAnthropicMessagesBodyDeps {
-  readonly plugins: readonly UpstreamPlugin[];
-  readonly peerBodies: ChatPeerBodies;
-}
 
 export const createAnthropicMessagesBody = (
-  deps: CreateAnthropicMessagesBodyDeps,
+  deps: ChatBodyDeps,
 ): ChatBodyPipeline<'anthropicMessages'> => {
   const egress = gatewayCoreSpaces.anthropicMessages.compose('gateway:anthropic-messages:egress', {
     request: CHAT_ANTHROPIC_BODY_REQUEST,
@@ -102,7 +96,7 @@ export const createAnthropicMessagesBody = (
   });
 };
 
-export interface CreateAnthropicMessagesEntriesDeps extends CreateAnthropicMessagesBodyDeps {
+export interface CreateAnthropicMessagesEntriesDeps extends ChatBodyDeps {
   readonly body?: ChatBodyPipeline<'anthropicMessages'>;
 }
 

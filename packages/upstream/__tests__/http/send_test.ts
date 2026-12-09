@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest';
 import { sendHttp } from '../../src/http/send.ts';
 import type { HttpCaptureRecorder, HttpCaptureRequest } from '../../src/http/types.ts';
 import { OAuthRefreshTimeoutError } from '../../src/oauth.ts';
-import { stubUpstreamServices, stubUpstreamSnapshot } from '../pipeline/helpers.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
 import { getHeaders, isSecret, secret } from '@floway-dev/pipeline';
 
@@ -49,29 +48,9 @@ describe('sendHttp', () => {
     let seenBody: Uint8Array | null = null;
     const captureSpy = makeCaptureSpy();
 
-    const services = stubUpstreamServices({
-      http: {
-        fetcher: () => async (url, init) => {
-          seenUrl = url;
-          seenMethod = init.method ?? '';
-          seenHeaders = init.headers;
-          seenBody = init.body === undefined || init.body === null
-            ? null
-            : new Uint8Array(await new Response(init.body).arrayBuffer());
-
-          const headers = new Headers();
-          headers.set('content-type', 'application/json');
-          headers.append('set-cookie', 'a=1; Path=/');
-          headers.append('set-cookie', 'b=2; Path=/');
-          return new Response(textEncoder.encode('{"ok":true}'), { status: 201, headers });
-        },
-        capture: captureSpy.capture,
-      },
-    });
-
     const controller = new AbortController();
     const sent = await sendHttp({
-      upstream: stubUpstreamSnapshot({ id: 'up-capture', version: 3 }),
+      upstreamId: 'up-capture',
       url: 'https://api.example.test/v1/test',
       method: 'POST',
       headers: [
@@ -80,7 +59,24 @@ describe('sendHttp', () => {
         ['x-multi', 'second'],
       ],
       body: { kind: 'text', text: 'payload-bytes' },
-    }, { services, signal: controller.signal });
+    }, {
+      fetcher: async (url, init) => {
+        seenUrl = url;
+        seenMethod = init.method ?? '';
+        seenHeaders = init.headers;
+        seenBody = init.body === undefined || init.body === null
+          ? null
+          : new Uint8Array(await new Response(init.body).arrayBuffer());
+
+        const headers = new Headers();
+        headers.set('content-type', 'application/json');
+        headers.append('set-cookie', 'a=1; Path=/');
+        headers.append('set-cookie', 'b=2; Path=/');
+        return new Response(textEncoder.encode('{"ok":true}'), { status: 201, headers });
+      },
+      signal: controller.signal,
+      capture: captureSpy.capture,
+    });
 
     expect(sent.ok).toBe(true);
     if (!sent.ok) return;
@@ -119,32 +115,29 @@ describe('sendHttp', () => {
 
     let captureCalled = false;
     let fetcherCalled = false;
-    const services = stubUpstreamServices({
-      http: {
-        fetcher: () => async () => {
-          fetcherCalled = true;
-          return new Response('never');
-        },
-        capture: () => {
-          captureCalled = true;
-          return {
-            recordResponse: () => {},
-            recordChunk: () => {},
-            finish: () => {},
-            cancel: () => {},
-            fail: () => {},
-          };
-        },
-      },
-    });
-
     const result = await sendHttp({
-      upstream: stubUpstreamSnapshot(),
+      upstreamId: 'test-upstream',
       url: 'https://api.example.test/v1/aborted',
       method: 'POST',
       headers: [],
       body: { kind: 'none' },
-    }, { services, signal: controller.signal });
+    }, {
+      fetcher: async () => {
+        fetcherCalled = true;
+        return new Response('never');
+      },
+      signal: controller.signal,
+      capture: () => {
+        captureCalled = true;
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      },
+    });
 
     expect(result).toEqual({
       ok: false,
@@ -160,23 +153,20 @@ describe('sendHttp', () => {
     const abortReason = new DOMException('client gone', 'AbortError');
     const captureSpy = makeCaptureSpy();
 
-    const services = stubUpstreamServices({
-      http: {
-        fetcher: () => async () => {
-          controller.abort(abortReason);
-          throw abortReason;
-        },
-        capture: captureSpy.capture,
-      },
-    });
-
     const midAbort = await sendHttp({
-      upstream: stubUpstreamSnapshot(),
+      upstreamId: 'test-upstream',
       url: 'https://api.example.test/v1/mid-abort',
       method: 'POST',
       headers: [],
       body: { kind: 'none' },
-    }, { services, signal: controller.signal });
+    }, {
+      fetcher: async () => {
+        controller.abort(abortReason);
+        throw abortReason;
+      },
+      signal: controller.signal,
+      capture: captureSpy.capture,
+    });
 
     expect(midAbort.ok).toBe(false);
     if (!midAbort.ok) {
@@ -188,19 +178,15 @@ describe('sendHttp', () => {
     const fetcherAbortError = new DOMException('dial timed out', 'AbortError');
     const fetcherAbortSpy = makeCaptureSpy();
     const fetcherAbortResult = await sendHttp({
-      upstream: stubUpstreamSnapshot(),
+      upstreamId: 'test-upstream',
       url: 'https://api.example.test/v1/fetcher-abort',
       method: 'POST',
       headers: [],
       body: { kind: 'none' },
     }, {
-      services: stubUpstreamServices({
-        http: {
-          fetcher: () => async () => { throw fetcherAbortError; },
-          capture: fetcherAbortSpy.capture,
-        },
-      }),
+      fetcher: async () => { throw fetcherAbortError; },
       signal: new AbortController().signal,
+      capture: fetcherAbortSpy.capture,
     });
 
     expect(fetcherAbortResult.ok).toBe(false);
@@ -218,20 +204,17 @@ describe('sendHttp', () => {
       new AggregateError([new HttpTransportError(new Error('dns failed'))]),
     ]) {
       const captureSpy = makeCaptureSpy();
-      const services = stubUpstreamServices({
-        http: {
-          fetcher: () => async () => { throw error; },
-          capture: captureSpy.capture,
-        },
-      });
-
       const result = await sendHttp({
-        upstream: stubUpstreamSnapshot(),
+        upstreamId: 'test-upstream',
         url: 'https://api.example.test/v1/failover',
         method: 'POST',
         headers: [],
         body: { kind: 'none' },
-      }, { services, signal: new AbortController().signal });
+      }, {
+        fetcher: async () => { throw error; },
+        signal: new AbortController().signal,
+        capture: captureSpy.capture,
+      });
 
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -251,20 +234,17 @@ describe('sendHttp', () => {
       new TypeError('unexpected internal bug'),
     ]) {
       const captureSpy = makeCaptureSpy();
-      const services = stubUpstreamServices({
-        http: {
-          fetcher: () => async () => { throw error; },
-          capture: captureSpy.capture,
-        },
-      });
-
       await expect(sendHttp({
-        upstream: stubUpstreamSnapshot(),
+        upstreamId: 'test-upstream',
         url: 'https://api.example.test/v1/bug',
         method: 'POST',
         headers: [],
         body: { kind: 'none' },
-      }, { services, signal: new AbortController().signal })).rejects.toBe(error);
+      }, {
+        fetcher: async () => { throw error; },
+        signal: new AbortController().signal,
+        capture: captureSpy.capture,
+      })).rejects.toBe(error);
 
       expect(captureSpy.events).toEqual(['start', `fail:${error.message}`]);
     }

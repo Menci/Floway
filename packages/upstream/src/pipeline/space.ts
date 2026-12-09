@@ -1,19 +1,17 @@
+import type { HttpResponseBody, OutboundHttpRawResponse } from './http.ts';
 import type {
   UpstreamOp,
   UpstreamOperationError,
-  UpstreamOpRequestFields,
+  UpstreamOpMap,
   UpstreamProtocolResponse,
-  UpstreamRequestPayload,
 } from './ops.ts';
 import type {
   HttpCapture,
-  HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  OutboundHttpRawResponse,
 } from '../http/types.ts';
 import type { UpstreamModel } from '../model.ts';
-import type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord } from '../record.ts';
+import type { UpstreamSnapshot } from '../record.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
@@ -29,26 +27,10 @@ import {
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { HttpRequestBody, SseReadableFrame } from '@floway-dev/protocols/common';
 
-// Data-plane projection of an upstream record carrying only the fields read
-// during request execution, dial selection, and version-fenced CAS/L1 caches.
-export interface UpstreamSnapshot {
-  readonly id: string;
-  readonly kind: UpstreamKind;
-  readonly version: number;
-  readonly config: unknown;
-  readonly proxyFallbackList: readonly ProxyFallbackEntry[];
-}
-
-export const toUpstreamSnapshot = (
-  record: UpstreamRecord & { readonly version: number },
-): UpstreamSnapshot => ({
-  id: record.id,
-  kind: record.kind,
-  version: record.version,
-  config: record.config,
-  proxyFallbackList: record.proxyFallbackList,
-});
-
+// Direct HTTP composition: `fetcher(upstream)` is pure proxy-routed transport
+// (used directly by OAuth/probes without touching dumps or TTFT), while
+// `capture` is invoked explicitly by `send-http`. Never wrap `Fetcher => Fetcher`
+// middleware or maintain implicit dial hook stacks.
 export interface UpstreamHttpService {
   readonly fetcher: (upstream: UpstreamSnapshot) => Fetcher;
   readonly capture?: HttpCapture;
@@ -60,6 +42,10 @@ export interface UpstreamServices {
   readonly imageProcessor?: ImageProcessor;
 }
 
+// Inbound client headers and outbound remote HTTP traffic are distinct
+// directional namespaces (`inbound.http.*` vs `outbound.http.*`) sharing
+// identical value primitives. Closed-header upstreams omit `inbound.http.headers`
+// contravariantly via `UPSTREAM_CLOSED_REQUEST`.
 export interface UpstreamBaseRequest {
   'inbound.http.headers': HttpHeaders;
   'outbound.http.url': string;
@@ -70,6 +56,8 @@ export interface UpstreamBaseRequest {
   model: UpstreamModel;
 }
 
+// Upstreams return effective `model?: UpstreamModel` rather than billing/usage
+// keys (`usageModelKey`); upstream packages never know about metering or usage.
 export interface UpstreamBaseResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
@@ -84,12 +72,10 @@ export const upstreamBaseSpace = defineSpace<
   UpstreamServices
 >();
 
-export interface UpstreamOpBaseRequest<Op extends UpstreamOp> extends UpstreamBaseRequest {
-  payload: UpstreamRequestPayload<Op>;
-}
-
 export type UpstreamRequest<Op extends UpstreamOp> =
-  UpstreamOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
+  UpstreamBaseRequest
+  & { payload: UpstreamOpMap[Op]['request']['payload'] }
+  & UpstreamOpMap[Op]['request'];
 
 export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
@@ -124,7 +110,7 @@ export const UPSTREAM_PIPELINE_RESPONSE = {
 } as const;
 
 export type UpstreamPipelineRequest<Op extends UpstreamOp> =
-  PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_OPEN_REQUEST> & UpstreamOpRequestFields<Op>;
+  Pick<UpstreamBaseRequest, 'upstream' | 'model' | 'inbound.http.headers'> & UpstreamOpMap[Op]['request'];
 
 export type UpstreamPipelineResponse<Op extends UpstreamOp> = PickSpec<
   UpstreamResponse<Op>,
@@ -140,14 +126,8 @@ export type UpstreamPipelineMap = {
   readonly [Op in UpstreamOp]?: UpstreamPipeline<Op, UpstreamServices>;
 };
 
-export type UpstreamOpSpace<Op extends UpstreamOp> = Space<
-  UpstreamRequest<Op>,
-  UpstreamResponse<Op>,
-  UpstreamServices
->;
-
 export type UpstreamOpSpaceMap = {
-  readonly [Op in UpstreamOp]: UpstreamOpSpace<Op>;
+  readonly [Op in UpstreamOp]: Space<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
 };
 
 export const upstreamOpSpaces: UpstreamOpSpaceMap = Object.freeze({
@@ -167,6 +147,3 @@ export const upstreamOpSpaces: UpstreamOpSpaceMap = Object.freeze({
   decision: defineSpace<UpstreamRequest<'decision'>, UpstreamResponse<'decision'>, UpstreamServices>(),
   alphaSearch: defineSpace<UpstreamRequest<'alphaSearch'>, UpstreamResponse<'alphaSearch'>, UpstreamServices>(),
 });
-
-export const upstreamOpSpace = <Op extends UpstreamOp>(op: Op): UpstreamOpSpace<Op> =>
-  upstreamOpSpaces[op];

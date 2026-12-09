@@ -44,11 +44,6 @@ const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
   './apps/web/src/components/users',
 ];
 
-const TRANSPORT_IMPORT_RESTRICTION = {
-  group: ['@floway-dev/pipeline/transport'],
-  message: '@floway-dev/pipeline/transport exposes unwrapSecret for outbound wire serialization only (packages/upstream/src/http/send.ts).',
-};
-
 const TEST_ONLY_IMPORT_RESTRICTION = {
   group: [
     '@floway-dev/test-utils',
@@ -75,7 +70,6 @@ const RESTRICTED_IMPORT_PATTERNS = [
     ],
     message: 'Platform implementations are deployment-target apps, not libraries. They are reachable only from their own entry.ts via relative imports.',
   },
-  TRANSPORT_IMPORT_RESTRICTION,
   TEST_ONLY_IMPORT_RESTRICTION,
 ];
 
@@ -413,14 +407,6 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['packages/upstream/src/http/send.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: RESTRICTED_IMPORT_PATTERNS.filter(pattern => pattern !== TRANSPORT_IMPORT_RESTRICTION),
-      }],
-    },
-  },
-  {
     files: [
       '**/__tests__/**/*.{ts,tsx}',
       'packages/test-utils/**/*.ts',
@@ -428,16 +414,6 @@ const config: Linter.Config[] = [
     rules: {
       'no-restricted-imports': ['error', {
         patterns: RESTRICTED_IMPORT_PATTERNS.filter(pattern => pattern !== TEST_ONLY_IMPORT_RESTRICTION),
-      }],
-    },
-  },
-  {
-    files: ['packages/**/__tests__/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: RESTRICTED_IMPORT_PATTERNS.filter(
-          pattern => pattern !== TRANSPORT_IMPORT_RESTRICTION && pattern !== TEST_ONLY_IMPORT_RESTRICTION,
-        ),
       }],
     },
   },

@@ -7,7 +7,7 @@ import {
   deriveChatCompletionsHeaders,
   splitGeminiToolCallContent,
 } from '../lib/payload.ts';
-import { err, ok, optional, required, transformStream } from '@floway-dev/pipeline';
+import { carryResources, err, ok, optional, required, transformStream } from '@floway-dev/pipeline';
 import {
   isOpenAIChatCompletionsErrorEvent,
   type OpenAIChatCompletionsPayloadEx,
@@ -15,7 +15,7 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   UPSTREAM_CLOSED_REQUEST,
-  upstreamOpSpace,
+  upstreamOpSpaces,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -47,7 +47,7 @@ const isWhitespaceExceeded = (
   return false;
 };
 
-export const copilotOpenAIChatCompletionsDispatchRequestStage = upstreamOpSpace('openaiChatCompletions').stage.step({
+export const copilotOpenAIChatCompletionsDispatchRequestStage = upstreamOpSpaces.openaiChatCompletions.stage.step({
   name: 'copilot:openai-chat-completions:dispatch-request',
   request: {
     needs: UPSTREAM_CLOSED_REQUEST,
@@ -128,7 +128,7 @@ export const copilotOpenAIChatCompletionsDispatchRequestStage = upstreamOpSpace(
 
     return {
       ...res,
-      response: ok(guarded),
+      response: carryResources(ok(guarded), guarded),
     };
   },
 });

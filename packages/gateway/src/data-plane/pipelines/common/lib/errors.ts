@@ -1,8 +1,6 @@
 import {
-  err,
   filterHeaders,
   getHeader,
-  ok,
   setHeader,
   type HttpHeaders,
   type Result,
@@ -11,12 +9,14 @@ import {
   isJsonMediaType,
   type BufferedHttpBody,
 } from '@floway-dev/protocols/common';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  OperationError,
-  OperationErrorResponse,
+import {
+  protocolErrorResponse,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type OperationError,
 } from '@floway-dev/upstream';
+
+export { protocolErrorResponse };
 
 // Headers that intermediaries must strip, that describe transport framing we
 // re-encode, or that would bind an upstream session cookie to a gateway client.
@@ -58,15 +58,6 @@ export interface RenderedHttpError {
   readonly head: HttpResponseHead;
   readonly body: BufferedHttpBody;
 }
-
-export const protocolErrorResponse = <TProtocolError>(
-  status: number,
-  error: TProtocolError,
-  headers: HttpHeaders = [],
-): OperationErrorResponse<TProtocolError> => ({
-  'outbound.http.head': ok({ status, headers }),
-  response: err({ kind: 'protocol', error }),
-});
 
 // Renders a protocol or raw operation error using outbound.http.head as the
 // single source of truth for HTTP status and safe response headers.

@@ -1,4 +1,5 @@
 import {
+  carryResources,
   getHeader,
   ok,
   required,
@@ -47,13 +48,16 @@ export const createChatGPTEnsureSseContentTypeStage = (): Step<
 
       return {
         ...res,
-        'outbound.http.raw': ok(outboundHttpRawResponse(
-          {
-            status: raw.head.status,
-            headers: setHeader(raw.head.headers, 'content-type', 'text/event-stream'),
-          },
+        'outbound.http.raw': carryResources(
+          ok(outboundHttpRawResponse(
+            {
+              status: raw.head.status,
+              headers: setHeader(raw.head.headers, 'content-type', 'text/event-stream'),
+            },
+            raw.body,
+          )),
           raw.body,
-        )),
+        ),
       };
     },
   });

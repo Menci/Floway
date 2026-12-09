@@ -30,6 +30,7 @@ import {
   type TestPipelineEnv,
 } from '../../common/test-fixtures.ts';
 import {
+  carryResources,
   compile,
   createStream,
   err,
@@ -257,7 +258,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
             return {
               'outbound.http.dialStartedAt': dialStartedAt,
               'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-              response: ok(stream),
+              response: carryResources(ok(stream), stream),
             };
           }
           const handled = await handlers.onGenerate({
@@ -284,7 +285,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
             return {
               'outbound.http.dialStartedAt': dialStartedAt,
               'outbound.http.head': headResult,
-              response: ok(stream),
+              response: carryResources(ok(stream), stream),
             };
           }
           const items = handled.response.events;
@@ -294,7 +295,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
           return {
             'outbound.http.dialStartedAt': dialStartedAt,
             'outbound.http.head': headResult,
-            response: ok(stream),
+            response: carryResources(ok(stream), stream),
           };
         },
       }),
@@ -439,7 +440,7 @@ export const createStubPeerBodies = (
           })());
           return {
             'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-            response: ok(stream),
+            response: carryResources(ok(stream), stream),
           };
         },
       }),

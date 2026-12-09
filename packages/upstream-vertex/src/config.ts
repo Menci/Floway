@@ -5,7 +5,6 @@ import {
   modelsField,
   type UpstreamModelConfig,
   type UpstreamRecord,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export interface VertexUpstreamConfig {
@@ -37,7 +36,7 @@ const optionalTrimmedString = (value: unknown, label: string): string | undefine
   return trimmed === '' ? undefined : trimmed;
 };
 
-const parseVertexConfig = (value: unknown): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
+export const parseVertexUpstreamConfig = (value: unknown): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
   if (!isRecord(value)) throw new Error('Malformed vertex upstream config: config must be an object');
 
   const rawCredentials = optionalTrimmedString(value.credentials, 'credentials');
@@ -57,16 +56,9 @@ const parseVertexConfig = (value: unknown): { config: VertexUpstreamConfig; cred
   return { config: { projectId, location, credentials: rawCredentials }, credentials };
 };
 
-export const parseVertexUpstreamSnapshot = (
-  upstream: UpstreamSnapshot,
-): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
-  if (upstream.kind !== 'vertex') throw new Error(`Expected vertex upstream record, got ${upstream.kind}`);
-  return parseVertexConfig(upstream.config);
-};
-
 export const parseVertexUpstreamRecord = (record: UpstreamRecord): { record: VertexUpstreamRecord; credentials: VertexCredentials } => {
   if (record.kind !== 'vertex') throw new Error(`Expected vertex upstream record, got ${record.kind}`);
-  const { config, credentials } = parseVertexConfig(record.config);
+  const { config, credentials } = parseVertexUpstreamConfig(record.config);
   return { record: { ...record, kind: 'vertex', config }, credentials };
 };
 
@@ -76,7 +68,7 @@ export const assertVertexUpstreamRecord = (record: UpstreamRecord): VertexUpstre
 // The cached OAuth access token belongs to the stored ADC document, not to
 // location or project overrides, so editing anything else preserves it.
 export const vertexStateSurvivesConfigChange = (previous: unknown, next: VertexUpstreamConfig): boolean =>
-  parseVertexConfig(previous).config.credentials === next.credentials;
+  parseVertexUpstreamConfig(previous).config.credentials === next.credentials;
 
 export const validateVertexManualModels = (value: unknown): UpstreamModelConfig[] => {
   const models = modelsField(value, 'vertex');

@@ -3,7 +3,7 @@ import {
   serializeOpenAIResponsesStream,
   shouldSerializeStreamItems,
 } from '../../common/lib/stream-compatibility.ts';
-import { getHeader, ok, required } from '@floway-dev/pipeline';
+import { carryResources, getHeader, ok, required } from '@floway-dev/pipeline';
 
 export const serializeStreamItemsStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'gateway:openai-responses:serialize-stream-items',
@@ -27,9 +27,10 @@ export const serializeStreamItemsStage = gatewayCoreSpaces.openaiResponses.stage
     const userAgent = getHeader(req['inbound.http.headers'], 'user-agent') ?? null;
     const enabled = shouldSerializeStreamItems(req.model.enabledFlags, 'openaiResponses', userAgent);
     if (!enabled) return res;
+    const serializedStream = serializeOpenAIResponsesStream(scope, res.response.value, true);
     return {
       ...res,
-      response: ok(serializeOpenAIResponsesStream(scope, res.response.value, true)),
+      response: carryResources(ok(serializedStream), serializedStream),
     };
   },
 });

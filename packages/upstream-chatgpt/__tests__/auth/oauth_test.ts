@@ -39,18 +39,8 @@ describe('refreshChatGPTAccessToken', () => {
     expect(rateLimit.status).toBe(429);
     expect(rateLimit.retryAfter).toBe('42');
     expect(typeof rateLimit.dialStartedAt).toBe('number');
+    expect(getHeader(rateLimit.headers, 'retry-after')).toBe('42');
+    expect(getHeader(rateLimit.headers, 'content-type')).toBe('application/json');
     expect(rateLimit.body).toEqual({ kind: 'json', value: rawBody });
-
-    const outcome = rateLimit.toErrorResponse();
-    expect(typeof outcome['outbound.http.dialStartedAt']).toBe('number');
-    expect(outcome['outbound.http.head'].ok).toBe(true);
-    if (outcome['outbound.http.head'].ok) {
-      expect(outcome['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(outcome['outbound.http.head'].value.headers, 'retry-after')).toBe('42');
-    }
-    expect(outcome.response.ok).toBe(false);
-    if (!outcome.response.ok) {
-      expect(outcome.response.error).toEqual({ kind: 'raw', body: { kind: 'json', value: rawBody } });
-    }
   });
 });

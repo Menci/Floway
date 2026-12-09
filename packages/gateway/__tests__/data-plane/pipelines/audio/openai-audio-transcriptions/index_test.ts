@@ -17,6 +17,7 @@ import {
   makeTestUser,
 } from '../../common/test-fixtures.ts';
 import {
+  carryResources,
   createStream,
   err,
   ok,
@@ -310,7 +311,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
       })());
       return {
         'outbound.http.head': ok({ status: 201, headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] }),
-        response: ok(stream),
+        response: carryResources(ok(stream), stream),
       };
     });
 
@@ -370,7 +371,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
       })());
       return {
         'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-        response: ok(stream),
+        response: carryResources(ok(stream), stream),
       };
     })], bgWireErr);
 
@@ -398,7 +399,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
       })());
       return {
         'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-        response: ok(stream),
+        response: carryResources(ok(stream), stream),
       };
     })], bgErr);
 
@@ -426,7 +427,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         })());
         return {
           'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       })], bgPanic);
 

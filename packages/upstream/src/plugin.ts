@@ -13,10 +13,18 @@ export interface UpstreamGetModelsOptions {
   readonly manualModels?: readonly UpstreamModelConfig[];
 }
 
-export interface UpstreamPlugin {
+// Non-pipeline management surface consumed by control-plane, scheduled
+// maintenance, and model-refresh callers without depending on pipeline types.
+export interface UpstreamDescriptor {
   readonly kind: UpstreamKind;
   readonly defaultFlags: FlagDefaults;
-  readonly pipelines: UpstreamPipelineMap;
   readonly getModels: (record: UpstreamRecord, options: UpstreamGetModelsOptions) => Promise<readonly UpstreamModel[]>;
   readonly runScheduledTask?: (record: UpstreamRecord, options: UpstreamScheduledOptions) => Promise<void>;
+}
+
+// Opaque upstream plugin registered into gateway data-plane dispatch.
+// `pipelines` stays a static map (never a per-request factory) and gateway
+// data-plane never imports concrete `@floway-dev/upstream-*` packages directly.
+export interface UpstreamPlugin extends UpstreamDescriptor {
+  readonly pipelines: UpstreamPipelineMap;
 }

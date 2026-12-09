@@ -1027,21 +1027,14 @@ const imageErrorFromStreamEvent = (event: Record<string, unknown>): ImageError =
 const consumeImageStream = async function* (
   reader: StreamReader<OpenAIImagesStreamItem, UpstreamStreamError>,
   signal: AbortSignal,
-  disposeSignal: AbortSignal,
 ): AsyncGenerator<HostedToolLifecycleEvent, ImageStreamOutcome> {
   let finalB64: string | undefined;
   let finalEcho: EchoFields = {};
   let terminalError: ImageError | null = null;
 
   try {
-    while (!disposeSignal.aborted) {
-      const step = await reader.next();
-      if (step.done || disposeSignal.aborted) break;
-      const item = step.value;
+    for await (const item of reader) {
       if (!item.ok) {
-        while (!disposeSignal.aborted && !(await reader.next()).done) {
-          // Drain stream to native EOF so sub-request usage/perf settle before release.
-        }
         if (isAbortedUpstreamStreamError(item.error) || signal.aborted) {
           const reason = item.error.kind === 'aborted'
             ? item.error.reason
@@ -1080,7 +1073,7 @@ const consumeImageStream = async function* (
     reader.discard();
   }
 
-  if (disposeSignal.aborted || signal.aborted) {
+  if (signal.aborted) {
     return {
       ok: false,
       aborted: true,
@@ -1146,7 +1139,6 @@ const runImageSubRequestWithRetries = async function* (args: {
           const outcome = yield* consumeImageStream(
             producerCtx.producer.open(value),
             producerCtx.producer.signal,
-            producerCtx.producer.disposeSignal,
           );
           if ('aborted' in outcome) {
             return { aborted: true, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) };

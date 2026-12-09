@@ -1,16 +1,15 @@
 import type { ChatTargetApi } from './lib/target-picker.ts';
 import type {
-  GatewayCoreOpBaseRequest,
-  GatewayCoreOpResponse,
+  GatewayCoreAttemptOutput,
+  GatewayCoreBaseRequest,
   GatewayServices,
 } from '../../common/space.ts';
 import {
   optional,
   required,
-  type PickSpec,
   type Pipeline,
 } from '@floway-dev/pipeline';
-import type { UpstreamOpRequestFields } from '@floway-dev/upstream';
+import type { UpstreamOpMap, UpstreamPlugin } from '@floway-dev/upstream';
 
 export type { ChatTargetApi };
 
@@ -34,12 +33,11 @@ export const CHAT_BODY_RESPONSE = {
 } as const;
 
 export type ChatBodyRequest<Op extends ChatTargetApi> =
-  PickSpec<GatewayCoreOpBaseRequest<Op>, typeof CHAT_BODY_REQUEST> & UpstreamOpRequestFields<Op>;
+  Pick<GatewayCoreBaseRequest, 'inbound.http.headers' | 'upstream' | 'model'>
+  & { aliasRules?: GatewayCoreBaseRequest['aliasRules'] }
+  & UpstreamOpMap[Op]['request'];
 
-export type ChatBodyResponse<Op extends ChatTargetApi> = PickSpec<
-  GatewayCoreOpResponse<Op>,
-  typeof CHAT_BODY_RESPONSE
->;
+export type ChatBodyResponse<Op extends ChatTargetApi> = GatewayCoreAttemptOutput<Op>;
 
 export type ChatBodyPipeline<Op extends ChatTargetApi> = Pipeline<
   ChatBodyRequest<Op>,
@@ -52,4 +50,9 @@ export interface ChatPeerBodies {
   readonly geminiGenerateContent: () => ChatBodyPipeline<'geminiGenerateContent'>;
   readonly openaiChatCompletions: () => ChatBodyPipeline<'openaiChatCompletions'>;
   readonly openaiResponses: () => ChatBodyPipeline<'openaiResponses'>;
+}
+
+export interface ChatBodyDeps<Op extends ChatTargetApi = never> {
+  readonly plugins: readonly UpstreamPlugin[];
+  readonly peerBodies: Omit<ChatPeerBodies, Op>;
 }

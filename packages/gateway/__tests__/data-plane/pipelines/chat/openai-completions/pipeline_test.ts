@@ -19,6 +19,7 @@ import {
   type makeTestUpstreamSnapshot,
 } from '../../common/test-fixtures.ts';
 import {
+  carryResources,
   createHostScope,
   createStream,
   err,
@@ -265,7 +266,7 @@ describe('chat/openai-completions flat pipeline', () => {
       })());
       return {
         'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: ok(stream),
+        response: carryResources(ok(stream), stream),
       };
     });
 
@@ -364,7 +365,7 @@ describe('chat/openai-completions flat pipeline', () => {
       })());
       return {
         'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: ok(stream),
+        response: carryResources(ok(stream), stream),
       };
     });
 

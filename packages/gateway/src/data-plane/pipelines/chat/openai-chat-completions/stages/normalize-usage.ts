@@ -1,6 +1,7 @@
 import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { normalizeOpenAIChatUsageObject } from '../lib/usage.ts';
 import {
+  carryResources,
   ok,
   required,
   transformStream,
@@ -36,10 +37,9 @@ export const normalizeOpenAIChatCompletionsUsageStage = gatewayCoreSpaces.openai
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const wrapped = transformStream(scope, res.response.value, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
-          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;
@@ -75,7 +75,7 @@ export const normalizeOpenAIChatCompletionsUsageStage = gatewayCoreSpaces.openai
 
     return {
       ...res,
-      response: ok(wrapped),
+      response: carryResources(ok(wrapped), wrapped),
     };
   },
 });

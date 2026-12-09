@@ -37,23 +37,17 @@ import {
   CHAT_BODY_RESPONSE,
   createResolveAffinityStage,
   isOpenAIChatCompletionsFirstOutputToken,
+  type ChatBodyDeps,
   type ChatBodyPipeline,
-  type ChatPeerBodies,
 } from '../common/index.ts';
 import {
   compile,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-export interface CreateOpenAIChatCompletionsBodyDeps {
-  readonly plugins: readonly UpstreamPlugin[];
-  readonly peerBodies: ChatPeerBodies;
-}
 
 export const createOpenAIChatCompletionsBody = (
-  deps: CreateOpenAIChatCompletionsBodyDeps,
+  deps: ChatBodyDeps,
 ): ChatBodyPipeline<'openaiChatCompletions'> => {
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
@@ -91,7 +85,7 @@ export const createOpenAIChatCompletionsBody = (
   });
 };
 
-export interface CreateOpenAIChatCompletionsEntriesDeps extends CreateOpenAIChatCompletionsBodyDeps {
+export interface CreateOpenAIChatCompletionsEntriesDeps extends ChatBodyDeps {
   readonly body?: ChatBodyPipeline<'openaiChatCompletions'>;
 }
 

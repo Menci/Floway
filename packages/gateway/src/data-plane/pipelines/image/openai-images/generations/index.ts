@@ -15,6 +15,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   localApiError,
   usageEntryFromTokenUsage,
+  type GatewayCoreOutput,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -25,19 +26,12 @@ import {
   compile,
   type CompiledPipeline,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   isOpenAIImagesErrorEvent,
   type OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamPlugin,
-  UpstreamProtocolResponse,
-} from '@floway-dev/upstream';
+import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface OpenAIImagesGenerationsSubRequestInput {
   'inbound.http.headers': HttpHeaders;
@@ -45,13 +39,7 @@ export interface OpenAIImagesGenerationsSubRequestInput {
   payload: OpenAIImagesGenerationsPayload;
 }
 
-export interface OpenAIImagesGenerationsSubRequestOutput {
-  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  response: Result<
-    UpstreamProtocolResponse<'openaiImagesGenerations'>,
-    UpstreamOperationError<'openaiImagesGenerations'>
-  >;
-}
+export type OpenAIImagesGenerationsSubRequestOutput = GatewayCoreOutput<'openaiImagesGenerations'>;
 
 const encodeOpenAIImagesGenerationsHttpStage = createEncodeOpenAIImagesHttpStage('openaiImagesGenerations');
 

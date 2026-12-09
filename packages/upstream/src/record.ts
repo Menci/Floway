@@ -58,3 +58,25 @@ export interface UpstreamRecord {
   // Wire validation lives in the control-plane Zod schema.
   hue: number;
 }
+
+// Data-plane projection of an upstream record carrying only the immutable
+// fields read during request execution, dial selection, and version-fenced
+// CAS/L1 caches. Request paths carry pure `UpstreamSnapshot` data while
+// stateful caches/fetchers/recorders live on services.
+export interface UpstreamSnapshot {
+  readonly id: string;
+  readonly kind: UpstreamKind;
+  readonly version: number;
+  readonly config: unknown;
+  readonly proxyFallbackList: readonly ProxyFallbackEntry[];
+}
+
+export const toUpstreamSnapshot = (
+  record: UpstreamRecord & { readonly version: number },
+): UpstreamSnapshot => ({
+  id: record.id,
+  kind: record.kind,
+  version: record.version,
+  config: record.config,
+  proxyFallbackList: record.proxyFallbackList,
+});

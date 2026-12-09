@@ -30,10 +30,10 @@ import {
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamModel,
+  type UpstreamOpMap,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
   type UpstreamRecord,
-  type UpstreamRequestPayload,
 } from '@floway-dev/upstream';
 
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
@@ -75,7 +75,7 @@ const seedImageModel = async (
 };
 
 const createMockImagesPlugin = (handlers: {
-  generations?: (payload: UpstreamRequestPayload<'openaiImagesGenerations'>) => UpstreamPipelineResponse<'openaiImagesGenerations'>;
+  generations?: (payload: UpstreamOpMap['openaiImagesGenerations']['request']['payload']) => UpstreamPipelineResponse<'openaiImagesGenerations'>;
   edits?: (payload: OpenAIImagesEditsRequest) => UpstreamPipelineResponse<'openaiImagesEdits'>;
 }): UpstreamPlugin => {
   const genSpace = upstreamOpSpaces.openaiImagesGenerations;

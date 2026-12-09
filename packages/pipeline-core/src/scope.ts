@@ -15,6 +15,11 @@ export interface HostScopeOptions {
   readonly assertions?: boolean;
 }
 
+// `Scope.cancel(call)` is the sole call-teardown API (abort child signal,
+// release custody, join pending work in the background — no separate
+// `abort(call)`, `discard(call)`, or `reason`). Cooperative pre-teardown abort
+// belongs exclusively to the external `AbortSignal` passed to `createHostScope`.
+// `Scope.discard(resource)` applies strictly to `Resource` handles.
 export interface Scope {
   readonly signal: AbortSignal;
   readonly open: <T>(resource: Resource<T>) => T;
@@ -31,6 +36,11 @@ export interface HostScope extends Scope {
   readonly close: () => void;
 }
 
+// `log` is a first-class execution context capability alongside `signal` and
+// `detach`, not a business service. `detach` is the sole mechanism for
+// post-response / post-stream async persistence — do not introduce cross-stage
+// `Promise`/`Future`/`Deferred` handles to pass async side effects between
+// adjacent stages.
 export type StageScope<S = unknown, Next = never, To = never> =
   Scope
   & {

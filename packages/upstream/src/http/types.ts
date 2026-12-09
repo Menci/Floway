@@ -1,9 +1,16 @@
-import {
-  carryResources,
-  type HttpHeaders,
-  type Stream,
-} from '@floway-dev/pipeline';
-import type { BufferedHttpBody, SseReadableFrame } from '@floway-dev/protocols/common';
+import type { HttpHeaders } from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
+
+// Pure HTTP transport primitives. Keep this directory free of pipeline runtime
+// concepts (`Stream`, `Resource`, `StageScope`, dotted Space keys) and free of
+// AI protocol, model, or usage concepts.
+
+export interface OutboundHttpRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly headers: HttpHeaders;
+  readonly body: HttpRequestBody;
+}
 
 export interface HttpResponseHead {
   readonly status: number;
@@ -26,6 +33,8 @@ export interface HttpCaptureRecorder {
   readonly fail: (error: unknown) => void;
 }
 
+// Direct exchange capture callback invoked explicitly at the outbound HTTP
+// send boundary — never wrap `Fetcher => Fetcher` middleware around `fetcher`.
 export type HttpCapture = (request: HttpCaptureRequest) => HttpCaptureRecorder;
 
 export type HttpTransportFailure =
@@ -41,25 +50,6 @@ export const abortedHttpTransportFailure = (
     ? { kind: 'aborted' }
     : { kind: 'aborted', reason };
 };
-
-export type HttpResponseBody<TFrame = SseReadableFrame> =
-  | { readonly kind: 'sse'; readonly stream: Stream<TFrame, HttpTransportFailure> }
-  | BufferedHttpBody;
-
-export const sseHttpBody = <TFrame = SseReadableFrame>(
-  stream: Stream<TFrame, HttpTransportFailure>,
-): Extract<HttpResponseBody<TFrame>, { readonly kind: 'sse' }> =>
-  carryResources({ kind: 'sse' as const, stream }, stream);
-
-export interface OutboundHttpRawResponse {
-  readonly head: HttpResponseHead;
-  readonly body: Stream<Uint8Array, HttpTransportFailure> | null;
-}
-
-export const outboundHttpRawResponse = (
-  head: HttpResponseHead,
-  body: Stream<Uint8Array, HttpTransportFailure> | null,
-): OutboundHttpRawResponse => (body === null ? { head, body } : carryResources({ head, body }, body));
 
 export class UpstreamContractError extends Error {
   override readonly name = 'UpstreamContractError';

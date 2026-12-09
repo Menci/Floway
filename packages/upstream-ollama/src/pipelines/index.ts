@@ -5,11 +5,9 @@ import {
   createOllamaAnthropicDispatchRequestStage,
   createOllamaDispatchRequestStage,
   type OllamaAnthropicOp,
-  type OllamaAnthropicRequest,
   type OllamaStandardOp,
-  type PreparedOllamaHttpRequest,
 } from './stages/dispatch-request.ts';
-import { defineSpace, type PickSpec } from '@floway-dev/pipeline';
+import type { PickSpec, Space } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
@@ -22,9 +20,12 @@ import {
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
-  type UpstreamOpBaseRequest,
+  upstreamOpSpaces,
+  type OutboundHttpRequest,
+  type UpstreamBaseRequest,
+  type UpstreamOpMap,
   type UpstreamPipelineMap,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -32,12 +33,16 @@ import {
 const composeOllamaPipeline = <Op extends OllamaStandardOp>(
   op: Op,
   build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: OllamaUpstreamConfig,
-  ) => PreparedOllamaHttpRequest,
+  ) => OutboundHttpRequest,
   billable = true,
 ) =>
-  upstreamOpSpace(op).compose(`ollama:${UPSTREAM_OP_SLUG[op]}`, {
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`ollama:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -51,24 +56,25 @@ const composeOllamaPipeline = <Op extends OllamaStandardOp>(
 const composeOllamaAnthropicPipeline = <Op extends OllamaAnthropicOp>(
   op: Op,
   build: (
-    req: PickSpec<OllamaAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
     config: OllamaUpstreamConfig,
-  ) => PreparedOllamaHttpRequest,
+  ) => OutboundHttpRequest,
   billable: boolean,
 ) =>
-  defineSpace<OllamaAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().compose(
-    `ollama:${UPSTREAM_OP_SLUG[op]}`,
-    {
-      request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
-      stages: [
-        createOllamaAnthropicDispatchRequestStage(op, build, billable),
-        createDecodeProtocolResponseStage(op),
-        createReadHttpResponseStage(),
-        createSendHttpStage(),
-      ],
-    },
-  );
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamRequest<'anthropicMessages'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`ollama:${UPSTREAM_OP_SLUG[op]}`, {
+    request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createOllamaAnthropicDispatchRequestStage(op, build, billable),
+      createDecodeProtocolResponseStage(op),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
+    ],
+  });
 
 export const ollamaPipelines = {
   openaiChatCompletions: composeOllamaPipeline(

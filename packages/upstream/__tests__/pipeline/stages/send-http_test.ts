@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
 import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
-import { toUpstreamSnapshot, upstreamBaseSpace } from '../../../src/pipeline/space.ts';
+import { upstreamBaseSpace } from '../../../src/pipeline/space.ts';
 import { createSendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
+import { toUpstreamSnapshot } from '../../../src/record.ts';
 import {
   runPipeline,
   runTerminalStage,
@@ -112,7 +113,7 @@ describe('createSendHttpStage', () => {
     expect(run.background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('auto-disposes unopened raw body resource on host discard and on abnormal outer-stage exit without pulling a byte', async () => {
+  test('cancels unopened raw body stream on call cancel and on abnormal outer-stage exit without pulling a byte', async () => {
     let discardPulls = 0;
     let discardCancelled = false;
     const discardCaptureEvents: string[] = [];
@@ -151,10 +152,10 @@ describe('createSendHttpStage', () => {
           }),
         },
       }),
-      onResponse: (res, host) => {
+      onResponse: (res, _host, cancel) => {
         expect(res['outbound.http.raw'].ok).toBe(true);
         if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
-        host.discard(res['outbound.http.raw'].value.body);
+        cancel();
       },
     });
 

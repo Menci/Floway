@@ -4,7 +4,7 @@ import {
   prepareSessionInput,
   wrapOpenAIResponsesSessionOutputStream,
 } from '../lib/session.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { carryResources, ok, required } from '@floway-dev/pipeline';
 
 export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses.stage.step({
   name: 'gateway:openai-responses:manage-session',
@@ -41,17 +41,16 @@ export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses
     });
     if (!res.response.ok) return res;
 
+    const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
+      store: prepared.prepared.store,
+      wsSession: undefined,
+      responseId: createOpenAIResponsesResponseId(),
+      originalRequest: originalPayload,
+      createdAt: Math.floor(scope.services.startedAt / 1000),
+    });
     return {
       ...res,
-      response: ok(
-        wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
-          store: prepared.prepared.store,
-          wsSession: undefined,
-          responseId: createOpenAIResponsesResponseId(),
-          originalRequest: originalPayload,
-          createdAt: Math.floor(scope.services.startedAt / 1000),
-        }),
-      ),
+      response: carryResources(ok(wrappedStream), wrappedStream),
     };
   },
 });

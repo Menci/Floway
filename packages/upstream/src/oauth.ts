@@ -1,6 +1,5 @@
-import type { OperationErrorResponse } from './pipeline/error.ts';
 import { HTTP_TRANSPORT_FAILURE } from '@floway-dev/http';
-import { err, ok, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 
 // Bounded well below workerd's 30-second waitUntil ceiling so a hung refresh
@@ -51,14 +50,6 @@ export class OAuthTokenRateLimitError extends Error {
     if (args.dialStartedAt !== undefined) {
       this.dialStartedAt = args.dialStartedAt;
     }
-  }
-
-  toErrorResponse(): OperationErrorResponse<never> {
-    return {
-      'outbound.http.head': ok({ status: this.status, headers: this.headers }),
-      ...(this.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': this.dialStartedAt }),
-      response: err({ kind: 'raw', body: this.body }),
-    };
   }
 }
 

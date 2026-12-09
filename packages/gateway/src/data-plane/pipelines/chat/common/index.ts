@@ -29,6 +29,7 @@ export {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
+  type ChatBodyDeps,
   type ChatBodyPipeline,
   type ChatPeerBodies,
 } from './space.ts';

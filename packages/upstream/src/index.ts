@@ -17,22 +17,19 @@ export type { SerializedHttpRequestBody } from './http/body.ts';
 export type { EncodedMultipartBody } from './http/multipart.ts';
 
 export { sendHttp } from './http/send.ts';
-export type { SendHttpRequest, SendHttpResult } from './http/send.ts';
+export type { SendHttpOptions, SendHttpRequest, SendHttpResult } from './http/send.ts';
 
 export {
   abortedHttpTransportFailure,
-  outboundHttpRawResponse,
-  sseHttpBody,
   UpstreamContractError,
 } from './http/types.ts';
 export type {
   HttpCapture,
   HttpCaptureRecorder,
   HttpCaptureRequest,
-  HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  OutboundHttpRawResponse,
+  OutboundHttpRequest,
 } from './http/types.ts';
 
 export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from './metrics/identity.ts';
@@ -72,13 +69,26 @@ export type {
 } from './oauth.ts';
 
 export {
+  abortedErrorResponse,
   abortedOperationError,
   operationErrorFromTransportFailure,
+  protocolErrorResponse,
+  rawErrorResponse,
+  transportErrorResponse,
 } from './pipeline/error.ts';
 export type {
   OperationError,
   OperationErrorResponse,
 } from './pipeline/error.ts';
+
+export {
+  outboundHttpRawResponse,
+  sseHttpBody,
+} from './pipeline/http.ts';
+export type {
+  HttpResponseBody,
+  OutboundHttpRawResponse,
+} from './pipeline/http.ts';
 
 export { createSendHttpStage } from './pipeline/stages/send-http.ts';
 export type { SendHttpStageOptions } from './pipeline/stages/send-http.ts';
@@ -99,32 +109,29 @@ export { UPSTREAM_OP_SLUG } from './pipeline/ops.ts';
 export type {
   UpstreamOp,
   UpstreamOperationError,
-  UpstreamOpRequestFields,
+  UpstreamOpMap,
   UpstreamProtocolError,
   UpstreamProtocolResponse,
-  UpstreamRequestPayload,
   UpstreamResult,
   UpstreamStreamError,
   UpstreamStreamEvent,
+  UpstreamStreamOp,
 } from './pipeline/ops.ts';
 
 export {
-  toUpstreamSnapshot,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
-  upstreamOpSpace,
   upstreamOpSpaces,
 } from './pipeline/space.ts';
 export type {
   UpstreamBaseRequest,
   UpstreamBaseResponse,
   UpstreamHttpService,
-  UpstreamOpBaseRequest,
-  UpstreamOpSpace,
+  UpstreamOpSpaceMap,
   UpstreamPipeline,
   UpstreamPipelineMap,
   UpstreamPipelineRequest,
@@ -132,13 +139,12 @@ export type {
   UpstreamRequest,
   UpstreamResponse,
   UpstreamServices,
-  UpstreamSnapshot,
 } from './pipeline/space.ts';
 
-export type { UpstreamGetModelsOptions, UpstreamPlugin } from './plugin.ts';
+export type { UpstreamDescriptor, UpstreamGetModelsOptions, UpstreamPlugin } from './plugin.ts';
 
-export { ALL_UPSTREAM_KINDS, assertUpstreamKind } from './record.ts';
-export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord } from './record.ts';
+export { ALL_UPSTREAM_KINDS, assertUpstreamKind, toUpstreamSnapshot } from './record.ts';
+export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord, UpstreamSnapshot } from './record.ts';
 
 export { UpstreamGoneError } from './repo.ts';
 export type { UpstreamRuntimeRepo, UpstreamStateRepo } from './repo.ts';

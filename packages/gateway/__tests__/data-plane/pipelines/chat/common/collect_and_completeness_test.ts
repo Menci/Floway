@@ -6,24 +6,35 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   renderOperationErrorResponse,
-  type GatewayCoreOpRequest,
-  type GatewayCoreOpResponse,
+  type GatewayCoreBaseRequest,
+  type GatewayCoreResponse,
   type GatewayServices,
   type RenderedHttpError,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { createStream, defineSpace, err, ok, required, type HttpHeaders, type Result } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  compile,
+  createHostScope,
+  createStream,
+  defineSpace,
+  err,
+  ok,
+  required,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { openaiErrorBody } from '@floway-dev/protocols/common';
 import { runStepStageContract } from '@floway-dev/test-utils';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamOpMap, UpstreamStreamError } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
     const env = createTestPipelineEnv();
     const collectSpace = defineSpace<
-      GatewayCoreOpRequest<'anthropicMessages'>,
-      GatewayCoreOpResponse<'anthropicMessages'> & {
+      GatewayCoreBaseRequest & UpstreamOpMap['anthropicMessages']['request'] & { modelId: string },
+      GatewayCoreResponse<'anthropicMessages'> & {
         collected: Result<AnthropicMessagesResult, RenderedHttpError>;
       },
       GatewayServices
@@ -113,7 +124,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         })());
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       },
     });
@@ -141,13 +152,13 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         })());
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       },
     })).rejects.toThrow('live stream boom');
   });
 
-  it('stream-completeness emits Err(incomplete) on truncated EOF, Err(aborted) when aborted, and exits cleanly when disposed early', async () => {
+  it('stream-completeness emits Err(incomplete) on truncated EOF, Err(aborted) when aborted, and does not synthesize Err(incomplete) when cancelled early', async () => {
     const env = createTestPipelineEnv();
     const space = gatewayCoreSpaces.anthropicMessages;
     const completeness = createEnforceStreamCompletenessStage('anthropicMessages', {
@@ -176,12 +187,15 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: {},
       services: env.services,
-      next: async (_req, scope) => ({
-        'outbound.http.head': ok({ status: 200, headers: [['x-upstream', 'ok']] }),
-        response: ok(createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+      next: async (_req, scope) => {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({ type: 'ping' as const });
-        })())),
-      }),
+        })());
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [['x-upstream', 'ok']] }),
+          response: carryResources(ok(stream), stream),
+        };
+      },
       onResponse: async (res, host) => {
         if (res['outbound.http.head'].ok) {
           observedStatus = res['outbound.http.head'].value.status;
@@ -212,12 +226,15 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       signal: controller.signal,
-      next: async (_req, scope) => ({
-        response: ok(createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+      next: async (_req, scope) => {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({ type: 'ping' as const });
           controller.abort('client-gone');
-        })())),
-      }),
+        })());
+        return {
+          response: carryResources(ok(stream), stream),
+        };
+      },
       onResponse: async (res, host) => {
         if (res.response.ok) {
           for await (const item of host.open(res.response.value)) abortedItems.push(item);
@@ -229,52 +246,69 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       { ok: false, error: { kind: 'aborted', reason: 'client-gone' } },
     ]);
 
-    // 3. Early disposal (disposeSignal.aborted) mid-stream must NOT synthesize Err(incomplete).
-    let trackerCompleteChecks = 0;
-    const disposeCompleteness = createEnforceStreamCompletenessStage('anthropicMessages', {
+    // 3. Early cancellation (host.cancel(call) before reader.discard()) mid-stream must NOT synthesize Err(incomplete).
+    const cancelCompleteness = createEnforceStreamCompletenessStage('anthropicMessages', {
       missingTerminalMessage: 'Missing message_stop',
       createTracker: () => ({
         observe: () => {},
-        isComplete: () => {
-          trackerCompleteChecks += 1;
-          return false;
-        },
+        isComplete: () => false,
       }),
     });
-    const releasePull: { fn?: () => void } = {};
-    const disposedItems: unknown[] = [];
-    await runStepStageContract({
-      space,
-      stage: disposeCompleteness,
-      requestSpec: {},
-      responseSpec: { response: required },
-      childRequestSpec: {},
-      childResponseSpec: { response: required },
+    let markSecondPullStarted!: () => void;
+    const secondPullStarted = new Promise<void>(resolve => { markSecondPullStarted = resolve; });
+    const cancelledItems: Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>[] = [];
+    const cancelPipeline = space.compose('test:enforce-completeness-early-cancel', {
       request: {},
-      services: env.services,
-      next: async (_req, scope) => ({
-        response: ok(createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
-          yield ok({ type: 'ping' as const });
-          await new Promise<void>(resolve => {
-            releasePull.fn = resolve;
-            producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
-          });
-        })())),
-      }),
-      onResponse: async (res, host) => {
-        if (res.response.ok) {
-          const reader = host.open(res.response.value);
-          const first = await reader.next();
-          if (!first.done) disposedItems.push(first.value);
-          const secondPull = reader.next();
-          reader.discard();
-          releasePull.fn?.();
-          const second = await secondPull.catch(() => null);
-          if (second !== null && !second.done) disposedItems.push(second.value);
-        }
-      },
+      response: { response: required },
+      stages: [
+        cancelCompleteness,
+        space.stage.terminal({
+          name: 'test:enforce-completeness-upstream',
+          request: {},
+          response: { response: required },
+          execute: async (_req, scope) => {
+            const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
+              yield ok({ type: 'ping' as const });
+              if (!producer.signal.aborted) {
+                await new Promise<void>(resolve => {
+                  markSecondPullStarted();
+                  producer.signal.addEventListener('abort', () => resolve(), { once: true });
+                });
+              }
+            })());
+            return {
+              response: carryResources(ok(stream), stream),
+            };
+          },
+        }),
+      ],
     });
-    expect(disposedItems).toEqual([{ ok: true, value: { type: 'ping' } }]);
-    expect(trackerCompleteChecks).toBe(0);
+    const bg: Promise<unknown>[] = [];
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
+    const call = host.run(compile(cancelPipeline), {}, env.services);
+    let cancelled = false;
+    try {
+      const res = await call;
+      if (res.response.ok) {
+        const reader = host.open(res.response.value);
+        const first = await reader.next();
+        if (!first.done) cancelledItems.push(first.value);
+        const secondPull = reader.next();
+        await secondPullStarted;
+        host.cancel(call);
+        cancelled = true;
+        reader.discard();
+        const second = await secondPull.catch(() => null);
+        if (second !== null && !second.done) cancelledItems.push(second.value);
+      }
+    } finally {
+      if (!cancelled) host.cancel(call);
+      host.close();
+    }
+    const settled = await Promise.allSettled(bg);
+    expect(settled.every(result => result.status === 'fulfilled')).toBe(true);
+    expect(cancelledItems[0]).toEqual({ ok: true, value: { type: 'ping' } });
+    expect(cancelledItems.every(item => item.ok || item.error.kind === 'aborted')).toBe(true);
+    expect(cancelledItems.some(item => !item.ok && item.error.kind === 'incomplete')).toBe(false);
   });
 });

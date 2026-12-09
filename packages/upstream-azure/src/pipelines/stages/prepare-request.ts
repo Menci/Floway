@@ -1,19 +1,19 @@
 import { parseAzureUpstreamConfig, type AzureUpstreamConfig } from '../../config.ts';
 import {
-  defineSpace,
   required,
-  type HttpHeaders,
   type PickSpec,
+  type Space,
   type Step,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
+  upstreamOpSpaces,
+  type OutboundHttpRequest,
   type UpstreamBaseRequest,
-  type UpstreamOpBaseRequest,
-  type UpstreamRequestPayload,
+  type UpstreamOpMap,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -34,22 +34,12 @@ export type AzureAnthropicOp =
   | 'anthropicMessages'
   | 'anthropicMessagesCountTokens';
 
-export type AzureOp = AzureStandardOp | AzureAnthropicOp;
-
-export type AzureAnthropicRequest<Op extends AzureAnthropicOp> =
-  UpstreamOpBaseRequest<Op> & { anthropicBeta: readonly string[] };
-
-export interface PreparedAzureHttpRequest {
-  readonly url: string;
-  readonly method: string;
-  readonly headers: HttpHeaders;
-  readonly body: HttpRequestBody;
-}
-
-interface AzurePrepareStepRequest<Op extends AzureOp> extends UpstreamBaseRequest {
-  payload: UpstreamRequestPayload<Op>;
-  anthropicBeta?: readonly string[];
-}
+const OUTBOUND_HTTP_PROVIDES = {
+  'outbound.http.url': required,
+  'outbound.http.method': required,
+  'outbound.http.headers': required,
+  'outbound.http.body': required,
+} as const;
 
 const configFromSnapshot = (upstream: UpstreamSnapshot): AzureUpstreamConfig => {
   if (upstream.kind !== 'azure') {
@@ -58,65 +48,51 @@ const configFromSnapshot = (upstream: UpstreamSnapshot): AzureUpstreamConfig => 
   return parseAzureUpstreamConfig(upstream.config);
 };
 
-const isStringArray = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.every(entry => typeof entry === 'string');
-
-const readAnthropicBeta = (req: object): readonly string[] => {
-  if ('anthropicBeta' in req && isStringArray(req.anthropicBeta)) {
-    return req.anthropicBeta;
-  }
-  throw new Error('Expected anthropicBeta on Azure Anthropic request');
-};
-
-const buildPrepareRequestStage = <Op extends AzureOp>(
-  op: Op,
-  needs: typeof UPSTREAM_CLOSED_REQUEST | typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-  build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
-    config: AzureUpstreamConfig,
-  ) => PreparedAzureHttpRequest,
-): Step<AzurePrepareStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  defineSpace<AzurePrepareStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().stage.step({
-    name: `azure:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
-    request: {
-      needs,
-      provides: {
-        'outbound.http.url': required,
-        'outbound.http.method': required,
-        'outbound.http.headers': required,
-        'outbound.http.body': required,
-      },
-    },
-    execute: async (req, scope) => {
-      const prepared = build(req, configFromSnapshot(req.upstream));
-      return await scope.next({
-        ...req,
-        'outbound.http.url': prepared.url,
-        'outbound.http.method': prepared.method,
-        'outbound.http.headers': prepared.headers,
-        'outbound.http.body': prepared.body,
-      });
-    },
-  });
+const attachOutboundRequest = <TReq extends object>(
+  req: TReq,
+  prepared: OutboundHttpRequest,
+) => ({
+  ...req,
+  'outbound.http.url': prepared.url,
+  'outbound.http.method': prepared.method,
+  'outbound.http.headers': prepared.headers,
+  'outbound.http.body': prepared.body,
+});
 
 export const createAzurePrepareRequestStage = <Op extends AzureStandardOp>(
   op: Op,
   build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: AzureUpstreamConfig,
-  ) => PreparedAzureHttpRequest,
-): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  buildPrepareRequestStage(op, UPSTREAM_CLOSED_REQUEST, build);
+  ) => OutboundHttpRequest,
+): Step<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, UpstreamResponse<Op>, UpstreamServices> =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).stage.step({
+    name: `azure:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    request: {
+      needs: UPSTREAM_CLOSED_REQUEST,
+      provides: OUTBOUND_HTTP_PROVIDES,
+    },
+    execute: async (req, scope) =>
+      await scope.next(attachOutboundRequest(req, build(req, configFromSnapshot(req.upstream)))),
+  });
 
 export const createAzureAnthropicPrepareRequestStage = <Op extends AzureAnthropicOp>(
   op: Op,
   build: (
-    req: PickSpec<AzureAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
     config: AzureUpstreamConfig,
-  ) => PreparedAzureHttpRequest,
-): Step<AzureAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  buildPrepareRequestStage(
-    op,
-    UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-    (req, config) => build({ ...req, anthropicBeta: readAnthropicBeta(req) }, config),
-  );
+  ) => OutboundHttpRequest,
+): Step<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<Op>, UpstreamServices> =>
+  (upstreamOpSpaces[op] as unknown as Space<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<Op>, UpstreamServices>).stage.step({
+    name: `azure:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    request: {
+      needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+      provides: OUTBOUND_HTTP_PROVIDES,
+    },
+    execute: async (req, scope) =>
+      await scope.next(attachOutboundRequest(req, build(req, configFromSnapshot(req.upstream)))),
+  });

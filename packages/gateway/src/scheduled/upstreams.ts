@@ -1,4 +1,4 @@
-import { getUpstreamPlugin } from '../data-plane/upstreams/registry.ts';
+import { getUpstreamDescriptor } from '../data-plane/upstreams/registry.ts';
 import { createPerRequestFetcher } from '../dial/per-request.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../repo/index.ts';
 
@@ -8,7 +8,7 @@ export const runUpstreamScheduledTasks = async (runtimeLocation: string | null):
   const upstreams = await repo.upstreams.list();
   const failures: Error[] = [];
   await Promise.all(upstreams.map(async record => {
-    const runScheduledTask = getUpstreamPlugin(record.kind).runScheduledTask;
+    const runScheduledTask = getUpstreamDescriptor(record.kind).runScheduledTask;
     if (runScheduledTask === undefined || !record.enabled || !record.usageRefreshIntervalMinutes) return;
     try {
       await runScheduledTask(record, {

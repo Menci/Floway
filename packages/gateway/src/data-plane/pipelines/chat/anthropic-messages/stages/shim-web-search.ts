@@ -12,7 +12,7 @@ import {
   shouldRunWebSearchShim,
   type ActiveAnthropicMessagesWebSearchBackend,
 } from '../lib/web-search-shim.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { carryResources, ok, required } from '@floway-dev/pipeline';
 
 // Rewrites native Anthropic `web_search_*` tools into ordinary client tool
 // calls when the selected target cannot execute Anthropic server tools (or
@@ -87,7 +87,7 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
     );
     return {
       ...res,
-      response: ok(rewritten),
+      response: carryResources(ok(rewritten), rewritten),
     };
   },
 });

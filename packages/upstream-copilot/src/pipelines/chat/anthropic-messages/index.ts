@@ -6,10 +6,10 @@ import {
   createSendHttpStage,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
+  upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
-export const copilotAnthropicMessagesPipeline = upstreamOpSpace('anthropicMessages').compose('copilot:anthropic-messages', {
+export const copilotAnthropicMessagesPipeline = upstreamOpSpaces.anthropicMessages.compose('copilot:anthropic-messages', {
   request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
@@ -20,7 +20,7 @@ export const copilotAnthropicMessagesPipeline = upstreamOpSpace('anthropicMessag
   ],
 });
 
-export const copilotAnthropicMessagesCountTokensPipeline = upstreamOpSpace('anthropicMessagesCountTokens').compose('copilot:anthropic-messages-count-tokens', {
+export const copilotAnthropicMessagesCountTokensPipeline = upstreamOpSpaces.anthropicMessagesCountTokens.compose('copilot:anthropic-messages-count-tokens', {
   request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [

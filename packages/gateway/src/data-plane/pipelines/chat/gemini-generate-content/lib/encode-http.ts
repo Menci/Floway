@@ -23,7 +23,7 @@ import type {
   OperationErrorResponse,
 } from '@floway-dev/upstream';
 
-export const gatewayErrorStatus = (status: number): string => {
+const gatewayErrorStatus = (status: number): string => {
   switch (status) {
   case 400:
   case 401:

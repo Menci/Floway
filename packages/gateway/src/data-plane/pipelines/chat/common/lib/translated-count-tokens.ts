@@ -28,16 +28,10 @@ export interface ReshapeTranslatedCountTokensOptions<TSourceError> {
   readonly dump?: DumpAccumulator | null;
 }
 
-export interface TranslatedCountTokensTargetResult {
+export interface TranslatedCountTokensResult<TError = unknown> {
   readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   readonly 'outbound.http.dialStartedAt'?: number;
-  readonly response: Result<Record<string, unknown>, OperationError<unknown>>;
-}
-
-export interface TranslatedCountTokensOutput<TSourceError> {
-  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt'?: number;
-  readonly response: Result<Record<string, unknown>, OperationError<TSourceError>>;
+  readonly response: Result<Record<string, unknown>, OperationError<TError>>;
 }
 
 // Shared response reshaper for cross-protocol `count_tokens` (Anthropic
@@ -45,9 +39,9 @@ export interface TranslatedCountTokensOutput<TSourceError> {
 // while capturing verbatim upstream errors onto the dump, and extracts/re-encodes
 // the token count on success.
 export const reshapeTranslatedCountTokens = <TSourceError>(
-  target: TranslatedCountTokensTargetResult,
+  target: TranslatedCountTokensResult,
   options: ReshapeTranslatedCountTokensOptions<TSourceError>,
-): TranslatedCountTokensOutput<TSourceError> => {
+): TranslatedCountTokensResult<TSourceError> => {
   const { 'outbound.http.head': headResult, 'outbound.http.dialStartedAt': dialStartedAt, response: targetResponse } = target;
   const dialFields = dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt };
 

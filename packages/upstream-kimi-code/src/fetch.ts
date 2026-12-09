@@ -1,6 +1,5 @@
 import type { KimiCodeUpstreamConfig } from './config.ts';
 import type { Fetcher, FetchInit } from '@floway-dev/http';
-import { secret, type HttpHeaders } from '@floway-dev/pipeline';
 import { joinBaseAndPath } from '@floway-dev/upstream';
 
 // Coding subscription keys use the regional coding service, independently of
@@ -13,21 +12,6 @@ const BASE_URLS = {
 
 export const kimiCodeUrl = (config: KimiCodeUpstreamConfig, path: string): string =>
   joinBaseAndPath(BASE_URLS[config.region], path);
-
-// Apply provider credentials and Content-Type after protocol-owned headers
-// (`anthropic-beta`) so caller-supplied values can never shadow auth or framing.
-// Official Kimi Code docs prohibit spoofing client User-Agent identifiers.
-// https://www.kimi.com/code/docs/en/
-export const kimiCodeJsonHeaders = (
-  config: KimiCodeUpstreamConfig,
-  anthropicBeta?: readonly string[],
-): HttpHeaders => [
-  ...(anthropicBeta !== undefined && anthropicBeta.length > 0
-    ? [['anthropic-beta', anthropicBeta.join(',')] as [string, string]]
-    : []),
-  ['authorization', secret(`Bearer ${config.apiKey}`)],
-  ['content-type', 'application/json'],
-];
 
 export const kimiCodeFetch = async (
   config: KimiCodeUpstreamConfig,

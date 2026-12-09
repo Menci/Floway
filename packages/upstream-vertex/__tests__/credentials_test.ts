@@ -9,7 +9,6 @@ import {
   VertexTokenExchangeError,
 } from '../src/credentials.ts';
 import { readVertexUpstreamState, type VertexUpstreamState } from '../src/state.ts';
-import { getHeader } from '@floway-dev/pipeline';
 import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 import type { OAuthDetach } from '@floway-dev/upstream';
 
@@ -150,30 +149,10 @@ test('a refused exchange preserves full Google status, headers, parsed body, and
   expect(tokenError.message).toContain('invalid_grant');
   expect(tokenError.message).toContain('Token has been expired or revoked.');
 
-  const outcome = tokenError.toErrorResponse();
-  expect(outcome['outbound.http.head'].ok).toBe(true);
-  if (outcome['outbound.http.head'].ok) {
-    expect(outcome['outbound.http.head'].value.status).toBe(400);
-    expect(getHeader(outcome['outbound.http.head'].value.headers, 'x-google-trace')).toBe('trace-1');
-  }
-  expect(outcome['outbound.http.dialStartedAt']).toBe(tokenError.dialStartedAt);
-  expect(outcome.response.ok).toBe(false);
-  if (!outcome.response.ok) {
-    expect(outcome.response.error).toEqual({
-      kind: 'raw',
-      body: { kind: 'json', value: errorPayload },
-    });
-  }
-
-  const withoutDial = new VertexTokenExchangeError(502, { kind: 'text', text: 'bad gateway' }, new Headers()).toErrorResponse();
-  expect('outbound.http.dialStartedAt' in withoutDial).toBe(false);
-  expect(withoutDial.response.ok).toBe(false);
-  if (!withoutDial.response.ok) {
-    expect(withoutDial.response.error).toEqual({
-      kind: 'raw',
-      body: { kind: 'text', text: 'bad gateway' },
-    });
-  }
+  const withoutDial = new VertexTokenExchangeError(502, { kind: 'text', text: 'bad gateway' }, new Headers());
+  expect(withoutDial.status).toBe(502);
+  expect(withoutDial.body).toEqual({ kind: 'text', text: 'bad gateway' });
+  expect(withoutDial.dialStartedAt).toBeUndefined();
 
   await expect(acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach }))
     .rejects.toThrow(VertexTokenExchangeError);

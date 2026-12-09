@@ -7,7 +7,10 @@ import { completeUsage } from './response-resource.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
-import type { GatewayServices } from '../../../common/space.ts';
+import type {
+  GatewayCoreAttemptOutput,
+  GatewayServices,
+} from '../../../common/space.ts';
 import {
   openaiResponsesInputError,
   openaiResponsesTarget,
@@ -45,8 +48,6 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
   type OperationErrorResponse,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -247,11 +248,7 @@ export const collectSummaryTurnFromStream = async (
   return { response, text: summaryTextFrom(response.output) };
 };
 
-export type GenerateCallResult = {
-  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt'?: number;
-  readonly response: Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>;
-};
+export type GenerateCallResult = GatewayCoreAttemptOutput<'openaiResponses'>;
 
 export const toCompactErrorOutcome = (
   outcome: OperationErrorResponse<OpenAIResponsesErrorBody>,
@@ -291,7 +288,7 @@ export const syntheticStreamFromResult = (
         genericOutputItems: true,
         ...(terminal !== undefined ? { terminal } : {}),
       })) {
-        if (producer.disposeSignal.aborted) return;
+        if (producer.signal.aborted) return;
         yield ok(frame.event);
       }
     })());

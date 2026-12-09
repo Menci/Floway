@@ -10,18 +10,18 @@ import {
   required,
   transformStream,
 } from '../src/index.ts';
-import type { BackgroundErrorSource, Stream, StreamScope } from '../src/index.ts';
+import type { BackgroundErrorSource, Result, Stream } from '../src/index.ts';
 import { createHostScope, isResource } from '@floway-dev/pipeline-core';
 
 describe('Floway Stream and StreamReader semantics', () => {
-  it('collects incrementally, cancels remaining source on early discard without draining further frames, and converts live stream panic to stage panic', async () => {
+  it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
     const space = defineSpace<
       { mode: 'early-discard' | 'live-panic' },
       { stream: Stream<string, string>; text: string }
     >();
 
     const livePanic = new Error('live-stream-boom');
-    let sourceFinallyRan = false;
+    let sourceDrained = false;
     let sourceYieldedAfterLimit = 0;
 
     const collector = space.stage.step({
@@ -70,7 +70,7 @@ describe('Floway Stream and StreamReader semantics', () => {
             sourceYieldedAfterLimit += 1;
             yield ok('D');
           } finally {
-            sourceFinallyRan = true;
+            sourceDrained = true;
           }
         }),
       }),
@@ -82,7 +82,7 @@ describe('Floway Stream and StreamReader semantics', () => {
       stages: [collector, producer],
     }));
 
-    // 1. Early discard returns scalar while background cancel runs finally without pulling remaining frames.
+    // 1. Early discard returns scalar while background drain pulls the remaining frames and runs finally.
     const bg: Promise<unknown>[] = [];
     const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
     const call1 = host1.run(compiled, { mode: 'early-discard' }, {});
@@ -91,8 +91,8 @@ describe('Floway Stream and StreamReader semantics', () => {
     host1.close();
     const settled = await Promise.allSettled(bg);
     expect(settled.every(r => r.status === 'fulfilled')).toBe(true);
-    expect(sourceFinallyRan).toBe(true);
-    expect(sourceYieldedAfterLimit).toBe(0);
+    expect(sourceDrained).toBe(true);
+    expect(sourceYieldedAfterLimit).toBe(2);
 
     // 2. Live stream panic converts directly into a stage panic.
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
@@ -269,7 +269,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     expect(branchChunks).toEqual(['head:A', 'target:A+1']);
   });
 
-  it('cancels settled guard and source via iterator.return() without resuming past yield Err when encoder returns normally', async () => {
+  it('drains guard tail after yield Err -> reader.discard() when encoder returns normally on terminal Err', async () => {
     const space = defineSpace<Record<never, never>, { stream: Stream<string, string> }>();
     const trace: string[] = [];
 
@@ -282,7 +282,7 @@ describe('Floway Stream and StreamReader semantics', () => {
           for await (const item of reader) {
             if (!item.ok) {
               yield ok(`ERR_BYTES:${item.error}`);
-              // Return normally without calling reader.discard(); holder exit cancels settled guard.
+              // Return normally without calling reader.discard(); holder exit drains guard tail.
               return;
             }
             yield ok(`DATA:${item.value}`);
@@ -333,7 +333,7 @@ describe('Floway Stream and StreamReader semantics', () => {
       }),
     });
 
-    const compiled = compile(space.compose('guard-cancel', {
+    const compiled = compile(space.compose('guard-drain', {
       request: {},
       response: { stream: required },
       stages: [encoder, guard, source],
@@ -356,13 +356,13 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     expect(output).toEqual(['DATA:good', 'ERR_BYTES:bad-frame']);
     expect(settled.every(r => r.status === 'fulfilled')).toBe(true);
-    expect(trace).toEqual(['guard-finally', 'source-finally']);
+    expect(trace).toEqual(['guard-resumed-after-yield-err', 'guard-finally', 'source-finally']);
   });
 
-  it('delivers background dispose panic to waitUntil and onBackgroundError with original error while client delivery succeeds', async () => {
+  it('delivers background drain panic to waitUntil and onBackgroundError with original error while client delivery succeeds', async () => {
     const space = defineSpace<Record<never, never>, { stream: Stream<number, never>; scalar: number }>();
     const cause = new Error('tcp-reset');
-    const disposeBoom = new Error('background-dispose-panic', { cause });
+    const drainBoom = new Error('background-drain-panic', { cause });
 
     const discarder = space.stage.step({
       name: 'discarder',
@@ -382,17 +382,13 @@ describe('Floway Stream and StreamReader semantics', () => {
       response: { stream: required },
       execute: async (_req, scope) => ({
         stream: createStream(scope, async function* () {
-          try {
-            yield ok(10);
-            yield ok(20);
-          } finally {
-            throw disposeBoom;
-          }
+          yield ok(10);
+          throw drainBoom;
         }),
       }),
     });
 
-    const compiled = compile(space.compose('dispose-panic', {
+    const compiled = compile(space.compose('drain-panic', {
       request: {},
       response: { scalar: required },
       stages: [discarder, source],
@@ -413,16 +409,16 @@ describe('Floway Stream and StreamReader semantics', () => {
     host.close();
 
     const settled = await Promise.allSettled(bg);
-    expect(settled).toEqual([{ status: 'rejected', reason: disposeBoom }]);
-    expect(bgErrors.some(e => e.error === disposeBoom && (e.error as Error).cause === cause && e.source === 'resource-dispose')).toBe(true);
+    expect(settled).toEqual([{ status: 'rejected', reason: drainBoom }]);
+    expect(bgErrors.some(e => e.error === drainBoom && (e.error as Error).cause === cause && e.source === 'resource-dispose')).toBe(true);
   });
 
-  it('delivers queued reader.next() reads normally after discard, cancels afterward without draining remaining items, and fails subsequent reads on custody', async () => {
+  it('delivers queued reader.next() reads normally after discard, drains afterward, and fails subsequent reads on custody', async () => {
     const space = defineSpace<Record<never, never>, { stream: Stream<number, never> }>();
     let releaseFirst!: () => void;
     const gate = new Promise<void>(resolve => { releaseFirst = resolve; });
     const pulled: number[] = [];
-    let finallyRan = false;
+    let drained = false;
 
     const source = space.stage.terminal({
       name: 'queued-source',
@@ -438,7 +434,7 @@ describe('Floway Stream and StreamReader semantics', () => {
             pulled.push(3);
             yield ok(3);
           } finally {
-            finallyRan = true;
+            drained = true;
           }
         }),
       }),
@@ -469,8 +465,8 @@ describe('Floway Stream and StreamReader semantics', () => {
     host.close();
     const settled = await Promise.allSettled(bg);
     expect(settled.every(r => r.status === 'fulfilled')).toBe(true);
-    expect(pulled).toEqual([1]);
-    expect(finallyRan).toBe(true);
+    expect(pulled).toEqual([1, 2, 3]);
+    expect(drained).toBe(true);
 
     // (a) Queued read that panics after reader.discard() delivers to queued read and is NOT double-reported to waitUntil.
     const queuedPanic = new Error('queued-read-panic');
@@ -623,402 +619,83 @@ describe('Floway Stream and StreamReader semantics', () => {
     }
   });
 
-  it('disposes unopened streams and transform chains synchronously in O(1) via disposeSignal without running generator bodies', async () => {
+  it('aborts child call signal before draining unopened streams on abnormal stage exit and host cancel', async () => {
     const space = defineSpace<
-      { mode: 'never-opened' | 'opened-unpulled' | 'transform-chain' },
-      { stream: Stream<string, never> }
+      { readonly mode: 'throw' | 'host-cancel' },
+      { readonly stream: Stream<string, 'aborted'> }
     >();
 
-    let leafDisposeCalls = 0;
-    let leafBodyStarted = false;
-    let middleDisposeCalls = 0;
-    let middleBodyStarted = false;
-    let outerDisposeCalls = 0;
-    let outerBodyStarted = false;
-    let observedRequestSignalAborted: boolean | null = null;
+    let leafPulls = 0;
+    let leafSawAborted = false;
+    let leafFinallyRan = false;
+    const boom = new Error('outer stage threw before opening stream');
 
-    const reset = (): void => {
-      leafDisposeCalls = 0;
-      leafBodyStarted = false;
-      middleDisposeCalls = 0;
-      middleBodyStarted = false;
-      outerDisposeCalls = 0;
-      outerBodyStarted = false;
-      observedRequestSignalAborted = null;
-    };
-
-    const leaf = space.stage.terminal({
-      name: 'leaf',
-      request: { mode: required },
-      response: { stream: required },
+    const outer = space.stage.step({
+      name: 'outer-step',
+      request: { needs: { mode: required } },
+      response: { needs: { stream: required } },
       execute: async (req, scope) => {
-        const base = createStream(scope, (producer: StreamScope) => {
-          producer.disposeSignal.addEventListener('abort', () => {
-            leafDisposeCalls += 1;
-            observedRequestSignalAborted = producer.signal.aborted;
-          }, { once: true });
-          return (async function* () {
-            leafBodyStarted = true;
-            yield ok('never-read');
-          })();
-        });
-
-        if (req.mode !== 'transform-chain') {
-          return { stream: base };
-        }
-
-        const middle = transformStream(scope, base, (reader, producer) => {
-          producer.disposeSignal.addEventListener('abort', () => {
-            middleDisposeCalls += 1;
-          }, { once: true });
-          return (async function* () {
-            middleBodyStarted = true;
-            for await (const item of reader) yield item;
-          })();
-        });
-
-        const outer = transformStream(scope, middle, (reader, producer) => {
-          producer.disposeSignal.addEventListener('abort', () => {
-            outerDisposeCalls += 1;
-          }, { once: true });
-          return (async function* () {
-            outerBodyStarted = true;
-            for await (const item of reader) yield item;
-          })();
-        });
-
-        return { stream: outer };
+        const res = await scope.next(req);
+        if (req.mode === 'throw') throw boom;
+        return res;
       },
     });
 
-    const compiled = compile(space.compose('unopened-o1-dispose', {
+    const leaf = space.stage.terminal({
+      name: 'leaf-stream',
       request: { mode: required },
       response: { stream: required },
-      stages: [leaf],
-    }));
-
-    // 1. Discarded before open().
-    reset();
-    const bg1: Promise<unknown>[] = [];
-    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg1.push(p); }, assertions: true });
-    const call1 = host1.run(compiled, { mode: 'never-opened' }, {});
-    const { stream: s1 } = await call1;
-    host1.discard(s1);
-    expect(leafDisposeCalls).toBe(1);
-    expect(leafBodyStarted).toBe(false);
-    expect(observedRequestSignalAborted).toBe(false);
-    expect(bg1).toHaveLength(0);
-    host1.cancel(call1);
-    host1.close();
-
-    // 2. Opened, then discarded before any reader.next().
-    reset();
-    const bg2: Promise<unknown>[] = [];
-    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg2.push(p); }, assertions: true });
-    const call2 = host2.run(compiled, { mode: 'opened-unpulled' }, {});
-    const { stream: s2 } = await call2;
-    const reader2 = host2.open(s2);
-    reader2.discard();
-    expect(leafDisposeCalls).toBe(1);
-    expect(leafBodyStarted).toBe(false);
-    expect(observedRequestSignalAborted).toBe(false);
-    expect(bg2).toHaveLength(0);
-    host2.cancel(call2);
-    host2.close();
-
-    // 3. 2-layer unopened transformStream chain cascades synchronously down to leaf in O(1).
-    reset();
-    const bg3: Promise<unknown>[] = [];
-    const host3 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg3.push(p); }, assertions: true });
-    const call3 = host3.run(compiled, { mode: 'transform-chain' }, {});
-    const { stream: s3 } = await call3;
-    host3.discard(s3);
-    expect(outerDisposeCalls).toBe(1);
-    expect(middleDisposeCalls).toBe(1);
-    expect(leafDisposeCalls).toBe(1);
-    expect(outerBodyStarted).toBe(false);
-    expect(middleBodyStarted).toBe(false);
-    expect(leafBodyStarted).toBe(false);
-    expect(observedRequestSignalAborted).toBe(false);
-    expect(bg3).toHaveLength(0);
-    host3.cancel(call3);
-    host3.close();
-  });
-
-  it('discards nested 2-layer transformStream mid-pull without deadlocking, skips post-loop EOF code, and runs finally blocks cleanly', async () => {
-    const space = defineSpace<Record<never, never>, { stream: Stream<string, never> }>();
-
-    let leafReadStarted!: () => void;
-    const leafWaiting = new Promise<void>(resolve => { leafReadStarted = resolve; });
-    let leafCancelledSync = false;
-    let leafFinallyRan = false;
-    let innerReachedEof = false;
-    let innerFinallyRan = false;
-    let innerDetachedRan = false;
-    let outerReachedEof = false;
-    let outerFinallyRan = false;
-    let outerDetachedRan = false;
-
-    const leafStage = space.stage.terminal({
-      name: 'leaf-io',
-      response: { stream: required },
       execute: async (_req, scope) => ({
-        stream: createStream(scope, producer => {
-          let unblockRead: (() => void) | null = null;
-          producer.disposeSignal.addEventListener('abort', () => {
-            leafCancelledSync = true;
-            unblockRead?.();
-          }, { once: true });
-
-          return (async function* () {
-            try {
-              yield ok('first');
-              await new Promise<void>(resolve => {
-                if (producer.disposeSignal.aborted) {
-                  resolve();
-                  return;
-                }
-                unblockRead = resolve;
-                leafReadStarted();
-              });
-              if (producer.disposeSignal.aborted) return;
-              yield ok('unreachable');
-            } finally {
-              leafFinallyRan = true;
+        stream: createStream<Result<string, 'aborted'>>(scope, producer => (async function* () {
+          try {
+            if (producer.signal.aborted) {
+              leafSawAborted = true;
+              yield err('aborted');
+              return;
             }
-          })();
-        }),
+            leafPulls += 1;
+            yield ok('never-reached');
+          } finally {
+            leafFinallyRan = true;
+          }
+        })()),
       }),
     });
 
-    const innerTransform = space.stage.step({
-      name: 'inner-transform',
-      response: { needs: { stream: required }, provides: { stream: required } },
-      execute: async (req, scope) => {
-        const res = await scope.next(req);
-        return {
-          ...res,
-          stream: transformStream(scope, res.stream, async function* (reader, producer) {
-            try {
-              for await (const item of reader) {
-                yield item;
-              }
-              innerReachedEof = true;
-            } finally {
-              innerFinallyRan = true;
-              producer.detach(() => { innerDetachedRan = true; });
-            }
-          }),
-        };
-      },
-    });
-
-    const outerTransform = space.stage.step({
-      name: 'outer-transform',
-      response: { needs: { stream: required }, provides: { stream: required } },
-      execute: async (req, scope) => {
-        const res = await scope.next(req);
-        return {
-          ...res,
-          stream: transformStream(scope, res.stream, async function* (reader, producer) {
-            try {
-              for await (const item of reader) {
-                yield item;
-              }
-              outerReachedEof = true;
-            } finally {
-              outerFinallyRan = true;
-              producer.detach(() => { outerDetachedRan = true; });
-            }
-          }),
-        };
-      },
-    });
-
-    const compiled = compile(space.compose('nested-mid-pull-discard', {
-      request: {},
+    const compiled = compile(space.compose('abort-before-dispose', {
+      request: { mode: required },
       response: { stream: required },
-      stages: [outerTransform, innerTransform, leafStage],
+      stages: [outer, leaf],
     }));
 
-    const bg: Promise<unknown>[] = [];
-    const bgErrors: Array<{ error: unknown; source: BackgroundErrorSource }> = [];
-    const host = createHostScope({
-      signal: new AbortController().signal,
-      waitUntil: p => { bg.push(p); },
-      assertions: true,
-      onBackgroundError: (error, source) => { bgErrors.push({ error, source }); },
-    });
+    // 1. Abnormal stage exit: cleanupScopeAbnormalExit aborts child call before discarding owned stream.
+    const throwBg: Promise<unknown>[] = [];
+    const throwHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { throwBg.push(p); }, assertions: true });
+    const throwCall = throwHost.run(compiled, { mode: 'throw' }, {});
+    await expect(throwCall).rejects.toBe(boom);
+    throwHost.cancel(throwCall);
+    throwHost.close();
+    await Promise.allSettled(throwBg);
 
-    const call = host.run(compiled, {}, {});
-    const { stream } = await call;
-    const reader = host.open(stream);
-
-    expect(await reader.next()).toEqual({ done: false, value: ok('first') });
-
-    // Start second pull so both transform layers are actively awaiting leaf I/O.
-    const inFlight = reader.next();
-    await leafWaiting;
-
-    // Discard synchronously cancels upstream chain down to leaf disposeSignal without deadlock.
-    reader.discard();
-    expect(leafCancelledSync).toBe(true);
-
-    expect(await inFlight).toEqual({ done: true, value: undefined });
-
-    host.cancel(call);
-    host.close();
-    const settled = await Promise.allSettled(bg);
-
-    expect(settled.every(r => r.status === 'fulfilled')).toBe(true);
-    expect(bgErrors).toHaveLength(0);
+    expect(leafPulls).toBe(0);
+    expect(leafSawAborted).toBe(true);
     expect(leafFinallyRan).toBe(true);
-    expect(innerFinallyRan).toBe(true);
-    expect(outerFinallyRan).toBe(true);
-    expect(innerDetachedRan).toBe(true);
-    expect(outerDetachedRan).toBe(true);
-    expect(innerReachedEof).toBe(false);
-    expect(outerReachedEof).toBe(false);
-  });
 
-  it('exits filtering transformStream cleanly via STREAM_DISPOSED instead of custody error when source yields while discarded', async () => {
-    const space = defineSpace<Record<never, never>, { stream: Stream<string, never> }>();
+    // 2. Host cancel: cancel(call) aborts child call signal before discarding transferred unopened stream.
+    leafPulls = 0;
+    leafSawAborted = false;
+    leafFinallyRan = false;
 
-    let releaseLeaf!: () => void;
-    const leafGate = new Promise<void>(resolve => { releaseLeaf = resolve; });
-    let reachedEof = false;
-    let finallyRan = false;
+    const cancelBg: Promise<unknown>[] = [];
+    const cancelHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { cancelBg.push(p); }, assertions: true });
+    const cancelCall = cancelHost.run(compiled, { mode: 'host-cancel' }, {});
+    await cancelCall;
+    cancelHost.cancel(cancelCall);
+    cancelHost.close();
+    await Promise.allSettled(cancelBg);
 
-    const compiled = compile(space.compose('filter-discard', {
-      request: {},
-      response: { stream: required },
-      stages: [
-        space.stage.step({
-          name: 'filter',
-          response: { needs: { stream: required }, provides: { stream: required } },
-          execute: async (req, scope) => {
-            const res = await scope.next(req);
-            return {
-              ...res,
-              stream: transformStream(scope, res.stream, async function* (reader) {
-                try {
-                  for await (const item of reader) {
-                    if (item.ok && item.value === 'skip-me') continue;
-                    yield item;
-                  }
-                  reachedEof = true;
-                } finally {
-                  finallyRan = true;
-                }
-              }),
-            };
-          },
-        }),
-        space.stage.terminal({
-          name: 'source',
-          response: { stream: required },
-          execute: async (_req, scope) => ({
-            stream: createStream(scope, async function* () {
-              await leafGate;
-              yield ok('skip-me');
-              yield ok('after-skip');
-            }),
-          }),
-        }),
-      ],
-    }));
-
-    const bg: Promise<unknown>[] = [];
-    const bgErrors: unknown[] = [];
-    const host = createHostScope({
-      signal: new AbortController().signal,
-      waitUntil: p => { bg.push(p); },
-      assertions: true,
-      onBackgroundError: error => { bgErrors.push(error); },
-    });
-
-    const call = host.run(compiled, {}, {});
-    const { stream } = await call;
-    const reader = host.open(stream);
-
-    const pending = reader.next();
-    await Promise.resolve();
-    reader.discard();
-    releaseLeaf();
-
-    // Filter skips 'skip-me', loops to reader.next() on discarded stream, and exits cleanly.
-    expect(await pending).toEqual({ done: true, value: undefined });
-    host.cancel(call);
-    host.close();
-    const settled = await Promise.allSettled(bg);
-    expect(settled.every(r => r.status === 'fulfilled')).toBe(true);
-    expect(bgErrors).toHaveLength(0);
-    expect(reachedEof).toBe(false);
-    expect(finallyRan).toBe(true);
-  });
-
-  it('keeps producer.signal strictly bound to request/call abort while producer.disposeSignal tracks stream disposal', async () => {
-    const space = defineSpace<Record<never, never>, { stream: Stream<string, never> }>();
-
-    let capturedProducer: StreamScope | null = null;
-
-    const compiled = compile(space.compose('signal-separation', {
-      request: {},
-      response: { stream: required },
-      stages: [space.stage.terminal({
-        name: 'signal-source',
-        response: { stream: required },
-        execute: async (_req, scope) => ({
-          stream: createStream(scope, producer => {
-            capturedProducer = producer;
-            return (async function* () {
-              yield ok('a');
-              yield ok('b');
-            })();
-          }),
-        }),
-      })],
-    }));
-
-    // 1. reader.discard() aborts disposeSignal only; producer.signal remains unaborted until call cancel.
-    const hostAc = new AbortController();
-    const bg1: Promise<unknown>[] = [];
-    const host1 = createHostScope({ signal: hostAc.signal, waitUntil: p => { bg1.push(p); }, assertions: true });
-    const call1 = host1.run(compiled, {}, {});
-    const { stream: s1 } = await call1;
-    const r1 = host1.open(s1);
-    expect(await r1.next()).toEqual({ done: false, value: ok('a') });
-
-    expect(capturedProducer!.signal.aborted).toBe(false);
-    expect(capturedProducer!.disposeSignal.aborted).toBe(false);
-
-    r1.discard();
-    expect(capturedProducer!.disposeSignal.aborted).toBe(true);
-    expect(capturedProducer!.signal.aborted).toBe(false);
-
-    host1.cancel(call1);
-    expect(capturedProducer!.signal.aborted).toBe(true);
-    host1.close();
-    await Promise.allSettled(bg1);
-
-    // 2. Host signal abort aborts producer.signal immediately without triggering disposeSignal until discard.
-    capturedProducer = null;
-    const hostAc2 = new AbortController();
-    const bg2: Promise<unknown>[] = [];
-    const host2 = createHostScope({ signal: hostAc2.signal, waitUntil: p => { bg2.push(p); }, assertions: true });
-    const call2 = host2.run(compiled, {}, {});
-    const { stream: s2 } = await call2;
-    const r2 = host2.open(s2);
-    expect(await r2.next()).toEqual({ done: false, value: ok('a') });
-
-    hostAc2.abort(new DOMException('client disconnected', 'AbortError'));
-    expect(capturedProducer!.signal.aborted).toBe(true);
-    expect(capturedProducer!.disposeSignal.aborted).toBe(false);
-
-    r2.discard();
-    expect(capturedProducer!.disposeSignal.aborted).toBe(true);
-    host2.cancel(call2);
-    host2.close();
-    await Promise.allSettled(bg2);
+    expect(leafPulls).toBe(0);
+    expect(leafSawAborted).toBe(true);
+    expect(leafFinallyRan).toBe(true);
   });
 });

@@ -10,11 +10,10 @@ import {
   createCustomAnthropicPrepareRequestStage,
   createCustomPrepareRequestStage,
   type CustomAnthropicOp,
-  type CustomAnthropicRequest,
   type CustomStandardOp,
   type PreparedCustomHttpRequest,
 } from './stages/prepare-request.ts';
-import { defineSpace, type PickSpec } from '@floway-dev/pipeline';
+import type { PickSpec, Space } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -30,10 +29,12 @@ import {
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
+  upstreamOpSpaces,
+  type UpstreamBaseRequest,
   type UpstreamModel,
-  type UpstreamOpBaseRequest,
+  type UpstreamOpMap,
   type UpstreamPipelineMap,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -47,11 +48,15 @@ const geminiResponseModel = (
 const composeCustomPipeline = <Op extends CustomStandardOp>(
   op: Op,
   build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_OPEN_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_OPEN_REQUEST>,
     config: CustomUpstreamConfig,
   ) => PreparedCustomHttpRequest,
 ) =>
-  upstreamOpSpace(op).compose(`custom:${UPSTREAM_OP_SLUG[op]}`, {
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`custom:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_OPEN_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -65,11 +70,15 @@ const composeCustomPipeline = <Op extends CustomStandardOp>(
 const composeCustomAnthropicPipeline = <Op extends CustomAnthropicOp>(
   op: Op,
   build: (
-    req: PickSpec<CustomAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_OPEN_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_OPEN_REQUEST>,
     config: CustomUpstreamConfig,
   ) => PreparedCustomHttpRequest,
 ) =>
-  defineSpace<CustomAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().compose(`custom:${UPSTREAM_OP_SLUG[op]}`, {
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamRequest<'anthropicMessages'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`custom:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

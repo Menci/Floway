@@ -13,10 +13,10 @@ export { createHostScope } from './host.ts';
 export type { HostScopeOptions } from './host.ts';
 export { err, ok } from './result.ts';
 export type { Err, Ok, Result } from './result.ts';
-export { isSecret, secret } from './secret.ts';
+export { isSecret, secret, unwrapSecret } from './secret.ts';
 export type { Secret } from './secret.ts';
 export { createStream, isStream, transformStream } from './stream.ts';
-export type { Stream, StreamReader, StreamScope } from './stream.ts';
+export type { Stream, StreamReader } from './stream.ts';
 export {
   carryResources,
   compile,

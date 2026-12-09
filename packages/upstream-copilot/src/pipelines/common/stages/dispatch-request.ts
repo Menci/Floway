@@ -1,13 +1,14 @@
 import { rawModelFor } from '../../../models.ts';
 import { dispatchCopilotHttp } from '../lib/dispatch.ts';
-import { defineSpace, optional, required } from '@floway-dev/pipeline';
+import { optional, required, type Space } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
+  upstreamOpSpaces,
+  type UpstreamBaseRequest,
   type UpstreamModel,
-  type UpstreamOpBaseRequest,
-  type UpstreamRequestPayload,
+  type UpstreamOpMap,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -18,19 +19,24 @@ export type CopilotStandardOp =
   | 'openaiImagesEdits'
   | 'decision';
 
+export type CopilotStandardRequest<Op extends CopilotStandardOp> =
+  UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>;
+
 export type CopilotStandardRequestBuilder<Op extends CopilotStandardOp> = (args: {
   readonly model: UpstreamModel;
-  readonly payload: UpstreamRequestPayload<Op>;
+  readonly payload: UpstreamOpMap[Op]['request']['payload'];
   readonly rawModelId: string;
 }) => { readonly path: string; readonly body: HttpRequestBody };
 
 export const createCopilotStandardDispatchRequestStage = <Op extends CopilotStandardOp>(
   op: Op,
   buildRequest: CopilotStandardRequestBuilder<Op>,
-) => {
-  const space = defineSpace<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices>();
-
-  return space.stage.step({
+) =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    CopilotStandardRequest<Op>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).stage.step({
     name: `copilot:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
     request: {
       needs: UPSTREAM_CLOSED_REQUEST,
@@ -72,4 +78,3 @@ export const createCopilotStandardDispatchRequestStage = <Op extends CopilotStan
       });
     },
   });
-};

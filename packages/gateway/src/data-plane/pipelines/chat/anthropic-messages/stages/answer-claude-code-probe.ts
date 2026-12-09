@@ -1,5 +1,6 @@
 import { gatewayCoreSpaces } from '../../../common/index.ts';
 import {
+  carryResources,
   createStream,
   getHeader,
   ok,
@@ -94,7 +95,7 @@ export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.st
 
     return {
       'outbound.http.head': ok({ status: 200, headers: [] }),
-      response: ok(stream),
+      response: carryResources(ok(stream), stream),
     };
   },
 });

@@ -4,7 +4,7 @@ import {
   wrapOpenAIResponsesSessionOutputStream,
 } from '../../lib/session.ts';
 import { openaiResponsesWebSocketEdgeSpace } from '../space.ts';
-import { ok, optional, required } from '@floway-dev/pipeline';
+import { carryResources, ok, optional, required } from '@floway-dev/pipeline';
 
 export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdgeSpace.stage.step({
   name: 'gateway:openai-responses-websocket:manage-session',
@@ -49,17 +49,16 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdge
     });
     if (!res.response.ok) return res;
 
+    const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
+      store: prepared.prepared.store,
+      wsSession: prepared.prepared.wsSession,
+      responseId: wsResponseId ?? createOpenAIResponsesResponseId(),
+      originalRequest: originalPayload,
+      createdAt: Math.floor(scope.services.startedAt / 1000),
+    });
     return {
       ...res,
-      response: ok(
-        wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
-          store: prepared.prepared.store,
-          wsSession: prepared.prepared.wsSession,
-          responseId: wsResponseId ?? createOpenAIResponsesResponseId(),
-          originalRequest: originalPayload,
-          createdAt: Math.floor(scope.services.startedAt / 1000),
-        }),
-      ),
+      response: carryResources(ok(wrappedStream), wrappedStream),
     };
   },
 });

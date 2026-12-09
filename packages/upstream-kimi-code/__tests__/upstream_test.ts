@@ -5,8 +5,7 @@ import { kimiCodeUpstreamPlugin } from '../src/index.ts';
 import { kimiCodePipelines } from '../src/pipelines/index.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
 import { HttpTransportError, type Fetcher } from '@floway-dev/http';
-import { getHeader, isSecret, isStream, type HostScope, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';
-import { unwrapSecret } from '@floway-dev/pipeline/transport';
+import { getHeader, isSecret, isStream, unwrapSecret, type HostScope, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';
 import { priceRequest } from '@floway-dev/protocols/common';
 import {
   runPipeline,
@@ -19,9 +18,9 @@ import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,
   type UpstreamModel,
+  type UpstreamOpMap,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
-  type UpstreamRequestPayload,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
   type UpstreamStreamError,
@@ -90,7 +89,7 @@ const runTypedPipeline = async <Op extends KimiCodeOp, Req>(
 const runChat = (
   upstreamRecord: UpstreamRecord,
   model: UpstreamModel,
-  payload: UpstreamRequestPayload<'openaiChatCompletions'>,
+  payload: UpstreamOpMap['openaiChatCompletions']['request']['payload'],
   options: ExecuteOptions = {},
 ) =>
   runTypedPipeline(
@@ -107,7 +106,7 @@ const runChat = (
 const runResponses = (
   upstreamRecord: UpstreamRecord,
   model: UpstreamModel,
-  payload: UpstreamRequestPayload<'openaiResponses'>,
+  payload: UpstreamOpMap['openaiResponses']['request']['payload'],
   options: ExecuteOptions = {},
 ) =>
   runTypedPipeline(
@@ -124,7 +123,7 @@ const runResponses = (
 const runMessages = (
   upstreamRecord: UpstreamRecord,
   model: UpstreamModel,
-  payload: UpstreamRequestPayload<'anthropicMessages'>,
+  payload: UpstreamOpMap['anthropicMessages']['request']['payload'],
   options: ExecuteOptions = {},
 ) =>
   runTypedPipeline(
@@ -142,7 +141,7 @@ const runMessages = (
 const runCountTokens = (
   upstreamRecord: UpstreamRecord,
   model: UpstreamModel,
-  payload: UpstreamRequestPayload<'anthropicMessagesCountTokens'>,
+  payload: UpstreamOpMap['anthropicMessagesCountTokens']['request']['payload'],
   options: ExecuteOptions = {},
 ) =>
   runTypedPipeline(

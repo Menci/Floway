@@ -28,7 +28,7 @@ import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { compile, createStream, ok, required } from '@floway-dev/pipeline';
+import { carryResources, compile, createStream, ok, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 afterEach(() => {
@@ -212,7 +212,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
             })());
             return {
               'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: ok(stream),
+              response: carryResources(ok(stream), stream),
             };
           },
         }),

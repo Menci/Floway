@@ -1,8 +1,8 @@
 import type {
   AttemptTarget,
   GatewayChatCoreOp,
-  GatewayChatCoreOpBaseRequest,
-  GatewayCoreOpResponse,
+  GatewayCoreBaseRequest,
+  GatewayCoreResponse,
   GatewayServices,
 } from '../../../common/space.ts';
 import {
@@ -13,8 +13,8 @@ import { defineSpace, required, type Scope, type Step } from '@floway-dev/pipeli
 import {
   UPSTREAM_OP_SLUG,
   type OperationErrorResponse,
+  type UpstreamOpMap,
   type UpstreamProtocolError,
-  type UpstreamRequestPayload,
 } from '@floway-dev/upstream';
 
 export type AffinityResolveScope = Pick<Scope, 'signal'> & { readonly services: GatewayServices };
@@ -22,10 +22,18 @@ export type AffinityResolveScope = Pick<Scope, 'signal'> & { readonly services: 
 export interface ResolveAffinityStageOptions<Op extends GatewayChatCoreOp> {
   readonly name?: string;
   readonly analyze: (
-    payload: UpstreamRequestPayload<Op>,
+    payload: UpstreamOpMap[Op]['request']['payload'],
     scope: AffinityResolveScope,
-  ) => Promise<AffinityRequestAnalysis<UpstreamRequestPayload<Op>>> | AffinityRequestAnalysis<UpstreamRequestPayload<Op>>;
+  ) =>
+    | Promise<AffinityRequestAnalysis<UpstreamOpMap[Op]['request']['payload']>>
+    | AffinityRequestAnalysis<UpstreamOpMap[Op]['request']['payload']>;
   readonly routingUnavailableError: (message: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
+}
+
+interface ResolveAffinityStepRequest<Op extends GatewayChatCoreOp> {
+  candidates: GatewayCoreBaseRequest['candidates'];
+  payload: UpstreamOpMap[Op]['request']['payload'];
+  attemptTargets: readonly AttemptTarget<UpstreamOpMap[Op]['request']['payload']>[];
 }
 
 // Resolves client-carried affinity once per request and projects each viable
@@ -34,10 +42,10 @@ export interface ResolveAffinityStageOptions<Op extends GatewayChatCoreOp> {
 export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
   op: Op,
   options: ResolveAffinityStageOptions<Op>,
-): Step<GatewayChatCoreOpBaseRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
+): Step<ResolveAffinityStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const space = defineSpace<
-    GatewayChatCoreOpBaseRequest<Op>,
-    GatewayCoreOpResponse<Op>,
+    ResolveAffinityStepRequest<Op>,
+    GatewayCoreResponse<Op>,
     GatewayServices
   >();
   const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:resolve-affinity`;
@@ -65,7 +73,7 @@ export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
         scope.services.dump?.error('gateway');
         return options.routingUnavailableError(selection.message);
       }
-      const attemptTargets: AttemptTarget<UpstreamRequestPayload<Op>>[] = selection.candidates.map(candidate => ({
+      const attemptTargets: AttemptTarget<UpstreamOpMap[Op]['request']['payload']>[] = selection.candidates.map(candidate => ({
         candidate,
         payload: selection.payloadFor(candidate),
       }));

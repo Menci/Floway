@@ -1,12 +1,7 @@
 import { z } from 'zod';
 
-import { required, type HttpHeaders, type Result } from '@floway-dev/pipeline';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
-} from '@floway-dev/upstream';
+import type { GatewayCoreOutput } from '../../../common/index.ts';
+import { required, type HttpHeaders } from '@floway-dev/pipeline';
 
 export const ALPHA_SEARCH_CORE_REQUEST = {
   'inbound.http.headers': required,
@@ -57,10 +52,4 @@ export interface AlphaSearchSubRequestInput {
   payload: Record<string, unknown>;
 }
 
-export interface AlphaSearchSubRequestOutput {
-  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  response: Result<
-    UpstreamProtocolResponse<'alphaSearch'>,
-    UpstreamOperationError<'alphaSearch'>
-  >;
-}
+export type AlphaSearchSubRequestOutput = GatewayCoreOutput<'alphaSearch'>;

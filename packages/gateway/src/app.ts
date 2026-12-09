@@ -5,15 +5,15 @@ import { logger } from 'hono/logger';
 
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './control-plane/agent-setup.ts';
 import { controlPlaneRoutes } from './control-plane/routes.ts';
-import type { PipelineRuntimeBindings } from './data-plane/pipelines/common/space.ts';
 import { mountDataPlane } from './data-plane/routes.ts';
 import { type AuthVars, authMiddleware } from './middleware/auth.ts';
 import { internalErrorResponse } from './middleware/internal-error-response.ts';
+import type { GatewayRuntimeBindings } from './runtime/bindings.ts';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface CreateAppOptions {
   readonly plugins: readonly UpstreamPlugin[];
-  readonly resolvePipelineBindings?: (c: Context) => PipelineRuntimeBindings;
+  readonly resolveRuntimeBindings?: (c: Context) => GatewayRuntimeBindings;
 }
 
 // `createApp` builds the Hono instance as a single chained expression so its

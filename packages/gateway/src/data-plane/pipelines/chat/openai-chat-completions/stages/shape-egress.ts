@@ -8,6 +8,7 @@ import {
   rewriteDeepSeekInboundDeltas,
 } from '../lib/shape.ts';
 import {
+  carryResources,
   ok,
   optional,
   required,
@@ -53,10 +54,9 @@ export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiCha
     const res = await scope.next(payload === req.payload ? req : { ...req, payload });
     if (!isDeepSeek || !res.response.ok) return res;
 
-    const wrapped = transformStream(scope, res.response.value, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
-          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;
@@ -75,7 +75,7 @@ export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiCha
 
     return {
       ...res,
-      response: ok(wrapped),
+      response: carryResources(ok(wrapped), wrapped),
     };
   },
 });

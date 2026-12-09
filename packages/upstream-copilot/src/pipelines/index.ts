@@ -10,9 +10,10 @@ import {
 import {
   createCopilotStandardDispatchRequestStage,
   type CopilotStandardOp,
+  type CopilotStandardRequest,
   type CopilotStandardRequestBuilder,
 } from './common/stages/dispatch-request.ts';
-import { defineSpace } from '@floway-dev/pipeline';
+import type { Space } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
@@ -23,7 +24,7 @@ import {
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_RESPONSE,
-  type UpstreamOpBaseRequest,
+  upstreamOpSpaces,
   type UpstreamPipelineMap,
   type UpstreamResponse,
   type UpstreamServices,
@@ -45,10 +46,12 @@ const copilotOpenAIEmbeddingsBody = (body: OpenAIEmbeddingsPayload): OpenAIEmbed
 const createStandardCopilotPipeline = <Op extends CopilotStandardOp>(
   op: Op,
   buildRequest: CopilotStandardRequestBuilder<Op>,
-) => {
-  const space = defineSpace<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices>();
-
-  return space.compose(`copilot:${UPSTREAM_OP_SLUG[op]}`, {
+) =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    CopilotStandardRequest<Op>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`copilot:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -58,7 +61,6 @@ const createStandardCopilotPipeline = <Op extends CopilotStandardOp>(
       createSendHttpStage(),
     ],
   });
-};
 
 export const copilotPipelines = {
   openaiChatCompletions: copilotOpenAIChatCompletionsPipeline,

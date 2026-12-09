@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
-import { encodeChatGPTResponsesLiteRequest, type ChatGPTResponsesBody } from '../src/responses-lite.ts';
-import type { OpenAIResponsesInputAdditionalToolsItem, CanonicalOpenAIResponsesInputItem, OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
+import { encodeChatGPTResponsesLiteRequest } from '../src/responses-lite.ts';
+import type {
+  CanonicalOpenAIResponsesInputItem,
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesInputAdditionalToolsItem,
+  OpenAIResponsesTool,
+} from '@floway-dev/protocols/openai-responses';
 
-const requestBody = (overrides: Partial<ChatGPTResponsesBody> = {}): ChatGPTResponsesBody => ({
+const requestBody = (overrides: Partial<CanonicalOpenAIResponsesPayload> = {}): CanonicalOpenAIResponsesPayload => ({
   input: [{ type: 'message', role: 'user', content: 'hello' }],
   ...overrides,
 });

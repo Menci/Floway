@@ -11,6 +11,10 @@ export const freezeValue = (value: unknown): void => {
   });
 };
 
+// Test-only (`assertions: true`) invariant checks: deep-freezes outbound data
+// and bidirectionally verifies `carryResources` (catching both undeclared
+// nested handles and phantom declarations) so production stays zero-freeze,
+// zero-clone, and zero-BFS.
 export const freezeAndVerifyOutbound = (values: Record<string, unknown>): void => {
   for (const key of Object.keys(values)) {
     const value = values[key];

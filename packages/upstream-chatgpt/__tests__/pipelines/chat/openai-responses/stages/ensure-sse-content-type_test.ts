@@ -4,6 +4,7 @@ import {
   createChatGPTEnsureSseContentTypeStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/ensure-sse-content-type.ts';
 import {
+  carryResources,
   createStream,
   err,
   getHeader,
@@ -28,7 +29,6 @@ const runStage = async (args: {
   readonly headers?: HttpHeaders;
   readonly transportFailure?: HttpTransportFailure;
 }) => {
-  let disposed = false;
   let observedBodyText: string | null = null;
   let observedHeaders: HttpHeaders | null = null;
   let observedStatus: number | null = null;
@@ -46,19 +46,17 @@ const runStage = async (args: {
       if (args.transportFailure !== undefined) {
         return { 'outbound.http.raw': err(args.transportFailure) };
       }
-      const bodyStream = createStream<Result<Uint8Array, HttpTransportFailure>>(childScope, producer => {
-        producer.disposeSignal.addEventListener('abort', () => {
-          disposed = true;
-        }, { once: true });
-        return (async function* () {
-          yield ok(textEncoder.encode('data: ok\n\n'));
-        })();
-      });
+      const bodyStream = createStream<Result<Uint8Array, HttpTransportFailure>>(childScope, () => (async function* () {
+        yield ok(textEncoder.encode('data: ok\n\n'));
+      })());
       return {
-        'outbound.http.raw': ok(outboundHttpRawResponse(
-          { status: args.status ?? 200, headers: args.headers ?? [] },
+        'outbound.http.raw': carryResources(
+          ok(outboundHttpRawResponse(
+            { status: args.status ?? 200, headers: args.headers ?? [] },
+            bodyStream,
+          )),
           bodyStream,
-        )),
+        ),
       };
     },
     onResponse: async (res, host) => {
@@ -81,7 +79,6 @@ const runStage = async (args: {
 
   return {
     result,
-    disposed,
     observedBodyText,
     observedHeaders,
     observedStatus,
@@ -98,7 +95,6 @@ describe('createChatGPTEnsureSseContentTypeStage', () => {
     expect(getHeader(absent.observedHeaders!, 'content-type')).toBe('text/event-stream');
     expect(getHeader(absent.observedHeaders!, 'x-codex-plan-type')).toBe('plus');
     expect(absent.observedBodyText).toBe('data: ok\n\n');
-    expect(absent.disposed).toBe(false);
 
     const blank = await runStage({
       status: 201,

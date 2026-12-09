@@ -1,12 +1,12 @@
-import type { GatewayServices } from '../../../common/index.ts';
-import { defineSpace, type HttpHeaders, type Result } from '@floway-dev/pipeline';
+import type { GatewayCoreOutput, GatewayServices } from '../../../common/index.ts';
+import {
+  defineSpace,
+  optional,
+  required,
+  type HttpHeaders,
+  type PickSpec,
+} from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
-} from '@floway-dev/upstream';
 
 export interface OpenAIResponsesWebSocketEdgeRequest {
   'inbound.http.headers': HttpHeaders;
@@ -16,13 +16,21 @@ export interface OpenAIResponsesWebSocketEdgeRequest {
   'inbound.ws.sessionId': string;
 }
 
-export interface OpenAIResponsesWebSocketEdgeResponse {
-  response: Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>;
-  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-}
+export const OPENAI_RESPONSES_WEBSOCKET_REQUEST = {
+  'inbound.http.headers': required,
+  modelId: required,
+  payload: required,
+  'inbound.ws.responseId': optional,
+  'inbound.ws.sessionId': optional,
+} as const;
+
+export type OpenAIResponsesWebSocketRequest = PickSpec<
+  OpenAIResponsesWebSocketEdgeRequest,
+  typeof OPENAI_RESPONSES_WEBSOCKET_REQUEST
+>;
 
 export const openaiResponsesWebSocketEdgeSpace = defineSpace<
   OpenAIResponsesWebSocketEdgeRequest,
-  OpenAIResponsesWebSocketEdgeResponse,
+  GatewayCoreOutput<'openaiResponses'>,
   GatewayServices
 >();

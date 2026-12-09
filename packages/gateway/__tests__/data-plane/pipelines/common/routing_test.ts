@@ -19,8 +19,8 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  type GatewayCoreOpBaseRequest,
-  type GatewayCoreOpResponse,
+  type GatewayCoreBaseRequest,
+  type GatewayCoreResponse,
   type GatewayServices,
 } from '../../../../src/data-plane/pipelines/common/space.ts';
 import {
@@ -39,6 +39,7 @@ import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import {
+  carryResources,
   compile,
   createHostScope,
   createStream,
@@ -59,6 +60,7 @@ import {
   UPSTREAM_PIPELINE_RESPONSE,
   UpstreamContractError,
   upstreamOpSpaces,
+  type UpstreamOpMap,
   type UpstreamPlugin,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
@@ -495,7 +497,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
           'outbound.http.dialStartedAt': 200,
-          response: ok(stream),
+          response: carryResources(ok(stream), stream),
         };
       },
       onResponse: async (res, host) => {
@@ -671,8 +673,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const emptyStage = createDispatchUpstreamStage('openaiEmbeddings');
     const emptyResult = await runBranchStageContract({
       space: defineSpace<
-        GatewayCoreOpBaseRequest<'openaiEmbeddings'>,
-        GatewayCoreOpResponse<'openaiEmbeddings'>,
+        Pick<GatewayCoreBaseRequest, 'inbound.http.headers' | 'upstream' | 'model'> & UpstreamOpMap['openaiEmbeddings']['request'],
+        GatewayCoreResponse<'openaiEmbeddings'>,
         GatewayServices
       >(),
       stage: emptyStage,
@@ -695,12 +697,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }
   });
 
-  it('wrapSseStream emits keep-alive via fake timers and never emits onEof/onPanic when disposed mid-pull', async () => {
+  it('wrapSseStream emits keep-alive via fake timers and never emits onEof/onPanic when cancelled mid-pull', async () => {
     vi.useFakeTimers();
     const env = createTestPipelineEnv();
     let eofCalls = 0;
     let panicCalls = 0;
-    const releaseSecondPull: { fn?: () => void } = {};
 
     const space = gatewayHttpSpaces.openaiChatCompletions;
     const pipeline = space.compose('test:sse-dispose', {
@@ -713,8 +714,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           const upstreamStream = createStream<ReturnType<typeof ok<string>>, typeof scope>(scope, producer => (async function* () {
             yield ok('hello');
             await new Promise<void>(resolve => {
-              releaseSecondPull.fn = resolve;
-              producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
+              if (producer.signal.aborted) {
+                resolve();
+                return;
+              }
+              producer.signal.addEventListener('abort', () => resolve(), { once: true });
             });
           })());
           const wrapped = wrapSseStream(scope, upstreamStream, () => ({
@@ -765,13 +769,12 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       expect(keepAliveStep.value.value).toEqual(sseCommentFrame('keepalive'));
     }
 
-    // Start another pull and dispose mid-pull without aborting host signal.
+    // Start another pull, cancel the call before discarding the reader, and verify no onEof/onPanic fires.
     const pendingPull = reader.next();
+    host.cancel(call);
     reader.discard();
-    releaseSecondPull.fn?.();
     await pendingPull.catch(() => {});
 
-    host.cancel(call);
     host.close();
 
     expect(eofCalls).toBe(0);

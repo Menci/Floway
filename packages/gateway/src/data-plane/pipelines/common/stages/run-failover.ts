@@ -3,10 +3,11 @@ import parseHttpDate from 'http-dates';
 import type { DumpTranslationSnapshot } from '../../../../dump/accumulator.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
 import type {
+  AttemptTarget,
   GatewayChatCoreOp,
-  GatewayChatCoreOpBaseRequest,
-  GatewayCoreOpBaseRequest,
-  GatewayCoreOpResponse,
+  GatewayCoreAttemptOutput,
+  GatewayCoreBaseRequest,
+  GatewayCoreResponse,
   GatewayServices,
 } from '../space.ts';
 import {
@@ -15,9 +16,6 @@ import {
   getHeader,
   optional,
   required,
-  type KeySpec,
-  type PassthroughRequest,
-  type PickSpec,
   type Result,
   type Scope,
   type Step,
@@ -30,17 +28,11 @@ import {
   type HttpTransportFailure,
   type UpstreamOp,
   type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type UpstreamOpMap,
 } from '@floway-dev/upstream';
 
 export interface RunFailoverStageOptions {
   readonly name?: string;
-}
-
-interface FailoverResponse<Op extends UpstreamOp> {
-  readonly response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
-  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt'?: number;
 }
 
 // RFC 9110 §10.2.3 Retry-After parsing: delta-seconds or HTTP-date.
@@ -76,7 +68,7 @@ const runFailoverLoop = async <
   Op extends UpstreamOp,
   TItem,
   TNextReq,
-  TRes extends FailoverResponse<Op>,
+  TRes extends GatewayCoreAttemptOutput<Op>,
 >(
   items: readonly TItem[],
   stageName: string,
@@ -202,105 +194,45 @@ const runFailoverLoop = async <
   }
 };
 
-type Presence = typeof required | typeof optional;
-type Simplify<T> = { [K in keyof T]: T[K] } & {};
-type ExactKeySpec<T, Spec> = KeySpec<T> & {
-  readonly [K in keyof Spec]?: K extends keyof T ? Presence : never;
-};
-type RequiredSpecKeys<T, Spec extends KeySpec<T>> = {
-  [K in keyof Spec & keyof T]-?: [Spec[K]] extends [typeof required] ? K : never;
-}[keyof Spec & keyof T];
-type OptionalSpecKeys<T, Spec extends KeySpec<T>> = {
-  [K in keyof Spec & keyof T]-?: [Spec[K]] extends [typeof optional] ? K : never;
-}[keyof Spec & keyof T];
-type HandoffValue<NeedT, ProvideT, Provides, K> =
-  K extends keyof Provides & keyof ProvideT
-    ? ProvideT[K]
-    : K extends keyof NeedT ? NeedT[K] : never;
-type StepHandoff<
-  NeedT,
-  Needs extends KeySpec<NeedT>,
-  ProvideT,
-  Provides extends KeySpec<ProvideT>,
-  Consumes extends readonly string[],
-  ReqKeys = RequiredSpecKeys<ProvideT, Provides> | Exclude<RequiredSpecKeys<NeedT, Needs>, Consumes[number]>,
-> = Simplify<
-  { [K in ReqKeys & PropertyKey]: HandoffValue<NeedT, ProvideT, Provides, K> }
-  & {
-    [K in Exclude<
-      OptionalSpecKeys<ProvideT, Provides> | Exclude<OptionalSpecKeys<NeedT, Needs>, Consumes[number]>,
-      ReqKeys
-    >]?: HandoffValue<NeedT, ProvideT, Provides, K>;
-  }
-  & { [K in Exclude<Consumes[number], keyof Provides & string>]?: never }
->;
-
 const candidateAttemptFields = (candidate: GatewayModelCandidate) => ({
   upstream: candidate.upstream,
   model: candidate.model,
   ...(candidate.rules !== undefined ? { aliasRules: candidate.rules } : {}),
 });
 
-const defineFailoverStepFor = <
-  Op extends UpstreamOp,
-  TReq extends GatewayCoreOpBaseRequest<Op>,
->(
-  op: Op,
-  options: RunFailoverStageOptions | undefined,
-) => <
-  const ReqNeeds extends ExactKeySpec<TReq, ReqNeeds>,
-  const ReqProvides extends ExactKeySpec<TReq, ReqProvides>,
-  const ReqConsumes extends readonly (keyof TReq & string)[],
-  TItem,
->(config: {
-  readonly request: {
-    readonly needs: ReqNeeds;
-    readonly provides: ReqProvides;
-    readonly consumes: ReqConsumes;
-  };
-  readonly items: (req: PassthroughRequest<PickSpec<TReq, ReqNeeds>>) => readonly TItem[];
-  readonly project: (
-    req: PassthroughRequest<PickSpec<TReq, ReqNeeds>>,
-    item: TItem,
-  ) => {
-    readonly candidate: GatewayModelCandidate;
-    readonly req: PassthroughRequest<StepHandoff<TReq, ReqNeeds, TReq, ReqProvides, ReqConsumes>>;
-  };
-}): Step<TReq, GatewayCoreOpResponse<Op>, GatewayServices> => {
-  const space = defineSpace<TReq, GatewayCoreOpResponse<Op>, GatewayServices>();
-  const stageName = options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:run-failover`;
+type RunFailoverStepRequest =
+  Pick<GatewayCoreBaseRequest, 'candidates' | 'upstream' | 'model' | 'aliasRules'>;
 
-  return space.stage.step({
-    name: stageName,
-    request: config.request,
-    response: {
-      needs: {
-        response: required,
-        'outbound.http.head': required,
-        'outbound.http.dialStartedAt': optional,
-      },
-      consumes: ['outbound.http.dialStartedAt'],
-    },
-    shortCircuit: {
-      'outbound.http.head': required,
-      response: required,
-    },
-    execute: async (req, scope) =>
-      await runFailoverLoop(
-        config.items(req),
-        stageName,
-        scope,
-        scope.next,
-        item => config.project(req, item),
-      ),
-  });
-};
+type RunChatFailoverStepRequest<Op extends GatewayChatCoreOp> =
+  Pick<GatewayCoreBaseRequest, 'upstream' | 'model' | 'aliasRules'>
+  & Pick<UpstreamOpMap[Op]['request'], 'payload'>
+  & {
+    attemptTargets: readonly AttemptTarget<UpstreamOpMap[Op]['request']['payload']>[];
+  };
+
+const FAILOVER_RESPONSE_SPEC = {
+  needs: {
+    response: required,
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
+  },
+  consumes: ['outbound.http.dialStartedAt'],
+} as const;
+
+const FAILOVER_SHORT_CIRCUIT = {
+  'outbound.http.head': required,
+  response: required,
+} as const;
 
 export const createRunFailoverStage = <Op extends UpstreamOp>(
   op: Op,
   options?: RunFailoverStageOptions,
-): Step<GatewayCoreOpBaseRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> =>
-  defineFailoverStepFor<Op, GatewayCoreOpBaseRequest<Op>>(op, options)({
+): Step<RunFailoverStepRequest, GatewayCoreResponse<Op>, GatewayServices> => {
+  const space = defineSpace<RunFailoverStepRequest, GatewayCoreResponse<Op>, GatewayServices>();
+  const stageName = options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:run-failover`;
+
+  return space.stage.step({
+    name: stageName,
     request: {
       needs: { candidates: required },
       provides: {
@@ -310,24 +242,37 @@ export const createRunFailoverStage = <Op extends UpstreamOp>(
       },
       consumes: ['candidates'],
     },
-    items: req => req.candidates,
-    project: (req, candidate) => {
-      const { candidates: _consumed, ...rest } = req;
-      return {
-        candidate,
-        req: {
-          ...rest,
-          ...candidateAttemptFields(candidate),
+    response: FAILOVER_RESPONSE_SPEC,
+    shortCircuit: FAILOVER_SHORT_CIRCUIT,
+    execute: async (req, scope) =>
+      await runFailoverLoop(
+        req.candidates,
+        stageName,
+        scope,
+        scope.next,
+        candidate => {
+          const { candidates: _consumed, ...rest } = req;
+          return {
+            candidate,
+            req: {
+              ...rest,
+              ...candidateAttemptFields(candidate),
+            },
+          };
         },
-      };
-    },
+      ),
   });
+};
 
 export const createRunChatFailoverStage = <Op extends GatewayChatCoreOp>(
   op: Op,
   options?: RunFailoverStageOptions,
-): Step<GatewayChatCoreOpBaseRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> =>
-  defineFailoverStepFor<Op, GatewayChatCoreOpBaseRequest<Op>>(op, options)({
+): Step<RunChatFailoverStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
+  const space = defineSpace<RunChatFailoverStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices>();
+  const stageName = options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:run-failover`;
+
+  return space.stage.step({
+    name: stageName,
     request: {
       needs: {
         attemptTargets: required,
@@ -341,16 +286,25 @@ export const createRunChatFailoverStage = <Op extends GatewayChatCoreOp>(
       },
       consumes: ['attemptTargets'],
     },
-    items: req => req.attemptTargets,
-    project: (req, target) => {
-      const { attemptTargets: _consumed, ...rest } = req;
-      return {
-        candidate: target.candidate,
-        req: {
-          ...rest,
-          ...candidateAttemptFields(target.candidate),
-          payload: target.payload ?? rest.payload,
+    response: FAILOVER_RESPONSE_SPEC,
+    shortCircuit: FAILOVER_SHORT_CIRCUIT,
+    execute: async (req, scope) =>
+      await runFailoverLoop(
+        req.attemptTargets,
+        stageName,
+        scope,
+        scope.next,
+        target => {
+          const { attemptTargets: _consumed, ...rest } = req;
+          return {
+            candidate: target.candidate,
+            req: {
+              ...rest,
+              ...candidateAttemptFields(target.candidate),
+              payload: target.payload ?? rest.payload,
+            },
+          };
         },
-      };
-    },
+      ),
   });
+};

@@ -3,24 +3,24 @@ import { parseOllamaUpstreamConfig, type OllamaUpstreamConfig } from '../../conf
 import { readOllamaUpstreamState } from '../../state.ts';
 import { isOllamaUsageEnabled, isOllamaUsageProbeDue, refreshOllamaUsageProbe } from '../../usage-probe.ts';
 import {
-  defineSpace,
   required,
-  type HttpHeaders,
   type PickSpec,
   type Result,
+  type Space,
   type StageScope,
   type Step,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
+  upstreamOpSpaces,
   type HttpResponseHead,
   type HttpTransportFailure,
+  type OutboundHttpRequest,
   type UpstreamBaseRequest,
-  type UpstreamOpBaseRequest,
-  type UpstreamRequestPayload,
+  type UpstreamOpMap,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -39,38 +39,18 @@ export type OllamaAnthropicOp =
   | 'anthropicMessages'
   | 'anthropicMessagesCountTokens';
 
-export type OllamaOp = OllamaStandardOp | OllamaAnthropicOp;
-
-export type OllamaAnthropicRequest<Op extends OllamaAnthropicOp> =
-  UpstreamOpBaseRequest<Op> & { anthropicBeta: readonly string[] };
-
-export interface PreparedOllamaHttpRequest {
-  readonly url: string;
-  readonly method: string;
-  readonly headers: HttpHeaders;
-  readonly body: HttpRequestBody;
-}
-
-interface OllamaDispatchStepRequest<Op extends OllamaOp> extends UpstreamBaseRequest {
-  payload: UpstreamRequestPayload<Op>;
-  anthropicBeta?: readonly string[];
-}
+const OUTBOUND_HTTP_PROVIDES = {
+  'outbound.http.url': required,
+  'outbound.http.method': required,
+  'outbound.http.headers': required,
+  'outbound.http.body': required,
+} as const;
 
 const parseOllamaConfigFromSnapshot = (upstream: UpstreamSnapshot): OllamaUpstreamConfig => {
   if (upstream.kind !== 'ollama') {
     throw new Error(`Expected ollama upstream record, got ${upstream.kind}`);
   }
   return parseOllamaUpstreamConfig(upstream.config);
-};
-
-const isStringArray = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.every(entry => typeof entry === 'string');
-
-const readAnthropicBeta = (req: object): readonly string[] => {
-  if ('anthropicBeta' in req && isStringArray(req.anthropicBeta)) {
-    return req.anthropicBeta;
-  }
-  throw new Error('Expected anthropicBeta on Ollama Anthropic request');
 };
 
 const shouldArmOllamaProbes = (
@@ -118,25 +98,23 @@ const armOllamaProbes = (
   });
 };
 
-const buildDispatchRequestStage = <Op extends OllamaOp>(
+export const createOllamaDispatchRequestStage = <Op extends OllamaStandardOp>(
   op: Op,
-  needs: typeof UPSTREAM_CLOSED_REQUEST | typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: OllamaUpstreamConfig,
-  ) => PreparedOllamaHttpRequest,
-  billable: boolean,
-): Step<OllamaDispatchStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  defineSpace<OllamaDispatchStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().stage.step({
+  ) => OutboundHttpRequest,
+  billable = true,
+): Step<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, UpstreamResponse<Op>, UpstreamServices> =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).stage.step({
     name: `ollama:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
     request: {
-      needs,
-      provides: {
-        'outbound.http.url': required,
-        'outbound.http.method': required,
-        'outbound.http.headers': required,
-        'outbound.http.body': required,
-      },
+      needs: UPSTREAM_CLOSED_REQUEST,
+      provides: OUTBOUND_HTTP_PROVIDES,
     },
     response: {
       needs: { 'outbound.http.head': required },
@@ -158,27 +136,40 @@ const buildDispatchRequestStage = <Op extends OllamaOp>(
     },
   });
 
-export const createOllamaDispatchRequestStage = <Op extends OllamaStandardOp>(
-  op: Op,
-  build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
-    config: OllamaUpstreamConfig,
-  ) => PreparedOllamaHttpRequest,
-  billable = true,
-): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  buildDispatchRequestStage(op, UPSTREAM_CLOSED_REQUEST, build, billable);
-
 export const createOllamaAnthropicDispatchRequestStage = <Op extends OllamaAnthropicOp>(
   op: Op,
   build: (
-    req: PickSpec<OllamaAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
     config: OllamaUpstreamConfig,
-  ) => PreparedOllamaHttpRequest,
+  ) => OutboundHttpRequest,
   billable: boolean,
-): Step<OllamaAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  buildDispatchRequestStage(
-    op,
-    UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-    (req, config) => build({ ...req, anthropicBeta: readAnthropicBeta(req) }, config),
-    billable,
-  );
+): Step<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<Op>, UpstreamServices> =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamRequest<'anthropicMessages'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).stage.step({
+    name: `ollama:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
+    request: {
+      needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+      provides: OUTBOUND_HTTP_PROVIDES,
+    },
+    response: {
+      needs: { 'outbound.http.head': required },
+    },
+    execute: async (req, scope) => {
+      const config = parseOllamaConfigFromSnapshot(req.upstream);
+      const built = build(req, config);
+      const res = await scope.next({
+        ...req,
+        'outbound.http.url': built.url,
+        'outbound.http.method': built.method,
+        'outbound.http.headers': built.headers,
+        'outbound.http.body': built.body,
+      });
+      if (billable && shouldArmOllamaProbes(res['outbound.http.head'])) {
+        armOllamaProbes(req.upstream, config, scope);
+      }
+      return res;
+    },
+  });

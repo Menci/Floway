@@ -23,10 +23,10 @@ import {
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamModel,
+  type UpstreamOpMap,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
   type UpstreamRecord,
-  type UpstreamRequestPayload,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -73,7 +73,7 @@ const createMockEmbeddingsPlugin = (
   handler: (input: {
     upstream: UpstreamSnapshot;
     model: UpstreamModel;
-    payload: UpstreamRequestPayload<'openaiEmbeddings'>;
+    payload: UpstreamOpMap['openaiEmbeddings']['request']['payload'];
   }) => UpstreamPipelineResponse<'openaiEmbeddings'>,
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.openaiEmbeddings;

@@ -8,7 +8,7 @@ import {
   initRepo,
   runScheduledMaintenance,
   SqlRepo,
-  type PipelineRuntimeBindings,
+  type GatewayRuntimeBindings,
 } from '@floway-dev/gateway';
 import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
 import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
@@ -25,7 +25,7 @@ export { ExecutionDO } from './src/execution-do.ts';
 
 initBackgroundSchedulerResolver(c => promise => c.executionCtx.waitUntil(promise));
 
-const requestPipelineBindings = new WeakMap<Request, PipelineRuntimeBindings>();
+const requestRuntimeBindings = new WeakMap<Request, GatewayRuntimeBindings>();
 
 const app = createApp({
   plugins: [
@@ -38,9 +38,9 @@ const app = createApp({
     ollamaUpstreamPlugin,
     vertexUpstreamPlugin,
   ],
-  resolvePipelineBindings: c => {
-    const bindings = requestPipelineBindings.get(c.req.raw);
-    if (bindings === undefined) throw new Error('Missing Cloudflare per-request pipeline bindings');
+  resolveRuntimeBindings: c => {
+    const bindings = requestRuntimeBindings.get(c.req.raw);
+    if (bindings === undefined) throw new Error('Missing Cloudflare per-request runtime bindings');
     return bindings;
   },
 });
@@ -50,7 +50,7 @@ export default {
     const platform = bootstrapCloudflarePlatform(env);
     const repo = new SqlRepo(platform.db, platform.fileStore);
     initRepo(repo);
-    requestPipelineBindings.set(req, {
+    requestRuntimeBindings.set(req, {
       repo,
       imageProcessor: platform.imageProcessor,
       imageCacheStore: platform.imageCacheStore,

@@ -1,6 +1,5 @@
 import { readVertexUpstreamState, type VertexAccessTokenEntry, type VertexUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { err, headersFromWebHeaders, ok } from '@floway-dev/pipeline';
 import { base64ToBytes, bytesToBase64, type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   createOAuthFlightRegistry,
@@ -8,7 +7,6 @@ import {
   isRecord,
   parseBufferedHttpBody,
   type OAuthDetach,
-  type OperationErrorResponse,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 
@@ -219,17 +217,6 @@ export class VertexTokenExchangeError extends Error {
     if (dialStartedAt !== undefined) {
       this.dialStartedAt = dialStartedAt;
     }
-  }
-
-  toErrorResponse(): OperationErrorResponse<never> {
-    return {
-      'outbound.http.head': ok({
-        status: this.status,
-        headers: headersFromWebHeaders(this.headers),
-      }),
-      ...(this.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': this.dialStartedAt }),
-      response: err({ kind: 'raw', body: this.body }),
-    };
   }
 }
 

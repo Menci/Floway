@@ -44,23 +44,31 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 
+// Stream `Err` represents transport, framing, parse, premature-EOF, or abort
+// failures; syntactically valid protocol wire error events stay `Ok` items.
+export type UpstreamStreamError = ProtocolStreamError<HttpTransportFailure>;
+
+// Canonical op descriptor table:
+// - `request` holds all op-specific request fields as equal siblings (`payload`
+//   has the exact same status as `anthropicBeta`, etc.) and every internal
+//   payload is model-free so Gemini has zero special cases between edge URL
+//   parse and outbound URL formatting.
+// - `response` declares the protocol response directly (stream, scalar, or
+//   union) without `never` sentinels.
 export interface UpstreamOpMap {
   readonly openaiChatCompletions: {
     readonly request: { payload: OpenAIChatCompletionsPayloadEx };
-    readonly event: OpenAIChatCompletionsStreamEventEx;
-    readonly result: never;
+    readonly response: Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>;
     readonly error: OpenAIErrorBody;
   };
   readonly openaiResponses: {
     readonly request: { payload: CanonicalOpenAIResponsesPayload };
-    readonly event: OpenAIResponsesStreamEventEx;
-    readonly result: never;
+    readonly response: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
     readonly error: OpenAIResponsesErrorBody;
   };
   readonly openaiResponsesCompact: {
     readonly request: { payload: CanonicalOpenAIResponsesPayload };
-    readonly event: never;
-    readonly result: OpenAIResponsesCompactionResultEx;
+    readonly response: OpenAIResponsesCompactionResultEx;
     readonly error: OpenAIErrorBody;
   };
   readonly anthropicMessages: {
@@ -68,8 +76,7 @@ export interface UpstreamOpMap {
       payload: AnthropicMessagesPayload;
       anthropicBeta: readonly string[];
     };
-    readonly event: AnthropicMessagesStreamEventEx;
-    readonly result: never;
+    readonly response: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>;
     readonly error: AnthropicErrorBody;
   };
   readonly anthropicMessagesCountTokens: {
@@ -77,84 +84,74 @@ export interface UpstreamOpMap {
       payload: AnthropicMessagesPayload;
       anthropicBeta: readonly string[];
     };
-    readonly event: never;
-    readonly result: Record<string, unknown>;
+    readonly response: Record<string, unknown>;
     readonly error: AnthropicErrorBody;
   };
   readonly geminiGenerateContent: {
     readonly request: { payload: GeminiGenerateContentPayload };
-    readonly event: GeminiGenerateContentStreamEvent;
-    readonly result: never;
+    readonly response: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>;
     readonly error: GeminiGenerateContentErrorResponse;
   };
   readonly geminiGenerateContentCountTokens: {
     readonly request: { payload: GeminiGenerateContentPayload };
-    readonly event: never;
-    readonly result: Record<string, unknown>;
+    readonly response: Record<string, unknown>;
     readonly error: GeminiGenerateContentErrorResponse;
   };
   readonly openaiCompletions: {
     readonly request: { payload: OpenAICompletionsPayload };
-    readonly event: OpenAICompletionsStreamEventEx;
-    readonly result: OpenAICompletionsResult;
+    readonly response: Stream<OpenAICompletionsStreamEventEx, UpstreamStreamError> | OpenAICompletionsResult;
     readonly error: OpenAIErrorBody;
   };
   readonly openaiEmbeddings: {
     readonly request: { payload: OpenAIEmbeddingsPayload };
-    readonly event: never;
-    readonly result: Record<string, unknown>;
+    readonly response: Record<string, unknown>;
     readonly error: OpenAIErrorBody;
   };
   readonly openaiImagesGenerations: {
     readonly request: { payload: OpenAIImagesGenerationsPayload };
-    readonly event: OpenAIImagesStreamItem;
-    readonly result: Record<string, unknown>;
+    readonly response: Stream<OpenAIImagesStreamItem, UpstreamStreamError> | Record<string, unknown>;
     readonly error: OpenAIErrorBody;
   };
   readonly openaiImagesEdits: {
     readonly request: { payload: OpenAIImagesEditsRequest };
-    readonly event: OpenAIImagesStreamItem;
-    readonly result: Record<string, unknown>;
+    readonly response: Stream<OpenAIImagesStreamItem, UpstreamStreamError> | Record<string, unknown>;
     readonly error: OpenAIErrorBody;
   };
   readonly openaiAudioTranscriptions: {
     readonly request: { payload: OpenAIAudioTranscriptionRequest };
-    readonly event: OpenAIAudioTranscriptionStreamItem;
-    readonly result: BufferedHttpBody;
+    readonly response: Stream<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError> | BufferedHttpBody;
     readonly error: OpenAIErrorBody;
   };
   readonly rerank: {
     readonly request: { payload: CanonicalRerankRequest };
-    readonly event: never;
-    readonly result: BufferedHttpBody;
+    readonly response: BufferedHttpBody;
     readonly error: OpenAIErrorBody;
   };
   readonly decision: {
     readonly request: { payload: CanonicalDecisionRequest };
-    readonly event: never;
-    readonly result: BufferedHttpBody;
+    readonly response: BufferedHttpBody;
     readonly error: OpenAIErrorBody;
   };
   readonly alphaSearch: {
     readonly request: { payload: Record<string, unknown> };
-    readonly event: never;
-    readonly result: BufferedHttpBody;
+    readonly response: BufferedHttpBody;
     readonly error: OpenAIErrorBody;
   };
 }
 
 export type UpstreamOp = keyof UpstreamOpMap;
-export type UpstreamOpRequestFields<Op extends UpstreamOp> = UpstreamOpMap[Op]['request'];
-export type UpstreamRequestPayload<Op extends UpstreamOp> = UpstreamOpMap[Op]['request']['payload'];
-export type UpstreamStreamEvent<Op extends UpstreamOp> = UpstreamOpMap[Op]['event'];
-export type UpstreamResult<Op extends UpstreamOp> = UpstreamOpMap[Op]['result'];
+export type UpstreamProtocolResponse<Op extends UpstreamOp> = UpstreamOpMap[Op]['response'];
+export type UpstreamStreamEvent<Op extends UpstreamOp> =
+  Extract<UpstreamOpMap[Op]['response'], Stream<any, any>> extends Stream<infer TEvent, any>
+    ? TEvent
+    : never;
+export type UpstreamResult<Op extends UpstreamOp> =
+  Exclude<UpstreamOpMap[Op]['response'], Stream<any, any>>;
+export type UpstreamStreamOp = {
+  [Op in UpstreamOp]: [UpstreamStreamEvent<Op>] extends [never] ? never : Op;
+}[UpstreamOp];
 export type UpstreamProtocolError<Op extends UpstreamOp> = UpstreamOpMap[Op]['error'];
 export type UpstreamOperationError<Op extends UpstreamOp> = OperationError<UpstreamProtocolError<Op>>;
-export type UpstreamStreamError = ProtocolStreamError<HttpTransportFailure>;
-
-export type UpstreamProtocolResponse<Op extends UpstreamOp> =
-  | ([UpstreamStreamEvent<Op>] extends [never] ? never : Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>)
-  | UpstreamResult<Op>;
 
 export const UPSTREAM_OP_SLUG = Object.freeze({
   openaiChatCompletions: 'openai-chat-completions',

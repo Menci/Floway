@@ -1,6 +1,6 @@
 import { gatewayCoreSpaces } from '../../../common/space.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../lib/usage.ts';
-import { ok, required, transformStream, type Result } from '@floway-dev/pipeline';
+import { carryResources, ok, required, transformStream, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { hasFlag, type UpstreamStreamError } from '@floway-dev/upstream';
 
@@ -28,16 +28,12 @@ export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step(
     const identity = `${req.upstream.id}/${req.model.id}`;
     const stream = res.response.value;
 
-    const wrappedStream = transformStream(scope, stream, (reader, producer) =>
+    const wrappedStream = transformStream(scope, stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
-            if (producer.disposeSignal.aborted) return;
             if (!item.ok) {
               yield item;
-              while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
-                // Drain to native EOF so egress metering/performance settle cleanly.
-              }
               return;
             }
             const normalized = rewriteOpenAIResponsesInboundUsageEvent(
@@ -54,7 +50,7 @@ export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step(
 
     return {
       ...res,
-      response: ok(wrappedStream),
+      response: carryResources(ok(wrappedStream), wrappedStream),
     };
   },
 });

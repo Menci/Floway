@@ -1,10 +1,14 @@
+import { parseCopilotSnapshotAuth, resolveCopilotToken } from './auth.ts';
 import {
   buildCopilotHeaders,
-  parseCopilotSnapshotAuth,
-  resolveCopilotToken,
   type CopilotWireIdentity,
 } from '../../../auth.ts';
-import { detachCopilotQuotaCapture } from '../../../quota.ts';
+import {
+  parseCopilotQuotaHeaders,
+  putCopilotQuota,
+  type CopilotQuotaSnapshot,
+  type QuotaHeaderSource,
+} from '../../../quota.ts';
 import type {
   HttpHeaders,
   Result,
@@ -19,6 +23,31 @@ import type {
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+// Best-effort passive quota harvest from response headers via scope.detach.
+// A response with no quota headers leaves any persisted snapshot untouched,
+// and malformed headers or storage blips never fail the caller's response.
+export const detachCopilotQuotaCapture = (
+  upstreamId: string,
+  headers: QuotaHeaderSource,
+  scope: Pick<StageScope<UpstreamServices>, 'detach' | 'log'>,
+): void => {
+  let snapshot: CopilotQuotaSnapshot | null;
+  try {
+    snapshot = parseCopilotQuotaHeaders(headers, new Date());
+  } catch (error) {
+    scope.log.warn(`Failed to parse Copilot quota snapshot for ${upstreamId}`, { error });
+    return;
+  }
+  if (snapshot === null) return;
+  scope.detach(async (services, log) => {
+    try {
+      await putCopilotQuota(upstreamId, snapshot, services.repo);
+    } catch (error) {
+      log.warn(`Failed to persist Copilot quota snapshot for ${upstreamId}`, { error });
+    }
+  });
+};
 
 export interface DispatchCopilotHttpInput<
   Req extends { readonly upstream: UpstreamSnapshot; readonly model: UpstreamModel },

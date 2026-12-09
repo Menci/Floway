@@ -21,7 +21,7 @@ import type {
   UpstreamModel,
   UpstreamOp,
   UpstreamOperationError,
-  UpstreamRequestPayload,
+  UpstreamOpMap,
   UpstreamResult,
   UpstreamSnapshot,
   UpstreamStreamEvent,
@@ -98,7 +98,7 @@ export interface MeteringUsageContext<Op extends UpstreamOp> {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly identity: TelemetryModelIdentity;
-  readonly payload: UpstreamRequestPayload<Op>;
+  readonly payload: UpstreamOpMap[Op]['request']['payload'];
   readonly head: HttpResponseHead | null;
 }
 

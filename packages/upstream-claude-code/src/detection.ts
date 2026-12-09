@@ -186,7 +186,7 @@ export const isClaudeCodeShapedRequest = (input: ClaudeCodeShapedRequestInput): 
 const ORG_DISABLED_400_SENTINEL = 'organization has been disabled';
 const ORG_BANNED_403_SENTINEL = 'oauth authentication is currently not allowed';
 
-interface AnthropicErrorBody {
+interface ParsedAnthropicErrorShape {
   error?: { type?: unknown; message?: unknown };
 }
 
@@ -212,7 +212,7 @@ export const detectClaudeCodeTerminalSentinel = (
     return null;
   }
   if (typeof parsed !== 'object' || parsed === null) return null;
-  const error = (parsed as AnthropicErrorBody).error;
+  const error = (parsed as ParsedAnthropicErrorShape).error;
   if (typeof error !== 'object' || error === null) return null;
   const type = error.type;
   const message = error.message;

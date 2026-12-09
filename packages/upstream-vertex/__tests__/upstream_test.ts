@@ -37,7 +37,7 @@ import {
   toUpstreamSnapshot,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
+  upstreamOpSpaces,
   type HttpCapture,
   type HttpCaptureRequest,
   type HttpResponseHead,
@@ -371,7 +371,7 @@ describe('vertexUpstreamPlugin', () => {
     const { model, snapshot, services } = setup();
     const { fetcher, api } = recordingFetcher(() => jsonResponse({ totalTokens: 5 }));
 
-    const dispatchSpace = upstreamOpSpace('geminiGenerateContentCountTokens');
+    const dispatchSpace = upstreamOpSpaces.geminiGenerateContentCountTokens;
     const dispatchBranch = dispatchSpace.stage.branch({
       name: 'test:open-dispatch',
       request: UPSTREAM_OPEN_REQUEST,

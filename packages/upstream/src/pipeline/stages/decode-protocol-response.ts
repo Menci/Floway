@@ -14,6 +14,7 @@ import {
 import {
   UPSTREAM_OP_SLUG,
   type UpstreamOp,
+  type UpstreamOpMap,
   type UpstreamProtocolError,
   type UpstreamProtocolResponse,
   type UpstreamResult,
@@ -21,11 +22,12 @@ import {
   type UpstreamStreamEvent,
 } from '../ops.ts';
 import type {
-  UpstreamOpBaseRequest,
+  UpstreamBaseRequest,
   UpstreamResponse,
   UpstreamServices,
 } from '../space.ts';
 import {
+  carryResources,
   defineSpace,
   err,
   getHeader,
@@ -35,7 +37,6 @@ import {
   transformStream,
   type Result,
   type Step,
-  type Stream,
 } from '@floway-dev/pipeline';
 import {
   decodeAnthropicMessagesStream,
@@ -66,14 +67,17 @@ import {
   type OpenAIResponsesCompactionResultEx,
 } from '@floway-dev/protocols/openai-responses';
 
+type DecodeProtocolStepRequest<Op extends UpstreamOp> =
+  Pick<UpstreamBaseRequest, 'upstream' | 'model'> & Pick<UpstreamOpMap[Op]['request'], 'payload'>;
+
 export interface DecodeProtocolStreamContext<Op extends UpstreamOp> {
-  readonly req: Pick<UpstreamOpBaseRequest<Op>, 'upstream' | 'model' | 'payload'>;
+  readonly req: DecodeProtocolStepRequest<Op>;
   readonly head: HttpResponseHead;
   readonly signal: AbortSignal;
 }
 
 export interface DecodeProtocolScalarContext<Op extends UpstreamOp> {
-  readonly req: Pick<UpstreamOpBaseRequest<Op>, 'upstream' | 'model' | 'payload'>;
+  readonly req: DecodeProtocolStepRequest<Op>;
   readonly head: HttpResponseHead;
 }
 
@@ -103,14 +107,9 @@ interface DecodedErrorOutcome<TProtocolError = unknown> {
 
 interface OpProtocolSpec<Op extends UpstreamOp> {
   readonly decodeStream?: DecodeProtocolStreamFn<Op>;
-  readonly wrapStream?: (
-    stream: Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>,
-  ) => UpstreamProtocolResponse<Op>;
   readonly decodeScalar?: DecodeProtocolScalarFn<Op>;
   readonly decodeError: (body: BufferedHttpBody, head: HttpResponseHead) => DecodedErrorOutcome<UpstreamProtocolError<Op>>;
 }
-
-const identityStream = <T>(stream: T): T => stream;
 
 const decodeOpenAIError = (
   body: BufferedHttpBody,
@@ -174,12 +173,10 @@ const OP_PROTOCOL_SPECS: OpProtocolSpecMap = Object.freeze({
       signal,
       expectedChoices: req.payload.n ?? 1,
     }),
-    wrapStream: identityStream,
     decodeError: decodeOpenAIError,
   },
   openaiResponses: {
     decodeStream: (frames, { signal }) => decodeOpenAIResponsesStream(frames, { signal }),
-    wrapStream: identityStream,
     decodeError: decodeOpenAIResponsesError,
   },
   openaiResponsesCompact: {
@@ -188,7 +185,6 @@ const OP_PROTOCOL_SPECS: OpProtocolSpecMap = Object.freeze({
   },
   anthropicMessages: {
     decodeStream: (frames, { signal }) => decodeAnthropicMessagesStream(frames, { signal }),
-    wrapStream: identityStream,
     decodeError: decodeAnthropicError,
   },
   anthropicMessagesCountTokens: {
@@ -197,7 +193,6 @@ const OP_PROTOCOL_SPECS: OpProtocolSpecMap = Object.freeze({
   },
   geminiGenerateContent: {
     decodeStream: (frames, { signal }) => decodeGeminiGenerateContentStream(frames, { signal }),
-    wrapStream: identityStream,
     decodeError: decodeGeminiError,
   },
   geminiGenerateContentCountTokens: {
@@ -206,7 +201,6 @@ const OP_PROTOCOL_SPECS: OpProtocolSpecMap = Object.freeze({
   },
   openaiCompletions: {
     decodeStream: (frames, { signal }) => decodeOpenAICompletionsStream(frames, { signal }),
-    wrapStream: identityStream,
     decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<OpenAICompletionsResult>(body, head),
     decodeError: decodeOpenAIError,
   },
@@ -216,19 +210,16 @@ const OP_PROTOCOL_SPECS: OpProtocolSpecMap = Object.freeze({
   },
   openaiImagesGenerations: {
     decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
-    wrapStream: identityStream,
     decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<Record<string, unknown>>(body, head),
     decodeError: decodeOpenAIError,
   },
   openaiImagesEdits: {
     decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
-    wrapStream: identityStream,
     decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<Record<string, unknown>>(body, head),
     decodeError: decodeOpenAIError,
   },
   openaiAudioTranscriptions: {
     decodeStream: (frames, { signal }) => decodeOpenAIAudioTranscriptionsStream(frames, { signal }),
-    wrapStream: identityStream,
     decodeScalar: body => body,
     decodeError: decodeOpenAIError,
   },
@@ -249,8 +240,8 @@ const OP_PROTOCOL_SPECS: OpProtocolSpecMap = Object.freeze({
 export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
-): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = defineSpace<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices>();
+): Step<DecodeProtocolStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineSpace<DecodeProtocolStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>();
   const spec: OpProtocolSpec<Op> = OP_PROTOCOL_SPECS[op];
   const stageName = options?.name ?? `upstream:${UPSTREAM_OP_SLUG[op]}:decode-protocol-response`;
   const streamDecoder: DecodeProtocolStreamFn<Op> | undefined = options?.stream ?? spec.decodeStream;
@@ -318,7 +309,7 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
       }
 
       if (body.kind === 'sse') {
-        if (streamDecoder === undefined || spec.wrapStream === undefined) {
+        if (streamDecoder === undefined) {
           scope.open(body.stream).discard();
           throw new UpstreamContractError(
             `Upstream returned ${head.status} text/event-stream for non-streaming operation`,
@@ -329,7 +320,6 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
         const stream = transformStream(scope, body.stream, (reader, producer) => (async function* () {
           try {
             for await (const item of streamDecoder(reader, { req, head, signal: producer.signal })) {
-              if (producer.disposeSignal.aborted) return;
               yield item;
               if (!item.ok) return;
             }
@@ -341,7 +331,7 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
         return {
           ...rest,
           'outbound.http.head': headResult,
-          response: ok(spec.wrapStream(stream)),
+          response: carryResources(ok(stream as UpstreamProtocolResponse<Op>), stream),
         };
       }
 

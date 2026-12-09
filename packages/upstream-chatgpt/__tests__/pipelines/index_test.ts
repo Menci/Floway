@@ -34,11 +34,11 @@ import {
   toUpstreamSnapshot,
   UpstreamContractError,
   type HttpCaptureRequest,
+  type UpstreamOpMap,
   type UpstreamPipelineMap,
   type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
-  type UpstreamRequestPayload,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 
@@ -352,7 +352,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
         reasoning: { effort: 'low', context: 'current_turn' },
         client_metadata: { [CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY]: 'false', retained: { future: true } },
         stream: true,
-      } as unknown as UpstreamRequestPayload<'openaiResponses'>,
+      } as unknown as UpstreamOpMap['openaiResponses']['request']['payload'],
     });
 
     expect(response.response.ok).toBe(true);
@@ -412,7 +412,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
         input: [],
         tools: [tool],
         instructions: 'Base',
-      } as unknown as UpstreamRequestPayload<typeof op>,
+      } as unknown as UpstreamOpMap[typeof op]['request']['payload'],
       capturedRequests,
     });
 
@@ -467,7 +467,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
             thread_source: 'user',
           }),
         },
-      } as unknown as UpstreamRequestPayload<'openaiResponses'>,
+      } as unknown as UpstreamOpMap['openaiResponses']['request']['payload'],
     });
 
     const init = fetchSpy.mock.calls[0]![1] as RequestInit;

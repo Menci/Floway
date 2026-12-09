@@ -8,15 +8,15 @@ import {
   type AuthedContext,
 } from '../../../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../../../runtime/background.ts';
+import type { GatewayRuntimeBindings } from '../../../../runtime/bindings.ts';
 import { getRuntimeLocation } from '../../../../runtime/runtime-info.ts';
 import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import { readRequestBody } from '../../../shared/request-body.ts';
 import {
   createGatewayServices,
-  resolveDefaultPipelineBindings,
+  resolveDefaultRuntimeBindings,
   type GatewayAuth,
   type GatewayServices,
-  type PipelineRuntimeBindings,
 } from '../services.ts';
 import type { InboundHttpRequest, InboundHttpResponse } from '../space.ts';
 import { isAbortError } from '@floway-dev/http';
@@ -53,7 +53,7 @@ const allowsBody = (status: number): boolean =>
 
 export interface ServePipelineHttpOptions {
   readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly resolveBindings?: (c: AuthedContext) => PipelineRuntimeBindings;
+  readonly resolveBindings?: (c: AuthedContext) => GatewayRuntimeBindings;
   readonly panicResponse?: (error: unknown) => Response;
 }
 
@@ -105,7 +105,7 @@ export const servePipelineHttp = async (
     upstreamIds: effectiveUpstreamIdsFromContext(c),
     randomizeUpstreams: apiKey.randomizeUpstreams,
   };
-  const bindings = options.resolveBindings?.(c) ?? resolveDefaultPipelineBindings();
+  const bindings = options.resolveBindings?.(c) ?? resolveDefaultRuntimeBindings();
   const waitUntil = backgroundSchedulerFromContext(c);
   const runtimeLocation = getRuntimeLocation(c.req.raw);
 
@@ -198,6 +198,8 @@ export const servePipelineHttp = async (
   }
 
   if (inboundSignal.aborted) {
+    // Cancelling the call aborts its child signal and discards any transferred
+    // resources (including an unopened SSE stream) in abort-first order.
     host.cancel(call);
     host.close();
     return new Response(null, { status: 499 });
@@ -228,7 +230,7 @@ export const servePipelineHttp = async (
   }
 
   if (!allowsBody(status)) {
-    host.discard(body.stream);
+    // Cancelling the call aborts its child signal before discarding `body.stream`.
     host.cancel(call);
     host.close();
     if (dump !== null) {
@@ -254,8 +256,10 @@ export const servePipelineHttp = async (
   const teardown = (): void => {
     if (tornDown) return;
     tornDown = true;
-    reader.discard();
+    // Cancel the call before discarding the reader so every upstream producer
+    // observes `signal.aborted === true` before drain-to-EOF runs.
     host.cancel(call);
+    reader.discard();
     host.close();
     if (dump !== null) {
       const bytes = concatChunks(capturedChunks, totalBytes);

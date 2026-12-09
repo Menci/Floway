@@ -2,8 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { parseCustomUpstreamConfig, type CustomUpstreamConfig } from '../../../src/config.ts';
 import { resolveCustomHeaders } from '../../../src/pipelines/lib/headers.ts';
-import { getHeader, getHeaders, isSecret, type HttpHeaders } from '@floway-dev/pipeline';
-import { unwrapSecret } from '@floway-dev/pipeline/transport';
+import { getHeader, getHeaders, isSecret, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
 
 const buildConfig = (overrides: Partial<CustomUpstreamConfig> = {}): CustomUpstreamConfig =>
   parseCustomUpstreamConfig({

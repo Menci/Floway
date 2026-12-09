@@ -1,19 +1,21 @@
-import { protocolErrorResponse } from '../lib/errors.ts';
 import type {
-  GatewayCoreOpBaseRequest,
-  GatewayCoreOpResponse,
+  GatewayCoreBaseRequest,
+  GatewayCoreResponse,
   GatewayServices,
 } from '../space.ts';
-import { defineSpace, dynamic, required } from '@floway-dev/pipeline';
+import { defineSpace, dynamic, required, type Space } from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
 import {
+  protocolErrorResponse,
   UPSTREAM_OP_SLUG,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
+  type UpstreamBaseRequest,
   type UpstreamOp,
-  type UpstreamOpBaseRequest,
+  type UpstreamOpMap,
   type UpstreamPipeline,
   type UpstreamPlugin,
   type UpstreamProtocolError,
@@ -67,20 +69,30 @@ export interface DispatchUpstreamStageOptions {
   readonly name?: string;
 }
 
+type DispatchUpstreamStepRequest<Op extends UpstreamOp> =
+  Pick<GatewayCoreBaseRequest, 'inbound.http.headers' | 'upstream' | 'model'>
+  & { payload: UpstreamOpMap[Op]['request']['payload'] };
+
+type DispatchUpstreamTargetRequest<Op extends UpstreamOp> =
+  UpstreamBaseRequest & { payload: UpstreamOpMap[Op]['request']['payload'] };
+
+// Opaque plugin dispatch branch: gateway data-plane never statically imports
+// concrete `@floway-dev/upstream-*` packages and routes purely through
+// `UpstreamPlugin.pipelines[op]`.
 export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   op: Op,
   options?: DispatchUpstreamStageOptions,
 ) => {
   const space = defineSpace<
-    GatewayCoreOpBaseRequest<Op>,
-    GatewayCoreOpResponse<Op>,
+    DispatchUpstreamStepRequest<Op>,
+    GatewayCoreResponse<Op>,
     GatewayServices
   >();
-  const upstreamSpace = defineSpace<
-    UpstreamOpBaseRequest<Op>,
+  const upstreamSpace = upstreamOpSpaces[op] as Space<
+    DispatchUpstreamTargetRequest<Op>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >();
+  >;
   const stageName = options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:dispatch-upstream`;
 
   return space.stage.branch({

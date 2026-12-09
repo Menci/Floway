@@ -1,8 +1,14 @@
 import { SidecarDomain } from './sidecar-codec.ts';
 import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body.ts';
-import { gatewayCoreSpaces, type GatewayServices } from '../../../common/space.ts';
+import {
+  gatewayCoreSpaces,
+  type GatewayCoreAttemptOutput,
+  type GatewayCoreOutput,
+  type GatewayServices,
+} from '../../../common/space.ts';
 import { CHAT_BODY_RESPONSE, type ChatTargetApi } from '../space.ts';
 import {
+  carryResources,
   err,
   headersToPlainEntries,
   ok,
@@ -20,14 +26,12 @@ import {
 } from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
   OperationError,
   OperationErrorResponse,
   UpstreamModel,
-  UpstreamOperationError,
+  UpstreamOpMap,
   UpstreamProtocolError,
-  UpstreamRequestPayload,
+  UpstreamProtocolResponse,
   UpstreamSnapshot,
   UpstreamStreamError,
   UpstreamStreamEvent,
@@ -89,39 +93,30 @@ export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
   targetOp: TargetOp,
 ): (typeof translateEdges)[TargetOp] => translateEdges[targetOp];
 
-export interface TranslationTargetResponse<TargetOp extends ChatTargetApi> {
-  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt'?: number;
-  readonly response: Result<
-    Stream<UpstreamStreamEvent<TargetOp>, UpstreamStreamError>,
-    UpstreamOperationError<TargetOp>
-  >;
-}
-
 export interface PairwiseTranslationOptions<
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
-  TargetRes extends TranslationTargetResponse<TargetOp>,
+  TargetRes extends GatewayCoreAttemptOutput<TargetOp>,
 > {
   readonly sourceApi: SourceOp;
   readonly targetApi: TargetOp;
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
-  readonly payload: UpstreamRequestPayload<SourceOp>;
+  readonly payload: UpstreamOpMap[SourceOp]['request']['payload'];
   readonly scope: StageScope<GatewayServices>;
   readonly translate: (
-    payload: UpstreamRequestPayload<SourceOp>,
+    payload: UpstreamOpMap[SourceOp]['request']['payload'],
     options: TranslateOptions,
   ) => Promise<
     | TranslateTrip<
-      UpstreamRequestPayload<TargetOp>,
+      UpstreamOpMap[TargetOp]['request']['payload'],
       UpstreamStreamEvent<SourceOp>,
       UpstreamStreamEvent<TargetOp>
     >
     | TranslateInputError
   >;
   readonly renderInputError: (error: TranslateInputError) => OperationErrorResponse<UpstreamProtocolError<SourceOp>>;
-  readonly callTarget: (targetPayload: UpstreamRequestPayload<TargetOp>) => Promise<TargetRes>;
+  readonly callTarget: (targetPayload: UpstreamOpMap[TargetOp]['request']['payload']) => Promise<TargetRes>;
 }
 
 export type PairwiseTranslationResponse<
@@ -129,13 +124,7 @@ export type PairwiseTranslationResponse<
   TargetRes,
 > =
   | OperationErrorResponse<UpstreamProtocolError<SourceOp>>
-  | (Omit<TargetRes, 'response' | 'outbound.http.head'> & {
-    readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    readonly response: Result<
-      Stream<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>,
-      UpstreamOperationError<SourceOp>
-    >;
-  });
+  | (Omit<TargetRes, 'response' | 'outbound.http.head'> & GatewayCoreOutput<SourceOp>);
 
 const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly kind: 'protocol' | 'raw' }>): Uint8Array | null =>
   error.kind === 'protocol'
@@ -148,7 +137,7 @@ const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly ki
 export const executePairwiseTranslation = async <
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
-  TargetRes extends TranslationTargetResponse<TargetOp>,
+  TargetRes extends GatewayCoreAttemptOutput<TargetOp>,
 >(
   options: PairwiseTranslationOptions<SourceOp, TargetOp, TargetRes>,
 ): Promise<PairwiseTranslationResponse<SourceOp, TargetRes>> => {
@@ -171,28 +160,24 @@ export const executePairwiseTranslation = async <
   const targetRes = await options.callTarget(trip.target);
 
   if (targetRes.response.ok) {
-    const targetStream = targetRes.response.value;
+    const targetStream = targetRes.response.value as Stream<UpstreamStreamEvent<TargetOp>, UpstreamStreamError>;
     const translatedStream = transformStream(scope, targetStream, (reader, producer) =>
       (async function* (): AsyncGenerator<Result<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>> {
         let sourceErr: UpstreamStreamError | null = null;
         let targetDrained = false;
         const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<UpstreamStreamEvent<TargetOp>>> {
           for await (const item of reader) {
-            if (producer.disposeSignal.aborted) return;
             if (!item.ok) {
               sourceErr = item.error;
-              while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
-                // Drain to native EOF so target egress metering settles before teardown.
-              }
-              targetDrained = true;
               return;
             }
+            if (producer.signal.aborted) return;
             const frame = eventFrame(item.value);
             producer.services.dump?.upstreamFrame(frame);
             yield frame;
           }
           targetDrained = true;
-          if (producer.disposeSignal.aborted) return;
+          if (producer.signal.aborted) return;
           const done = doneFrame();
           producer.services.dump?.upstreamFrame(done);
           yield done;
@@ -200,23 +185,26 @@ export const executePairwiseTranslation = async <
 
         try {
           for await (const frame of trip.events(targetFrames)) {
-            if (producer.disposeSignal.aborted) return;
             if (sourceErr !== null) break;
+            if (producer.signal.aborted) return;
             if (frame.type === 'done') {
-              while (!targetDrained && !producer.disposeSignal.aborted && !(await reader.next()).done) {
-                // Drain to native EOF so target egress metering settles as succeeded
-                // before `finally` calls `reader.discard()`.
-              }
-              return;
+              break;
             }
             yield ok(frame.event);
           }
-          if (producer.disposeSignal.aborted) return;
           if (sourceErr !== null) {
             yield err(sourceErr);
+            return;
+          }
+          if (producer.signal.aborted) return;
+          // Target translators for terminal-event protocols finish upon
+          // `message_stop` / `response.completed` before pulling the final EOF
+          // step; finish reading to EOF so target egress metering settles as
+          // succeeded before host teardown aborts the call scope.
+          while (!targetDrained && !producer.signal.aborted && !(await reader.next()).done) {
+            // Drain remaining tail to native EOF.
           }
         } catch (error) {
-          if (producer.disposeSignal.aborted) return;
           // If the target stream already delivered an ordinary Err, surface
           // that Err rather than converting EOF-triggered translator failure
           // into a live stream panic.
@@ -224,6 +212,7 @@ export const executePairwiseTranslation = async <
             yield err(sourceErr);
             return;
           }
+          if (producer.signal.aborted) return;
           throw error;
         } finally {
           reader.discard();
@@ -232,7 +221,10 @@ export const executePairwiseTranslation = async <
 
     return {
       ...targetRes,
-      response: ok(translatedStream),
+      response: carryResources(
+        ok(translatedStream as UpstreamProtocolResponse<SourceOp>),
+        translatedStream,
+      ),
     };
   }
 

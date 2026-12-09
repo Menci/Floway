@@ -3,8 +3,7 @@ import {
   type GatewayModelCandidate,
 } from '../../../upstreams/resolution.ts';
 import type {
-  GatewayCoreModelRoutedBaseRequest,
-  GatewayCoreOpResponse,
+  GatewayCoreResponse,
   GatewayServices,
   ModelRoutedUpstreamOp,
 } from '../space.ts';
@@ -24,13 +23,18 @@ export interface ResolveCandidatesStageOptions<Op extends ModelRoutedUpstreamOp 
   readonly unsupportedModelError: (modelId: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
 }
 
+interface ResolveCandidatesStepRequest {
+  modelId: string;
+  candidates: readonly GatewayModelCandidate[];
+}
+
 export const createResolveCandidatesStage = <Op extends ModelRoutedUpstreamOp>(
   op: Op,
   options: ResolveCandidatesStageOptions<Op>,
-): Step<GatewayCoreModelRoutedBaseRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
+): Step<ResolveCandidatesStepRequest, GatewayCoreResponse<Op>, GatewayServices> => {
   const space = defineSpace<
-    GatewayCoreModelRoutedBaseRequest<Op>,
-    GatewayCoreOpResponse<Op>,
+    ResolveCandidatesStepRequest,
+    GatewayCoreResponse<Op>,
     GatewayServices
   >();
   const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:resolve-candidates`;

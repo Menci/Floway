@@ -3,11 +3,10 @@ import {
   type SharedProxyCatalog,
 } from '../../../dial/per-request.ts';
 import type { DumpAccumulator } from '../../../dump/accumulator.ts';
-import type { DumpBroker } from '../../../dump/broker.ts';
 import { getDumpBroker, getDumpStore } from '../../../dump/registry.ts';
-import type { DumpStore } from '../../../dump/store-contract.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../../../repo/index.ts';
 import type { ApiKey, Repo, User } from '../../../repo/types.ts';
+import type { GatewayRuntimeBindings } from '../../../runtime/bindings.ts';
 import { createLocalWebSearchService, type LocalWebSearchService } from '../../tools/web-search/service.ts';
 import {
   AffinityCodec,
@@ -24,25 +23,13 @@ import {
   getImageCacheStore,
   getImageProcessor,
   type ExternalResourceFetcher,
-  type FileStore,
-  type ImageCacheStore,
   type ImageProcessor,
 } from '@floway-dev/platform';
 import type {
   UpstreamHttpService,
-  UpstreamRuntimeRepo,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
-
-export interface PipelineRuntimeBindings {
-  readonly repo: Repo;
-  readonly imageProcessor: ImageProcessor;
-  readonly imageCacheStore: ImageCacheStore;
-  readonly dumpStore: DumpStore;
-  readonly dumpBroker: DumpBroker;
-  readonly fileStore: FileStore;
-}
 
 export interface GatewayAuth {
   readonly user: User;
@@ -59,8 +46,6 @@ export interface GatewayServices extends UpstreamServices {
   readonly auth: GatewayAuth;
   readonly startedAt: number;
   readonly runtimeLocation: string;
-  readonly http: UpstreamHttpService;
-  readonly repo: UpstreamRuntimeRepo;
   readonly gatewayRepo: Repo;
   readonly imageProcessor: ImageProcessor;
   readonly dump: DumpAccumulator | null;
@@ -75,7 +60,7 @@ export interface CreateGatewayServicesOptions {
   readonly auth: GatewayAuth;
   readonly startedAt: number;
   readonly runtimeLocation: string;
-  readonly bindings: PipelineRuntimeBindings;
+  readonly bindings: GatewayRuntimeBindings;
   readonly dump: DumpAccumulator | null;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
@@ -84,7 +69,7 @@ export interface CreateGatewayServicesOptions {
   readonly affinityCodec?: AffinityCodec;
 }
 
-export const resolveDefaultPipelineBindings = (): PipelineRuntimeBindings => ({
+export const resolveDefaultRuntimeBindings = (): GatewayRuntimeBindings => ({
   repo: getRepo(),
   imageProcessor: getImageProcessor(),
   imageCacheStore: getImageCacheStore(),

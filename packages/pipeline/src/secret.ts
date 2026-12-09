@@ -3,6 +3,11 @@ const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
 declare const SECRET_BRAND: unique symbol;
 
+// Explicit type-level secret marker. Secrets are wrapped at credential-minting
+// sites and redacted strictly via `isSecret` — never infer secrecy from header
+// or field names (false-positive redaction violates exact-fidelity proxying).
+// Keep `Secret` in `@floway-dev/pipeline`, never in `@floway-dev/http` or
+// `@floway-dev/pipeline-core`.
 export interface Secret<out T> {
   readonly [SECRET_BRAND]: () => T;
   toString(): string;

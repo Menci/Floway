@@ -4,7 +4,7 @@ import {
   telemetryIdentity,
 } from '../../../../common/lib/metering.ts';
 import { gatewayCoreSpaces } from '../../../../common/space.ts';
-import { createStream, ok, required, type Result } from '@floway-dev/pipeline';
+import { carryResources, createStream, ok, required, type Result } from '@floway-dev/pipeline';
 import {
   openaiResponsesResultToEvents,
   type OpenAIResponsesResultEx,
@@ -50,14 +50,14 @@ export const answerWebSocketWarmupStage = gatewayCoreSpaces.openaiResponses.stag
     const stream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         for (const frame of openaiResponsesResultToEvents(result, { genericOutputItems: true })) {
-          if (producer.disposeSignal.aborted) return;
+          if (producer.signal.aborted) return;
           yield ok(frame.event);
         }
       })());
 
     return {
       'outbound.http.head': ok({ status: 200, headers: [] }),
-      response: ok(stream),
+      response: carryResources(ok(stream), stream),
     };
   },
 });

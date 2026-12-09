@@ -842,19 +842,15 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
 
     try {
       for await (const item of reader) {
-        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           deferredEvents = [];
           if (!terminated) yield item;
-          while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
-            // Drain to native EOF so egress metering/performance settle cleanly.
-          }
           return;
         }
         if (terminated) continue;
         yield* processEvent(item.value);
       }
-      if (producer.disposeSignal.aborted) return;
+      if (producer.signal.aborted) return;
       if (!terminated && (activeWebSearchIndex !== undefined || deferredEvents.length > 0)) {
         throw new Error('intercepted web search ended before its content block closed.');
       }

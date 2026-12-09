@@ -9,7 +9,7 @@ import {
   syntheticStreamFromResult,
 } from '../lib/compact.ts';
 import { openaiResponsesTarget } from '../space.ts';
-import { ok, required, type Result } from '@floway-dev/pipeline';
+import { carryResources, ok, required, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesResultEx } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
@@ -58,12 +58,13 @@ export const compactTriggerShimStage = gatewayCoreSpaces.openaiResponses.stage.s
       if (simulated.kind === 'error') {
         return simulated.outcome;
       }
+      const stream = syntheticStreamFromResult(scope, simulated.result);
       return {
         'outbound.http.head': simulated.head,
         ...(simulated.dialStartedAt !== undefined
           ? { 'outbound.http.dialStartedAt': simulated.dialStartedAt }
           : {}),
-        response: ok(syntheticStreamFromResult(scope, simulated.result)),
+        response: carryResources(ok(stream), stream),
       };
     }
 
@@ -101,12 +102,13 @@ export const compactTriggerShimStage = gatewayCoreSpaces.openaiResponses.stage.s
     if (decrypted.kind === 'error') {
       return decrypted.outcome;
     }
+    const stream = syntheticStreamFromResult(scope, decrypted.result);
     return {
       'outbound.http.head': nativeHead,
       ...(nativeDialStartedAt !== undefined
         ? { 'outbound.http.dialStartedAt': nativeDialStartedAt }
         : {}),
-      response: ok(syntheticStreamFromResult(scope, decrypted.result)),
+      response: carryResources(ok(stream), stream),
     };
   },
 });

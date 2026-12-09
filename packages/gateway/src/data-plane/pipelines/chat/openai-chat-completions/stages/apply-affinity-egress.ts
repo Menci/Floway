@@ -5,6 +5,7 @@ import {
 } from '../../common/index.ts';
 import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
 import {
+  carryResources,
   ok,
   optional,
   required,
@@ -79,7 +80,6 @@ export const wrapOpenAIChatCompletionsAffinityEgress = <S>(
 
     try {
       for await (const item of reader) {
-        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           yield item;
           return;
@@ -153,7 +153,7 @@ export const wrapOpenAIChatCompletionsAffinityEgress = <S>(
         yield ok(eventWithChoices(event, finishedChoices, false));
       }
 
-      if (producer.disposeSignal.aborted) return;
+      if (producer.signal.aborted) return;
       if (!failed && lastEvent !== undefined) {
         const unfinished = [...choices.entries()].filter(([, state]) => !state.finished);
         if (unfinished.length > 0) {
@@ -202,7 +202,7 @@ export const applyOpenAIChatCompletionsAffinityEgressStage = gatewayCoreSpaces.o
     });
     return {
       ...res,
-      response: ok(wrapped),
+      response: carryResources(ok(wrapped), wrapped),
     };
   },
 });

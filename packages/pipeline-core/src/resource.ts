@@ -1,5 +1,11 @@
 declare const RESOURCE_BRAND: unique symbol;
 
+// `Resource<T>` is the sole linear custody abstraction in `pipeline-core`.
+// Stage boundaries carry strictly two kinds of values: synchronous immutable
+// data or a linear `Resource<T>`. Never add `Stream`, `Result`, `Future`, or
+// `Deferred` to the kernel — stream semantics layer above `Resource<T>` in
+// `@floway-dev/pipeline`, and post-stream side effects run via `scope.detach`
+// inside the owning stage rather than as cross-stage async handles.
 export interface Resource<out T> {
   readonly [RESOURCE_BRAND]: () => T;
 }
@@ -73,6 +79,12 @@ export const getResourceInternal = (resource: unknown): ResourceInternal | undef
 export const getCarriedResources = (value: object): readonly Resource<unknown>[] | undefined =>
   carriedResourcesMap.get(value);
 
+// Explicit O(1) resource declaration for composite containers crossing a stage
+// boundary (e.g. `carryResources(ok(stream), stream)`). Production discovery
+// checks only top-level record keys and this WeakMap — never add production
+// deep-BFS over business payloads, which may contain multi-MB JSON/media graphs.
+// In assertions mode, bidirectional graph verification rejects both undeclared
+// nested resources and phantom carried entries.
 export const carryResources = <T extends object>(
   value: T,
   resources: CarriedResources,
@@ -197,6 +209,12 @@ export const createResource = <T, ChildScope>(
   return handle;
 };
 
+// Custody failures must fail loudly. Explicit `scope.discard` (`strict: true`)
+// throws on invalid or double discard rather than silently no-oping; only the
+// handle-level soft discard passed to `open()` (`strict: false`, e.g.
+// `reader.discard()`) is idempotent after custody has already ended. If a
+// caller trips on strict custody checks, fix the caller's lifecycle rather than
+// weakening this guard.
 export const discardResource = (owner: ResourceOwner, internal: ResourceInternal, strict: boolean): void => {
   if (strict) {
     if (

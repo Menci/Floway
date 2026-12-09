@@ -176,25 +176,24 @@ const MISTRAL_FUNCTION_CALL_FIELDS = new Set(['name', 'arguments']);
 const MISTRAL_TOOL_FIELDS = new Set(['type', 'function']);
 const MISTRAL_FUNCTION_FIELDS = new Set(['name', 'description', 'parameters', 'strict']);
 
-type Dict = Record<string, unknown>;
-const isDict = (value: unknown): value is Dict =>
+const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const pickAllowed = (source: object, allowed: ReadonlySet<string>): Dict => {
-  const out: Dict = {};
+const pickAllowed = (source: object, allowed: ReadonlySet<string>): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(source)) {
     if (allowed.has(key)) out[key] = value;
   }
   return out;
 };
 
-const narrowChild = (parent: Dict, key: string, allowed: ReadonlySet<string>): Dict => {
+const narrowChild = (parent: Record<string, unknown>, key: string, allowed: ReadonlySet<string>): Record<string, unknown> => {
   const child = parent[key];
-  return isDict(child) ? { ...parent, [key]: pickAllowed(child, allowed) } : parent;
+  return isRecord(child) ? { ...parent, [key]: pickAllowed(child, allowed) } : parent;
 };
 
 const narrowMistralToolCall = (toolCall: unknown): unknown =>
-  isDict(toolCall) ? narrowChild(pickAllowed(toolCall, MISTRAL_TOOL_CALL_FIELDS), 'function', MISTRAL_FUNCTION_CALL_FIELDS) : toolCall;
+  isRecord(toolCall) ? narrowChild(pickAllowed(toolCall, MISTRAL_TOOL_CALL_FIELDS), 'function', MISTRAL_FUNCTION_CALL_FIELDS) : toolCall;
 
 const narrowMistralMessage = (message: OpenAIChatCompletionsMessage): OpenAIChatCompletionsMessage => {
   const allowed = MISTRAL_MESSAGE_FIELDS_BY_ROLE[message.role];
@@ -207,7 +206,7 @@ const narrowMistralMessage = (message: OpenAIChatCompletionsMessage): OpenAIChat
 };
 
 const narrowMistralTool = (tool: unknown): unknown =>
-  isDict(tool) ? narrowChild(pickAllowed(tool, MISTRAL_TOOL_FIELDS), 'function', MISTRAL_FUNCTION_FIELDS) : tool;
+  isRecord(tool) ? narrowChild(pickAllowed(tool, MISTRAL_TOOL_FIELDS), 'function', MISTRAL_FUNCTION_FIELDS) : tool;
 
 export const normalizeVendorMistralOutbound = (
   payload: OpenAIChatCompletionsPayloadEx,
@@ -218,7 +217,7 @@ export const normalizeVendorMistralOutbound = (
   }
   const messages = payload.messages.map(narrowMistralMessage);
   if (Array.isArray(narrowed.tools)) narrowed.tools = narrowed.tools.map(narrowMistralTool);
-  if (isDict(payload.stream_options)) {
+  if (isRecord(payload.stream_options)) {
     const kept = pickAllowed(payload.stream_options, MISTRAL_STREAM_OPTIONS_FIELDS);
     if (Object.keys(kept).length > 0) narrowed.stream_options = kept;
   }

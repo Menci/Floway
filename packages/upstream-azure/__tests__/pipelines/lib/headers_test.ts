@@ -2,8 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { parseAzureUpstreamConfig } from '../../../src/config.ts';
 import { anthropicHeaders, openAiHeaders } from '../../../src/pipelines/lib/headers.ts';
-import { getHeader, isSecret } from '@floway-dev/pipeline';
-import { unwrapSecret } from '@floway-dev/pipeline/transport';
+import { getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 
 describe('Azure pipeline headers', () => {
   const config = parseAzureUpstreamConfig({

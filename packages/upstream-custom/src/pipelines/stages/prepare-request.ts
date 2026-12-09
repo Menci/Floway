@@ -1,21 +1,21 @@
 import { parseCustomUpstreamConfig, type CustomUpstreamConfig } from '../../config.ts';
 import {
-  defineSpace,
   optional,
   required,
-  type HttpHeaders,
   type PickSpec,
+  type Space,
   type Step,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_OP_SLUG,
+  upstreamOpSpaces,
+  type OutboundHttpRequest,
   type UpstreamBaseRequest,
   type UpstreamModel,
-  type UpstreamOpBaseRequest,
-  type UpstreamRequestPayload,
+  type UpstreamOpMap,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -40,23 +40,16 @@ export type CustomAnthropicOp =
   | 'anthropicMessages'
   | 'anthropicMessagesCountTokens';
 
-export type CustomOp = CustomStandardOp | CustomAnthropicOp;
-
-export type CustomAnthropicRequest<Op extends CustomAnthropicOp> =
-  UpstreamOpBaseRequest<Op> & { anthropicBeta: readonly string[] };
-
-export interface PreparedCustomHttpRequest {
-  readonly url: string;
-  readonly method: string;
-  readonly headers: HttpHeaders;
-  readonly body: HttpRequestBody;
+export interface PreparedCustomHttpRequest extends OutboundHttpRequest {
   readonly model?: UpstreamModel;
 }
 
-interface CustomPrepareStepRequest<Op extends CustomOp> extends UpstreamBaseRequest {
-  payload: UpstreamRequestPayload<Op>;
-  anthropicBeta?: readonly string[];
-}
+const OUTBOUND_HTTP_PROVIDES = {
+  'outbound.http.url': required,
+  'outbound.http.method': required,
+  'outbound.http.headers': required,
+  'outbound.http.body': required,
+} as const;
 
 const configFromCustomSnapshot = (upstream: UpstreamSnapshot): CustomUpstreamConfig => {
   if (upstream.kind !== 'custom') {
@@ -65,35 +58,23 @@ const configFromCustomSnapshot = (upstream: UpstreamSnapshot): CustomUpstreamCon
   return parseCustomUpstreamConfig(upstream.config);
 };
 
-const isStringArray = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.every(entry => typeof entry === 'string');
-
-const readAnthropicBeta = (req: object): readonly string[] => {
-  if ('anthropicBeta' in req && isStringArray(req.anthropicBeta)) {
-    return req.anthropicBeta;
-  }
-  throw new Error('Expected anthropicBeta on custom Anthropic request');
-};
-
-const buildPrepareRequestStage = <Op extends CustomOp>(
+export const createCustomPrepareRequestStage = <Op extends CustomStandardOp>(
   op: Op,
-  needs: typeof UPSTREAM_OPEN_REQUEST | typeof UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_OPEN_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_OPEN_REQUEST>,
     config: CustomUpstreamConfig,
   ) => PreparedCustomHttpRequest,
-): Step<CustomPrepareStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  defineSpace<CustomPrepareStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().stage.step({
+): Step<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, UpstreamResponse<Op>, UpstreamServices> =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).stage.step({
     name: `custom:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
     request: {
-      needs,
+      needs: UPSTREAM_OPEN_REQUEST,
       consumes: ['inbound.http.headers'],
-      provides: {
-        'outbound.http.url': required,
-        'outbound.http.method': required,
-        'outbound.http.headers': required,
-        'outbound.http.body': required,
-      },
+      provides: OUTBOUND_HTTP_PROVIDES,
     },
     response: {
       provides: { model: optional },
@@ -108,32 +89,41 @@ const buildPrepareRequestStage = <Op extends CustomOp>(
         'outbound.http.headers': headers,
         'outbound.http.body': body,
       });
-      if (model === undefined) return res;
-      return {
-        ...res,
-        model,
-      };
+      return model === undefined ? res : { ...res, model };
     },
   });
-
-export const createCustomPrepareRequestStage = <Op extends CustomStandardOp>(
-  op: Op,
-  build: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_OPEN_REQUEST>,
-    config: CustomUpstreamConfig,
-  ) => PreparedCustomHttpRequest,
-): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  buildPrepareRequestStage(op, UPSTREAM_OPEN_REQUEST, build);
 
 export const createCustomAnthropicPrepareRequestStage = <Op extends CustomAnthropicOp>(
   op: Op,
   build: (
-    req: PickSpec<CustomAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_OPEN_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_OPEN_REQUEST>,
     config: CustomUpstreamConfig,
   ) => PreparedCustomHttpRequest,
-): Step<CustomAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  buildPrepareRequestStage(
-    op,
-    UPSTREAM_ANTHROPIC_OPEN_REQUEST,
-    (req, config) => build({ ...req, anthropicBeta: readAnthropicBeta(req) }, config),
-  );
+): Step<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<Op>, UpstreamServices> =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamRequest<'anthropicMessages'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).stage.step({
+    name: `custom:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    request: {
+      needs: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+      consumes: ['inbound.http.headers'],
+      provides: OUTBOUND_HTTP_PROVIDES,
+    },
+    response: {
+      provides: { model: optional },
+    },
+    execute: async (req, scope) => {
+      const { url, method, headers, body, model } = build(req, configFromCustomSnapshot(req.upstream));
+      const { 'inbound.http.headers': _inboundHeaders, ...restReq } = req;
+      const res = await scope.next({
+        ...restReq,
+        'outbound.http.url': url,
+        'outbound.http.method': method,
+        'outbound.http.headers': headers,
+        'outbound.http.body': body,
+      });
+      return model === undefined ? res : { ...res, model };
+    },
+  });

@@ -1,4 +1,4 @@
-import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from './services.ts';
+import type { GatewayAuth, GatewayServices } from './services.ts';
 import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
 import type { TelemetryModelIdentity } from '../../shared/telemetry/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
@@ -22,13 +22,12 @@ import type {
   UpstreamModel,
   UpstreamOp,
   UpstreamOperationError,
-  UpstreamOpRequestFields,
+  UpstreamOpMap,
   UpstreamProtocolResponse,
-  UpstreamRequestPayload,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export type { GatewayAuth, GatewayServices, PipelineRuntimeBindings };
+export type { GatewayAuth, GatewayServices };
 
 export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;
@@ -42,27 +41,9 @@ export interface AttemptTarget<TPayload = unknown> {
   readonly payload?: TPayload;
 }
 
-export interface StreamDelivery {
-  readonly stream: boolean;
-}
-
-export interface OpenAIChatCompletionsDelivery {
-  readonly stream: boolean;
-  readonly includeUsageChunk: boolean;
-}
-
-export interface OpenAICompletionsDelivery {
-  readonly includeUsageChunk: boolean;
-}
-
-export interface GatewayHttpDeliveryMap {
-  readonly anthropicMessages: StreamDelivery;
-  readonly geminiGenerateContent: StreamDelivery;
-  readonly openaiChatCompletions: OpenAIChatCompletionsDelivery;
-  readonly openaiCompletions: OpenAICompletionsDelivery;
-  readonly openaiResponses: StreamDelivery;
-}
-
+// Inbound client HTTP traffic and outbound remote HTTP traffic are separate
+// directional namespaces (`inbound.http.*` vs `outbound.http.*`) sharing
+// identical value primitives.
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
@@ -83,60 +64,10 @@ export const gatewayHttpBaseSpace: Space<
 
 export type ModelRoutedUpstreamOp = Exclude<UpstreamOp, 'alphaSearch'>;
 
-export interface GatewayHttpOpBaseRequest<Op extends UpstreamOp> extends InboundHttpRequest {
-  payload: UpstreamRequestPayload<Op>;
-}
-
-export interface GatewayHttpModelRoutedBaseRequest<Op extends ModelRoutedUpstreamOp>
-  extends GatewayHttpOpBaseRequest<Op> {
-  modelId: string;
-}
-
-export type GatewayHttpModelRoutedRequest<Op extends ModelRoutedUpstreamOp> =
-  GatewayHttpModelRoutedBaseRequest<Op> & UpstreamOpRequestFields<Op>;
-
-export type GatewayHttpEdgeRequest<Op extends UpstreamOp> =
-  Op extends ModelRoutedUpstreamOp
-    ? GatewayHttpModelRoutedRequest<Op>
-    : GatewayHttpOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
-
-export type GatewayHttpOpRequest<Op extends UpstreamOp> =
-  Op extends keyof GatewayHttpDeliveryMap
-    ? GatewayHttpEdgeRequest<Op> & { delivery: GatewayHttpDeliveryMap[Op] }
-    : GatewayHttpEdgeRequest<Op>;
-
-export interface GatewayHttpEdgeResponse<Op extends UpstreamOp> extends InboundHttpResponse {
+export interface GatewayHttpResponse<Op extends UpstreamOp> extends InboundHttpResponse {
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
 }
-
-export type GatewayHttpOpSpace<Op extends UpstreamOp> = Space<
-  GatewayHttpOpRequest<Op>,
-  GatewayHttpEdgeResponse<Op>,
-  GatewayServices
->;
-
-export type GatewayHttpSpaceMap = {
-  readonly [Op in UpstreamOp]: GatewayHttpOpSpace<Op>;
-};
-
-export const gatewayHttpSpaces: GatewayHttpSpaceMap = Object.freeze({
-  openaiChatCompletions: defineSpace<GatewayHttpOpRequest<'openaiChatCompletions'>, GatewayHttpEdgeResponse<'openaiChatCompletions'>, GatewayServices>(),
-  openaiResponses: defineSpace<GatewayHttpOpRequest<'openaiResponses'>, GatewayHttpEdgeResponse<'openaiResponses'>, GatewayServices>(),
-  openaiResponsesCompact: defineSpace<GatewayHttpOpRequest<'openaiResponsesCompact'>, GatewayHttpEdgeResponse<'openaiResponsesCompact'>, GatewayServices>(),
-  anthropicMessages: defineSpace<GatewayHttpOpRequest<'anthropicMessages'>, GatewayHttpEdgeResponse<'anthropicMessages'>, GatewayServices>(),
-  anthropicMessagesCountTokens: defineSpace<GatewayHttpOpRequest<'anthropicMessagesCountTokens'>, GatewayHttpEdgeResponse<'anthropicMessagesCountTokens'>, GatewayServices>(),
-  geminiGenerateContent: defineSpace<GatewayHttpOpRequest<'geminiGenerateContent'>, GatewayHttpEdgeResponse<'geminiGenerateContent'>, GatewayServices>(),
-  geminiGenerateContentCountTokens: defineSpace<GatewayHttpOpRequest<'geminiGenerateContentCountTokens'>, GatewayHttpEdgeResponse<'geminiGenerateContentCountTokens'>, GatewayServices>(),
-  openaiCompletions: defineSpace<GatewayHttpOpRequest<'openaiCompletions'>, GatewayHttpEdgeResponse<'openaiCompletions'>, GatewayServices>(),
-  openaiEmbeddings: defineSpace<GatewayHttpOpRequest<'openaiEmbeddings'>, GatewayHttpEdgeResponse<'openaiEmbeddings'>, GatewayServices>(),
-  openaiImagesGenerations: defineSpace<GatewayHttpOpRequest<'openaiImagesGenerations'>, GatewayHttpEdgeResponse<'openaiImagesGenerations'>, GatewayServices>(),
-  openaiImagesEdits: defineSpace<GatewayHttpOpRequest<'openaiImagesEdits'>, GatewayHttpEdgeResponse<'openaiImagesEdits'>, GatewayServices>(),
-  openaiAudioTranscriptions: defineSpace<GatewayHttpOpRequest<'openaiAudioTranscriptions'>, GatewayHttpEdgeResponse<'openaiAudioTranscriptions'>, GatewayServices>(),
-  rerank: defineSpace<GatewayHttpOpRequest<'rerank'>, GatewayHttpEdgeResponse<'rerank'>, GatewayServices>(),
-  decision: defineSpace<GatewayHttpOpRequest<'decision'>, GatewayHttpEdgeResponse<'decision'>, GatewayServices>(),
-  alphaSearch: defineSpace<GatewayHttpOpRequest<'alphaSearch'>, GatewayHttpEdgeResponse<'alphaSearch'>, GatewayServices>(),
-});
 
 export interface GatewayCoreBaseRequest {
   'inbound.http.headers': HttpHeaders;
@@ -146,32 +77,18 @@ export interface GatewayCoreBaseRequest {
   aliasRules: AliasRules;
 }
 
-export interface GatewayCoreBaseResponse {
+export interface GatewayCoreResponse<Op extends UpstreamOp> {
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
   model: UpstreamModel;
-}
-
-export interface GatewayCoreOpBaseRequest<Op extends UpstreamOp> extends GatewayCoreBaseRequest {
-  payload: UpstreamRequestPayload<Op>;
-}
-
-export interface GatewayCoreModelRoutedBaseRequest<Op extends ModelRoutedUpstreamOp>
-  extends GatewayCoreOpBaseRequest<Op> {
-  modelId: string;
-}
-
-export type GatewayCoreModelRoutedRequest<Op extends ModelRoutedUpstreamOp> =
-  GatewayCoreModelRoutedBaseRequest<Op> & UpstreamOpRequestFields<Op>;
-
-export type GatewayCoreOpRequest<Op extends UpstreamOp> =
-  Op extends ModelRoutedUpstreamOp
-    ? GatewayCoreModelRoutedRequest<Op>
-    : GatewayCoreOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
-
-export interface GatewayCoreOpResponse<Op extends UpstreamOp> extends GatewayCoreBaseResponse {
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
+
+export type GatewayCoreOutput<Op extends UpstreamOp> =
+  Pick<GatewayCoreResponse<Op>, 'outbound.http.head' | 'response'>;
+
+export type GatewayCoreAttemptOutput<Op extends UpstreamOp> =
+  GatewayCoreOutput<Op> & { readonly 'outbound.http.dialStartedAt'?: number };
 
 export type GatewayChatCoreOp =
   | 'anthropicMessages'
@@ -182,44 +99,90 @@ export type GatewayChatCoreOp =
   | 'openaiResponses'
   | 'openaiResponsesCompact';
 
-export interface GatewayChatCoreOpBaseRequest<Op extends GatewayChatCoreOp>
-  extends GatewayCoreModelRoutedBaseRequest<Op> {
-  attemptTargets: readonly AttemptTarget<UpstreamRequestPayload<Op>>[];
-}
+const defineHttpOpSpace = <Op extends UpstreamOp, ExtraReq = unknown>() =>
+  defineSpace<
+    InboundHttpRequest & UpstreamOpMap[Op]['request'] & ExtraReq,
+    GatewayHttpResponse<Op>,
+    GatewayServices
+  >();
 
-export type GatewayChatCoreOpRequest<Op extends GatewayChatCoreOp> =
-  GatewayChatCoreOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
+const defineCoreOpSpace = <Op extends UpstreamOp, ExtraReq = unknown>() =>
+  defineSpace<
+    GatewayCoreBaseRequest & UpstreamOpMap[Op]['request'] & ExtraReq,
+    GatewayCoreResponse<Op>,
+    GatewayServices
+  >();
 
-export type GatewayCoreRequestFor<Op extends UpstreamOp> = Op extends GatewayChatCoreOp
-  ? GatewayChatCoreOpRequest<Op>
-  : GatewayCoreOpRequest<Op>;
+export const gatewayHttpSpaces = Object.freeze({
+  openaiChatCompletions: defineHttpOpSpace<'openaiChatCompletions', {
+    modelId: string;
+    delivery: { readonly stream: boolean; readonly includeUsageChunk: boolean };
+  }>(),
+  openaiResponses: defineHttpOpSpace<'openaiResponses', {
+    modelId: string;
+    delivery: { readonly stream: boolean };
+  }>(),
+  openaiResponsesCompact: defineHttpOpSpace<'openaiResponsesCompact', { modelId: string }>(),
+  anthropicMessages: defineHttpOpSpace<'anthropicMessages', {
+    modelId: string;
+    delivery: { readonly stream: boolean };
+  }>(),
+  anthropicMessagesCountTokens: defineHttpOpSpace<'anthropicMessagesCountTokens', { modelId: string }>(),
+  geminiGenerateContent: defineHttpOpSpace<'geminiGenerateContent', {
+    modelId: string;
+    delivery: { readonly stream: boolean };
+  }>(),
+  geminiGenerateContentCountTokens: defineHttpOpSpace<'geminiGenerateContentCountTokens', { modelId: string }>(),
+  openaiCompletions: defineHttpOpSpace<'openaiCompletions', {
+    modelId: string;
+    delivery: { readonly includeUsageChunk: boolean };
+  }>(),
+  openaiEmbeddings: defineHttpOpSpace<'openaiEmbeddings', { modelId: string }>(),
+  openaiImagesGenerations: defineHttpOpSpace<'openaiImagesGenerations', { modelId: string }>(),
+  openaiImagesEdits: defineHttpOpSpace<'openaiImagesEdits', { modelId: string }>(),
+  openaiAudioTranscriptions: defineHttpOpSpace<'openaiAudioTranscriptions', { modelId: string }>(),
+  rerank: defineHttpOpSpace<'rerank', { modelId: string }>(),
+  decision: defineHttpOpSpace<'decision', { modelId: string }>(),
+  alphaSearch: defineHttpOpSpace<'alphaSearch'>(),
+});
 
-export type GatewayCoreOpSpace<Op extends UpstreamOp> = Space<
-  GatewayCoreRequestFor<Op>,
-  GatewayCoreOpResponse<Op>,
-  GatewayServices
->;
-
-export type GatewayCoreSpaceMap = {
-  readonly [Op in UpstreamOp]: GatewayCoreOpSpace<Op>;
-};
-
-export const gatewayCoreSpaces: GatewayCoreSpaceMap = Object.freeze({
-  openaiChatCompletions: defineSpace<GatewayChatCoreOpRequest<'openaiChatCompletions'>, GatewayCoreOpResponse<'openaiChatCompletions'>, GatewayServices>(),
-  openaiResponses: defineSpace<GatewayChatCoreOpRequest<'openaiResponses'>, GatewayCoreOpResponse<'openaiResponses'>, GatewayServices>(),
-  openaiResponsesCompact: defineSpace<GatewayChatCoreOpRequest<'openaiResponsesCompact'>, GatewayCoreOpResponse<'openaiResponsesCompact'>, GatewayServices>(),
-  anthropicMessages: defineSpace<GatewayChatCoreOpRequest<'anthropicMessages'>, GatewayCoreOpResponse<'anthropicMessages'>, GatewayServices>(),
-  anthropicMessagesCountTokens: defineSpace<GatewayChatCoreOpRequest<'anthropicMessagesCountTokens'>, GatewayCoreOpResponse<'anthropicMessagesCountTokens'>, GatewayServices>(),
-  geminiGenerateContent: defineSpace<GatewayChatCoreOpRequest<'geminiGenerateContent'>, GatewayCoreOpResponse<'geminiGenerateContent'>, GatewayServices>(),
-  geminiGenerateContentCountTokens: defineSpace<GatewayChatCoreOpRequest<'geminiGenerateContentCountTokens'>, GatewayCoreOpResponse<'geminiGenerateContentCountTokens'>, GatewayServices>(),
-  openaiCompletions: defineSpace<GatewayCoreOpRequest<'openaiCompletions'>, GatewayCoreOpResponse<'openaiCompletions'>, GatewayServices>(),
-  openaiEmbeddings: defineSpace<GatewayCoreOpRequest<'openaiEmbeddings'>, GatewayCoreOpResponse<'openaiEmbeddings'>, GatewayServices>(),
-  openaiImagesGenerations: defineSpace<GatewayCoreOpRequest<'openaiImagesGenerations'>, GatewayCoreOpResponse<'openaiImagesGenerations'>, GatewayServices>(),
-  openaiImagesEdits: defineSpace<GatewayCoreOpRequest<'openaiImagesEdits'>, GatewayCoreOpResponse<'openaiImagesEdits'>, GatewayServices>(),
-  openaiAudioTranscriptions: defineSpace<GatewayCoreOpRequest<'openaiAudioTranscriptions'>, GatewayCoreOpResponse<'openaiAudioTranscriptions'>, GatewayServices>(),
-  rerank: defineSpace<GatewayCoreOpRequest<'rerank'>, GatewayCoreOpResponse<'rerank'>, GatewayServices>(),
-  decision: defineSpace<GatewayCoreOpRequest<'decision'>, GatewayCoreOpResponse<'decision'>, GatewayServices>(),
-  alphaSearch: defineSpace<GatewayCoreOpRequest<'alphaSearch'>, GatewayCoreOpResponse<'alphaSearch'>, GatewayServices>(),
+export const gatewayCoreSpaces = Object.freeze({
+  openaiChatCompletions: defineCoreOpSpace<'openaiChatCompletions', {
+    modelId: string;
+    attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiChatCompletions']['request']['payload']>[];
+  }>(),
+  openaiResponses: defineCoreOpSpace<'openaiResponses', {
+    modelId: string;
+    attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiResponses']['request']['payload']>[];
+  }>(),
+  openaiResponsesCompact: defineCoreOpSpace<'openaiResponsesCompact', {
+    modelId: string;
+    attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiResponsesCompact']['request']['payload']>[];
+  }>(),
+  anthropicMessages: defineCoreOpSpace<'anthropicMessages', {
+    modelId: string;
+    attemptTargets: readonly AttemptTarget<UpstreamOpMap['anthropicMessages']['request']['payload']>[];
+  }>(),
+  anthropicMessagesCountTokens: defineCoreOpSpace<'anthropicMessagesCountTokens', {
+    modelId: string;
+    attemptTargets: readonly AttemptTarget<UpstreamOpMap['anthropicMessagesCountTokens']['request']['payload']>[];
+  }>(),
+  geminiGenerateContent: defineCoreOpSpace<'geminiGenerateContent', {
+    modelId: string;
+    attemptTargets: readonly AttemptTarget<UpstreamOpMap['geminiGenerateContent']['request']['payload']>[];
+  }>(),
+  geminiGenerateContentCountTokens: defineCoreOpSpace<'geminiGenerateContentCountTokens', {
+    modelId: string;
+    attemptTargets: readonly AttemptTarget<UpstreamOpMap['geminiGenerateContentCountTokens']['request']['payload']>[];
+  }>(),
+  openaiCompletions: defineCoreOpSpace<'openaiCompletions', { modelId: string }>(),
+  openaiEmbeddings: defineCoreOpSpace<'openaiEmbeddings', { modelId: string }>(),
+  openaiImagesGenerations: defineCoreOpSpace<'openaiImagesGenerations', { modelId: string }>(),
+  openaiImagesEdits: defineCoreOpSpace<'openaiImagesEdits', { modelId: string }>(),
+  openaiAudioTranscriptions: defineCoreOpSpace<'openaiAudioTranscriptions', { modelId: string }>(),
+  rerank: defineCoreOpSpace<'rerank', { modelId: string }>(),
+  decision: defineCoreOpSpace<'decision', { modelId: string }>(),
+  alphaSearch: defineCoreOpSpace<'alphaSearch'>(),
 });
 
 export const GATEWAY_CORE_REQUEST = {

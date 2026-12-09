@@ -2,7 +2,7 @@ export { compile } from './graph/compile.ts';
 export { defineSpace } from './graph/space.ts';
 export type { Branch, DynamicBranch, Space, StageFactory, StaticBranch } from './graph/types.ts';
 export type { LogEntry, Logger, LogLevel, LogSink } from './log.ts';
-export { carryResources, getCarriedResources, isResource } from './resource.ts';
+export { carryResources, isResource } from './resource.ts';
 export type {
   CarriedResources,
   Resource,

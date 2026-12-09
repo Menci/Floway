@@ -4,8 +4,7 @@ import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaFetchShow, ollamaFetchTags } from '../src/fetch.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { directFetcher } from '@floway-dev/http';
-import { isSecret } from '@floway-dev/pipeline';
-import { unwrapSecret } from '@floway-dev/pipeline/transport';
+import { isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import {
   runPipeline,
   sseResponse,

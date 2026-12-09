@@ -136,7 +136,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
     stored: store.writesState,
   };
 
-  return transformStream(scope, source, (reader, producer) =>
+  return transformStream(scope, source, reader =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       const finalizedOutputIds = new Map<number, string>();
       let sawCompactionItem = false;
@@ -176,7 +176,6 @@ export const wrapOpenAIResponsesSessionOutputStream = (
 
       try {
         for await (const item of reader) {
-          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;

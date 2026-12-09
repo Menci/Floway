@@ -1,12 +1,11 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { config, profile, recentState, record, usage } from './fixtures.ts';
-import { detachKimiCodeProbes, refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
+import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
 import type { Fetcher } from '@floway-dev/http';
-import type { Logger } from '@floway-dev/pipeline';
-import { stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { toUpstreamSnapshot, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const setupRepo = (initial: unknown = null, version = 1) => {
   let state = initial;
@@ -85,63 +84,10 @@ test('scheduled quota refresh succeeds even when the optional account endpoint f
   expect(repo.read().accountProbe?.error).toContain('profile unavailable');
 });
 
-const noopLogger: Logger = {
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-};
-
-test('request-time debounce, opt-out, forced usage refresh, capture isolation, version fencing, and scheduled intervals issue only valid due reads', async () => {
-  const recentRepo = setupRepo(recentState());
+test('mid-flight version bump discards CAS write and scheduled opt-out/intervals issue only valid due reads', async () => {
   const emptyRepo = setupRepo(null);
   const calls: string[] = [];
-  let captureCalls = 0;
   const fetcher: Fetcher = async url => { calls.push(url); return Response.json(url.endsWith('/usages') ? usage() : profile); };
-
-  const runDetached = async (repo: UpstreamRuntimeRepo, forceUsage: boolean, version = 1): Promise<void> => {
-    const tasks: Promise<unknown>[] = [];
-    const services = stubUpstreamServices({
-      http: {
-        fetcher: () => fetcher,
-        capture: () => {
-          captureCalls++;
-          return {
-            recordResponse: () => {},
-            recordChunk: () => {},
-            finish: () => {},
-            cancel: () => {},
-            fail: () => {},
-          };
-        },
-      },
-      repo,
-    });
-    detachKimiCodeProbes(
-      toUpstreamSnapshot({ ...record(), version }),
-      config,
-      { detach: worker => { tasks.push(Promise.resolve().then(() => worker(services, noopLogger))); } },
-      forceUsage,
-    );
-    await Promise.all(tasks);
-  };
-
-  await runDetached(recentRepo.repo, false);
-  expect(calls).toHaveLength(0);
-
-  await runDetached(recentRepo.repo, true);
-  expect(calls.map(url => new URL(url).pathname)).toEqual(['/coding/v1/usages']);
-
-  calls.length = 0;
-  await runDetached(emptyRepo.repo, false);
-  expect(calls.map(url => new URL(url).pathname).sort()).toEqual(['/coding/v1/me', '/coding/v1/usages']);
-  expect(captureCalls).toBe(0);
-
-  // Stale snapshot version bails before issuing any probe calls.
-  calls.length = 0;
-  const bumpedRepo = setupRepo(null, 2);
-  await runDetached(bumpedRepo.repo, true, 1);
-  expect(calls).toHaveLength(0);
 
   // Mid-flight version bump discards CAS write and emits zero metrics.
   const midFlightRepo = setupRepo(null, 1);
@@ -158,7 +104,6 @@ test('request-time debounce, opt-out, forced usage refresh, capture isolation, v
   expect(midFlightRepo.read().usageProbe).toBeNull();
   expect(midFlightRepo.metrics).toHaveLength(0);
 
-  calls.length = 0;
   await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 0 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });
   await runKimiCodeScheduledTask(record({ enabled: false, state: null, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });
   await runKimiCodeScheduledTask(record({ usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });

@@ -12,7 +12,7 @@ import {
   initRepo,
   runScheduledMaintenance,
   SqlRepo,
-  type PipelineRuntimeBindings,
+  type GatewayRuntimeBindings,
 } from '@floway-dev/gateway';
 import { getEnvOptional } from '@floway-dev/platform';
 import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
@@ -54,7 +54,7 @@ await applyMigrations(platform.db);
 const repo = new SqlRepo(platform.db, platform.fileStore);
 initRepo(repo);
 
-const pipelineBindings: PipelineRuntimeBindings = {
+const runtimeBindings: GatewayRuntimeBindings = {
   repo,
   imageProcessor: platform.imageProcessor,
   imageCacheStore: platform.imageCacheStore,
@@ -74,7 +74,7 @@ const app = createApp({
     ollamaUpstreamPlugin,
     vertexUpstreamPlugin,
   ],
-  resolvePipelineBindings: () => pipelineBindings,
+  resolveRuntimeBindings: () => runtimeBindings,
 });
 
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });

@@ -1,8 +1,7 @@
 import { filterResponseHeaders, renderOperationErrorResponse } from '../lib/errors.ts';
 import { jsonResponseHeaders, wrapNonJsonApiError } from '../lib/http-encode.ts';
 import type {
-  GatewayHttpEdgeResponse,
-  GatewayHttpOpBaseRequest,
+  GatewayHttpResponse,
   GatewayServices,
 } from '../space.ts';
 import { defineSpace, isStream, required, type Step } from '@floway-dev/pipeline';
@@ -21,10 +20,10 @@ export interface EncodeScalarHttpStageOptions {
 export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
   op: Op,
   options: EncodeScalarHttpStageOptions,
-): Step<GatewayHttpOpBaseRequest<Op>, GatewayHttpEdgeResponse<Op>, GatewayServices> => {
+): Step<Record<never, never>, GatewayHttpResponse<Op>, GatewayServices> => {
   const space = defineSpace<
-    GatewayHttpOpBaseRequest<Op>,
-    GatewayHttpEdgeResponse<Op>,
+    Record<never, never>,
+    GatewayHttpResponse<Op>,
     GatewayServices
   >();
   const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:encode-scalar-http`;

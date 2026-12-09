@@ -1,8 +1,6 @@
 import { parseBufferedHttpBody } from '../../http/body.ts';
-import {
-  sseHttpBody,
-  type HttpTransportFailure,
-} from '../../http/types.ts';
+import type { HttpTransportFailure } from '../../http/types.ts';
+import { sseHttpBody } from '../http.ts';
 import {
   upstreamBaseSpace,
   type UpstreamBaseRequest,
@@ -10,6 +8,7 @@ import {
   type UpstreamServices,
 } from '../space.ts';
 import {
+  carryResources,
   err,
   getHeader,
   ok,
@@ -41,6 +40,11 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
   return out;
 };
 
+// Pure HTTP framing step: decides SSE vs buffered strictly from the HTTP
+// response itself (`status` + `content-type`), never from request fields or op
+// `expectsStream`/`mode` flags. Vendor header quirks (such as missing SSE
+// `content-type`) compose as upstream-owned steps between `send-http` and
+// `read-http-response`, never as a shared `normalizeHead` callback.
 export const createReadHttpResponseStage = (
   options?: ReadHttpResponseStageOptions,
 ): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =>
@@ -90,7 +94,7 @@ export const createReadHttpResponseStage = (
         return {
           ...rest,
           'outbound.http.head': ok(head),
-          'outbound.http.body': ok(sseHttpBody(stream)),
+          'outbound.http.body': carryResources(ok(sseHttpBody(stream)), stream),
         };
       }
 

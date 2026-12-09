@@ -6,6 +6,7 @@ import {
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
+  carryResources,
   getHeader,
   ok,
   optional,
@@ -37,7 +38,7 @@ export const wrapAnthropicMessagesAffinityEgress = <S>(
   source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> =>
-  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
     // Anthropic Messages exposes real block boundaries. A first block that cannot carry a
     // signature is shifted behind one redacted prefix; thinking stays visible
     // while its latest signature waits for content_block_stop. Without a signature
@@ -102,7 +103,6 @@ export const wrapAnthropicMessagesAffinityEgress = <S>(
 
     try {
       for await (const item of reader) {
-        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           yield item;
           return;
@@ -231,7 +231,7 @@ export const applyAnthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthr
     });
     return {
       ...res,
-      response: ok(wrapped),
+      response: carryResources(ok(wrapped), wrapped),
     };
   },
 });

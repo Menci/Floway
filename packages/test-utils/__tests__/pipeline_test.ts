@@ -7,7 +7,7 @@ import {
   runTerminalStageContract,
 } from '../src/pipeline.ts';
 import { stubUpstreamServices, stubUpstreamSnapshot } from '../src/stubs.ts';
-import { createStream, defineSpace, ok, required, type Result, type Stream } from '@floway-dev/pipeline';
+import { carryResources, createStream, defineSpace, ok, required, type Result, type Stream } from '@floway-dev/pipeline';
 import type { OperationError } from '@floway-dev/upstream';
 
 describe('Floway stage contract test helpers', () => {
@@ -99,12 +99,12 @@ describe('Floway stage contract test helpers', () => {
     expect(terminalRes.response).toEqual({ result: 15 });
   });
 
-  it('runs pipelines with UpstreamSnapshot version, Stream results, and StreamScope.disposeSignal', async () => {
+  it('runs pipelines with UpstreamSnapshot version and explicit carryResources Stream results', async () => {
     const snapshot = stubUpstreamSnapshot({ id: 'up-test', version: 4 });
     expect(snapshot.version).toBe(4);
     const services = stubUpstreamServices();
 
-    let disposedSynchronously = false;
+    const observed: string[] = [];
     const space = defineSpace<
       { readonly label: string },
       { readonly response: Result<Stream<string, never>, OperationError> },
@@ -120,16 +120,11 @@ describe('Floway stage contract test helpers', () => {
           request: { label: required },
           response: { response: required },
           execute: async (req, scope) => {
-            const stream = createStream<Result<string, never>>(scope, producer => {
-              producer.disposeSignal.addEventListener('abort', () => {
-                disposedSynchronously = true;
-              }, { once: true });
-              return (async function* () {
-                yield ok(req.label);
-              })();
-            });
+            const stream = createStream<Result<string, never>>(scope, () => (async function* () {
+              yield ok(req.label);
+            })());
             return {
-              response: ok(stream),
+              response: carryResources(ok(stream), stream),
             };
           },
         }),
@@ -137,15 +132,16 @@ describe('Floway stage contract test helpers', () => {
     });
 
     const result = await runPipeline(pipeline, { label: 'hello' }, services, {
-      onResponse: (res, host) => {
+      onResponse: async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        host.discard(res.response.value);
-        expect(disposedSynchronously).toBe(true);
+        for await (const item of host.open(res.response.value)) {
+          if (item.ok) observed.push(item.value);
+        }
       },
     });
 
-    expect(disposedSynchronously).toBe(true);
+    expect(observed).toEqual(['hello']);
     expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 });

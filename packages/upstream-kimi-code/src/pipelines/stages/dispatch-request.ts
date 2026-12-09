@@ -1,26 +1,37 @@
-import { parseKimiCodeUpstreamConfig, type KimiCodeUpstreamConfig } from '../../config.ts';
-import type { KimiCodeSelectionRejection } from '../../model-selection.ts';
-import { detachKimiCodeProbes } from '../../probe.ts';
 import {
-  defineSpace,
+  assertKimiCodeUpstreamRecord,
+  parseKimiCodeUpstreamConfig,
+  type KimiCodeUpstreamConfig,
+} from '../../config.ts';
+import {
+  isKimiCodeAccountProbeDue,
+  isKimiCodeUsageProbeDue,
+  refreshKimiCodeAccountProbe,
+  refreshKimiCodeUsageProbe,
+} from '../../probe.ts';
+import { readKimiCodeUpstreamState } from '../../state.ts';
+import {
+  optional,
   required,
-  type HttpHeaders,
   type PickSpec,
   type Result,
+  type Space,
   type StageScope,
   type Step,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
+  upstreamOpSpaces,
   type HttpResponseHead,
   type HttpTransportFailure,
+  type OperationErrorResponse,
+  type OutboundHttpRequest,
   type UpstreamBaseRequest,
-  type UpstreamOpBaseRequest,
+  type UpstreamOpMap,
   type UpstreamProtocolError,
-  type UpstreamRequestPayload,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -36,14 +47,7 @@ export type KimiCodeAnthropicOp =
 
 export type KimiCodeOp = KimiCodeStandardOp | KimiCodeAnthropicOp;
 
-export type KimiCodeAnthropicRequest<Op extends KimiCodeAnthropicOp> =
-  UpstreamOpBaseRequest<Op> & { anthropicBeta: readonly string[] };
-
-export interface PreparedKimiCodeDispatch<Op extends KimiCodeOp> {
-  readonly url: string;
-  readonly method: string;
-  readonly headers: HttpHeaders;
-  readonly body: HttpRequestBody;
+export interface PreparedKimiCodeDispatch<Op extends KimiCodeOp> extends OutboundHttpRequest {
   readonly resolvedModelId: string;
   readonly armProbes: boolean;
   readonly transformResponse?: (
@@ -52,10 +56,29 @@ export interface PreparedKimiCodeDispatch<Op extends KimiCodeOp> {
   ) => UpstreamResponse<Op>['response'];
 }
 
-interface KimiCodeDispatchStepRequest<Op extends KimiCodeOp> extends UpstreamBaseRequest {
-  payload: UpstreamRequestPayload<Op>;
-  anthropicBeta?: readonly string[];
-}
+const OUTBOUND_HTTP_PROVIDES = {
+  'outbound.http.url': required,
+  'outbound.http.method': required,
+  'outbound.http.headers': required,
+  'outbound.http.body': required,
+} as const;
+
+const DISPATCH_RESPONSE_SPEC = {
+  needs: {
+    'outbound.http.head': required,
+    response: required,
+  },
+  provides: {
+    response: required,
+    model: required,
+  },
+} as const;
+
+const DISPATCH_SHORT_CIRCUIT_SPEC = {
+  'outbound.http.head': required,
+  'outbound.http.dialStartedAt': optional,
+  response: required,
+} as const;
 
 const parseKimiCodeConfigFromSnapshot = (upstream: UpstreamSnapshot): KimiCodeUpstreamConfig => {
   if (upstream.kind !== 'kimi-code') {
@@ -64,14 +87,43 @@ const parseKimiCodeConfigFromSnapshot = (upstream: UpstreamSnapshot): KimiCodeUp
   return parseKimiCodeUpstreamConfig(upstream.config);
 };
 
-const isStringArray = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.every(entry => typeof entry === 'string');
+export const detachKimiCodeProbes = (
+  upstream: UpstreamSnapshot,
+  config: KimiCodeUpstreamConfig,
+  scope: Pick<StageScope<UpstreamServices>, 'detach'>,
+  forceUsage: boolean,
+): void => {
+  if (upstream.id === '') return;
+  scope.detach(async (services, log) => {
+    const repo = services.repo;
+    const saved = await repo.upstreams.getById(upstream.id);
+    if (saved === null || saved.version !== upstream.version) return;
+    const savedConfig = assertKimiCodeUpstreamRecord(saved).config;
+    if (savedConfig.apiKey !== config.apiKey || savedConfig.region !== config.region) return;
 
-const readAnthropicBeta = (req: object): readonly string[] => {
-  if ('anthropicBeta' in req && isStringArray(req.anthropicBeta)) {
-    return req.anthropicBeta;
-  }
-  throw new Error('Expected anthropicBeta on Kimi Code Anthropic request');
+    const state = readKimiCodeUpstreamState(saved.state);
+    const now = Date.now();
+    const fetcher = services.http.fetcher(upstream);
+    const tasks: Promise<unknown>[] = [];
+
+    if (forceUsage || isKimiCodeUsageProbeDue(state, now)) {
+      tasks.push(
+        refreshKimiCodeUsageProbe(upstream.id, config, fetcher, repo, upstream.version).catch((error: unknown) => {
+          log.warn(`Failed to refresh Kimi Code usage for ${upstream.id}`, { error });
+        }),
+      );
+    }
+
+    if (isKimiCodeAccountProbeDue(state, now)) {
+      tasks.push(
+        refreshKimiCodeAccountProbe(upstream.id, config, fetcher, repo, upstream.version).catch((error: unknown) => {
+          log.warn(`Failed to refresh Kimi Code account for ${upstream.id}`, { error });
+        }),
+      );
+    }
+
+    if (tasks.length > 0) await Promise.all(tasks);
+  });
 };
 
 // Arm active quota/account probes strictly on 2xx completions and 403/429
@@ -91,39 +143,25 @@ const armKimiCodeProbesForHead = (
   }
 };
 
-const buildDispatchRequestStage = <Op extends KimiCodeOp>(
+export const createKimiCodeDispatchRequestStage = <Op extends KimiCodeStandardOp>(
   op: Op,
-  needs: typeof UPSTREAM_CLOSED_REQUEST | typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   prepare: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, KimiCodeSelectionRejection<UpstreamProtocolError<Op>>>,
-): Step<KimiCodeDispatchStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  defineSpace<KimiCodeDispatchStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().stage.step({
+  ) => Result<PreparedKimiCodeDispatch<Op>, OperationErrorResponse<UpstreamProtocolError<Op>>>,
+): Step<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, UpstreamResponse<Op>, UpstreamServices> =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).stage.step({
     name: `kimi-code:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
     request: {
-      needs,
-      provides: {
-        'outbound.http.url': required,
-        'outbound.http.method': required,
-        'outbound.http.headers': required,
-        'outbound.http.body': required,
-      },
+      needs: UPSTREAM_CLOSED_REQUEST,
+      provides: OUTBOUND_HTTP_PROVIDES,
     },
-    response: {
-      needs: {
-        'outbound.http.head': required,
-        response: required,
-      },
-      provides: {
-        response: required,
-        model: required,
-      },
-    },
-    shortCircuit: {
-      'outbound.http.head': required,
-      response: required,
-    },
+    response: DISPATCH_RESPONSE_SPEC,
+    shortCircuit: DISPATCH_SHORT_CIRCUIT_SPEC,
     execute: async (req, scope) => {
       const config = parseKimiCodeConfigFromSnapshot(req.upstream);
       const prepared = prepare(req, config);
@@ -149,24 +187,46 @@ const buildDispatchRequestStage = <Op extends KimiCodeOp>(
     },
   });
 
-export const createKimiCodeDispatchRequestStage = <Op extends KimiCodeStandardOp>(
-  op: Op,
-  prepare: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
-    config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, KimiCodeSelectionRejection<UpstreamProtocolError<Op>>>,
-): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  buildDispatchRequestStage(op, UPSTREAM_CLOSED_REQUEST, prepare);
-
 export const createKimiCodeAnthropicDispatchRequestStage = <Op extends KimiCodeAnthropicOp>(
   op: Op,
   prepare: (
-    req: PickSpec<KimiCodeAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
     config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, KimiCodeSelectionRejection<UpstreamProtocolError<Op>>>,
-): Step<KimiCodeAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  buildDispatchRequestStage(
-    op,
-    UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-    (req, config) => prepare({ ...req, anthropicBeta: readAnthropicBeta(req) }, config),
-  );
+  ) => Result<PreparedKimiCodeDispatch<Op>, OperationErrorResponse<UpstreamProtocolError<Op>>>,
+): Step<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<Op>, UpstreamServices> =>
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamRequest<'anthropicMessages'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).stage.step({
+    name: `kimi-code:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
+    request: {
+      needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+      provides: OUTBOUND_HTTP_PROVIDES,
+    },
+    response: DISPATCH_RESPONSE_SPEC,
+    shortCircuit: DISPATCH_SHORT_CIRCUIT_SPEC,
+    execute: async (req, scope) => {
+      const config = parseKimiCodeConfigFromSnapshot(req.upstream);
+      const prepared = prepare(req, config);
+      if (!prepared.ok) return prepared.error;
+
+      const { url, method, headers, body, resolvedModelId, armProbes, transformResponse } = prepared.value;
+      const res = await scope.next({
+        ...req,
+        'outbound.http.url': url,
+        'outbound.http.method': method,
+        'outbound.http.headers': headers,
+        'outbound.http.body': body,
+      });
+      if (armProbes) {
+        armKimiCodeProbesForHead(req.upstream, config, res['outbound.http.head'], scope);
+      }
+      const response = transformResponse === undefined ? res.response : transformResponse(res.response, scope);
+      return {
+        ...res,
+        response,
+        model: { ...req.model, upstreamModelId: resolvedModelId },
+      };
+    },
+  });

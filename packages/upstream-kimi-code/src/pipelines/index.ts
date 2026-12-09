@@ -1,47 +1,71 @@
 import type { KimiCodeUpstreamConfig } from '../config.ts';
-import { kimiCodeJsonHeaders, kimiCodeUrl } from '../fetch.ts';
+import { kimiCodeUrl } from '../fetch.ts';
 import {
   selectKimiCodeMessagesModel,
   selectKimiCodeOpenAIModel,
-  type KimiCodeSelectionRejection,
 } from '../model-selection.ts';
-import { kimiCodeMessagesWireBody } from '../speed.ts';
+import { kimiCodeJsonHeaders } from './lib/headers.ts';
 import { mapStreamResponse } from './lib/stream.ts';
 import {
   createKimiCodeAnthropicDispatchRequestStage,
   createKimiCodeDispatchRequestStage,
   type KimiCodeAnthropicOp,
-  type KimiCodeAnthropicRequest,
   type KimiCodeStandardOp,
   type PreparedKimiCodeDispatch,
 } from './stages/dispatch-request.ts';
-import { defineSpace, ok, type PickSpec, type Result } from '@floway-dev/pipeline';
-import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
+import { err, ok, type PickSpec, type Result, type Space } from '@floway-dev/pipeline';
+import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
+import { FAST_SERVICE_TIER, isFastServiceTier, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import {
   createDecodeProtocolResponseStage,
   createReadHttpResponseStage,
   createSendHttpStage,
+  protocolErrorResponse,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
-  type UpstreamOpBaseRequest,
+  upstreamOpSpaces,
+  type OperationErrorResponse,
+  type UpstreamBaseRequest,
+  type UpstreamOpMap,
   type UpstreamPipelineMap,
   type UpstreamProtocolError,
+  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
+const kimiCodeMessagesWireBody = <T extends { readonly speed?: unknown }>(body: T): Omit<T, 'speed'> | T => {
+  if (body.speed !== 'fast' && body.speed !== 'standard') return body;
+  const { speed: _speed, ...wireBody } = body;
+  return wireBody;
+};
+
+const openAIBadRequest = (message: string) =>
+  err(protocolErrorResponse<OpenAIErrorBody>(400, {
+    error: { type: 'invalid_request_error', message },
+  }));
+
+const anthropicBadRequest = (message: string) =>
+  err(protocolErrorResponse<AnthropicErrorBody>(400, {
+    type: 'error',
+    error: { type: 'invalid_request_error', message },
+  }));
+
 const composeKimiCodePipeline = <Op extends KimiCodeStandardOp>(
   op: Op,
   prepare: (
-    req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, KimiCodeSelectionRejection<UpstreamProtocolError<Op>>>,
+  ) => Result<PreparedKimiCodeDispatch<Op>, OperationErrorResponse<UpstreamProtocolError<Op>>>,
 ) =>
-  upstreamOpSpace(op).compose(`kimi-code:${UPSTREAM_OP_SLUG[op]}`, {
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`kimi-code:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -55,23 +79,24 @@ const composeKimiCodePipeline = <Op extends KimiCodeStandardOp>(
 const composeKimiCodeAnthropicPipeline = <Op extends KimiCodeAnthropicOp>(
   op: Op,
   prepare: (
-    req: PickSpec<KimiCodeAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
+    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
     config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, KimiCodeSelectionRejection<UpstreamProtocolError<Op>>>,
+  ) => Result<PreparedKimiCodeDispatch<Op>, OperationErrorResponse<UpstreamProtocolError<Op>>>,
 ) =>
-  defineSpace<KimiCodeAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().compose(
-    `kimi-code:${UPSTREAM_OP_SLUG[op]}`,
-    {
-      request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
-      stages: [
-        createKimiCodeAnthropicDispatchRequestStage(op, prepare),
-        createDecodeProtocolResponseStage(op),
-        createReadHttpResponseStage(),
-        createSendHttpStage(),
-      ],
-    },
-  );
+  (upstreamOpSpaces[op] as unknown as Space<
+    UpstreamRequest<'anthropicMessages'>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >).compose(`kimi-code:${UPSTREAM_OP_SLUG[op]}`, {
+    request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createKimiCodeAnthropicDispatchRequestStage(op, prepare),
+      createDecodeProtocolResponseStage(op),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
+    ],
+  });
 
 // Forward thinking and effort unchanged. Observed responses echo the id that
 // was requested, so neither this layer nor the caller can tell which model
@@ -90,7 +115,7 @@ export const kimiCodePipelines = {
     'openaiChatCompletions',
     ({ model, payload }, config) => {
       const selection = selectKimiCodeOpenAIModel(model, payload.service_tier);
-      if (!selection.ok) return selection;
+      if (!selection.ok) return openAIBadRequest(selection.error);
 
       const { modelId, lane } = selection.value;
       const fast = isFastServiceTier(payload.service_tier);
@@ -130,7 +155,7 @@ export const kimiCodePipelines = {
     'openaiResponses',
     ({ model, payload }, config) => {
       const selection = selectKimiCodeOpenAIModel(model, payload.service_tier);
-      if (!selection.ok) return selection;
+      if (!selection.ok) return openAIBadRequest(selection.error);
 
       const { modelId, lane } = selection.value;
       const fast = isFastServiceTier(payload.service_tier);
@@ -170,7 +195,7 @@ export const kimiCodePipelines = {
     ({ model, payload, anthropicBeta }, config) => {
       const speed = payload.speed;
       const selection = selectKimiCodeMessagesModel(model, speed);
-      if (!selection.ok) return selection;
+      if (!selection.ok) return anthropicBadRequest(selection.error);
 
       const { modelId } = selection.value;
       const wireBody = {
@@ -211,7 +236,7 @@ export const kimiCodePipelines = {
     'anthropicMessagesCountTokens',
     ({ model, payload, anthropicBeta }, config) => {
       const selection = selectKimiCodeMessagesModel(model, payload.speed);
-      if (!selection.ok) return selection;
+      if (!selection.ok) return anthropicBadRequest(selection.error);
 
       const wireBody = {
         ...kimiCodeMessagesWireBody(payload),

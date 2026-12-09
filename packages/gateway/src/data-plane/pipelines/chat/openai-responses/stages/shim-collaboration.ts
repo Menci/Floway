@@ -3,7 +3,7 @@ import {
   createClientEventRestorer,
   rewriteCollaborationShimPayload,
 } from '../lib/collaboration-shim.ts';
-import { ok, required, transformStream, type Result } from '@floway-dev/pipeline';
+import { carryResources, ok, required, transformStream, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamStreamError } from '@floway-dev/upstream';
 
@@ -51,16 +51,12 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
 
     const stream = res.response.value;
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
-    const wrappedStream = transformStream(scope, stream, (reader, producer) =>
+    const wrappedStream = transformStream(scope, stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
-            if (producer.disposeSignal.aborted) return;
             if (!item.ok) {
               yield item;
-              while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
-                // Drain to native EOF so egress metering/performance settle cleanly.
-              }
               return;
             }
             const restored = restoreEvent(item.value);
@@ -73,7 +69,7 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
 
     return {
       ...res,
-      response: ok(wrappedStream),
+      response: carryResources(ok(wrappedStream), wrappedStream),
     };
   },
 });

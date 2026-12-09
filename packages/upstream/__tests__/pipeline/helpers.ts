@@ -1,5 +1,6 @@
 import type { UpstreamModel } from '../../src/model.ts';
-import type { UpstreamServices, UpstreamSnapshot } from '../../src/pipeline/space.ts';
+import type { UpstreamServices } from '../../src/pipeline/space.ts';
+import type { UpstreamSnapshot } from '../../src/record.ts';
 import type { UpstreamRuntimeRepo } from '../../src/repo.ts';
 import { directFetcher } from '@floway-dev/http';
 import {
@@ -51,7 +52,7 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
 
 export interface RunPipelineOptions<Res> {
   readonly signal?: AbortSignal;
-  readonly onResponse?: (response: Res, host: HostScope) => void | Promise<void>;
+  readonly onResponse?: (response: Res, host: HostScope, cancel: () => void) => void | Promise<void>;
 }
 
 export interface RunPipelineResult<Res> {
@@ -76,15 +77,22 @@ export const runPipeline = async <Req, Res, S>(
   });
 
   let call: Promise<Res> | null = null;
+  let callCancelled = false;
+  const cancelCall = (): void => {
+    if (call !== null && !callCancelled) {
+      callCancelled = true;
+      host.cancel(call);
+    }
+  };
   let response!: Res;
   let completed = false;
   try {
     call = host.run(compiled, request, services);
     response = await call;
-    if (options.onResponse !== undefined) await options.onResponse(response, host);
+    if (options.onResponse !== undefined) await options.onResponse(response, host, cancelCall);
     completed = true;
   } finally {
-    if (call !== null) host.cancel(call);
+    cancelCall();
     if (completed) {
       host.close();
     } else {
@@ -118,7 +126,7 @@ export const runTerminalStage = async <
   readonly request: PickSpec<Req, ReqSpec>;
   readonly services: S;
   readonly signal?: AbortSignal;
-  readonly onResponse?: (response: PickSpec<Res, ResSpec>, host: HostScope) => void | Promise<void>;
+  readonly onResponse?: (response: PickSpec<Res, ResSpec>, host: HostScope, cancel: () => void) => void | Promise<void>;
 }): Promise<RunPipelineResult<PickSpec<Res, ResSpec>>> => {
   const pipeline = options.space.compose(`test:${options.stage.name}`, {
     request: options.requestSpec,

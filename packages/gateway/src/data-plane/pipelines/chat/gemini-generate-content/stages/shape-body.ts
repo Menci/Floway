@@ -4,6 +4,7 @@ import {
   shapeGeminiTranslatedPayload,
 } from '../lib/shape.ts';
 import {
+  carryResources,
   ok,
   required,
   transformStream,
@@ -31,10 +32,9 @@ export const suppressThoughtPartsStream = <S>(
   scope: StageScope<S>,
   source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
 ): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
     try {
       for await (const item of reader) {
-        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           yield item;
           return;
@@ -91,9 +91,10 @@ export const shapeGeminiGenerateContentBodyStage = gatewayCoreSpaces.geminiGener
       return res;
     }
 
+    const suppressed = suppressThoughtPartsStream(scope, res.response.value);
     return {
       ...res,
-      response: ok(suppressThoughtPartsStream(scope, res.response.value)),
+      response: carryResources(ok(suppressed), suppressed),
     };
   },
 });

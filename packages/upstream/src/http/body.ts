@@ -44,6 +44,9 @@ export const formatBufferedBodySnippet = (
   return text;
 };
 
+// Lossless HTTP body decoding preserving raw JSON numbers (`JSON.rawJSON`) so
+// parsed HTTP bodies never carry raw `Uint8Array` blobs and impose no synthetic
+// response-size cap.
 export const parseBufferedHttpBody = (
   input: Uint8Array | string | null,
   contentType?: string | null,

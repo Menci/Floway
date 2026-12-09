@@ -5,20 +5,36 @@ import type { Resource, StageScope } from '@floway-dev/pipeline-core';
 
 declare const STREAM_BRAND: unique symbol;
 
-const STREAM_DISPOSED = Symbol('floway.pipeline.streamDisposed');
-
-export type StreamScope<S = unknown, Next = never, To = never> = StageScope<S, Next, To> & {
-  readonly disposeSignal: AbortSignal;
-};
-
-type StreamScopeOf<TScope extends StageScope<any>> = TScope & {
-  readonly disposeSignal: AbortSignal;
-};
-
 export interface StreamReader<out T, out E = never> extends AsyncIterableIterator<Result<T, E>> {
   discard(): void;
 }
 
+// `Stream<T, E>` intentionally has ONE cancellation channel (`scope.signal`),
+// starts its producer lazily on first pull, drains to native `{ done: true }`
+// on `dispose()`, and NEVER calls `iterator.return()` or exposes a secondary
+// `disposeSignal`.
+//
+// Why this holds:
+// - Every abandonment of a live I/O-backed stream in our architecture cancels
+//   the owning call (`host.cancel(call)`, `scope.cancel(call)`, or abnormal
+//   stage exit via `cleanupScopeAbnormalExit`), which aborts `scope.signal`
+//   synchronously before `dispose()` drains. Leaf I/O checks `producer.signal`
+//   and cancels immediately with zero extra reads; streams that already reached
+//   protocol completion close to EOF naturally.
+// - Avoiding `iterator.return()` and secondary disposal signals keeps every
+//   producer free of hidden exit jumps at every `yield`, ensures `finally`
+//   blocks run on one predictable path, and prevents internal cancellation
+//   sentinels from leaking into stage `catch` blocks.
+// - Stream `Err` values represent transport, framing, parse, premature-EOF, or
+//   abort faults; valid protocol wire error events remain `Ok` items, and
+//   `throw` inside a producer unconditionally panics.
+//
+// If this looks wrong — e.g. if discarding a stream appears to keep draining an
+// open remote socket or hang — it is far more likely that calling business code
+// violated the call-cancellation contract (discarding a live stream without
+// cancelling its owning call) or that the call chain was misread. Verify the
+// business caller before changing `Stream` to add `iterator.return()` or a
+// second cancellation signal.
 export interface Stream<out T, out E = never> extends Resource<StreamReader<T, E>> {
   readonly [STREAM_BRAND]: () => readonly [T, E];
 }
@@ -34,116 +50,63 @@ export const isStream = (value: unknown): value is Stream<unknown, unknown> =>
 const buildStream = <
   Item extends Result<any, any>,
   TScope extends StageScope<any>,
-  TIn = never,
-  EIn = never,
 >(
   scope: TScope,
-  source: Stream<TIn, EIn> | null,
-  makeIterable: (
-    producer: StreamScopeOf<TScope>,
-    sourceReader: StreamReader<TIn, EIn> | null,
-  ) => AsyncIterable<Item>,
+  movedSource: Resource<unknown> | null,
+  makeIterable: (producer: TScope) => AsyncIterable<Item>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> => {
   type T = ResultOk<Item>;
   type E = ResultErr<Item>;
 
   const resource = scope.createResource<StreamReader<T, E>>({
-    ...(source === null ? {} : { move: [source] }),
+    ...(movedSource === null ? {} : { move: [movedSource] }),
     setup: ({ scope: childScope, control, assertValue }) => {
-      const disposeController = new AbortController();
-      const streamScope: StreamScopeOf<TScope> = Object.create(childScope, {
-        disposeSignal: { value: disposeController.signal, enumerable: true },
-      });
-
       let iterator: AsyncIterator<Item> | null = null;
       let queue: Promise<void> = Promise.resolve();
-      let started = false;
-      let pendingPulls = 0;
-      let sourceInFlightPulls = 0;
       let terminalErrSeen = false;
       let done = false;
       let panicked = false;
       let panicError: unknown;
       let discarded = false;
-      let disposeStarted = false;
-
-      const rawSourceReader = source === null ? null : childScope.open(source);
-      let wrappedSourceReader: StreamReader<TIn, EIn> | null = null;
-      if (rawSourceReader !== null) {
-        const sourceProxy: StreamReader<TIn, EIn> = {
-          next: async () => {
-            if (discarded) throw STREAM_DISPOSED;
-            sourceInFlightPulls += 1;
-            try {
-              const step = await rawSourceReader.next();
-              if (discarded && step.done) throw STREAM_DISPOSED;
-              return step;
-            } finally {
-              sourceInFlightPulls -= 1;
-            }
-          },
-          return: () => Promise.resolve({ done: true as const, value: undefined }),
-          discard: () => { rawSourceReader.discard(); },
-          [Symbol.asyncIterator]() { return sourceProxy; },
-        };
-        wrappedSourceReader = sourceProxy;
-      }
-
-      // Invoke factory eagerly inside setup so leaf I/O producers can bind
-      // disposeSignal listeners before the first pull (O(1) unopened disposal).
-      let iterable: AsyncIterable<Item>;
-      try {
-        iterable = makeIterable(streamScope, wrappedSourceReader);
-      } catch (error) {
-        disposeController.abort();
-        rawSourceReader?.discard();
-        throw error;
-      }
+      let drainStarted = false;
 
       const ensureIterator = (): AsyncIterator<Item> => {
-        iterator ??= iterable[Symbol.asyncIterator]();
+        iterator ??= makeIterable(childScope as TScope)[Symbol.asyncIterator]();
         return iterator;
       };
 
-      const pullOnce = async (): Promise<IteratorResult<Result<T, E>, undefined>> => {
-        try {
-          if (panicked) {
-            throw new Error('Stream has already panicked', { cause: panicError });
-          }
-          if (done) return { done: true, value: undefined };
+      const pullOnce = async (isDrain: boolean): Promise<IteratorResult<Result<T, E>, undefined>> => {
+        if (panicked) {
+          if (isDrain) return { done: true, value: undefined };
+          throw new Error('Stream has already panicked', { cause: panicError });
+        }
+        if (done) return { done: true, value: undefined };
 
-          try {
-            const step = await ensureIterator().next();
-            if (step.done) {
-              done = true;
-              if (!discarded) control.finish();
-              return { done: true, value: undefined };
-            }
-            if (terminalErrSeen) {
-              throw new Error('Stream yielded a value after terminal Err');
-            }
-            if (!isResult(step.value)) {
-              throw new Error('Stream must yield Result values created with ok() or err()');
-            }
-            if (!step.value.ok) {
-              terminalErrSeen = true;
-              control.settle();
-            }
-            if (assertValue !== null) assertValue(step.value);
-            return { done: false, value: step.value as Result<T, E> };
-          } catch (error) {
-            if (error === STREAM_DISPOSED) {
-              done = true;
-              return { done: true, value: undefined };
-            }
-            panicked = true;
-            panicError = error;
+        try {
+          const step = await ensureIterator().next();
+          if (step.done) {
             done = true;
-            control.fail();
-            throw error;
+            control.finish();
+            return { done: true, value: undefined };
           }
-        } finally {
-          pendingPulls -= 1;
+          if (terminalErrSeen) {
+            throw new Error('Stream yielded a value after terminal Err');
+          }
+          if (!isResult(step.value)) {
+            throw new Error('Stream must yield Result values created with ok() or err()');
+          }
+          if (!step.value.ok) {
+            terminalErrSeen = true;
+            control.settle();
+          }
+          if (assertValue !== null && !isDrain) assertValue(step.value);
+          return { done: false, value: step.value as Result<T, E> };
+        } catch (error) {
+          panicked = true;
+          panicError = error;
+          done = true;
+          control.fail();
+          throw error;
         }
       };
 
@@ -154,9 +117,7 @@ const buildStream = <
               if (discarded) {
                 return Promise.reject(new Error('Cannot read from StreamReader: custody has ended'));
               }
-              started = true;
-              pendingPulls += 1;
-              const stepPromise = queue.then(() => pullOnce());
+              const stepPromise = queue.then(() => pullOnce(false));
               queue = stepPromise.then(() => {}, () => {});
               return stepPromise;
             },
@@ -168,42 +129,20 @@ const buildStream = <
         },
         dispose: () => {
           discarded = true;
-          if (disposeStarted) return;
-          disposeStarted = true;
+          if (drainStarted) return;
+          drainStarted = true;
           if (done) return;
-
-          disposeController.abort();
-
-          if (!started) {
-            done = true;
-            rawSourceReader?.discard();
-            return;
-          }
-
-          // Break nested transformStream mid-pull deadlocks by discarding the
-          // upstream source before waiting on our own serialized pull queue.
-          if (pendingPulls > 0 || sourceInFlightPulls > 0) {
-            rawSourceReader?.discard();
-          }
-
-          const teardown = queue.then(async () => {
-            try {
-              if (done) return;
-              done = true;
-              await iterator?.return?.();
-            } catch (error) {
-              if (error !== STREAM_DISPOSED) {
-                panicked = true;
-                panicError = error;
-                control.fail();
-                throw error;
-              }
-            } finally {
-              rawSourceReader?.discard();
+          // Drain through the single normal exit path (no `iterator.return()`);
+          // active leaf I/O is interrupted by `scope.signal` when the owning
+          // call is cancelled.
+          const drain = queue.then(async () => {
+            while (!done) {
+              const step = await pullOnce(true);
+              if (step.done) break;
             }
           });
-          queue = teardown.then(() => {}, () => {});
-          return teardown;
+          queue = drain.then(() => {}, () => {});
+          return drain;
         },
       };
     },
@@ -218,9 +157,9 @@ export const createStream = <
   TScope extends StageScope<any> = StageScope<any>,
 >(
   scope: TScope,
-  factory: (producer: StreamScopeOf<TScope>) => AsyncIterable<Item>,
+  factory: (producer: TScope) => AsyncIterable<Item>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> =>
-  buildStream(scope, null, producer => factory(producer));
+  buildStream(scope, null, factory);
 
 export const transformStream = <
   TIn,
@@ -230,6 +169,6 @@ export const transformStream = <
 >(
   scope: TScope,
   source: Stream<TIn, EIn>,
-  factory: (reader: StreamReader<TIn, EIn>, producer: StreamScopeOf<TScope>) => AsyncIterable<Item>,
+  factory: (reader: StreamReader<TIn, EIn>, producer: TScope) => AsyncIterable<Item>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> =>
-  buildStream(scope, source, (producer, reader) => factory(reader!, producer));
+  buildStream(scope, source, producer => factory(producer.open(source), producer));

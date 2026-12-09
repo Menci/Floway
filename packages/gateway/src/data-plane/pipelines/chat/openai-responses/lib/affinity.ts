@@ -354,7 +354,7 @@ export const wrapOpenAIResponsesAffinityStream = (
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
-  transformStream(scope, source, (reader, producer) =>
+  transformStream(scope, source, reader =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       const { wrapItem, wrapResult } = createNaturalItemWrapper(options);
       const syntheticCarriers = new Map<string, Promise<string>>();
@@ -478,7 +478,6 @@ export const wrapOpenAIResponsesAffinityStream = (
 
       try {
         for await (const item of reader) {
-          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;

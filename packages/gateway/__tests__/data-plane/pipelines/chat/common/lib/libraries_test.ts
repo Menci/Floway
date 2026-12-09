@@ -29,7 +29,17 @@ import {
   makeTestCandidate,
   TEST_SERVER_SECRET,
 } from '../../../common/test-fixtures.ts';
-import { compile, createHostScope, createStream, defineSpace, err, ok, required, type Result } from '@floway-dev/pipeline';
+import {
+  compile,
+  createHostScope,
+  createStream,
+  defineSpace,
+  err,
+  ok,
+  required,
+  type Result,
+  type Stream,
+} from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -91,18 +101,18 @@ describe('chat/common domain libraries', () => {
     expect(gemUpdated.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: 'MEDIUM' });
   });
 
-  it('stream-compatibility uses readonly FlagId[], serializes interleaved Streams, and handles early disposal cleanly', async () => {
+  it('stream-compatibility uses readonly FlagId[], serializes interleaved Streams, and handles early cancellation cleanly', async () => {
     expect(shouldSerializeStreamItems(['serialize-stream-items'], 'openaiResponses', null)).toBe(true);
     expect(shouldSerializeStreamItems([], 'anthropicMessages', 'Anthropic/JS 0.131.0')).toBe(true);
     expect(shouldSerializeStreamItems([], 'openaiResponses', 'Anthropic/JS 0.131.0')).toBe(false);
 
-    const space = defineSpace<Record<never, never>, { anth: unknown; resp: unknown; disposed: unknown }, Record<never, never>>();
+    const space = defineSpace<Record<never, never>, { anth: unknown; resp: unknown }, Record<never, never>>();
     const pipeline = space.compose('test:serialize-streams', {
       request: {},
-      response: { anth: required, resp: required, disposed: required },
+      response: { anth: required, resp: required },
       stages: [space.stage.terminal({
         name: 'test:serialize-streams',
-        response: { anth: required, resp: required, disposed: required },
+        response: { anth: required, resp: required },
         execute: async (_req, scope) => {
           const anthSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
@@ -118,16 +128,6 @@ describe('chat/common domain libraries', () => {
             yield ok({ type: 'response.output_item.done' as const, output_index: 1, sequence_number: 3, item: { id: 'i1', type: 'message' as const, role: 'assistant' as const, status: 'completed' as const, content: [] } });
           })());
 
-          const releaseDisposed: { fn?: () => void } = {};
-          const bufferedSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
-            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
-            yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
-            await new Promise<void>(resolve => {
-              releaseDisposed.fn = resolve;
-              producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
-            });
-          })());
-
           const anthOut: AnthropicMessagesStreamEventEx[] = [];
           for await (const item of scope.open(serializeAnthropicMessagesStream(scope, anthSource, true))) {
             if (item.ok) anthOut.push(item.value);
@@ -137,17 +137,9 @@ describe('chat/common domain libraries', () => {
             if (item.ok) respOut.push(item.value);
           }
 
-          const disposedReader = scope.open(serializeAnthropicMessagesStream(scope, bufferedSource, true));
-          const firstBuffered = await disposedReader.next();
-          const secondPull = disposedReader.next();
-          disposedReader.discard();
-          releaseDisposed.fn?.();
-          await secondPull.catch(() => {});
-
           return {
             anth: anthOut,
             resp: respOut,
-            disposed: !firstBuffered.done && firstBuffered.value.ok ? firstBuffered.value.value.type : null,
           };
         },
       })],
@@ -158,6 +150,65 @@ describe('chat/common domain libraries', () => {
     const res = await call;
     host.cancel(call);
     host.close();
+
+    let markPullSuspended!: () => void;
+    const pullSuspended = new Promise<void>(resolve => { markPullSuspended = resolve; });
+    const cancelSpace = defineSpace<
+      Record<never, never>,
+      { stream: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> },
+      Record<never, never>
+    >();
+    const cancelPipeline = cancelSpace.compose('test:serialize-streams-cancel', {
+      request: {},
+      response: { stream: required },
+      stages: [cancelSpace.stage.terminal({
+        name: 'test:serialize-streams-cancel',
+        response: { stream: required },
+        execute: async (_req, scope) => {
+          const bufferedSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
+            if (!producer.signal.aborted) {
+              await new Promise<void>(resolve => {
+                markPullSuspended();
+                producer.signal.addEventListener('abort', () => resolve(), { once: true });
+              });
+            }
+          })());
+          return {
+            stream: serializeAnthropicMessagesStream(scope, bufferedSource, true),
+          };
+        },
+      })],
+    });
+
+    const cancelBg: Promise<unknown>[] = [];
+    const cancelHost = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: p => { cancelBg.push(p); },
+    });
+    const cancelCall = cancelHost.run(compile(cancelPipeline), {}, {});
+    let cancelled = false;
+    let firstBufferedType: string | null = null;
+    let secondDone = false;
+    try {
+      const cancelRes = await cancelCall;
+      const reader = cancelHost.open(cancelRes.stream);
+      const firstBuffered = await reader.next();
+      firstBufferedType = !firstBuffered.done && firstBuffered.value.ok ? firstBuffered.value.value.type : null;
+      const secondPull = reader.next();
+      await pullSuspended;
+      cancelHost.cancel(cancelCall);
+      cancelled = true;
+      reader.discard();
+      const second = await secondPull;
+      secondDone = second.done === true;
+    } finally {
+      if (!cancelled) cancelHost.cancel(cancelCall);
+      cancelHost.close();
+    }
+    const cancelSettled = await Promise.allSettled(cancelBg);
+    expect(cancelSettled.every(result => result.status === 'fulfilled')).toBe(true);
 
     const anthEvents = res.anth as Array<{ type: string; index?: number }>;
     expect(anthEvents.map(e => `${e.type}:${e.index}`)).toEqual([
@@ -175,7 +226,8 @@ describe('chat/common domain libraries', () => {
       'response.output_item.added:1:2',
       'response.output_item.done:1:3',
     ]);
-    expect(res.disposed).toBe('content_block_start');
+    expect(firstBufferedType).toBe('content_block_start');
+    expect(secondDone).toBe(true);
   });
 
   it('first-output-token, target-picker, and translated-count-tokens work across chat protocols', () => {

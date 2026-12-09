@@ -12,7 +12,7 @@ import {
   parseSseEvents,
   seedUpstreamModel,
 } from '../../fixtures.ts';
-import { createStream, err, ok, type Result } from '@floway-dev/pipeline';
+import { carryResources, createStream, err, ok, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
@@ -416,7 +416,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
                 })());
                 return {
                   'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-                  response: ok(stream),
+                  response: carryResources(ok(stream), stream),
                 };
               },
             }),
