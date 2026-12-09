@@ -577,9 +577,10 @@ export interface UpstreamModelsRepo {
   }>;
   listAddressableIdsForUpstreams(upstreamIds: readonly string[]): Promise<{
     readonly upstreamId: string;
+    readonly modelId: string;
     readonly addressableId: string;
   }[]>;
-  countListedByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>>;
+  countActiveByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>>;
   listByUpstream(upstreamId: string, options?: { readonly source?: UpstreamModelSource }): Promise<UpstreamModelEntry[]>;
   getByKey(upstreamId: string, modelId: string, kind: ModelKind): Promise<UpstreamModel | null>;
   listManualModels(upstreamId: string): Promise<UpstreamModelConfig[]>;

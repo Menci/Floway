@@ -238,7 +238,6 @@ const en = {
       },
       errors: {
         missing: 'That upstream no longer exists.',
-        models: 'Model counts are unavailable: {{message}}',
         toggle: 'Could not update availability: {{message}}',
         reorder: 'Could not update routing priority: {{message}} {{sync}}',
         delete: 'Could not delete upstream: {{message}}',

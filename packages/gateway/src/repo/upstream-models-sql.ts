@@ -107,13 +107,6 @@ const parseModelPrefixColumns = (
   }
 };
 
-const listedMultiplier = (prefix: string | null, listed: string | null): number => {
-  if (prefix === null) return 1;
-  if (listed === 'both') return 2;
-  if (listed === 'none') return 0;
-  return 1;
-};
-
 const parseModelsCacheState = (row: {
   id: string;
   models_cache_revision: number | null;
@@ -1010,6 +1003,7 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
 
   async listAddressableIdsForUpstreams(upstreamIds: readonly string[]): Promise<{
     readonly upstreamId: string;
+    readonly modelId: string;
     readonly addressableId: string;
   }[]> {
     const uniqueIds = [...new Set(upstreamIds)];
@@ -1035,23 +1029,23 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
       model_prefix_addressable: string | null;
     }>();
 
-    const out: { readonly upstreamId: string; readonly addressableId: string }[] = [];
+    const out: { readonly upstreamId: string; readonly modelId: string; readonly addressableId: string }[] = [];
     for (const row of results) {
       if (row.model_prefix === null) {
-        out.push({ upstreamId: row.upstream_id, addressableId: row.model_id });
+        out.push({ upstreamId: row.upstream_id, modelId: row.model_id, addressableId: row.model_id });
         continue;
       }
       if (row.model_prefix_addressable === 'unprefixed' || row.model_prefix_addressable === 'both') {
-        out.push({ upstreamId: row.upstream_id, addressableId: row.model_id });
+        out.push({ upstreamId: row.upstream_id, modelId: row.model_id, addressableId: row.model_id });
       }
       if (row.model_prefix_addressable === 'prefixed' || row.model_prefix_addressable === 'both') {
-        out.push({ upstreamId: row.upstream_id, addressableId: `${row.model_prefix}${row.model_id}` });
+        out.push({ upstreamId: row.upstream_id, modelId: row.model_id, addressableId: `${row.model_prefix}${row.model_id}` });
       }
     }
     return out;
   }
 
-  async countListedByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>> {
+  async countActiveByUpstream(upstreamIds?: readonly string[]): Promise<Map<string, number | null>> {
     if (upstreamIds?.length === 0) return new Map();
     const whereSql = upstreamIds !== undefined
       ? ' WHERE u.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))'
@@ -1062,8 +1056,6 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
         `SELECT
            u.id,
            u.models_cache_fetched_at,
-           u.model_prefix,
-           u.model_prefix_listed,
            (
              SELECT COUNT(DISTINCT m.model_id)
              FROM upstream_models m
@@ -1076,8 +1068,6 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
       .all<{
       id: string;
       models_cache_fetched_at: number | null;
-      model_prefix: string | null;
-      model_prefix_listed: string | null;
       active_model_count: number;
     }>();
 
@@ -1085,9 +1075,9 @@ export class SqlUpstreamModelsRepo implements UpstreamModelsRepo {
     for (const row of results) {
       counts.set(
         row.id,
-        row.models_cache_fetched_at === null
+        row.models_cache_fetched_at === null && row.active_model_count === 0
           ? null
-          : row.active_model_count * listedMultiplier(row.model_prefix, row.model_prefix_listed),
+          : row.active_model_count,
       );
     }
     return counts;

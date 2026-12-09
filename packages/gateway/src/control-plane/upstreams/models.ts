@@ -30,7 +30,7 @@ export const fetchSavedModels = async (c: AuthedContext<'/:id/list-models'>) => 
     }
     const [refreshed, counts] = await Promise.all([
       repo.upstreams.getById(id),
-      repo.upstreamModels.countListedByUpstream([id]),
+      repo.upstreamModels.countActiveByUpstream([id]),
     ]);
     if (refreshed?.version !== result.version) {
       return c.json({ error: 'Upstream changed during models refresh' }, 409);
@@ -43,7 +43,7 @@ export const fetchSavedModels = async (c: AuthedContext<'/:id/list-models'>) => 
     if (!(e instanceof UpstreamModelsUnavailableError) && !isModelsRefreshConfigurationError(e) && !malformedConfigResponse(e)) throw e;
     const [afterFailure, counts] = await Promise.all([
       repo.upstreams.getById(id),
-      repo.upstreamModels.countListedByUpstream([id]),
+      repo.upstreamModels.countActiveByUpstream([id]),
     ]);
     if (afterFailure === null || afterFailure.version !== target.version) {
       return c.json({ error: 'Upstream changed during models refresh' }, 409);

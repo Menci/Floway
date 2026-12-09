@@ -12,8 +12,8 @@ const data: ScopeExpressionData = {
   users: [{ id: 2, username: 'alice', isAdmin: false, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [] }],
   groups: [{ hue: 120, id: 3, name: 'operators', createdAt: '', deletedAt: null, memberIds: [2] }],
   upstreams: [
-    { id: 'up_a', name: 'Copilot', kind: 'copilot', enabled: true, hue: 210, cachedModelCount: 2 },
-    { id: 'up_b', name: 'vLLM', kind: 'custom', enabled: true, hue: 30, cachedModelCount: 0 },
+    { id: 'up_a', name: 'Copilot', kind: 'copilot', enabled: true, hue: 210, modelCount: 2 },
+    { id: 'up_b', name: 'vLLM', kind: 'custom', enabled: true, hue: 30, modelCount: 0 },
   ],
   models: [
     { id: 'gpt-5', display_name: 'GPT-5', upstreams: [{ id: 'up_a', name: 'Copilot', kind: 'copilot', hue: 210 }] },

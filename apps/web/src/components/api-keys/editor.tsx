@@ -8,7 +8,7 @@ import { RetentionField, parsedRetention, type RetentionValue } from './retentio
 import { keySourceFields, keyWriteBody, refineKeySource, type KeySource } from './source';
 import { KeySourceControl } from './source-field';
 import { api, callApi } from '../../api/client';
-import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
+import type { ApiKey, UpstreamOption } from '../../api/types';
 import { fluentComponents } from '../../fluent';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { DialogShell } from '../ui/dialog-shell';
@@ -41,7 +41,6 @@ interface KeyDialogCommonProps {
   onOpenChange: (open: boolean) => void;
   open: boolean;
   onSaved: (key: ApiKey) => Promise<void>;
-  models: ControlPlaneModel[];
   upstreams: UpstreamOption[];
 }
 
@@ -51,7 +50,7 @@ type KeyDialogProps = KeyDialogCommonProps & (
 );
 
 export function KeyDialog(props: KeyDialogProps) {
-  const { mode, models, onOpenChange, onSaved, upstreams } = props;
+  const { mode, onOpenChange, onSaved, upstreams } = props;
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const isCreate = mode === 'create';
@@ -192,7 +191,6 @@ export function KeyDialog(props: KeyDialogProps) {
         available={upstreams}
         disabled={saving}
         ids={values.upstreamIds}
-        models={models}
         override={values.upstreamOverride}
         onChange={next => {
           setValue('upstreamOverride', next.override);

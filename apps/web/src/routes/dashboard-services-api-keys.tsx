@@ -183,7 +183,6 @@ export default function DashboardServicesApiKeys({ loaderData }: Route.Component
         {editorDialog.invocation?.value.kind === 'create' && <KeyDialog
           open={editorDialog.isOpen}
           key={editorDialog.invocation.key}
-          models={models}
           mode="create"
           onOpenChange={open => { if (!open) editorDialog.close(); }}
           onSaved={async key => { await refresh(); selectKey(key.id); }}
@@ -193,7 +192,6 @@ export default function DashboardServicesApiKeys({ loaderData }: Route.Component
           open={editorDialog.isOpen}
           apiKey={editorDialog.invocation.value.apiKey}
           key={editorDialog.invocation.key}
-          models={models}
           mode="edit"
           onOpenChange={open => { if (!open) editorDialog.close(); }}
           onSaved={refresh}
