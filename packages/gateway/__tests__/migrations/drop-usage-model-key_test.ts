@@ -32,9 +32,14 @@ test('migration 0106 drops usage.model_key and usage_requests.model_key while fo
         --   0.05 + 0.05 = 0.1 (trailing zero stripped, leading 0 preserved)
         --   0.005 + 0.005 = 0.01 (internal zero after decimal preserved)
         --   0 + 0 = 0
-        --   999999999 + 1 = 1000000000 (base-10^9 limb carry)
+        --   999999999 + 1 = 1000000000 (fast-path integer carry; also tests 12-digit boundary)
+        --   999999999999 + 1 = 1000000000000 (12-digit fast-path ceiling)
+        --   1000000000000 + 1 = 1000000000001 (13-digit fallback to exact base-10^9 CTE)
         --   9223372036854775807 + 9223372036854775807 = 18446744073709551614 (above 64-bit signed max)
+        --   99999999999999999999 + 1 = 100000000000000000000 (20 digits; verifies TOTAL never overflows)
         --   10 + 0.000000000001 = 10.000000000001 (mixed integer and high-precision fraction)
+        --   empty-string upstream folds with NULL upstream into NULL
+        --   non-NULL price with higher rowid wins even when multi-digit rowid crosses 9 -> 10
         INSERT INTO usage (key_id, model, upstream, model_key, hour, pricing_selector, metric, quantity, unit_price) VALUES
           ('key-2', 'audio-strip-dot', 'up_custom', 'wire-a', '2026-10-01T00', '{}', 'input_audio_seconds', '12.5', '0.0001'),
           ('key-2', 'audio-strip-dot', 'up_custom', 'wire-b', '2026-10-01T00', '{}', 'input_audio_seconds', '0.5', NULL),
@@ -46,8 +51,14 @@ test('migration 0106 drops usage.model_key and usage_requests.model_key while fo
           ('key-2', 'zeros', 'up_custom', 'wire-b', '2026-10-01T00', '{}', 'input_tokens', '0', '0.0002'),
           ('key-2', 'limb-carry', 'up_custom', 'wire-a', '2026-10-01T00', '{}', 'input_tokens', '999999999', '0.0001'),
           ('key-2', 'limb-carry', 'up_custom', 'wire-b', '2026-10-01T00', '{}', 'input_tokens', '1', '0.0001'),
+          ('key-2', 'fast-ceiling', 'up_custom', 'wire-a', '2026-10-01T00', '{}', 'input_tokens', '999999999999', '0.0009'),
+          ('key-2', 'fast-ceiling', 'up_custom', 'wire-b', '2026-10-01T00', '{}', 'input_tokens', '1', '0.0001'),
+          ('key-2', 'slow-threshold', 'up_custom', 'wire-a', '2026-10-01T00', '{}', 'input_tokens', '1000000000000', '0.0009'),
+          ('key-2', 'slow-threshold', 'up_custom', 'wire-b', '2026-10-01T00', '{}', 'input_tokens', '1', '0.0001'),
           ('key-2', 'big-int', 'up_custom', 'wire-a', '2026-10-01T00', '{}', 'input_tokens', '9223372036854775807', '0.0001'),
           ('key-2', 'big-int', 'up_custom', 'wire-b', '2026-10-01T00', '{}', 'input_tokens', '9223372036854775807', '0.0001'),
+          ('key-2', 'twenty-digits', NULL, 'wire-a', '2026-10-01T00', '{}', 'input_tokens', '99999999999999999999', '0.0001'),
+          ('key-2', 'twenty-digits', '', 'wire-b', '2026-10-01T00', '{}', 'input_tokens', '1', '0.0002'),
           ('key-2', 'mixed-scale', 'up_custom', 'wire-a', '2026-10-01T00', '{}', 'input_audio_seconds', '10', '0.0001'),
           ('key-2', 'mixed-scale', 'up_custom', 'wire-b', '2026-10-01T00', '{}', 'input_audio_seconds', '0.000000000001', '0.0001');
 
@@ -80,8 +91,11 @@ test('migration 0106 drops usage.model_key and usage_requests.model_key while fo
     { key_id: 'key-2', model: 'audio-strip-dot', upstream: 'up_custom', pricing_selector: '{}', metric: 'input_audio_seconds', quantity: '13', unit_price: '0.0001' },
     { key_id: 'key-2', model: 'audio-sub-one', upstream: 'up_custom', pricing_selector: '{}', metric: 'input_audio_seconds', quantity: '0.1', unit_price: '0.0002' },
     { key_id: 'key-2', model: 'big-int', upstream: 'up_custom', pricing_selector: '{}', metric: 'input_tokens', quantity: '18446744073709551614', unit_price: '0.0001' },
+    { key_id: 'key-2', model: 'fast-ceiling', upstream: 'up_custom', pricing_selector: '{}', metric: 'input_tokens', quantity: '1000000000000', unit_price: '0.0001' },
     { key_id: 'key-2', model: 'limb-carry', upstream: 'up_custom', pricing_selector: '{}', metric: 'input_tokens', quantity: '1000000000', unit_price: '0.0001' },
     { key_id: 'key-2', model: 'mixed-scale', upstream: 'up_custom', pricing_selector: '{}', metric: 'input_audio_seconds', quantity: '10.000000000001', unit_price: '0.0001' },
+    { key_id: 'key-2', model: 'slow-threshold', upstream: 'up_custom', pricing_selector: '{}', metric: 'input_tokens', quantity: '1000000000001', unit_price: '0.0001' },
+    { key_id: 'key-2', model: 'twenty-digits', upstream: null, pricing_selector: '{}', metric: 'input_tokens', quantity: '100000000000000000000', unit_price: '0.0002' },
     { key_id: 'key-2', model: 'zeros', upstream: 'up_custom', pricing_selector: '{}', metric: 'input_tokens', quantity: '0', unit_price: '0.0002' },
   ]);
 
@@ -97,7 +111,7 @@ test('migration 0106 drops usage.model_key and usage_requests.model_key while fo
   expect(() => db.prepare("INSERT INTO usage (key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price) VALUES ('key-1', 'gpt-5.4', NULL, '2026-10-01T00', '{}', 'input_tokens', '1', NULL)").run()).toThrow();
   expect(() => db.prepare("INSERT INTO usage_requests (key_id, model, upstream, hour, pricing_selector, requests) VALUES ('key-1', 'gpt-5.4', NULL, '2026-10-01T00', '{}', 1)").run()).toThrow();
 
-  const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_usage%' ORDER BY name").all() as { name: string }[]).map(row => row.name);
+  const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' AND tbl_name IN ('usage', 'usage_requests') ORDER BY name").all() as { name: string }[]).map(row => row.name);
   expect(indexes).toEqual([
     'idx_usage_metric_hour',
     'idx_usage_metric_identity',

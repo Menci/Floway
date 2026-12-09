@@ -4,11 +4,23 @@
 --
 -- Rows that previously differed only by `model_key` (for example merged Copilot
 -- variants sharing one public model id within the same hour and selector) are
--- folded into a single bucket. `usage.quantity` is summed with exact base-10^9
--- decimal arithmetic so neither fractional quantities (audio seconds) nor
--- integers above 2^53 or 2^63 lose precision. When merged rows carry mixed or
--- differing `unit_price` snapshots, the latest non-NULL snapshot (by rowid) is
--- retained.
+-- folded into a single bucket. When merged rows carry mixed or differing
+-- `unit_price` snapshots, the latest non-NULL snapshot (by rowid) is retained.
+--
+-- Fast path vs exact decimal fallback:
+-- - `usage` is aggregated in one pass into `usage_new`. Single-row groups keep
+--   their exact `quantity` string untouched; colliding groups whose rows are
+--   all <= 12-digit ASCII integers with <= 9,000 rows are summed exactly via
+--   `TOTAL(...)` (bounded below 9 * 10^15 < 2^53, so IEEE-754 addition is
+--   exact and can never raise SQLite's `integer overflow` even when other
+--   groups in the same query carry values above 2^63).
+-- - Any colliding group containing fractional quantities (such as audio
+--   seconds), integers wider than 12 digits, or more than 9,000 rows receives
+--   a sentinel tracked by a tiny partial index and is patched via exact
+--   base-10^9 decimal arithmetic with an indexed lookup back into `usage`.
+-- - Every `CASE ... END` in the `SELECT` list carries an explicit `AS` alias so
+--   Wrangler's `unstable_splitSqlQuery` (which fails to close `CASE` blocks
+--   followed directly by `,`) splits every statement cleanly.
 
 CREATE TABLE usage_new (
   key_id TEXT NOT NULL,
@@ -21,45 +33,65 @@ CREATE TABLE usage_new (
   unit_price TEXT
 );
 
+CREATE INDEX _tmp_usage_new_exact_decimal
+  ON usage_new (quantity)
+  WHERE quantity = '__EXACT_DECIMAL_PENDING__';
+
 INSERT INTO usage_new (
   key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price
 )
 SELECT
   key_id,
   model,
-  NULLIF(COALESCE(upstream, ''), ''),
+  NULLIF(COALESCE(upstream, ''), '') AS upstream,
   hour,
   pricing_selector,
   metric,
-  quantity,
-  unit_price
+  CASE
+    WHEN COUNT(*) = 1 THEN MIN(quantity)
+    WHEN MAX(quantity GLOB '*[^0-9]*') = 0
+      AND MAX(length(quantity)) <= 12
+      AND COUNT(*) <= 9000
+      THEN CAST(
+        CAST(
+          TOTAL(
+            IIF(
+              quantity NOT GLOB '*[^0-9]*' AND length(quantity) <= 12,
+              CAST(quantity AS INTEGER),
+              0
+            )
+          ) AS INTEGER
+        ) AS TEXT
+      )
+    ELSE '__EXACT_DECIMAL_PENDING__'
+  END AS quantity,
+  CASE
+    WHEN COUNT(*) = 1 THEN MIN(unit_price)
+    ELSE substr(
+      MAX(IIF(unit_price IS NOT NULL, printf('%020d', rowid) || unit_price, NULL)),
+      21
+    )
+  END AS unit_price
 FROM usage
-GROUP BY key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric
-HAVING COUNT(*) = 1;
+GROUP BY key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric;
 
 WITH RECURSIVE
 colliding_groups AS MATERIALIZED (
   SELECT
-    ROW_NUMBER() OVER (
-      ORDER BY key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric
-    ) AS group_id,
+    rowid AS target_rowid,
     key_id,
     model,
     COALESCE(upstream, '') AS upstream_key,
-    NULLIF(COALESCE(upstream, ''), '') AS upstream,
     hour,
     pricing_selector,
     metric
-  FROM usage
-  GROUP BY key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric
-  HAVING COUNT(*) > 1
+  FROM usage_new
+  WHERE quantity = '__EXACT_DECIMAL_PENDING__'
 ),
 colliding_rows AS MATERIALIZED (
   SELECT
-    g.group_id,
-    u.rowid AS source_rowid,
+    g.target_rowid AS group_id,
     u.quantity,
-    u.unit_price,
     CASE
       WHEN instr(u.quantity, '.') > 0 THEN substr(u.quantity, 1, instr(u.quantity, '.') - 1)
       ELSE u.quantity
@@ -69,13 +101,13 @@ colliding_rows AS MATERIALIZED (
       ELSE ''
     END AS frac_part
   FROM colliding_groups AS g
-  JOIN usage AS u
-    ON u.key_id = g.key_id
-   AND u.model = g.model
-   AND COALESCE(u.upstream, '') = g.upstream_key
-   AND u.hour = g.hour
-   AND u.pricing_selector = g.pricing_selector
-   AND u.metric = g.metric
+  CROSS JOIN usage AS u
+  WHERE u.key_id = g.key_id
+    AND u.model = g.model
+    AND COALESCE(u.upstream, '') = g.upstream_key
+    AND u.hour = g.hour
+    AND u.pricing_selector = g.pricing_selector
+    AND u.metric = g.metric
 ),
 group_scale AS MATERIALIZED (
   SELECT
@@ -162,37 +194,13 @@ formatted_totals AS (
         || rtrim(substr(full_digits, length(full_digits) - max_frac + 1), '0')
     END AS total_quantity
   FROM raw_totals
-),
-chosen_prices AS (
-  SELECT group_id, unit_price
-  FROM (
-    SELECT
-      group_id,
-      unit_price,
-      ROW_NUMBER() OVER (
-        PARTITION BY group_id
-        ORDER BY (unit_price IS NULL) ASC, source_rowid DESC
-      ) AS rn
-    FROM colliding_rows
-  )
-  WHERE rn = 1
 )
-INSERT INTO usage_new (
-  key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price
-)
-SELECT
-  g.key_id,
-  g.model,
-  g.upstream,
-  g.hour,
-  g.pricing_selector,
-  g.metric,
-  ft.total_quantity,
-  cp.unit_price
-FROM colliding_groups AS g
-JOIN formatted_totals AS ft ON ft.group_id = g.group_id
-JOIN chosen_prices AS cp ON cp.group_id = g.group_id;
+UPDATE usage_new
+SET quantity = formatted_totals.total_quantity
+FROM formatted_totals
+WHERE usage_new.rowid = formatted_totals.group_id;
 
+DROP INDEX _tmp_usage_new_exact_decimal;
 DROP TABLE usage;
 ALTER TABLE usage_new RENAME TO usage;
 CREATE UNIQUE INDEX idx_usage_metric_identity
