@@ -16,6 +16,7 @@ export const parseAnthropicMessagesCountTokensHttpStage = gatewayHttpSpaces.anth
       'http.headers': required,
       modelId: required,
       payload: required,
+      anthropicBeta: required,
     },
   },
   shortCircuit: {
@@ -48,6 +49,7 @@ export const parseAnthropicMessagesCountTokensHttpStage = gatewayHttpSpaces.anth
       'http.headers': parsed.headers,
       modelId: parsed.modelId,
       payload: parsed.payload,
+      anthropicBeta: parsed.anthropicBeta,
     });
   },
 });

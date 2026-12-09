@@ -27,7 +27,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
+const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
   if (!body || typeof body !== 'object') return null;
   const { usage } = body as { usage?: unknown };
   if (!usage || typeof usage !== 'object') return null;
@@ -63,9 +63,9 @@ export const createOpenAIEmbeddingsEntry = (
           ],
         },
       }),
-      createDispatchUpstreamStage('openaiEmbeddings', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(plugins, 'openaiEmbeddings')),
+      createDispatchUpstreamStage('openaiEmbeddings').to(
+        buildUpstreamTargetsForOp(plugins, 'openaiEmbeddings'),
+      ),
     ],
   });
 

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { assembleCodexCatalog } from '../../../src/data-plane/codex/models.ts';
 import type { AddressableIdEntry } from '../../../src/data-plane/shared/listing/addressable.ts';
 import type { CatalogUpstreamMeta, InternalModel } from '../../../src/data-plane/upstreams/catalog.ts';
-import { stubUpstreamModel } from '@floway-dev/upstream/testing';
+import { stubUpstreamModel } from '@floway-dev/test-utils';
 
 const meta = (id: string, kind: CatalogUpstreamMeta['kind']): CatalogUpstreamMeta => ({
   id,

@@ -9,7 +9,7 @@ import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
 import type { GatewayServices } from '../../../common/space.ts';
 import {
-  openaiResponsesInputProtocolError,
+  openaiResponsesInputError,
   openaiResponsesTarget,
   upstreamStreamErrorToError,
 } from '../space.ts';
@@ -29,22 +29,26 @@ import {
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
   type ClientOpenAIResponsesCompaction,
+  type OpenAIResponsesCompactionItem,
   type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
+  type OpenAIResponsesStoredItem,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
+  type FlagId,
   type HttpResponseHead,
-  type ProtocolError,
+  type UpstreamError,
+  type UpstreamOk,
   type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 // Vendored from openai/codex (Apache-2.0):
 // https://github.com/openai/codex/blob/ba2b67f9cda954bcdda43c2a65ac58e807b996bd/codex-rs/prompts/templates/compact/prompt.md
-export const SUMMARIZATION_PROMPT
+const SUMMARIZATION_PROMPT
   = 'You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.\n\n'
   + 'Include:\n'
   + '- Current progress and key decisions made\n'
@@ -57,20 +61,20 @@ export const SUMMARIZATION_PROMPT
 // and append one user instruction that forbids tool use.
 // - https://github.com/anomalyco/opencode/blob/a34961825be13a31daa76f33a8b47efcd198cfef/packages/core/src/session/compaction.ts#L272-L309
 // - https://github.com/microsoft/vscode-copilot-chat/blob/5863f5a7088958050792b5dccbe8b46c6e13eccc/src/extension/prompts/node/agent/summarizedConversationHistory.tsx#L1086-L1106
-export const CACHE_SHARING_SUMMARIZATION_PROMPT
+const CACHE_SHARING_SUMMARIZATION_PROMPT
   = `${SUMMARIZATION_PROMPT}\n\nDo not call any tools while writing this summary; respond with text only.`;
 
 // Vendored from openai/codex (Apache-2.0):
 // https://github.com/openai/codex/blob/ba2b67f9cda954bcdda43c2a65ac58e807b996bd/codex-rs/prompts/templates/compact/summary_prefix.md
 // https://github.com/openai/codex/blob/ba2b67f9cda954bcdda43c2a65ac58e807b996bd/codex-rs/core/src/compact.rs#L271
-export const SUMMARY_PREFIX
+const SUMMARY_PREFIX
   = 'Another language model started to solve this problem and produced a summary of its thinking process.'
   + ' You also have access to the state of the tools that were used by that language model. Use this to'
   + ' build on the work that has already been done and avoid duplicating work. Here is the summary produced'
   + ' by the other language model, use the information in this summary to assist with your own analysis:';
 
-export const EXACT_REPEAT_PREFIX = 'Repeat the following text exactly, which may contain a compaction summary, character for character.';
-export const EXACT_REPEAT_SUFFIX = 'Output only the exact summary text, with no preface, explanation, markdown fence, or changes.';
+const EXACT_REPEAT_PREFIX = 'Repeat the following text exactly, which may contain a compaction summary, character for character.';
+const EXACT_REPEAT_SUFFIX = 'Output only the exact summary text, with no preface, explanation, markdown fence, or changes.';
 
 const isShimCompactionPayload = (value: unknown): value is CanonicalOpenAIResponsesInputItem[] =>
   Array.isArray(value) && value.every(item =>
@@ -83,7 +87,7 @@ export const isOpenAIResponsesCompactShimItem = (
   && typeof item.encrypted_content === 'string'
   && isShimCompactionPayload(decodeBase64UrlJson(item.encrypted_content));
 
-export const encodeShimCompactionPayload = (text: string): string =>
+const encodeShimCompactionPayload = (text: string): string =>
   encodeBase64UrlJson([{
     type: 'message',
     role: 'user',
@@ -119,7 +123,7 @@ export const expandShimCompactionItems = <
 export const containsCompactionTrigger = (input: readonly CanonicalOpenAIResponsesInputItem[]): boolean =>
   input.some(item => item.type === 'compaction_trigger');
 
-export const summaryTextFrom = (items: readonly OpenAIResponsesOutputItemEx[]): string => {
+const summaryTextFrom = (items: readonly OpenAIResponsesOutputItemEx[]): string => {
   const parts: string[] = [];
   for (const item of items) {
     if (item.type !== 'message') continue;
@@ -130,33 +134,32 @@ export const summaryTextFrom = (items: readonly OpenAIResponsesOutputItemEx[]): 
   return parts.join('');
 };
 
-export const summarizationUserMessage = (text: string): CanonicalOpenAIResponsesInputItem => ({
+const summarizationUserMessage = (text: string): CanonicalOpenAIResponsesInputItem => ({
   type: 'message',
   role: 'user',
   content: [{ type: 'input_text', text }],
 });
 
-export const compactShimFallbackWarning = (): void => {
+const compactShimFallbackWarning = (): void => {
   console.warn('Floway: OpenAI Responses compact shim cache-sharing summarization returned no assistant text; retrying with the legacy system-prompt summarizer');
 };
 
-export const buildCompactionEnvelope = (
+const buildCompactionEnvelope = (
   cmpId: string,
   summaryText: string,
   upstream: OpenAIResponsesResultEx,
 ): OpenAIResponsesResultEx => {
   const encryptedContent = encodeShimCompactionPayload(`${SUMMARY_PREFIX}\n${summaryText}`);
+  const compactionItem: OpenAIResponsesCompactionItem = {
+    type: 'compaction',
+    id: cmpId,
+    encrypted_content: encryptedContent,
+  };
   return {
     ...upstream,
     id: `resp_compact_shim_${crypto.randomUUID()}`,
     object: 'response.compaction',
-    output: [
-      {
-        type: 'compaction',
-        id: cmpId,
-        encrypted_content: encryptedContent,
-      },
-    ] as unknown as OpenAIResponsesResultEx['output'],
+    output: [compactionItem],
   };
 };
 
@@ -172,7 +175,7 @@ export const completeOpenAIResponsesCompaction = (
   upstream: OpenAIResponsesCompactionResultEx,
   createdAt: number,
 ): ClientOpenAIResponsesCompaction => ({
-  ...(upstream as unknown as OpenAIResponsesResultEx),
+  ...upstream,
   object: 'response.compaction',
   created_at: createdAt,
   usage: completeUsage(upstream.usage ?? missingCompactionUsage()),
@@ -183,7 +186,7 @@ const streamErrorMessage = (error: Extract<OpenAIResponsesStreamEventEx, { type:
 
 // Drains a Stream to native `{ done: true }` so egress metering and
 // performance settle cleanly before returning the collected OpenAI Responses result.
-export const collectOpenAIResponsesStreamToResult = async (
+const collectOpenAIResponsesStreamToResult = async (
   scope: Pick<Scope, 'open'>,
   stream: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
 ): Promise<OpenAIResponsesResultEx> => {
@@ -241,8 +244,7 @@ export const collectSummaryTurnFromStream = async (
 };
 
 export type GenerateCallResult = {
-  readonly 'http.head': HttpResponseHead | null;
-  readonly response: Result<UpstreamProtocolResponse<'openaiResponses'>, ProtocolError>;
+  readonly response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiResponses'>>, UpstreamError>;
 };
 
 export const syntheticStreamFromResult = (
@@ -250,12 +252,13 @@ export const syntheticStreamFromResult = (
   result: OpenAIResponsesResultEx,
   terminal?: 'response.completed',
 ): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
-  createStream(scope, () =>
+  createStream(scope, producer =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       for (const frame of openaiResponsesResultToEvents(result, {
         genericOutputItems: true,
         ...(terminal !== undefined ? { terminal } : {}),
       })) {
+        if (producer.disposeSignal.aborted) return;
         yield ok(frame.event);
       }
     })());
@@ -268,8 +271,13 @@ export const runSimulatedCompaction = async (args: {
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
   readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallResult>;
 }): Promise<
-  | { readonly kind: 'ok'; readonly head: HttpResponseHead | null; readonly result: OpenAIResponsesResultEx }
-  | { readonly kind: 'error'; readonly head: HttpResponseHead | null; readonly error: ProtocolError }
+  | {
+    readonly kind: 'ok';
+    readonly head: HttpResponseHead;
+    readonly result: OpenAIResponsesResultEx;
+    readonly usageModelKey?: string;
+  }
+  | { readonly kind: 'error'; readonly error: UpstreamError }
 > => {
   const { originalPayload, scope, runGenerate } = args;
   const historyItems = originalPayload.input.filter(item => item.type !== 'compaction_trigger');
@@ -277,17 +285,30 @@ export const runSimulatedCompaction = async (args: {
   const callGenerate = async (
     input: CanonicalOpenAIResponsesInputItem[],
   ): Promise<
-    | { readonly kind: 'turn'; readonly head: HttpResponseHead | null; readonly response: OpenAIResponsesResultEx; readonly text: string }
-    | { readonly kind: 'error'; readonly head: HttpResponseHead | null; readonly error: ProtocolError }
+    | {
+      readonly kind: 'turn';
+      readonly head: HttpResponseHead;
+      readonly usageModelKey?: string;
+      readonly response: OpenAIResponsesResultEx;
+      readonly text: string;
+    }
+    | { readonly kind: 'error'; readonly error: UpstreamError }
   > => {
     const call = runGenerate({ ...originalPayload, input, store: false });
     try {
       const res = await call;
       if (!res.response.ok) {
-        return { kind: 'error', head: res['http.head'], error: res.response.error };
+        return { kind: 'error', error: res.response.error };
       }
-      const turn = await collectSummaryTurnFromStream(scope, res.response.value);
-      return { kind: 'turn', head: res['http.head'], response: turn.response, text: turn.text };
+      const { head, value: stream, usageModelKey } = res.response.value;
+      const turn = await collectSummaryTurnFromStream(scope, stream);
+      return {
+        kind: 'turn',
+        head,
+        ...(usageModelKey !== undefined ? { usageModelKey } : {}),
+        response: turn.response,
+        text: turn.text,
+      };
     } finally {
       scope.cancel(call);
     }
@@ -302,6 +323,7 @@ export const runSimulatedCompaction = async (args: {
     return {
       kind: 'ok',
       head: turn1.head,
+      ...(turn1.usageModelKey !== undefined ? { usageModelKey: turn1.usageModelKey } : {}),
       result: buildCompactionEnvelope(
         createRandomOpenAIResponsesItemId('compaction'),
         turn1.text,
@@ -335,6 +357,7 @@ export const runSimulatedCompaction = async (args: {
   return {
     kind: 'ok',
     head: turn2.head,
+    ...(turn2.usageModelKey !== undefined ? { usageModelKey: turn2.usageModelKey } : {}),
     result: buildCompactionEnvelope(
       createRandomOpenAIResponsesItemId('compaction'),
       turn2.text,
@@ -347,20 +370,20 @@ export const runSimulatedCompaction = async (args: {
 // the same model to recover plaintext and re-pack it into our portable base64url
 // container. Cancels every replay child call cleanly before returning.
 export const runDecryptCompactionOutput = async <
-  TResult extends { readonly output: readonly OpenAIResponsesOutputItemEx[]; readonly usage?: OpenAIResponsesResultEx['usage'] },
+  TItem extends OpenAIResponsesStoredItem,
+  TResult extends { readonly output: readonly TItem[]; readonly usage?: OpenAIResponsesResultEx['usage'] },
 >(args: {
-  readonly originalModel: string;
-  readonly nativeResult: TResult;
+  readonly nativeResult: TResult & { readonly output: readonly TItem[] };
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
   readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallResult>;
 }): Promise<
-  | { readonly kind: 'ok'; readonly result: TResult }
-  | { readonly kind: 'error'; readonly head: HttpResponseHead | null; readonly error: ProtocolError }
+  | { readonly kind: 'ok'; readonly result: Omit<TResult, 'output'> & { output: (TItem | OpenAIResponsesCompactionItem)[] } }
+  | { readonly kind: 'error'; readonly error: UpstreamError }
 > => {
-  const { originalModel, nativeResult, scope, runReplay } = args;
+  const { nativeResult, scope, runReplay } = args;
   let usage = nativeResult.usage;
   let sawCompaction = false;
-  const output: OpenAIResponsesOutputItemEx[] = [];
+  const output: (TItem | OpenAIResponsesCompactionItem)[] = [];
 
   for (const item of nativeResult.output) {
     if (!isOpenAIResponsesCompactionItem(item) || typeof item.encrypted_content !== 'string') {
@@ -369,7 +392,6 @@ export const runDecryptCompactionOutput = async <
     }
     sawCompaction = true;
     const replayPayload: CanonicalOpenAIResponsesPayload = {
-      model: originalModel,
       input: [
         { type: 'message', role: 'system', content: [{ type: 'input_text', text: EXACT_REPEAT_PREFIX }] },
         item,
@@ -383,9 +405,9 @@ export const runDecryptCompactionOutput = async <
     try {
       const res = await call;
       if (!res.response.ok) {
-        return { kind: 'error', head: res['http.head'], error: res.response.error };
+        return { kind: 'error', error: res.response.error };
       }
-      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value));
+      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value.value));
     } finally {
       scope.cancel(call);
     }
@@ -416,8 +438,8 @@ export const runDecryptCompactionOutput = async <
 
 export const lowerCompactInputShims = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: { readonly enabledFlags: readonly Parameters<typeof hasFlag>[1][]; readonly endpoints: Parameters<typeof openaiResponsesTarget.pick>[0] },
-): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: ProtocolError } => {
+  model: { readonly enabledFlags: readonly FlagId[]; readonly endpoints: Parameters<typeof openaiResponsesTarget.pick>[0] },
+): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: UpstreamError } => {
   const targetApi = openaiResponsesTarget.pick(model.endpoints);
   let input = normalizeAssistantInputText(payload.input);
 
@@ -433,7 +455,7 @@ export const lowerCompactInputShims = (
       }
       const result = lowerAgentMessageContent(item);
       if (!result.ok) {
-        return { ok: false, error: openaiResponsesInputProtocolError({ message: result.message, param: result.param }) };
+        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
       }
       lowered.push({ type: 'message', role: 'user', content: result.content });
     }
@@ -452,7 +474,7 @@ export const lowerCompactInputShims = (
       }
       const result = lowerStandaloneToolOutputContent(item, index);
       if (!result.ok) {
-        return { ok: false, error: openaiResponsesInputProtocolError({ message: result.message, param: result.param }) };
+        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
       }
       lowered.push({ type: 'message', role: 'user', content: result.content });
     }

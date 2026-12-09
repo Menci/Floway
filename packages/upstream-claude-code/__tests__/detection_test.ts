@@ -12,6 +12,8 @@ const validUserIdLegacy
     + '_account_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
     + '_session_bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
+const sonnetWireModelId = 'claude-sonnet-4-5-20250929';
+
 const baseHeaders = (overrides: Record<string, string> = {}): Headers => {
   const init: Record<string, string> = {
     'user-agent': 'claude-cli/2.1.280 (external, cli)',
@@ -24,7 +26,6 @@ const baseHeaders = (overrides: Record<string, string> = {}): Headers => {
 };
 
 const bodyWithSystem = (systemText: string, userId: string = validUserIdLegacy): AnthropicMessagesPayload => ({
-  model: 'claude-sonnet-4-5-20250929',
   max_tokens: 1024,
   messages: [{ role: 'user', content: 'hi' }],
   system: [{ type: 'text', text: systemText } satisfies AnthropicMessagesTextBlockParam],
@@ -53,22 +54,28 @@ describe('isClaudeCodeShapedRequest — UA gate', () => {
     expect(isClaudeCodeShapedRequest({
       headers: baseHeaders({ 'user-agent': 'claude-cli/2.1' }),
       body: bodyWithSystem("You are Claude Code, Anthropic's official CLI for Claude."),
+      upstreamModelId: sonnetWireModelId,
     })).toBe(false);
   });
-
 });
 
 describe('isClaudeCodeShapedRequest — short-circuit paths', () => {
-  test('only a max_tokens=1 Haiku probe passes without system/metadata', () => {
-    const shaped = (model: string, maxTokens: number): boolean => isClaudeCodeShapedRequest({
-      headers: baseHeaders(),
-      body: { model, max_tokens: maxTokens, messages: [{ role: 'user', content: 'quota' }] },
-    });
+  test('only a max_tokens=1 Haiku probe passes without system/metadata and still enforces CLI headers', () => {
+    const shaped = (upstreamModelId: string, maxTokens: number, headers: Headers = baseHeaders()): boolean =>
+      isClaudeCodeShapedRequest({
+        headers,
+        body: { max_tokens: maxTokens, messages: [{ role: 'user', content: 'quota' }] },
+        upstreamModelId,
+      });
 
     expect(shaped('claude-haiku-4-5-20251001', 1)).toBe(true);
     expect(shaped('claude-haiku-4-5-20251001', 2)).toBe(false);
     expect(shaped('claude-sonnet-4-5-20250929', 1)).toBe(false);
     expect(shaped('', 1)).toBe(false);
+
+    const missingApp = baseHeaders();
+    missingApp.delete('x-app');
+    expect(shaped('claude-haiku-4-5-20251001', 1, missingApp)).toBe(false);
   });
 });
 
@@ -79,18 +86,19 @@ describe('isClaudeCodeShapedRequest — Dice template fallback', () => {
     expect(isClaudeCodeShapedRequest({
       headers: baseHeaders(),
       body: bodyWithSystem(text),
+      upstreamModelId: sonnetWireModelId,
     })).toBe(true);
   });
-
 });
 
 describe('isClaudeCodeShapedRequest — strict header gate', () => {
-  test.each(['x-app'])('rejects missing %s', key => {
+  test.each(['x-app', 'anthropic-beta', 'anthropic-version'])('rejects missing %s', key => {
     const h = baseHeaders();
     h.delete(key);
     expect(isClaudeCodeShapedRequest({
       headers: h,
       body: bodyWithSystem("You are Claude Code, Anthropic's official CLI for Claude."),
+      upstreamModelId: sonnetWireModelId,
     })).toBe(false);
   });
 });
@@ -104,6 +112,7 @@ describe('isClaudeCodeShapedRequest — metadata.user_id', () => {
     expect(isClaudeCodeShapedRequest({
       headers: baseHeaders(),
       body,
+      upstreamModelId: sonnetWireModelId,
     })).toBe(false);
   });
 });

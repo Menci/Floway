@@ -6,7 +6,6 @@ export const normalizeAssistantInputStage = gatewayCoreSpaces.openaiResponses.st
   name: 'gateway:openai-responses:normalize-assistant-input',
   request: {
     needs: {
-      model: required,
       payload: required,
     },
     provides: {
@@ -15,10 +14,9 @@ export const normalizeAssistantInputStage = gatewayCoreSpaces.openaiResponses.st
   },
   execute: async (req, scope) => {
     const normalizedInput = normalizeAssistantInputText(req.payload.input);
-    const needsModelUpdate = req.payload.model !== req.model.id;
-    const payload = needsModelUpdate || normalizedInput !== req.payload.input
-      ? { ...req.payload, model: req.model.id, input: normalizedInput }
+    const payload = normalizedInput !== req.payload.input
+      ? { ...req.payload, input: normalizedInput }
       : req.payload;
-    return await scope.next({ ...req, payload });
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

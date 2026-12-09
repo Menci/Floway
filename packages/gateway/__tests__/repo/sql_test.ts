@@ -7,9 +7,8 @@ import { MODEL_CATALOG_REVISION } from '../../src/repo/models-cache-contract.ts'
 import { SqlRepo } from '../../src/repo/sql.ts';
 import { UPSTREAM_STATE_WRITE_ATTEMPTS } from '../../src/repo/upstream-models-sql.ts';
 import type { SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
-import { assertEquals, assertRejects } from '@floway-dev/test-utils';
+import { assertEquals, assertRejects, stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
-import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const goodAccount = { chatgptAccountId: 'aid', refresh_token: 'rt_v1', state: 'active' as const, state_updated_at: '2026-01-01T00:00:00Z' };
 const GENERATION = '2026-06-05T00:00:00.000Z';

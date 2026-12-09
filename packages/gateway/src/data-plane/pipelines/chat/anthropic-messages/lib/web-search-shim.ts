@@ -36,9 +36,9 @@ import {
 import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   hasFlag,
-  jsonProtocolError,
+  jsonUpstreamError,
   type FlagId,
-  type ProtocolError,
+  type UpstreamError,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -685,8 +685,8 @@ const runWebSearchStopHandler = async function* (
   shimState.downstreamIndexOffset += 1;
 };
 
-export const rewriteAnthropicMessagesWebSearchStreamToNative = (
-  scope: StageScope<any>,
+export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
+  scope: StageScope<S>,
   source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   state: Exclude<AnthropicMessagesWebSearchShimState, { mode: 'inactive' }>,
   backend?: ActiveAnthropicMessagesWebSearchBackend,
@@ -695,7 +695,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = (
     throw new Error('Active messages web-search rewrite requires a search backend.');
   }
 
-  return transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+  return transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
     const shimState: ShimStreamingState = {
       downstreamIndexOffset: 0,
       currentSearchUseCount: state.priorSearchUseCount,
@@ -841,10 +841,11 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = (
 
     try {
       for await (const item of reader) {
+        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           deferredEvents = [];
           if (!terminated) yield item;
-          while (!(await reader.next()).done) {
+          while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
             // Drain to native EOF so egress metering/performance settle cleanly.
           }
           return;
@@ -852,6 +853,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = (
         if (terminated) continue;
         yield* processEvent(item.value);
       }
+      if (producer.disposeSignal.aborted) return;
       if (!terminated && (activeWebSearchIndex !== undefined || deferredEvents.length > 0)) {
         throw new Error('intercepted web search ended before its content block closed.');
       }
@@ -861,8 +863,9 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = (
   })());
 };
 
-export const buildWebSearchInvalidRequestError = (message: string): ProtocolError =>
-  jsonProtocolError(
+export const buildWebSearchInvalidRequestError = (message: string): UpstreamError =>
+  jsonUpstreamError(
+    'rejected',
     400,
     {
       type: 'error',
@@ -871,7 +874,6 @@ export const buildWebSearchInvalidRequestError = (message: string): ProtocolErro
         message,
       },
     },
-    'local',
   );
 
 export const shouldRunWebSearchShim = (

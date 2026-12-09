@@ -1,13 +1,12 @@
-import {
-  gatewayCoreSpace,
-  type GatewayCoreOpRequest,
-  type GatewayCoreOpResponse,
-  type GatewayServices,
+import type {
+  GatewayCoreOpBaseRequest,
+  GatewayCoreOpResponse,
+  GatewayServices,
 } from '../../../common/space.ts';
 import {
+  defineSpace,
   err,
   isStream,
-  ok,
   required,
   transformStream,
   type Step,
@@ -15,6 +14,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OP_SLUG,
+  upstreamOk,
   type UpstreamOp,
   type UpstreamProtocolResponse,
   type UpstreamStreamError,
@@ -38,8 +38,12 @@ export interface EnforceStreamCompletenessStageOptions<Op extends UpstreamOp> {
 export const createEnforceStreamCompletenessStage = <Op extends UpstreamOp>(
   op: Op,
   options: EnforceStreamCompletenessStageOptions<Op>,
-): Step<GatewayCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
-  const space = gatewayCoreSpace(op);
+): Step<GatewayCoreOpBaseRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
+  const space = defineSpace<
+    GatewayCoreOpBaseRequest<Op>,
+    GatewayCoreOpResponse<Op>,
+    GatewayServices
+  >();
   const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:enforce-stream-completeness`;
 
   return space.stage.step({
@@ -50,12 +54,14 @@ export const createEnforceStreamCompletenessStage = <Op extends UpstreamOp>(
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      if (!res.response.ok || !isStream(res.response.value)) return res;
+      if (!res.response.ok || !isStream(res.response.value.value)) return res;
 
-      const stream = res.response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+      const { head, value, usageModelKey } = res.response.value;
+      const stream = value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
       const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
         const tracker = options.createTracker();
         for await (const item of reader) {
+          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;
@@ -63,6 +69,7 @@ export const createEnforceStreamCompletenessStage = <Op extends UpstreamOp>(
           tracker.observe(item.value);
           yield item;
         }
+        if (producer.disposeSignal.aborted) return;
         if (!tracker.isComplete()) {
           if (producer.signal.aborted) {
             const abortedErr: UpstreamStreamError = producer.signal.reason === undefined
@@ -81,7 +88,7 @@ export const createEnforceStreamCompletenessStage = <Op extends UpstreamOp>(
 
       return {
         ...res,
-        response: ok(wrappedStream as UpstreamProtocolResponse<Op>),
+        response: upstreamOk(head, wrappedStream as UpstreamProtocolResponse<Op>, usageModelKey),
       };
     },
   });

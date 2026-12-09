@@ -335,4 +335,39 @@ describe('createFetcher', () => {
     expect(await response.text()).toBe('direct');
     expect(calls).toEqual(['connect', 'fetch']);
   });
+
+  it('preserves repeated [string, string][] header lines verbatim when falling back to direct_fetch', async () => {
+    const repo = await seededRepo();
+    let directFetchHeaders: HeadersInit | undefined;
+    const fetcher = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'a' }, { id: 'direct_fetch' }],
+      runtimeLocation: 'TEST',
+      proxyById: new Map([['a', proxyA]]),
+      runProxied: async () => {
+        throw new ProxyDialError('proxy unavailable', 'tcp-connect');
+      },
+      runDirectFetch: async (_url, init) => {
+        directFetchHeaders = init.headers;
+        return new Response('direct');
+      },
+      runDirectConnect: async () => new Response('direct connect'),
+      socketDial: () => stubSocketDial,
+    });
+
+    const wireHeaders: [string, string][] = [
+      ['X-Custom-Multi', 'first'],
+      ['X-Custom-Multi', 'second'],
+      ['Authorization', 'Bearer token-1'],
+    ];
+    const response = await fetcher('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      headers: wireHeaders,
+      body: new TextEncoder().encode('{"ok":true}'),
+    });
+
+    expect(await response.text()).toBe('direct');
+    expect(directFetchHeaders).toEqual(wireHeaders);
+  });
 });

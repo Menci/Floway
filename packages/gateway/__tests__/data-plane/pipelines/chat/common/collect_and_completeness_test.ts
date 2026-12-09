@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { collectStream } from '../../../../../src/data-plane/pipelines/chat/common/collect.ts';
+import { collectStream } from '../../../../../src/data-plane/pipelines/chat/common/lib/collect.ts';
 import { createEnforceStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/enforce-stream-completeness.ts';
 import {
   gatewayCoreSpaces,
@@ -10,9 +10,14 @@ import {
 } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { createStream, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
-import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { jsonProtocolError, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
+import { runStepStageContract } from '@floway-dev/test-utils';
+import {
+  jsonUpstreamError,
+  upstreamOk,
+  type UpstreamError,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
@@ -20,7 +25,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const collectSpace = defineSpace<
       GatewayCoreOpRequest<'anthropicMessages'>,
       GatewayCoreOpResponse<'anthropicMessages'> & {
-        collected: Result<AnthropicMessagesResult, ProtocolError>;
+        collected: Result<AnthropicMessagesResult, UpstreamError>;
       },
       GatewayServices
     >();
@@ -29,7 +34,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const collectStage = collectSpace.stage.step({
       name: 'test:collect',
       response: {
-        needs: { 'http.head': required, response: required },
+        needs: { response: required },
         consumes: ['response'],
         provides: { collected: required },
       },
@@ -42,7 +47,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         let text = '';
         const collected = await collectStream(
           scope,
-          response.value,
+          response.value.value,
           {
             push: event => {
               if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -65,9 +70,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
               }
               return { kind: 'continue' };
             },
-            finish: () => ({ kind: 'error', error: jsonProtocolError(502, { error: { message: 'incomplete' } }, 'upstream') }),
+            finish: () => ({ kind: 'error', error: jsonUpstreamError('http', 502, { error: { message: 'incomplete' } }) }),
           },
-          streamErr => jsonProtocolError(502, { error: { message: streamErr.kind } }, 'upstream'),
+          streamErr => jsonUpstreamError('http', 502, { error: { message: streamErr.kind } }),
         );
         return { ...rest, collected };
       },
@@ -77,9 +82,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       space: collectSpace,
       stage: collectStage,
       requestSpec: {},
-      responseSpec: { 'http.head': required, collected: required },
+      responseSpec: { collected: required },
       childRequestSpec: {},
-      childResponseSpec: { 'http.head': required, response: required },
+      childResponseSpec: { response: required },
       request: {},
       services: env.services,
       next: async (_req, scope) => {
@@ -93,7 +98,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
             drainedRemainder = true;
           }
         })());
-        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
+        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
       },
     });
 
@@ -108,9 +113,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       space: collectSpace,
       stage: collectStage,
       requestSpec: {},
-      responseSpec: { 'http.head': required, collected: required },
+      responseSpec: { collected: required },
       childRequestSpec: {},
-      childResponseSpec: { 'http.head': required, response: required },
+      childResponseSpec: { response: required },
       request: {},
       services: env.services,
       next: async (_req, scope) => {
@@ -118,12 +123,12 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           yield ok({ type: 'ping' as const });
           throw new Error('live stream boom');
         })());
-        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
+        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
       },
     })).rejects.toThrow('live stream boom');
   });
 
-  it('stream-completeness emits Err(incomplete) on truncated 2xx EOF and Err(aborted) when aborted', async () => {
+  it('stream-completeness emits Err(incomplete) on truncated EOF, Err(aborted) when aborted, and exits cleanly when disposed early', async () => {
     const env = createTestPipelineEnv();
     const space = gatewayCoreSpaces.anthropicMessages;
     const completeness = createEnforceStreamCompletenessStage('anthropicMessages', {
@@ -139,8 +144,10 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
     });
 
-    // Truncated stream (not aborted) -> Err({ kind: 'incomplete' }).
+    // 1. Truncated stream (not aborted) -> Err({ kind: 'incomplete' }) while preserving head & usageModelKey.
     const truncatedItems: unknown[] = [];
+    let observedUsageModelKey: string | undefined;
+    let observedStatus: number | undefined;
     await runStepStageContract({
       space,
       stage: completeness,
@@ -151,24 +158,30 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       next: async (_req, scope) => ({
-        response: ok(
+        response: upstreamOk(
+          { status: 200, headers: [['x-upstream', 'ok']] },
           createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'ping' as const });
           })()),
+          'claude-usage-key',
         ),
       }),
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value)) truncatedItems.push(item);
+          observedUsageModelKey = res.response.value.usageModelKey;
+          observedStatus = res.response.value.head.status;
+          for await (const item of host.open(res.response.value.value)) truncatedItems.push(item);
         }
       },
     });
+    expect(observedStatus).toBe(200);
+    expect(observedUsageModelKey).toBe('claude-usage-key');
     expect(truncatedItems).toEqual([
       { ok: true, value: { type: 'ping' } },
       { ok: false, error: { kind: 'incomplete', message: 'Missing message_stop' } },
     ]);
 
-    // Truncated stream while aborted -> Err({ kind: 'aborted' }).
+    // 2. Truncated stream while aborted -> Err({ kind: 'aborted' }).
     const controller = new AbortController();
     const abortedItems: unknown[] = [];
     await runStepStageContract({
@@ -182,7 +195,8 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       services: env.services,
       signal: controller.signal,
       next: async (_req, scope) => ({
-        response: ok(
+        response: upstreamOk(
+          { status: 200, headers: [] },
           createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'ping' as const });
             controller.abort('client-gone');
@@ -191,7 +205,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       }),
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value)) abortedItems.push(item);
+          for await (const item of host.open(res.response.value.value)) abortedItems.push(item);
         }
       },
     });
@@ -199,5 +213,56 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       { ok: true, value: { type: 'ping' } },
       { ok: false, error: { kind: 'aborted', reason: 'client-gone' } },
     ]);
+
+    // 3. Early disposal (disposeSignal.aborted) mid-stream must NOT synthesize Err(incomplete).
+    let trackerCompleteChecks = 0;
+    const disposeCompleteness = createEnforceStreamCompletenessStage('anthropicMessages', {
+      missingTerminalMessage: 'Missing message_stop',
+      createTracker: () => ({
+        observe: () => {},
+        isComplete: () => {
+          trackerCompleteChecks += 1;
+          return false;
+        },
+      }),
+    });
+    const releasePull: { fn?: () => void } = {};
+    const disposedItems: unknown[] = [];
+    await runStepStageContract({
+      space,
+      stage: disposeCompleteness,
+      requestSpec: {},
+      responseSpec: { response: required },
+      childRequestSpec: {},
+      childResponseSpec: { response: required },
+      request: {},
+      services: env.services,
+      next: async (_req, scope) => ({
+        response: upstreamOk(
+          { status: 200, headers: [] },
+          createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
+            yield ok({ type: 'ping' as const });
+            await new Promise<void>(resolve => {
+              releasePull.fn = resolve;
+              producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
+            });
+          })()),
+        ),
+      }),
+      onResponse: async (res, host) => {
+        if (res.response.ok) {
+          const reader = host.open(res.response.value.value);
+          const first = await reader.next();
+          if (!first.done) disposedItems.push(first.value);
+          const secondPull = reader.next();
+          reader.discard();
+          releasePull.fn?.();
+          const second = await secondPull.catch(() => null);
+          if (second !== null && !second.done) disposedItems.push(second.value);
+        }
+      },
+    });
+    expect(disposedItems).toEqual([{ ok: true, value: { type: 'ping' } }]);
+    expect(trackerCompleteChecks).toBe(0);
   });
 });

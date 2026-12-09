@@ -1,6 +1,12 @@
 import { credentialsProjectId, parseVertexCredentials, type VertexCredentials } from './credentials.ts';
 import { assertVertexManualModel } from './model-id.ts';
-import { type UpstreamModelConfig, type UpstreamRecord, isRecord, modelsField } from '@floway-dev/upstream';
+import {
+  isRecord,
+  modelsField,
+  type UpstreamModelConfig,
+  type UpstreamRecord,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 export interface VertexUpstreamConfig {
   // Target Google Cloud project for Vertex resource paths, and fallback quota
@@ -49,6 +55,13 @@ const parseVertexConfig = (value: unknown): { config: VertexUpstreamConfig; cred
   if (!PROJECT_ID.test(projectId)) throw new Error(`Malformed vertex upstream config: projectId ${projectId} is not a Google Cloud project id`);
 
   return { config: { projectId, location, credentials: rawCredentials }, credentials };
+};
+
+export const parseVertexUpstreamSnapshot = (
+  upstream: UpstreamSnapshot,
+): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
+  if (upstream.kind !== 'vertex') throw new Error(`Expected vertex upstream record, got ${upstream.kind}`);
+  return parseVertexConfig(upstream.config);
 };
 
 export const parseVertexUpstreamRecord = (record: UpstreamRecord): { record: VertexUpstreamRecord; credentials: VertexCredentials } => {

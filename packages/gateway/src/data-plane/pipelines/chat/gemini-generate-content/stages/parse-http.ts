@@ -73,11 +73,12 @@ export const parseGeminiGenerateContentHttpStage = gatewayHttpSpaces.geminiGener
       };
     }
 
+    const { model: _ignoredModel, ...payloadBody } = bodyParsed.value;
     return await scope.next({
       ...rest,
       delivery: { stream: action === 'streamGenerateContent' },
       modelId: model,
-      payload: bodyParsed.value as unknown as GeminiGenerateContentPayload,
+      payload: payloadBody as unknown as GeminiGenerateContentPayload,
     });
   },
 });

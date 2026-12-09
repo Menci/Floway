@@ -2,13 +2,13 @@ import { z } from 'zod';
 
 import { required, type HttpHeaders, type Result } from '@floway-dev/pipeline';
 import type {
-  HttpResponseHead,
-  ProtocolError,
+  UpstreamError,
+  UpstreamOk,
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const ALPHA_SEARCH_CORE_REQUEST = {
-  'inbound.headers': required,
+  'http.headers': required,
   payload: required,
 } as const;
 
@@ -52,11 +52,10 @@ export const alphaSearchRequestSchema = z.looseObject({
 export type AlphaSearchRequest = z.infer<typeof alphaSearchRequestSchema>;
 
 export interface AlphaSearchSubRequestInput {
-  'inbound.headers': HttpHeaders;
+  'http.headers': HttpHeaders;
   payload: Record<string, unknown>;
 }
 
 export interface AlphaSearchSubRequestOutput {
-  'http.head': HttpResponseHead | null;
-  response: Result<UpstreamProtocolResponse<'alphaSearch'>, ProtocolError>;
+  response: Result<UpstreamOk<UpstreamProtocolResponse<'alphaSearch'>>, UpstreamError>;
 }

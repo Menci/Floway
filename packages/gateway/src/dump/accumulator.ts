@@ -5,11 +5,12 @@
 // cost.
 
 import type { DumpBroker } from './broker.ts';
-import { HttpCapture } from './http-capture.ts';
+import { createHttpCapture } from './http-capture.ts';
 import { getDumpBroker, getDumpStore } from './registry.ts';
 import type { DumpStore } from './store-contract.ts';
 import type {
   DumpBody,
+  DumpCapture,
   DumpErrorMeta,
   DumpMetadata,
   DumpStreamEvent,
@@ -28,6 +29,7 @@ import type { ApiKey, Repo, TokenUsage } from '../repo/types.ts';
 import { ulid } from '../shared/ulid.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import { decodeForgivingBase64, type ProtocolFrame } from '@floway-dev/protocols/common';
+import type { HttpCapture } from '@floway-dev/upstream';
 
 // Frozen at ctx construction so `finalize` never has to re-read a stream
 // the handler already consumed.
@@ -102,7 +104,8 @@ const resolveUpstreamRef = async (repo: Repo, id: string | null): Promise<DumpUp
 };
 
 export class DumpAccumulator {
-  readonly http = new HttpCapture();
+  readonly exchanges: DumpCapture['exchanges'] = [];
+  readonly httpCapture: HttpCapture = createHttpCapture(this.exchanges);
   private readonly events: DumpStreamEvent[] = [];
   private sentPayloadBytes = 0;
   private model: string | null = null;
@@ -276,7 +279,7 @@ export class DumpAccumulator {
     }
 
     if (this.upstreamEvents.length > 0) {
-      const lastResponse = this.http.exchanges.at(-1)?.response ?? null;
+      const lastResponse = this.exchanges.at(-1)?.response ?? null;
       return {
         status: lastResponse?.status ?? null,
         headers: lastResponse?.headers ?? [],
@@ -284,7 +287,7 @@ export class DumpAccumulator {
       };
     }
 
-    const lastResponse = this.http.exchanges.at(-1)?.response ?? null;
+    const lastResponse = this.exchanges.at(-1)?.response ?? null;
     if (lastResponse !== null) {
       const bytes = decodeWireBodyBytes(lastResponse.body);
       return {
@@ -322,7 +325,7 @@ export class DumpAccumulator {
         ? this.explicitTtftMs
         : attemptTtftMs(this.timing);
 
-    const resolvedUpstreamId = this.upstreamId ?? this.http.exchanges.at(-1)?.upstreamId ?? null;
+    const resolvedUpstreamId = this.upstreamId ?? this.exchanges.at(-1)?.upstreamId ?? null;
     const meta: DumpMetadata = {
       id: recordId,
       startedAt: this.startedAt,
@@ -353,7 +356,7 @@ export class DumpAccumulator {
     // Commit the row before publishing so subscribers fetching detail off the meta frame find it.
     const record: DumpWriteRecord = {
       capture: {
-        exchanges: this.http.exchanges,
+        exchanges: this.exchanges,
         ...(response.rawCaptured ? {
           response: {
             body: encodeBodyForWire(response.bytes, response.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? ''),

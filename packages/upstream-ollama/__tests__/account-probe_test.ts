@@ -1,15 +1,23 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
-import { OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, fetchOllamaAccount, refreshOllamaAccount } from '../src/account-probe.ts';
+import {
+  OLLAMA_ACCOUNT_FAILURE_COOLDOWN_MS,
+  OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS,
+  fetchOllamaAccount,
+  refreshOllamaAccount,
+} from '../src/account-probe.ts';
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
-import { ollamaUpstreamPlugin } from '../src/index.ts';
+import { ollamaPipelines } from '../src/pipelines/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
-import { compile, createHostScope } from '@floway-dev/pipeline';
-import { withMockedFetch } from '@floway-dev/test-utils';
-import { toUpstreamSnapshot, type UpstreamPipelineResponse, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
+import {
+  runPipeline,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import { toUpstreamSnapshot, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_ollama_account';
 
@@ -49,65 +57,69 @@ const ME_BODY = {
   Plan: 'free',
 };
 
-const withStateRepo = (state: unknown = null) => {
+const withStateRepo = (state: unknown = null, version = 1, id = UPSTREAM_ID) => {
   let current = state;
+  let currentVersion = version;
   const repo: UpstreamRuntimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: {
-      getById: async () => ({ ...cloudRecord(), state: current, version: 1 }),
+      getById: async () => ({ ...cloudRecord({ id }), state: current, version: currentVersion }),
       saveState: async (_id, mutate) => {
-        current = mutate(current, 1);
+        current = mutate(current, currentVersion);
       },
     },
   };
-  return { repo, read: () => readOllamaUpstreamState(current) };
+  return {
+    repo,
+    read: () => readOllamaUpstreamState(current),
+    bumpVersion: (next: number) => { currentVersion = next; },
+  };
 };
 
 const callChat = async (
   record: UpstreamRecord,
   repo: UpstreamRuntimeRepo,
   onCall: (pathname: string) => void,
+  options: {
+    readonly version?: number;
+    readonly meStatus?: number;
+  } = {},
 ): Promise<void> => {
-  const compiled = compile(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
-  const pending: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: promise => {
-      pending.push(promise);
-    },
-  });
   const fetcher: Fetcher = async url => {
     const { pathname } = new URL(url);
     onCall(pathname);
-    if (pathname === '/api/me') return new Response(JSON.stringify(ME_BODY), { status: 200 });
+    if (pathname === '/api/me') {
+      return options.meStatus !== undefined && options.meStatus !== 200
+        ? new Response('service unavailable', { status: options.meStatus })
+        : new Response(JSON.stringify(ME_BODY), { status: 200 });
+    }
     if (pathname === '/api/usage') return Response.json(USAGE_TOTALS);
     if (pathname === '/api/balance') return Response.json(CREDIT_BALANCE);
     return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
   };
 
-  let call: Promise<UpstreamPipelineResponse<'openaiChatCompletions'>> | null = null;
-  try {
-    call = host.run(
-      compiled,
-      {
-        'inbound.headers': [],
-        upstream: toUpstreamSnapshot(record),
-        model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
-        payload: { model: 'gpt-oss:120b', messages: [] },
+  const result = await runPipeline(
+    ollamaPipelines.openaiChatCompletions,
+    {
+      upstream: toUpstreamSnapshot({ ...record, version: options.version ?? 1 }),
+      model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
+      payload: { messages: [] },
+    },
+    stubUpstreamServices({ http: { fetcher: () => fetcher }, repo }),
+    {
+      onResponse: async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+        }
       },
-      stubUpstreamServices({ fetcher: () => fetcher, repo }),
-    );
-    const res = await call;
-    if (res.response.ok) {
-      for await (const _item of host.open(res.response.value)) { /* drain */ }
-    }
-  } finally {
-    if (call !== null) host.cancel(call);
-    host.close();
-  }
-  const settled = await Promise.allSettled(pending);
-  expect(settled.every(item => item.status === 'fulfilled')).toBe(true);
+    },
+  );
+  expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
 };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('Ollama account probe', () => {
   test('reads the plan and identity ollama.com actually sends', async () => {
@@ -128,7 +140,7 @@ describe('Ollama account probe', () => {
     );
   });
 
-  test('resolves a race by read time', async () => {
+  test('resolves a race by read time and fences writes on upstream version', async () => {
     const { config } = assertOllamaUpstreamRecord(cloudRecord());
     const stateRepo = withStateRepo();
     await withMockedFetch(
@@ -144,6 +156,14 @@ describe('Ollama account probe', () => {
       () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher, repoWithNewer.repo),
     );
     expect(repoWithNewer.read().account?.plan).toBe('pro');
+
+    const reconfiguredRepo = withStateRepo(null, 1);
+    const fetcher: Fetcher = async () => {
+      reconfiguredRepo.bumpVersion(2);
+      return new Response(JSON.stringify(ME_BODY), { status: 200 });
+    };
+    await refreshOllamaAccount(UPSTREAM_ID, config, fetcher, reconfiguredRepo.repo, 1);
+    expect(reconfiguredRepo.read().account).toBeNull();
   });
 
   test('an inference call arms the account probe on its own daily interval via detach', async () => {
@@ -164,5 +184,38 @@ describe('Ollama account probe', () => {
     const dayOld = { account: { fetchedAt: Date.now() - OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, plan: 'free', name: null, email: null } };
     await callChat(cloudRecord(), withStateRepo(dayOld).repo, count);
     expect(probes).toBe(2);
+  });
+
+  test('persistent /api/me failures back off in memory per (id, version) without mutating persisted account schema', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000_000);
+    const backoffId = 'up_ollama_account_backoff';
+    const record = cloudRecord({ id: backoffId });
+    const stateRepo = withStateRepo(null, 1, backoffId);
+    let meCalls = 0;
+    const count = (pathname: string) => {
+      if (pathname === '/api/me') meCalls++;
+    };
+
+    // Initial failure arms the 60s in-memory failure cooldown and leaves state.account null.
+    await callChat(record, stateRepo.repo, count, { version: 1, meStatus: 503 });
+    expect(meCalls).toBe(1);
+    expect(stateRepo.read().account).toBeNull();
+
+    // Subsequent call within cooldown skips /api/me.
+    vi.setSystemTime(1_000_000 + OLLAMA_ACCOUNT_FAILURE_COOLDOWN_MS - 1);
+    await callChat(record, stateRepo.repo, count, { version: 1, meStatus: 503 });
+    expect(meCalls).toBe(1);
+
+    // After the cooldown elapses, /api/me is retried.
+    vi.setSystemTime(1_000_000 + OLLAMA_ACCOUNT_FAILURE_COOLDOWN_MS);
+    await callChat(record, stateRepo.repo, count, { version: 1, meStatus: 503 });
+    expect(meCalls).toBe(2);
+
+    // Reconfiguring the upstream (bumping version) bypasses the previous version's cooldown immediately.
+    stateRepo.bumpVersion(2);
+    await callChat(record, stateRepo.repo, count, { version: 2, meStatus: 200 });
+    expect(meCalls).toBe(3);
+    expect(stateRepo.read().account?.plan).toBe('free');
   });
 });

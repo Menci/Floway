@@ -17,6 +17,7 @@ import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
 import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
 import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
 import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
+import { vertexUpstreamPlugin } from '@floway-dev/upstream-vertex';
 
 // Re-exported here because the current binding and the rename migration's
 // target resolve the class by its Worker-module export name.
@@ -35,6 +36,7 @@ const app = createApp({
     customUpstreamPlugin,
     kimiCodeUpstreamPlugin,
     ollamaUpstreamPlugin,
+    vertexUpstreamPlugin,
   ],
   resolvePipelineBindings: c => {
     const bindings = requestPipelineBindings.get(c.req.raw);

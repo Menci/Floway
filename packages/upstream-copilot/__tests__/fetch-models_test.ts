@@ -3,11 +3,10 @@ import { test } from 'vitest';
 import { fetchCopilotModels } from '../src/fetch-models.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
 import { directFetcher } from '@floway-dev/http';
-import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
 import { UpstreamModelsUnavailableError, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
-import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
-const createRepoAndConfig = (): { config: { id: string; githubHost: string; githubToken: string }; repo: UpstreamRuntimeRepo } => {
+const createRepoAndConfig = (): { config: { id: string; version: number; githubHost: string; githubToken: string }; repo: UpstreamRuntimeRepo } => {
   const id = 'up_copilot_fetch_models_test';
   const githubToken = `ghu_${crypto.randomUUID().replace(/-/g, '')}`;
   const stub: UpstreamRecord = {
@@ -34,7 +33,7 @@ const createRepoAndConfig = (): { config: { id: string; githubHost: string; gith
     },
   });
   clearInProcessCopilotTokenCache();
-  return { config: { id, githubHost: 'github.com', githubToken }, repo };
+  return { config: { id, version: 1, githubHost: 'github.com', githubToken }, repo };
 };
 
 const copilotTokenResponse = (request: Request): Response | null => {

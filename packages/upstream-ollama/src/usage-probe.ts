@@ -36,18 +36,39 @@ const readOllamaObservation = async (response: Response, path: string): Promise<
   return parsed as Record<string, unknown>;
 };
 
+const resolvePersistVersion = async (
+  upstreamId: string,
+  config: OllamaUpstreamConfig,
+  repo: UpstreamRuntimeRepo,
+  expectedVersion?: number,
+): Promise<number | null> => {
+  if (upstreamId === '') return null;
+  if (expectedVersion !== undefined) return expectedVersion;
+  const saved = await repo.upstreams.getById(upstreamId);
+  if (saved === null) return null;
+  const savedConfig = assertOllamaUpstreamRecord(saved).config;
+  return savedConfig.baseUrl === config.baseUrl
+    && savedConfig.apiKey === config.apiKey
+    && savedConfig.cloudUsage === config.cloudUsage
+    ? saved.version
+    : null;
+};
+
 // A single outcome commits both upstream bodies. Failed reads retain the last
-// successful pair, and older attempts cannot replace a newer observation.
+// successful pair, and older attempts or reconfigured versions cannot replace
+// newer state.
 const persistUsageReading = async (
   repo: UpstreamRuntimeRepo,
   upstreamId: string,
+  version: number,
   attemptedAt: number,
   observation: OllamaUsageObservation | null,
   error: string | null,
 ): Promise<void> => {
   let accepted = false;
-  await repo.upstreams.saveState(upstreamId, current => {
+  await repo.upstreams.saveState(upstreamId, (current, currentVersion) => {
     accepted = false;
+    if (currentVersion !== version) return current;
     const state = readOllamaUpstreamState(current);
     if (state.usageProbe && state.usageProbe.attemptedAt > attemptedAt) return current;
     accepted = true;
@@ -61,8 +82,10 @@ export const refreshOllamaUsageProbe = async (
   config: OllamaUpstreamConfig,
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
+  expectedVersion?: number,
 ): Promise<OllamaUsageObservation> => {
   const attemptedAt = Date.now();
+  const version = await resolvePersistVersion(upstreamId, config, repo, expectedVersion);
   let observation: OllamaUsageObservation;
   try {
     const init = { method: 'GET', headers: new Headers({ accept: 'application/json' }) };
@@ -74,16 +97,16 @@ export const refreshOllamaUsageProbe = async (
     readOllamaAccountUsage(data);
     observation = { fetchedAt: Date.now(), data };
   } catch (error) {
-    if (upstreamId !== '') {
+    if (version !== null) {
       try {
-        await persistUsageReading(repo, upstreamId, attemptedAt, null, error instanceof Error ? error.message : String(error));
+        await persistUsageReading(repo, upstreamId, version, attemptedAt, null, error instanceof Error ? error.message : String(error));
       } catch (persistenceError) {
         throw new AggregateError([error, persistenceError], 'Ollama usage refresh and outcome persistence failed');
       }
     }
     throw error;
   }
-  if (upstreamId !== '') await persistUsageReading(repo, upstreamId, attemptedAt, observation, null);
+  if (version !== null) await persistUsageReading(repo, upstreamId, version, attemptedAt, observation, null);
   return observation;
 };
 

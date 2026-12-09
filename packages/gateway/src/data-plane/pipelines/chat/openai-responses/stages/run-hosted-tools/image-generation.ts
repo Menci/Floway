@@ -9,17 +9,20 @@ import type {
   HostedToolSlotResult,
 } from './index.ts';
 import { sleep } from '../../../../../../shared/sleep.ts';
-import { protocolErrorHeaders, protocolErrorStatus } from '../../../../common/errors.ts';
 import {
   isAbortedUpstreamStreamError,
   upstreamStreamErrorToError,
-} from '../../../../common/http-encode.ts';
+} from '../../../../common/lib/http-encode.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
 } from '../../lib/external-image-fetcher.ts';
-import { openaiResponsesTarget, upstreamStreamErrorMessage } from '../../space.ts';
+import {
+  decodeUpstreamErrorBody,
+  openaiResponsesTarget,
+  upstreamStreamErrorMessage,
+} from '../../space.ts';
 import {
   getHeader,
   isStream,
@@ -55,12 +58,12 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type ProtocolError,
+  type UpstreamError,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
-export const SHIM_TOOL_NAME = 'image_generation';
-export const DEFAULT_IMAGE_MODEL = 'gpt-image-2';
+const SHIM_TOOL_NAME = 'image_generation';
+const DEFAULT_IMAGE_MODEL = 'gpt-image-2';
 
 const IMAGE_ITERATION_CAP = 10;
 const RETRY_CAP_MS = 60_000;
@@ -108,10 +111,10 @@ const editSupportedMime = (mime: string): EditMime | null => {
 const editFileExt = (mime: EditMime): string =>
   (mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png');
 
-export const isHostedImageGenerationTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesImageGenerationTool =>
+const isHostedImageGenerationTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesImageGenerationTool =>
   tool.type === 'image_generation';
 
-export const recognizeImageGenerationTool = (raw: OpenAIResponsesTool): OpenAIResponsesImageGenerationTool | undefined =>
+const recognizeImageGenerationTool = (raw: OpenAIResponsesTool): OpenAIResponsesImageGenerationTool | undefined =>
   (isHostedImageGenerationTool(raw) ? raw : undefined);
 
 interface ImageSource {
@@ -250,7 +253,7 @@ const decodeInputImageDataUrl = (
   }
 };
 
-export interface ImageGenerationConfig {
+interface ImageGenerationConfig {
   readonly model: string;
   readonly size?: string;
   readonly quality?: string;
@@ -436,7 +439,7 @@ const validateHostedImageGenerationEntry = (
   };
 };
 
-export const prepareImageGenerationConfig = (
+const prepareImageGenerationConfig = (
   tools: readonly OpenAIResponsesTool[],
   paths: readonly string[] = tools.map((_, index) => `tools[${index}]`),
 ): PrepareConfigResult => {
@@ -453,7 +456,7 @@ export const prepareImageGenerationConfig = (
   return { ok: true, config };
 };
 
-export const buildImageGenerationFunctionTool = (
+const buildImageGenerationFunctionTool = (
   _canonical: OpenAIResponsesImageGenerationTool,
   name: string,
 ): OpenAIResponsesFunctionTool => ({
@@ -475,7 +478,7 @@ export const buildImageGenerationFunctionTool = (
   strict: false,
 });
 
-export const synthesizeImageGenerationCallId = (): string =>
+const synthesizeImageGenerationCallId = (): string =>
   createRandomOpenAIResponsesItemId('image_generation_call');
 
 interface InputImageEntry {
@@ -753,19 +756,16 @@ const inspectImageSourcesWithCache = (
   return { sources, ...(issue === undefined ? {} : { issue }) };
 };
 
-export const createImageSourceInspector = (): ((input: readonly CanonicalOpenAIResponsesInputItem[]) => ImageSourceInspection) => {
+const createImageSourceInspector = (): ((input: readonly CanonicalOpenAIResponsesInputItem[]) => ImageSourceInspection) => {
   const decodedSources = new Map<string, ImageSource | null>();
   return input => inspectImageSourcesWithCache(input, decodedSources);
 };
-
-export const inspectImageSources = (input: readonly CanonicalOpenAIResponsesInputItem[]): ImageSourceInspection =>
-  createImageSourceInspector()(input);
 
 type ImageOperation =
   | { readonly ok: true; readonly action: 'generate' | 'edit'; readonly sources: readonly ImageSourceReference[] }
   | { readonly ok: false; readonly error: ImageOperationError };
 
-export const resolveImageOperation = (
+const resolveImageOperation = (
   config: ImageGenerationConfig,
   inspection: ImageSourceInspection,
 ): ImageOperation => {
@@ -811,7 +811,7 @@ interface EchoFields {
   size?: string;
 }
 
-export type ImageOutcome =
+type ImageOutcome =
   | { readonly ok: true; readonly b64: string; readonly echo: EchoFields }
   | { readonly ok: false; readonly error: ImageError };
 
@@ -836,21 +836,25 @@ const RETRYABLE_IMAGE_ERROR_CODES = new Set([
 const isRetryableImageError = (code: string, type?: string): boolean =>
   RETRYABLE_IMAGE_ERROR_CODES.has(code) || (type !== undefined && RETRYABLE_IMAGE_ERROR_CODES.has(type));
 
-const imageOutcomeFromProtocolError = (error: ProtocolError, status: number): ImageOutcome => {
+const imageOutcomeFromUpstreamError = (
+  error: Exclude<UpstreamError, { readonly kind: 'transport' }>,
+  status: number,
+): ImageOutcome => {
   let parsedType: string | undefined;
   let parsedCode: string | undefined;
   let parsedMessage: string | undefined;
-  if (error.body.kind === 'json' && isJsonObject(error.body.value)) {
-    const errObj = error.body.value.error;
+  const decoded = decodeUpstreamErrorBody(error.body);
+  if (decoded.kind === 'json' && isJsonObject(decoded.value)) {
+    const errObj = decoded.value.error;
     if (isJsonObject(errObj)) {
       if (typeof errObj.type === 'string') parsedType = errObj.type;
       if (typeof errObj.code === 'string') parsedCode = errObj.code;
       if (typeof errObj.message === 'string') parsedMessage = errObj.message;
     }
   }
-  const fallbackCode = error.source === 'local' && status === 404
+  const fallbackCode = error.kind === 'rejected' && status === 404
     ? 'model_not_found'
-    : error.source === 'local' && status === 400
+    : error.kind === 'rejected' && status === 400
       ? 'model_not_supported'
       : `upstream_${status}`;
   const code = parsedCode ?? fallbackCode;
@@ -883,7 +887,7 @@ const extractImageOutcomeFromResult = (parsed: Record<string, unknown>): ImageOu
 };
 
 // https://github.com/openai/openai-python/blob/d76d8c11c1da9f97aa8a0aaee8ccd44d2bc8f5e7/src/openai/_base_client.py#L789
-export const parseRetryAfterMs = (headers: HttpHeaders): number | null => {
+const parseRetryAfterMs = (headers: HttpHeaders): number | null => {
   for (const name of ['retry-after-ms', 'x-ms-retry-after-ms']) {
     const raw = getHeader(headers, name);
     if (raw === undefined) continue;
@@ -908,7 +912,6 @@ const buildGenerationsPayload = (
   config: ImageGenerationConfig,
   stream: boolean,
 ): OpenAIImagesGenerationsPayload => ({
-  model: config.model,
   prompt,
   n: 1,
   ...(config.size !== undefined ? { size: config.size } : {}),
@@ -978,7 +981,7 @@ const imageReplayInputs = (
   background: item.background,
 });
 
-export const imageTerminal = (
+const imageTerminal = (
   prompt: string,
   action: 'generate' | 'edit',
   outcome: ImageOutcome,
@@ -1025,18 +1028,19 @@ const imageErrorFromStreamEvent = (event: Record<string, unknown>): ImageError =
 const consumeImageStream = async function* (
   reader: StreamReader<OpenAIImagesStreamItem, UpstreamStreamError>,
   signal: AbortSignal,
+  disposeSignal: AbortSignal,
 ): AsyncGenerator<HostedToolLifecycleEvent, ImageOutcome> {
   let finalB64: string | undefined;
   let finalEcho: EchoFields = {};
   let terminalError: ImageError | null = null;
 
   try {
-    while (true) {
+    while (!disposeSignal.aborted) {
       const step = await reader.next();
-      if (step.done) break;
+      if (step.done || disposeSignal.aborted) break;
       const item = step.value;
       if (!item.ok) {
-        while (!(await reader.next()).done) {
+        while (!disposeSignal.aborted && !(await reader.next()).done) {
           // Drain stream to native EOF so sub-request usage/perf settle before release.
         }
         if (isAbortedUpstreamStreamError(item.error) || signal.aborted) {
@@ -1112,12 +1116,12 @@ const runImageSubRequestWithRetries = async function* (args: {
   for (let retry = 0; ; retry += 1) {
     const sub = isEdit
       ? await producerCtx.openSubRequest(producerCtx.subRequests.imageEdits, {
-          'inbound.headers': [],
+          'http.headers': [],
           modelId: config.model,
           payload: editRequest!,
         })
       : await producerCtx.openSubRequest(producerCtx.subRequests.imageGenerations, {
-          'inbound.headers': [],
+          'http.headers': [],
           modelId: config.model,
           payload: generationsPayload!,
         });
@@ -1126,20 +1130,25 @@ const runImageSubRequestWithRetries = async function* (args: {
     try {
       const { response: res } = sub;
       if (res.response.ok) {
-        if (isStream(res.response.value)) {
+        const { value } = res.response.value;
+        if (isStream(value)) {
           const outcome = yield* consumeImageStream(
-            producerCtx.producer.open(res.response.value),
+            producerCtx.producer.open(value),
             producerCtx.producer.signal,
+            producerCtx.producer.disposeSignal,
           );
           return imageTerminal(prompt, action, outcome);
         }
-        return imageTerminal(prompt, action, extractImageOutcomeFromResult(res.response.value));
+        return imageTerminal(prompt, action, extractImageOutcomeFromResult(value));
       }
 
-      const status = protocolErrorStatus(res.response.error, res['http.head']);
-      const headers = protocolErrorHeaders(res.response.error, res['http.head']);
+      const error = res.response.error;
+      if (error.kind === 'transport') {
+        throw error.error;
+      }
+      const { status, headers } = error.head;
       if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
-        return imageTerminal(prompt, action, imageOutcomeFromProtocolError(res.response.error, status));
+        return imageTerminal(prompt, action, imageOutcomeFromUpstreamError(error, status));
       }
 
       const base = 1000 * 2 ** retry;
@@ -1153,7 +1162,7 @@ const runImageSubRequestWithRetries = async function* (args: {
   }
 };
 
-export const expandImageGenerationCall = (
+const expandImageGenerationCall = (
   item: OpenAIResponsesInputImageGenerationCall,
   replay?: { readonly data: unknown },
 ): HostedToolHistoryExpansion => {

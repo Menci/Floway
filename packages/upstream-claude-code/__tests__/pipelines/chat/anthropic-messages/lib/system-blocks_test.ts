@@ -4,7 +4,6 @@ import { computeCcVersionFingerprint } from '../../../../../src/pipelines/chat/a
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
 const minimalBody = (firstUserText: string): AnthropicMessagesPayload => ({
-  model: 'claude-sonnet-4-5-20250929',
   max_tokens: 1024,
   messages: [{ role: 'user', content: firstUserText }],
 });

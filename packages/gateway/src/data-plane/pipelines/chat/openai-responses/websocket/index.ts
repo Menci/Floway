@@ -2,8 +2,9 @@ import type { Context } from 'hono';
 
 import {
   openaiResponsesWebSocketEdgeSpace,
-  type OpenAIResponsesWebSocketDelivery,
+  type OpenAIResponsesWebSocketEdgeResponse,
 } from './space.ts';
+import { answerWebSocketWarmupStage } from './stages/answer-websocket-warmup.ts';
 import { enterWebSocketBodyStage } from './stages/enter-body.ts';
 import { enterWebSocketCoreStage } from './stages/enter-core.ts';
 import { openaiResponsesWebSocketSessionStage } from './stages/manage-session.ts';
@@ -13,17 +14,15 @@ import type { ApiKey, Repo, User } from '../../../../../repo/types.ts';
 import { backgroundSchedulerFromContext } from '../../../../../runtime/background.ts';
 import { getRuntimeLocation } from '../../../../../runtime/runtime-info.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
   createGatewayServices,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  createRunChatFailoverStage,
   GATEWAY_CORE_REQUEST,
   gatewayCoreSpaces,
-  protocolErrorHeaders,
-  protocolErrorStatus,
   resolveDefaultPipelineBindings,
   stripFlowayAuthHeaders,
-  type CreateGatewayServicesOptions,
   type GatewayAuth,
   type GatewayServices,
   type PipelineRuntimeBindings,
@@ -34,7 +33,6 @@ import {
   type ChatBodyPipeline,
 } from '../../common/index.ts';
 import { analyzeOpenAIResponsesAffinity } from '../lib/affinity.ts';
-import { OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS } from '../lib/encode-http.ts';
 import {
   createOpenAIResponsesResponseId,
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -48,14 +46,15 @@ import {
   type OpenAIResponsesWsSession,
 } from '../lib/session-store.ts';
 import {
+  decodeUpstreamErrorBody,
   isAbortedUpstreamStreamError,
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesTarget,
   openaiResponsesUnsupportedModelError,
   upstreamStreamErrorToError,
+  type DecodedUpstreamErrorBody,
 } from '../space.ts';
-import { answerWebSocketWarmupStage } from '../stages/answer-websocket-warmup.ts';
 import { openaiResponsesAffinityEgressStage } from '../stages/apply-affinity-egress.ts';
 import { serializeStreamItemsStage } from '../stages/serialize-stream-items.ts';
 import {
@@ -67,7 +66,6 @@ import {
   required,
   type CompiledPipeline,
   type HttpHeaders,
-  type LogSink,
   type Result,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
@@ -83,12 +81,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpResponseHead,
-  ProtocolError,
-  UpstreamProtocolResponse,
-  UpstreamStreamError,
-} from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 interface WorkerWebSocket extends WebSocket {
   accept(): void;
@@ -137,19 +130,13 @@ export interface OpenAIResponsesWebSocketRequest {
   'http.headers': HttpHeaders;
   modelId: string;
   payload: CanonicalOpenAIResponsesPayload;
-  delivery: OpenAIResponsesWebSocketDelivery;
   'ws.responseId'?: string;
   'ws.sessionId'?: string;
 }
 
-export interface OpenAIResponsesWebSocketResponse {
-  'http.head': HttpResponseHead | null;
-  response: Result<UpstreamProtocolResponse<'openaiResponses'>, ProtocolError>;
-}
-
 export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
   OpenAIResponsesWebSocketRequest,
-  OpenAIResponsesWebSocketResponse,
+  OpenAIResponsesWebSocketEdgeResponse,
   GatewayServices
 >;
 
@@ -171,12 +158,10 @@ export const createOpenAIResponsesWebSocketEntry = (
         name: 'gateway:openai-responses-websocket:resolve-affinity',
         analyze: async (payload, scope) =>
           await analyzeOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
-        pickTargetApi: endpoints => openaiResponsesTarget.pick(endpoints),
         routingUnavailableError: openaiResponsesRoutingUnavailableError,
       }),
-      createRunFailoverStage('openaiResponses', {
+      createRunChatFailoverStage('openaiResponses', {
         name: 'gateway:openai-responses-websocket:run-failover',
-        source: 'attemptTargets',
       }),
       openaiResponsesAffinityEgressStage,
       serializeStreamItemsStage,
@@ -190,7 +175,6 @@ export const createOpenAIResponsesWebSocketEntry = (
       'http.headers': required,
       modelId: required,
       payload: required,
-      delivery: required,
       'ws.responseId': optional,
       'ws.sessionId': optional,
     },
@@ -273,7 +257,7 @@ const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
   return pairs;
 };
 
-const errorPayloadFromBody = (body: ProtocolError['body']): unknown => {
+const errorPayloadFromBody = (body: DecodedUpstreamErrorBody): unknown => {
   switch (body.kind) {
   case 'json':
     return body.value;
@@ -407,16 +391,11 @@ const nextFrameOrKeepAlive = async (
 export interface OpenAIResponsesWebSocketHandlerDeps {
   readonly entry: OpenAIResponsesWebSocketEntry;
   readonly resolveBindings?: (c: AuthedContext) => PipelineRuntimeBindings;
-  readonly waitUntil?: (c: AuthedContext) => BackgroundScheduler;
-  readonly log?: LogSink;
-  readonly serviceOverrides?: (c: AuthedContext) => Partial<CreateGatewayServicesOptions>;
-  readonly keepAliveIntervalMs?: number;
 }
 
 export const createOpenAIResponsesWebSocketHandler = (
   deps: OpenAIResponsesWebSocketHandlerDeps,
 ): ((c: AuthedContext) => Promise<Response>) => {
-  const keepAliveIntervalMs = deps.keepAliveIntervalMs ?? OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS;
 
   const handleInterruptMessage = async (
     message: OpenAIResponsesWebSocketClientEvent,
@@ -547,17 +526,18 @@ export const createOpenAIResponsesWebSocketHandler = (
       const source = message.response && typeof message.response === 'object'
         ? message.response
         : Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'type' && key !== 'event_id'));
-      const payload = canonicalizeOpenAIResponsesPayload({ ...source, stream: true });
-      if (!('input' in payload)) {
+      const canonical = canonicalizeOpenAIResponsesPayload({ ...source, stream: true });
+      if ('error' in canonical) {
         failTurn(400, {
           type: 'invalid_request_error',
-          code: payload.error.code ?? 'invalid_request_error',
-          message: payload.error.message,
-          param: payload.error.param,
+          code: canonical.error.code ?? 'invalid_request_error',
+          message: canonical.error.message,
+          param: canonical.error.param,
         });
         return;
       }
 
+      const { model: requestedModelId, payload } = canonical;
       previousResponseId = payload.previous_response_id ?? undefined;
       const startedAt = Date.now();
       const createdAt = Math.floor(startedAt / 1000);
@@ -585,7 +565,6 @@ export const createOpenAIResponsesWebSocketHandler = (
               dumpBroker: bindings.dumpBroker,
             },
           );
-      dump?.requestedModel(payload.model);
 
       const auth: GatewayAuth = {
         user,
@@ -599,29 +578,26 @@ export const createOpenAIResponsesWebSocketHandler = (
         runtimeLocation,
         bindings,
         dump,
-        ...deps.serviceOverrides?.(c),
       });
 
       const host = createHostScope({
         signal,
         waitUntil: sessionScheduler,
-        ...(deps.log === undefined ? {} : { onLog: deps.log }),
       });
 
       const call = host.run(
         deps.entry,
         {
           'http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
-          modelId: payload.model,
+          modelId: requestedModelId,
           payload,
-          delivery: { createdAt },
           'ws.responseId': turn.responseId,
           'ws.sessionId': wsSessionId,
         },
         services,
       );
 
-      let res: OpenAIResponsesWebSocketResponse;
+      let res: OpenAIResponsesWebSocketEdgeResponse;
       try {
         res = await call;
       } catch (error) {
@@ -638,16 +614,19 @@ export const createOpenAIResponsesWebSocketHandler = (
       if (!res.response.ok) {
         host.cancel(call);
         host.close();
-        const status = protocolErrorStatus(res.response.error, res['http.head']);
-        const headers = protocolErrorHeaders(res.response.error, res['http.head']);
+        const error = res.response.error;
+        if (error.kind === 'transport') {
+          throw error.error;
+        }
+        const { status, headers } = error.head;
         const retryAfter = getHeader(headers, 'retry-after');
-        const errorBody = normalizeErrorBody(errorPayloadFromBody(res.response.error.body), status);
+        const errorBody = normalizeErrorBody(errorPayloadFromBody(decodeUpstreamErrorBody(error.body)), status);
         failTurn(status, errorBody, retryAfter);
         dump?.finalize(status, []);
         return;
       }
 
-      const reader = host.open(res.response.value);
+      const reader = host.open(res.response.value.value);
       let pendingNext = pendingWsFrameResult(reader.next());
       let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
       let lastResponse: OpenAIResponsesResultEx | undefined;
@@ -672,7 +651,7 @@ export const createOpenAIResponsesWebSocketHandler = (
         turn.interruptWaitWarning = setTimeout(() => {
           console.warn('Floway: Responses WebSocket interrupt is still waiting for the upstream stream to stop after abort', {
             responseId: turn.responseId,
-            model: payload.model,
+            model: requestedModelId,
             waitedMs: Date.now() - interruptRequestedAt,
           });
         }, INTERRUPT_UPSTREAM_ABORT_WARNING_MS);
@@ -694,7 +673,7 @@ export const createOpenAIResponsesWebSocketHandler = (
             return;
           }
 
-          const next = await nextFrameOrKeepAlive(pendingNext, keepAliveIntervalMs);
+          const next = await nextFrameOrKeepAlive(pendingNext, DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
 
           if (next.type === 'keep-alive') {
             if (!streamed) continue;
@@ -794,7 +773,7 @@ export const createOpenAIResponsesWebSocketHandler = (
               ...lastResponse,
               id: turn.responseId,
               object: lastResponse?.object ?? 'response',
-              model: lastResponse?.model ?? payload.model,
+              model: lastResponse?.model ?? requestedModelId,
               status: 'incomplete',
               output,
               error: null,
@@ -899,7 +878,7 @@ export const createOpenAIResponsesWebSocketHandler = (
         .finally(() => { pendingWork.delete(tracked); });
       pendingWork.add(tracked);
     };
-    const rootWaitUntil = deps.waitUntil?.(c) ?? backgroundSchedulerFromContext(c);
+    const rootWaitUntil = backgroundSchedulerFromContext(c);
     rootWaitUntil((async () => {
       await sessionClosed;
       while (pendingWork.size > 0) {

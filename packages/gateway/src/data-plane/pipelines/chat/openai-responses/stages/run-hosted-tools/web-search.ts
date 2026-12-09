@@ -34,8 +34,11 @@ import {
   type WebSearchFilters,
   type WebSearchOperation,
 } from '../../../../../tools/web-search/operations.ts';
-import { protocolErrorStatus } from '../../../../common/errors.ts';
-import { openaiResponsesTarget } from '../../space.ts';
+import {
+  decodeUpstreamErrorBody,
+  openaiResponsesTarget,
+  type DecodedUpstreamErrorBody,
+} from '../../space.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
@@ -49,13 +52,13 @@ import {
   type OpenAIResponsesWebSearchAction,
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, type ProtocolError } from '@floway-dev/upstream';
+import { hasFlag } from '@floway-dev/upstream';
 
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_tool.py
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_preview_tool.py
-export const WEB_SEARCH_HOSTED_TYPES: ReadonlySet<string> = new Set<string>(WEB_SEARCH_HOSTED_TYPE_NAMES);
+const WEB_SEARCH_HOSTED_TYPES: ReadonlySet<string> = new Set<string>(WEB_SEARCH_HOSTED_TYPE_NAMES);
 
-export const SHIM_TOOL_NAME = 'web_search';
+const SHIM_TOOL_NAME = 'web_search';
 
 const formatUserLocation = (loc: NonNullable<OpenAIResponsesWebSearchTool['user_location']>): string => {
   const parts: string[] = [];
@@ -68,7 +71,7 @@ const formatUserLocation = (loc: NonNullable<OpenAIResponsesWebSearchTool['user_
 };
 
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
-export const buildShimFunctionTool = (
+const buildShimFunctionTool = (
   canonical: OpenAIResponsesWebSearchTool,
   name: string,
 ): OpenAIResponsesFunctionTool => {
@@ -242,11 +245,11 @@ export const buildShimFunctionTool = (
   };
 };
 
-export const isHostedWebSearchTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesWebSearchTool =>
+const isHostedWebSearchTool = (tool: OpenAIResponsesTool): tool is OpenAIResponsesWebSearchTool =>
   typeof tool.type === 'string' && WEB_SEARCH_HOSTED_TYPES.has(tool.type);
 
 // https://github.com/openai/openai-python/blob/main/src/openai/types/responses/web_search_tool.py
-export const recognizeWebSearchTool = (raw: OpenAIResponsesTool): OpenAIResponsesWebSearchTool | undefined => {
+const recognizeWebSearchTool = (raw: OpenAIResponsesTool): OpenAIResponsesWebSearchTool | undefined => {
   if (!isHostedWebSearchTool(raw)) return undefined;
   return {
     ...raw,
@@ -266,7 +269,7 @@ const ALPHA_SEARCH_SETTING_KEYS = [
   'external_web_access',
 ] as const satisfies readonly (keyof OpenAIResponsesWebSearchTool)[];
 
-export const alphaSearchSettingsFromHosted = (
+const alphaSearchSettingsFromHosted = (
   hosted: OpenAIResponsesWebSearchTool | undefined,
 ): Record<string, unknown> => {
   if (hosted === undefined) return {};
@@ -361,7 +364,7 @@ const validateHostedEntry = (tool: OpenAIResponsesWebSearchTool): PrepareToolsEr
   return null;
 };
 
-export const prepareToolsForShim = (
+const prepareToolsForShim = (
   tools: readonly OpenAIResponsesTool[],
   paths?: readonly string[],
 ): PrepareToolsResult => {
@@ -392,7 +395,7 @@ const isWebSearchReplayIr = (value: unknown): value is WebSearchCallIR => {
   return obj.action !== undefined && Array.isArray(obj.results);
 };
 
-export const synthesizeWebSearchCallId = (): string => createRandomOpenAIResponsesItemId('web_search_call');
+const synthesizeWebSearchCallId = (): string => createRandomOpenAIResponsesItemId('web_search_call');
 
 const synthesizeReplayCallId = (): string => shortId('cc_replay');
 
@@ -409,7 +412,7 @@ const actionToShimCallArgsJson = (action: OpenAIResponsesWebSearchAction): strin
   }
 };
 
-export const expandWebSearchCall = (
+const expandWebSearchCall = (
   item: OpenAIResponsesInputWebSearchCall,
   replay?: { readonly data: unknown },
 ): HostedToolHistoryExpansion => {
@@ -443,7 +446,7 @@ interface UpstreamAlphaErrorDetails {
   readonly name?: string;
 }
 
-const parseAlphaUpstreamError = (body: ProtocolError['body']): UpstreamAlphaErrorDetails | undefined => {
+const parseAlphaUpstreamError = (body: DecodedUpstreamErrorBody): UpstreamAlphaErrorDetails | undefined => {
   if (body.kind !== 'json' || !isJsonObject(body.value)) return undefined;
   const error = body.value.error;
   if (!isJsonObject(error)) return undefined;
@@ -465,7 +468,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
 }): Promise<WebSearchCallIR> => {
   const { producerCtx, sessionId, commands, settings, input, action } = args;
   const res = await producerCtx.runSubRequest(producerCtx.subRequests.alphaSearch, {
-    'inbound.headers': [],
+    'http.headers': [],
     payload: {
       id: sessionId,
       input,
@@ -475,20 +478,25 @@ const executeAlphaSearchViaSubRequest = async (args: {
   });
 
   if (!res.response.ok) {
-    const status = protocolErrorStatus(res.response.error, res['http.head']);
-    const details = parseAlphaUpstreamError(res.response.error.body);
+    const error = res.response.error;
+    if (error.kind === 'transport') {
+      throw error.error;
+    }
+    const status = error.head.status;
+    const decoded = decodeUpstreamErrorBody(error.body);
+    const details = parseAlphaUpstreamError(decoded);
     if (details?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
       return unsupportedLocalWebSearchFeatureIr(action, details.message);
     }
-    const raw = res.response.error.body.kind === 'json'
-      ? JSON.stringify(res.response.error.body.value)
-      : res.response.error.body.kind === 'text'
-        ? res.response.error.body.text
+    const raw = decoded.kind === 'json'
+      ? JSON.stringify(decoded.value)
+      : decoded.kind === 'text'
+        ? decoded.text
         : '';
     throw new Error(details?.message ?? `OpenAI search upstream returned HTTP ${status}: ${raw}`);
   }
 
-  const bodyValue = res.response.value;
+  const bodyValue = res.response.value.value;
   if (bodyValue.kind !== 'json') {
     throw new Error('OpenAI search upstream returned a non-JSON success body');
   }

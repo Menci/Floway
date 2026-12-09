@@ -1,10 +1,11 @@
 import { gatewayCoreSpaces } from '../../../common/index.ts';
 import {
-  affinityIdentityForCandidate,
+  affinityIdentity,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
   ok,
+  optional,
   required,
   transformStream,
   type Result,
@@ -23,7 +24,10 @@ import {
   type GeminiGenerateContentResult as WireResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import {
+  upstreamOk,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 interface GeminiGenerateContentCandidateWithParts extends WireCandidate {
   index: number;
@@ -45,12 +49,12 @@ interface GeminiGenerateContentResult extends Omit<WireResult, 'candidates'> {
 // https://github.com/google/adk-js/blob/ca2209b68c2fee3c84ea7d90e050ca2fe9951193/core/src/utils/streaming_utils.ts#L201-L215
 // https://github.com/langchain-ai/langchain/blob/7bf8fe22163e5dadce365169e2df6b91233de9c4/libs/core/langchain_core/utils/_merge.py#L6-L70
 // https://github.com/googleapis/go-genai/blob/dc282483e1a68eaeb64faa9fa9877dd4a7ad1887/chats.go#L49-L75
-export const wrapGeminiGenerateContentAffinityEgress = (
-  scope: StageScope<any>,
+export const wrapGeminiGenerateContentAffinityEgress = <S>(
+  scope: StageScope<S>,
   source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
     const anchoredCandidates = new Set<number>();
     const suppressedEvents = new WeakSet<GeminiGenerateContentResult>();
     let pending: GeminiGenerateContentResult | undefined;
@@ -58,6 +62,7 @@ export const wrapGeminiGenerateContentAffinityEgress = (
     let terminated = false;
     try {
       for await (const item of reader) {
+        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           if (!terminated && pending !== undefined) {
             const wrapped = await wrapGeminiGenerateContentEventAffinity(
@@ -72,7 +77,7 @@ export const wrapGeminiGenerateContentAffinityEgress = (
             pending = undefined;
           }
           if (!terminated) yield item;
-          while (!(await reader.next()).done) {
+          while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
             // Drain to native EOF so egress metering/performance settle cleanly.
           }
           return;
@@ -113,6 +118,7 @@ export const wrapGeminiGenerateContentAffinityEgress = (
         pending = next;
       }
 
+      if (producer.disposeSignal.aborted) return;
       if (pending !== undefined) {
         const wrapped = await wrapGeminiGenerateContentEventAffinity(
           pending,
@@ -409,8 +415,8 @@ const mergeEventMetadata = (
   target: GeminiGenerateContentResult,
 ): void => {
   const extras: Record<string, unknown> = {};
-  captureExtras(earlier as unknown as Record<string, unknown>, GEMINI_GENERATE_CONTENT_RESULT_KEYS, extras);
-  captureExtras(later as unknown as Record<string, unknown>, GEMINI_GENERATE_CONTENT_RESULT_KEYS, extras);
+  captureExtras(earlier, GEMINI_GENERATE_CONTENT_RESULT_KEYS, extras);
+  captureExtras(later, GEMINI_GENERATE_CONTENT_RESULT_KEYS, extras);
   const known: Record<string, unknown> = {};
   for (const key of GEMINI_GENERATE_CONTENT_RESULT_KEYS) {
     if (key === 'candidates') continue;
@@ -418,14 +424,14 @@ const mergeEventMetadata = (
     if (value !== undefined) known[key] = value;
   }
   for (const key of Object.keys(target)) {
-    if (key !== 'candidates') delete (target as Record<string, unknown>)[key];
+    if (key !== 'candidates') Reflect.deleteProperty(target, key);
   }
   Object.assign(target, known, extras);
 };
 
 const clearEventMetadata = (event: GeminiGenerateContentResult): void => {
   for (const key of Object.keys(event)) {
-    if (key !== 'candidates') delete (event as Record<string, unknown>)[key];
+    if (key !== 'candidates') Reflect.deleteProperty(event, key);
   }
 };
 
@@ -435,11 +441,11 @@ const mergeCandidateExtras = (
   target: GeminiGenerateContentCandidateWithParts,
 ): void => {
   const extras: Record<string, unknown> = {};
-  captureExtras(earlier as unknown as Record<string, unknown>, GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, extras);
-  captureExtras(later as unknown as Record<string, unknown>, GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, extras);
+  captureExtras(earlier, GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, extras);
+  captureExtras(later, GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, extras);
   for (const key of Object.keys(target)) {
     if (!GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS.has(key as keyof GeminiGenerateContentCandidateWithParts)) {
-      delete (target as unknown as Record<string, unknown>)[key];
+      Reflect.deleteProperty(target, key);
     }
   }
   Object.assign(target, extras);
@@ -469,7 +475,11 @@ const transferCandidateMetadataForward = (
 export const applyGeminiGenerateContentAffinityEgressStage = gatewayCoreSpaces.geminiGenerateContent.stage.step({
   name: 'gateway:gemini-generate-content:apply-affinity-egress',
   request: {
-    needs: { candidate: required },
+    needs: {
+      upstream: required,
+      model: required,
+      aliasRules: optional,
+    },
   },
   response: {
     needs: { response: required },
@@ -479,13 +489,14 @@ export const applyGeminiGenerateContentAffinityEgressStage = gatewayCoreSpaces.g
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, res.response.value, {
+    const { head, value, usageModelKey } = res.response.value;
+    const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, value, {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(req.candidate),
+      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {
       ...res,
-      response: ok(wrapped),
+      response: upstreamOk(head, wrapped, usageModelKey),
     };
   },
 });

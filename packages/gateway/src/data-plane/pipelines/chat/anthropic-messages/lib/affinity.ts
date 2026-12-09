@@ -10,7 +10,7 @@ import type {
   AnthropicMessagesAssistantContentBlock,
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
-  AnthropicMessagesRequest,
+  AnthropicMessagesPayload,
 } from '@floway-dev/protocols/anthropic-messages';
 
 interface AnthropicMessagesBlobLocation {
@@ -20,10 +20,9 @@ interface AnthropicMessagesBlobLocation {
 }
 
 export const analyzeAnthropicMessagesAffinity = async (
-  upstreamPayload: AnthropicMessagesRequest,
+  payload: AnthropicMessagesPayload,
   codec: AffinityCodec,
-): Promise<AffinityRequestAnalysis<AnthropicMessagesRequest>> => {
-  const payload = upstreamPayload.body;
+): Promise<AffinityRequestAnalysis<AnthropicMessagesPayload>> => {
   const locations: AnthropicMessagesBlobLocation[] = [];
   for (const [messageIndex, message] of payload.messages.entries()) {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
@@ -49,7 +48,7 @@ export const analyzeAnthropicMessagesAffinity = async (
       kind: 'accepted',
       degrades: false,
       preferred: true,
-      materialize: () => upstreamPayload,
+      materialize: () => payload,
     }));
   }
 
@@ -110,11 +109,8 @@ export const analyzeAnthropicMessagesAffinity = async (
           }
         }
         return {
-          ...upstreamPayload,
-          body: {
-            ...payload,
-            messages: nextMessages,
-          },
+          ...payload,
+          messages: nextMessages,
         };
       },
     };

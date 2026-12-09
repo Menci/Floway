@@ -1,11 +1,23 @@
 import { describe, expect, test } from 'vitest';
 
-import { assertCustomUpstreamRecord } from '../src/config.ts';
-import { customFetchModels } from '../src/fetch.ts';
+import { assertCustomUpstreamRecord, parseCustomUpstreamConfig } from '../src/config.ts';
+import {
+  customFetchModels,
+  derivedPathFor,
+  geminiGenerateContentPath,
+  geminiModelIdOf,
+} from '../src/fetch.ts';
 import { customUpstreamPlugin } from '../src/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
-import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
-import { jsonResponse, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import type { HostScope } from '@floway-dev/pipeline';
+import {
+  jsonResponse,
+  runPipeline,
+  sseResponse,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamOp,
@@ -13,11 +25,11 @@ import {
   type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
-const baseRecord: UpstreamRecord = {
+const baseRecord: UpstreamRecord & { readonly version: number } = {
   id: 'up_test',
   kind: 'custom',
+  version: 1,
   name: 'Test Custom',
   enabled: true,
   usageRefreshIntervalMinutes: 0,
@@ -44,46 +56,60 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   fetcher: Fetcher,
   onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineResponse<Op>> => {
-  const compiled = compile(customUpstreamPlugin.pipelines[op]!);
-  const bgTasks: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: promise => {
-      bgTasks.push(promise);
-    },
-  });
-  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
-  let res!: UpstreamPipelineResponse<Op>;
-  let completed = false;
-  try {
-    call = host.run(compiled, req, stubUpstreamServices({ inferenceFetcher: () => fetcher }));
-    res = await call;
-    if (onResponse !== undefined) await onResponse(res, host);
-    completed = true;
-  } finally {
-    if (call !== null) host.cancel(call);
-    if (completed) host.close();
-    else {
-      try {
-        host.close();
-      } catch {
-        // Preserve original failure.
-      }
-    }
-  }
-  await Promise.allSettled(bgTasks);
-  return res;
+  const result = await runPipeline(
+    customUpstreamPlugin.pipelines[op]!,
+    req,
+    stubUpstreamServices({ http: { fetcher: () => fetcher } }),
+    onResponse === undefined ? {} : { onResponse },
+  );
+  expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
+  return result.response;
 };
 
 describe('custom transport URLs and auth styles', () => {
-  test('admin pathOverrides replace defaults and propagate to derived sub-paths', async () => {
-    const record: UpstreamRecord = {
+  test('geminiModelIdOf strips a single leading models/ prefix and throws when empty', () => {
+    expect(geminiModelIdOf('gemini-3-flash')).toBe('gemini-3-flash');
+    expect(geminiModelIdOf('models/gemini-3-flash')).toBe('gemini-3-flash');
+    expect(geminiModelIdOf('models/models/gemini-3-flash')).toBe('models/gemini-3-flash');
+    expect(() => geminiModelIdOf('')).toThrow('Invalid Gemini upstream model id');
+    expect(() => geminiModelIdOf('models/')).toThrow('Invalid Gemini upstream model id');
+    expect(() => geminiModelIdOf('models/   ')).toThrow('Invalid Gemini upstream model id');
+  });
+
+  test('geminiGenerateContentPath and derivedPathFor strip trailing slashes from pathOverrides before appending segments', () => {
+    const configWithTrailingSlashes = parseCustomUpstreamConfig({
+      ...baseRecord.config as Record<string, unknown>,
+      pathOverrides: {
+        '/v1beta/models': '/v1beta/models/',
+        '/responses': '/api/v1/responses/',
+        '/messages': '/api/v1/messages/',
+      },
+    });
+    expect(geminiGenerateContentPath(configWithTrailingSlashes, 'gemini-3-flash', 'streamGenerateContent'))
+      .toBe('/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse');
+    expect(geminiGenerateContentPath(configWithTrailingSlashes, 'gemini-3-flash', 'countTokens'))
+      .toBe('/v1beta/models/gemini-3-flash:countTokens');
+    expect(derivedPathFor(configWithTrailingSlashes, '/responses', '/compact'))
+      .toBe('/api/v1/responses/compact');
+    expect(derivedPathFor(configWithTrailingSlashes, '/messages', '/count_tokens'))
+      .toBe('/api/v1/messages/count_tokens');
+
+    const rootOverrideConfig = parseCustomUpstreamConfig({
+      ...baseRecord.config as Record<string, unknown>,
+      pathOverrides: { '/v1beta/models': '/' },
+    });
+    expect(geminiGenerateContentPath(rootOverrideConfig, 'gemini-3-flash', 'streamGenerateContent'))
+      .toBe('/gemini-3-flash:streamGenerateContent?alt=sse');
+  });
+
+  test('admin pathOverrides replace defaults and propagate cleanly to derived sub-paths', async () => {
+    const record: UpstreamRecord & { readonly version: number } = {
       ...baseRecord,
       config: {
         ...(baseRecord.config as Record<string, unknown>),
         pathOverrides: {
-          '/messages': '/api/v1/messages',
-          '/responses': '/api/v1/responses',
+          '/messages': '/api/v1/messages/',
+          '/responses': '/api/v1/responses/',
           '/alpha/search': '/api/search',
         },
       },
@@ -94,7 +120,7 @@ describe('custom transport URLs and auth styles', () => {
 
     const fetcher: Fetcher = async url => {
       seen.push(url);
-      if (url.endsWith('/messages')) return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      if (url.endsWith('/messages/')) return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       if (url.endsWith('/chat/completions')) return sseResponse('data: [DONE]\n\n');
       return jsonResponse({});
     };
@@ -102,42 +128,44 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'inbound.headers': [],
+        'http.headers': [],
         upstream: snapshot,
         model,
-        payload: { body: { model: 'm-1', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
+        payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
       },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
         }
       },
     );
     await runCustomPipeline(
       'anthropicMessagesCountTokens',
       {
-        'inbound.headers': [],
+        'http.headers': [],
         upstream: snapshot,
         model,
-        payload: { body: { model: 'm-1', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
+        payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
       },
       fetcher,
     );
     await runCustomPipeline(
       'openaiResponsesCompact',
       {
-        'inbound.headers': [],
+        'http.headers': [],
         upstream: snapshot,
         model,
-        payload: { model: 'm-1', input: [] },
+        payload: { input: [] },
       },
       fetcher,
     );
     await runCustomPipeline(
       'alphaSearch',
       {
-        'inbound.headers': [],
+        'http.headers': [],
         upstream: snapshot,
         model,
         payload: { query: 'hi' },
@@ -147,21 +175,21 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'openaiChatCompletions',
       {
-        'inbound.headers': [],
+        'http.headers': [],
         upstream: snapshot,
         model,
-        payload: { model: 'm-1', messages: [{ role: 'user', content: 'hi' }] },
+        payload: { messages: [{ role: 'user', content: 'hi' }] },
       },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
         }
       },
     );
 
     expect(seen).toEqual([
-      'https://custom.example.com/api/v1/messages',
+      'https://custom.example.com/api/v1/messages/',
       'https://custom.example.com/api/v1/messages/count_tokens',
       'https://custom.example.com/api/v1/responses/compact',
       'https://custom.example.com/api/search',
@@ -171,7 +199,7 @@ describe('custom transport URLs and auth styles', () => {
 
   test('customFetchModels uses modelsFetch.authStyle independently from the inference protocol', async () => {
     const { config: stored } = assertCustomUpstreamRecord(baseRecord);
-    const record: UpstreamRecord = {
+    const record: UpstreamRecord & { readonly version: number } = {
       ...baseRecord,
       config: {
         ...stored,
@@ -199,10 +227,11 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'inbound.headers': [],
+        'http.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: stubUpstreamModel({ upstreamModelId: 'claude' }),
-        payload: { body: { model: 'claude', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
+        payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
       },
       async (url, init) => {
         const headers = new Headers(init.headers);
@@ -215,7 +244,7 @@ describe('custom transport URLs and auth styles', () => {
       },
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
         }
       },
     );
@@ -227,7 +256,7 @@ describe('custom transport URLs and auth styles', () => {
   });
 
   test('an empty apiKey sends neither Authorization, x-api-key, nor anthropic-version', async () => {
-    const record: UpstreamRecord = {
+    const record: UpstreamRecord & { readonly version: number } = {
       ...baseRecord,
       config: {
         baseUrl: 'https://internal.example.com',
@@ -253,26 +282,27 @@ describe('custom transport URLs and auth styles', () => {
 
     await runCustomPipeline(
       'openaiChatCompletions',
-      { 'inbound.headers': [], upstream: snapshot, model, payload: { model: 'local', messages: [{ role: 'user', content: 'hi' }] } },
+      { 'http.headers': [], upstream: snapshot, model, payload: { messages: [{ role: 'user', content: 'hi' }] } },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
         }
       },
     );
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'inbound.headers': [],
+        'http.headers': [],
         upstream: snapshot,
         model,
-        payload: { body: { model: 'local', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
+        payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
       },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
         }
       },
     );

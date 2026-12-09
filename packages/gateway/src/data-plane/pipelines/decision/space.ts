@@ -1,3 +1,4 @@
+import type { TokenUsage } from '../../../repo/types.ts';
 import type {
   GatewayCoreOpRequest,
   GatewayCoreOpResponse,
@@ -5,12 +6,13 @@ import type {
 } from '../common/index.ts';
 import { defineSpace } from '@floway-dev/pipeline';
 
-export interface DecisionUsage {
-  readonly inputTokens?: number;
+export interface DecisionMeasuredUsage {
+  readonly tokens: TokenUsage | null;
+  readonly usageModelKey?: string;
 }
 
 export interface DecisionCoreResponse extends GatewayCoreOpResponse<'decision'> {
-  decisionUsage: DecisionUsage;
+  decisionUsage: DecisionMeasuredUsage;
 }
 
 export const decisionCoreSpace = defineSpace<

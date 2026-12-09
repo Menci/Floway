@@ -6,21 +6,34 @@ export {
 } from './flags.ts';
 export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 
-export { parseBufferedHttpBody } from './http/body.ts';
+export {
+  parseBufferedHttpBody,
+  parseJsonScalarBody,
+  readDiagnosticSnippet,
+  readResponseBytes,
+  serializeHttpRequestBody,
+} from './http/body.ts';
+export type { ReadResponseBytesResult, SerializedRequestWire } from './http/body.ts';
+
+export { sendRawHttp } from './http/send.ts';
+export type { SendRawHttpRequest, SendRawHttpResult } from './http/send.ts';
 
 export {
-  jsonProtocolError,
-  sseHttpBody,
-  textProtocolError,
+  abortedStreamTransportError,
+  jsonUpstreamError,
+  responseHeadOf,
+  UpstreamContractError,
+  upstreamOk,
+  withUsageModelKey,
 } from './http/types.ts';
 export type {
   HttpCapture,
   HttpCaptureRequest,
   HttpExchangeCapture,
   HttpResponseHead,
-  HttpTransportError,
-  ProtocolError,
-  RawHttpResponse,
+  StreamTransportError,
+  UpstreamError,
+  UpstreamOk,
 } from './http/types.ts';
 
 export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from './metrics/identity.ts';
@@ -59,9 +72,19 @@ export type {
   OAuthTokenResolution,
 } from './oauth.ts';
 
+export {
+  createSendHttpStage,
+} from './pipeline/stages/send-http.ts';
+export type {
+  DecodeProtocolScalarContext,
+  DecodeProtocolScalarFn,
+  DecodeProtocolStreamContext,
+  DecodeProtocolStreamFn,
+  SendHttpStageOptions,
+} from './pipeline/stages/send-http.ts';
+
 export { UPSTREAM_OP_SLUG } from './pipeline/ops.ts';
 export type {
-  OpenAIResponsesAction,
   UpstreamOp,
   UpstreamOpRequestFields,
   UpstreamProtocolResponse,
@@ -73,9 +96,10 @@ export type {
 
 export {
   toUpstreamSnapshot,
-  UPSTREAM_ANTHROPIC_MESSAGES_REQUEST,
-  UPSTREAM_OPENAI_RESPONSES_REQUEST,
-  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+  UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+  UPSTREAM_CLOSED_REQUEST,
+  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
   upstreamOpSpace,
@@ -96,17 +120,6 @@ export type {
   UpstreamServices,
   UpstreamSnapshot,
 } from './pipeline/space.ts';
-
-export {
-  createDecodeProtocolResponseStage,
-  decodeProtocolResponseStage,
-} from './pipeline/stages/decode-protocol-response.ts';
-
-export { createFilterHeadersStage } from './pipeline/stages/filter-headers.ts';
-
-export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
-
-export { sendHttpStage } from './pipeline/stages/send-http.ts';
 
 export type { UpstreamGetModelsOptions, UpstreamPlugin } from './plugin.ts';
 

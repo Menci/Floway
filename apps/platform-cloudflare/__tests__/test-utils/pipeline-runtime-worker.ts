@@ -85,17 +85,17 @@ const flightEntry = compile(flightSpace.compose('cloudflare:runtime-test', {
     name: 'workerd:oauth-flight',
     request: { key: required, mode: required, useDetach: required },
     response: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       let inFlightDuringCall = -1;
       const minted = await registry.runSingleFlight({
-        key: facts.key,
+        key: req.key,
         signal: scope.signal,
-        ...(facts.useDetach ? { detach: fn => scope.detach(async () => { await fn(); }) } : {}),
+        ...(req.useDetach ? { detach: fn => scope.detach(async () => { await fn(); }) } : {}),
         timeoutMs: 120,
         execute: async flightSignal => {
           inFlightDuringCall = registry.inFlightSize();
           const res = await scope.services.upstream.fetch(
-            `https://upstream.internal/token?mode=${encodeURIComponent(facts.mode)}`,
+            `https://upstream.internal/token?mode=${encodeURIComponent(req.mode)}`,
             { signal: flightSignal },
           );
           return await res.json() as { accessToken: string; refreshCalls: number };

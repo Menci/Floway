@@ -1,5 +1,6 @@
 import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
+import type { GatewayServices } from '../../../common/space.ts';
 import {
   affinityIdentityOf,
   candidateSatisfiesAffinityIdentity,
@@ -13,7 +14,7 @@ import {
   type AffinityRequestAnalysis,
   type DecodedAffinityBlob,
   type OptionalAffinityBlobProjection,
-} from '../../common/affinity.ts';
+} from '../../common/lib/affinity.ts';
 import {
   ok,
   transformStream,
@@ -157,10 +158,12 @@ const analyzeOpenAIResponsesRequest = (
   return { requiredTargets, items: itemAnalyses };
 };
 
-const materializeOpenAIResponsesPayload = (
-  payload: CanonicalOpenAIResponsesPayload,
+const materializeOpenAIResponsesPayload = <
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+>(
+  payload: TPayload,
   projectionsByItem: ReadonlyMap<number, readonly OpenAIResponsesBlobCandidateProjection[] | null>,
-): CanonicalOpenAIResponsesPayload => {
+): TPayload => {
   if (projectionsByItem.size === 0) return payload;
   const input = payload.input.flatMap((item, itemIndex): CanonicalOpenAIResponsesInputItem[] => {
     const projections = projectionsByItem.get(itemIndex);
@@ -196,8 +199,10 @@ const materializeOpenAIResponsesPayload = (
   return { ...payload, input };
 };
 
-const evaluateOpenAIResponsesCandidate = (
-  payload: CanonicalOpenAIResponsesPayload,
+const evaluateOpenAIResponsesCandidate = <
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+>(
+  payload: TPayload,
   analysis: OpenAIResponsesRequestAnalysis,
   candidate: GatewayModelCandidate,
 ) => {
@@ -252,10 +257,12 @@ const evaluateOpenAIResponsesCandidate = (
   };
 };
 
-export const analyzeOpenAIResponsesAffinity = async (
-  payload: CanonicalOpenAIResponsesPayload,
+export const analyzeOpenAIResponsesAffinity = async <
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+>(
+  payload: TPayload,
   codec: AffinityCodec,
-): Promise<AffinityRequestAnalysis<CanonicalOpenAIResponsesPayload>> => {
+): Promise<AffinityRequestAnalysis<TPayload>> => {
   const locations = await opaqueBlobLocations(payload.input, codec);
   const analysis = analyzeOpenAIResponsesRequest(payload.input, locations);
   return defineAffinityRequest(
@@ -268,9 +275,8 @@ export const analyzeOpenAIResponsesAffinity = async (
 
 const opaqueSlots = (item: OpenAIResponsesOutputItemEx): Array<{ key: string; value: string }> => {
   const slots: Array<{ key: string; value: string }> = [];
-  const record = item as unknown as Record<string, unknown>;
-  if (typeof record.encrypted_content === 'string' && !isOpenAIResponsesCompactShimItem(item)) {
-    slots.push({ key: 'encrypted_content', value: record.encrypted_content });
+  if ('encrypted_content' in item && typeof item.encrypted_content === 'string' && !isOpenAIResponsesCompactShimItem(item)) {
+    slots.push({ key: 'encrypted_content', value: item.encrypted_content });
   }
   if (item.type === 'program' && typeof item.fingerprint === 'string') {
     slots.push({ key: 'fingerprint', value: item.fingerprint });
@@ -344,11 +350,11 @@ const createNaturalItemWrapper = (options: AffinityEgressOptions) => {
 };
 
 export const wrapOpenAIResponsesAffinityStream = (
-  scope: StageScope<any>,
+  scope: StageScope<GatewayServices>,
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
-  transformStream(scope, source, reader =>
+  transformStream(scope, source, (reader, producer) =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       const { wrapItem, wrapResult } = createNaturalItemWrapper(options);
       const syntheticCarriers = new Map<string, Promise<string>>();
@@ -472,6 +478,7 @@ export const wrapOpenAIResponsesAffinityStream = (
 
       try {
         for await (const item of reader) {
+          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;

@@ -13,7 +13,7 @@ const ollamaFetchInternal = async (
 ): Promise<Response> => {
   const headers = new Headers(init.headers);
   if (config.apiKey) headers.set('Authorization', `Bearer ${config.apiKey}`);
-  if (init.body && !headers.has('Content-Type') && !(init.body instanceof FormData)) {
+  if (init.body && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
   return await fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers });

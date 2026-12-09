@@ -1,11 +1,12 @@
 import { gatewayCoreSpaces } from '../../../common/index.ts';
 import {
-  affinityIdentityForCandidate,
+  affinityIdentity,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
 import {
   ok,
+  optional,
   required,
   transformStream,
   type Result,
@@ -19,7 +20,10 @@ import {
   type OpenAIChatCompletionsStreamEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import {
+  upstreamOk,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 interface ChoiceState {
   opaque?: string;
@@ -63,12 +67,12 @@ const wrapReasoningDetails = async (value: unknown, options: AffinityEgressOptio
   }));
 };
 
-export const wrapOpenAIChatCompletionsAffinityEgress = (
-  scope: StageScope<any>,
+export const wrapOpenAIChatCompletionsAffinityEgress = <S>(
+  scope: StageScope<S>,
   source: Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError> =>
-  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
     // One choice is one logical assistant element, so its carrier frame before
     // finish_reason (or native completion when finish_reason is absent) is both
     // the turn prefix and final opaque snapshot.
@@ -78,6 +82,7 @@ export const wrapOpenAIChatCompletionsAffinityEgress = (
 
     try {
       for await (const item of reader) {
+        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           yield item;
           return;
@@ -151,6 +156,7 @@ export const wrapOpenAIChatCompletionsAffinityEgress = (
         yield ok(eventWithChoices(event, finishedChoices, false));
       }
 
+      if (producer.disposeSignal.aborted) return;
       if (!failed && lastEvent !== undefined) {
         const unfinished = [...choices.entries()].filter(([, state]) => !state.finished);
         if (unfinished.length > 0) {
@@ -179,7 +185,11 @@ export const wrapOpenAIChatCompletionsAffinityEgress = (
 export const applyOpenAIChatCompletionsAffinityEgressStage = gatewayCoreSpaces.openaiChatCompletions.stage.step({
   name: 'gateway:openai-chat-completions:apply-affinity-egress',
   request: {
-    needs: { candidate: required },
+    needs: {
+      upstream: required,
+      model: required,
+      aliasRules: optional,
+    },
   },
   response: {
     needs: { response: required },
@@ -189,13 +199,14 @@ export const applyOpenAIChatCompletionsAffinityEgressStage = gatewayCoreSpaces.o
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, res.response.value, {
+    const { head, value, usageModelKey } = res.response.value;
+    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, value, {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(req.candidate),
+      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {
       ...res,
-      response: ok(wrapped),
+      response: upstreamOk(head, wrapped, usageModelKey),
     };
   },
 });

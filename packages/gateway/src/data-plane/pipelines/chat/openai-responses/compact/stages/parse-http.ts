@@ -1,7 +1,8 @@
+import { renderUpstreamErrorResponse } from '../../../../common/lib/errors.ts';
 import { gatewayHttpSpaces } from '../../../../common/space.ts';
 import { parseOpenAIResponsesJsonBody } from '../../lib/parse-http.ts';
+import { wrapNonJsonOpenAIResponsesError } from '../../space.ts';
 import { required } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesCompactPayload } from '@floway-dev/protocols/openai-responses';
 
 export const parseCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.stage.step({
   name: 'gateway:openai-responses-compact:parse-http',
@@ -15,7 +16,6 @@ export const parseCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.st
     provides: {
       modelId: required,
       payload: required,
-      delivery: required,
     },
   },
   shortCircuit: {
@@ -33,25 +33,21 @@ export const parseCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.st
     const parsed = parseOpenAIResponsesJsonBody(body);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
+      const rendered = renderUpstreamErrorResponse(parsed.error, {
+        wrapNonJson: wrapNonJsonOpenAIResponsesError,
+      });
       return {
-        'http.head': {
-          status: parsed.error.status ?? 400,
-          headers: parsed.error.headers ?? [['content-type', 'application/json']],
-        },
-        'http.body': parsed.error.body,
+        'http.head': rendered.head,
+        'http.body': rendered.body,
       };
     }
 
-    scope.services.dump?.requestedModel(parsed.payload.model);
     scope.services.dump?.setWantsStream(false);
 
     return await scope.next({
       ...rest,
-      modelId: parsed.payload.model,
-      payload: parsed.payload as CanonicalOpenAIResponsesCompactPayload,
-      delivery: {
-        createdAt: Math.floor(scope.services.startedAt / 1000),
-      },
+      modelId: parsed.modelId,
+      payload: parsed.payload,
     });
   },
 });

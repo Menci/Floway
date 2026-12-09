@@ -55,7 +55,6 @@
 // or OpenAI-only tool instructions, and update the exact rewrites below.
 
 import bundledCatalog from './catalog/bundled.json' with { type: 'json' };
-import type { CodexCatalog } from './catalog.ts';
 
 const UPSTREAM_BASE_SLUG = 'gpt-6.2-sol';
 
@@ -142,8 +141,7 @@ const replaceExactOnce = (text: string, rewrite: ExactRewrite): string => {
 };
 
 const buildSynthesizedBody = (): string => {
-  const catalog = bundledCatalog as unknown as CodexCatalog;
-  const flagship = catalog.models[0];
+  const flagship = bundledCatalog.models[0];
   if (flagship?.slug !== UPSTREAM_BASE_SLUG) {
     throw new Error(`Expected bundled Codex catalog flagship "${UPSTREAM_BASE_SLUG}", found "${flagship?.slug ?? 'none'}". Review the new upstream instructions_template and update synthesized-base-instructions.ts.`);
   }

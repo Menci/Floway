@@ -16,7 +16,6 @@ export const shapeOpenAIChatCompletionsBodyStage = gatewayCoreSpaces.openaiChatC
   execute: async (req, scope) => {
     const shaped = shapeOpenAIChatCompletionsBodyPayload(
       req.payload,
-      req.model.id,
       req.model.enabledFlags,
     );
     return await scope.next({ ...req, payload: shaped });

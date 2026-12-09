@@ -6,7 +6,7 @@ import { expect, test } from 'vitest';
 
 const repoRoot = resolve(import.meta.dirname, '../../..');
 const webRoot = resolve(repoRoot, 'apps/web');
-const packages = ['agent-setup', 'gateway', 'protocols', 'upstream', 'upstream-custom', 'proxy'];
+const packages = ['agent-setup', 'gateway', 'protocols', 'upstream', 'upstream-custom', 'upstream-vertex', 'proxy'];
 
 const browserGuard = (): Plugin => ({
   name: 'browser-boundary-guard',
@@ -51,14 +51,15 @@ test('browser entrypoints exclude backend modules even without tree-shaking', as
   expect(modules.size).toBeGreaterThan(packages.length);
   expect(entryExports.get('gateway')).toEqual([]);
   expect([...modules].filter(id =>
-    (/\/packages\/(gateway|platform|http|upstream-(azure|chatgpt|claude-code|copilot|ollama))\//.test(id)
+    (/\/packages\/(gateway|platform|http|pipeline|pipeline-core|test-utils|translate|upstream-(azure|chatgpt|claude-code|copilot|kimi-code|ollama))\//.test(id)
       && !id.endsWith('/gateway/src/browser.ts'))
     || /\/apps\/platform-(node|cloudflare)\//.test(id))).toEqual([]);
   expect([...modules].filter(id =>
     /\/proxy\/src\/(bytes|dial-error|dialer)\.ts/.test(id)
     || id.includes('/proxy/src/protocols/')
     || /\/protocols\/src\/openai-responses\/(from-result|item-id|image-generation-lifecycle|web-search-lifecycle)\.ts/.test(id)
-    || /\/protocols\/src\/anthropic-messages\/(id|context-window-error)\.ts/.test(id))).toEqual([]);
+    || /\/protocols\/src\/anthropic-messages\/(id|context-window-error)\.ts/.test(id)
+    || (id.includes('/upstream-vertex/src/') && !/\/upstream-vertex\/src\/(browser|model-id)\.ts$/.test(id)))).toEqual([]);
 });
 
 test.each([

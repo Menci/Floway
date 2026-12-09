@@ -1,8 +1,7 @@
 import { expect, test, vi } from 'vitest';
 
 import { parseCopilotQuotaHeaders, projectCopilotUsageResponse, putCopilotQuota, type CopilotUsageResponse } from '../src/quota.ts';
-import { assertEquals } from '@floway-dev/test-utils';
-import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
+import { assertEquals, stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 
 const NOW = new Date('2026-08-01T19:42:34.000Z');
 

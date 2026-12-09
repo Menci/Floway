@@ -31,9 +31,26 @@ const DEFAULT_CUSTOM_PATHS: Readonly<Record<CustomPathOverrideKey, string>> = {
 export const pathOverrideFor = (config: CustomUpstreamConfig, key: CustomPathOverrideKey): string =>
   config.pathOverrides?.[key] ?? DEFAULT_CUSTOM_PATHS[key];
 
+const trimTrailingSlashes = (path: string): string => path.replace(/\/+$/, '');
+
+export const derivedPathFor = (
+  config: CustomUpstreamConfig,
+  key: CustomPathOverrideKey,
+  suffix: string,
+): string => `${trimTrailingSlashes(pathOverrideFor(config, key))}${suffix}`;
+
 // A catalog may name a model `models/{id}`, as Google's does; the action path
-// takes the bare id.
-export const geminiModelIdOf = (upstreamModelId: string): string => upstreamModelId.replace(/^models\//, '');
+// takes the bare id. Strip a single leading `models/` and reject empty ids so
+// malformed model configs fail loudly before sending a broken URL.
+export const geminiModelIdOf = (upstreamModelId: string): string => {
+  const stripped = upstreamModelId.startsWith('models/')
+    ? upstreamModelId.slice('models/'.length)
+    : upstreamModelId;
+  if (stripped.trim() === '') {
+    throw new Error(`Invalid Gemini upstream model id: ${JSON.stringify(upstreamModelId)}`);
+  }
+  return stripped;
+};
 
 // Gemini's native surface puts the model id and the action in the path and
 // selects SSE with a query parameter; the body carries neither. `modelId`
@@ -45,7 +62,8 @@ export const geminiGenerateContentPath = (
   action: 'streamGenerateContent' | 'countTokens',
 ): string => {
   const query = action === 'streamGenerateContent' ? '?alt=sse' : '';
-  return `${pathOverrideFor(config, '/v1beta/models')}/${encodeURIComponent(modelId)}:${action}${query}`;
+  const basePath = trimTrailingSlashes(pathOverrideFor(config, '/v1beta/models'));
+  return `${basePath}/${encodeURIComponent(modelId)}:${action}${query}`;
 };
 
 const hasHeaderLine = (lines: readonly (readonly [string, string])[], name: string): boolean =>

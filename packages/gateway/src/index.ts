@@ -8,4 +8,3 @@ export { initBackgroundSchedulerResolver } from './runtime/background.ts';
 export { initDumpBroker, initDumpStore } from './dump/registry.ts';
 export { initOpenAIResponsesWebSocketUpgradeResolver } from './data-plane/pipelines/chat/openai-responses/websocket/index.ts';
 export { runScheduledMaintenance } from './scheduled.ts';
-export type { UpstreamPlugin } from '@floway-dev/upstream';

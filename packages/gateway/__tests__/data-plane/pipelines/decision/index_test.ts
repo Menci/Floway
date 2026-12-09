@@ -1,22 +1,26 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { servePipelineHttp } from '../../../../src/data-plane/pipelines/common/http-host.ts';
+import { servePipelineHttp } from '../../../../src/data-plane/pipelines/common/lib/http-host.ts';
 import { createDecisionEntry } from '../../../../src/data-plane/pipelines/decision/index.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
+import { initBackgroundSchedulerResolver } from '../../../../src/runtime/background.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
+import { trackBackground } from '../../../test-utils/background-tracker.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
 } from '../common/test-fixtures.ts';
-import { ok, required, type Result } from '@floway-dev/pipeline';
-import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import { required, type Result } from '@floway-dev/pipeline';
+import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   encodeJsonBody,
+  modelPricing,
   parseJSONWithRawNumbers,
+  tokenPricingEntry,
   type DecisionProtocol,
   type DecisionTarget,
   type ModelPricing,
@@ -27,12 +31,13 @@ import {
 } from '@floway-dev/protocols/decision';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOk,
   upstreamOpSpaces,
   type FlagDefaults,
-  type HttpResponseHead,
-  type ProtocolError,
+  type UpstreamError,
+  type UpstreamOk,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,
   type UpstreamRecord,
@@ -88,18 +93,17 @@ const seedDecisionModel = async (
 
 const createMockDecisionPlugin = (
   handler: (input: { payload: CanonicalDecisionRequest; target: DecisionTarget }) => {
-    'http.head': HttpResponseHead | null;
-    response: Result<UpstreamProtocolResponse<'decision'>, ProtocolError>;
+    response: Result<UpstreamOk<UpstreamProtocolResponse<'decision'>>, UpstreamError>;
   },
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.decision;
   const pipeline = space.compose('mock:decision', {
-    request: UPSTREAM_PIPELINE_REQUEST,
+    request: UPSTREAM_OPEN_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:decision',
-      request: UPSTREAM_PIPELINE_REQUEST,
-      response: { 'http.head': required, response: required },
+      request: UPSTREAM_OPEN_REQUEST,
+      response: { response: required },
       execute: async req => handler({
         payload: req.payload,
         target: req.model.decisionTarget!,
@@ -122,6 +126,8 @@ const mountDecisionApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
+  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
+  initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   const entry = createDecisionEntry(sourceProtocol, plugins);
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
@@ -133,11 +139,13 @@ const mountDecisionApp = (
   app.post('/decision', c => servePipelineHttp(c, {
     entry,
     resolveBindings: () => env.bindings,
-    waitUntil: () => p => { bg.push(p); },
-    serviceOverrides: () => ({ externalResourceFetcher: async () => new Response(null, { status: 404 }) }),
   }));
   return app;
 };
+
+afterEach(() => {
+  initBackgroundSchedulerResolver(_c => trackBackground);
+});
 
 describe('pipelines/decision', () => {
   it('preserves raw numeric tokens on request and cross-dialect response while billing input tokens only', async () => {
@@ -156,13 +164,15 @@ describe('pipelines/decision', () => {
       );
       // Trailing zeroes on probability (`0.500000`) would be stripped by standard JSON.parse.
       return {
-        'http.head': { status: 200, headers: [['content-type', 'application/json']] },
-        response: ok({
-          kind: 'json',
-          value: parseJSONWithRawNumbers(
-            '{"model":"s1","answers":{"is_bug":{"type":"noul","noul":0.500000}},"usage":{"input_tokens":56,"output_tokens":1}}',
-          ),
-        }),
+        response: upstreamOk(
+          { status: 200, headers: [['content-type', 'application/json']] },
+          {
+            kind: 'json',
+            value: parseJSONWithRawNumbers(
+              '{"model":"s1","answers":{"is_bug":{"type":"noul","noul":0.500000}},"usage":{"input_tokens":56,"output_tokens":1}}',
+            ),
+          },
+        ),
       };
     });
 
@@ -187,14 +197,122 @@ describe('pipelines/decision', () => {
     expect(perf).toMatchObject({ operation: 'decision', requests: 1, errorsNoOutput: 0 });
   });
 
+  it('splits cached input tokens, selects long-context pricing on total prompt tokens, and records dump totals', async () => {
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+    await seedDecisionModel(
+      env,
+      { protocol: 'openai-decisions' },
+      modelPricing(
+        tokenPricingEntry({ input_tokens: '0.1', input_cache_read_tokens: '0.01', input_cache_write_tokens: '0.125' }),
+        tokenPricingEntry(
+          { input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25' },
+          { inputTokens: { operator: 'gt', value: 272000 } },
+        ),
+      ),
+    );
+
+    const usages = [
+      { input_tokens: 272000, input_tokens_details: { cached_tokens: 200000, cache_write_tokens: 50000 }, output_tokens: 0 },
+      { input_tokens: 272001, input_tokens_details: { cached_tokens: 200000, cache_write_tokens: 50000 }, output_tokens: 0 },
+    ];
+    let index = 0;
+    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionPlugin(() => ({
+      response: upstreamOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        {
+          kind: 'json',
+          value: {
+            model: 'gpt-6-luna',
+            answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
+            usage: usages[index++]!,
+          },
+        },
+      ),
+    }))], bg);
+
+    for (const _usage of usages) {
+      const res = await app.request('http://localhost/decision', {
+        method: 'POST',
+        body: JSON.stringify({
+          model: 'public-decision',
+          input: 'The API returns 500.',
+          questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+        }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    await Promise.all(bg);
+    const records = await env.repo.usage.listAll();
+    expect(records).toHaveLength(2);
+    const base = records.find(record => Object.keys(record.pricingSelector).length === 0)!;
+    const longContext = records.find(record => Object.keys(record.pricingSelector).length > 0)!;
+    expect(base.metrics).toEqual([
+      { metric: 'input_tokens', quantity: '22000', unitPrice: '0.0000001' },
+      { metric: 'input_cache_read_tokens', quantity: '200000', unitPrice: '0.00000001' },
+      { metric: 'input_cache_write_tokens', quantity: '50000', unitPrice: '0.000000125' },
+    ]);
+    expect(longContext.pricingSelector).toEqual({ inputTokens: { operator: 'gt', value: 272000 } });
+    expect(longContext.metrics).toEqual([
+      { metric: 'input_tokens', quantity: '22001', unitPrice: '0.0000002' },
+      { metric: 'input_cache_read_tokens', quantity: '200000', unitPrice: '0.00000002' },
+      { metric: 'input_cache_write_tokens', quantity: '50000', unitPrice: '0.00000025' },
+    ]);
+    expect(env.dumpStubs.stored.map(entry => ({
+      inputTokens: entry.record.meta.inputTokens,
+      outputTokens: entry.record.meta.outputTokens,
+    }))).toEqual([
+      { inputTokens: 272000, outputTokens: null },
+      { inputTokens: 272001, outputTokens: null },
+    ]);
+  });
+
+  it('rejects upstream usage whose cache counts exceed input_tokens with 502, failed perf, and no usage row', async () => {
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+    await seedDecisionModel(env, { protocol: 'openai-decisions' });
+
+    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionPlugin(() => ({
+      response: upstreamOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        {
+          kind: 'json',
+          value: {
+            model: 'gpt-6-luna',
+            answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
+            usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 80, cache_write_tokens: 30 }, output_tokens: 0 },
+          },
+        },
+      ),
+    }))], bg);
+
+    const res = await app.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'public-decision',
+        input: 'The API returns 500.',
+        questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+      }),
+    });
+    expect(res.status).toBe(502);
+    await Promise.all(bg);
+
+    expect(await env.repo.usage.listAll()).toHaveLength(0);
+    expect((await env.repo.performance.listAll())[0]!.errorsNoOutput).toBe(1);
+    expect(env.dumpStubs.stored[0]!.record.meta).toMatchObject({ status: 502, error: { kind: 'upstream' } });
+  });
+
   it('forwards same-protocol bytes verbatim including malformed 2xx JSON fallback', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     await seedDecisionModel(env, { protocol: 'typesafe-systemone' });
 
     const malformedApp = mountDecisionApp(env, 'typesafe-systemone', [createMockDecisionPlugin(() => ({
-      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
-      response: ok({ kind: 'text', text: 'not-json-same-dialect' }),
+      response: upstreamOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        { kind: 'text', text: 'not-json-same-dialect' },
+      ),
     }))], bg);
 
     const res = await malformedApp.request('http://localhost/decision', {
@@ -219,8 +337,10 @@ describe('pipelines/decision', () => {
     await seedDecisionModel(envParse, { protocol: 'typesafe-systemone' });
 
     const unparseableApp = mountDecisionApp(envParse, 'openai-decisions', [createMockDecisionPlugin(() => ({
-      'http.head': { status: 200, headers: [['content-type', 'text/plain']] },
-      response: ok({ kind: 'text', text: 'upstream is unavailable' }),
+      response: upstreamOk(
+        { status: 200, headers: [['content-type', 'text/plain']] },
+        { kind: 'text', text: 'upstream is unavailable' },
+      ),
     }))], bgParse);
 
     const parseRes = await unparseableApp.request('http://localhost/decision', {
@@ -243,15 +363,17 @@ describe('pipelines/decision', () => {
     await seedDecisionModel(envRender, { protocol: 'openai-decisions' });
 
     const renderFailApp = mountDecisionApp(envRender, 'typesafe-systemone', [createMockDecisionPlugin(() => ({
-      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
-      response: ok({
-        kind: 'json',
-        value: {
-          model: 'raw-decision',
-          answers: [{ type: 'refusal', name: 'flag' }],
-          usage: { input_tokens: 33, output_tokens: 1 },
+      response: upstreamOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        {
+          kind: 'json',
+          value: {
+            model: 'raw-decision',
+            answers: [{ type: 'refusal', name: 'flag' }],
+            usage: { input_tokens: 33, output_tokens: 1 },
+          },
         },
-      }),
+      ),
     }))], bgRender);
 
     const renderRes = await renderFailApp.request('http://localhost/decision', {

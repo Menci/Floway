@@ -3,9 +3,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { config, rawModel, record, speedCatalog } from './fixtures.ts';
 import { kimiCodeUpstreamPlugin } from '../src/index.ts';
 import { priceRequest } from '@floway-dev/protocols/common';
-import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import { stubUpstreamRuntimeRepo, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import { hasFlag, UpstreamModelsUnavailableError } from '@floway-dev/upstream';
-import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 afterEach(() => { vi.restoreAllMocks(); });
 

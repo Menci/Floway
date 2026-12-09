@@ -1,6 +1,5 @@
 import {
   createOnDemandFetcherFactory,
-  type OnDemandFetcherFactoryOptions,
   type SharedProxyCatalog,
 } from '../../../dial/per-request.ts';
 import type { DumpAccumulator } from '../../../dump/accumulator.ts';
@@ -13,11 +12,11 @@ import { createLocalWebSearchService, type LocalWebSearchService } from '../../t
 import {
   AffinityCodec,
   createLegacyAffinityIdentityResolver,
-} from '../chat/common/affinity.ts';
+} from '../chat/common/lib/affinity.ts';
 import {
   createSidecarCodecFactory,
   type SidecarCodecFactory,
-} from '../chat/common/sidecar-codec.ts';
+} from '../chat/common/lib/sidecar-codec.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
   getExternalResourceFetcher,
@@ -30,6 +29,7 @@ import {
   type ImageProcessor,
 } from '@floway-dev/platform';
 import type {
+  UpstreamHttpService,
   UpstreamRuntimeRepo,
   UpstreamServices,
   UpstreamSnapshot,
@@ -59,6 +59,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly auth: GatewayAuth;
   readonly startedAt: number;
   readonly runtimeLocation: string;
+  readonly http: UpstreamHttpService;
   readonly repo: UpstreamRuntimeRepo;
   readonly gatewayRepo: Repo;
   readonly imageProcessor: ImageProcessor;
@@ -67,7 +68,6 @@ export interface GatewayServices extends UpstreamServices {
   readonly localWebSearch: LocalWebSearchService;
   readonly sidecarCodecFactory: SidecarCodecFactory;
   readonly affinityCodec: AffinityCodec;
-  readonly withInferenceDialHook: <T>(onDialStart: () => void, fn: () => Promise<T>) => Promise<T>;
   readonly subRequestServices: (overrides?: SubRequestServicesOverrides) => GatewayServices;
 }
 
@@ -78,7 +78,6 @@ export interface CreateGatewayServicesOptions {
   readonly bindings: PipelineRuntimeBindings;
   readonly dump: DumpAccumulator | null;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
-  readonly fetcherOverrides?: Partial<Omit<OnDemandFetcherFactoryOptions, 'repo' | 'runtimeLocation' | 'sharedProxyCatalog'>>;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
   readonly sidecarCodecFactory?: SidecarCodecFactory;
@@ -94,14 +93,6 @@ export const resolveDefaultPipelineBindings = (): PipelineRuntimeBindings => ({
   fileStore: getFileStore(),
 });
 
-const wrapWithDialHook = (
-  fetcher: Fetcher,
-  fireDialHooks: () => void,
-): Fetcher => async (url, init) => {
-  fireDialHooks();
-  return await fetcher(url, init);
-};
-
 export const createGatewayServices = (options: CreateGatewayServicesOptions): GatewayServices => {
   const { auth, startedAt, runtimeLocation, bindings, dump } = options;
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
@@ -110,7 +101,6 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     repo: bindings.repo,
     runtimeLocation,
     ...(options.sharedProxyCatalog !== undefined ? { sharedProxyCatalog: options.sharedProxyCatalog } : {}),
-    ...options.fetcherOverrides,
   });
 
   const externalResourceFetcher = options.externalResourceFetcher ?? getExternalResourceFetcher();
@@ -121,39 +111,10 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     createLegacyAffinityIdentityResolver(bindings.repo),
   );
 
-  // Per-run inference dial hook stack. Only `inferenceFetcher(upstream)` fires
-  // it so auxiliary token exchanges and probes never stamp TTFT or write to
-  // `HttpCapture.exchanges`.
-  const dialHookStack: Array<() => void> = [];
-  const fireDialHook = (): void => {
-    const active = dialHookStack.at(-1);
-    active?.();
-  };
-
-  const inferenceFetchersByUpstreamId = new Map<string, Fetcher>();
-
   const fetcher = (upstream: UpstreamSnapshot): Fetcher => fetcherFactory.fetcher(upstream);
-
-  const inferenceFetcher = (upstream: UpstreamSnapshot): Fetcher => {
-    let captured = inferenceFetchersByUpstreamId.get(upstream.id);
-    if (captured === undefined) {
-      const base = fetcherFactory.fetcher(upstream);
-      const maybeRecorded = dump === null ? base : dump.http.wrapFetcher(base, upstream.id);
-      captured = wrapWithDialHook(maybeRecorded, fireDialHook);
-      inferenceFetchersByUpstreamId.set(upstream.id, captured);
-    }
-    return captured;
-  };
-
-  const withInferenceDialHook = async <T>(onDialStart: () => void, fn: () => Promise<T>): Promise<T> => {
-    dialHookStack.push(onDialStart);
-    try {
-      return await fn();
-    } finally {
-      const idx = dialHookStack.lastIndexOf(onDialStart);
-      if (idx >= 0) dialHookStack.splice(idx, 1);
-    }
-  };
+  const http: UpstreamHttpService = dump === null
+    ? { fetcher }
+    : { fetcher, capture: dump.httpCapture };
 
   const subRequestServices = (overrides?: SubRequestServicesOverrides): GatewayServices =>
     createGatewayServices({
@@ -161,11 +122,10 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
       startedAt: overrides?.startedAt ?? Date.now(),
       runtimeLocation,
       bindings,
-      // Sub-requests omit the parent dump collector and use unwrapped fetchers
-      // while reusing shared stateless/catalog services.
+      // Sub-requests omit the parent dump collector while reusing shared
+      // stateless/catalog services.
       dump: null,
       sharedProxyCatalog: fetcherFactory.sharedProxyCatalog,
-      ...(options.fetcherOverrides !== undefined ? { fetcherOverrides: options.fetcherOverrides } : {}),
       externalResourceFetcher,
       localWebSearch,
       sidecarCodecFactory,
@@ -176,8 +136,7 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     auth,
     startedAt,
     runtimeLocation,
-    fetcher,
-    inferenceFetcher,
+    http,
     repo: runtimeRepo,
     gatewayRepo: bindings.repo,
     imageProcessor: bindings.imageProcessor,
@@ -186,7 +145,6 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     localWebSearch,
     sidecarCodecFactory,
     affinityCodec,
-    withInferenceDialHook,
     subRequestServices,
   };
 };

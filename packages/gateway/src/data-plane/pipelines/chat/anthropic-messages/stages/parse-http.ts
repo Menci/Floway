@@ -17,6 +17,7 @@ export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessag
       delivery: required,
       modelId: required,
       payload: required,
+      anthropicBeta: required,
     },
   },
   shortCircuit: {
@@ -50,6 +51,7 @@ export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessag
       delivery: { stream: parsed.stream },
       modelId: parsed.modelId,
       payload: parsed.payload,
+      anthropicBeta: parsed.anthropicBeta,
     });
   },
 });

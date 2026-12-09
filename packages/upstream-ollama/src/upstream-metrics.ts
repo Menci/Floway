@@ -15,7 +15,7 @@ export const ollamaMetrics = (body: unknown): UpstreamMetrics => {
   return metrics;
 };
 
-export const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions): UpstreamMetricDisplay | null => {
+const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions): UpstreamMetricDisplay | null => {
   if (name === 'quota.remaining_percent' && typeof labels.window === 'string') {
     const session = labels.window === 'session';
     return quotaPercentDisplay(options, 'remaining', {

@@ -1,18 +1,26 @@
 import { describe, expect, test } from 'vitest';
 
 import { ollamaUpstreamPlugin } from '../src/index.ts';
+import { ollamaPipelines } from '../src/pipelines/index.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { compile, createHostScope, isStream, ok, type HostScope } from '@floway-dev/pipeline';
+import { isStream, type HostScope } from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
-import { jsonResponse, sseResponse, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import {
+  jsonResponse,
+  runPipeline,
+  sseResponse,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+  testFetcher,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamOp,
-  type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_ollama',
@@ -40,6 +48,7 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
       models: [
         { name: 'gpt-oss:120b', modified_at: '2025-08-05T00:00:00Z' },
         { name: 'nomic-embed-text:latest', modified_at: '2025-04-01T00:00:00Z' },
+        { name: 'clef:cloud', modified_at: '2025-09-01T00:00:00Z' },
       ],
     });
   }
@@ -59,51 +68,20 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
         model_info: { 'general.architecture': 'nomic-bert', 'nomic-bert.context_length': 8192 },
       });
     }
+    if (body.name === 'clef:cloud') {
+      return jsonResponse({
+        capabilities: ['decision', 'vision'],
+        details: { family: 'clef' },
+        model_info: { 'general.architecture': 'clef', 'clef.context_length': 32768 },
+      });
+    }
     return new Response('not found', { status: 404 });
   }
   return new Response('unexpected', { status: 500 });
 };
 
-const runOllamaPipeline = async <Op extends UpstreamOp>(
-  op: Op,
-  req: UpstreamPipelineRequest<Op>,
-  fetcher: Fetcher,
-  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineResponse<Op>> => {
-  const compiled = compile(ollamaUpstreamPlugin.pipelines[op]!);
-  const bgTasks: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: promise => {
-      bgTasks.push(promise);
-    },
-  });
-  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
-  let res!: UpstreamPipelineResponse<Op>;
-  let completed = false;
-  try {
-    call = host.run(compiled, req, stubUpstreamServices({ inferenceFetcher: () => fetcher }));
-    res = await call;
-    if (onResponse !== undefined) await onResponse(res, host);
-    completed = true;
-  } finally {
-    if (call !== null) host.cancel(call);
-    if (completed) host.close();
-    else {
-      try {
-        host.close();
-      } catch {
-        // Preserve original failure.
-      }
-    }
-  }
-  const background = await Promise.allSettled(bgTasks);
-  expect(background.every(item => item.status === 'fulfilled')).toBe(true);
-  return res;
-};
-
 describe('ollamaUpstreamPlugin', () => {
-  test('getModels projects chat and embedding models from their capabilities with array enabledFlags', async () => {
+  test('getModels projects chat, embedding, and decision models without attaching chat metadata to non-chat models', async () => {
     await withMockedFetch(tagsAndShow, async () => {
       const models = await ollamaUpstreamPlugin.getModels(buildRecord(), {
         fetcher: testFetcher,
@@ -125,6 +103,10 @@ describe('ollamaUpstreamPlugin', () => {
       const embed = models.find(m => m.id === 'nomic-embed-text:latest')!;
       expect(embed.kind).toBe('embedding');
       expect(Object.keys(embed.endpoints)).toEqual(['openaiEmbeddings']);
+      const decision = models.find(m => m.id === 'clef:cloud')!;
+      expect(decision.kind).toBe('decision');
+      expect(decision.chat).toBeUndefined();
+      expect(decision.decisionTarget).toEqual({ protocol: 'typesafe-systemone' });
     });
   });
 
@@ -175,11 +157,10 @@ describe('ollamaUpstreamPlugin', () => {
 
     let observedHeaders: Headers | undefined;
     let observedForm: FormData | undefined;
-    const res = await runOllamaPipeline(
-      'openaiAudioTranscriptions',
+    const run = await runPipeline(
+      ollamaPipelines.openaiAudioTranscriptions,
       {
-        'inbound.headers': [],
-        upstream: toUpstreamSnapshot(record),
+        upstream: toUpstreamSnapshot({ ...record, version: 1 }),
         model: models[0]!,
         payload: {
           entries: [
@@ -188,23 +169,31 @@ describe('ollamaUpstreamPlugin', () => {
           ],
         },
       },
-      async (url, init) => {
-        observedHeaders = new Headers(init.headers);
-        observedForm = await new Request(url, {
-          method: init.method ?? 'POST',
-          headers: init.headers as [string, string][],
-          body: init.body as BodyInit,
-        }).formData();
-        return jsonResponse({ text: 'hello' });
-      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async (url, init) => {
+            observedHeaders = new Headers(init.headers);
+            observedForm = await new Request(url, {
+              method: init.method ?? 'POST',
+              headers: init.headers as [string, string][],
+              body: init.body as BodyInit,
+            }).formData();
+            return jsonResponse({ text: 'hello' });
+          },
+        },
+      }),
     );
 
-    expect(res.response).toEqual(ok({ kind: 'json', value: { text: 'hello' } }));
+    expect(run.response.response.ok).toBe(true);
+    if (run.response.response.ok) {
+      expect(run.response.response.value.value).toEqual({ kind: 'json', value: { text: 'hello' } });
+    }
     expect(observedForm?.get('model')).toBe('qwen-audio:latest');
     expect(observedHeaders?.get('authorization')).toBe('Bearer ollama_test');
+    expect(observedHeaders?.get('content-type')).toMatch(/^multipart\/form-data; boundary=/);
   });
 
-  test('openaiChatCompletions posts to /v1/chat/completions, renames max_completion_tokens, drops inbound headers, and validates expectedChoices', async () => {
+  test('openaiChatCompletions posts to /v1/chat/completions with closed headers, renames max_completion_tokens, and validates expectedChoices', async () => {
     const record = buildRecord();
     const [upstreamModel] = await withMockedFetch(
       tagsAndShow,
@@ -215,44 +204,105 @@ describe('ollamaUpstreamPlugin', () => {
     let chatBody: { model: string; stream: boolean; max_tokens?: number; max_completion_tokens?: number } | undefined;
 
     const errors: string[] = [];
-    const res = await runOllamaPipeline(
-      'openaiChatCompletions',
+    const run = await runPipeline(
+      ollamaPipelines.openaiChatCompletions,
       {
-        'inbound.headers': [['x-client-leak', 'drop']],
-        upstream: toUpstreamSnapshot(record),
+        upstream: toUpstreamSnapshot({ ...record, version: 1 }),
         model: upstreamModel!,
-        payload: { model: 'gpt-oss:120b', messages: [{ role: 'user', content: 'hi' }], max_completion_tokens: 32000, n: 2 },
+        payload: { messages: [{ role: 'user', content: 'hi' }], max_completion_tokens: 32000, n: 2 },
       },
-      async (url, init) => {
-        chatUrl = url;
-        chatHeaders = new Headers(init.headers);
-        chatBody = JSON.parse(await new Response(init.body).text()) as typeof chatBody;
-        return sseResponse(
-          'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-oss:120b","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n',
-        );
-      },
-      async (result, host) => {
-        expect(result.response.ok).toBe(true);
-        if (!result.response.ok) return;
-        for await (const item of host.open(result.response.value)) {
-          if (!item.ok) errors.push(item.error.kind);
-        }
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async (url, init) => {
+            chatUrl = url;
+            chatHeaders = new Headers(init.headers);
+            chatBody = JSON.parse(await new Response(init.body).text()) as typeof chatBody;
+            return sseResponse(
+              'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-oss:120b","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n',
+            );
+          },
+        },
+      }),
+      {
+        onResponse: async (result, host) => {
+          expect(result.response.ok).toBe(true);
+          if (!result.response.ok) return;
+          expect(result.response.value.usageModelKey).toBeUndefined();
+          for await (const item of host.open(result.response.value.value)) {
+            if (!item.ok) errors.push(item.error.kind);
+          }
+        },
       },
     );
 
-    expect('usageModelKey' in res).toBe(false);
+    expect(run.background.every(item => item.status === 'fulfilled')).toBe(true);
     expect(errors).toEqual(['incomplete']);
     expect(chatUrl).toBe('https://ollama.com/v1/chat/completions');
+    expect(Array.from(chatHeaders?.keys() ?? []).sort()).toEqual(['authorization', 'content-type']);
     expect(chatHeaders?.get('Authorization')).toBe('Bearer ollama_test');
-    expect(chatHeaders?.get('x-client-leak')).toBeNull();
     expect(chatBody?.model).toBe('gpt-oss:120b');
     expect(chatBody?.stream).toBe(true);
     expect(chatBody?.max_tokens).toBe(32000);
     expect('max_completion_tokens' in (chatBody ?? {})).toBe(false);
   });
 
-  test('decision returns buffered JSON over System One without arming probes', async () => {
+  test.each([
+    {
+      limits: { max_completion_tokens: 0 } satisfies Partial<OpenAIChatCompletionsPayloadEx>,
+      expected: { max_tokens: 0 },
+      absent: ['max_completion_tokens'],
+    },
+    {
+      limits: { max_tokens: null, max_completion_tokens: 128000 } satisfies Partial<OpenAIChatCompletionsPayloadEx>,
+      expected: { max_tokens: null, max_completion_tokens: 128000 },
+      absent: [],
+    },
+  ])('openaiChatCompletions renames max_completion_tokens copy-on-write for $limits', async ({ limits, expected, absent }) => {
     const record = buildRecord();
+    const [model] = await withMockedFetch(
+      tagsAndShow,
+      async () => await ollamaUpstreamPlugin.getModels(record, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }),
+    );
+    const inputPayload: OpenAIChatCompletionsPayloadEx = {
+      messages: [{ role: 'user', content: 'hi' }],
+      ...limits,
+    };
+    const snapshotBefore = structuredClone(inputPayload);
+    let sentBody: Record<string, unknown> | undefined;
+
+    await runPipeline(
+      ollamaPipelines.openaiChatCompletions,
+      {
+        upstream: toUpstreamSnapshot({ ...record, version: 1 }),
+        model: model!,
+        payload: inputPayload,
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async (_url, init) => {
+            sentBody = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+            return sseResponse('data: [DONE]\n\n');
+          },
+        },
+      }),
+      {
+        onResponse: async (res, host) => {
+          if (res.response.ok) {
+            for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          }
+        },
+      },
+    );
+
+    expect(inputPayload).toEqual(snapshotBefore);
+    expect(sentBody).toMatchObject(expected);
+    for (const key of absent) expect(key in (sentBody ?? {})).toBe(false);
+  });
+
+  test('decision returns buffered JSON over System One without arming probes', async () => {
+    const record = buildRecord({
+      config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
+    });
     const models = await withMockedFetch(
       request => new URL(request.url).pathname === '/api/tags' ? jsonResponse({ models: [] }) : new Response('', { status: 404 }),
       async () => await ollamaUpstreamPlugin.getModels(record, {
@@ -262,13 +312,12 @@ describe('ollamaUpstreamPlugin', () => {
       }),
     );
     const rawBody = '{"answers":[{"type":"noul","name":"ok","noul":0.95}]}';
-    let observedUrl = '';
+    const seenUrls: string[] = [];
 
-    const res = await runOllamaPipeline(
-      'decision',
+    const run = await runPipeline(
+      ollamaPipelines.decision,
       {
-        'inbound.headers': [],
-        upstream: toUpstreamSnapshot(record),
+        upstream: toUpstreamSnapshot({ ...record, version: 1 }),
         model: models[0]!,
         payload: parseDecisionRequest('typesafe-systemone', {
           model: 'decision-m',
@@ -276,25 +325,30 @@ describe('ollamaUpstreamPlugin', () => {
           questions: { ok: { type: 'noul', instructions: 'ok?' } },
         }).request,
       },
-      async url => {
-        observedUrl = url;
-        return new Response(rawBody, { status: 200, headers: { 'content-type': 'application/json' } });
-      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async url => {
+            seenUrls.push(url);
+            return new Response(rawBody, { status: 200, headers: { 'content-type': 'application/json' } });
+          },
+        },
+      }),
     );
 
-    expect(observedUrl).toBe('https://ollama.com/v1/systemone');
-    expect(res.response.ok).toBe(true);
-    if (res.response.ok) {
-      expect(res.response.value.kind).toBe('json');
-      if (res.response.value.kind === 'json') {
-        expect(JSON.stringify(res.response.value.value)).toBe(rawBody);
+    expect(seenUrls).toEqual(['https://ollama.com/v1/systemone']);
+    expect(run.background).toHaveLength(0);
+    expect(run.response.response.ok).toBe(true);
+    if (run.response.response.ok) {
+      expect(run.response.response.value.value.kind).toBe('json');
+      if (run.response.response.value.value.kind === 'json') {
+        expect(JSON.stringify(run.response.response.value.value.value)).toBe(rawBody);
       }
     }
   });
 
   test('covers openaiResponses, openaiResponsesCompact, anthropicMessages, openaiCompletions, and openaiEmbeddings pipelines', async () => {
     const record = buildRecord();
-    const snapshot = toUpstreamSnapshot(record);
+    const snapshot = toUpstreamSnapshot({ ...record, version: 1 });
     const [model] = await withMockedFetch(
       tagsAndShow,
       async () => await ollamaUpstreamPlugin.getModels(record, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }),
@@ -316,22 +370,45 @@ describe('ollamaUpstreamPlugin', () => {
       return jsonResponse({ ok: true });
     };
 
+    const services = stubUpstreamServices({ http: { fetcher: () => fetcher } });
     const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value)) {
-        for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
+      if (res.response.ok && isStream(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.value)) expect(item.ok).toBe(true);
       }
     };
 
-    await runOllamaPipeline('openaiResponses', { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: [] } }, fetcher, drain);
-    await runOllamaPipeline('openaiResponsesCompact', { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: [] } }, fetcher);
-    await runOllamaPipeline('anthropicMessages', {
-      'inbound.headers': [],
-      upstream: snapshot,
-      model: model!,
-      payload: { body: { model: 'gpt-oss:120b', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: ['context-1m'] },
-    }, fetcher, drain);
-    await runOllamaPipeline('openaiCompletions', { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', prompt: 'hi' } }, fetcher);
-    await runOllamaPipeline('openaiEmbeddings', { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: 'hi' } }, fetcher);
+    await runPipeline(
+      ollamaPipelines.openaiResponses,
+      { upstream: snapshot, model: model!, payload: { input: [] } },
+      services,
+      { onResponse: drain },
+    );
+    await runPipeline(
+      ollamaPipelines.openaiResponsesCompact,
+      { upstream: snapshot, model: model!, payload: { input: [], temperature: 0.5, store: false } },
+      services,
+    );
+    await runPipeline(
+      ollamaPipelines.anthropicMessages,
+      {
+        upstream: snapshot,
+        model: model!,
+        payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: ['context-1m'],
+      },
+      services,
+      { onResponse: drain },
+    );
+    await runPipeline(
+      ollamaPipelines.openaiCompletions,
+      { upstream: snapshot, model: model!, payload: { prompt: 'hi' } },
+      services,
+    );
+    await runPipeline(
+      ollamaPipelines.openaiEmbeddings,
+      { upstream: snapshot, model: model!, payload: { input: 'hi' } },
+      services,
+    );
 
     expect(seen.map(item => item.path)).toEqual([
       '/v1/responses',
@@ -343,6 +420,8 @@ describe('ollamaUpstreamPlugin', () => {
     expect(seen.every(item => item.auth === 'Bearer ollama_test')).toBe(true);
     expect(seen[0]!.body.stream).toBe(true);
     expect('stream' in seen[1]!.body).toBe(false);
+    expect('temperature' in seen[1]!.body).toBe(false);
+    expect('store' in seen[1]!.body).toBe(false);
     expect(seen[2]!.body.stream).toBe(true);
     expect(seen[2]!.beta).toBe('context-1m');
     expect('stream' in seen[3]!.body).toBe(false);

@@ -51,9 +51,7 @@ export const createDecisionEntry = (
       createRunFailoverStage('decision'),
       recordDecisionMeteringStage,
       createDecodeDecisionResponseStage(sourceProtocol),
-      createDispatchUpstreamStage('decision', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(plugins, 'decision')),
+      createDispatchUpstreamStage('decision').to(buildUpstreamTargetsForOp(plugins, 'decision')),
     ],
   });
 

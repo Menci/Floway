@@ -1,6 +1,5 @@
 import {
   WEBP_QUALITY,
-  getImageCacheStore,
   sha256Hex,
   type ImageCacheStore,
   type ImageDimensions,
@@ -38,7 +37,7 @@ interface ImageTransformationResult {
 
 export const createCloudflareImageProcessor = (
   images: ImagesBinding,
-  cacheStore?: ImageCacheStore,
+  cacheStore: ImageCacheStore,
 ): ImageProcessor => ({
   async compressToWebp(input: Uint8Array, target: ImageDimensions | null): Promise<Uint8Array> {
     // Key on the original bytes plus the exact transform we will request, so
@@ -48,8 +47,7 @@ export const createCloudflareImageProcessor = (
     const targetKey = target ? `${target.width}x${target.height}` : 'orig';
     const key = `imgwebp:${await sha256Hex(input)}:${targetKey}:webp:q${WEBP_QUALITY}`;
 
-    const store = cacheStore ?? getImageCacheStore();
-    const cached = await store.get(key);
+    const cached = await cacheStore.get(key);
     if (cached) return cached;
 
     const sourceStream = new ReadableStream<Uint8Array>({
@@ -63,7 +61,7 @@ export const createCloudflareImageProcessor = (
     const result = await transformer.output({ format: 'image/webp', quality: WEBP_QUALITY });
     const output = new Uint8Array(await new Response(result.image()).arrayBuffer());
 
-    await store.put(key, output);
+    await cacheStore.put(key, output);
     return output;
   },
 });

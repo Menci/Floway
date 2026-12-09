@@ -19,17 +19,6 @@ const upstreamPluginsByKind: Record<UpstreamKind, UpstreamPlugin> = {
   ollama: ollamaUpstreamPlugin,
 };
 
-export const allUpstreamPlugins: readonly UpstreamPlugin[] = [
-  copilotUpstreamPlugin,
-  customUpstreamPlugin,
-  azureUpstreamPlugin,
-  vertexUpstreamPlugin,
-  chatgptUpstreamPlugin,
-  claudeCodeUpstreamPlugin,
-  kimiCodeUpstreamPlugin,
-  ollamaUpstreamPlugin,
-];
-
 export const getUpstreamPlugin = (kind: UpstreamKind): UpstreamPlugin =>
   upstreamPluginsByKind[kind];
 

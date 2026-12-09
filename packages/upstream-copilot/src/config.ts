@@ -85,7 +85,7 @@ export const assertCopilotUpstreamRecord = (record: UpstreamRecord): CopilotUpst
     kind: 'copilot',
     config: {
       githubHost: githubHostField(record.config.githubHost, malformedConfig),
-      githubToken: stringField(record.config.githubToken, 'githubToken', malformedConfig),
+      githubToken: nonEmptyStringField(record.config.githubToken, 'githubToken', malformedConfig),
       user: copilotUserField(record.config.user, malformedConfig),
     },
   };

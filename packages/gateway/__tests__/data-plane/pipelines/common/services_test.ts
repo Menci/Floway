@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createTestPipelineEnv,
@@ -10,12 +10,50 @@ import { createLocalWebSearchService } from '../../../../src/data-plane/tools/we
 import { createOnDemandFetcherFactory } from '../../../../src/dial/per-request.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import type { ProxyConfig, SocketDial } from '@floway-dev/proxy';
+import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
+import { toRequestInit } from '@floway-dev/http';
+import { secret } from '@floway-dev/pipeline';
+import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
+import { withMockedFetch } from '@floway-dev/test-utils';
+import { readResponseBytes, sendRawHttp, type UpstreamRecord } from '@floway-dev/upstream';
+
+const customRecord = (id: string): UpstreamRecord => ({
+  id,
+  kind: 'custom',
+  name: id,
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 210,
+  config: {
+    baseUrl: 'https://custom.example.com',
+    apiKey: 'sk-test',
+    endpoints: { openaiChatCompletions: {} },
+    ingressHeadersRules: [],
+    modelsFetch: { enabled: false, authStyle: 'bearer' },
+  },
+  state: null,
+});
 
 const stubSocketDial: SocketDial = {
-  connect: async () => { throw new Error('unused in unit test'); },
-  startTls: async () => { throw new Error('unused in unit test'); },
+  connect: async (host, port) => {
+    throw new Error(`stub socket connect ${host}:${port}`);
+  },
+  startTls: async () => {
+    throw new Error('stub socket startTls');
+  },
 };
+
+afterEach(() => {
+  initFetch((url, init) => fetch(url, toRequestInit(init)));
+  resetSocketDialForTesting();
+});
 
 describe('createOnDemandFetcherFactory & GatewayServices', () => {
   it('pays zero proxy DB RTT for direct-only upstreams and caches per upstream id', async () => {
@@ -26,13 +64,6 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
     const factory = createOnDemandFetcherFactory({
       repo,
       runtimeLocation: 'SJC',
-      runDirectFetch: async url => {
-        directCalls.push(url);
-        return new Response('ok');
-      },
-      runDirectConnect: async () => new Response('direct-connect'),
-      runProxied: async () => new Response('proxied'),
-      socketDial: () => stubSocketDial,
     });
 
     const directUpstream = makeTestUpstreamSnapshot({
@@ -43,41 +74,53 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
     const f2 = factory.fetcher(directUpstream);
     expect(f1).toBe(f2);
 
-    const res = await f1('https://api.example.com/v1/test', { method: 'GET' });
-    expect(await res.text()).toBe('ok');
+    await withMockedFetch(
+      request => {
+        directCalls.push(request.url);
+        return new Response('ok');
+      },
+      async () => {
+        const res = await f1('https://api.example.com/v1/test', { method: 'GET' });
+        expect(await res.text()).toBe('ok');
+      },
+    );
     expect(directCalls).toEqual(['https://api.example.com/v1/test']);
     expect(listProxiesSpy).not.toHaveBeenCalled();
   });
 
   it('loads proxies lazily once, coalesces concurrent loads, and isolates malformed proxy rows', async () => {
     const repo = new InMemoryRepo();
+    await saveUpstreamForTest(repo.upstreams, customRecord('up_good'));
     await repo.proxies.insert({ id: 'p_good', name: 'good', url: 'socks5://proxy.local:1080', dialTimeoutSeconds: 5 });
     await repo.proxies.insert({ id: 'p_bad', name: 'bad', url: 'not-a-valid-uri', dialTimeoutSeconds: null });
     const listProxiesSpy = vi.spyOn(repo.proxies, 'list');
+    initSocketDial(stubSocketDial);
 
-    const proxiedHosts: string[] = [];
     const factory = createOnDemandFetcherFactory({
       repo,
       runtimeLocation: 'SJC',
-      runDirectFetch: async () => new Response('direct'),
-      runDirectConnect: async () => new Response('direct-connect'),
-      runProxied: async (config: ProxyConfig) => {
-        proxiedHosts.push(config.host);
-        return new Response(`via-${config.host}`);
-      },
-      socketDial: () => stubSocketDial,
     });
 
-    const goodUp = makeTestUpstreamSnapshot({ id: 'up_good', proxyFallbackList: [{ id: 'p_good' }] });
-    const badUp = makeTestUpstreamSnapshot({ id: 'up_bad', proxyFallbackList: [{ id: 'p_bad' }] });
+    const goodUp = makeTestUpstreamSnapshot({
+      id: 'up_good',
+      proxyFallbackList: [{ id: 'p_good' }, { id: 'direct_fetch' }],
+    });
+    const badUp = makeTestUpstreamSnapshot({
+      id: 'up_bad',
+      proxyFallbackList: [{ id: 'p_bad' }],
+    });
 
-    const [r1, r2] = await Promise.all([
-      factory.fetcher(goodUp)('https://api.example.com/1', { method: 'GET' }),
-      factory.fetcher(goodUp)('https://api.example.com/2', { method: 'GET' }),
-    ]);
-    expect(await r1.text()).toBe('via-proxy.local');
-    expect(await r2.text()).toBe('via-proxy.local');
-    expect(proxiedHosts).toEqual(['proxy.local', 'proxy.local']);
+    await withMockedFetch(
+      request => new Response(`direct:${new URL(request.url).pathname}`),
+      async () => {
+        const [r1, r2] = await Promise.all([
+          factory.fetcher(goodUp)('https://api.example.com/1', { method: 'GET' }),
+          factory.fetcher(goodUp)('https://api.example.com/2', { method: 'GET' }),
+        ]);
+        expect(await r1.text()).toBe('direct:/1');
+        expect(await r2.text()).toBe('direct:/2');
+      },
+    );
     expect(listProxiesSpy).toHaveBeenCalledTimes(1);
 
     await expect(factory.fetcher(badUp)('https://api.example.com/bad', { method: 'GET' }))
@@ -85,10 +128,12 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
     expect(listProxiesSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('isolates auxiliary fetches from HttpCapture & dial hooks while subRequestServices shares proxy catalog without parent dump', async () => {
+  it('wires services.http = { fetcher, capture } isolating auxiliary fetches and subRequestServices from dump capture', async () => {
     const repo = new InMemoryRepo();
+    await saveUpstreamForTest(repo.upstreams, customRecord('up_1'));
     await repo.proxies.insert({ id: 'p1', name: 'p1', url: 'socks5://p1.local:1080', dialTimeoutSeconds: null });
     const listProxiesSpy = vi.spyOn(repo.proxies, 'list');
+    initSocketDial(stubSocketDial);
 
     const env = createTestPipelineEnv({ repo });
     const dump = new DumpAccumulator(
@@ -109,43 +154,60 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
       bindings: env.bindings,
       dump,
       externalResourceFetcher: async () => new Response(null, { status: 404 }),
-      fetcherOverrides: {
-        runDirectFetch: async () => new Response('direct'),
-        runDirectConnect: async () => new Response('connect'),
-        runProxied: async () => new Response('proxied', { headers: { 'content-type': 'text/plain' } }),
-        socketDial: () => stubSocketDial,
-      },
     });
 
-    const upstream = makeTestUpstreamSnapshot({ id: 'up_1', proxyFallbackList: [{ id: 'p1' }] });
-    let dialHookCalls = 0;
+    expect(services.http.capture).toBe(dump.httpCapture);
 
-    await services.withInferenceDialHook(
-      () => { dialHookCalls += 1; },
+    const upstream = makeTestUpstreamSnapshot({
+      id: 'up_1',
+      proxyFallbackList: [{ id: 'p1' }, { id: 'direct_fetch' }],
+    });
+
+    await withMockedFetch(
+      () => new Response('ok', { headers: { 'content-type': 'text/plain' } }),
       async () => {
-        // Auxiliary fetch: neither fires dial hook nor records exchange.
-        await (await services.fetcher(upstream)('https://auth.example.com/token', { method: 'POST' })).text();
-        expect(dialHookCalls).toBe(0);
-        expect(dump.http.exchanges).toHaveLength(0);
+        // Auxiliary fetch via services.http.fetcher never invokes capture.
+        await (await services.http.fetcher(upstream)('https://auth.example.com/token', { method: 'POST' })).text();
+        expect(dump.exchanges).toHaveLength(0);
 
-        // Inference fetch: fires dial hook AND records exchange.
-        await (await services.inferenceFetcher(upstream)('https://api.example.com/infer', { method: 'POST' })).text();
-        expect(dialHookCalls).toBe(1);
-        expect(dump.http.exchanges).toHaveLength(1);
+        // Inference call via sendRawHttp records exchange and redacts Secret headers at rest.
+        const sent = await sendRawHttp({
+          upstream,
+          url: 'https://api.example.com/infer',
+          method: 'POST',
+          headers: [['authorization', secret('Bearer upstream-secret')]],
+          body: { kind: 'none' },
+        }, { services, signal: new AbortController().signal });
+        expect(sent.ok).toBe(true);
+        if (!sent.ok) throw new Error('expected ok');
+        await readResponseBytes(sent.body, new AbortController().signal, sent.capture);
+        expect(dump.exchanges).toHaveLength(1);
+        expect(dump.exchanges[0]?.request.headers).toEqual([['authorization', '[redacted]']]);
+
+        // Sub-request services omit parent dump and capture while sharing proxy catalog.
+        const sub = services.subRequestServices();
+        expect(sub.dump).toBeNull();
+        expect(sub.http.capture).toBeUndefined();
+        expect(sub.auth).toBe(services.auth);
+        expect(sub.sidecarCodecFactory).toBe(services.sidecarCodecFactory);
+        expect(sub.affinityCodec).toBe(services.affinityCodec);
+        expect(sub.externalResourceFetcher).toBe(services.externalResourceFetcher);
+        expect(sub.localWebSearch).toBe(services.localWebSearch);
+
+        const subSent = await sendRawHttp({
+          upstream,
+          url: 'https://api.example.com/sub',
+          method: 'POST',
+          headers: [],
+          body: { kind: 'none' },
+        }, { services: sub, signal: new AbortController().signal });
+        expect(subSent.ok).toBe(true);
+        if (!subSent.ok) throw new Error('expected ok');
+        await readResponseBytes(subSent.body, new AbortController().signal, subSent.capture);
       },
     );
 
-    const sub = services.subRequestServices();
-    expect(sub.dump).toBeNull();
-    expect(sub.auth).toBe(services.auth);
-    expect(sub.sidecarCodecFactory).toBe(services.sidecarCodecFactory);
-    expect(sub.affinityCodec).toBe(services.affinityCodec);
-    expect(sub.externalResourceFetcher).toBe(services.externalResourceFetcher);
-    expect(sub.localWebSearch).toBe(services.localWebSearch);
-
-    // Sub-request inference fetch does NOT touch parent dump AND reuses cached proxy catalog.
-    await (await sub.inferenceFetcher(upstream)('https://api.example.com/sub', { method: 'POST' })).text();
-    expect(dump.http.exchanges).toHaveLength(1);
+    expect(dump.exchanges).toHaveLength(1);
     expect(listProxiesSpy).toHaveBeenCalledTimes(1);
   });
 

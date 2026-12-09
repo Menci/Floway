@@ -4,24 +4,24 @@ import {
   wrapOpenAIResponsesSessionOutputStream,
 } from '../../lib/session.ts';
 import { openaiResponsesWebSocketEdgeSpace } from '../space.ts';
-import { err, ok, optional, required } from '@floway-dev/pipeline';
+import { err, optional, required } from '@floway-dev/pipeline';
+import { upstreamOk } from '@floway-dev/upstream';
 
 export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdgeSpace.stage.step({
   name: 'gateway:openai-responses-websocket:manage-session',
   request: {
     needs: {
       payload: required,
-      delivery: required,
       'ws.responseId': optional,
       'ws.sessionId': optional,
     },
+    consumes: ['ws.responseId', 'ws.sessionId'],
     provides: {
       payload: required,
     },
   },
   response: {
     needs: {
-      'http.head': required,
       response: required,
     },
     provides: {
@@ -29,34 +29,42 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdge
     },
   },
   shortCircuit: {
-    'http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
+    const {
+      'ws.responseId': wsResponseId,
+      'ws.sessionId': wsSessionId,
+      ...rest
+    } = req;
     const originalPayload = req.payload;
-    const prepared = await prepareSessionInput(originalPayload, scope.services, req['ws.sessionId']);
+    const prepared = await prepareSessionInput(originalPayload, scope.services, wsSessionId);
     if (!prepared.ok) {
       return {
-        'http.head': null,
         response: err(prepared.error),
       };
     }
 
     const res = await scope.next({
-      ...req,
+      ...rest,
       payload: prepared.prepared.hydratedPayload,
     });
     if (!res.response.ok) return res;
 
+    const { head, value: stream, usageModelKey } = res.response.value;
     return {
       ...res,
-      response: ok(wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
-        store: prepared.prepared.store,
-        wsSession: prepared.prepared.wsSession,
-        responseId: req['ws.responseId'] ?? createOpenAIResponsesResponseId(),
-        originalRequest: originalPayload,
-        createdAt: req.delivery.createdAt,
-      })),
+      response: upstreamOk(
+        head,
+        wrapOpenAIResponsesSessionOutputStream(scope, stream, {
+          store: prepared.prepared.store,
+          wsSession: prepared.prepared.wsSession,
+          responseId: wsResponseId ?? createOpenAIResponsesResponseId(),
+          originalRequest: originalPayload,
+          createdAt: Math.floor(scope.services.startedAt / 1000),
+        }),
+        usageModelKey,
+      ),
     };
   },
 });

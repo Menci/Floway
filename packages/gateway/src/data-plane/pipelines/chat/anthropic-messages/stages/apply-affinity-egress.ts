@@ -1,6 +1,6 @@
 import { gatewayCoreSpaces } from '../../../common/index.ts';
 import {
-  affinityIdentityForCandidate,
+  affinityIdentity,
   serializeAnthropicMessagesStream,
   shouldSerializeStreamItems,
   type AffinityEgressOptions,
@@ -8,6 +8,7 @@ import {
 import {
   getHeader,
   ok,
+  optional,
   required,
   transformStream,
   type Result,
@@ -15,7 +16,10 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import {
+  upstreamOk,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 interface OpenBlock {
   readonly type: string;
@@ -31,12 +35,12 @@ type SignatureDeltaEvent = ContentBlockDeltaEvent & {
 const isSignatureDeltaEvent = (event: AnthropicMessagesStreamEventEx): event is SignatureDeltaEvent =>
   event.type === 'content_block_delta' && event.delta.type === 'signature_delta';
 
-export const wrapAnthropicMessagesAffinityEgress = (
-  scope: StageScope<any>,
+export const wrapAnthropicMessagesAffinityEgress = <S>(
+  scope: StageScope<S>,
   source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> =>
-  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
     // Anthropic Messages exposes real block boundaries. A first block that cannot carry a
     // signature is shifted behind one redacted prefix; thinking stays visible
     // while its latest signature waits for content_block_stop. Without a signature
@@ -101,6 +105,7 @@ export const wrapAnthropicMessagesAffinityEgress = (
 
     try {
       for await (const item of reader) {
+        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           yield item;
           return;
@@ -202,8 +207,10 @@ export const applyAnthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthr
   name: 'gateway:anthropic-messages:apply-affinity-egress',
   request: {
     needs: {
-      'inbound.headers': required,
-      candidate: required,
+      'http.headers': required,
+      upstream: required,
+      model: required,
+      aliasRules: optional,
     },
   },
   response: {
@@ -214,20 +221,21 @@ export const applyAnthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthr
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const userAgent = getHeader(req['inbound.headers'], 'user-agent') ?? null;
+    const { head, value, usageModelKey } = res.response.value;
+    const userAgent = getHeader(req['http.headers'], 'user-agent') ?? null;
     const serializeEnabled = shouldSerializeStreamItems(
-      req.candidate.model.enabledFlags,
+      req.model.enabledFlags,
       'anthropicMessages',
       userAgent,
     );
-    const serialized = serializeAnthropicMessagesStream(scope, res.response.value, serializeEnabled);
+    const serialized = serializeAnthropicMessagesStream(scope, value, serializeEnabled);
     const wrapped = wrapAnthropicMessagesAffinityEgress(scope, serialized, {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(req.candidate),
+      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {
       ...res,
-      response: ok(wrapped),
+      response: upstreamOk(head, wrapped, usageModelKey),
     };
   },
 });

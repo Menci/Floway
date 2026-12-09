@@ -13,10 +13,7 @@ import {
 } from './lib/usage.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
 import { applyAnthropicMessagesAffinityEgressStage } from './stages/apply-affinity-egress.ts';
-import {
-  createEncodeAnthropicMessagesHttpStage,
-  type EncodeAnthropicMessagesHttpOptions,
-} from './stages/encode-http.ts';
+import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
 import { enterAnthropicMessagesBodyStage } from './stages/enter-body.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesBodyStage } from './stages/route-body.ts';
@@ -29,8 +26,8 @@ import {
   createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
-  GATEWAY_CORE_REQUEST,
+  createRunChatFailoverStage,
+  GATEWAY_ANTHROPIC_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
@@ -41,7 +38,7 @@ import {
   type HttpPipelineResponse,
 } from '../../common/index.ts';
 import {
-  CHAT_BODY_REQUEST,
+  CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
   createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
@@ -59,11 +56,6 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { anthropicMessagesCountTokensTarget, createAnthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
-export { anthropicMessagesPanicResponse } from './lib/encode-http.ts';
-export { anthropicMessagesGenerateTarget } from './lib/shape.ts';
-export type { AnthropicMessagesDelivery } from '../../common/index.ts';
-
 export interface CreateAnthropicMessagesBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
   readonly peerBodies: ChatPeerBodies;
@@ -73,7 +65,7 @@ export const createAnthropicMessagesBody = (
   deps: CreateAnthropicMessagesBodyDeps,
 ): ChatBodyPipeline<'anthropicMessages'> => {
   const egress = gatewayCoreSpaces.anthropicMessages.compose('gateway:anthropic-messages:egress', {
-    request: CHAT_BODY_REQUEST,
+    request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessages', {
@@ -87,14 +79,14 @@ export const createAnthropicMessagesBody = (
         missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
         createTracker: createAnthropicMessagesStreamCompletenessTracker,
       }),
-      createDispatchUpstreamStage('anthropicMessages', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessages')),
+      createDispatchUpstreamStage('anthropicMessages').to(
+        buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessages'),
+      ),
     ],
   });
 
   return gatewayCoreSpaces.anthropicMessages.compose('gateway:anthropic-messages:body', {
-    request: CHAT_BODY_REQUEST,
+    request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
       answerClaudeCodeProbeStage,
@@ -112,7 +104,6 @@ export const createAnthropicMessagesBody = (
 
 export interface CreateAnthropicMessagesEntriesDeps extends CreateAnthropicMessagesBodyDeps {
   readonly body?: ChatBodyPipeline<'anthropicMessages'>;
-  readonly encodeOptions?: EncodeAnthropicMessagesHttpOptions;
 }
 
 export interface AnthropicMessagesEntries {
@@ -127,7 +118,7 @@ export const createAnthropicMessagesEntries = (
   const body = deps.body ?? createAnthropicMessagesBody(deps);
 
   const core = gatewayCoreSpaces.anthropicMessages.compose('gateway:anthropic-messages:core', {
-    request: GATEWAY_CORE_REQUEST,
+    request: GATEWAY_ANTHROPIC_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       createResolveCandidatesStage('anthropicMessages', {
@@ -138,12 +129,9 @@ export const createAnthropicMessagesEntries = (
       }),
       createResolveAffinityStage('anthropicMessages', {
         analyze: (payload, scope) => analyzeAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
-        pickTargetApi: anthropicMessagesGenerateTarget.pick,
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
-      createRunFailoverStage('anthropicMessages', {
-        source: 'attemptTargets',
-      }),
+      createRunChatFailoverStage('anthropicMessages'),
       applyAnthropicMessagesAffinityEgressStage,
       enterAnthropicMessagesBodyStage.to({ body }),
     ],
@@ -154,7 +142,7 @@ export const createAnthropicMessagesEntries = (
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseAnthropicMessagesHttpStage,
-      createEncodeAnthropicMessagesHttpStage(deps.encodeOptions),
+      encodeAnthropicMessagesHttpStage,
       createEnterCoreStage('anthropicMessages').to({ core }),
     ],
   });

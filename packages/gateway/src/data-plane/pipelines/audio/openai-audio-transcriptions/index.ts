@@ -1,11 +1,7 @@
-import { createEncodeOpenAIAudioTranscriptionsHttpStage } from './stages/encode-http.ts';
+import { measureOpenAIAudioTranscriptionUsage } from './lib/usage.ts';
+import { encodeOpenAIAudioTranscriptionsHttpStage } from './stages/encode-http.ts';
 import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
-import {
-  measureOpenAIAudioTranscriptionUsage,
-  openaiAudioTranscriptionUsageMeasurement,
-} from './usage.ts';
 import { isOpenAIErrorPayload } from '../../../shared/openai-errors.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
 import type { UsageMeasurement } from '../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
@@ -36,8 +32,6 @@ import { isJsonMediaType } from '@floway-dev/protocols/common';
 import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { measureOpenAIAudioTranscriptionUsage, openaiAudioTranscriptionUsageMeasurement };
-
 const SOURCE_API = '/audio/transcriptions';
 
 const usageEntryFromMeasurement = (
@@ -50,16 +44,9 @@ const usageEntryFromMeasurement = (
   dumpTokenUsage: measurement.dumpTokenUsage,
 });
 
-export interface CreateOpenAIAudioTranscriptionsEntryOptions {
-  readonly keepAliveIntervalMs?: number;
-}
-
 export const createOpenAIAudioTranscriptionsEntry = (
   plugins: readonly UpstreamPlugin[],
-  options: CreateOpenAIAudioTranscriptionsEntryOptions = {},
 ): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
-  const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
-
   const core = gatewayCoreSpaces.openaiAudioTranscriptions.compose('gateway:openai-audio-transcriptions:core', {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
@@ -117,9 +104,9 @@ export const createOpenAIAudioTranscriptionsEntry = (
           },
         },
       }),
-      createDispatchUpstreamStage('openaiAudioTranscriptions', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(plugins, 'openaiAudioTranscriptions')),
+      createDispatchUpstreamStage('openaiAudioTranscriptions').to(
+        buildUpstreamTargetsForOp(plugins, 'openaiAudioTranscriptions'),
+      ),
     ],
   });
 
@@ -128,7 +115,7 @@ export const createOpenAIAudioTranscriptionsEntry = (
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIAudioTranscriptionsHttpStage,
-      createEncodeOpenAIAudioTranscriptionsHttpStage(keepAliveIntervalMs),
+      encodeOpenAIAudioTranscriptionsHttpStage,
       createEnterCoreStage('openaiAudioTranscriptions').to({ core }),
     ],
   }));

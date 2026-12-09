@@ -3,7 +3,6 @@ import type {
   OpenAIChatCompletionsAssistantDeltaEx,
   OpenAIChatCompletionsAssistantMessageEx,
   OpenAIChatCompletionsMessage,
-  OpenAIChatCompletionsPayload,
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsReasoningItemEx,
   OpenAIChatCompletionsStreamEvent,
@@ -31,7 +30,6 @@ const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx): boolean =
 
 export const shapeOpenAIChatCompletionsBodyPayload = (
   sourcePayload: OpenAIChatCompletionsPayloadEx,
-  modelId: string,
   flags: readonly FlagId[],
 ): OpenAIChatCompletionsPayloadEx => {
   // Always enable `stream_options.include_usage: true` upstream so billing and
@@ -40,7 +38,6 @@ export const shapeOpenAIChatCompletionsBodyPayload = (
   // https://platform.openai.com/docs/api-reference/chat/create
   let next: OpenAIChatCompletionsPayloadEx = {
     ...sourcePayload,
-    model: modelId,
     stream_options: sourcePayload.stream_options
       ? { ...sourcePayload.stream_options, include_usage: true }
       : { include_usage: true },
@@ -183,10 +180,10 @@ type Dict = Record<string, unknown>;
 const isDict = (value: unknown): value is Dict =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const pickAllowed = (source: Dict, allowed: ReadonlySet<string>): Dict => {
+const pickAllowed = (source: object, allowed: ReadonlySet<string>): Dict => {
   const out: Dict = {};
-  for (const key of Object.keys(source)) {
-    if (allowed.has(key)) out[key] = source[key];
+  for (const [key, value] of Object.entries(source)) {
+    if (allowed.has(key)) out[key] = value;
   }
   return out;
 };
@@ -199,15 +196,14 @@ const narrowChild = (parent: Dict, key: string, allowed: ReadonlySet<string>): D
 const narrowMistralToolCall = (toolCall: unknown): unknown =>
   isDict(toolCall) ? narrowChild(pickAllowed(toolCall, MISTRAL_TOOL_CALL_FIELDS), 'function', MISTRAL_FUNCTION_CALL_FIELDS) : toolCall;
 
-const narrowMistralMessage = (message: unknown): unknown => {
-  if (!isDict(message) || typeof message.role !== 'string') return message;
+const narrowMistralMessage = (message: OpenAIChatCompletionsMessage): OpenAIChatCompletionsMessage => {
   const allowed = MISTRAL_MESSAGE_FIELDS_BY_ROLE[message.role];
   if (allowed === undefined) return message;
   const narrowed = pickAllowed(message, allowed);
   if (message.role === 'assistant' && Array.isArray(narrowed.tool_calls)) {
     narrowed.tool_calls = narrowed.tool_calls.map(narrowMistralToolCall);
   }
-  return narrowed;
+  return { ...narrowed, role: message.role } as OpenAIChatCompletionsMessage;
 };
 
 const narrowMistralTool = (tool: unknown): unknown =>
@@ -216,16 +212,18 @@ const narrowMistralTool = (tool: unknown): unknown =>
 export const normalizeVendorMistralOutbound = (
   payload: OpenAIChatCompletionsPayloadEx,
 ): OpenAIChatCompletionsPayloadEx => {
-  const source = payload as unknown as Dict;
-  const narrowed = pickAllowed(source, MISTRAL_REQUEST_FIELDS);
-  if (narrowed.max_tokens === undefined && source.max_completion_tokens !== undefined) {
-    narrowed.max_tokens = source.max_completion_tokens;
+  const narrowed = pickAllowed(payload, MISTRAL_REQUEST_FIELDS);
+  if (narrowed.max_tokens === undefined && payload.max_completion_tokens !== undefined) {
+    narrowed.max_tokens = payload.max_completion_tokens;
   }
-  if (Array.isArray(narrowed.messages)) narrowed.messages = narrowed.messages.map(narrowMistralMessage);
+  const messages = payload.messages.map(narrowMistralMessage);
   if (Array.isArray(narrowed.tools)) narrowed.tools = narrowed.tools.map(narrowMistralTool);
-  if (isDict(source.stream_options)) {
-    const kept = pickAllowed(source.stream_options, MISTRAL_STREAM_OPTIONS_FIELDS);
+  if (isDict(payload.stream_options)) {
+    const kept = pickAllowed(payload.stream_options, MISTRAL_STREAM_OPTIONS_FIELDS);
     if (Object.keys(kept).length > 0) narrowed.stream_options = kept;
   }
-  return narrowed as unknown as OpenAIChatCompletionsPayload;
+  return {
+    ...narrowed,
+    messages,
+  };
 };

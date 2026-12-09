@@ -42,9 +42,9 @@ export const createAlphaSearchSubRequestEntry = (
     stages: [
       resolveAlphaSearchSubRequestStage,
       createRunFailoverStage('alphaSearch'),
-      createDispatchUpstreamStage('alphaSearch', {
-        billable: false,
-      }).to(buildUpstreamTargetsForOp(plugins, 'alphaSearch')),
+      createDispatchUpstreamStage('alphaSearch').to(
+        buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
+      ),
     ],
   }));
 
@@ -57,9 +57,9 @@ export const createAlphaSearchEntry = (
     stages: [
       routeAlphaSearchCoreStage,
       createRunFailoverStage('alphaSearch'),
-      createDispatchUpstreamStage('alphaSearch', {
-        billable: false,
-      }).to(buildUpstreamTargetsForOp(plugins, 'alphaSearch')),
+      createDispatchUpstreamStage('alphaSearch').to(
+        buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
+      ),
     ],
   });
 

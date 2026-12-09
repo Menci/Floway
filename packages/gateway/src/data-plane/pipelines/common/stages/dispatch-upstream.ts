@@ -1,14 +1,19 @@
-import { gatewayCoreSpace } from '../space.ts';
-import { dynamic, err, required } from '@floway-dev/pipeline';
+import type {
+  GatewayCoreOpBaseRequest,
+  GatewayCoreOpResponse,
+  GatewayServices,
+} from '../space.ts';
+import { defineSpace, dynamic, err, required } from '@floway-dev/pipeline';
 import {
-  jsonProtocolError,
+  jsonUpstreamError,
   UPSTREAM_OP_SLUG,
-  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpace,
   type UpstreamOp,
+  type UpstreamOpBaseRequest,
   type UpstreamPipeline,
   type UpstreamPlugin,
+  type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
@@ -28,61 +33,28 @@ export const buildUpstreamTargetsForOp = <Op extends UpstreamOp>(
 
 export interface DispatchUpstreamStageOptions {
   readonly name?: string;
-  readonly billable: boolean;
 }
 
 export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   op: Op,
-  options: DispatchUpstreamStageOptions,
+  options?: DispatchUpstreamStageOptions,
 ) => {
-  const space = gatewayCoreSpace(op);
-  const upstreamSpace = upstreamOpSpace(op);
-  const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:dispatch-upstream`;
-
-  if (!options.billable) {
-    return space.stage.branch({
-      name: stageName,
-      request: UPSTREAM_PIPELINE_REQUEST,
-      shortCircuit: {
-        'http.head': required,
-        response: required,
-      },
-      to: dynamic({
-        space: upstreamSpace,
-        response: {
-          needs: UPSTREAM_PIPELINE_RESPONSE,
-          consumes: ['usageModelKey'],
-        },
-      }),
-      execute: async (req, scope) => {
-        const target = scope.to[req.upstream.kind];
-        if (target === undefined) {
-          return {
-            'http.head': null,
-            response: err(jsonProtocolError(
-              400,
-              {
-                error: {
-                  message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
-                  type: 'invalid_request_error',
-                },
-              },
-              'local',
-            )),
-          };
-        }
-        const res = await target(req);
-        const { usageModelKey: _omitted, ...rest } = res;
-        return rest;
-      },
-    });
-  }
+  const space = defineSpace<
+    GatewayCoreOpBaseRequest<Op>,
+    GatewayCoreOpResponse<Op>,
+    GatewayServices
+  >();
+  const upstreamSpace = defineSpace<
+    UpstreamOpBaseRequest<Op>,
+    UpstreamResponse<Op>,
+    UpstreamServices
+  >();
+  const stageName = options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:dispatch-upstream`;
 
   return space.stage.branch({
     name: stageName,
-    request: UPSTREAM_PIPELINE_REQUEST,
+    request: UPSTREAM_OPEN_REQUEST,
     shortCircuit: {
-      'http.head': required,
       response: required,
     },
     to: dynamic({
@@ -95,17 +67,12 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
       const target = scope.to[req.upstream.kind];
       if (target === undefined) {
         return {
-          'http.head': null,
-          response: err(jsonProtocolError(
-            400,
-            {
-              error: {
-                message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
-                type: 'invalid_request_error',
-              },
+          response: err(jsonUpstreamError('rejected', 400, {
+            error: {
+              message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
+              type: 'invalid_request_error',
             },
-            'local',
-          )),
+          })),
         };
       }
       return await target(req);

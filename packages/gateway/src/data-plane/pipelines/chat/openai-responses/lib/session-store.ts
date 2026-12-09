@@ -20,7 +20,7 @@ import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import { jsonProtocolError, type ProtocolError } from '@floway-dev/upstream';
+import { jsonUpstreamError, type UpstreamError } from '@floway-dev/upstream';
 
 interface OpenAIResponsesStatefulItemLookup {
   readonly apiKeyId: string;
@@ -42,7 +42,7 @@ interface LayeredOpenAIResponsesStatefulStoreOptions {
   readonly writes: readonly OpenAIResponsesStatefulBacking[];
 }
 
-export type OpenAIResponsesSnapshotMode = 'append' | 'replace';
+type OpenAIResponsesSnapshotMode = 'append' | 'replace';
 
 export interface OpenAIResponsesStatefulStore {
   readonly apiKeyId: string;
@@ -62,7 +62,7 @@ export interface OpenAIResponsesStatefulStore {
   ): Promise<void>;
 }
 
-export class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStore {
+class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStore {
   private readonly loadedItems = new Map<string, StoredOpenAIResponsesItem>();
   private readonly loadedByItemHash = new Map<string, StoredOpenAIResponsesItem>();
   private readonly stagedInputItemIds: string[] = [];
@@ -268,7 +268,7 @@ export class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesState
   }
 }
 
-export class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
+class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
   private readonly earliestVisibleCutoff: number;
 
   constructor(
@@ -306,7 +306,7 @@ export class RepoOpenAIResponsesStatefulBacking implements OpenAIResponsesStatef
   }
 }
 
-export class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
+class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBacking {
   private readonly items = new Map<string, StoredOpenAIResponsesItem>();
   private readonly snapshots = new Map<string, StoredOpenAIResponsesSnapshot>();
 
@@ -375,7 +375,7 @@ export class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStat
   }
 }
 
-export type OpenAIResponsesStatePolicy = Pick<ApiKey, 'id' | 'openaiResponsesRetentionSeconds'>;
+type OpenAIResponsesStatePolicy = Pick<ApiKey, 'id' | 'openaiResponsesRetentionSeconds'>;
 
 const createDurableBacking = (
   repo: Repo,
@@ -467,18 +467,9 @@ export const unregisterOpenAIResponsesWsSession = (sessionId: string): void => {
 // - https://github.com/microsoft/semantic-kernel/issues/13128
 // - https://github.com/router-for-me/CLIProxyAPI/issues/999
 // - https://github.com/openai/openai-agents-python/issues/2020
-export class PreviousResponseNotFoundError extends Error {
-  readonly previousResponseId: string;
-
-  constructor(previousResponseId: string) {
-    super(`Previous response with id '${previousResponseId}' not found.`);
-    this.name = 'PreviousResponseNotFoundError';
-    this.previousResponseId = previousResponseId;
-  }
-}
-
-export const previousResponseNotFoundProtocolError = (previousResponseId: string): ProtocolError =>
-  jsonProtocolError(
+export const previousResponseNotFoundError = (previousResponseId: string): UpstreamError =>
+  jsonUpstreamError(
+    'rejected',
     400,
     {
       error: {
@@ -488,11 +479,11 @@ export const previousResponseNotFoundProtocolError = (previousResponseId: string
         code: 'previous_response_not_found',
       },
     },
-    'local',
   );
 
-export const itemNotFoundProtocolError = (itemId: string): ProtocolError =>
-  jsonProtocolError(
+export const itemNotFoundError = (itemId: string): UpstreamError =>
+  jsonUpstreamError(
+    'rejected',
     404,
     {
       error: {
@@ -502,7 +493,6 @@ export const itemNotFoundProtocolError = (itemId: string): ProtocolError =>
         code: null,
       },
     },
-    'local',
   );
 
 export const expandPreviousResponseId = async <

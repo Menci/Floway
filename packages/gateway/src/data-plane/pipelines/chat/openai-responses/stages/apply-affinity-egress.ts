@@ -1,16 +1,19 @@
 import { gatewayCoreSpaces } from '../../../common/space.ts';
 import {
-  affinityIdentityForCandidate,
+  affinityIdentity,
   type AffinityEgressOptions,
-} from '../../common/affinity.ts';
+} from '../../common/lib/affinity.ts';
 import { wrapOpenAIResponsesAffinityStream } from '../lib/affinity.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { optional, required } from '@floway-dev/pipeline';
+import { upstreamOk } from '@floway-dev/upstream';
 
 export const openaiResponsesAffinityEgressStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'gateway:openai-responses:apply-affinity-egress',
   request: {
     needs: {
-      candidate: required,
+      upstream: required,
+      model: required,
+      aliasRules: optional,
     },
   },
   response: {
@@ -24,13 +27,14 @@ export const openaiResponsesAffinityEgressStage = gatewayCoreSpaces.openaiRespon
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
+    const { head, value, usageModelKey } = res.response.value;
     const options: AffinityEgressOptions = {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(req.candidate),
+      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     };
     return {
       ...res,
-      response: ok(wrapOpenAIResponsesAffinityStream(scope, res.response.value, options)),
+      response: upstreamOk(head, wrapOpenAIResponsesAffinityStream(scope, value, options), usageModelKey),
     };
   },
 });

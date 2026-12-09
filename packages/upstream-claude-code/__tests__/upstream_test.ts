@@ -1,23 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { claudeCodeUpstreamPlugin } from '../src/index.ts';
 import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.ts';
 import type { ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../src/state.ts';
-import { claudeCodeUpstreamPlugin } from '../src/upstream.ts';
 import { directFetcher } from '@floway-dev/http';
-import { compile, createHostScope, type HttpHeaders } from '@floway-dev/pipeline';
+import type { HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import { readJsonRequest, testFetcher } from '@floway-dev/test-utils';
+import { readJsonRequest, runPipeline, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type FlagId,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
-import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_cc_provider';
 
 type WireAnthropicMessagesPayload = AnthropicMessagesPayload & {
+  model: string;
   system: AnthropicMessagesTextBlockParam[];
   metadata: { user_id: string };
 };
@@ -43,7 +43,7 @@ const activeAccount: ClaudeCodeAccountCredential = {
   usageProbeSnapshot: null,
 };
 
-const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
+const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version: number } => ({
   id: upstreamId,
   kind: 'claude-code',
   name: 'CC',
@@ -59,9 +59,10 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
   proxyFallbackList: [],
   modelPrefix: null,
   hue: 210,
+  version: 1,
 });
 
-let currentRecord: UpstreamRecord;
+let currentRecord: UpstreamRecord & { version: number };
 let runtimeRepo: UpstreamRuntimeRepo;
 
 beforeEach(() => {
@@ -69,9 +70,9 @@ beforeEach(() => {
   runtimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: {
-      getById: async () => ({ ...currentRecord, version: 1 }),
+      getById: async () => ({ ...currentRecord }),
       saveState: async (_id, mutate) => {
-        currentRecord = { ...currentRecord, state: mutate(currentRecord.state, 1) };
+        currentRecord = { ...currentRecord, state: mutate(currentRecord.state, currentRecord.version) };
       },
     },
   };
@@ -95,30 +96,26 @@ const runMessages = async (args: {
   readonly body: AnthropicMessagesPayload;
   readonly anthropicBeta: readonly string[];
 }): Promise<void> => {
-  const compiled = compile(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
-  const bg: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: p => { bg.push(p); },
-  });
-  const call = host.run(compiled, {
-    'inbound.headers': args.headers,
-    upstream: toUpstreamSnapshot(currentRecord),
-    model: sonnetUpstreamModel,
-    payload: { body: args.body, anthropicBeta: args.anthropicBeta },
-  }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
-  try {
-    const res = await call;
-    if (res.response.ok) {
-      for await (const _item of host.open(res.response.value)) {
-        // Drain stream to completion.
-      }
-    }
-  } finally {
-    host.cancel(call);
-    host.close();
-  }
-  await Promise.allSettled(bg);
+  await runPipeline(
+    claudeCodeUpstreamPlugin.pipelines.anthropicMessages!,
+    {
+      'http.headers': args.headers,
+      upstream: toUpstreamSnapshot(currentRecord),
+      model: sonnetUpstreamModel,
+      payload: args.body,
+      anthropicBeta: args.anthropicBeta,
+    },
+    stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
+    {
+      onResponse: async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.value)) {
+            // Drain stream to completion.
+          }
+        }
+      },
+    },
+  );
 };
 
 describe('claudeCodeUpstreamPlugin', () => {
@@ -142,7 +139,7 @@ describe('claudeCodeUpstreamPlugin', () => {
 
     await runMessages({
       headers: [],
-      body: { model: 'claude-sonnet-4-5', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
+      body: { max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
       anthropicBeta: [],
     });
 
@@ -173,7 +170,6 @@ describe('claudeCodeUpstreamPlugin', () => {
         ['x-unlisted-noise', 'should-be-dropped'],
       ],
       body: {
-        model: 'claude-sonnet-4-5',
         max_tokens: 16,
         messages: [{ role: 'user', content: 'hi' }],
         system: [{ type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." }],

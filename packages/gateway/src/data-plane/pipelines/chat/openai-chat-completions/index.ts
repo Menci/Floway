@@ -8,10 +8,7 @@ import {
 import { openaiChatCompletionsTarget } from './lib/shape.ts';
 import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
 import { applyOpenAIChatCompletionsAffinityEgressStage } from './stages/apply-affinity-egress.ts';
-import {
-  createEncodeOpenAIChatCompletionsHttpStage,
-  type EncodeOpenAIChatCompletionsHttpOptions,
-} from './stages/encode-http.ts';
+import { encodeOpenAIChatCompletionsHttpStage } from './stages/encode-http.ts';
 import { enterOpenAIChatCompletionsBodyStage } from './stages/enter-body.ts';
 import { normalizeOpenAIChatCompletionsUsageStage } from './stages/normalize-usage.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
@@ -24,7 +21,7 @@ import {
   createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  createRunChatFailoverStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -50,10 +47,6 @@ import {
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { openaiChatCompletionsPanicResponse } from './lib/encode-http.ts';
-export { openaiChatCompletionsTarget } from './lib/shape.ts';
-export type { OpenAIChatCompletionsDelivery } from '../../common/index.ts';
-
 export interface CreateOpenAIChatCompletionsBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
   readonly peerBodies: ChatPeerBodies;
@@ -77,9 +70,9 @@ export const createOpenAIChatCompletionsBody = (
       }),
       normalizeOpenAIChatCompletionsUsageStage,
       shapeOpenAIChatCompletionsEgressStage,
-      createDispatchUpstreamStage('openaiChatCompletions', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(deps.plugins, 'openaiChatCompletions')),
+      createDispatchUpstreamStage('openaiChatCompletions').to(
+        buildUpstreamTargetsForOp(deps.plugins, 'openaiChatCompletions'),
+      ),
     ],
   });
 
@@ -100,7 +93,6 @@ export const createOpenAIChatCompletionsBody = (
 
 export interface CreateOpenAIChatCompletionsEntriesDeps extends CreateOpenAIChatCompletionsBodyDeps {
   readonly body?: ChatBodyPipeline<'openaiChatCompletions'>;
-  readonly encodeOptions?: EncodeOpenAIChatCompletionsHttpOptions;
 }
 
 export interface OpenAIChatCompletionsEntries {
@@ -125,12 +117,9 @@ export const createOpenAIChatCompletionsEntries = (
       }),
       createResolveAffinityStage('openaiChatCompletions', {
         analyze: (payload, scope) => analyzeOpenAIChatCompletionsAffinity(payload, scope.services.affinityCodec),
-        pickTargetApi: openaiChatCompletionsTarget.pick,
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
-      createRunFailoverStage('openaiChatCompletions', {
-        source: 'attemptTargets',
-      }),
+      createRunChatFailoverStage('openaiChatCompletions'),
       applyOpenAIChatCompletionsAffinityEgressStage,
       enterOpenAIChatCompletionsBodyStage.to({ body }),
     ],
@@ -141,7 +130,7 @@ export const createOpenAIChatCompletionsEntries = (
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIChatCompletionsHttpStage,
-      createEncodeOpenAIChatCompletionsHttpStage(deps.encodeOptions),
+      encodeOpenAIChatCompletionsHttpStage,
       createEnterCoreStage('openaiChatCompletions').to({ core }),
     ],
   });

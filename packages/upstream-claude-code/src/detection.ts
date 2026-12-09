@@ -127,9 +127,9 @@ const looksLikeBillingBlock = (text: string): boolean =>
   text.startsWith('x-anthropic-billing-header') && text.includes('cc_entrypoint=cli');
 
 // Real Claude Code's periodic connectivity probe carries max_tokens=1 against
-// a Haiku id and no system block.
-const detectHaikuProbe = (body: AnthropicMessagesPayload): boolean =>
-  body.model.includes('haiku') && body.max_tokens === 1;
+// a Haiku wire model id and omits `system` and `metadata.user_id`.
+const detectHaikuProbe = (upstreamModelId: string, body: AnthropicMessagesPayload): boolean =>
+  upstreamModelId.includes('haiku') && body.max_tokens === 1;
 
 const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
   const { system } = body;
@@ -146,19 +146,20 @@ const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
 export interface ClaudeCodeShapedRequestInput {
   headers: Headers;
   body: AnthropicMessagesPayload;
+  upstreamModelId: string;
 }
 
 export const isClaudeCodeShapedRequest = (input: ClaudeCodeShapedRequestInput): boolean => {
   const ua = input.headers.get('user-agent');
   if (!ua || !UA_PATTERN.test(ua)) return false;
 
-  // Real CC's periodic Haiku connectivity probe sends max_tokens=1 with no
-  // system; surface it as CC-shaped without further checks.
-  if (detectHaikuProbe(input.body)) return true;
-
   if (!input.headers.get('x-app')) return false;
   if (!input.headers.get('anthropic-beta')) return false;
   if (!input.headers.get('anthropic-version')) return false;
+
+  // Real CC's periodic Haiku connectivity probe sends max_tokens=1 with the
+  // required CLI headers but no system prompt or metadata.user_id.
+  if (detectHaikuProbe(input.upstreamModelId, input.body)) return true;
 
   const systemTexts = extractSystemTexts(input.body);
   if (systemTexts.length === 0) return false;

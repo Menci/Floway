@@ -1,13 +1,14 @@
 import { gatewayCoreSpaces } from '../../../../common/space.ts';
 import { rewriteOpenAIResponsesCompactionUsage } from '../../lib/usage.ts';
-import { ok, required } from '@floway-dev/pipeline';
-import { hasFlag } from '@floway-dev/upstream';
+import { required } from '@floway-dev/pipeline';
+import { hasFlag, upstreamOk } from '@floway-dev/upstream';
 
 export const normalizeCompactUsageStage = gatewayCoreSpaces.openaiResponsesCompact.stage.step({
   name: 'gateway:openai-responses-compact:normalize-usage',
   request: {
     needs: {
-      candidate: required,
+      upstream: required,
+      model: required,
     },
   },
   response: {
@@ -22,17 +23,18 @@ export const normalizeCompactUsageStage = gatewayCoreSpaces.openaiResponsesCompa
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const declaredExclusive = hasFlag(req.candidate.model, 'usage-exclusive-cached-tokens');
-    const identity = `${req.candidate.upstream.id}/${req.candidate.model.id}`;
+    const declaredExclusive = hasFlag(req.model, 'usage-exclusive-cached-tokens');
+    const identity = `${req.upstream.id}/${req.model.id}`;
+    const { head, value, usageModelKey } = res.response.value;
     const normalized = rewriteOpenAIResponsesCompactionUsage(
-      res.response.value,
+      value,
       declaredExclusive,
       identity,
     );
-    if (normalized === res.response.value) return res;
+    if (normalized === value) return res;
     return {
       ...res,
-      response: ok(normalized),
+      response: upstreamOk(head, normalized, usageModelKey),
     };
   },
 });

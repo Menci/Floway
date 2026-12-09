@@ -9,8 +9,8 @@ import {
   shouldRunWebSearchShim,
   type ActiveAnthropicMessagesWebSearchBackend,
 } from '../lib/web-search-shim.ts';
-import { err, ok, required } from '@floway-dev/pipeline';
-import { jsonProtocolError } from '@floway-dev/upstream';
+import { err, required } from '@floway-dev/pipeline';
+import { jsonUpstreamError, upstreamOk } from '@floway-dev/upstream';
 
 // Rewrites native Anthropic `web_search_*` tools into ordinary client tool
 // calls when the selected target cannot execute Anthropic server tools (or
@@ -34,7 +34,6 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
     provides: { response: required },
   },
   shortCircuit: {
-    'http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -43,10 +42,9 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
       return await scope.next(req);
     }
 
-    const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload.body);
+    const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload);
     if (prepared.type === 'invalid-request') {
       return {
-        'http.head': null,
         response: err(buildWebSearchInvalidRequestError(prepared.message)),
       };
     }
@@ -62,11 +60,10 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
           ? 'Native Anthropic Messages web search requires an enabled search backend.'
           : `Native Anthropic Messages web search is missing the configured ${configured.backend} credential.`;
         return {
-          'http.head': null,
-          response: err(jsonProtocolError(
+          response: err(jsonUpstreamError(
+            'rejected',
             500,
             internalAnthropicMessagesErrorPayload(toInternalDebugError(new Error(message))),
-            'local',
           )),
         };
       }
@@ -80,19 +77,20 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
 
     const res = await scope.next({
       ...req,
-      payload: { ...req.payload, body: prepared.payload },
+      payload: prepared.payload,
     });
     if (!res.response.ok) return res;
 
+    const { head, value, usageModelKey } = res.response.value;
     const rewritten = rewriteAnthropicMessagesWebSearchStreamToNative(
       scope,
-      res.response.value,
+      value,
       prepared.state,
       activeBackend,
     );
     return {
       ...res,
-      response: ok(rewritten),
+      response: upstreamOk(head, rewritten, usageModelKey),
     };
   },
 });

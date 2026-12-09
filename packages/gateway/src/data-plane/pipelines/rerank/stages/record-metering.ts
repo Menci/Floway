@@ -1,8 +1,8 @@
 import type { UsageQuantities } from '../../../../repo/types.ts';
 import {
-  performanceTelemetryForCandidate,
+  performanceTelemetry,
   recordScalarMetering,
-  telemetryIdentityForCandidate,
+  telemetryIdentity,
   type UsageEntry,
 } from '../../common/index.ts';
 import { rerankCoreSpace } from '../space.ts';
@@ -13,25 +13,27 @@ export const recordRerankMeteringStage = rerankCoreSpace.stage.step({
   name: 'gateway:rerank:record-metering',
   request: {
     needs: {
-      candidate: required,
+      upstream: required,
+      model: required,
     },
   },
   response: {
     needs: {
-      'http.head': required,
       response: required,
-      usageModelKey: optional,
+      'http.dialStartedAt': optional,
       rerankUsage: optional,
     },
-    consumes: ['usageModelKey', 'rerankUsage'],
+    consumes: ['http.dialStartedAt', 'rerankUsage'],
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { usageModelKey, rerankUsage, ...rest } = res;
+    const { 'http.dialStartedAt': _dialStartedAt, rerankUsage, ...rest } = res;
 
     const entries: UsageEntry[] = [];
     if (rerankUsage !== undefined) {
-      const identity = telemetryIdentityForCandidate(req.candidate, usageModelKey);
+      const usageModelKey = rerankUsage.usageModelKey
+        ?? (res.response.ok ? res.response.value.usageModelKey : undefined);
+      const identity = telemetryIdentity(req.upstream, req.model, usageModelKey);
       const quantities: UsageQuantities = {};
       if (rerankUsage.searchUnits !== undefined) {
         quantities.rerank_searches = parseDecimalString(String(rerankUsage.searchUnits));
@@ -49,7 +51,7 @@ export const recordRerankMeteringStage = rerankCoreSpace.stage.step({
     }
 
     recordScalarMetering(scope, {
-      telemetry: performanceTelemetryForCandidate(req.candidate, 'rerank', scope.services),
+      telemetry: performanceTelemetry(req.upstream, req.model, 'rerank', scope.services),
       response: res.response,
       entries,
       finishedAt: performance.now(),

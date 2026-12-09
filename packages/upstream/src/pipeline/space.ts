@@ -6,10 +6,8 @@ import type {
 } from './ops.ts';
 import type {
   HttpCapture,
-  HttpResponseHead,
-  ProtocolError,
-  RawHttpResponseResult,
-  UpstreamHttpResponseBody,
+  UpstreamError,
+  UpstreamOk,
 } from '../http/types.ts';
 import type { UpstreamModel } from '../model.ts';
 import type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord } from '../record.ts';
@@ -29,17 +27,21 @@ import type { ImageProcessor } from '@floway-dev/platform';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 // Data-plane projection of an upstream record carrying only the fields read
-// during request execution and dial selection.
+// during request execution, dial selection, and version-fenced CAS/L1 caches.
 export interface UpstreamSnapshot {
   readonly id: string;
   readonly kind: UpstreamKind;
+  readonly version: number;
   readonly config: unknown;
   readonly proxyFallbackList: readonly ProxyFallbackEntry[];
 }
 
-export const toUpstreamSnapshot = (record: UpstreamRecord): UpstreamSnapshot => ({
+export const toUpstreamSnapshot = (
+  record: UpstreamRecord & { readonly version: number },
+): UpstreamSnapshot => ({
   id: record.id,
   kind: record.kind,
+  version: record.version,
   config: record.config,
   proxyFallbackList: record.proxyFallbackList,
 });
@@ -65,11 +67,7 @@ export interface UpstreamBaseRequest {
 }
 
 export interface UpstreamBaseResponse {
-  'http.raw': RawHttpResponseResult;
-  'http.head': HttpResponseHead | null;
-  'http.body': UpstreamHttpResponseBody;
   'http.dialStartedAt': number;
-  usageModelKey: string;
 }
 
 export const upstreamBaseSpace = defineSpace<
@@ -86,35 +84,37 @@ export type UpstreamRequest<Op extends UpstreamOp> =
   UpstreamOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
 
 export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
-  response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
+  response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
 }
 
-export const UPSTREAM_PIPELINE_REQUEST = {
-  'http.headers': required,
+export const UPSTREAM_CLOSED_REQUEST = {
   upstream: required,
   model: required,
   payload: required,
 } as const;
 
-export const UPSTREAM_OPENAI_RESPONSES_REQUEST = {
-  ...UPSTREAM_PIPELINE_REQUEST,
-  action: required,
+export const UPSTREAM_OPEN_REQUEST = {
+  ...UPSTREAM_CLOSED_REQUEST,
+  'http.headers': required,
 } as const;
 
-export const UPSTREAM_ANTHROPIC_MESSAGES_REQUEST = {
-  ...UPSTREAM_PIPELINE_REQUEST,
+export const UPSTREAM_ANTHROPIC_CLOSED_REQUEST = {
+  ...UPSTREAM_CLOSED_REQUEST,
+  anthropicBeta: required,
+} as const;
+
+export const UPSTREAM_ANTHROPIC_OPEN_REQUEST = {
+  ...UPSTREAM_OPEN_REQUEST,
   anthropicBeta: required,
 } as const;
 
 export const UPSTREAM_PIPELINE_RESPONSE = {
-  'http.head': required,
-  'http.dialStartedAt': optional,
   response: required,
-  usageModelKey: optional,
+  'http.dialStartedAt': optional,
 } as const;
 
 export type UpstreamPipelineRequest<Op extends UpstreamOp> =
-  PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_PIPELINE_REQUEST> & UpstreamOpRequestFields<Op>;
+  PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_OPEN_REQUEST> & UpstreamOpRequestFields<Op>;
 
 export type UpstreamPipelineResponse<Op extends UpstreamOp> = PickSpec<
   UpstreamResponse<Op>,
@@ -142,6 +142,7 @@ export type UpstreamOpSpaceMap = {
 export const upstreamOpSpaces: UpstreamOpSpaceMap = Object.freeze({
   openaiChatCompletions: defineSpace<UpstreamRequest<'openaiChatCompletions'>, UpstreamResponse<'openaiChatCompletions'>, UpstreamServices>(),
   openaiResponses: defineSpace<UpstreamRequest<'openaiResponses'>, UpstreamResponse<'openaiResponses'>, UpstreamServices>(),
+  openaiResponsesCompact: defineSpace<UpstreamRequest<'openaiResponsesCompact'>, UpstreamResponse<'openaiResponsesCompact'>, UpstreamServices>(),
   anthropicMessages: defineSpace<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<'anthropicMessages'>, UpstreamServices>(),
   anthropicMessagesCountTokens: defineSpace<UpstreamRequest<'anthropicMessagesCountTokens'>, UpstreamResponse<'anthropicMessagesCountTokens'>, UpstreamServices>(),
   geminiGenerateContent: defineSpace<UpstreamRequest<'geminiGenerateContent'>, UpstreamResponse<'geminiGenerateContent'>, UpstreamServices>(),

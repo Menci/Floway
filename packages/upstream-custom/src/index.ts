@@ -19,7 +19,6 @@ export const customUpstreamPlugin: UpstreamPlugin = {
 
 export {
   assertCustomUpstreamRecord,
-  parseCustomUpstreamConfig,
   validateCustomManualModels,
   type CustomAuthStyle,
   type CustomIngressHeaderRule,
@@ -27,6 +26,5 @@ export {
   type CustomUpstreamConfig,
   type CustomUpstreamRecord,
 } from './config.ts';
-export { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
 export { fetchCustomModels, type CustomModelsResponse, type CustomRawModel } from './fetch-models.ts';
 export { projectCustomManualModels, projectCustomModels } from './models.ts';

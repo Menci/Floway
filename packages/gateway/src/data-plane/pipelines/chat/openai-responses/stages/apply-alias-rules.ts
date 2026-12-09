@@ -1,13 +1,12 @@
 import { gatewayCoreSpaces } from '../../../common/space.ts';
-import { applyRulesToOpenAIResponses } from '../../common/alias-rules.ts';
-import { required } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { applyRulesToOpenAIResponses } from '../../common/lib/alias-rules.ts';
+import { optional, required } from '@floway-dev/pipeline';
 
 export const applyAliasRulesStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'gateway:openai-responses:apply-alias-rules',
   request: {
     needs: {
-      candidate: required,
+      aliasRules: optional,
       payload: required,
     },
     provides: {
@@ -15,8 +14,8 @@ export const applyAliasRulesStage = gatewayCoreSpaces.openaiResponses.stage.step
     },
   },
   execute: async (req, scope) => {
-    if (req.candidate.rules === undefined) return await scope.next(req);
-    const updated = applyRulesToOpenAIResponses(req.payload, req.candidate.rules) as CanonicalOpenAIResponsesPayload;
+    if (req.aliasRules === undefined) return await scope.next(req);
+    const updated = applyRulesToOpenAIResponses(req.payload, req.aliasRules);
     return await scope.next(updated === req.payload ? req : { ...req, payload: updated });
   },
 });

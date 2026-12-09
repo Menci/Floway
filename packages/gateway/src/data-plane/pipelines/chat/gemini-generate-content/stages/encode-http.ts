@@ -1,8 +1,8 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
   gatewayHttpSpaces,
   jsonResponseHeaders,
+  sseHttpBody,
   sseResponseHeaders,
   upstreamStreamErrorToError,
   wrapSseStream,
@@ -32,8 +32,7 @@ import {
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import {
-  jsonProtocolError,
-  sseHttpBody,
+  jsonUpstreamError,
   type HttpResponseHead,
 } from '@floway-dev/upstream';
 
@@ -55,7 +54,7 @@ const encodeGeminiSseFailure = (
 };
 
 const createGeminiCollector = (
-  head: HttpResponseHead | null,
+  head: HttpResponseHead,
   dump: GatewayServices['dump'],
 ): StreamCollector<GeminiGenerateContentStreamEvent, GeminiGenerateContentResult> => {
   const accumulator = createGeminiGenerateContentEventAccumulator();
@@ -78,11 +77,11 @@ const createGeminiCollector = (
         dump?.failed(cause);
         return {
           kind: 'error',
-          error: jsonProtocolError(
+          error: jsonUpstreamError(
+            'http',
             googleRpcHttpStatusCode(errorEvent.error.code),
             errorEvent,
-            'upstream',
-            head?.headers,
+            head.headers,
           ),
         };
       }
@@ -91,104 +90,94 @@ const createGeminiCollector = (
   };
 };
 
-export interface EncodeGeminiGenerateContentHttpOptions {
-  readonly keepAliveIntervalMs?: number;
-}
-
-export const createEncodeGeminiGenerateContentHttpStage = (
-  options: EncodeGeminiGenerateContentHttpOptions = {},
-) => {
-  const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
-
-  return gatewayHttpSpaces.geminiGenerateContent.stage.step({
-    name: 'gateway:gemini-generate-content:encode-http',
-    request: {
-      needs: { delivery: required },
-      consumes: ['delivery'],
+export const encodeGeminiGenerateContentHttpStage = gatewayHttpSpaces.geminiGenerateContent.stage.step({
+  name: 'gateway:gemini-generate-content:encode-http',
+  request: {
+    needs: { delivery: required },
+    consumes: ['delivery'],
+  },
+  response: {
+    needs: {
+      response: required,
     },
-    response: {
-      needs: {
-        'upstream.head': required,
-        response: required,
-      },
-      consumes: ['upstream.head', 'response'],
-      provides: {
-        'http.head': required,
-        'http.body': required,
-      },
+    consumes: ['response'],
+    provides: {
+      'http.head': required,
+      'http.body': required,
     },
-    execute: async (req, scope) => {
-      const { delivery, ...nextReq } = req;
-      const res = await scope.next(nextReq);
-      const { 'upstream.head': upstreamHead, response, ...restRes } = res;
+  },
+  execute: async (req, scope) => {
+    const { delivery, ...nextReq } = req;
+    const res = await scope.next(nextReq);
+    const { response, ...restRes } = res;
 
-      if (!response.ok) {
-        const rendered = renderGeminiGenerateContentError(response.error, upstreamHead);
+    if (!response.ok) {
+      const rendered = renderGeminiGenerateContentError(response.error);
+      return {
+        ...restRes,
+        'http.head': rendered.head,
+        'http.body': rendered.body,
+      };
+    }
+
+    const { head: upstreamHead, value: stream } = response.value;
+
+    if (!delivery.stream) {
+      const collected = await collectStream(
+        scope,
+        stream,
+        createGeminiCollector(upstreamHead, scope.services.dump),
+        streamError => {
+          const cause = upstreamStreamErrorToError(streamError);
+          scope.services.dump?.failed(cause);
+          return jsonUpstreamError(
+            'rejected',
+            502,
+            geminiGenerateContentInternalErrorPayload(502, toInternalDebugError(cause)),
+          );
+        },
+      );
+      if (!collected.ok) {
+        const rendered = renderGeminiGenerateContentError(collected.error);
         return {
           ...restRes,
           'http.head': rendered.head,
           'http.body': rendered.body,
         };
       }
-
-      if (!delivery.stream) {
-        const collected = await collectStream(
-          scope,
-          response.value,
-          createGeminiCollector(upstreamHead, scope.services.dump),
-          streamError => {
-            const cause = upstreamStreamErrorToError(streamError);
-            scope.services.dump?.failed(cause);
-            return jsonProtocolError(
-              502,
-              geminiGenerateContentInternalErrorPayload(502, toInternalDebugError(cause)),
-              'local',
-            );
-          },
-        );
-        if (!collected.ok) {
-          const rendered = renderGeminiGenerateContentError(collected.error, upstreamHead);
-          return {
-            ...restRes,
-            'http.head': rendered.head,
-            'http.body': rendered.body,
-          };
-        }
-        return {
-          ...restRes,
-          'http.head': {
-            status: upstreamHead?.status ?? 200,
-            headers: jsonResponseHeaders(upstreamHead),
-          },
-          'http.body': { kind: 'json', value: collected.value },
-        };
-      }
-
-      const sseStream = wrapSseStream(scope, response.value, () => ({
-        keepAliveFrame: KEEP_ALIVE_FRAME,
-        keepAliveIntervalMs,
-        panicLogMessage: 'Mid-stream panic while encoding Gemini GenerateContent SSE response',
-        onEvent: (event, producer) => {
-          const frame = eventFrame(event);
-          producer.services.dump?.frame(frame);
-          if (isGeminiGenerateContentErrorEvent(event)) {
-            producer.services.dump?.failed('Upstream SSE reported an error');
-          }
-          const sse = geminiGenerateContentProtocolFrameToSSEFrame(frame);
-          return sse === null ? [] : [sse];
-        },
-        onStreamError: (streamError, producer) => [encodeGeminiSseFailure(streamError, producer.services.dump)],
-        onPanic: (panic, producer) => [encodeGeminiSseFailure(panic, producer.services.dump)],
-      }));
-
       return {
         ...restRes,
         'http.head': {
-          status: upstreamHead?.status ?? 200,
-          headers: sseResponseHeaders(upstreamHead),
+          status: upstreamHead.status,
+          headers: jsonResponseHeaders(upstreamHead),
         },
-        'http.body': sseHttpBody(sseStream),
+        'http.body': { kind: 'json', value: collected.value },
       };
-    },
-  });
-};
+    }
+
+    const sseStream = wrapSseStream(scope, stream, () => ({
+      keepAliveFrame: KEEP_ALIVE_FRAME,
+      panicLogMessage: 'Mid-stream panic while encoding Gemini GenerateContent SSE response',
+      onEvent: (event, producer) => {
+        const frame = eventFrame(event);
+        producer.services.dump?.frame(frame);
+        if (isGeminiGenerateContentErrorEvent(event)) {
+          producer.services.dump?.failed('Upstream SSE reported an error');
+        }
+        const sse = geminiGenerateContentProtocolFrameToSSEFrame(frame);
+        return sse === null ? [] : [sse];
+      },
+      onStreamError: (streamError, producer) => [encodeGeminiSseFailure(streamError, producer.services.dump)],
+      onPanic: (panic, producer) => [encodeGeminiSseFailure(panic, producer.services.dump)],
+    }));
+
+    return {
+      ...restRes,
+      'http.head': {
+        status: upstreamHead.status,
+        headers: sseResponseHeaders(upstreamHead),
+      },
+      'http.body': sseHttpBody(sseStream),
+    };
+  },
+});

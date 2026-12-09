@@ -9,10 +9,9 @@ export const encodeAnthropicMessagesCountTokensHttpStage = gatewayHttpSpaces.ant
   name: 'gateway:anthropic-messages-count-tokens:encode-http',
   response: {
     needs: {
-      'upstream.head': required,
       response: required,
     },
-    consumes: ['upstream.head', 'response'],
+    consumes: ['response'],
     provides: {
       'http.head': required,
       'http.body': required,
@@ -20,10 +19,10 @@ export const encodeAnthropicMessagesCountTokensHttpStage = gatewayHttpSpaces.ant
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { 'upstream.head': upstreamHead, response, ...restRes } = res;
+    const { response, ...restRes } = res;
 
     if (!response.ok) {
-      const rendered = renderAnthropicMessagesError(response.error, upstreamHead);
+      const rendered = renderAnthropicMessagesError(response.error);
       return {
         ...restRes,
         'http.head': rendered.head,
@@ -31,13 +30,14 @@ export const encodeAnthropicMessagesCountTokensHttpStage = gatewayHttpSpaces.ant
       };
     }
 
+    const { head: upstreamHead, value } = response.value;
     return {
       ...restRes,
       'http.head': {
-        status: upstreamHead?.status ?? 200,
+        status: upstreamHead.status,
         headers: jsonResponseHeaders(upstreamHead),
       },
-      'http.body': { kind: 'json', value: response.value },
+      'http.body': { kind: 'json', value },
     };
   },
 });

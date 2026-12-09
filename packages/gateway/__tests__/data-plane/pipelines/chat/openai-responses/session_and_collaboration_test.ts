@@ -20,7 +20,6 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
   it('persists store:true turns into per-request gatewayRepo and hydrates previous_response_id on turn 2', async () => {
     const env = createTestPipelineEnv({
       auth: { apiKey: { ...createTestPipelineEnv().services.auth.apiKey, openaiResponsesRetentionSeconds: 86400 } },
-      runDirectFetch: async () => new Response('ok'),
     });
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await seedUpstreamModel(env.repo);
@@ -79,7 +78,6 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
   it('returns verbatim 400 previous_response_not_found and 404 item_not_found errors from consolidated session', async () => {
     const env = createTestPipelineEnv({
       auth: { apiKey: { ...createTestPipelineEnv().services.auth.apiKey, openaiResponsesRetentionSeconds: 86400 } },
-      runDirectFetch: async () => new Response('ok'),
     });
     await env.repo.apiKeys.save(env.services.auth.apiKey);
     await seedUpstreamModel(env.repo);
@@ -120,9 +118,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
   });
 
   it('fails closed on encrypted collaboration history with failover-eligible 400 so failover succeeds on non-shimmed candidate', async () => {
-    const env = createTestPipelineEnv({
-      runDirectFetch: async () => new Response('ok'),
-    });
+    const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       upstreamId: 'up_shimmed',
       model: {
@@ -195,9 +191,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
   });
 
   it('returns HTTP 400 (not 502 panic) when all candidates have collaboration-shim and history has encrypted collaboration args', async () => {
-    const env = createTestPipelineEnv({
-      runDirectFetch: async () => new Response('ok'),
-    });
+    const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       upstreamId: 'up_shimmed_only',
       model: {
@@ -245,9 +239,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
   });
 
   it('rewrites plaintext collaboration namespace on ingress and restores client namespace and empty encrypted_function_args on egress', async () => {
-    const env = createTestPipelineEnv({
-      runDirectFetch: async () => new Response('ok'),
-    });
+    const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-collab-plain',

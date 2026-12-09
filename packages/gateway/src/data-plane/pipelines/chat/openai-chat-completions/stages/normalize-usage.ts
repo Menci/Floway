@@ -1,4 +1,3 @@
-import { asJsonObject } from '../../../../../shared/json-helpers.ts';
 import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { normalizeOpenAIChatUsageObject } from '../lib/usage.ts';
 import {
@@ -9,11 +8,11 @@ import {
 } from '@floway-dev/pipeline';
 import {
   isOpenAIChatCompletionsErrorEvent,
-  type OpenAIChatCompletionsStreamEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
+  upstreamOk,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -38,9 +37,11 @@ export const normalizeOpenAIChatCompletionsUsageStage = gatewayCoreSpaces.openai
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const { head, value, usageModelKey } = res.response.value;
+    const wrapped = transformStream(scope, value, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
+          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;
@@ -51,21 +52,20 @@ export const normalizeOpenAIChatCompletionsUsageStage = gatewayCoreSpaces.openai
           }
 
           const chunk = item.value;
-          const rawUsage = asJsonObject(chunk.usage);
-          if (!rawUsage) {
+          const rawUsage = chunk.usage;
+          if (rawUsage === undefined || rawUsage === null || typeof rawUsage !== 'object') {
             yield item;
             continue;
           }
 
           const normalizedUsage = normalizeOpenAIChatUsageObject(rawUsage, { declaredExclusive, identity });
-          const typedUsage = normalizedUsage as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']>;
 
           if (chunk.choices.length > 0) {
             const { usage: _stripped, ...withoutUsage } = chunk;
             yield ok(withoutUsage);
-            yield ok({ ...withoutUsage, choices: [], usage: typedUsage });
+            yield ok({ ...withoutUsage, choices: [], usage: normalizedUsage });
           } else if (normalizedUsage !== rawUsage) {
-            yield ok({ ...chunk, usage: typedUsage });
+            yield ok({ ...chunk, usage: normalizedUsage });
           } else {
             yield item;
           }
@@ -77,7 +77,7 @@ export const normalizeOpenAIChatCompletionsUsageStage = gatewayCoreSpaces.openai
 
     return {
       ...res,
-      response: ok(wrapped),
+      response: upstreamOk(head, wrapped, usageModelKey),
     };
   },
 });

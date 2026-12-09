@@ -1,12 +1,11 @@
+import { openaiCompletionsUsageOptions } from './lib/usage.ts';
 import {
-  createEncodeOpenAICompletionsHttpStage,
+  encodeOpenAICompletionsHttpStage,
   openaiCompletionsMissingModelError,
   openaiCompletionsPanicResponse,
   openaiCompletionsUnsupportedModelError,
-  type EncodeOpenAICompletionsHttpOptions,
 } from './stages/encode-http.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
-import { openaiCompletionsUsageOptions } from './usage.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
@@ -31,13 +30,8 @@ import {
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { openaiCompletionsPanicResponse } from './stages/encode-http.ts';
-export { tokenUsageFromOpenAICompletionsUsage } from './usage.ts';
-export type { OpenAICompletionsDelivery } from '../../common/index.ts';
-
 export interface CreateOpenAICompletionsEntriesDeps {
   readonly plugins: readonly UpstreamPlugin[];
-  readonly encodeOptions?: EncodeOpenAICompletionsHttpOptions;
 }
 
 export interface OpenAICompletionsEntries {
@@ -60,17 +54,15 @@ export const createOpenAICompletionsEntries = (
         missingModelError: openaiCompletionsMissingModelError,
         unsupportedModelError: openaiCompletionsUnsupportedModelError,
       }),
-      createRunFailoverStage('openaiCompletions', {
-        source: 'candidates',
-      }),
+      createRunFailoverStage('openaiCompletions'),
       createRecordMeteringStage('openaiCompletions', {
         operation: 'text_completion',
         isInBandError: isOpenAICompletionsErrorEvent,
         usage: openaiCompletionsUsageOptions,
       }),
-      createDispatchUpstreamStage('openaiCompletions', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(deps.plugins, 'openaiCompletions')),
+      createDispatchUpstreamStage('openaiCompletions').to(
+        buildUpstreamTargetsForOp(deps.plugins, 'openaiCompletions'),
+      ),
     ],
   });
 
@@ -79,7 +71,7 @@ export const createOpenAICompletionsEntries = (
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAICompletionsHttpStage,
-      createEncodeOpenAICompletionsHttpStage(deps.encodeOptions),
+      encodeOpenAICompletionsHttpStage,
       createEnterCoreStage('openaiCompletions').to({ core }),
     ],
   });

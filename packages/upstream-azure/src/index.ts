@@ -12,10 +12,8 @@ export const azureUpstreamPlugin: UpstreamPlugin = {
 
 export {
   assertAzureUpstreamRecord,
-  parseAzureUpstreamConfig,
   validateAzureManualModels,
   type AzureUpstreamConfig,
   type AzureUpstreamRecord,
 } from './config.ts';
-export { AZURE_DEFAULT_FLAGS } from './defaults.ts';
 export { projectAzureModels } from './models.ts';

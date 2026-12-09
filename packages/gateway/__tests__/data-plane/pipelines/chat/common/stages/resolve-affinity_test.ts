@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  affinityIdentity,
+  defineAffinityRequest,
+} from '../../../../../../src/data-plane/pipelines/chat/common/lib/affinity.ts';
+import { createResolveAffinityStage } from '../../../../../../src/data-plane/pipelines/chat/common/stages/resolve-affinity.ts';
+import {
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  type AttemptTarget,
+} from '../../../../../../src/data-plane/pipelines/common/space.ts';
+import { DumpAccumulator } from '../../../../../../src/dump/accumulator.ts';
+import {
+  createTestPipelineEnv,
+  makeTestApiKey,
+  makeTestCandidate,
+} from '../../../common/test-fixtures.ts';
+import { err, required } from '@floway-dev/pipeline';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import { runStepStageContract } from '@floway-dev/test-utils';
+import { jsonUpstreamError } from '@floway-dev/upstream';
+
+describe('chat/common/stages/resolve-affinity', () => {
+  it('analyzes once per request, orders candidates, consumes candidates, and emits shrunk AttemptTargets', async () => {
+    const env = createTestPipelineEnv();
+    const c1 = makeTestCandidate({ upstream: { id: 'up_1' }, model: { id: 'm1' }, rules: { verbosity: 'low' } });
+    const c2 = makeTestCandidate({ upstream: { id: 'up_2' }, model: { id: 'm2' } });
+    let analyzeCalls = 0;
+
+    const stage = createResolveAffinityStage('openaiChatCompletions', {
+      analyze: async payload => {
+        analyzeCalls += 1;
+        return defineAffinityRequest([], candidate => ({
+          kind: 'accepted',
+          degrades: candidate.upstream.id === 'up_1',
+          preferred: candidate.upstream.id === 'up_2',
+          materialize: () => ({
+            ...payload,
+            user: `projected:${candidate.upstream.id}`,
+          }),
+        }));
+      },
+      routingUnavailableError: message => jsonUpstreamError('rejected', 400, { error: { message } }),
+    });
+
+    let seenTargets: readonly AttemptTarget<OpenAIChatCompletionsPayloadEx>[] = [];
+    let sawCandidatesInChild = true;
+    await runStepStageContract({
+      space: gatewayCoreSpaces.openaiChatCompletions,
+      stage,
+      requestSpec: { candidates: required, payload: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { payload: required, attemptTargets: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: { candidates: [c1, c2], payload: { messages: [] } },
+      services: env.services,
+      allowShortCircuit: true,
+      next: async childReq => {
+        sawCandidatesInChild = 'candidates' in childReq;
+        seenTargets = childReq.attemptTargets;
+        return { response: err(jsonUpstreamError('http', 500, {})) };
+      },
+    });
+
+    expect(analyzeCalls).toBe(1);
+    expect(sawCandidatesInChild).toBe(false);
+    expect(seenTargets.map(target => target.candidate.upstream.id)).toEqual(['up_2', 'up_1']);
+    expect(seenTargets[0]!.payload?.user).toBe('projected:up_2');
+    expect(seenTargets[1]!.payload?.user).toBe('projected:up_1');
+    for (const target of seenTargets) {
+      expect(Object.keys(target).sort()).toEqual(['candidate', 'payload']);
+    }
+  });
+
+  it('short-circuits with routingUnavailableError and records gateway dump error when required target is unavailable', async () => {
+    const bg: Promise<unknown>[] = [];
+    const baseEnv = createTestPipelineEnv();
+    const dump = new DumpAccumulator(
+      makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
+      new Uint8Array([123, 125]),
+      Date.now(),
+      p => { bg.push(p); },
+      false,
+      undefined,
+      { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
+    );
+    const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
+    const present = makeTestCandidate({ upstream: { id: 'up_1' }, model: { id: 'claude-1' } });
+    const missing = makeTestCandidate({ upstream: { id: 'up_missing' }, model: { id: 'claude-2' } });
+    const requiredIdentity = affinityIdentity(missing.upstream, missing.model);
+
+    const stage = createResolveAffinityStage('anthropicMessages', {
+      analyze: () => defineAffinityRequest([requiredIdentity], () => ({ kind: 'rejected' })),
+      routingUnavailableError: message => jsonUpstreamError('rejected', 400, { error: { message } }),
+    });
+
+    const out = await runStepStageContract({
+      space: gatewayCoreSpaces.anthropicMessages,
+      stage,
+      requestSpec: { candidates: required, payload: required, anthropicBeta: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { payload: required, attemptTargets: required, anthropicBeta: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: {
+        candidates: [present],
+        payload: { max_tokens: 16, messages: [] },
+        anthropicBeta: ['context-1m-2025-08-07'],
+      },
+      services: env.services,
+      allowShortCircuit: true,
+      next: async () => {
+        throw new Error('next must not be called on routing-unavailable short-circuit');
+      },
+    });
+
+    expect(out.response.response.ok).toBe(false);
+    if (!out.response.response.ok && out.response.response.error.kind === 'rejected') {
+      expect(out.response.response.error.head.status).toBe(400);
+      expect(new TextDecoder().decode(out.response.response.error.body)).toContain('up_missing/claude-2');
+    } else {
+      throw new Error('expected rejected 400 response');
+    }
+
+    await dump.writeCaptured({
+      status: 400,
+      headers: [],
+      rawCaptured: true,
+      bytes: new Uint8Array(),
+      payloadBytes: 0,
+      streamError: null,
+    });
+    await Promise.all(bg);
+    expect(baseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'gateway' });
+  });
+});

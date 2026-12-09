@@ -1,4 +1,18 @@
-export { claudeCodeUpstreamPlugin, getClaudeCodeModels } from './upstream.ts';
+import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
+import { getClaudeCodeModels } from './models.ts';
+import { claudeCodePipelines } from './pipelines/index.ts';
+import { runClaudeCodeScheduledTask } from './scheduled.ts';
+import type { UpstreamPlugin } from '@floway-dev/upstream';
+
+export const claudeCodeUpstreamPlugin: UpstreamPlugin = {
+  kind: 'claude-code',
+  defaultFlags: CLAUDE_CODE_DEFAULT_FLAGS,
+  pipelines: claudeCodePipelines,
+  getModels: getClaudeCodeModels,
+  runScheduledTask: runClaudeCodeScheduledTask,
+};
+
+export { getClaudeCodeModels } from './models.ts';
 
 export * from './config.ts';
 export * from './state.ts';
@@ -12,7 +26,6 @@ export * from './detection.ts';
 export * from './headers.ts';
 export * from './log.ts';
 export * from './quota.ts';
-export * from './pipelines/chat/anthropic-messages/lib/system-blocks.ts';
 export * from './pricing.ts';
 
 export { claudeCodeProbeMetrics } from './upstream-metrics.ts';

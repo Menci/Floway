@@ -13,16 +13,16 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
       modelId: required,
       payload: required,
     },
+    consumes: ['modelId'],
     provides: {
       candidates: required,
     },
   },
   shortCircuit: {
-    'http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
-    const model = req.modelId;
+    const { modelId: model, ...rest } = req;
     scope.services.dump?.requestedModel(model);
 
     const { candidates, sawModel } = await enumerateModelCandidates({
@@ -39,7 +39,7 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
       const error = sawModel
         ? localApiError(400, `Model ${model} does not support rerank.`)
         : localApiError(404, `Model ${model} is not available on any configured upstream.`);
-      return { 'http.head': null, response: err(error) };
+      return { response: err(error) };
     }
 
     const routable = candidates.flatMap(candidate =>
@@ -50,7 +50,6 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
     if (routable.length === 0) {
       scope.services.dump?.error('gateway');
       return {
-        'http.head': null,
         response: err(localApiError(400, `Model ${model} does not support rerank.`)),
       };
     }
@@ -63,7 +62,6 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
       }))];
       scope.services.dump?.error('gateway');
       return {
-        'http.head': null,
         response: err(
           localApiError(400, `Model ${model} does not support this rerank request: ${reasons.join('; ')}.`),
         ),
@@ -71,7 +69,7 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
     }
 
     return await scope.next({
-      ...req,
+      ...rest,
       candidates: viable.map(({ candidate }) => candidate),
     });
   },

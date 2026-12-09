@@ -1,13 +1,11 @@
 import { gatewayCoreSpaces } from '../../../../common/index.ts';
 import {
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   reshapeTranslatedCountTokens,
   SidecarDomain,
 } from '../../../common/index.ts';
-import {
-  COUNT_TOKENS_TARGET_REQUEST,
-  COUNT_TOKENS_TARGET_RESPONSE,
-  geminiGenerateContentCountTokensTarget,
-} from '../../lib/count-tokens.ts';
+import { geminiGenerateContentCountTokensTarget } from '../../lib/count-tokens.ts';
 import {
   geminiGenerateContentInputError,
   geminiGenerateContentRpcErrorPayload,
@@ -18,22 +16,25 @@ import { routeGeminiGenerateContentViaAnthropicMessages } from '@floway-dev/tran
 
 export const routeGeminiGenerateContentCountTokensTargetStage = gatewayCoreSpaces.geminiGenerateContentCountTokens.stage.branch({
   name: 'gateway:gemini-generate-content-count-tokens:route-target',
-  request: COUNT_TOKENS_TARGET_REQUEST,
-  shortCircuit: COUNT_TOKENS_TARGET_RESPONSE,
+  request: CHAT_BODY_REQUEST,
+  shortCircuit: CHAT_BODY_RESPONSE,
   to: {
     self: {
       response: {
-        needs: COUNT_TOKENS_TARGET_RESPONSE,
+        needs: CHAT_BODY_RESPONSE,
       },
     },
     anthropicMessages: {
       space: gatewayCoreSpaces.anthropicMessagesCountTokens,
       request: {
-        provides: { payload: required },
+        provides: {
+          payload: required,
+          anthropicBeta: required,
+        },
       },
       response: {
-        needs: COUNT_TOKENS_TARGET_RESPONSE,
-        provides: COUNT_TOKENS_TARGET_RESPONSE,
+        needs: CHAT_BODY_RESPONSE,
+        provides: CHAT_BODY_RESPONSE,
       },
     },
   },
@@ -46,18 +47,18 @@ export const routeGeminiGenerateContentCountTokensTargetStage = gatewayCoreSpace
 
     const cleaned = shapeGeminiTranslatedPayload(req.payload);
     const trip = await routeGeminiGenerateContentViaAnthropicMessages(
-      { ...cleaned, model: req.model.id },
+      cleaned,
       {
         sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
+        fallbackModel: req.model.id,
         ...(req.model.limits.max_output_tokens !== undefined
           ? { fallbackMaxOutputTokens: req.model.limits.max_output_tokens }
           : {}),
       },
     );
     if (trip.type === 'input-error') {
-      scope.services.dump?.error('gateway', req.candidate.upstream.id);
+      scope.services.dump?.error('gateway', req.upstream.id);
       return {
-        'http.head': null,
         response: err(geminiGenerateContentInputError(trip)),
       };
     }
@@ -66,13 +67,11 @@ export const routeGeminiGenerateContentCountTokensTargetStage = gatewayCoreSpace
     scope.services.dump?.setUpstreamTargetApi('anthropicMessages');
     const targetRes = await scope.to.anthropicMessages({
       ...req,
-      payload: { body: anthropicBody, anthropicBeta: [] },
+      payload: anthropicBody,
+      anthropicBeta: [],
     });
 
-    const reshaped = reshapeTranslatedCountTokens<
-      'geminiGenerateContentCountTokens',
-      'anthropicMessagesCountTokens'
-    >(targetRes, {
+    const reshaped = reshapeTranslatedCountTokens(targetRes.response, {
       translateError: trip.error,
       fallbackErrorBody: geminiGenerateContentRpcErrorPayload,
       // Anthropic emits `{ input_tokens }`; Copilot's translated count emits `{ total_tokens }`.
@@ -82,8 +81,7 @@ export const routeGeminiGenerateContentCountTokensTargetStage = gatewayCoreSpace
     });
     return {
       ...targetRes,
-      'http.head': reshaped['http.head'],
-      response: reshaped.response,
+      response: reshaped,
     };
   },
 });

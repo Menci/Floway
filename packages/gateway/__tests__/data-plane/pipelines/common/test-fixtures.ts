@@ -4,7 +4,6 @@ import type { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
 import { installDumpStubs, type DumpStubHandle } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import type { Fetcher } from '@floway-dev/http';
 import { createInMemoryImageProcessor, MemoryFileStore, type ImageCacheStore } from '@floway-dev/platform';
 import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
 
@@ -48,6 +47,7 @@ export const makeTestAuth = (overrides: Partial<GatewayAuth> = {}): GatewayAuth 
 export const makeTestUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}): UpstreamSnapshot => ({
   id: 'up_test_1',
   kind: 'custom',
+  version: 1,
   config: {},
   proxyFallbackList: [],
   ...overrides,
@@ -94,7 +94,6 @@ export const createTestPipelineEnv = (options: {
   readonly auth?: Partial<GatewayAuth>;
   readonly dump?: DumpAccumulator | null;
   readonly runtimeLocation?: string;
-  readonly runDirectFetch?: Fetcher;
   readonly repo?: InMemoryRepo;
 } = {}): TestPipelineEnv => {
   const repo = options.repo ?? new InMemoryRepo();
@@ -114,9 +113,6 @@ export const createTestPipelineEnv = (options: {
     bindings,
     dump: options.dump ?? null,
     externalResourceFetcher: async () => new Response(null, { status: 404 }),
-    ...(options.runDirectFetch !== undefined
-      ? { fetcherOverrides: { runDirectFetch: options.runDirectFetch } }
-      : {}),
   });
   return { repo, dumpStubs, bindings, services };
 };

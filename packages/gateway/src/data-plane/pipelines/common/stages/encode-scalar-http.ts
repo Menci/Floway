@@ -1,12 +1,11 @@
-import { filterResponseHeaders, renderUpstreamErrorResponse } from '../errors.ts';
-import { jsonResponseHeaders, wrapNonJsonApiError } from '../http-encode.ts';
-import {
-  gatewayHttpSpace,
-  type GatewayHttpEdgeRequest,
-  type GatewayHttpEdgeResponse,
-  type GatewayServices,
+import { filterResponseHeaders, renderUpstreamErrorResponse } from '../lib/errors.ts';
+import { jsonResponseHeaders, wrapNonJsonApiError } from '../lib/http-encode.ts';
+import type {
+  GatewayHttpEdgeResponse,
+  GatewayHttpOpBaseRequest,
+  GatewayServices,
 } from '../space.ts';
-import { isStream, required, type Step } from '@floway-dev/pipeline';
+import { defineSpace, isStream, required, type Step } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_OP_SLUG,
@@ -22,8 +21,12 @@ export interface EncodeScalarHttpStageOptions {
 export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
   op: Op,
   options: EncodeScalarHttpStageOptions,
-): Step<GatewayHttpEdgeRequest<Op>, GatewayHttpEdgeResponse<Op>, GatewayServices> => {
-  const space = gatewayHttpSpace(op);
+): Step<GatewayHttpOpBaseRequest<Op>, GatewayHttpEdgeResponse<Op>, GatewayServices> => {
+  const space = defineSpace<
+    GatewayHttpOpBaseRequest<Op>,
+    GatewayHttpEdgeResponse<Op>,
+    GatewayServices
+  >();
   const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:encode-scalar-http`;
   const wrapNonJson = options.wrapNonJson ?? wrapNonJsonApiError;
 
@@ -31,10 +34,9 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
     name: stageName,
     response: {
       needs: {
-        'upstream.head': required,
         response: required,
       },
-      consumes: ['upstream.head', 'response'],
+      consumes: ['response'],
       provides: {
         'http.head': required,
         'http.body': required,
@@ -42,13 +44,10 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { 'upstream.head': upstreamHead, response, ...rest } = res;
+      const { response, ...rest } = res;
 
       if (!response.ok) {
-        const rendered = renderUpstreamErrorResponse(response.error, {
-          head: upstreamHead,
-          wrapNonJson,
-        });
+        const rendered = renderUpstreamErrorResponse(response.error, { wrapNonJson });
         return {
           ...rest,
           'http.head': rendered.head,
@@ -56,19 +55,20 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
         };
       }
 
-      if (isStream(response.value)) {
+      const { head: upstreamHead, value } = response.value;
+      if (isStream(value)) {
         throw new Error(`${stageName}: expected scalar response`);
       }
 
       if (options.bodyEncoding === 'buffered') {
-        const body = response.value as BufferedHttpBody;
+        const body = value as BufferedHttpBody;
         return {
           ...rest,
           'http.head': {
-            status: upstreamHead?.status ?? 200,
+            status: upstreamHead.status,
             headers: body.kind === 'json'
               ? jsonResponseHeaders(upstreamHead)
-              : filterResponseHeaders(upstreamHead?.headers ?? []),
+              : filterResponseHeaders(upstreamHead.headers),
           },
           'http.body': body,
         };
@@ -77,10 +77,10 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
       return {
         ...rest,
         'http.head': {
-          status: upstreamHead?.status ?? 200,
+          status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'http.body': { kind: 'json', value: response.value },
+        'http.body': { kind: 'json', value },
       };
     },
   });

@@ -22,6 +22,7 @@
     "@floway-dev/upstream-custom": "workspace:*",
     "@floway-dev/upstream-kimi-code": "workspace:*",
     "@floway-dev/upstream-ollama": "workspace:*",
+    "@floway-dev/upstream-vertex": "workspace:*",
     "@hono/node-server": "^2.0.4",
     "hono": "^4.13.20",
     "sharp": "^0.35.3",

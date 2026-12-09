@@ -3,7 +3,6 @@ import type {
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
-  AnthropicMessagesRequest,
   AnthropicMessagesSystemMessage,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
@@ -26,28 +25,33 @@ const CLAUDE_CODE_BETA = 'claude-code-20250219';
 const stripBillingText = (text: string): string =>
   text.replace(BILLING_HEADER_LINE_RE, '').replace(CCH_HASH_RE, '').trim();
 
-export const stripBillingAttributionFromPayload = (
-  upstreamPayload: AnthropicMessagesRequest,
-  flags: readonly FlagId[],
-): AnthropicMessagesRequest => {
-  if (!hasFlag(flags, 'strip-billing-attribution')) return upstreamPayload;
-  const anthropicBeta = upstreamPayload.anthropicBeta.filter(beta => beta !== CLAUDE_CODE_BETA);
-  const { body } = upstreamPayload;
+export interface ShapedAnthropicMessagesPayload {
+  readonly payload: AnthropicMessagesPayload;
+  readonly anthropicBeta: readonly string[];
+}
 
-  let nextBody = body;
-  if (typeof body.system === 'string') {
-    const system = stripBillingText(body.system);
-    const { system: _system, ...rest } = body;
-    nextBody = system.length > 0 ? { ...rest, system } : rest;
-  } else if (Array.isArray(body.system)) {
-    const system = body.system
+export const stripBillingAttributionFromPayload = (
+  payload: AnthropicMessagesPayload,
+  anthropicBeta: readonly string[],
+  flags: readonly FlagId[],
+): ShapedAnthropicMessagesPayload => {
+  if (!hasFlag(flags, 'strip-billing-attribution')) return { payload, anthropicBeta };
+  const nextBeta = anthropicBeta.filter(beta => beta !== CLAUDE_CODE_BETA);
+
+  let nextPayload = payload;
+  if (typeof payload.system === 'string') {
+    const system = stripBillingText(payload.system);
+    const { system: _system, ...rest } = payload;
+    nextPayload = system.length > 0 ? { ...rest, system } : rest;
+  } else if (Array.isArray(payload.system)) {
+    const system = payload.system
       .map(block => ({ ...block, text: stripBillingText(block.text) }))
       .filter(block => block.text.length > 0);
-    const { system: _system, ...rest } = body;
-    nextBody = system.length > 0 ? { ...rest, system } : rest;
+    const { system: _system, ...rest } = payload;
+    nextPayload = system.length > 0 ? { ...rest, system } : rest;
   }
 
-  return { body: nextBody, anthropicBeta };
+  return { payload: nextPayload, anthropicBeta: nextBeta };
 };
 
 export const disableReasoningOnForcedToolChoice = (
@@ -151,17 +155,14 @@ export const applyAnthropicRoleCompatibility = (
 };
 
 export const shapeAnthropicMessagesSharedPayload = (
-  upstreamPayload: AnthropicMessagesRequest,
-  modelId: string,
+  payload: AnthropicMessagesPayload,
+  anthropicBeta: readonly string[],
   flags: readonly FlagId[],
-): AnthropicMessagesRequest => {
-  const withModel: AnthropicMessagesRequest = upstreamPayload.body.model === modelId
-    ? upstreamPayload
-    : { ...upstreamPayload, body: { ...upstreamPayload.body, model: modelId } };
-  const stripped = stripBillingAttributionFromPayload(withModel, flags);
-  const withoutReasoning = disableReasoningOnForcedToolChoice(stripped.body, flags);
+): ShapedAnthropicMessagesPayload => {
+  const stripped = stripBillingAttributionFromPayload(payload, anthropicBeta, flags);
+  const withoutReasoning = disableReasoningOnForcedToolChoice(stripped.payload, flags);
   const normalizedTools = normalizeEmptyToolsToolChoice(withoutReasoning, flags);
-  return normalizedTools === stripped.body
+  return normalizedTools === stripped.payload
     ? stripped
-    : { ...stripped, body: normalizedTools };
+    : { payload: normalizedTools, anthropicBeta: stripped.anthropicBeta };
 };

@@ -1,7 +1,6 @@
 import { trackBackground } from './background-tracker.ts';
 import { createApp } from '../../src/app.ts';
 import type { WebSearchConfig } from '../../src/data-plane/tools/web-search/types.ts';
-import { allUpstreamPlugins } from '../../src/data-plane/upstreams/registry.ts';
 import { initDumpBroker, initDumpStore } from '../../src/dump/registry.ts';
 import { getRepo, initRepo } from '../../src/repo/index.ts';
 import type { ApiKey, User } from '../../src/repo/types.ts';
@@ -12,10 +11,28 @@ import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initImageCacheStore, initImageProcessor, initSocketDial, MemoryFileStore, type ImageCacheStore } from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
-import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
+import type { ProxyFallbackEntry, UpstreamPlugin, UpstreamRecord } from '@floway-dev/upstream';
+import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
+import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
+import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
+import { clearInProcessCopilotTokenCache, copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
+import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
+import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
+import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
+import { vertexUpstreamPlugin } from '@floway-dev/upstream-vertex';
 
-export const app = createApp({ plugins: allUpstreamPlugins });
+const testUpstreamPlugins: readonly UpstreamPlugin[] = [
+  copilotUpstreamPlugin,
+  customUpstreamPlugin,
+  azureUpstreamPlugin,
+  vertexUpstreamPlugin,
+  chatgptUpstreamPlugin,
+  claudeCodeUpstreamPlugin,
+  kimiCodeUpstreamPlugin,
+  ollamaUpstreamPlugin,
+];
+
+export const app = createApp({ plugins: testUpstreamPlugins });
 
 const createInMemoryImageCacheStore = (): ImageCacheStore => {
   const entries = new Map<string, Uint8Array>();

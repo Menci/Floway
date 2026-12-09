@@ -17,14 +17,13 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
-import { stubUpstreamModel } from '@floway-dev/upstream/testing';
+import { stubUpstreamModel } from '@floway-dev/test-utils';
 
 describe('Claude Code mimicry transforms', () => {
   test('backfillRequiredFields prefers model.limits.max_output_tokens and fills temperature=1', () => {
     const model = stubUpstreamModel({ endpoints: { anthropicMessages: {} }, limits: { max_output_tokens: 64000 } });
     const out = backfillRequiredFields(
       {
-        model: 'claude-sonnet-4-5-20250929',
         messages: [{ role: 'user', content: 'hi' }],
       } as Partial<AnthropicMessagesPayload> as AnthropicMessagesPayload,
       model,
@@ -35,7 +34,6 @@ describe('Claude Code mimicry transforms', () => {
 
   test('synthesizeMetadataUserId emits deterministic JSON user_id and runs before hoist', () => {
     const out = synthesizeMetadataUserId({
-      model: 'claude-sonnet-4-5-20250929',
       max_tokens: 16,
       messages: [{ role: 'user', content: 'hello' }],
     }, 'up_test');
@@ -56,13 +54,11 @@ describe('Claude Code mimicry transforms', () => {
     const model = stubUpstreamModel({ endpoints: { anthropicMessages: {} } });
     const sharedSystem = 'You are a careful research assistant. Always cite sources.';
     const a = applyClaudeCodeMimicry({
-      model: 'm',
       max_tokens: 1,
       system: sharedSystem,
       messages: [{ role: 'user', content: 'What is the capital of France?' }],
     }, model, 'up_test');
     const b = applyClaudeCodeMimicry({
-      model: 'm',
       max_tokens: 1,
       system: sharedSystem,
       messages: [{ role: 'user', content: 'Who wrote The Great Gatsby?' }],
@@ -73,7 +69,6 @@ describe('Claude Code mimicry transforms', () => {
 
   test('hoistUserSystemToMessages folds string system into leading user/assistant pair and drops system', () => {
     const out = hoistUserSystemToMessages({
-      model: 'claude-test',
       max_tokens: 16,
       messages: [{ role: 'user', content: 'real question' }],
       system: 'You are a pirate.',
@@ -88,7 +83,6 @@ describe('Claude Code mimicry transforms', () => {
 
   test('injectBillingBlock drops system[0] with pinned CLI version, 3-hex fingerprint, and cch=00000', () => {
     const out = injectBillingBlock({
-      model: 'claude-sonnet-4-5-20250929',
       max_tokens: 16,
       messages: [{ role: 'user', content: 'hello world' }],
     });
@@ -129,7 +123,6 @@ describe('Claude Code mimicry transforms', () => {
     };
 
     const atThree = injectDefaultTemplate({
-      model: 'claude-sonnet-4-5-20250929',
       max_tokens: 16,
       messages: [{ role: 'user', content: [cachedUserA, { type: 'text', text: 'hi' }] }],
       system: [billingBlock, IDENTITY_BLOCK, cachedSystemBlock],
@@ -138,7 +131,6 @@ describe('Claude Code mimicry transforms', () => {
     expect(Array.isArray(atThree.system) && atThree.system[3]).toEqual(DEFAULT_TEMPLATE_BLOCK);
 
     const atFour = injectDefaultTemplate({
-      model: 'claude-sonnet-4-5-20250929',
       max_tokens: 16,
       messages: [{ role: 'user', content: [cachedUserA, cachedUserB, { type: 'text', text: 'hi' }] }],
       system: [billingBlock, IDENTITY_BLOCK, cachedSystemBlock],

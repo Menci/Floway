@@ -3,10 +3,10 @@ export {
   createOpenAIImagesEditsSubRequestEntry,
   type OpenAIImagesEditsSubRequestInput,
   type OpenAIImagesEditsSubRequestOutput,
-} from './edits.ts';
+} from './edits/index.ts';
 export {
   createOpenAIImagesGenerationsEntry,
   createOpenAIImagesGenerationsSubRequestEntry,
   type OpenAIImagesGenerationsSubRequestInput,
   type OpenAIImagesGenerationsSubRequestOutput,
-} from './generations.ts';
+} from './generations/index.ts';

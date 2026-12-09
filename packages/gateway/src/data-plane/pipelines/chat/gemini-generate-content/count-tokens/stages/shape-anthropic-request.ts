@@ -7,44 +7,53 @@ import {
   buildWebSearchInvalidRequestError,
   prepareAnthropicMessagesWebSearchShimRequest,
 } from '../../../anthropic-messages/lib/web-search-shim.ts';
-import { applyRulesToAnthropicMessages } from '../../../common/index.ts';
-import { COUNT_TOKENS_TARGET_RESPONSE } from '../../lib/count-tokens.ts';
-import { err, required } from '@floway-dev/pipeline';
+import {
+  applyRulesToAnthropicMessages,
+  CHAT_BODY_RESPONSE,
+} from '../../../common/index.ts';
+import { err, optional, required } from '@floway-dev/pipeline';
 import { hasFlag } from '@floway-dev/upstream';
 
 export const shapeGeminiGenerateContentCountTokensAnthropicRequestStage = gatewayCoreSpaces.anthropicMessagesCountTokens.stage.step({
   name: 'gateway:gemini-generate-content-count-tokens:shape-anthropic-request',
   request: {
     needs: {
-      candidate: required,
       model: required,
+      aliasRules: optional,
       payload: required,
+      anthropicBeta: required,
     },
     provides: {
       payload: required,
+      anthropicBeta: required,
     },
   },
-  shortCircuit: COUNT_TOKENS_TARGET_RESPONSE,
+  shortCircuit: CHAT_BODY_RESPONSE,
   execute: async (req, scope) => {
     let payload = req.payload;
     if (hasFlag(req.model.enabledFlags, 'anthropic-messages-web-search-shim')) {
-      const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload.body);
+      const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload);
       if (prepared.type === 'invalid-request') {
         return {
-          'http.head': null,
           response: err(buildWebSearchInvalidRequestError(prepared.message)),
         };
       }
-      if (prepared.payload !== payload.body) {
-        payload = { ...payload, body: prepared.payload };
+      if (prepared.payload !== payload) {
+        payload = prepared.payload;
       }
     }
-    payload = shapeAnthropicMessagesSharedPayload(payload, req.model.id, req.model.enabledFlags);
-    let body = applyAnthropicRoleCompatibility(payload.body, req.model.enabledFlags);
-    if (req.candidate.rules !== undefined) {
-      body = applyRulesToAnthropicMessages(body, req.candidate.rules);
+    const shaped = shapeAnthropicMessagesSharedPayload(payload, req.anthropicBeta, req.model.enabledFlags);
+    let finalPayload = applyAnthropicRoleCompatibility(shaped.payload, req.model.enabledFlags);
+    if (req.aliasRules !== undefined) {
+      finalPayload = applyRulesToAnthropicMessages(finalPayload, req.aliasRules);
     }
-    const finalPayload = body === payload.body ? payload : { ...payload, body };
-    return await scope.next(finalPayload === req.payload ? req : { ...req, payload: finalPayload });
+    if (finalPayload === req.payload && shaped.anthropicBeta === req.anthropicBeta) {
+      return await scope.next(req);
+    }
+    return await scope.next({
+      ...req,
+      payload: finalPayload,
+      anthropicBeta: shaped.anthropicBeta,
+    });
   },
 });

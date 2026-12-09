@@ -26,6 +26,7 @@ export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> 
 export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}): UpstreamSnapshot => ({
   id: 'test-upstream',
   kind: 'custom',
+  version: 1,
   config: {},
   proxyFallbackList: [],
   ...overrides,

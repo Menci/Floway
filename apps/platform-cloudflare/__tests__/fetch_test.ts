@@ -49,3 +49,24 @@ test('omits an explicit undefined signal before delegating to fetch', async () =
   expect(observedInit?.method).toBe('GET');
   expect(observedInit && 'signal' in observedInit).toBe(false);
 });
+
+test('preserves ordered [string, string][] header entries verbatim', async () => {
+  let observedInit: RequestInit | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+    observedInit = init;
+    return new Response('ok');
+  }));
+
+  const headers: [string, string][] = [
+    ['x-custom', 'first'],
+    ['x-custom', 'second'],
+    ['content-type', 'application/json'],
+  ];
+
+  await cloudflareFetch('https://example.com/v1/headers', {
+    method: 'POST',
+    headers,
+  });
+
+  expect(observedInit?.headers).toBe(headers);
+});

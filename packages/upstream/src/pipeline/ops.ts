@@ -1,4 +1,4 @@
-import type { HttpTransportError } from '../http/types.ts';
+import type { StreamTransportError } from '../http/types.ts';
 import type { Stream } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesPayload,
@@ -36,8 +36,6 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 
-export type OpenAIResponsesAction = 'generate' | 'compact';
-
 export interface UpstreamOpMap {
   readonly openaiChatCompletions: {
     readonly request: { payload: OpenAIChatCompletionsPayloadEx };
@@ -45,11 +43,13 @@ export interface UpstreamOpMap {
     readonly result: never;
   };
   readonly openaiResponses: {
-    readonly request: {
-      payload: CanonicalOpenAIResponsesPayload;
-      action: OpenAIResponsesAction;
-    };
+    readonly request: { payload: CanonicalOpenAIResponsesPayload };
     readonly event: OpenAIResponsesStreamEventEx;
+    readonly result: never;
+  };
+  readonly openaiResponsesCompact: {
+    readonly request: { payload: CanonicalOpenAIResponsesPayload };
+    readonly event: never;
     readonly result: OpenAIResponsesCompactionResultEx;
   };
   readonly anthropicMessages: {
@@ -125,7 +125,7 @@ export type UpstreamOpRequestFields<Op extends UpstreamOp> = UpstreamOpMap[Op]['
 export type UpstreamRequestPayload<Op extends UpstreamOp> = UpstreamOpMap[Op]['request']['payload'];
 export type UpstreamStreamEvent<Op extends UpstreamOp> = UpstreamOpMap[Op]['event'];
 export type UpstreamResult<Op extends UpstreamOp> = UpstreamOpMap[Op]['result'];
-export type UpstreamStreamError = ProtocolStreamError<HttpTransportError>;
+export type UpstreamStreamError = ProtocolStreamError<StreamTransportError>;
 
 export type UpstreamProtocolResponse<Op extends UpstreamOp> =
   | ([UpstreamStreamEvent<Op>] extends [never] ? never : Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>)
@@ -134,6 +134,7 @@ export type UpstreamProtocolResponse<Op extends UpstreamOp> =
 export const UPSTREAM_OP_SLUG = Object.freeze({
   openaiChatCompletions: 'openai-chat-completions',
   openaiResponses: 'openai-responses',
+  openaiResponsesCompact: 'openai-responses-compact',
   anthropicMessages: 'anthropic-messages',
   anthropicMessagesCountTokens: 'anthropic-messages-count-tokens',
   geminiGenerateContent: 'gemini-generate-content',

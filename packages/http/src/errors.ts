@@ -39,3 +39,22 @@ export class HttpProtocolError extends Error {
     this.rfc = opts?.rfc;
   }
 }
+
+export const HTTP_TRANSPORT_FAILURE: unique symbol = Symbol.for('floway.http.transportFailure') as never;
+
+export class HttpTransportError extends Error {
+  readonly [HTTP_TRANSPORT_FAILURE] = true;
+  override readonly name = 'HttpTransportError';
+
+  constructor(cause: unknown, message?: string) {
+    super(message ?? (cause instanceof Error ? cause.message : String(cause)), { cause });
+  }
+}
+
+export const isFailoverTransportError = (error: unknown): error is Error => {
+  if (error instanceof AggregateError) {
+    return error.errors.length > 0 && error.errors.every(isFailoverTransportError);
+  }
+  return error instanceof Error
+    && (error as { readonly [HTTP_TRANSPORT_FAILURE]?: unknown })[HTTP_TRANSPORT_FAILURE] === true;
+};

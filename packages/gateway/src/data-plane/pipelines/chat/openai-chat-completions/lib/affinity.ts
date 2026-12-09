@@ -106,13 +106,13 @@ export const analyzeOpenAIChatCompletionsAffinity = async (
           const assistant = message as OpenAIChatCompletionsAssistantMessageEx;
 
           if (plan.dropsReasoning) {
-            const cleaned: Record<string, unknown> = { ...assistant };
+            const cleaned: OpenAIChatCompletionsAssistantMessageEx = { ...assistant };
             delete cleaned.reasoning_opaque;
             for (const field of REASONING_FIELDS) delete cleaned[field];
-            return cleaned as unknown as OpenAIChatCompletionsMessage;
+            return cleaned;
           }
 
-          let next: Record<string, unknown> = { ...assistant };
+          const next: OpenAIChatCompletionsAssistantMessageEx = { ...assistant };
           if (plan.opaqueProjection?.kind === 'preserve') {
             next.reasoning_opaque = plan.opaqueProjection.value;
           } else if (plan.opaqueProjection?.kind === 'remove') {
@@ -133,14 +133,13 @@ export const analyzeOpenAIChatCompletionsAffinity = async (
               return [{ ...detail, data: projection.value }];
             });
             if (reasoningDetails.length === 0) {
-              const { reasoning_details: _removed, ...rest } = next;
-              next = rest;
+              delete next.reasoning_details;
             } else {
               next.reasoning_details = reasoningDetails;
             }
           }
 
-          return next as unknown as OpenAIChatCompletionsMessage;
+          return next;
         });
 
         return { ...payload, messages: nextMessages };

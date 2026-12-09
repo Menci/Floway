@@ -8,8 +8,8 @@ import {
   expandPreviousResponseId,
   getOpenAIResponsesWsSession,
   hydrateOpenAIResponsesPayload,
-  itemNotFoundProtocolError,
-  previousResponseNotFoundProtocolError,
+  itemNotFoundError,
+  previousResponseNotFoundError,
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWsSession,
 } from './session-store.ts';
@@ -30,7 +30,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { ProtocolError, UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamError, UpstreamStreamError } from '@floway-dev/upstream';
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -69,7 +69,7 @@ export const prepareSessionInput = async <
   wsSessionId: string | undefined,
 ): Promise<
   | { readonly ok: true; readonly prepared: PreparedSessionInput<TPayload> }
-  | { readonly ok: false; readonly error: ProtocolError }
+  | { readonly ok: false; readonly error: UpstreamError }
 > => {
   const wsSession = wsSessionId === undefined ? undefined : getOpenAIResponsesWsSession(wsSessionId);
   const store = wsSession !== undefined
@@ -89,14 +89,14 @@ export const prepareSessionInput = async <
   const expanded = await expandPreviousResponseId(originalPayload, store);
   if (!expanded.ok) {
     services.dump?.error('gateway');
-    return { ok: false, error: previousResponseNotFoundProtocolError(expanded.previousResponseId) };
+    return { ok: false, error: previousResponseNotFoundError(expanded.previousResponseId) };
   }
 
   await store.loadInputItems(expanded.payload.input, originalPayload.input);
   const hydrated = hydrateOpenAIResponsesPayload(expanded.payload, store);
   if (!hydrated.ok) {
     services.dump?.error('gateway');
-    return { ok: false, error: itemNotFoundProtocolError(hydrated.itemId) };
+    return { ok: false, error: itemNotFoundError(hydrated.itemId) };
   }
 
   // Stage user-supplied items from the original payload (not the expanded
@@ -118,7 +118,7 @@ export const prepareSessionInput = async <
 // separately before a successful terminal frame so an immediate follow-up turn
 // referencing `previous_response_id` always observes the committed snapshot.
 export const wrapOpenAIResponsesSessionOutputStream = (
-  scope: StageScope<any>,
+  scope: StageScope<GatewayServices>,
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;
@@ -135,7 +135,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
     stored: store.writesState,
   };
 
-  return transformStream(scope, source, reader =>
+  return transformStream(scope, source, (reader, producer) =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       const finalizedOutputIds = new Map<number, string>();
       let sawCompactionItem = false;
@@ -175,6 +175,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
 
       try {
         for await (const item of reader) {
+          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;

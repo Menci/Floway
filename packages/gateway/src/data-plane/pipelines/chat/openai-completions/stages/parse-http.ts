@@ -50,10 +50,10 @@ export const parseOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletio
     if (typeof body.model !== 'string' || body.model.length === 0) {
       return invalid('OpenAI Completions request body must include a model string.');
     }
-    const model = body.model;
+    const { model, ...bodyWithoutModel } = body;
 
-    const wantsStream = body.stream === true;
-    const streamOptions = body.stream_options as { include_usage?: unknown } | null | undefined;
+    const wantsStream = bodyWithoutModel.stream === true;
+    const streamOptions = bodyWithoutModel.stream_options as { include_usage?: unknown } | null | undefined;
     const includeUsageChunk = streamOptions?.include_usage === true;
 
     // For streaming requests, force `stream_options.include_usage: true` upstream
@@ -61,14 +61,10 @@ export const parseOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletio
     // `encode-http` strips the usage-only chunk when the client omitted it.
     const payload: OpenAICompletionsPayload = wantsStream
       ? {
-          ...body,
-          model,
+          ...bodyWithoutModel,
           stream_options: { ...(streamOptions ?? {}), include_usage: true },
         }
-      : {
-          ...body,
-          model,
-        };
+      : bodyWithoutModel;
 
     return await scope.next({
       ...rest,

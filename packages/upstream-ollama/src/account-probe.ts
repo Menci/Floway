@@ -21,7 +21,7 @@
 // operator's browser fetch an image from ollama.com on every dashboard visit,
 // and the Copilot card next to this one names its account without one.
 
-import { type OllamaUpstreamConfig } from './config.ts';
+import { assertOllamaUpstreamRecord, type OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchMe } from './fetch.ts';
 import { type OllamaAccountEntry, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
@@ -31,6 +31,13 @@ import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
 // wholly different cadence from the usage windows beside it: an upstream
 // serving traffic re-reads its account once a day.
 export const OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+// In-memory failure cooldown per (upstreamId, version) so persistent /api/me
+// failures do not hammer the endpoint on every request while keeping the
+// persisted state_json.account schema free of error/attempt slots.
+export const OLLAMA_ACCOUNT_FAILURE_COOLDOWN_MS = 60_000;
+
+const accountFailureCooldowns = new Map<string, { readonly version: number; readonly failedAt: number }>();
 
 const optionalString = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value : null;
@@ -66,8 +73,32 @@ export const fetchOllamaAccount = async (
   };
 };
 
-const persistAccountEntry = async (repo: UpstreamRuntimeRepo, upstreamId: string, entry: OllamaAccountEntry): Promise<void> => {
-  await repo.upstreams.saveState(upstreamId, current => {
+const resolvePersistVersion = async (
+  upstreamId: string,
+  config: OllamaUpstreamConfig,
+  repo: UpstreamRuntimeRepo,
+  expectedVersion?: number,
+): Promise<number | null> => {
+  if (upstreamId === '') return null;
+  if (expectedVersion !== undefined) return expectedVersion;
+  const saved = await repo.upstreams.getById(upstreamId);
+  if (saved === null) return null;
+  const savedConfig = assertOllamaUpstreamRecord(saved).config;
+  return savedConfig.baseUrl === config.baseUrl
+    && savedConfig.apiKey === config.apiKey
+    && savedConfig.cloudUsage === config.cloudUsage
+    ? saved.version
+    : null;
+};
+
+const persistAccountEntry = async (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  version: number,
+  entry: OllamaAccountEntry,
+): Promise<void> => {
+  await repo.upstreams.saveState(upstreamId, (current, currentVersion) => {
+    if (currentVersion !== version) return current;
     const state = readOllamaUpstreamState(current);
     // Races resolve by read time rather than by write order, as the usage slot
     // beside this one does, and equal stamps mean equally fresh rather than a
@@ -82,13 +113,43 @@ export const refreshOllamaAccount = async (
   config: OllamaUpstreamConfig,
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
+  expectedVersion?: number,
 ): Promise<OllamaAccountEntry> => {
-  const entry = await fetchOllamaAccount(config, fetcher);
-  await persistAccountEntry(repo, upstreamId, entry);
+  const version = await resolvePersistVersion(upstreamId, config, repo, expectedVersion);
+  let entry: OllamaAccountEntry;
+  try {
+    entry = await fetchOllamaAccount(config, fetcher);
+  } catch (error) {
+    if (version !== null) {
+      accountFailureCooldowns.set(upstreamId, { version, failedAt: Date.now() });
+    }
+    throw error;
+  }
+  if (version !== null) {
+    accountFailureCooldowns.delete(upstreamId);
+    await persistAccountEntry(repo, upstreamId, version, entry);
+  }
   return entry;
 };
 
-export const isOllamaAccountProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
+export const isOllamaAccountProbeDue = (
+  state: OllamaUpstreamState,
+  now: number,
+  upstream?: { readonly id: string; readonly version: number },
+): boolean => {
   const account = state.account;
-  return account === null || now - account.fetchedAt >= OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS;
+  if (account !== null && now - account.fetchedAt < OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS) {
+    return false;
+  }
+  if (upstream !== undefined) {
+    const failure = accountFailureCooldowns.get(upstream.id);
+    if (
+      failure !== undefined
+      && failure.version === upstream.version
+      && now - failure.failedAt < OLLAMA_ACCOUNT_FAILURE_COOLDOWN_MS
+    ) {
+      return false;
+    }
+  }
+  return true;
 };

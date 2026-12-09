@@ -43,14 +43,22 @@ const refreshProbe = async <T>(
   slot: keyof KimiCodeUpstreamState,
   path: string,
   read: (value: unknown) => T,
+  expectedVersion?: number,
 ): Promise<KimiCodeObservation<T>> => {
   const attemptedAt = Date.now();
-  // Draft credentials can be read under a saved id. Bind persistence only to
-  // the saved configuration that produced this request; the SQL CAS rechecks
-  // its version even when rotation occurs between the state read and write.
-  const saved = upstreamId === '' ? null : await repo.upstreams.getById(upstreamId);
-  const savedConfig = saved === null ? null : assertKimiCodeUpstreamRecord(saved).config;
-  const version = saved !== null && savedConfig?.apiKey === config.apiKey && savedConfig.region === config.region ? saved.version : null;
+  let version: number | null;
+  if (upstreamId === '') {
+    version = null;
+  } else if (expectedVersion !== undefined) {
+    version = expectedVersion;
+  } else {
+    // Draft credentials can be read under a saved id. Bind persistence only to
+    // the saved configuration that produced this request; the SQL CAS rechecks
+    // its version even when rotation occurs between the state read and write.
+    const saved = await repo.upstreams.getById(upstreamId);
+    const savedConfig = saved === null ? null : assertKimiCodeUpstreamRecord(saved).config;
+    version = saved !== null && savedConfig?.apiKey === config.apiKey && savedConfig.region === config.region ? saved.version : null;
+  }
   let observation: KimiCodeObservation<T>;
   try {
     const response = await kimiCodeFetch(config, path, { method: 'GET', headers: new Headers({ accept: 'application/json' }) }, fetcher);
@@ -83,11 +91,12 @@ export const refreshKimiCodeUsageProbe = (
   config: KimiCodeUpstreamConfig,
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
+  expectedVersion?: number,
 ): Promise<KimiCodeObservation<unknown>> =>
   refreshProbe(upstreamId, config, fetcher, repo, 'usageProbe', '/usages', value => {
     readKimiCodeUsage(value);
     return value;
-  });
+  }, expectedVersion);
 
 // /me enriches the account's display identity; a failed profile read does not
 // invalidate quota or inference.
@@ -97,8 +106,9 @@ export const refreshKimiCodeAccountProbe = (
   config: KimiCodeUpstreamConfig,
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
+  expectedVersion?: number,
 ): Promise<KimiCodeObservation<KimiCodeAccount>> =>
-  refreshProbe(upstreamId, config, fetcher, repo, 'accountProbe', '/me', readKimiCodeAccount);
+  refreshProbe(upstreamId, config, fetcher, repo, 'accountProbe', '/me', readKimiCodeAccount, expectedVersion);
 
 export const detachKimiCodeProbes = (
   upstream: UpstreamSnapshot,
@@ -110,18 +120,18 @@ export const detachKimiCodeProbes = (
   scope.detach(async (services, log) => {
     const repo = services.repo;
     const saved = await repo.upstreams.getById(upstream.id);
-    if (saved === null) return;
+    if (saved === null || saved.version !== upstream.version) return;
     const savedConfig = assertKimiCodeUpstreamRecord(saved).config;
     if (savedConfig.apiKey !== config.apiKey || savedConfig.region !== config.region) return;
 
     const state = readKimiCodeUpstreamState(saved.state);
     const now = Date.now();
-    const fetcher = services.fetcher(upstream);
+    const fetcher = services.http.fetcher(upstream);
     const tasks: Promise<unknown>[] = [];
 
     if (forceUsage || state.usageProbe === null || now - state.usageProbe.attemptedAt >= USAGE_INTERVAL_MS) {
       tasks.push(
-        refreshKimiCodeUsageProbe(upstream.id, config, fetcher, repo).catch((error: unknown) => {
+        refreshKimiCodeUsageProbe(upstream.id, config, fetcher, repo, upstream.version).catch((error: unknown) => {
           log.warn(`Failed to refresh Kimi Code usage for ${upstream.id}`, { error });
         }),
       );
@@ -129,7 +139,7 @@ export const detachKimiCodeProbes = (
 
     if (state.accountProbe === null || now - state.accountProbe.attemptedAt >= ACCOUNT_INTERVAL_MS) {
       tasks.push(
-        refreshKimiCodeAccountProbe(upstream.id, config, fetcher, repo).catch((error: unknown) => {
+        refreshKimiCodeAccountProbe(upstream.id, config, fetcher, repo, upstream.version).catch((error: unknown) => {
           log.warn(`Failed to refresh Kimi Code account for ${upstream.id}`, { error });
         }),
       );

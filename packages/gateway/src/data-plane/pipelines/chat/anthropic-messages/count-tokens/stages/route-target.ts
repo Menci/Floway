@@ -1,13 +1,11 @@
 import { gatewayCoreSpaces } from '../../../../common/index.ts';
 import {
+  CHAT_ANTHROPIC_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   reshapeTranslatedCountTokens,
   SidecarDomain,
 } from '../../../common/index.ts';
-import {
-  anthropicMessagesCountTokensTarget,
-  COUNT_TOKENS_TARGET_REQUEST,
-  COUNT_TOKENS_TARGET_RESPONSE,
-} from '../../lib/count-tokens.ts';
+import { anthropicMessagesCountTokensTarget } from '../../lib/count-tokens.ts';
 import { anthropicMessagesInputError } from '../../lib/encode-http.ts';
 import { shapeAnthropicMessagesSharedPayload } from '../../lib/shape.ts';
 import {
@@ -20,15 +18,18 @@ import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/tran
 
 export const routeAnthropicMessagesCountTokensTargetStage = gatewayCoreSpaces.anthropicMessagesCountTokens.stage.branch({
   name: 'gateway:anthropic-messages-count-tokens:route-target',
-  request: COUNT_TOKENS_TARGET_REQUEST,
-  shortCircuit: COUNT_TOKENS_TARGET_RESPONSE,
+  request: CHAT_ANTHROPIC_BODY_REQUEST,
+  shortCircuit: CHAT_BODY_RESPONSE,
   to: {
     self: {
       request: {
-        provides: { payload: required },
+        provides: {
+          payload: required,
+          anthropicBeta: required,
+        },
       },
       response: {
-        needs: COUNT_TOKENS_TARGET_RESPONSE,
+        needs: CHAT_BODY_RESPONSE,
       },
     },
     geminiGenerateContent: {
@@ -37,8 +38,8 @@ export const routeAnthropicMessagesCountTokensTargetStage = gatewayCoreSpaces.an
         provides: { payload: required },
       },
       response: {
-        needs: COUNT_TOKENS_TARGET_RESPONSE,
-        provides: COUNT_TOKENS_TARGET_RESPONSE,
+        needs: CHAT_BODY_RESPONSE,
+        provides: CHAT_BODY_RESPONSE,
       },
     },
   },
@@ -47,47 +48,48 @@ export const routeAnthropicMessagesCountTokensTargetStage = gatewayCoreSpaces.an
 
     let payload = req.payload;
     if (shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
-      const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload.body);
+      const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload);
       if (prepared.type === 'invalid-request') {
         return {
-          'http.head': null,
           response: err(buildWebSearchInvalidRequestError(prepared.message)),
         };
       }
-      if (prepared.payload !== payload.body) {
-        payload = { ...payload, body: prepared.payload };
+      if (prepared.payload !== payload) {
+        payload = prepared.payload;
       }
     }
 
-    payload = shapeAnthropicMessagesSharedPayload(payload, req.model.id, req.model.enabledFlags);
+    const shaped = shapeAnthropicMessagesSharedPayload(payload, req.anthropicBeta, req.model.enabledFlags);
 
     if (targetApi === 'anthropicMessages') {
-      return await scope.to.self({ ...req, payload });
+      return await scope.to.self({
+        ...req,
+        payload: shaped.payload,
+        anthropicBeta: shaped.anthropicBeta,
+      });
     }
 
     const trip = await routeAnthropicMessagesViaGeminiGenerateContent(
-      { ...payload.body, stream: true },
-      { sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn) },
+      { ...shaped.payload, stream: true },
+      {
+        sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
+        fallbackModel: req.model.id,
+      },
     );
     if (trip.type === 'input-error') {
-      scope.services.dump?.error('gateway', req.candidate.upstream.id);
+      scope.services.dump?.error('gateway', req.upstream.id);
       return {
-        'http.head': null,
         response: err(anthropicMessagesInputError(trip)),
       };
     }
 
-    const { model: _targetModel, ...geminiPayload } = trip.target;
     scope.services.dump?.setUpstreamTargetApi('geminiGenerateContent');
     const targetRes = await scope.to.geminiGenerateContent({
       ...req,
-      payload: geminiPayload,
+      payload: trip.target,
     });
 
-    const reshaped = reshapeTranslatedCountTokens<
-      'anthropicMessagesCountTokens',
-      'geminiGenerateContentCountTokens'
-    >(targetRes, {
+    const reshaped = reshapeTranslatedCountTokens(targetRes.response, {
       translateError: trip.error,
       extractCount: decoded => decoded.totalTokens,
       encodeCount: input_tokens => ({ input_tokens }),
@@ -95,8 +97,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = gatewayCoreSpaces.an
     });
     return {
       ...targetRes,
-      'http.head': reshaped['http.head'],
-      response: reshaped.response,
+      response: reshaped,
     };
   },
 });

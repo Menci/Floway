@@ -4,7 +4,6 @@ import {
 } from '../../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
-import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 
 export const parseOpenAIEmbeddingsHttpStage = gatewayHttpSpaces.openaiEmbeddings.stage.step({
   name: 'gateway:openai-embeddings:parse-http',
@@ -51,7 +50,7 @@ export const parseOpenAIEmbeddingsHttpStage = gatewayHttpSpaces.openaiEmbeddings
     return await scope.next({
       ...rest,
       modelId: model,
-      payload: payloadRest as OpenAIEmbeddingsPayload,
+      payload: payloadRest,
     });
   },
 });

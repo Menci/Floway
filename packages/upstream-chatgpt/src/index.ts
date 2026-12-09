@@ -1,4 +1,16 @@
-export { chatgptUpstreamPlugin } from './upstream.ts';
+import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
+import { getChatGPTModels } from './models.ts';
+import { chatgptPipelines } from './pipelines/index.ts';
+import { runChatGPTScheduledTask } from './usage-probe.ts';
+import type { UpstreamPlugin } from '@floway-dev/upstream';
+
+export const chatgptUpstreamPlugin: UpstreamPlugin = {
+  kind: 'chatgpt',
+  defaultFlags: CHATGPT_DEFAULT_FLAGS,
+  pipelines: chatgptPipelines,
+  getModels: getChatGPTModels,
+  runScheduledTask: runChatGPTScheduledTask,
+};
 
 export * from './access-token.ts';
 export * from './auth/credential.ts';

@@ -1,67 +1,30 @@
-import { COMPACTION_TRIGGER } from '../../../compaction.ts';
-import { composeCopilotPipeline } from '../../compose.ts';
-import { abortOnToolArgumentWhitespaceStage } from './stages/abort-on-tool-argument-whitespace.ts';
-import { createCompressImagesStage } from './stages/compress-images.ts';
-import { createFillEmptyNamespaceDescriptionsStage } from './stages/fill-empty-namespace-descriptions.ts';
-import { createMapItemIdsStage } from './stages/map-item-ids.ts';
-import { reshapeCompactionResponseStage } from './stages/reshape-compaction-response.ts';
-import { createSelectVariantStage } from './stages/select-variant.ts';
-import { createSetInitiatorHeaderStage } from './stages/set-initiator-header.ts';
-import { createSetVisionHeaderStage } from './stages/set-vision-header.ts';
-import { createStripImageGenerationStage } from './stages/strip-image-generation.ts';
-import { createStripServiceTierStage } from './stages/strip-service-tier.ts';
+import { copilotOpenAIResponsesCompactDispatchRequestStage } from './compact/stages/dispatch-request.ts';
+import { decodeCopilotCompactionResult } from './lib/compact.ts';
+import { copilotOpenAIResponsesDispatchRequestStage } from './stages/dispatch-request.ts';
+import {
+  createSendHttpStage,
+  UPSTREAM_CLOSED_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpace,
+} from '@floway-dev/upstream';
 
-// Order matters: variant selection runs before strip-service-tier consumes the
-// tier hint; payload-mutating stages run before header stages so header
-// derivation sees the final outgoing payload; response stages wrap the result.
-export const copilotOpenAIResponsesPipeline = composeCopilotPipeline({
-  op: 'openaiResponses',
-  name: 'copilot:openai-responses',
-  before: [
-    createSelectVariantStage('openaiResponses'),
-    createCompressImagesStage('openaiResponses'),
-    createFillEmptyNamespaceDescriptionsStage('openaiResponses'),
-    createStripServiceTierStage('openaiResponses'),
-    createStripImageGenerationStage('openaiResponses'),
-    createMapItemIdsStage('openaiResponses'),
-    abortOnToolArgumentWhitespaceStage,
-    createSetVisionHeaderStage('openaiResponses'),
-    createSetInitiatorHeaderStage('openaiResponses'),
+export const copilotOpenAIResponsesPipeline = upstreamOpSpace('openaiResponses').compose('copilot:openai-responses', {
+  request: UPSTREAM_CLOSED_REQUEST,
+  response: UPSTREAM_PIPELINE_RESPONSE,
+  stages: [
+    copilotOpenAIResponsesDispatchRequestStage,
+    createSendHttpStage('openaiResponses'),
   ],
-  buildRequest: ({ payload, rawModelId }) => ({
-    path: '/responses',
-    body: { kind: 'json', value: { ...payload, model: rawModelId, stream: true } },
-  }),
 });
 
-// Copilot has no native /v1/responses/compact, so compaction drives /responses
-// with stream:false + a compaction_trigger input item and reshapes the envelope
-// via `compactionResponse`. Every request/header workaround plus item-id
-// mapping applies identically.
-export const copilotOpenAIResponsesCompactPipeline = composeCopilotPipeline({
-  op: 'openaiResponsesCompact',
-  name: 'copilot:openai-responses-compact',
-  before: [
-    createSelectVariantStage('openaiResponsesCompact'),
-    createCompressImagesStage('openaiResponsesCompact'),
-    createFillEmptyNamespaceDescriptionsStage('openaiResponsesCompact'),
-    createStripServiceTierStage('openaiResponsesCompact'),
-    createStripImageGenerationStage('openaiResponsesCompact'),
-    createMapItemIdsStage('openaiResponsesCompact'),
-    reshapeCompactionResponseStage,
-    createSetVisionHeaderStage('openaiResponsesCompact'),
-    createSetInitiatorHeaderStage('openaiResponsesCompact'),
+export const copilotOpenAIResponsesCompactPipeline = upstreamOpSpace('openaiResponsesCompact').compose('copilot:openai-responses-compact', {
+  request: UPSTREAM_CLOSED_REQUEST,
+  response: UPSTREAM_PIPELINE_RESPONSE,
+  stages: [
+    copilotOpenAIResponsesCompactDispatchRequestStage,
+    createSendHttpStage('openaiResponsesCompact', {
+      name: 'copilot:openai-responses-compact:send-http',
+      scalar: decodeCopilotCompactionResult,
+    }),
   ],
-  buildRequest: ({ payload, rawModelId }) => ({
-    path: '/responses',
-    body: {
-      kind: 'json',
-      value: {
-        ...payload,
-        input: [...payload.input, COMPACTION_TRIGGER],
-        stream: false,
-        model: rawModelId,
-      },
-    },
-  }),
 });

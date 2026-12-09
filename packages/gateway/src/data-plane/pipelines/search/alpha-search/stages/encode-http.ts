@@ -2,24 +2,17 @@ import {
   filterResponseHeaders,
   gatewayHttpSpaces,
   renderUpstreamErrorResponse,
+  wrapNonJsonApiError,
 } from '../../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
-
-const wrapNonJsonError = (text: string, status: number) => ({
-  error: {
-    message: text.length > 0 ? text : `Upstream returned HTTP ${status}`,
-    type: 'api_error',
-  },
-});
 
 export const encodeAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
   name: 'gateway:alpha-search:encode-http',
   response: {
     needs: {
-      'upstream.head': required,
       response: required,
     },
-    consumes: ['upstream.head', 'response'],
+    consumes: ['response'],
     provides: {
       'http.head': required,
       'http.body': required,
@@ -27,12 +20,11 @@ export const encodeAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.st
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { 'upstream.head': upstreamHead, response, ...rest } = res;
+    const { response, ...rest } = res;
 
     if (!response.ok) {
       const rendered = renderUpstreamErrorResponse(response.error, {
-        head: upstreamHead,
-        wrapNonJson: wrapNonJsonError,
+        wrapNonJson: wrapNonJsonApiError,
       });
       return {
         ...rest,
@@ -41,13 +33,14 @@ export const encodeAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.st
       };
     }
 
+    const { head: upstreamHead, value } = response.value;
     return {
       ...rest,
       'http.head': {
-        status: upstreamHead?.status ?? 200,
-        headers: filterResponseHeaders(upstreamHead?.headers ?? []),
+        status: upstreamHead.status,
+        headers: filterResponseHeaders(upstreamHead.headers),
       },
-      'http.body': response.value,
+      'http.body': value,
     };
   },
 });

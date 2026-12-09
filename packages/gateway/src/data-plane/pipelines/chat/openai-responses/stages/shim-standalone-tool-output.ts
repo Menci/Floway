@@ -1,6 +1,6 @@
 import { gatewayCoreSpaces } from '../../../common/space.ts';
 import { lowerStandaloneToolOutputContent } from '../lib/items.ts';
-import { openaiResponsesInputProtocolError, openaiResponsesTarget } from '../space.ts';
+import { openaiResponsesInputError, openaiResponsesTarget } from '../space.ts';
 import { err, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import { hasFlag } from '@floway-dev/upstream';
@@ -22,7 +22,6 @@ export const standaloneToolOutputShimStage = gatewayCoreSpaces.openaiResponses.s
     },
   },
   shortCircuit: {
-    'http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -43,8 +42,7 @@ export const standaloneToolOutputShimStage = gatewayCoreSpaces.openaiResponses.s
       const lowered = lowerStandaloneToolOutputContent(item, index);
       if (!lowered.ok) {
         return {
-          'http.head': null,
-          response: err(openaiResponsesInputProtocolError({ message: lowered.message, param: lowered.param })),
+          response: err(openaiResponsesInputError({ message: lowered.message, param: lowered.param })),
         };
       }
       loweredInput.push({ type: 'message', role: 'user', content: lowered.content });

@@ -1,4 +1,4 @@
-import { asJsonObject, type JsonObject, readJsonNumber } from '../../../../../shared/json-helpers.ts';
+import { readJsonNumber } from '../../../../../shared/json-helpers.ts';
 import {
   foldsExclusiveCacheTokens,
   tokenUsageFromBillableUsage,
@@ -20,49 +20,68 @@ import {
   type OpenAIChatCompletionsUsageEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 
-const FLAT_CACHE_FIELDS = ['prompt_cache_hit_tokens', 'prompt_cache_miss_tokens', 'cached_tokens'] as const;
+type OpenAIChatCompletionsUsage = NonNullable<OpenAIChatCompletionsStreamEvent['usage']>;
+
+type OpenAIChatPromptTokensDetails = NonNullable<OpenAIChatCompletionsUsageEx['prompt_tokens_details']> & {
+  cache_write_tokens?: number;
+};
+
+interface RawOpenAIChatCompletionsUsage extends OpenAIChatCompletionsUsageEx {
+  prompt_cache_hit_tokens?: unknown;
+  prompt_cache_miss_tokens?: unknown;
+  cached_tokens?: unknown;
+  reasoning_tokens?: unknown;
+  prompt_tokens_details?: OpenAIChatPromptTokensDetails;
+}
 
 export const normalizeOpenAIChatUsageObject = (
-  usage: JsonObject,
+  usage: OpenAIChatCompletionsUsage,
   options: { readonly declaredExclusive: boolean; readonly identity: string },
-): JsonObject => {
-  let next: JsonObject | null = null;
-  const ensureMutable = (): JsonObject => (next ??= { ...usage });
+): OpenAIChatCompletionsUsage => {
+  const raw: RawOpenAIChatCompletionsUsage = usage;
+  let next: RawOpenAIChatCompletionsUsage | null = null;
+  const ensureMutable = (): RawOpenAIChatCompletionsUsage => (next ??= { ...raw });
 
   // 1. Flat cache-read aliases -> prompt_tokens_details.cached_tokens.
-  if (FLAT_CACHE_FIELDS.some(field => usage[field] !== undefined)) {
+  if (
+    raw.prompt_cache_hit_tokens !== undefined
+    || raw.prompt_cache_miss_tokens !== undefined
+    || raw.cached_tokens !== undefined
+  ) {
     const target = ensureMutable();
-    const flatCached = readJsonNumber(usage.prompt_cache_hit_tokens) ?? readJsonNumber(usage.cached_tokens);
-    for (const field of FLAT_CACHE_FIELDS) delete target[field];
-    const existingDetails = asJsonObject(usage.prompt_tokens_details);
+    const flatCached = readJsonNumber(raw.prompt_cache_hit_tokens) ?? readJsonNumber(raw.cached_tokens);
+    delete target.prompt_cache_hit_tokens;
+    delete target.prompt_cache_miss_tokens;
+    delete target.cached_tokens;
+    const existingDetails = raw.prompt_tokens_details;
     if (flatCached != null && readJsonNumber(existingDetails?.cached_tokens) == null) {
       target.prompt_tokens_details = {
-        ...(existingDetails ?? {}),
+        ...existingDetails,
         cached_tokens: flatCached,
       };
     }
   }
 
   // 2. Flat reasoning_tokens -> completion_tokens_details.reasoning_tokens.
-  if (usage.reasoning_tokens !== undefined) {
+  if (raw.reasoning_tokens !== undefined) {
     const target = ensureMutable();
-    const flatReasoning = readJsonNumber(usage.reasoning_tokens);
+    const flatReasoning = readJsonNumber(raw.reasoning_tokens);
     delete target.reasoning_tokens;
-    const existingDetails = asJsonObject(usage.completion_tokens_details);
+    const existingDetails = raw.completion_tokens_details;
     if (flatReasoning != null && readJsonNumber(existingDetails?.reasoning_tokens) == null) {
       target.completion_tokens_details = {
-        ...(existingDetails ?? {}),
+        ...existingDetails,
         reasoning_tokens: flatReasoning,
       };
     }
   }
 
   // 3. Exclusive cached-token fold (fail-loud RangeError via foldsExclusiveCacheTokens).
-  const current = next ?? usage;
+  const current = next ?? raw;
   const inputTokens = readJsonNumber(current.prompt_tokens);
   const outputTokens = readJsonNumber(current.completion_tokens);
   if (inputTokens != null && outputTokens != null) {
-    const details = asJsonObject(current.prompt_tokens_details);
+    const details = current.prompt_tokens_details;
     const cacheRead = readJsonNumber(details?.cached_tokens) ?? 0;
     const cacheWrite = readJsonNumber(details?.cache_creation_input_tokens)
       ?? readJsonNumber(details?.cache_write_tokens)
@@ -87,8 +106,6 @@ export const normalizeOpenAIChatUsageObject = (
 
   return next ?? usage;
 };
-
-type OpenAIChatCompletionsUsage = NonNullable<OpenAIChatCompletionsStreamEvent['usage']>;
 
 export const billableUsageFromOpenAIChatCompletionsUsage = (
   usage: OpenAIChatCompletionsUsage,

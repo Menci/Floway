@@ -17,6 +17,7 @@
     "@floway-dev/upstream-custom": "workspace:*",
     "@floway-dev/upstream-kimi-code": "workspace:*",
     "@floway-dev/upstream-ollama": "workspace:*",
+    "@floway-dev/upstream-vertex": "workspace:*",
     "hono": "^4.13.20"
   },
   "devDependencies": {

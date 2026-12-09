@@ -1,21 +1,22 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { servePipelineHttp } from '../../../../../src/data-plane/pipelines/common/http-host.ts';
+import { servePipelineHttp } from '../../../../../src/data-plane/pipelines/common/lib/http-host.ts';
 import {
   createAlphaSearchEntry,
   createAlphaSearchSubRequestEntry,
 } from '../../../../../src/data-plane/pipelines/search/alpha-search/index.ts';
-import type { LocalWebSearchService } from '../../../../../src/data-plane/tools/web-search/service.ts';
+import { resolveConfiguredWebSearchBackend } from '../../../../../src/data-plane/tools/web-search/backend.ts';
 import type {
-  ConfiguredWebSearchBackend,
   WebSearchBackend,
   WebSearchBackendRequest,
   WebSearchConfig,
 } from '../../../../../src/data-plane/tools/web-search/types.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
+import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -24,23 +25,27 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   createHostScope,
-  ok,
+  required,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOk,
   upstreamOpSpaces,
   type FlagDefaults,
-  type HttpResponseHead,
-  type ProtocolError,
+  type UpstreamError,
+  type UpstreamOk,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+
+vi.mock('../../../../../src/data-plane/tools/web-search/backend.ts');
+const mockResolveConfigured = vi.mocked(resolveConfiguredWebSearchBackend);
 
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
   OPTIONAL_FLAG_IDS.map(id => [id, false]),
@@ -101,76 +106,49 @@ const seedSearchModel = async (
   });
 };
 
-const createStubLocalWebSearch = (
-  env: ReturnType<typeof createTestPipelineEnv>,
-  config: WebSearchConfig,
-  searchCalls: WebSearchBackendRequest[] = [],
-): LocalWebSearchService => {
-  const backend: WebSearchBackend = {
-    search: async request => {
-      searchCalls.push(request);
-      return {
-        type: 'ok',
-        results: [{
-          source: 'https://example.com/doc',
-          title: 'Example Doc',
-          content: [{ type: 'text', text: 'Snippet body' }],
-        }],
-      };
-    },
-    fetchPage: async request => ({
+const createStubBackend = (searchCalls: WebSearchBackendRequest[] = []): WebSearchBackend => ({
+  search: async request => {
+    searchCalls.push(request);
+    return {
       type: 'ok',
-      pages: request.urls.map(url => ({
-        url,
-        title: 'Fetched Page',
-        content: `content of ${url}`,
-        truncated: false,
-        fullContentBytes: 18,
-      })),
-      failures: [],
-    }),
-  };
-
-  const configured: ConfiguredWebSearchBackend = { type: 'enabled', backend: 'tavily', impl: backend };
-
-  return {
-    loadConfig: async () => config,
-    resolveBackend: async () => configured,
-    search: async () => ({ type: 'ok', results: [] }),
-    fetchPage: async () => ({ type: 'ok', pages: [], failures: [] }),
-    createSession: opts => ({
-      apiKeyId: opts.apiKeyId,
-      filters: opts.filters,
-      includeSearchActionSources: opts.includeSearchActionSources,
-      ...(opts.responseLength !== undefined ? { responseLength: opts.responseLength } : {}),
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-      pageCache: new Map(),
-      getBackend: async () => configured,
-      repo: env.repo,
-    }),
-  };
-};
+      results: [{
+        source: 'https://example.com/doc',
+        title: 'Example Doc',
+        content: [{ type: 'text', text: 'Snippet body' }],
+      }],
+    };
+  },
+  fetchPage: async request => ({
+    type: 'ok',
+    pages: request.urls.map(url => ({
+      url,
+      title: 'Fetched Page',
+      content: `content of ${url}`,
+      truncated: false,
+      fullContentBytes: 18,
+    })),
+    failures: [],
+  }),
+});
 
 const createMockAlphaSearchPlugin = (
   handler: (input: {
     headers: HttpHeaders;
     payload: Record<string, unknown>;
   }) => {
-    'http.head': HttpResponseHead | null;
-    response: Result<UpstreamProtocolResponse<'alphaSearch'>, ProtocolError>;
-    usageModelKey?: string;
+    response: Result<UpstreamOk<UpstreamProtocolResponse<'alphaSearch'>>, UpstreamError>;
   },
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.alphaSearch;
   const pipeline = space.compose('mock:alphaSearch', {
-    request: UPSTREAM_PIPELINE_REQUEST,
+    request: UPSTREAM_OPEN_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:alphaSearch',
-      request: UPSTREAM_PIPELINE_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      request: UPSTREAM_OPEN_REQUEST,
+      response: { response: required },
       execute: async req => handler({
-        headers: req['inbound.headers'],
+        headers: req['http.headers'],
         payload: req.payload,
       }),
     })],
@@ -186,12 +164,13 @@ const createMockAlphaSearchPlugin = (
 const mountAlphaSearchApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
   plugins: readonly UpstreamPlugin[],
-  localWebSearch: LocalWebSearchService,
   bg: Promise<unknown>[],
   apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 }),
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
+  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
+  initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   const entry = createAlphaSearchEntry(plugins);
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -202,22 +181,30 @@ const mountAlphaSearchApp = (
   app.post('/alpha/search', c => servePipelineHttp(c, {
     entry,
     resolveBindings: () => env.bindings,
-    waitUntil: () => p => { bg.push(p); },
-    serviceOverrides: () => ({
-      localWebSearch,
-      externalResourceFetcher: async () => new Response(null, { status: 404 }),
-    }),
   }));
   return app;
 };
+
+beforeEach(() => {
+  mockResolveConfigured.mockReset();
+});
+
+afterEach(() => {
+  initBackgroundSchedulerResolver(_c => trackBackground);
+});
 
 describe('pipelines/search/alpha-search', () => {
   it('executes local mode via services.localWebSearch, preserves Zod/unsupported/empty-command contracts, and bills zero model usage', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
+    await env.repo.webSearchConfig.save(LOCAL_CONFIG);
     const searchCalls: WebSearchBackendRequest[] = [];
-    const localWebSearch = createStubLocalWebSearch(env, LOCAL_CONFIG, searchCalls);
-    const app = mountAlphaSearchApp(env, [], localWebSearch, bg);
+    mockResolveConfigured.mockReturnValue({
+      type: 'enabled',
+      backend: 'tavily',
+      impl: createStubBackend(searchCalls),
+    });
+    const app = mountAlphaSearchApp(env, [], bg);
 
     // 1. Standard local search with response_length & domain intersection.
     const okRes = await app.request('http://localhost/alpha/search', {
@@ -293,26 +280,26 @@ describe('pipelines/search/alpha-search', () => {
       capturedHeaders = headers;
       capturedPayload = payload;
       return {
-        'http.head': {
-          status: 200,
-          headers: [
-            ['content-type', 'application/json'],
-            ['x-codex-trace', 'alpha-1'],
-            ['content-encoding', 'gzip'],
-            ['set-cookie', 'session=drop-me'],
-          ],
-        },
-        response: ok({
-          kind: 'json',
-          value: { encrypted_output: 'opaque', output: 'passthrough result' },
-        }),
-        // Non-billable dispatch must strip any emitted usageModelKey.
-        usageModelKey: 'should-not-bill',
+        response: upstreamOk(
+          {
+            status: 200,
+            headers: [
+              ['content-type', 'application/json'],
+              ['x-codex-trace', 'alpha-1'],
+              ['content-encoding', 'gzip'],
+              ['set-cookie', 'session=drop-me'],
+            ],
+          },
+          {
+            kind: 'json',
+            value: { encrypted_output: 'opaque', output: 'passthrough result' },
+          },
+          'should-not-bill',
+        ),
       };
     });
 
-    const localWebSearch = createStubLocalWebSearch(env, PASSTHROUGH_CONFIG);
-    const app = mountAlphaSearchApp(env, [plugin], localWebSearch, bg);
+    const app = mountAlphaSearchApp(env, [plugin], bg);
 
     const res = await app.request('http://localhost/alpha/search', {
       method: 'POST',
@@ -342,7 +329,6 @@ describe('pipelines/search/alpha-search', () => {
     const restrictedApp = mountAlphaSearchApp(
       env,
       [plugin],
-      localWebSearch,
       bg,
       makeTestApiKey({ upstreamIds: [], dumpRetentionSeconds: null }),
     );
@@ -359,7 +345,7 @@ describe('pipelines/search/alpha-search', () => {
     const subBg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
     const call = host.run(subEntry, {
-      'inbound.headers': [],
+      'http.headers': [],
       payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
     }, env.services.subRequestServices());
     const subRes = await call;
@@ -368,7 +354,6 @@ describe('pipelines/search/alpha-search', () => {
 
     await Promise.all([...bg, ...subBg]);
     expect(subRes.response.ok).toBe(true);
-    expect('usageModelKey' in subRes).toBe(false);
     expect(await env.repo.usage.listAll()).toHaveLength(0);
     expect(await env.repo.performance.listAll()).toHaveLength(0);
   });

@@ -10,10 +10,9 @@ export const encodeGeminiGenerateContentCountTokensHttpStage = gatewayHttpSpaces
   name: 'gateway:gemini-generate-content-count-tokens:encode-http',
   response: {
     needs: {
-      'upstream.head': required,
       response: required,
     },
-    consumes: ['upstream.head', 'response'],
+    consumes: ['response'],
     provides: {
       'http.head': required,
       'http.body': required,
@@ -21,11 +20,10 @@ export const encodeGeminiGenerateContentCountTokensHttpStage = gatewayHttpSpaces
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { 'upstream.head': upstreamHead, response, ...restRes } = res;
+    const { response, ...restRes } = res;
 
     if (!response.ok) {
       const rendered = renderUpstreamErrorResponse(response.error, {
-        head: upstreamHead,
         wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
           status,
           text.trim() || 'Upstream token counting request failed.',
@@ -38,13 +36,14 @@ export const encodeGeminiGenerateContentCountTokensHttpStage = gatewayHttpSpaces
       };
     }
 
+    const { head: upstreamHead, value } = response.value;
     return {
       ...restRes,
       'http.head': {
-        status: upstreamHead?.status ?? 200,
+        status: upstreamHead.status,
         headers: jsonResponseHeaders(upstreamHead),
       },
-      'http.body': { kind: 'json', value: response.value },
+      'http.body': { kind: 'json', value },
     };
   },
 });

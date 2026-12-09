@@ -36,7 +36,7 @@ export type { WsUpgradeOptions } from './ws-upgrade.ts';
 
 export { isAbortError, signalAbortReason } from './abort.ts';
 
-export { HttpProtocolError } from './errors.ts';
+export { HTTP_TRANSPORT_FAILURE, HttpProtocolError, HttpTransportError, isFailoverTransportError } from './errors.ts';
 export type { HttpProtocolErrorCode } from './errors.ts';
 
 export { STATUS_LINE } from './grammar.ts';

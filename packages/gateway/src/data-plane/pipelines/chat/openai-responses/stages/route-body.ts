@@ -1,9 +1,7 @@
 import { gatewayCoreSpaces } from '../../../common/space.ts';
+import { createTranslateEdge, executePairwiseTranslation } from '../../common/lib/translate.ts';
 import { CHAT_BODY_REQUEST, CHAT_BODY_RESPONSE } from '../../common/space.ts';
-import { createTranslateEdge, executePairwiseTranslation } from '../../common/translate.ts';
-import { openaiResponsesInputProtocolError, openaiResponsesTarget } from '../space.ts';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
-import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import { openaiResponsesInputError, openaiResponsesTarget } from '../space.ts';
 import {
   routeOpenAIResponsesViaAnthropicMessages,
   routeOpenAIResponsesViaGeminiGenerateContent,
@@ -31,61 +29,47 @@ export const routeOpenAIResponsesBodyStage = gatewayCoreSpaces.openaiResponses.s
     }
 
     if (targetApi === 'anthropicMessages') {
-      const translated = await executePairwiseTranslation({
+      return await executePairwiseTranslation({
         sourceApi: 'openaiResponses',
         targetApi: 'anthropicMessages',
-        candidate: req.candidate,
+        upstream: req.upstream,
+        model: req.model,
         payload: req.payload,
         scope,
-        translate: async (payload, options) => {
-          const trip = await routeOpenAIResponsesViaAnthropicMessages({ ...payload, stream: true as const }, options);
-          if (trip.type === 'input-error') return trip;
-          return { ...trip, target: { body: trip.target, anthropicBeta: [] } };
-        },
-        renderInputError: error => openaiResponsesInputProtocolError(error),
-        callTarget: targetPayload => scope.to.anthropicMessages({ ...req, payload: targetPayload }),
+        translate: (payload, options) => routeOpenAIResponsesViaAnthropicMessages({ ...payload, stream: true as const }, options),
+        renderInputError: error => openaiResponsesInputError(error),
+        callTarget: targetPayload => scope.to.anthropicMessages({
+          ...req,
+          payload: targetPayload,
+          anthropicBeta: [],
+        }),
       });
-      return translated.response;
     }
 
     if (targetApi === 'geminiGenerateContent') {
-      const translated = await executePairwiseTranslation({
+      return await executePairwiseTranslation({
         sourceApi: 'openaiResponses',
         targetApi: 'geminiGenerateContent',
-        candidate: req.candidate,
+        upstream: req.upstream,
+        model: req.model,
         payload: req.payload,
         scope,
-        translate: async (payload, options) => {
-          const trip = await routeOpenAIResponsesViaGeminiGenerateContent({ ...payload, stream: true as const }, options);
-          if (trip.type === 'input-error') return trip;
-          const { model: _model, ...target } = trip.target;
-          return { ...trip, target };
-        },
-        renderInputError: error => openaiResponsesInputProtocolError(error),
+        translate: (payload, options) => routeOpenAIResponsesViaGeminiGenerateContent({ ...payload, stream: true as const }, options),
+        renderInputError: error => openaiResponsesInputError(error),
         callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
       });
-      return translated.response;
     }
 
-    const translated = await executePairwiseTranslation({
+    return await executePairwiseTranslation({
       sourceApi: 'openaiResponses',
       targetApi: 'openaiChatCompletions',
-      candidate: req.candidate,
+      upstream: req.upstream,
+      model: req.model,
       payload: req.payload,
       scope,
-      translate: async (payload, options) => {
-        const trip = await routeOpenAIResponsesViaOpenAIChatCompletions({ ...payload, stream: true as const }, options);
-        if (trip.type === 'input-error') return trip;
-        // `readOpenAIChatCompletionsEvents` handles `OpenAIChatCompletionsErrorEvent`
-        // (`chunk.error`) at runtime; widen only the target stream frame signature.
-        return {
-          ...trip,
-          events: frames => trip.events(frames as AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>),
-        };
-      },
-      renderInputError: error => openaiResponsesInputProtocolError(error),
+      translate: (payload, options) => routeOpenAIResponsesViaOpenAIChatCompletions({ ...payload, stream: true as const }, options),
+      renderInputError: error => openaiResponsesInputError(error),
       callTarget: targetPayload => scope.to.openaiChatCompletions({ ...req, payload: targetPayload }),
     });
-    return translated.response;
   },
 });

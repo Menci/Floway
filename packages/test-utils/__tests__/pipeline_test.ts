@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   runBranchStageContract,
+  runPipeline,
   runStepStageContract,
   runTerminalStageContract,
 } from '../src/pipeline.ts';
-import { defineSpace, required } from '@floway-dev/pipeline';
+import { stubUpstreamServices, stubUpstreamSnapshot } from '../src/stubs.ts';
+import { createStream, defineSpace, ok, required, type Result, type Stream } from '@floway-dev/pipeline';
+import { upstreamOk, type UpstreamError, type UpstreamOk } from '@floway-dev/upstream';
 
 describe('Floway stage contract test helpers', () => {
   it('verifies stage continuation handoffs with the @floway-dev/test-utils canary utility even when open remainder is empty', async () => {
@@ -94,5 +97,55 @@ describe('Floway stage contract test helpers', () => {
       services: {},
     });
     expect(terminalRes.response).toEqual({ result: 15 });
+  });
+
+  it('runs pipelines with UpstreamSnapshot version, UpstreamOk streams, and StreamScope.disposeSignal', async () => {
+    const snapshot = stubUpstreamSnapshot({ id: 'up-test', version: 4 });
+    expect(snapshot.version).toBe(4);
+    const services = stubUpstreamServices();
+
+    let disposedSynchronously = false;
+    const space = defineSpace<
+      { readonly label: string },
+      { readonly response: Result<UpstreamOk<Stream<string, never>>, UpstreamError> },
+      typeof services
+    >();
+
+    const pipeline = space.compose('test:upstream-ok-stream', {
+      request: { label: required },
+      response: { response: required },
+      stages: [
+        space.stage.terminal({
+          name: 'test:produce-stream',
+          request: { label: required },
+          response: { response: required },
+          execute: async (req, scope) => {
+            const stream = createStream<Result<string, never>>(scope, producer => {
+              producer.disposeSignal.addEventListener('abort', () => {
+                disposedSynchronously = true;
+              }, { once: true });
+              return (async function* () {
+                yield ok(req.label);
+              })();
+            });
+            return {
+              response: upstreamOk({ status: 200, headers: [] }, stream),
+            };
+          },
+        }),
+      ],
+    });
+
+    const result = await runPipeline(pipeline, { label: 'hello' }, services, {
+      onResponse: (res, host) => {
+        expect(res.response.ok).toBe(true);
+        if (!res.response.ok) return;
+        host.discard(res.response.value.value);
+        expect(disposedSynchronously).toBe(true);
+      },
+    });
+
+    expect(disposedSynchronously).toBe(true);
+    expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 });

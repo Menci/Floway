@@ -1,8 +1,9 @@
-import { openaiResponsesInputProtocolError } from '../space.ts';
+import { openaiResponsesInputError } from '../space.ts';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionResultEx,
+  OpenAIResponsesOutputFunctionCallEx,
   OpenAIResponsesOutputItemEx,
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
@@ -11,7 +12,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type ProtocolError,
+  type UpstreamError,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -34,7 +35,7 @@ const toolInventories = (
     item.type === 'additional_tools' || item.type === 'tool_search_output' ? [item.tools] : []),
 ];
 
-export const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload): boolean =>
+const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload): boolean =>
   toolInventories(payload).some(tools =>
     (tools ?? []).some(tool => tool.type === 'namespace' && tool.name === CLIENT_NAMESPACE))
   || payload.input.some(item =>
@@ -238,13 +239,25 @@ const clientResponse = (
   } as OpenAIResponsesResultEx;
 };
 
+interface CollaborationCarrierFields {
+  readonly type: string;
+  readonly id?: string;
+  readonly item_id?: string;
+  readonly call_id?: string;
+  readonly name?: string;
+  readonly namespace?: string | null;
+  readonly encrypted_function_args?: string[] | null;
+}
+
 // https://github.com/lidge-jun/opencodex/blob/e45692f8d8e4dedfb4e9b0217fc245080fb2fba8/src/responses/plaintext-v2-agent-messages.ts#L827-L902
 export const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<string>) => {
   type Binding = { name?: string; namespace?: string; encrypted: boolean; keys: Set<string> };
   const bindings = new Map<string, Binding>();
   const IDENTITY_TYPES = new Set(['function_call', 'response.function_call_arguments.done']);
 
-  const normalize = (identity: Record<string, unknown>): { namespace?: unknown; name?: unknown } => {
+  const normalize = (
+    identity: Pick<CollaborationCarrierFields, 'namespace' | 'name'>,
+  ): { readonly namespace?: string | null; readonly name?: string } => {
     const name = identity.name;
     if (typeof name !== 'string') return identity;
     if (identity.namespace !== undefined && identity.namespace !== null) return identity;
@@ -255,7 +268,7 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
     return identity;
   };
 
-  const bind = (value: Record<string, unknown>, outputIndex?: number): Record<string, unknown> => {
+  const bind = <T extends CollaborationCarrierFields>(value: T, outputIndex?: number): T => {
     const rewritten = rewriteIdentity(value, targetNamespace, targetNamespace, names, new Set());
     const keys = [
       typeof rewritten.id === 'string' ? `id:${rewritten.id}` : undefined,
@@ -273,7 +286,7 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
       encrypted: (marker !== undefined && (!Array.isArray(marker) || marker.length > 0))
         || groups.some(group => group.encrypted),
     };
-    const isIdentityCarrier = typeof rewritten.type === 'string' && IDENTITY_TYPES.has(rewritten.type);
+    const isIdentityCarrier = IDENTITY_TYPES.has(rewritten.type);
     for (const identity of [...groups, ...(isIdentityCarrier ? [rewritten] : [])]) {
       const candidate = normalize(identity);
       for (const field of ['namespace', 'name'] as const) {
@@ -294,23 +307,27 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
     return {
       ...rewritten,
       ...(rewritten.namespace !== undefined ? { namespace: targetNamespace } : {}),
-      ...(rewritten.type === 'function_call' ? { namespace: targetNamespace, name: binding.name } : {}),
+      ...(rewritten.type === 'function_call'
+        ? {
+            namespace: targetNamespace,
+            ...(binding.name !== undefined ? { name: binding.name } : {}),
+          }
+        : {}),
     };
   };
 
   return (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
-      const item = event.item.type === 'function_call'
-        ? (bind(event.item as unknown as Record<string, unknown>, event.output_index) as unknown as OpenAIResponsesOutputItemEx)
+      const item: OpenAIResponsesOutputItemEx = event.item.type === 'function_call'
+        ? bind<OpenAIResponsesOutputFunctionCallEx>(event.item, event.output_index)
         : event.item;
       return { ...event, item: clientItem(item, targetNamespace, names) };
     }
     if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
-      const record = event as unknown as Record<string, unknown>;
-      const bound = bind(record, event.output_index);
+      const bound: typeof event & CollaborationCarrierFields = bind(event, event.output_index);
       const identity = bindings.get(`id:${event.item_id}`) ?? bindings.get(`index:${event.output_index}`);
       if (identity?.namespace !== targetNamespace) return event;
-      return {
+      const restored = {
         ...bound,
         ...(bound.namespace !== undefined ? { namespace: CLIENT_NAMESPACE } : {}),
         ...(event.type === 'response.function_call_arguments.done'
@@ -318,7 +335,8 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
           && MESSAGE_ACTIONS.has(identity.name)
           ? { encrypted_function_args: [] }
           : {}),
-      } as unknown as OpenAIResponsesStreamEventEx;
+      };
+      return restored;
     }
     if (
       event.type === 'response.queued'
@@ -330,8 +348,8 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
     ) {
       const response = {
         ...event.response,
-        output: event.response.output.map((item, index) => (item.type === 'function_call'
-          ? (bind(item as unknown as Record<string, unknown>, index) as unknown as OpenAIResponsesOutputItemEx)
+        output: event.response.output.map((item, index): OpenAIResponsesOutputItemEx => (item.type === 'function_call'
+          ? bind<OpenAIResponsesOutputFunctionCallEx>(item, index)
           : item)),
       };
       return { ...event, response: clientResponse(response, targetNamespace, names) };
@@ -342,7 +360,7 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
 
 export type CollaborationShimPayloadRewrite =
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'error'; readonly error: ProtocolError }
+  | { readonly kind: 'error'; readonly error: UpstreamError }
   | {
     readonly kind: 'rewritten';
     readonly payload: CanonicalOpenAIResponsesPayload;
@@ -386,7 +404,7 @@ export const rewriteCollaborationShimPayload = (
     if (!projected.ok) {
       return {
         kind: 'error',
-        error: openaiResponsesInputProtocolError({
+        error: openaiResponsesInputError({
           message: projected.message,
           param: 'input',
           code: 'encrypted_collaboration_history_unsupported',

@@ -2,16 +2,13 @@ import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesPayloadEx,
 } from '@floway-dev/protocols/openai-responses';
-import { hasFlag } from '@floway-dev/upstream';
+import { hasFlag, type FlagId } from '@floway-dev/upstream';
 
-export const applyOpenAIResponsesRoleCompatibility = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
->(
-  payload: TPayload,
-  flags: readonly Parameters<typeof hasFlag>[1][],
-): TPayload => {
+export const applyOpenAIResponsesRoleCompatibility = (
+  payload: CanonicalOpenAIResponsesPayload,
+  flags: readonly FlagId[],
+): CanonicalOpenAIResponsesPayload => {
   const rewriteSystemToDeveloper = hasFlag(flags, 'rewrite-system-to-developer');
   const rewriteDeveloperToSystem = hasFlag(flags, 'rewrite-developer-to-system');
   const rewriteMidConvSystemToUser = hasFlag(flags, 'rewrite-mid-conv-system-to-user');
@@ -43,12 +40,10 @@ export const applyOpenAIResponsesRoleCompatibility = <
 // Responses can reject a bare function_call when its name only appears in
 // previously loaded namespaces. Explicit `namespace: null` preserves it.
 // https://github.com/github/copilot-cli/issues/5400
-export const applyNullUnresolvedFunctionCallNamespace = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'> & { readonly tools?: CanonicalOpenAIResponsesPayload['tools'] },
->(
-  payload: TPayload,
-  flags: readonly Parameters<typeof hasFlag>[1][],
-): TPayload => {
+export const applyNullUnresolvedFunctionCallNamespace = (
+  payload: CanonicalOpenAIResponsesPayload,
+  flags: readonly FlagId[],
+): CanonicalOpenAIResponsesPayload => {
   if (!hasFlag(flags, 'openai-responses-null-unresolved-function-call-namespace')) {
     return payload;
   }
@@ -80,68 +75,62 @@ export const applyNullUnresolvedFunctionCallNamespace = <
   return mutated ? { ...payload, input } : payload;
 };
 
-const hasForcedToolChoice = (payload: { readonly tool_choice?: OpenAIResponsesPayloadEx['tool_choice'] | undefined }): boolean => {
+const hasForcedToolChoice = (payload: CanonicalOpenAIResponsesPayload): boolean => {
   const toolChoice = payload.tool_choice;
   if (toolChoice === undefined || toolChoice === null) return false;
   if (typeof toolChoice === 'string') return toolChoice === 'required';
   return true;
 };
 
-export const applyDisableReasoningOnForcedToolChoice = <
-  TPayload extends { readonly tool_choice?: OpenAIResponsesPayloadEx['tool_choice'] | undefined; readonly reasoning?: OpenAIResponsesPayloadEx['reasoning'] | undefined },
->(
-  payload: TPayload,
-  flags: readonly Parameters<typeof hasFlag>[1][],
-): TPayload => {
+export const applyDisableReasoningOnForcedToolChoice = (
+  payload: CanonicalOpenAIResponsesPayload,
+  flags: readonly FlagId[],
+): CanonicalOpenAIResponsesPayload => {
   if (!hasFlag(flags, 'disable-reasoning-on-forced-tool-choice')) return payload;
   if (!hasForcedToolChoice(payload)) return payload;
   return { ...payload, reasoning: { effort: 'none' } };
 };
 
-export const applyNormalizeEmptyToolsToolChoice = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'> & { readonly tools?: CanonicalOpenAIResponsesPayload['tools']; readonly tool_choice?: CanonicalOpenAIResponsesPayload['tool_choice'] },
->(
-  payload: TPayload,
-  flags: readonly Parameters<typeof hasFlag>[1][],
-): TPayload => {
+export const applyNormalizeEmptyToolsToolChoice = (
+  payload: CanonicalOpenAIResponsesPayload,
+  flags: readonly FlagId[],
+): CanonicalOpenAIResponsesPayload => {
   if (!hasFlag(flags, 'empty-tools-tool-choice-none')) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
-  if (collectOpenAIResponsesTools(payload as unknown as CanonicalOpenAIResponsesPayload).length !== 0) return payload;
+  if (collectOpenAIResponsesTools(payload).length !== 0) return payload;
   return { ...payload, tool_choice: 'none' };
 };
 
-export const applyStripPromptCacheKey = <
-  TPayload extends { readonly prompt_cache_key?: unknown },
->(
-  payload: TPayload,
-  flags: readonly Parameters<typeof hasFlag>[1][],
-): TPayload => {
+export const applyStripPromptCacheKey = (
+  payload: CanonicalOpenAIResponsesPayload,
+  flags: readonly FlagId[],
+): CanonicalOpenAIResponsesPayload => {
   if (!hasFlag(flags, 'strip-prompt-cache-key')) return payload;
   if (payload.prompt_cache_key === undefined) return payload;
   const { prompt_cache_key: _stripped, ...restPayload } = payload;
-  return restPayload as TPayload;
+  return restPayload;
 };
 
 // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
-export const applyVendorDeepSeekNormalize = <TPayload extends Record<string, unknown>>(
-  payload: TPayload,
-  flags: readonly Parameters<typeof hasFlag>[1][],
-): TPayload => {
+export const applyVendorDeepSeekNormalize = (
+  payload: CanonicalOpenAIResponsesPayload,
+  flags: readonly FlagId[],
+): CanonicalOpenAIResponsesPayload => {
   if (!hasFlag(flags, 'vendor-deepseek')) return payload;
-  const reasoning = payload.reasoning as OpenAIResponsesPayloadEx['reasoning'] | undefined;
-  if (reasoning?.effort !== 'none') return payload;
+  if (payload.reasoning?.effort !== 'none') return payload;
   const { reasoning: _stripped, ...restPayload } = payload;
-  return { ...restPayload, thinking: { type: 'disabled' } } as unknown as TPayload;
+  const next = { ...restPayload, thinking: { type: 'disabled' } };
+  return next;
 };
 
 // https://www.alibabacloud.com/help/en/model-studio/deep-thinking
-export const applyVendorQwenNormalize = <TPayload extends Record<string, unknown>>(
-  payload: TPayload,
-  flags: readonly Parameters<typeof hasFlag>[1][],
-): TPayload => {
+export const applyVendorQwenNormalize = (
+  payload: CanonicalOpenAIResponsesPayload,
+  flags: readonly FlagId[],
+): CanonicalOpenAIResponsesPayload => {
   if (!hasFlag(flags, 'vendor-qwen')) return payload;
-  const reasoning = payload.reasoning as OpenAIResponsesPayloadEx['reasoning'] | undefined;
-  if (reasoning?.effort !== 'none') return payload;
+  if (payload.reasoning?.effort !== 'none') return payload;
   const { reasoning: _stripped, ...restPayload } = payload;
-  return { ...restPayload, enable_thinking: false } as unknown as TPayload;
+  const next = { ...restPayload, enable_thinking: false };
+  return next;
 };

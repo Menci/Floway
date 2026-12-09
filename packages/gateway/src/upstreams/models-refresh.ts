@@ -42,7 +42,7 @@ export const upstreamRequiresNetworkForModels = (record: Pick<UpstreamRecord, 'k
 };
 
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
-const credentialHeaders = ['authorization', 'x-api-key', 'api-key'] as const;
+const credentialHeaders = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key'] as const;
 const credentialQueryWords = new Set(['key', 'token', 'secret', 'password', 'credential', 'auth', 'sig', 'signature']);
 const isCredentialQueryParam = (name: string): boolean => {
   const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[-_]/);

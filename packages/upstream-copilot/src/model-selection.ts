@@ -42,34 +42,26 @@ const byModelPreference = (a: CopilotRawModel, b: CopilotRawModel): number => {
 
 const firstPreferred = (models: readonly CopilotRawModel[]): CopilotRawModel | undefined => [...models].sort(byModelPreference)[0];
 
-// A narrowing filter that rolls back to the original pool when it would empty
-// it. On the OpenAI Responses path that rollback is the feature: OpenAI
-// answers an unavailable Fast mode by serving the standard lane and saying
-// so, and `callOpenAIResponses` mirrors it. `callAnthropicMessages` never
-// reaches the rollback because Anthropic makes Fast Mode a hard contract and
-// the entry point pre-checks it.
-const narrow = (pool: readonly CopilotRawModel[], predicate: (model: CopilotRawModel) => boolean): readonly CopilotRawModel[] => {
-  const filtered = pool.filter(predicate);
-  return filtered.length > 0 ? filtered : pool;
-};
-
 const chooseVariant = (
   candidates: readonly CopilotRawModel[],
   base: CopilotRawModel | undefined,
   hints: ModelSelectionHints,
   index: CopilotVariantIndex,
 ): CopilotRawModel | undefined => {
+  // The accelerated lane narrows the pool first because it has the strongest
+  // contract. When no `-fast` sibling exists (the OpenAI Responses silent
+  // fallback path), treat `fast` as inactive so a fast-only miss falls back
+  // to the base variant rather than accidentally promoting to a `-1m` lane.
+  const fastCandidates = hints.fast
+    ? candidates.filter(model => index.suffixOf(model.id) === 'fast')
+    : [];
+  const hasFastVariant = fastCandidates.length > 0;
   const effort = hints.reasoningEffort;
-  if (!hints.context1m && !effort && !hints.fast) {
+  if (!hints.context1m && !effort && !hasFastVariant) {
     return base ?? firstPreferred(candidates);
   }
 
-  // The accelerated lane narrows the pool first because it has the strongest
-  // contract. 1m and effort then layer on top: an explicit 1m request stays
-  // within that context family even when its effort cannot be met;
-  // effort-only selection prefers 1m variants because they tend to advertise
-  // broader effort coverage.
-  const pool = hints.fast ? narrow(candidates, model => index.suffixOf(model.id) === 'fast') : candidates;
+  const pool = hasFastVariant ? fastCandidates : candidates;
 
   if (hints.context1m) {
     const oneMillion = pool.filter(supportsOneMillionContext);

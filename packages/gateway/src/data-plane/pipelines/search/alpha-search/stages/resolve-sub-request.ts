@@ -3,7 +3,7 @@ import {
   resolvePassthroughCandidates,
   searchModelNotFoundError,
 } from '../lib/passthrough.ts';
-import { err, required } from '@floway-dev/pipeline';
+import { err, optional, required } from '@floway-dev/pipeline';
 
 export const resolveAlphaSearchSubRequestStage = gatewayCoreSpaces.alphaSearch.stage.step({
   name: 'gateway:alpha-search:resolve-sub-request',
@@ -16,8 +16,13 @@ export const resolveAlphaSearchSubRequestStage = gatewayCoreSpaces.alphaSearch.s
       payload: required,
     },
   },
+  response: {
+    needs: {
+      'http.dialStartedAt': optional,
+    },
+    consumes: ['http.dialStartedAt'],
+  },
   shortCircuit: {
-    'http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -28,16 +33,16 @@ export const resolveAlphaSearchSubRequestStage = gatewayCoreSpaces.alphaSearch.s
     );
     if (candidates.length === 0) {
       return {
-        'http.head': null,
         response: err(searchModelNotFoundError()),
       };
     }
 
     const { model: _callerModel, ...request } = req.payload;
-    return await scope.next({
+    const { 'http.dialStartedAt': _dialStartedAt, ...res } = await scope.next({
       ...req,
       candidates,
       payload: request,
     });
+    return res;
   },
 });

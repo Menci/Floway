@@ -1,0 +1,61 @@
+import {
+  emitUsageEntries,
+  requestOnlyUsageEntry,
+  telemetryIdentity,
+} from '../../../../common/lib/metering.ts';
+import { gatewayCoreSpaces } from '../../../../common/space.ts';
+import { createStream, ok, required, type Result } from '@floway-dev/pipeline';
+import {
+  openaiResponsesResultToEvents,
+  type OpenAIResponsesResultEx,
+  type OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
+import { upstreamOk, type UpstreamStreamError } from '@floway-dev/upstream';
+
+// Codex opens every WebSocket session with a `generate: false` prewarm. Answer
+// locally on the WebSocket pipeline only so HTTP `generate: false` is never
+// intercepted, while committing the staged input snapshot and recording a
+// zero-token request row without dialing an upstream.
+// https://github.com/openai/codex/blob/6989c6548b3737f108e2bb5ae1171b1d2032e30c/codex-rs/core/src/client.rs#L2181-L2184
+export const answerWebSocketWarmupStage = gatewayCoreSpaces.openaiResponses.stage.step({
+  name: 'gateway:openai-responses-websocket:answer-websocket-warmup',
+  request: {
+    needs: {
+      upstream: required,
+      model: required,
+      payload: required,
+    },
+  },
+  shortCircuit: {
+    response: required,
+  },
+  execute: async (req, scope) => {
+    if (req.payload.generate !== false) return await scope.next(req);
+
+    const identity = telemetryIdentity(req.upstream, req.model);
+    emitUsageEntries(scope, [requestOnlyUsageEntry(identity)]);
+
+    const result: OpenAIResponsesResultEx = {
+      id: '',
+      object: 'response',
+      model: req.model.id,
+      status: 'completed',
+      output: [],
+      error: null,
+      incomplete_details: null,
+      usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+    };
+
+    const stream = createStream(scope, producer =>
+      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+        for (const frame of openaiResponsesResultToEvents(result, { genericOutputItems: true })) {
+          if (producer.disposeSignal.aborted) return;
+          yield ok(frame.event);
+        }
+      })());
+
+    return {
+      response: upstreamOk({ status: 200, headers: [] }, stream),
+    };
+  },
+});

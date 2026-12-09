@@ -1,21 +1,37 @@
-import { openaiApiErrorPayload } from '../../common/errors.ts';
+import { openaiApiErrorPayload } from '../../common/lib/errors.ts';
 import {
   isAbortedUpstreamStreamError,
   upstreamStreamErrorToError,
-} from '../../common/http-encode.ts';
-import type {
-  OpenAIResponsesCompactDelivery,
-  OpenAIResponsesHttpDelivery,
-} from '../../common/index.ts';
-import { chatTargetPicker } from '../common/target-picker.ts';
+} from '../../common/lib/http-encode.ts';
+import { chatTargetPicker } from '../common/lib/target-picker.ts';
 import {
-  jsonProtocolError,
-  type ProtocolError,
+  jsonUpstreamError,
+  type UpstreamError,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 export { isAbortedUpstreamStreamError, upstreamStreamErrorToError };
-export type { OpenAIResponsesCompactDelivery, OpenAIResponsesHttpDelivery };
+
+const utf8Decoder = new TextDecoder();
+
+export type DecodedUpstreamErrorBody =
+  | { readonly kind: 'json'; readonly value: unknown }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'none' };
+
+export const decodeUpstreamErrorBody = (body: Uint8Array): DecodedUpstreamErrorBody => {
+  if (body.byteLength === 0) return { kind: 'none' };
+  const text = utf8Decoder.decode(body);
+  const trimmed = text.trim();
+  if (trimmed.length > 0) {
+    try {
+      return { kind: 'json', value: JSON.parse(trimmed) as unknown };
+    } catch {
+      // Non-JSON payload falls through to raw text.
+    }
+  }
+  return { kind: 'text', text };
+};
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.
@@ -33,9 +49,10 @@ export interface OpenAIResponsesInputErrorDetails {
   readonly errorType?: string;
 }
 
-export const openaiResponsesInputProtocolError = (
+export const openaiResponsesInputError = (
   details: OpenAIResponsesInputErrorDetails,
-): ProtocolError => jsonProtocolError(
+): UpstreamError => jsonUpstreamError(
+  'rejected',
   400,
   {
     error: {
@@ -45,31 +62,30 @@ export const openaiResponsesInputProtocolError = (
       code: details.code === undefined ? null : details.code,
     },
   },
-  'local',
 );
 
-export const openaiResponsesMissingModelError = (modelId: string): ProtocolError =>
-  jsonProtocolError(
+export const openaiResponsesMissingModelError = (modelId: string): UpstreamError =>
+  jsonUpstreamError(
+    'rejected',
     404,
     openaiApiErrorPayload(`Model ${modelId} is not available on any configured upstream.`),
-    'local',
   );
 
-export const openaiResponsesUnsupportedModelError = (modelId: string): ProtocolError =>
-  jsonProtocolError(
+export const openaiResponsesUnsupportedModelError = (modelId: string): UpstreamError =>
+  jsonUpstreamError(
+    'rejected',
     400,
     openaiApiErrorPayload(`Model ${modelId} does not support the /responses endpoint.`),
-    'local',
   );
 
-export const openaiResponsesRoutingUnavailableError = (message: string): ProtocolError =>
-  jsonProtocolError(
+export const openaiResponsesRoutingUnavailableError = (message: string): UpstreamError =>
+  jsonUpstreamError(
+    'rejected',
     400,
     openaiApiErrorPayload(message, 'invalid_request_error', {
       param: 'input',
       code: 'responses_item_routing_unavailable',
     }),
-    'local',
   );
 
 export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): Record<string, unknown> => {

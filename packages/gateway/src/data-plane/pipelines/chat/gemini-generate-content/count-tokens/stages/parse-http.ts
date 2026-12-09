@@ -5,17 +5,29 @@ import {
   parseGeminiJsonObjectBody,
 } from '../../lib/parse-http.ts';
 import { required } from '@floway-dev/pipeline';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import type {
-  GeminiCountTokensPayload,
+  GeminiGenerateContentContent,
   GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
 
+const isGeminiContents = (value: unknown): value is GeminiGenerateContentContent[] =>
+  Array.isArray(value);
+
 // `:countTokens` can carry either `contents` directly or a nested
-// `generateContentRequest` envelope (Google's SDK shape).
+// `generateContentRequest` envelope (Google's SDK shape). Strip any nested
+// `model` so the internal payload stays model-free.
 const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerateContentPayload => {
-  const shape = body as unknown as GeminiCountTokensPayload;
-  if (shape.generateContentRequest !== undefined) return shape.generateContentRequest;
-  return { contents: shape.contents ?? [] };
+  if (isJsonObject(body.generateContentRequest)) {
+    const { model: _ignoredModel, ...requestRest } = body.generateContentRequest;
+    return {
+      ...requestRest,
+      contents: isGeminiContents(requestRest.contents) ? requestRest.contents : [],
+    };
+  }
+  return {
+    contents: isGeminiContents(body.contents) ? body.contents : [],
+  };
 };
 
 export const parseGeminiGenerateContentCountTokensHttpStage = gatewayHttpSpaces.geminiGenerateContentCountTokens.stage.step({

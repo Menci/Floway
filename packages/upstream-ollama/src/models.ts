@@ -54,8 +54,10 @@ const finalizeOllamaModels = (
     if (raw.modifiedAt !== undefined) model.created = raw.modifiedAt;
     const pricing = pricingForOllamaModelKey(raw.id);
     if (pricing) model.pricing = pricing;
-    const chat = chatFromOllamaRaw(raw);
-    if (chat) model.chat = chat;
+    if (model.kind === 'chat') {
+      const chat = chatFromOllamaRaw(raw);
+      if (chat) model.chat = chat;
+    }
     models.push(model);
   }
   return models;

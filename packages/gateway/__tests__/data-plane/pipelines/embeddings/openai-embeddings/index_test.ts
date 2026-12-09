@@ -1,37 +1,40 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { servePipelineHttp } from '../../../../../src/data-plane/pipelines/common/http-host.ts';
-import {
-  createOpenAIEmbeddingsEntry,
-  tokenUsageFromOpenAIEmbeddingsBody,
-} from '../../../../../src/data-plane/pipelines/embeddings/openai-embeddings/index.ts';
+import { servePipelineHttp } from '../../../../../src/data-plane/pipelines/common/lib/http-host.ts';
+import { createOpenAIEmbeddingsEntry } from '../../../../../src/data-plane/pipelines/embeddings/openai-embeddings/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
+import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
 } from '../../common/test-fixtures.ts';
-import { err, ok, type Result } from '@floway-dev/pipeline';
-import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import { err, required, type Result } from '@floway-dev/pipeline';
+import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
+  jsonUpstreamError,
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOk,
   upstreamOpSpaces,
   type FlagDefaults,
-  type HttpResponseHead,
-  type ProtocolError,
+  type UpstreamError,
   type UpstreamModel,
+  type UpstreamOk,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamRequestPayload,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+const textEncoder = new TextEncoder();
 
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
   OPTIONAL_FLAG_IDS.map(id => [id, false]),
@@ -78,19 +81,17 @@ const createMockEmbeddingsPlugin = (
     model: UpstreamModel;
     payload: UpstreamRequestPayload<'openaiEmbeddings'>;
   }) => {
-    'http.head': HttpResponseHead | null;
-    response: Result<UpstreamProtocolResponse<'openaiEmbeddings'>, ProtocolError>;
-    usageModelKey?: string;
+    response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiEmbeddings'>>, UpstreamError>;
   },
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.openaiEmbeddings;
   const pipeline = space.compose('mock:openaiEmbeddings', {
-    request: UPSTREAM_PIPELINE_REQUEST,
+    request: UPSTREAM_OPEN_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:openaiEmbeddings',
-      request: UPSTREAM_PIPELINE_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      request: UPSTREAM_OPEN_REQUEST,
+      response: { response: required },
       execute: async req => handler({
         upstream: req.upstream,
         model: req.model,
@@ -113,6 +114,8 @@ const mountEmbeddingsApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
+  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
+  initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   const entry = createOpenAIEmbeddingsEntry(plugins);
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
@@ -124,11 +127,13 @@ const mountEmbeddingsApp = (
   app.post('/v1/embeddings', c => servePipelineHttp(c, {
     entry,
     resolveBindings: () => env.bindings,
-    waitUntil: () => p => { bg.push(p); },
-    serviceOverrides: () => ({ externalResourceFetcher: async () => new Response(null, { status: 404 }) }),
   }));
   return app;
 };
+
+afterEach(() => {
+  initBackgroundSchedulerResolver(_c => trackBackground);
+});
 
 describe('pipelines/embeddings/openai-embeddings', () => {
   it('strips model from payload, forwards safe headers, bills prompt_tokens, and records performance & dump', async () => {
@@ -144,22 +149,24 @@ describe('pipelines/embeddings/openai-embeddings', () => {
 
     let observedPayload: Record<string, unknown> | undefined;
     const plugin = createMockEmbeddingsPlugin(({ payload }) => {
-      observedPayload = payload as Record<string, unknown>;
+      observedPayload = payload;
       return {
-        'http.head': {
-          status: 200,
-          headers: [
-            ['content-type', 'application/json; charset=utf-8'],
-            ['x-request-id', 'req_emb_1'],
-            ['set-cookie', 'secret=1'],
-          ],
-        },
-        response: ok({
-          object: 'list',
-          model: 'text-embedding-3-small-raw',
-          data: [{ object: 'embedding', index: 0, embedding: [0.25, 0.75] }],
-          usage: { prompt_tokens: 12, total_tokens: 12 },
-        }),
+        response: upstreamOk(
+          {
+            status: 200,
+            headers: [
+              ['content-type', 'application/json; charset=utf-8'],
+              ['x-request-id', 'req_emb_1'],
+              ['set-cookie', 'secret=1'],
+            ],
+          },
+          {
+            object: 'list',
+            model: 'text-embedding-3-small-raw',
+            data: [{ object: 'embedding', index: 0, embedding: [0.25, 0.75] }],
+            usage: { prompt_tokens: 12, total_tokens: 12 },
+          },
+        ),
       };
     });
 
@@ -198,6 +205,30 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       inputTokens: 12,
       status: 200,
     });
+
+    // Upstream response omitting `usage` settles request-only with empty metrics.
+    const envNoUsage = createTestPipelineEnv();
+    const bgNoUsage: Promise<unknown>[] = [];
+    await seedModel(envNoUsage, 'up_embed', makeTestUpstreamModel({
+      id: 'text-embedding-3-small',
+      upstreamModelId: 'text-embedding-3-small-raw',
+      kind: 'embedding',
+      endpoints: { openaiEmbeddings: {} },
+    }));
+    const noUsageApp = mountEmbeddingsApp(envNoUsage, [createMockEmbeddingsPlugin(() => ({
+      response: upstreamOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        { object: 'list', data: [] },
+      ),
+    }))], bgNoUsage);
+    const noUsageRes = await noUsageApp.request('http://localhost/v1/embeddings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'text-embedding-3-small', input: 'hello' }),
+    });
+    expect(noUsageRes.status).toBe(200);
+    await Promise.all(bgNoUsage);
+    expect((await envNoUsage.repo.usage.listAll())[0]!.metrics).toEqual([]);
   });
 
   it('rejects invalid requests with 400 and distinguishes missing model (404) from unsupported model (400)', async () => {
@@ -242,7 +273,6 @@ describe('pipelines/embeddings/openai-embeddings', () => {
 
     await Promise.all(bg);
     expect(await env.repo.usage.listAll()).toHaveLength(0);
-    expect(tokenUsageFromOpenAIEmbeddingsBody(null)).toBeNull();
   });
 
   it('fails over across candidates and wraps upstream non-JSON errors in JSON envelope', async () => {
@@ -266,18 +296,19 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       attempts.push(upstream.id);
       if (upstream.id === 'up_1') {
         return {
-          'http.head': { status: 429, headers: [['retry-after', '5']] },
-          response: err({
-            source: 'upstream',
-            status: 429,
-            headers: [['retry-after', '5']],
-            body: { kind: 'json', value: { error: { message: 'rate limited' } } },
-          }),
+          response: err(jsonUpstreamError(
+            'http',
+            429,
+            { error: { message: 'rate limited' } },
+            [['retry-after', '5']],
+          )),
         };
       }
       return {
-        'http.head': { status: 200, headers: [['content-type', 'application/json']] },
-        response: ok({ data: [], usage: { prompt_tokens: 4 } }),
+        response: upstreamOk(
+          { status: 200, headers: [['content-type', 'application/json']] },
+          { data: [], usage: { prompt_tokens: 4 } },
+        ),
       };
     });
 
@@ -296,15 +327,13 @@ describe('pipelines/embeddings/openai-embeddings', () => {
 
     // Exhausted non-JSON upstream error gets wrapped in JSON envelope preserving status & text.
     const htmlErrorPlugin = createMockEmbeddingsPlugin(() => ({
-      'http.head': {
-        status: 503,
-        headers: [['content-type', 'text/html'], ['x-upstream-trace', 'tr-503']],
-      },
       response: err({
-        source: 'upstream',
-        status: 503,
-        headers: [['content-type', 'text/html'], ['x-upstream-trace', 'tr-503']],
-        body: { kind: 'text', text: '<html>Bad Gateway</html>' },
+        kind: 'http',
+        head: {
+          status: 503,
+          headers: [['content-type', 'text/html'], ['x-upstream-trace', 'tr-503']],
+        },
+        body: textEncoder.encode('<html>Bad Gateway</html>'),
       }),
     }));
 

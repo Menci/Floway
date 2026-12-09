@@ -9,10 +9,9 @@ import {
 } from '../constants.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { headersFromWebHeaders } from '@floway-dev/pipeline';
-import {
-  OAuthTokenRateLimitError,
-  parseBufferedHttpBody,
-} from '@floway-dev/upstream';
+import { OAuthTokenRateLimitError } from '@floway-dev/upstream';
+
+const textDecoder = new TextDecoder();
 
 // What /token actually guarantees. A refresh response has been observed to
 // omit `id_token`, so the field is optional here and each caller states
@@ -119,7 +118,8 @@ const chatgptTokenRequest = async (
     ...(signal === undefined ? {} : { signal }),
   });
 
-  const rawText = await response.text();
+  const rawBytes = new Uint8Array(await response.arrayBuffer());
+  const rawText = textDecoder.decode(rawBytes);
   let parsed: unknown;
   try {
     parsed = rawText.length > 0 ? JSON.parse(rawText) : {};
@@ -147,7 +147,7 @@ const chatgptTokenRequest = async (
       throw new OAuthTokenRateLimitError({
         status: 429,
         message: `ChatGPT OAuth /token returned 429: ${message}`,
-        body: parseBufferedHttpBody(rawText, response.headers.get('content-type')),
+        body: rawBytes,
         retryAfter: response.headers.get('retry-after'),
         headers: headersFromWebHeaders(response.headers),
       });

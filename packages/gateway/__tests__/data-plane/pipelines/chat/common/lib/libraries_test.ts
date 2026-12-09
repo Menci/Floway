@@ -1,0 +1,298 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  AffinityCodec,
+  affinityIdentity,
+  defineAffinityRequest,
+  selectAffinityCandidates,
+} from '../../../../../../src/data-plane/pipelines/chat/common/lib/affinity.ts';
+import {
+  applyRulesToAnthropicMessages,
+  applyRulesToGeminiGenerateContent,
+  applyRulesToOpenAIChatCompletions,
+  applyRulesToOpenAIResponses,
+} from '../../../../../../src/data-plane/pipelines/chat/common/lib/alias-rules.ts';
+import {
+  isAnthropicMessagesFirstOutputToken,
+  isGeminiGenerateContentFirstOutputToken,
+  isOpenAIChatCompletionsFirstOutputToken,
+  isOpenAIResponsesFirstOutputToken,
+} from '../../../../../../src/data-plane/pipelines/chat/common/lib/first-output-token.ts';
+import {
+  serializeAnthropicMessagesStream,
+  serializeOpenAIResponsesStream,
+  shouldSerializeStreamItems,
+} from '../../../../../../src/data-plane/pipelines/chat/common/lib/stream-compatibility.ts';
+import { chatTargetPicker } from '../../../../../../src/data-plane/pipelines/chat/common/lib/target-picker.ts';
+import { reshapeTranslatedCountTokens } from '../../../../../../src/data-plane/pipelines/chat/common/lib/translated-count-tokens.ts';
+import {
+  makeTestCandidate,
+  TEST_SERVER_SECRET,
+} from '../../../common/test-fixtures.ts';
+import { compile, createHostScope, createStream, defineSpace, err, ok, required, type Result } from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIResponsesPayloadEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import { jsonUpstreamError, upstreamOk, type UpstreamStreamError } from '@floway-dev/upstream';
+
+describe('chat/common domain libraries', () => {
+  it('affinity codec wraps/unwraps blobs and selectAffinityCandidates orders preferred -> compatible -> degrading', async () => {
+    const codec = new AffinityCodec(TEST_SERVER_SECRET);
+    const c1 = makeTestCandidate({ upstream: { id: 'up_1' }, model: { id: 'm1', upstreamModelId: 'm1' } });
+    const c2 = makeTestCandidate({ upstream: { id: 'up_2' }, model: { id: 'm2', upstreamModelId: 'm2' }, rules: { verbosity: 'low' } });
+
+    const identity = affinityIdentity(c2.upstream, c2.model, c2.rules);
+    expect(identity.rules).toEqual({ verbosity: 'low' });
+    const wrapped = await codec.wrap('sig-opaque', identity, 'anthropic:thinking');
+    const unwrapped = await codec.unwrap(wrapped, 'anthropic:thinking');
+    expect(unwrapped.kind).toBe('owned');
+    if (unwrapped.kind === 'owned') {
+      expect(unwrapped.value).toBe('sig-opaque');
+      expect(unwrapped.affinity.upstreamId).toBe('up_2');
+      expect(unwrapped.affinity.rules).toEqual({ verbosity: 'low' });
+    }
+
+    const analysis = defineAffinityRequest([identity], candidate =>
+      candidate.upstream.id === 'up_2'
+        ? { kind: 'accepted', degrades: false, preferred: true, materialize: () => 'ok' }
+        : { kind: 'rejected' });
+    const selected = selectAffinityCandidates([c1, c2], analysis);
+    expect('kind' in selected).toBe(false);
+    if (!('kind' in selected)) {
+      expect(selected.candidates.map(c => c.upstream.id)).toEqual(['up_2']);
+      expect(selected.payloadFor(c2)).toBe('ok');
+    }
+  });
+
+  it('alias-rules overlays are strictly immutable on deeply frozen model-free payloads', () => {
+    const chatBody = Object.freeze({ messages: Object.freeze([]) }) as unknown as OpenAIChatCompletionsPayloadEx;
+    const chatUpdated = applyRulesToOpenAIChatCompletions(chatBody, { reasoning: { effort: 'high' }, verbosity: 'low', serviceTier: 'priority' });
+    expect(chatUpdated.reasoning_effort).toBe('high');
+    expect(chatUpdated.verbosity).toBe('low');
+    expect(chatUpdated.service_tier).toBe('priority');
+    expect(chatUpdated.messages).toBe(chatBody.messages);
+
+    const respBody = Object.freeze({ input: Object.freeze([]), reasoning: Object.freeze({ effort: 'low' }) }) as unknown as OpenAIResponsesPayloadEx;
+    const respUpdated = applyRulesToOpenAIResponses(respBody, { reasoning: { summary: 'detailed' }, verbosity: 'high' });
+    expect(respUpdated.reasoning).toEqual({ effort: 'low', summary: 'detailed' });
+    expect(respUpdated.text).toEqual({ verbosity: 'high' });
+
+    const anthBody = Object.freeze({ max_tokens: 100, messages: [], service_tier: 'auto' }) as unknown as AnthropicMessagesPayload;
+    const anthUpdated = applyRulesToAnthropicMessages(anthBody, { reasoning: { effort: 'high', adaptive: true, summary: 'concise' }, serviceTier: 'fast' });
+    expect(anthUpdated.speed).toBe('fast');
+    expect('service_tier' in anthUpdated).toBe(false);
+    expect(anthUpdated.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+    expect(anthUpdated.output_config).toEqual({ effort: 'high' });
+
+    const gemBody = Object.freeze({ contents: [], generationConfig: Object.freeze({ thinkingConfig: Object.freeze({ thinkingBudget: 512 }) }) }) as unknown as GeminiGenerateContentPayload;
+    const gemUpdated = applyRulesToGeminiGenerateContent(gemBody, { reasoning: { effort: 'medium' }, serviceTier: 'fast' });
+    expect(gemUpdated.serviceTier).toBe('priority');
+    expect(gemUpdated.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: 'MEDIUM' });
+  });
+
+  it('stream-compatibility uses readonly FlagId[], serializes interleaved Streams, and handles early disposal cleanly', async () => {
+    expect(shouldSerializeStreamItems(['serialize-stream-items'], 'openaiResponses', null)).toBe(true);
+    expect(shouldSerializeStreamItems([], 'anthropicMessages', 'Anthropic/JS 0.131.0')).toBe(true);
+    expect(shouldSerializeStreamItems([], 'openaiResponses', 'Anthropic/JS 0.131.0')).toBe(false);
+
+    const space = defineSpace<Record<never, never>, { anth: unknown; resp: unknown; disposed: unknown }, Record<never, never>>();
+    const pipeline = space.compose('test:serialize-streams', {
+      request: {},
+      response: { anth: required, resp: required, disposed: required },
+      stages: [space.stage.terminal({
+        name: 'test:serialize-streams',
+        response: { anth: required, resp: required, disposed: required },
+        execute: async (_req, scope) => {
+          const anthSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'B' } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            yield ok({ type: 'content_block_stop', index: 1 });
+          })());
+          const respSource = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+            yield ok({ type: 'response.output_item.added' as const, output_index: 0, sequence_number: 0, item: { id: 'i0', type: 'message' as const, role: 'assistant' as const, status: 'in_progress' as const, content: [] } });
+            yield ok({ type: 'response.output_item.added' as const, output_index: 1, sequence_number: 1, item: { id: 'i1', type: 'message' as const, role: 'assistant' as const, status: 'in_progress' as const, content: [] } });
+            yield ok({ type: 'response.output_item.done' as const, output_index: 0, sequence_number: 2, item: { id: 'i0', type: 'message' as const, role: 'assistant' as const, status: 'completed' as const, content: [] } });
+            yield ok({ type: 'response.output_item.done' as const, output_index: 1, sequence_number: 3, item: { id: 'i1', type: 'message' as const, role: 'assistant' as const, status: 'completed' as const, content: [] } });
+          })());
+
+          const releaseDisposed: { fn?: () => void } = {};
+          const bufferedSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
+            await new Promise<void>(resolve => {
+              releaseDisposed.fn = resolve;
+              producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
+            });
+          })());
+
+          const anthOut: AnthropicMessagesStreamEventEx[] = [];
+          for await (const item of scope.open(serializeAnthropicMessagesStream(scope, anthSource, true))) {
+            if (item.ok) anthOut.push(item.value);
+          }
+          const respOut: OpenAIResponsesStreamEventEx[] = [];
+          for await (const item of scope.open(serializeOpenAIResponsesStream(scope, respSource, true))) {
+            if (item.ok) respOut.push(item.value);
+          }
+
+          const disposedReader = scope.open(serializeAnthropicMessagesStream(scope, bufferedSource, true));
+          const firstBuffered = await disposedReader.next();
+          const secondPull = disposedReader.next();
+          disposedReader.discard();
+          releaseDisposed.fn?.();
+          await secondPull.catch(() => {});
+
+          return {
+            anth: anthOut,
+            resp: respOut,
+            disposed: !firstBuffered.done && firstBuffered.value.ok ? firstBuffered.value.value.type : null,
+          };
+        },
+      })],
+    });
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const call = host.run(compile(pipeline), {}, {});
+    const res = await call;
+    host.cancel(call);
+    host.close();
+
+    const anthEvents = res.anth as Array<{ type: string; index?: number }>;
+    expect(anthEvents.map(e => `${e.type}:${e.index}`)).toEqual([
+      'content_block_start:0',
+      'content_block_stop:0',
+      'content_block_start:1',
+      'content_block_delta:1',
+      'content_block_stop:1',
+    ]);
+
+    const respEvents = res.resp as Array<{ type: string; output_index?: number; sequence_number: number }>;
+    expect(respEvents.map(e => `${e.type}:${e.output_index}:${e.sequence_number}`)).toEqual([
+      'response.output_item.added:0:0',
+      'response.output_item.done:0:1',
+      'response.output_item.added:1:2',
+      'response.output_item.done:1:3',
+    ]);
+    expect(res.disposed).toBe('content_block_start');
+  });
+
+  it('first-output-token, target-picker, and translated-count-tokens work across chat protocols', () => {
+    expect(isOpenAIChatCompletionsFirstOutputToken({
+      id: 'c1',
+      object: 'chat.completion.chunk',
+      created: 0,
+      model: 'm',
+      choices: [{ index: 0, delta: { content: 'hi' } }],
+    })).toBe(true);
+    expect(isOpenAIChatCompletionsFirstOutputToken({
+      id: 'c1',
+      object: 'chat.completion.chunk',
+      created: 0,
+      model: 'm',
+      choices: [{ index: 0, delta: {} }],
+    })).toBe(false);
+    expect(isAnthropicMessagesFirstOutputToken({
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'text_delta', text: 'a' },
+    })).toBe(true);
+    expect(isAnthropicMessagesFirstOutputToken({
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'thinking_delta', thinking: 'step' },
+    })).toBe(true);
+    expect(isAnthropicMessagesFirstOutputToken({
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'input_json_delta', partial_json: '{"a":' },
+    })).toBe(true);
+    expect(isAnthropicMessagesFirstOutputToken({
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'signature_delta', signature: 'sig' },
+    })).toBe(false);
+    expect(isAnthropicMessagesFirstOutputToken({
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'compaction_delta', content: 'x' },
+    })).toBe(false);
+    expect(isGeminiGenerateContentFirstOutputToken({
+      candidates: [{ content: { parts: [{ text: 'g' }] } }],
+    })).toBe(true);
+    expect(isOpenAIResponsesFirstOutputToken({
+      type: 'response.output_text.delta',
+      sequence_number: 0,
+      item_id: 'i1',
+      output_index: 0,
+      content_index: 0,
+      delta: 'x',
+    })).toBe(true);
+
+    const picker = chatTargetPicker(['anthropicMessages', 'openaiResponses']);
+    expect(picker.canServe({ openaiResponses: {} })).toBe(true);
+    expect(picker.pick({ openaiResponses: {} })).toBe('openaiResponses');
+    expect(picker.canServe({ openaiEmbeddings: {} })).toBe(false);
+
+    const okCount = reshapeTranslatedCountTokens(
+      upstreamOk({ status: 200, headers: [['x-req', '1']] }, { totalTokens: 123 }, 'gemini-key'),
+      {
+        translateError: () => undefined,
+        extractCount: decoded => decoded.totalTokens,
+        encodeCount: count => ({ input_tokens: count }),
+      },
+    );
+    expect(okCount).toEqual(upstreamOk({ status: 200, headers: [['x-req', '1']] }, { input_tokens: 123 }, 'gemini-key'));
+
+    const badCount = reshapeTranslatedCountTokens(
+      upstreamOk({ status: 200, headers: [] }, { totalTokens: 'oops' }),
+      {
+        translateError: () => undefined,
+        extractCount: decoded => decoded.totalTokens,
+        encodeCount: count => ({ input_tokens: count }),
+      },
+    );
+    expect(badCount.ok).toBe(false);
+    if (!badCount.ok && badCount.error.kind === 'http') {
+      expect(badCount.error.head.status).toBe(502);
+    } else {
+      throw new Error('expected 502 http error');
+    }
+
+    const translatedErr = reshapeTranslatedCountTokens(
+      err(jsonUpstreamError('http', 400, { error: { message: 'bad' } })),
+      {
+        translateError: status => ({
+          status,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          body: { type: 'error', error: { message: 'translated-bad' } },
+        }),
+        extractCount: decoded => decoded.totalTokens,
+        encodeCount: count => ({ input_tokens: count }),
+      },
+    );
+    expect(translatedErr.ok).toBe(false);
+    if (!translatedErr.ok && translatedErr.error.kind === 'http') {
+      expect(JSON.parse(new TextDecoder().decode(translatedErr.error.body))).toEqual({
+        type: 'error',
+        error: { message: 'translated-bad' },
+      });
+    } else {
+      throw new Error('expected translated http error');
+    }
+
+    const transportCause = new Error('socket hangup');
+    const transportPassthrough = reshapeTranslatedCountTokens(
+      err({ kind: 'transport', error: transportCause }),
+      {
+        translateError: () => {
+          throw new Error('translateError must not run on transport errors');
+        },
+        extractCount: decoded => decoded.totalTokens,
+        encodeCount: count => ({ input_tokens: count }),
+      },
+    );
+    expect(transportPassthrough).toEqual(err({ kind: 'transport', error: transportCause }));
+  });
+});

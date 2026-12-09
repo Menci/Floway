@@ -1,12 +1,12 @@
 import { gatewayCoreSpaces } from '../../../../common/index.ts';
 import { applyRulesToGeminiGenerateContent } from '../../../common/index.ts';
-import { required } from '@floway-dev/pipeline';
+import { optional, required } from '@floway-dev/pipeline';
 
 export const shapeGeminiGenerateContentCountTokensEgressStage = gatewayCoreSpaces.geminiGenerateContentCountTokens.stage.step({
   name: 'gateway:gemini-generate-content-count-tokens:shape-egress',
   request: {
     needs: {
-      candidate: required,
+      aliasRules: optional,
       payload: required,
     },
     provides: {
@@ -14,8 +14,8 @@ export const shapeGeminiGenerateContentCountTokensEgressStage = gatewayCoreSpace
     },
   },
   execute: async (req, scope) => {
-    if (req.candidate.rules === undefined) return await scope.next(req);
-    const payload = applyRulesToGeminiGenerateContent(req.payload, req.candidate.rules);
+    if (req.aliasRules === undefined) return await scope.next(req);
+    const payload = applyRulesToGeminiGenerateContent(req.payload, req.aliasRules);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

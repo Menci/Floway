@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createAnthropicMessagesBody } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/index.ts';
 import {
+  CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
   type ChatBodyPipeline,
@@ -18,13 +19,11 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import {
   gatewayCoreSpaces,
-  serializeBufferedHttpResponseBody,
-  type GatewayChatCoreOpRequest,
-  type GatewayCoreOpResponse,
   type GatewayServices,
   type HttpPipelineRequest,
   type HttpPipelineResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
+import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
@@ -42,11 +41,9 @@ import {
   type HttpHeaders,
   type LogEntry,
   type Result,
-  type Space,
   type StageScope,
 } from '@floway-dev/pipeline';
 import type {
-  AnthropicMessagesRequest,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
@@ -56,12 +53,14 @@ import type {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOk,
   upstreamOpSpace,
   type FlagDefaults,
-  type HttpResponseHead,
-  type ProtocolError,
+  type UpstreamError,
+  type UpstreamOk,
   type UpstreamOp,
   type UpstreamPipelineMap,
   type UpstreamPlugin,
@@ -109,20 +108,49 @@ const seedUpstream = async (
   });
 };
 
-const stubUnreachablePeerBody = <Op extends 'anthropicMessages' | 'geminiGenerateContent' | 'openaiResponses'>(
-  op: Op,
-  space: Space<GatewayChatCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices>,
-): ChatBodyPipeline<Op> =>
-  space.compose(`test:stub-peer:${op}`, {
+const stubUnreachableAnthropicBody = (): ChatBodyPipeline<'anthropicMessages'> =>
+  gatewayCoreSpaces.anthropicMessages.compose('test:stub-peer:anthropicMessages', {
+    request: CHAT_ANTHROPIC_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
+    stages: [
+      gatewayCoreSpaces.anthropicMessages.stage.terminal({
+        name: 'test:stub-peer:anthropicMessages',
+        request: CHAT_ANTHROPIC_BODY_REQUEST,
+        response: CHAT_BODY_RESPONSE,
+        execute: async () => {
+          throw new Error('Unexpected call to stub peer anthropicMessages');
+        },
+      }),
+    ],
+  });
+
+const stubUnreachableGeminiBody = (): ChatBodyPipeline<'geminiGenerateContent'> =>
+  gatewayCoreSpaces.geminiGenerateContent.compose('test:stub-peer:geminiGenerateContent', {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      space.stage.terminal({
-        name: `test:stub-peer:${op}`,
+      gatewayCoreSpaces.geminiGenerateContent.stage.terminal({
+        name: 'test:stub-peer:geminiGenerateContent',
         request: CHAT_BODY_REQUEST,
         response: CHAT_BODY_RESPONSE,
         execute: async () => {
-          throw new Error(`Unexpected call to stub peer ${op}`);
+          throw new Error('Unexpected call to stub peer geminiGenerateContent');
+        },
+      }),
+    ],
+  });
+
+const stubUnreachableOpenAIResponsesBody = (): ChatBodyPipeline<'openaiResponses'> =>
+  gatewayCoreSpaces.openaiResponses.compose('test:stub-peer:openaiResponses', {
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
+    stages: [
+      gatewayCoreSpaces.openaiResponses.stage.terminal({
+        name: 'test:stub-peer:openaiResponses',
+        request: CHAT_BODY_REQUEST,
+        response: CHAT_BODY_RESPONSE,
+        execute: async () => {
+          throw new Error('Unexpected call to stub peer openaiResponses');
         },
       }),
     ],
@@ -130,12 +158,9 @@ const stubUnreachablePeerBody = <Op extends 'anthropicMessages' | 'geminiGenerat
 
 const makeStubPeerBodies = (overrides: Partial<ChatPeerBodies> = {}): ChatPeerBodies => ({
   openaiChatCompletions: () => { throw new Error('self peer should not be called'); },
-  anthropicMessages: overrides.anthropicMessages
-    ?? (() => stubUnreachablePeerBody('anthropicMessages', gatewayCoreSpaces.anthropicMessages)),
-  geminiGenerateContent: overrides.geminiGenerateContent
-    ?? (() => stubUnreachablePeerBody('geminiGenerateContent', gatewayCoreSpaces.geminiGenerateContent)),
-  openaiResponses: overrides.openaiResponses
-    ?? (() => stubUnreachablePeerBody('openaiResponses', gatewayCoreSpaces.openaiResponses)),
+  anthropicMessages: overrides.anthropicMessages ?? stubUnreachableAnthropicBody,
+  geminiGenerateContent: overrides.geminiGenerateContent ?? stubUnreachableGeminiBody,
+  openaiResponses: overrides.openaiResponses ?? stubUnreachableOpenAIResponsesBody,
 });
 
 const EMPTY_DEFAULT_FLAGS = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
@@ -151,26 +176,29 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
   op: Op,
   handler: (
     req: {
-      readonly 'inbound.headers': HttpHeaders;
+      readonly 'http.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: unknown;
+      readonly anthropicBeta?: readonly string[];
     },
     scope: StageScope<UpstreamServices>,
   ) => Promise<{
-    readonly 'http.head': HttpResponseHead | null;
-    readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
-    readonly usageModelKey?: string;
+    readonly response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
+    readonly 'http.dialStartedAt'?: number;
   }>,
 ) => {
   const space = upstreamOpSpace(op);
+  const requestSpec = op === 'anthropicMessages' || op === 'anthropicMessagesCountTokens'
+    ? UPSTREAM_ANTHROPIC_OPEN_REQUEST
+    : UPSTREAM_OPEN_REQUEST;
   return space.compose(`test:upstream:${op}`, {
-    request: UPSTREAM_PIPELINE_REQUEST,
+    request: requestSpec,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       space.stage.terminal({
         name: `test:upstream:${op}`,
-        request: UPSTREAM_PIPELINE_REQUEST,
+        request: requestSpec,
         response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => await handler(req as never, scope),
       }),
@@ -251,7 +279,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, prompt_cache_hit_tokens: 8, reasoning_tokens: 2 } as never,
           });
         })());
-        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
+        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
       }),
     });
 
@@ -280,6 +308,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       body: jsonBody({ model: 'gpt-5', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     });
     expect(withoutUsage.status).toBe(200);
+    expect('model' in (observedPayloads[0] as unknown as Record<string, unknown>)).toBe(false);
     expect(observedPayloads[0]?.stream_options?.include_usage).toBe(true);
     expect(withoutUsage.bodyText).not.toContain('"choices":[]');
     expect(withoutUsage.bodyText).toContain('data: [DONE]');
@@ -333,7 +362,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } },
           });
         })());
-        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
+        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
       }),
     });
 
@@ -363,7 +392,6 @@ describe('chat/openai-chat-completions pipeline', () => {
   it('applies vendor normalizers (DeepSeek, Qwen, Mistral), role compatibility, prompt_cache_key strip, and affinity round-trip', async () => {
     // Pure unit checks for Qwen & Mistral normalizers
     const qwenOut = normalizeVendorQwenOutbound({
-      model: 'qwen-max',
       messages: [{ role: 'user', content: 'hi' }],
       reasoning_effort: 'none',
     }) as unknown as Record<string, unknown>;
@@ -371,7 +399,6 @@ describe('chat/openai-chat-completions pipeline', () => {
     expect(qwenOut.enable_thinking).toBe(false);
 
     const mistralOut = normalizeVendorMistralOutbound({
-      model: 'mistral-large',
       messages: [{ role: 'user', content: 'hi' }],
       max_completion_tokens: 512,
       metadata: { user_id: 'secret' },
@@ -383,7 +410,6 @@ describe('chat/openai-chat-completions pipeline', () => {
     expect(mistralOut.stream_options).toEqual({ include_usage: true });
 
     const deepseekOut = normalizeVendorDeepSeekOutbound({
-      model: 'deepseek-reasoner',
       messages: [
         { role: 'user', content: 'hi' },
         { role: 'assistant', content: null, reasoning_text: 'thought', reasoning_opaque: 'drop-me' } as never,
@@ -435,7 +461,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             }],
           });
         })());
-        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
+        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
       }),
     });
 
@@ -478,7 +504,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     let observedBeta: readonly string[] | undefined;
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
-        observedBeta = (req.payload as AnthropicMessagesRequest).anthropicBeta;
+        observedBeta = req.anthropicBeta;
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             type: 'message_start',
@@ -516,7 +542,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           });
           yield ok({ type: 'message_stop' });
         })());
-        return { 'http.head': { status: 200, headers: [] }, response: ok(stream) };
+        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
       }),
     });
 
@@ -527,8 +553,8 @@ describe('chat/openai-chat-completions pipeline', () => {
     const peerBodies: ChatPeerBodies = {
       anthropicMessages: () => bodies.anthropic,
       openaiChatCompletions: () => bodies.chat,
-      geminiGenerateContent: () => stubUnreachablePeerBody('geminiGenerateContent', gatewayCoreSpaces.geminiGenerateContent),
-      openaiResponses: () => stubUnreachablePeerBody('openaiResponses', gatewayCoreSpaces.openaiResponses),
+      geminiGenerateContent: stubUnreachableGeminiBody,
+      openaiResponses: stubUnreachableOpenAIResponsesBody,
     };
     bodies.anthropic = createAnthropicMessagesBody({ plugins: [plugin], peerBodies });
     bodies.chat = createOpenAIChatCompletionsBody({ plugins: [plugin], peerBodies });

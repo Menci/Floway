@@ -22,6 +22,7 @@ import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
 import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
 import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
 import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
+import { vertexUpstreamPlugin } from '@floway-dev/upstream-vertex';
 
 // In Node we don't have Workers' executionCtx.waitUntil — there's no request
 // lifecycle to attach background work to — so the resolver fire-and-forgets
@@ -71,6 +72,7 @@ const app = createApp({
     customUpstreamPlugin,
     kimiCodeUpstreamPlugin,
     ollamaUpstreamPlugin,
+    vertexUpstreamPlugin,
   ],
   resolvePipelineBindings: () => pipelineBindings,
 });

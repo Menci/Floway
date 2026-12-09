@@ -9,8 +9,8 @@ import {
   createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
-  GATEWAY_CORE_REQUEST,
+  createRunChatFailoverStage,
+  GATEWAY_ANTHROPIC_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
@@ -20,13 +20,14 @@ import {
   type HttpPipelineRequest,
   type HttpPipelineResponse,
 } from '../../../common/index.ts';
-import { createResolveAffinityStage } from '../../common/index.ts';
-import { analyzeAnthropicMessagesAffinity } from '../lib/affinity.ts';
 import {
-  anthropicMessagesCountTokensTarget,
-  COUNT_TOKENS_TARGET_REQUEST,
-  COUNT_TOKENS_TARGET_RESPONSE,
-} from '../lib/count-tokens.ts';
+  CHAT_ANTHROPIC_BODY_REQUEST,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
+  createResolveAffinityStage,
+} from '../../common/index.ts';
+import { analyzeAnthropicMessagesAffinity } from '../lib/affinity.ts';
+import { anthropicMessagesCountTokensTarget } from '../lib/count-tokens.ts';
 import {
   anthropicMessagesMissingModelError,
   anthropicMessagesRoutingUnavailableError,
@@ -38,41 +39,39 @@ import {
 } from '@floway-dev/pipeline';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { anthropicMessagesCountTokensTarget } from '../lib/count-tokens.ts';
-
 export const createAnthropicMessagesCountTokensEntry = (deps: {
   readonly plugins: readonly UpstreamPlugin[];
 }): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
   const nativeEgress = gatewayCoreSpaces.anthropicMessagesCountTokens.compose('gateway:anthropic-messages-count-tokens:native-egress', {
-    request: COUNT_TOKENS_TARGET_REQUEST,
-    response: COUNT_TOKENS_TARGET_RESPONSE,
+    request: CHAT_ANTHROPIC_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       shapeAnthropicMessagesCountTokensEgressStage,
       createRecordMeteringStage('anthropicMessagesCountTokens', {
         operation: 'chat',
       }),
-      createDispatchUpstreamStage('anthropicMessagesCountTokens', {
-        billable: false,
-      }).to(buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessagesCountTokens')),
+      createDispatchUpstreamStage('anthropicMessagesCountTokens').to(
+        buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessagesCountTokens'),
+      ),
     ],
   });
 
   const translatedGeminiEgress = gatewayCoreSpaces.geminiGenerateContentCountTokens.compose('gateway:anthropic-messages-count-tokens:gemini-egress', {
-    request: COUNT_TOKENS_TARGET_REQUEST,
-    response: COUNT_TOKENS_TARGET_RESPONSE,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       applyAnthropicMessagesCountTokensGeminiRulesStage,
       createRecordMeteringStage('geminiGenerateContentCountTokens', {
         operation: 'chat',
       }),
-      createDispatchUpstreamStage('geminiGenerateContentCountTokens', {
-        billable: false,
-      }).to(buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContentCountTokens')),
+      createDispatchUpstreamStage('geminiGenerateContentCountTokens').to(
+        buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContentCountTokens'),
+      ),
     ],
   });
 
   const core = gatewayCoreSpaces.anthropicMessagesCountTokens.compose('gateway:anthropic-messages-count-tokens:core', {
-    request: GATEWAY_CORE_REQUEST,
+    request: GATEWAY_ANTHROPIC_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       createResolveCandidatesStage('anthropicMessagesCountTokens', {
@@ -83,12 +82,9 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
       }),
       createResolveAffinityStage('anthropicMessagesCountTokens', {
         analyze: (payload, scope) => analyzeAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
-        pickTargetApi: anthropicMessagesCountTokensTarget.pick,
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
-      createRunFailoverStage('anthropicMessagesCountTokens', {
-        source: 'attemptTargets',
-      }),
+      createRunChatFailoverStage('anthropicMessagesCountTokens'),
       routeAnthropicMessagesCountTokensTargetStage.to({
         self: nativeEgress,
         geminiGenerateContent: translatedGeminiEgress,

@@ -15,22 +15,10 @@ export const enterWebSocketCoreStage = openaiResponsesWebSocketEdgeSpace.stage.b
   to: {
     core: {
       space: gatewayCoreSpaces.openaiResponses,
-      request: {
-        consumes: ['http.headers'],
-        provides: {
-          'inbound.headers': required,
-        },
-      },
       response: {
         needs: GATEWAY_CORE_RESPONSE,
       },
     },
   },
-  execute: async (req, scope) => {
-    const { 'http.headers': inboundHeaders, ...rest } = req;
-    return await scope.to.core({
-      ...rest,
-      'inbound.headers': inboundHeaders,
-    });
-  },
+  execute: async (req, scope) => await scope.to.core(req),
 });

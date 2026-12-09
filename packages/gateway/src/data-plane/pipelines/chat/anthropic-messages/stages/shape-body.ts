@@ -8,17 +8,26 @@ export const shapeAnthropicMessagesBodyStage = gatewayCoreSpaces.anthropicMessag
     needs: {
       model: required,
       payload: required,
+      anthropicBeta: required,
     },
     provides: {
       payload: required,
+      anthropicBeta: required,
     },
   },
   execute: async (req, scope) => {
     const shaped = shapeAnthropicMessagesSharedPayload(
       req.payload,
-      req.model.id,
+      req.anthropicBeta,
       req.model.enabledFlags,
     );
-    return await scope.next(shaped === req.payload ? req : { ...req, payload: shaped });
+    if (shaped.payload === req.payload && shaped.anthropicBeta === req.anthropicBeta) {
+      return await scope.next(req);
+    }
+    return await scope.next({
+      ...req,
+      payload: shaped.payload,
+      anthropicBeta: shaped.anthropicBeta,
+    });
   },
 });

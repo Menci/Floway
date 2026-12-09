@@ -1,9 +1,9 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
   gatewayHttpSpaces,
   jsonResponseHeaders,
+  sseHttpBody,
   sseResponseHeaders,
   upstreamStreamErrorToError,
   wrapSseStream,
@@ -30,10 +30,7 @@ import {
   type OpenAIChatCompletionsResultEx,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  jsonProtocolError,
-  sseHttpBody,
-} from '@floway-dev/upstream';
+import { jsonUpstreamError } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME: SseWritableFrame = sseCommentFrame('keepalive');
 const DONE_FRAME: SseWritableFrame = sseFrame('[DONE]');
@@ -73,10 +70,10 @@ const createOpenAIChatCompletionsCollector = (
         dump?.failed(cause);
         return {
           kind: 'error',
-          error: jsonProtocolError(
+          error: jsonUpstreamError(
+            'http',
             502,
             openaiInternalErrorPayload(toInternalDebugError(cause)),
-            'upstream',
           ),
         };
       }
@@ -85,115 +82,105 @@ const createOpenAIChatCompletionsCollector = (
   };
 };
 
-export interface EncodeOpenAIChatCompletionsHttpOptions {
-  readonly keepAliveIntervalMs?: number;
-}
-
-export const createEncodeOpenAIChatCompletionsHttpStage = (
-  options: EncodeOpenAIChatCompletionsHttpOptions = {},
-) => {
-  const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
-
-  return gatewayHttpSpaces.openaiChatCompletions.stage.step({
-    name: 'gateway:openai-chat-completions:encode-http',
-    request: {
-      needs: { delivery: required },
-      consumes: ['delivery'],
+export const encodeOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatCompletions.stage.step({
+  name: 'gateway:openai-chat-completions:encode-http',
+  request: {
+    needs: { delivery: required },
+    consumes: ['delivery'],
+  },
+  response: {
+    needs: {
+      response: required,
     },
-    response: {
-      needs: {
-        'upstream.head': required,
-        response: required,
-      },
-      consumes: ['upstream.head', 'response'],
-      provides: {
-        'http.head': required,
-        'http.body': required,
-      },
+    consumes: ['response'],
+    provides: {
+      'http.head': required,
+      'http.body': required,
     },
-    execute: async (req, scope) => {
-      const { delivery, ...nextReq } = req;
-      const res = await scope.next(nextReq);
-      const { 'upstream.head': upstreamHead, response, ...restRes } = res;
+  },
+  execute: async (req, scope) => {
+    const { delivery, ...nextReq } = req;
+    const res = await scope.next(nextReq);
+    const { response, ...restRes } = res;
 
-      if (!response.ok) {
-        const rendered = renderOpenAIChatCompletionsError(response.error, upstreamHead);
+    if (!response.ok) {
+      const rendered = renderOpenAIChatCompletionsError(response.error);
+      return {
+        ...restRes,
+        'http.head': rendered.head,
+        'http.body': rendered.body,
+      };
+    }
+
+    const { head: upstreamHead, value: stream } = response.value;
+
+    if (!delivery.stream) {
+      const collected = await collectStream(
+        scope,
+        stream,
+        createOpenAIChatCompletionsCollector(scope.services.dump),
+        streamError => {
+          const cause = upstreamStreamErrorToError(streamError);
+          scope.services.dump?.failed(cause);
+          return jsonUpstreamError(
+            'http',
+            502,
+            openaiInternalErrorPayload(toInternalDebugError(cause)),
+          );
+        },
+      );
+      if (!collected.ok) {
+        const rendered = renderOpenAIChatCompletionsError(collected.error);
         return {
           ...restRes,
           'http.head': rendered.head,
           'http.body': rendered.body,
         };
       }
-
-      if (!delivery.stream) {
-        const collected = await collectStream(
-          scope,
-          response.value,
-          createOpenAIChatCompletionsCollector(scope.services.dump),
-          streamError => {
-            const cause = upstreamStreamErrorToError(streamError);
-            scope.services.dump?.failed(cause);
-            return jsonProtocolError(
-              502,
-              openaiInternalErrorPayload(toInternalDebugError(cause)),
-              'upstream',
-            );
-          },
-        );
-        if (!collected.ok) {
-          const rendered = renderOpenAIChatCompletionsError(collected.error, upstreamHead);
-          return {
-            ...restRes,
-            'http.head': rendered.head,
-            'http.body': rendered.body,
-          };
-        }
-        return {
-          ...restRes,
-          'http.head': {
-            status: upstreamHead?.status ?? 200,
-            headers: jsonResponseHeaders(upstreamHead),
-          },
-          'http.body': { kind: 'json', value: collected.value },
-        };
-      }
-
-      const sseStream = wrapSseStream(scope, response.value, () => {
-        let sawErrorEvent = false;
-        return {
-          keepAliveFrame: KEEP_ALIVE_FRAME,
-          keepAliveIntervalMs,
-          panicLogMessage: 'Mid-stream panic while encoding OpenAI Chat Completions SSE response',
-          onEvent: (event, producer) => {
-            const frame = eventFrame(event);
-            producer.services.dump?.frame(frame);
-            if (isOpenAIChatCompletionsErrorEvent(event)) {
-              sawErrorEvent = true;
-              producer.services.dump?.failed('Upstream SSE reported an error');
-            }
-            const sse = openaiChatCompletionsProtocolFrameToSSEFrame(frame, {
-              includeUsageChunk: delivery.includeUsageChunk,
-            });
-            return sse === null ? [] : [sse];
-          },
-          onEof: producer => {
-            if (sawErrorEvent) return [];
-            producer.services.dump?.frame(doneFrame());
-            return [DONE_FRAME];
-          },
-          onStreamError: (streamError, producer) => [encodeOpenAISseFailure(streamError, producer.services.dump)],
-          onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
-        };
-      });
-
       return {
         ...restRes,
         'http.head': {
-          status: upstreamHead?.status ?? 200,
-          headers: sseResponseHeaders(upstreamHead),
+          status: upstreamHead.status,
+          headers: jsonResponseHeaders(upstreamHead),
         },
-        'http.body': sseHttpBody(sseStream),
+        'http.body': { kind: 'json', value: collected.value },
       };
-    },
-  });
-};
+    }
+
+    const sseStream = wrapSseStream(scope, stream, () => {
+      let sawErrorEvent = false;
+      return {
+        keepAliveFrame: KEEP_ALIVE_FRAME,
+        panicLogMessage: 'Mid-stream panic while encoding OpenAI Chat Completions SSE response',
+        onEvent: (event, producer) => {
+          const frame = eventFrame(event);
+          producer.services.dump?.frame(frame);
+          if (isOpenAIChatCompletionsErrorEvent(event)) {
+            sawErrorEvent = true;
+            producer.services.dump?.failed('Upstream SSE reported an error');
+          }
+          const sse = openaiChatCompletionsProtocolFrameToSSEFrame(frame, {
+            includeUsageChunk: delivery.includeUsageChunk,
+          });
+          return sse === null ? [] : [sse];
+        },
+        onEof: producer => {
+          if (sawErrorEvent) return [];
+          producer.services.dump?.frame(doneFrame());
+          return [DONE_FRAME];
+        },
+        onStreamError: (streamError, producer) => [encodeOpenAISseFailure(streamError, producer.services.dump)],
+        onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
+      };
+    });
+
+    return {
+      ...restRes,
+      'http.head': {
+        status: upstreamHead.status,
+        headers: sseResponseHeaders(upstreamHead),
+      },
+      'http.body': sseHttpBody(sseStream),
+    };
+  },
+});

@@ -59,10 +59,9 @@ export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatC
       return badRequestResponse('OpenAI Chat Completions request body must be an object.');
     }
 
-    const payload = parsed as unknown as OpenAIChatCompletionsPayloadEx;
-    const nullableField = payload.prompt_cache_options === null
+    const nullableField = parsed.prompt_cache_options === null
       ? 'prompt_cache_options'
-      : payload.user === null
+      : parsed.user === null
         ? 'user'
         : undefined;
     if (nullableField !== undefined) {
@@ -73,10 +72,13 @@ export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatC
       );
     }
 
-    if (typeof payload.model !== 'string' || payload.model.length === 0) {
+    if (typeof parsed.model !== 'string' || parsed.model.length === 0) {
       scope.services.dump?.error('gateway');
       return badRequestResponse('OpenAI Chat Completions request body must include a model string.');
     }
+
+    const { model: modelId, ...bodyWithoutModel } = parsed;
+    const payload = bodyWithoutModel as unknown as OpenAIChatCompletionsPayloadEx;
 
     return await scope.next({
       ...rest,
@@ -84,7 +86,7 @@ export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatC
         stream: payload.stream === true,
         includeUsageChunk: payload.stream_options?.include_usage === true,
       },
-      modelId: payload.model,
+      modelId,
       payload,
     });
   },

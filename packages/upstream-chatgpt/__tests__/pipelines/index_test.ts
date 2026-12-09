@@ -16,24 +16,34 @@ import type {
   ChatGPTUpstreamState,
 } from '../../src/state.ts';
 import { createUpstreamStateRepoStub } from '../upstream-state-repo.ts';
-import { compile, createHostScope, getHeader, isStream, ok, type HttpHeaders } from '@floway-dev/pipeline';
+import { getHeader, isStream, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesCompactionItemEx,
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { readJsonRequest, testFetcher } from '@floway-dev/test-utils';
 import {
+  readJsonRequest,
+  runPipeline,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  testFetcher,
+} from '@floway-dev/test-utils';
+import {
+  responseHeadOf,
   toUpstreamSnapshot,
-  type UpstreamOp,
+  UpstreamContractError,
+  type HttpCaptureRequest,
+  type UpstreamPipelineMap,
+  type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
   type UpstreamRequestPayload,
   type UpstreamRuntimeRepo,
-  type UpstreamModel,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
+
+type ChatGPTOp = keyof typeof chatgptPipelines;
 
 const upstreamId = 'up_chatgpt_e2e';
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -55,7 +65,7 @@ const activeAccount: ChatGPTAccountCredential = {
   quotaSnapshot: null,
 };
 
-const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord => ({
+const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord & { version: number } => ({
   id: upstreamId,
   kind: 'chatgpt',
   name: 'ChatGPT',
@@ -71,6 +81,7 @@ const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord => ({
   proxyFallbackList: [],
   modelPrefix: null,
   hue: 210,
+  version: 1,
 });
 
 const model = stubUpstreamModel({ id: 'gpt-5.4', upstreamModelId: 'gpt-5.4', display_name: 'gpt-5.4', endpoints: { openaiResponses: {} } });
@@ -101,7 +112,7 @@ const idToken = (planType = 'plus'): string => [
   Buffer.from('signature').toString('base64url'),
 ].join('.');
 
-let currentRecord: UpstreamRecord;
+let currentRecord: UpstreamRecord & { version: number };
 let runtimeRepo: UpstreamRuntimeRepo;
 
 const seedAccount = (overrides: Partial<ChatGPTAccountCredential> = {}): void => {
@@ -124,50 +135,68 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const runOp = async <Op extends UpstreamOp>(
+const runOp = async <Op extends ChatGPTOp>(
   op: Op,
-  args: {
+  args: Omit<UpstreamPipelineRequest<Op>, 'upstream' | 'http.headers'> & {
     readonly headers?: HttpHeaders;
-    readonly model: UpstreamModel;
-    readonly payload: UpstreamRequestPayload<Op>;
+    readonly capturedRequests?: HttpCaptureRequest[];
   },
 ): Promise<{
   readonly response: UpstreamPipelineResponse<Op>;
   readonly events: OpenAIResponsesStreamEventEx[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
-  const pipeline = chatgptPipelines[op];
-  if (pipeline === undefined) throw new Error(`Missing ChatGPT pipeline for ${op}`);
-  const compiled = compile(pipeline);
-  const bg: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: p => { bg.push(p); },
-  });
-
   const events: OpenAIResponsesStreamEventEx[] = [];
-  const call = host.run(compiled, {
-    'inbound.headers': args.headers ?? [],
-    upstream: toUpstreamSnapshot(currentRecord),
-    model: args.model,
-    payload: args.payload,
-  }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
+  const capture = args.capturedRequests === undefined
+    ? undefined
+    : (request: HttpCaptureRequest) => {
+        args.capturedRequests!.push(request);
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      };
 
-  let response!: UpstreamPipelineResponse<Op>;
-  try {
-    response = await call;
-    if (response.response.ok && isStream(response.response.value)) {
-      for await (const item of host.open(response.response.value)) {
-        if (!item.ok) throw new Error(`Stream failed: ${JSON.stringify(item.error)}`);
-        events.push(item.value as OpenAIResponsesStreamEventEx);
-      }
-    }
-  } finally {
-    host.cancel(call);
-    host.close();
-  }
-  const background = await Promise.allSettled(bg);
-  return { response, events, background };
+  const pipelineMap: UpstreamPipelineMap = chatgptPipelines;
+  const pipeline = pipelineMap[op];
+  if (pipeline === undefined) throw new Error(`Missing ChatGPT pipeline for ${op}`);
+  const { headers, capturedRequests: _capturedRequests, ...rest } = args;
+  const request = {
+    ...rest,
+    'http.headers': headers ?? [],
+    upstream: toUpstreamSnapshot(currentRecord),
+  } as UpstreamPipelineRequest<Op>;
+
+  const result = await runPipeline(
+    pipeline,
+    request,
+    stubUpstreamServices({
+      http: {
+        fetcher: () => testFetcher,
+        ...(capture === undefined ? {} : { capture }),
+      },
+      repo: runtimeRepo,
+    }),
+    {
+      onResponse: async (res, host) => {
+        if (res.response.ok && isStream(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.value)) {
+            if (!item.ok) throw new Error(`Stream failed: ${JSON.stringify(item.error)}`);
+            events.push(item.value as OpenAIResponsesStreamEventEx);
+          }
+        }
+      },
+    },
+  );
+
+  return {
+    response: result.response,
+    events,
+    background: result.background,
+  };
 };
 
 const sseResponse = (status = 200): Response => new Response(
@@ -219,11 +248,13 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     seedAccount({ state: 'session_terminated' });
     const { response } = await runOp('openaiResponses', {
       model,
-      payload: { model: model.id, input: [], stream: true },
+      payload: { input: [], stream: true },
     });
-    expect(response['http.head']).toBeNull();
+    expect(response['http.dialStartedAt']).toBeUndefined();
     expect(response.response.ok).toBe(false);
-    if (!response.response.ok) expect(response.response.error.status).toBe(503);
+    if (!response.response.ok && response.response.error.kind === 'http') {
+      expect(response.response.error.head.status).toBe(503);
+    }
   });
 
   test('replaces the same quota family on success while preserving unrelated families', async () => {
@@ -241,7 +272,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
     const { response } = await runOp('openaiResponses', {
       model,
-      payload: { model: model.id, input: [], stream: true },
+      payload: { input: [], stream: true },
     });
     expect(response.response.ok).toBe(true);
     expect(readQuotaEntry()?.premium.data.primary_used_percent).toBe(42);
@@ -279,7 +310,6 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     const { events } = await runOp('openaiResponses', {
       model,
       payload: {
-        model: model.id,
         input: [{ type: 'compaction_trigger' } as unknown as CanonicalOpenAIResponsesInputItem],
         stream: true,
       },
@@ -290,7 +320,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     expect(events[5]).toMatchObject({ type: 'response.completed', response: { ...terminal, output: [item] } });
   });
 
-  test('projects moved Lite top-level fields and tolerates missing SSE content-type', async () => {
+  test('projects moved Lite top-level fields and tolerates missing SSE content-type, while rejecting present text/html with UpstreamContractError (Q3)', async () => {
     const tool = { type: 'function' as const, name: 'lookup', parameters: { type: 'object' } };
     const wireCall = { type: 'function_call' as const, id: 'fc_1', call_id: 'call_1', name: 'lookup', namespace: 'functions', arguments: '{}', status: 'completed' as const, future: 'retained' };
     const opaque = { type: 'reasoning', id: 'rs_opaque', summary: [], encrypted_content: 'opaque+encrypted==' };
@@ -312,7 +342,6 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       model: liteModel,
       headers: [[CHATGPT_RESPONSES_LITE_HEADER, 'false']],
       payload: {
-        model: liteModel.id,
         input: [],
         instructions: 'Base',
         tools: [tool],
@@ -324,7 +353,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     });
 
     expect(response.response.ok).toBe(true);
-    expect(getHeader(response['http.head']?.headers ?? [], CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
+    expect(getHeader(responseHeadOf(response.response)?.headers ?? [], CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
     expect(events[2]).toMatchObject({
       type: 'response.completed',
       response: { ...wireResponse, tools: [tool], instructions: 'Base' },
@@ -341,13 +370,24 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     expect(wireBody.reasoning).toEqual({ effort: 'low', context: 'all_turns' });
     expect(wireBody.client_metadata).toMatchObject({ retained: { future: true } });
     expect(wireBody.client_metadata).not.toHaveProperty(CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY);
+
+    // Present non-SSE media type (e.g. text/html) MUST NOT be overwritten — fails loudly with UpstreamContractError.
+    fetchSpy.mockResolvedValueOnce(new Response('<html>Cloudflare challenge</html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    }));
+    await expect(runOp('openaiResponses', {
+      model,
+      payload: { input: [], stream: true },
+    })).rejects.toBeInstanceOf(UpstreamContractError);
   });
 
-  test.each(['openaiResponses', 'openaiResponsesCompact'] as const)('%s reuses prepared bytes and non-auth headers across 401 retry', async op => {
+  test.each(['openaiResponses', 'openaiResponsesCompact'] as const)('%s reuses prepared bytes and excludes /oauth/token from HTTP capture across 401 retry', async op => {
     const tool = { type: 'function' as const, name: 'lookup', parameters: { type: 'object' } };
     const encodeSpy = vi.spyOn(responsesLite, 'encodeChatGPTResponsesLiteRequest');
     const bodies: string[] = [];
     const headersList: Headers[] = [];
+    const capturedRequests: HttpCaptureRequest[] = [];
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       if (String(url).includes('/oauth/token')) {
         return new Response(JSON.stringify({ access_token: 'at_retry', refresh_token: 'rt_retry', expires_in: 600, id_token: idToken() }));
@@ -363,11 +403,11 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     const { response } = await runOp(op, {
       model: liteModel,
       payload: {
-        model: liteModel.id,
         input: [],
         tools: [tool],
         instructions: 'Base',
       } as unknown as UpstreamRequestPayload<typeof op>,
+      capturedRequests,
     });
 
     expect(response.response.ok).toBe(true);
@@ -383,9 +423,12 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     expect(headersList[1]!.get('authorization')).toBe('Bearer at_retry');
     headersList.forEach(h => h.delete('authorization'));
     expect([...headersList[1]!]).toEqual([...headersList[0]!]);
+    // Only the two data-plane calls enter HTTP capture; `/oauth/token` never leaks into dumps.
+    expect(capturedRequests).toHaveLength(2);
+    expect(capturedRequests.every(req => !req.url.includes('/oauth/token'))).toBe(true);
   });
 
-  test('filters non-allowlisted inbound headers and resolves turn metadata from body before header', async () => {
+  test('ignores unrelated inbound headers (including originator) and resolves turn metadata from body before header', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
     const toolNamespacesInfo = { namespaces: [{ name: 'shell', tools: ['exec'] }] };
     await runOp('openaiResponses', {
@@ -405,7 +448,6 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
         ['x-real-ip', '203.0.113.10'],
       ],
       payload: {
-        model: model.id,
         input: [],
         stream: true,
         client_metadata: {
@@ -451,19 +493,17 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     expect(bodyMeta.tool_namespaces_info).toEqual(toolNamespacesInfo);
   });
 
-  test('loads the active account once per request across build-http-request and authenticate-and-retry', async () => {
+  test('performs strictly 1 DB read on hot path', async () => {
     const getByIdSpy = vi.spyOn(runtimeRepo.upstreams, 'getById');
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
 
     const { response } = await runOp('openaiResponses', {
       model,
-      payload: { model: model.id, input: [], stream: true },
+      payload: { input: [], stream: true },
     });
 
     expect(response.response.ok).toBe(true);
-    // Once in load-active-account and once inside resolveChatGPTAccessToken
-    // (never a duplicate account load in build-http-request + authenticate-and-retry).
-    expect(getByIdSpy).toHaveBeenCalledTimes(2);
+    expect(getByIdSpy).toHaveBeenCalledTimes(1);
   });
 
   test('429 persists ratelimited_until via detach and returns upstream 429', async () => {
@@ -477,9 +517,9 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
 
     const { response } = await runOp('openaiResponses', {
       model,
-      payload: { model: model.id, input: [], stream: true },
+      payload: { input: [], stream: true },
     });
-    expect(response['http.head']?.status).toBe(429);
+    expect(responseHeadOf(response.response)?.status).toBe(429);
     expect(response.response.ok).toBe(false);
     const stored = readQuotaEntry();
     expect(stored?.premium.data.ratelimited_until).toBe(
@@ -501,12 +541,15 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
       payload: { id: 'search-session', commands: { search_query: [{ q: 'Floway' }] } },
     });
 
-    expect(response['http.head']?.status).toBe(200);
-    expect(response.usageModelKey).toBeUndefined();
-    expect(response.response).toEqual(ok({
-      kind: 'json',
-      value: { encrypted_output: null, output: 'Search result', results: [] },
-    }));
+    expect(response.response.ok).toBe(true);
+    if (response.response.ok) {
+      expect(response.response.value.head.status).toBe(200);
+      expect(response.response.value.usageModelKey).toBeUndefined();
+      expect(response.response.value.value).toEqual({
+        kind: 'json',
+        value: { encrypted_output: null, output: 'Search result', results: [] },
+      });
+    }
 
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://chatgpt.com/backend-api/codex/alpha/search');
@@ -532,12 +575,14 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
 
     const { response } = await runOp('openaiImagesGenerations', {
       model: imageModel,
-      payload: { model: imageModel.id, prompt: 'an orange circle' },
+      payload: { prompt: 'an orange circle' },
     });
 
-    expect(response['http.head']).toBeNull();
+    expect(response['http.dialStartedAt']).toBeUndefined();
     expect(response.response.ok).toBe(false);
-    if (!response.response.ok) expect(response.response.error.status).toBe(403);
+    if (!response.response.ok && response.response.error.kind === 'http') {
+      expect(response.response.error.head.status).toBe(403);
+    }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]![0])).toContain('/oauth/token');
   });

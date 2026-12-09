@@ -1,8 +1,8 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
   gatewayHttpSpaces,
   jsonResponseHeaders,
+  sseHttpBody,
   sseResponseHeaders,
   upstreamStreamErrorToError,
   wrapSseStream,
@@ -32,8 +32,7 @@ import {
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import {
-  jsonProtocolError,
-  sseHttpBody,
+  jsonUpstreamError,
   type HttpResponseHead,
 } from '@floway-dev/upstream';
 
@@ -52,7 +51,7 @@ const encodeAnthropicSseFailure = (
 };
 
 const createAnthropicCollector = (
-  head: HttpResponseHead | null,
+  head: HttpResponseHead,
   dump: GatewayServices['dump'],
 ): StreamCollector<AnthropicMessagesStreamEventEx, AnthropicMessagesResult> => {
   const accumulator = createAnthropicMessagesEventAccumulator();
@@ -78,11 +77,11 @@ const createAnthropicCollector = (
         dump?.failed(cause);
         return {
           kind: 'error',
-          error: jsonProtocolError(
+          error: jsonUpstreamError(
+            'http',
             anthropicMessagesErrorHttpStatus(errorEvent),
             errorEvent,
-            'upstream',
-            head?.headers,
+            head.headers,
           ),
         };
       }
@@ -91,10 +90,10 @@ const createAnthropicCollector = (
         dump?.failed(missingError);
         return {
           kind: 'error',
-          error: jsonProtocolError(
+          error: jsonUpstreamError(
+            'http',
             502,
             internalAnthropicMessagesErrorPayload(toInternalDebugError(missingError)),
-            'upstream',
           ),
         };
       }
@@ -103,108 +102,98 @@ const createAnthropicCollector = (
   };
 };
 
-export interface EncodeAnthropicMessagesHttpOptions {
-  readonly keepAliveIntervalMs?: number;
-}
-
-export const createEncodeAnthropicMessagesHttpStage = (
-  options: EncodeAnthropicMessagesHttpOptions = {},
-) => {
-  const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
-
-  return gatewayHttpSpaces.anthropicMessages.stage.step({
-    name: 'gateway:anthropic-messages:encode-http',
-    request: {
-      needs: { delivery: required },
-      consumes: ['delivery'],
+export const encodeAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessages.stage.step({
+  name: 'gateway:anthropic-messages:encode-http',
+  request: {
+    needs: { delivery: required },
+    consumes: ['delivery'],
+  },
+  response: {
+    needs: {
+      response: required,
     },
-    response: {
-      needs: {
-        'upstream.head': required,
-        response: required,
-      },
-      consumes: ['upstream.head', 'response'],
-      provides: {
-        'http.head': required,
-        'http.body': required,
-      },
+    consumes: ['response'],
+    provides: {
+      'http.head': required,
+      'http.body': required,
     },
-    execute: async (req, scope) => {
-      const { delivery, ...nextReq } = req;
-      const res = await scope.next(nextReq);
-      const { 'upstream.head': upstreamHead, response, ...restRes } = res;
+  },
+  execute: async (req, scope) => {
+    const { delivery, ...nextReq } = req;
+    const res = await scope.next(nextReq);
+    const { response, ...restRes } = res;
 
-      if (!response.ok) {
-        const rendered = renderAnthropicMessagesError(response.error, upstreamHead);
+    if (!response.ok) {
+      const rendered = renderAnthropicMessagesError(response.error);
+      return {
+        ...restRes,
+        'http.head': rendered.head,
+        'http.body': rendered.body,
+      };
+    }
+
+    const { head: upstreamHead, value: stream } = response.value;
+
+    if (!delivery.stream) {
+      const collected = await collectStream(
+        scope,
+        stream,
+        createAnthropicCollector(upstreamHead, scope.services.dump),
+        streamError => {
+          const cause = upstreamStreamErrorToError(streamError);
+          scope.services.dump?.failed(cause);
+          return jsonUpstreamError(
+            'http',
+            502,
+            internalAnthropicMessagesErrorPayload(toInternalDebugError(cause)),
+          );
+        },
+      );
+      if (!collected.ok) {
+        const rendered = renderAnthropicMessagesError(collected.error);
         return {
           ...restRes,
           'http.head': rendered.head,
           'http.body': rendered.body,
         };
       }
-
-      if (!delivery.stream) {
-        const collected = await collectStream(
-          scope,
-          response.value,
-          createAnthropicCollector(upstreamHead, scope.services.dump),
-          streamError => {
-            const cause = upstreamStreamErrorToError(streamError);
-            scope.services.dump?.failed(cause);
-            return jsonProtocolError(
-              502,
-              internalAnthropicMessagesErrorPayload(toInternalDebugError(cause)),
-              'upstream',
-            );
-          },
-        );
-        if (!collected.ok) {
-          const rendered = renderAnthropicMessagesError(collected.error, upstreamHead);
-          return {
-            ...restRes,
-            'http.head': rendered.head,
-            'http.body': rendered.body,
-          };
-        }
-        return {
-          ...restRes,
-          'http.head': {
-            status: upstreamHead?.status ?? 200,
-            headers: jsonResponseHeaders(upstreamHead),
-          },
-          'http.body': { kind: 'json', value: collected.value },
-        };
-      }
-
-      const sseStream = wrapSseStream(scope, response.value, () => ({
-        keepAliveFrame: KEEP_ALIVE_FRAME,
-        keepAliveIntervalMs,
-        panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
-        onEvent: (event, producer) => {
-          const frame = eventFrame(event);
-          producer.services.dump?.frame(frame);
-          if (event.type === 'error') {
-            producer.services.dump?.failed('Upstream SSE reported an error');
-          }
-          const sse = anthropicMessagesProtocolFrameToSSEFrame(frame);
-          return sse === null ? [] : [sse];
-        },
-        onStreamError: (streamError, producer) => [
-          encodeAnthropicSseFailure(streamError, frame => producer.services.dump?.frame(frame)),
-        ],
-        onPanic: (panic, producer) => [
-          encodeAnthropicSseFailure(panic, frame => producer.services.dump?.frame(frame)),
-        ],
-      }));
-
       return {
         ...restRes,
         'http.head': {
-          status: upstreamHead?.status ?? 200,
-          headers: sseResponseHeaders(upstreamHead),
+          status: upstreamHead.status,
+          headers: jsonResponseHeaders(upstreamHead),
         },
-        'http.body': sseHttpBody(sseStream),
+        'http.body': { kind: 'json', value: collected.value },
       };
-    },
-  });
-};
+    }
+
+    const sseStream = wrapSseStream(scope, stream, () => ({
+      keepAliveFrame: KEEP_ALIVE_FRAME,
+      panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
+      onEvent: (event, producer) => {
+        const frame = eventFrame(event);
+        producer.services.dump?.frame(frame);
+        if (event.type === 'error') {
+          producer.services.dump?.failed('Upstream SSE reported an error');
+        }
+        const sse = anthropicMessagesProtocolFrameToSSEFrame(frame);
+        return sse === null ? [] : [sse];
+      },
+      onStreamError: (streamError, producer) => [
+        encodeAnthropicSseFailure(streamError, frame => producer.services.dump?.frame(frame)),
+      ],
+      onPanic: (panic, producer) => [
+        encodeAnthropicSseFailure(panic, frame => producer.services.dump?.frame(frame)),
+      ],
+    }));
+
+    return {
+      ...restRes,
+      'http.head': {
+        status: upstreamHead.status,
+        headers: sseResponseHeaders(upstreamHead),
+      },
+      'http.body': sseHttpBody(sseStream),
+    };
+  },
+});

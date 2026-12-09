@@ -1,25 +1,47 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createTestPipelineEnv,
+  makeTestApiKey,
   makeTestCandidate,
   makeTestUpstreamModel,
 } from './test-fixtures.ts';
-import { defineAffinityRequest } from '../../../../src/data-plane/pipelines/chat/common/affinity.ts';
-import { createResolveAffinityStage } from '../../../../src/data-plane/pipelines/chat/common/stages/resolve-affinity.ts';
-import { gatewayCoreSpaces } from '../../../../src/data-plane/pipelines/common/space.ts';
+import {
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
+  sseHttpBody,
+  wrapSseStream,
+} from '../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
+import {
+  GATEWAY_ANTHROPIC_CORE_REQUEST,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
+  type GatewayCoreOpBaseRequest,
+  type GatewayCoreOpResponse,
+  type GatewayServices,
+} from '../../../../src/data-plane/pipelines/common/space.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
 } from '../../../../src/data-plane/pipelines/common/stages/dispatch-upstream.ts';
+import { createEncodeScalarHttpStage } from '../../../../src/data-plane/pipelines/common/stages/encode-scalar-http.ts';
+import { createEnterCoreStage } from '../../../../src/data-plane/pipelines/common/stages/enter-core.ts';
 import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/stages/resolve-candidates.ts';
-import { createRunFailoverStage } from '../../../../src/data-plane/pipelines/common/stages/run-failover.ts';
+import {
+  createRunChatFailoverStage,
+  createRunFailoverStage,
+} from '../../../../src/data-plane/pipelines/common/stages/run-failover.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/data-plane/shared/sse.ts';
+import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import {
   compile,
   createHostScope,
   createStream,
+  defineSpace,
   err,
   isStream,
   ok,
@@ -27,15 +49,22 @@ import {
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { runBranchStageContract, runStepStageContract } from '@floway-dev/pipeline/testing';
+import { sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
+import { ProxyDialError } from '@floway-dev/proxy';
+import { runBranchStageContract, runStepStageContract } from '@floway-dev/test-utils';
 import {
-  jsonProtocolError,
-  UPSTREAM_PIPELINE_REQUEST,
+  jsonUpstreamError,
+  UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UpstreamContractError,
+  upstreamOk,
   upstreamOpSpaces,
   type UpstreamPlugin,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+
+const textDecoder = new TextDecoder();
 
 const customRecord = (id: string): UpstreamRecord => ({
   id,
@@ -61,8 +90,12 @@ const customRecord = (id: string): UpstreamRecord => ({
   state: null,
 });
 
-describe('common routing stages (resolve-candidates, resolve-affinity, failover, dispatch-upstream)', () => {
-  it('resolveCandidates queries gatewayRepo without loading proxy catalog and distinguishes 404 vs 400', async () => {
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('common routing, failover, dispatch, and encoding stages', () => {
+  it('resolveCandidates consumes modelId without loading proxy catalog and distinguishes 404 vs 400', async () => {
     const env = createTestPipelineEnv();
     const listProxiesSpy = vi.spyOn(env.repo.proxies, 'list');
     await saveUpstreamForTest(env.repo.upstreams, customRecord('up_1'));
@@ -72,206 +105,362 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       version: stored.version,
       revision: MODEL_CATALOG_REVISION,
       fetchedAt: Date.now(),
-      models: [{ source: 'auto', model: makeTestUpstreamModel({ id: 'embed-1', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }) }],
+      models: [
+        { source: 'auto', model: makeTestUpstreamModel({ id: 'embed-1', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }) },
+        { source: 'auto', model: makeTestUpstreamModel({ id: 'chat-1', kind: 'chat', endpoints: { openaiChatCompletions: {} } }) },
+      ],
     });
+    const refreshed = (await env.repo.upstreams.getById('up_1'))!;
 
     const space = gatewayCoreSpaces.openaiChatCompletions;
     const stage = createResolveCandidatesStage('openaiChatCompletions', {
       kind: 'chat',
-      missingModelError: model => jsonProtocolError(404, { error: { message: `missing:${model}` } }, 'local'),
-      unsupportedModelError: model => jsonProtocolError(400, { error: { message: `unsupported:${model}` } }, 'local'),
+      missingModelError: model => jsonUpstreamError('rejected', 404, { error: { message: `missing:${model}` } }),
+      unsupportedModelError: model => jsonUpstreamError('rejected', 400, { error: { message: `unsupported:${model}` } }),
     });
 
     const missingResult = await runStepStageContract({
       space,
       stage,
       requestSpec: { modelId: required },
-      responseSpec: { 'http.head': required, response: required },
-      childRequestSpec: { modelId: required, candidates: required },
-      childResponseSpec: { 'http.head': required, response: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { candidates: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { modelId: 'unknown-model' },
       services: env.services,
       allowShortCircuit: true,
       next: async () => { throw new Error('should not call next'); },
     });
     expect(missingResult.response.response.ok).toBe(false);
-    if (!missingResult.response.response.ok) {
-      expect(missingResult.response.response.error.status).toBe(404);
+    if (!missingResult.response.response.ok && missingResult.response.response.error.kind !== 'transport') {
+      expect(missingResult.response.response.error.head.status).toBe(404);
     }
 
     const unsupportedResult = await runStepStageContract({
       space,
       stage,
       requestSpec: { modelId: required },
-      responseSpec: { 'http.head': required, response: required },
-      childRequestSpec: { modelId: required, candidates: required },
-      childResponseSpec: { 'http.head': required, response: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { candidates: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { modelId: 'embed-1' },
       services: env.services,
       allowShortCircuit: true,
       next: async () => { throw new Error('should not call next'); },
     });
     expect(unsupportedResult.response.response.ok).toBe(false);
-    if (!unsupportedResult.response.response.ok) {
-      expect(unsupportedResult.response.response.error.status).toBe(400);
+    if (!unsupportedResult.response.response.ok && unsupportedResult.response.response.error.kind !== 'transport') {
+      expect(unsupportedResult.response.response.error.head.status).toBe(400);
     }
 
-    expect(listProxiesSpy).not.toHaveBeenCalled();
-  });
-
-  it('resolveAffinity analyzes once per request and projects ordered AttemptTargets', async () => {
-    const env = createTestPipelineEnv();
-    const c1 = makeTestCandidate({ upstream: { id: 'up_1' }, model: { id: 'm1' } });
-    const c2 = makeTestCandidate({ upstream: { id: 'up_2' }, model: { id: 'm2' } });
-    let analyzeCalls = 0;
-
-    const space = gatewayCoreSpaces.openaiChatCompletions;
-    const stage = createResolveAffinityStage('openaiChatCompletions', {
-      analyze: async payload => {
-        analyzeCalls += 1;
-        return defineAffinityRequest([], candidate => ({
-          kind: 'accepted',
-          degrades: candidate.upstream.id === 'up_1',
-          preferred: candidate.upstream.id === 'up_2',
-          materialize: () => ({ ...payload, model: `projected:${candidate.upstream.id}` }),
-        }));
-      },
-      pickTargetApi: () => 'openaiChatCompletions',
-      routingUnavailableError: message => jsonProtocolError(400, { error: { message } }, 'local'),
-    });
-
-    let seenTargets: unknown;
-    await runStepStageContract({
+    let sawModelIdInChild = true;
+    const foundResult = await runStepStageContract({
       space,
       stage,
-      requestSpec: { candidates: required, payload: required },
-      responseSpec: { 'http.head': required, response: required },
-      childRequestSpec: { payload: required, attemptTargets: required },
-      childResponseSpec: { 'http.head': required, response: required },
-      request: { candidates: [c1, c2], payload: { model: 'm', messages: [] } },
+      requestSpec: { modelId: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { candidates: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: { modelId: 'chat-1' },
       services: env.services,
       allowShortCircuit: true,
       next: async childReq => {
-        seenTargets = childReq.attemptTargets;
-        return { 'http.head': null, response: err(jsonProtocolError(500, {}, 'upstream')) };
+        sawModelIdInChild = 'modelId' in childReq;
+        expect(childReq.candidates).toHaveLength(1);
+        expect(childReq.candidates[0]!.upstream.version).toBe(refreshed.version);
+        return { response: err(jsonUpstreamError('http', 503, {})) };
       },
     });
-
-    expect(analyzeCalls).toBe(1);
-    const targets = seenTargets as Array<{ candidate: { upstream: { id: string } }; payload: { model: string }; targetApi: string; affinityMatched: boolean }>;
-    expect(targets.map(t => t.candidate.upstream.id)).toEqual(['up_2', 'up_1']);
-    expect(targets[0]!.payload.model).toBe('projected:up_2');
-    expect(targets[0]!.affinityMatched).toBe(true);
-    expect(targets[1]!.affinityMatched).toBe(false);
-    expect(targets[0]!.targetApi).toBe('openaiChatCompletions');
+    expect(foundResult.response.response.ok).toBe(false);
+    expect(sawModelIdInChild).toBe(false);
+    expect(listProxiesSpy).not.toHaveBeenCalled();
   });
 
-  it('failover selects earliest Retry-After, discards losing child calls, and stops immediately on stream', async () => {
-    const env = createTestPipelineEnv();
-    const c1 = makeTestCandidate({ upstream: { id: 'up_1' } });
+  it('runFailover enforces earliest Retry-After, flattens upstream/model/aliasRules, and obeys the full Axis 3 failover/halt/abort matrix', async () => {
+    const c1 = makeTestCandidate({ upstream: { id: 'up_1' }, rules: { reasoning: { effort: 'high' } } });
     const c2 = makeTestCandidate({ upstream: { id: 'up_2' } });
     const c3 = makeTestCandidate({ upstream: { id: 'up_3' } });
 
     const space = gatewayCoreSpaces.openaiChatCompletions;
     const failover = createRunFailoverStage('openaiChatCompletions');
 
-    // Case 1: All fail with Retry-After -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins.
+    // 1. All fail with http errors -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins with exact raw bytes & dump.error('upstream').
+    const dumpTasks: Promise<unknown>[] = [];
+    const baseEnv = createTestPipelineEnv();
+    const dump = new DumpAccumulator(
+      makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
+      new Uint8Array([123, 125]),
+      Date.now(),
+      p => { dumpTasks.push(p); },
+      false,
+      undefined,
+      { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
+    );
+    const envWithDump = createTestPipelineEnv({ repo: baseEnv.repo, dump });
+    const observedRules: Array<unknown> = [];
+
     const allFail = await runStepStageContract({
       space,
       stage: failover,
       requestSpec: { candidates: required },
-      responseSpec: { 'http.head': required, response: required },
-      childRequestSpec: { candidate: required, upstream: required, model: required },
-      childResponseSpec: { 'http.head': required, response: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2, c3] },
-      services: env.services,
-      allowShortCircuit: true,
+      services: envWithDump.services,
       next: async childReq => {
+        expect('candidate' in childReq).toBe(false);
+        observedRules.push(childReq.aliasRules);
         if (childReq.upstream.id === 'up_1') {
           return {
-            'http.head': { status: 429, headers: [['retry-after', '60']] satisfies HttpHeaders },
-            response: err(jsonProtocolError(429, { id: 'c1' }, 'upstream', [['retry-after', '60']])),
+            response: err(jsonUpstreamError('http', 429, { id: 'c1' }, [['retry-after', '60']] satisfies HttpHeaders)),
           };
         }
         if (childReq.upstream.id === 'up_2') {
           return {
-            'http.head': { status: 429, headers: [['retry-after', '5']] satisfies HttpHeaders },
-            response: err(jsonProtocolError(429, { id: 'c2' }, 'upstream', [['retry-after', '5']])),
+            response: err(jsonUpstreamError('http', 429, { id: 'c2' }, [['retry-after', '5']] satisfies HttpHeaders)),
           };
         }
         return {
-          'http.head': { status: 503, headers: [] },
-          response: err(jsonProtocolError(503, { id: 'c3' }, 'upstream')),
+          response: err(jsonUpstreamError('http', 503, { id: 'c3' })),
         };
       },
     });
+    expect(observedRules).toEqual([{ reasoning: { effort: 'high' } }, undefined, undefined]);
     expect(allFail.response.response.ok).toBe(false);
-    if (!allFail.response.response.ok) {
-      expect(allFail.response.response.error.body).toEqual({ kind: 'json', value: { id: 'c2' } });
+    if (!allFail.response.response.ok && allFail.response.response.error.kind === 'http') {
+      expect(textDecoder.decode(allFail.response.response.error.body)).toBe('{"id":"c2"}');
+    } else {
+      throw new Error('expected http error winner');
     }
+    await dump.writeCaptured({ status: 429, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
+    await Promise.allSettled(dumpTasks);
+    expect(baseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'upstream' });
 
-    // Case 2: c1 errors, c2 returns stream -> c3 is never attempted.
-    const attempted: string[] = [];
-    let drainedStreamEvents = 0;
-    await runStepStageContract({
+    // 2. kind: 'rejected' fails over to ok, and stamps 'gateway' on exhaustion.
+    const env = createTestPipelineEnv();
+    const rejectedExhausted = await runStepStageContract({
       space,
       stage: failover,
       requestSpec: { candidates: required },
-      responseSpec: { 'http.head': required, response: required },
-      childRequestSpec: { candidate: required, upstream: required, model: required },
-      childResponseSpec: { 'http.head': required, response: required },
-      request: { candidates: [c1, c2, c3] },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: { candidates: [c1, c2] },
       services: env.services,
-      allowShortCircuit: true,
+      next: async childReq => ({
+        response: err(jsonUpstreamError('rejected', 400, { rejectedBy: childReq.upstream.id })),
+      }),
+    });
+    expect(rejectedExhausted.response.response.ok).toBe(false);
+    if (!rejectedExhausted.response.response.ok && rejectedExhausted.response.response.error.kind === 'rejected') {
+      expect(textDecoder.decode(rejectedExhausted.response.response.error.body)).toBe('{"rejectedBy":"up_2"}');
+    } else {
+      throw new Error('expected rejected winner');
+    }
+
+    // 3. Pre-head transport fails over; wins when no Retry-After HTTP winner and rethrows original error on exhaustion.
+    const transportErr = new Error('tcp connection refused');
+    const preHeadTransportVsNoRetryHttp = runStepStageContract({
+      space,
+      stage: failover,
+      requestSpec: { candidates: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: { candidates: [c1, c2] },
+      services: env.services,
+      next: async childReq => (
+        childReq.upstream.id === 'up_1'
+          ? { response: err(jsonUpstreamError('http', 503, { id: 'c1' })) }
+          : { response: err({ kind: 'transport' as const, error: transportErr }) }
+      ),
+    });
+    await expect(preHeadTransportVsNoRetryHttp).rejects.toBe(transportErr);
+
+    // 4. Pre-head transport loses to an earlier Retry-After HTTP winner.
+    const retryAfterBeatsTransport = await runStepStageContract({
+      space,
+      stage: failover,
+      requestSpec: { candidates: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: { candidates: [c1, c2] },
+      services: env.services,
+      next: async childReq => (
+        childReq.upstream.id === 'up_1'
+          ? { response: err(jsonUpstreamError('http', 429, { id: 'c1' }, [['retry-after', '10']])) }
+          : { response: err({ kind: 'transport' as const, error: transportErr }) }
+      ),
+    });
+    expect(retryAfterBeatsTransport.response.response.ok).toBe(false);
+    if (!retryAfterBeatsTransport.response.response.ok && retryAfterBeatsTransport.response.response.error.kind === 'http') {
+      expect(retryAfterBeatsTransport.response.response.error.head.status).toBe(429);
+    } else {
+      throw new Error('expected 429 winner');
+    }
+
+    // 5. Post-2xx transport (head !== undefined) HALTS failover immediately and rethrows original error.
+    const midBodyErr = new Error('mid-body socket reset');
+    const post2xxAttempted: string[] = [];
+    await expect(runStepStageContract({
+      space,
+      stage: failover,
+      requestSpec: { candidates: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: { candidates: [c1, c2] },
+      services: env.services,
+      next: async childReq => {
+        post2xxAttempted.push(childReq.upstream.id);
+        return {
+          response: err({
+            kind: 'transport' as const,
+            error: midBodyErr,
+            head: { status: 200, headers: [] },
+          }),
+        };
+      },
+    })).rejects.toBe(midBodyErr);
+    expect(post2xxAttempted).toEqual(['up_1']);
+
+    // 6. Thrown ProxyDialError('config') and UpstreamContractError HALT failover immediately.
+    for (const fatalError of [
+      new ProxyDialError('bad proxy config', 'config'),
+      new UpstreamContractError('unexpected non-SSE', { status: 200, contentType: 'text/html', bodySnippet: '<html/>' }),
+    ]) {
+      const fatalAttempted: string[] = [];
+      await expect(runStepStageContract({
+        space,
+        stage: failover,
+        requestSpec: { candidates: required },
+        responseSpec: GATEWAY_CORE_RESPONSE,
+        childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+        childResponseSpec: GATEWAY_CORE_RESPONSE,
+        request: { candidates: [c1, c2] },
+        services: env.services,
+        next: async childReq => {
+          fatalAttempted.push(childReq.upstream.id);
+          throw fatalError;
+        },
+      })).rejects.toBe(fatalError);
+      expect(fatalAttempted).toEqual(['up_1']);
+    }
+
+    // 7. Caller abort stops immediately and throws abort reason (never returns stale error).
+    const abortController = new AbortController();
+    const abortReason = new DOMException('client gone', 'AbortError');
+    const abortAttempted: string[] = [];
+    await expect(runStepStageContract({
+      space,
+      stage: failover,
+      requestSpec: { candidates: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: { candidates: [c1, c2] },
+      services: env.services,
+      signal: abortController.signal,
+      next: async childReq => {
+        abortAttempted.push(childReq.upstream.id);
+        abortController.abort(abortReason);
+        return { response: err(jsonUpstreamError('http', 503, {})) };
+      },
+    })).rejects.toBe(abortReason);
+    expect(abortAttempted).toEqual(['up_1']);
+
+    // 8. Chat failover stage unpacks AttemptTargets cleanly without attemptTarget or candidate keys.
+    const chatFailover = createRunChatFailoverStage('openaiChatCompletions');
+    let drainedEvents = 0;
+    const chatAttempted: string[] = [];
+    await runStepStageContract({
+      space,
+      stage: chatFailover,
+      requestSpec: { attemptTargets: required, payload: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional, payload: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: {
+        attemptTargets: [
+          { candidate: c1, payload: { messages: [{ role: 'user', content: 't1' }] } },
+          { candidate: c2, payload: { messages: [{ role: 'user', content: 't2' }] } },
+          { candidate: c3 },
+        ],
+        payload: { messages: [] },
+      },
+      services: env.services,
       next: async (childReq, childScope) => {
-        attempted.push(childReq.upstream.id);
+        expect('attemptTarget' in childReq).toBe(false);
+        expect('candidate' in childReq).toBe(false);
+        chatAttempted.push(childReq.upstream.id);
         if (childReq.upstream.id === 'up_1') {
-          return {
-            'http.head': { status: 502, headers: [] },
-            response: err(jsonProtocolError(502, { err: 'c1' }, 'upstream')),
-          };
+          expect(childReq.payload.messages).toEqual([{ role: 'user', content: 't1' }]);
+          return { response: err(jsonUpstreamError('http', 502, {})) };
         }
+        expect(childReq.payload.messages).toEqual([{ role: 'user', content: 't2' }]);
         const stream = createStream(childScope, () => (async function* () {
           yield ok({ id: '1', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
         })());
-        return {
-          'http.head': { status: 200, headers: [] },
-          response: ok(stream),
-        };
+        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
       },
       onResponse: async (res, host) => {
         expect(res.response.ok).toBe(true);
-        if (res.response.ok && isStream(res.response.value)) {
-          for await (const item of host.open(res.response.value)) {
-            if (item.ok) drainedStreamEvents += 1;
+        if (res.response.ok && isStream(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.value)) {
+            if (item.ok) drainedEvents += 1;
           }
         }
       },
     });
-    expect(attempted).toEqual(['up_1', 'up_2']);
-    expect(drainedStreamEvents).toBe(1);
+    expect(chatAttempted).toEqual(['up_1', 'up_2']);
+    expect(drainedEvents).toBe(1);
   });
 
-  it('dispatchUpstream routes through dynamic plugin targets and strips usageModelKey on non-billable ops', async () => {
+  it('dispatchUpstream routes single-branch across anthropicBeta, openaiResponsesCompact, and empty targets', async () => {
     const env = createTestPipelineEnv();
     const candidate = makeTestCandidate({ upstream: { id: 'up_custom', kind: 'custom' } });
 
-    const upstreamOpSpace = upstreamOpSpaces.anthropicMessagesCountTokens;
+    const anthropicSpace = upstreamOpSpaces.anthropicMessagesCountTokens;
+    const compactSpace = upstreamOpSpaces.openaiResponsesCompact;
+    let receivedBeta: readonly string[] | undefined;
+
     const mockPlugin: UpstreamPlugin = {
       kind: 'custom',
       defaultFlags: {} as UpstreamPlugin['defaultFlags'],
       pipelines: {
-        anthropicMessagesCountTokens: upstreamOpSpace.compose('mock:count-tokens', {
-          request: UPSTREAM_PIPELINE_REQUEST,
+        anthropicMessagesCountTokens: anthropicSpace.compose('mock:count-tokens', {
+          request: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
           response: UPSTREAM_PIPELINE_RESPONSE,
-          stages: [upstreamOpSpace.stage.terminal({
+          stages: [anthropicSpace.stage.terminal({
             name: 'mock:count-tokens',
-            request: UPSTREAM_PIPELINE_REQUEST,
+            request: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+            response: UPSTREAM_PIPELINE_RESPONSE,
+            execute: async req => {
+              receivedBeta = req.anthropicBeta;
+              return {
+                response: upstreamOk({ status: 200, headers: [] }, { input_tokens: 42 }),
+                'http.dialStartedAt': 100,
+              };
+            },
+          })],
+        }),
+        openaiResponsesCompact: compactSpace.compose('mock:compact', {
+          request: UPSTREAM_OPEN_REQUEST,
+          response: UPSTREAM_PIPELINE_RESPONSE,
+          stages: [compactSpace.stage.terminal({
+            name: 'mock:compact',
+            request: UPSTREAM_OPEN_REQUEST,
             response: UPSTREAM_PIPELINE_RESPONSE,
             execute: async () => ({
-              'http.head': { status: 200, headers: [] },
-              response: ok({ input_tokens: 42 }),
-              usageModelKey: 'should-be-stripped',
+              response: upstreamOk(
+                { status: 200, headers: [] },
+                { id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] },
+                'gpt-compact-key',
+              ),
+              'http.dialStartedAt': 200,
             }),
           })],
         }),
@@ -279,50 +468,223 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       getModels: async () => [],
     };
 
-    const targets = buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens');
-    const gwSpace = gatewayCoreSpaces.anthropicMessagesCountTokens;
-    const pipeline = gwSpace.compose('test:dispatch-upstream', {
-      request: UPSTREAM_PIPELINE_REQUEST,
-      response: { 'http.head': required, response: required },
-      stages: [createDispatchUpstreamStage('anthropicMessagesCountTokens', { billable: false }).to(targets)],
+    // 1. Anthropic count-tokens with flat anthropicBeta + zero-rename enter-core.
+    const anthropicCore = gatewayCoreSpaces.anthropicMessagesCountTokens.compose('test:anthropic-core', {
+      request: GATEWAY_ANTHROPIC_CORE_REQUEST,
+      response: { response: required, 'http.dialStartedAt': optional },
+      stages: [
+        gatewayCoreSpaces.anthropicMessagesCountTokens.stage.step({
+          name: 'test:inject-target',
+          request: {
+            needs: { modelId: required },
+            consumes: ['modelId'],
+            provides: { upstream: required, model: required },
+          },
+          execute: async (req, scope) => {
+            const { modelId: _m, ...rest } = req;
+            return await scope.next({ ...rest, upstream: candidate.upstream, model: candidate.model });
+          },
+        }),
+        createDispatchUpstreamStage('anthropicMessagesCountTokens').to(
+          buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens'),
+        ),
+      ],
     });
 
-    const entry = compile(pipeline);
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const call = host.run(entry, {
-      'inbound.headers': [],
-      upstream: candidate.upstream,
-      model: candidate.model,
-      payload: { body: { model: 'm', max_tokens: 1, messages: [] }, anthropicBeta: [] },
+    const call = host.run(compile(anthropicCore), {
+      'http.headers': [['x-client', 'yes']],
+      modelId: 'claude-3-7',
+      payload: { max_tokens: 1, messages: [] },
+      anthropicBeta: ['context-1m-2025-08-07'],
     }, env.services);
     const res = await call;
     host.cancel(call);
     host.close();
 
-    expect(res.response).toEqual(ok({ input_tokens: 42 }));
-    expect('usageModelKey' in res).toBe(false);
+    expect(receivedBeta).toEqual(['context-1m-2025-08-07']);
+    expect(res.response.ok).toBe(true);
+    if (res.response.ok) {
+      expect(res.response.value.value).toEqual({ input_tokens: 42 });
+    }
+    expect(res['http.dialStartedAt']).toBe(100);
 
-    // Empty plugin map `{}` compiles and returns local 400 in-place.
-    const emptyStage = createDispatchUpstreamStage('openaiEmbeddings', { billable: true });
+    // 2. Split openaiResponsesCompact through enter-core + encode-scalar-http.
+    const compactCore = gatewayCoreSpaces.openaiResponsesCompact.compose('test:compact-core', {
+      request: GATEWAY_CORE_REQUEST,
+      response: GATEWAY_CORE_RESPONSE,
+      stages: [
+        gatewayCoreSpaces.openaiResponsesCompact.stage.step({
+          name: 'test:compact-inject',
+          request: {
+            needs: { modelId: required },
+            consumes: ['modelId'],
+            provides: { upstream: required, model: required },
+          },
+          response: {
+            needs: { response: required, 'http.dialStartedAt': optional },
+            consumes: ['http.dialStartedAt'],
+          },
+          execute: async (req, scope) => {
+            const { modelId: _m, ...rest } = req;
+            const out = await scope.next({ ...rest, upstream: candidate.upstream, model: candidate.model });
+            const { 'http.dialStartedAt': _d, ...clean } = out;
+            return clean;
+          },
+        }),
+        createDispatchUpstreamStage('openaiResponsesCompact').to(
+          buildUpstreamTargetsForOp([mockPlugin], 'openaiResponsesCompact'),
+        ),
+      ],
+    });
+
+    const compactHttp = gatewayHttpSpaces.openaiResponsesCompact.compose('test:compact-http', {
+      request: HTTP_PIPELINE_REQUEST,
+      response: HTTP_PIPELINE_RESPONSE,
+      stages: [
+        gatewayHttpSpaces.openaiResponsesCompact.stage.step({
+          name: 'test:compact-parse',
+          request: {
+            needs: { 'http.url': required, 'http.method': required, 'http.body': required },
+            consumes: ['http.url', 'http.method', 'http.body'],
+            provides: { modelId: required, payload: required },
+          },
+          execute: async (req, scope) => {
+            const { 'http.url': _u, 'http.method': _m, 'http.body': _b, ...rest } = req;
+            return await scope.next({ ...rest, modelId: 'gpt-5', payload: { input: [] } });
+          },
+        }),
+        createEncodeScalarHttpStage('openaiResponsesCompact', { bodyEncoding: 'json' }),
+        createEnterCoreStage('openaiResponsesCompact').to({ core: compactCore }),
+      ],
+    });
+
+    const compactHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const compactCall = compactHost.run(compile(compactHttp), {
+      'http.url': 'https://localhost/v1/responses/compact',
+      'http.method': 'POST',
+      'http.headers': [],
+      'http.body': { kind: 'none' },
+    }, env.services);
+    const compactRes = await compactCall;
+    compactHost.cancel(compactCall);
+    compactHost.close();
+
+    expect(compactRes['http.head'].status).toBe(200);
+    expect(compactRes['http.body']).toEqual({
+      kind: 'json',
+      value: { id: 'cmp_1', object: 'response.compaction', created_at: 1, output: [] },
+    });
+
+    // 3. Empty plugin map returns kind: 'rejected' 400 in-place.
+    const emptyStage = createDispatchUpstreamStage('openaiEmbeddings');
     const emptyResult = await runBranchStageContract({
-      space: gatewayCoreSpaces.openaiEmbeddings,
+      space: defineSpace<
+        GatewayCoreOpBaseRequest<'openaiEmbeddings'>,
+        GatewayCoreOpResponse<'openaiEmbeddings'>,
+        GatewayServices
+      >(),
       stage: emptyStage,
-      requestSpec: UPSTREAM_PIPELINE_REQUEST,
-      responseSpec: { 'http.head': required, response: required, usageModelKey: optional },
+      requestSpec: UPSTREAM_OPEN_REQUEST,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
-        'inbound.headers': [],
+        'http.headers': [],
         upstream: candidate.upstream,
         model: candidate.model,
-        payload: { model: 'm', input: 'hi' },
+        payload: { input: 'hi' },
       },
       services: env.services,
       targets: {},
       allowShortCircuit: true,
     });
     expect(emptyResult.response.response.ok).toBe(false);
-    if (!emptyResult.response.response.ok) {
-      expect(emptyResult.response.response.error.source).toBe('local');
-      expect(emptyResult.response.response.error.status).toBe(400);
+    if (!emptyResult.response.response.ok && emptyResult.response.response.error.kind === 'rejected') {
+      expect(emptyResult.response.response.error.head.status).toBe(400);
+    } else {
+      throw new Error('expected rejected 400');
     }
+  });
+
+  it('wrapSseStream emits keep-alive via fake timers and never emits onEof/onPanic when disposed mid-pull', async () => {
+    vi.useFakeTimers();
+    const env = createTestPipelineEnv();
+    let eofCalls = 0;
+    let panicCalls = 0;
+    const releaseSecondPull: { fn?: () => void } = {};
+
+    const space = gatewayHttpSpaces.openaiChatCompletions;
+    const pipeline = space.compose('test:sse-dispose', {
+      request: HTTP_PIPELINE_REQUEST,
+      response: HTTP_PIPELINE_RESPONSE,
+      stages: [space.stage.terminal({
+        name: 'test:sse-stream',
+        response: HTTP_PIPELINE_RESPONSE,
+        execute: async (_req, scope) => {
+          const upstreamStream = createStream<ReturnType<typeof ok<string>>, typeof scope>(scope, producer => (async function* () {
+            yield ok('hello');
+            await new Promise<void>(resolve => {
+              releaseSecondPull.fn = resolve;
+              producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
+            });
+          })());
+          const wrapped = wrapSseStream(scope, upstreamStream, () => ({
+            keepAliveFrame: sseCommentFrame('keepalive'),
+            panicLogMessage: 'test panic',
+            onEvent: value => [sseFrame(value)],
+            onEof: () => {
+              eofCalls += 1;
+              return [sseFrame('[DONE]')];
+            },
+            onStreamError: () => [],
+            onPanic: () => {
+              panicCalls += 1;
+              return [];
+            },
+          }));
+          return {
+            'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+            'http.body': sseHttpBody(wrapped),
+          };
+        },
+      })],
+    });
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const call = host.run(compile(pipeline), {
+      'http.url': 'http://localhost/v1/chat/completions',
+      'http.method': 'POST',
+      'http.headers': [],
+      'http.body': { kind: 'none' },
+    }, env.services);
+    const res = await call;
+    if (res['http.body'].kind !== 'sse') throw new Error('expected sse body');
+    const reader = host.open(res['http.body'].stream);
+
+    const first = await reader.next();
+    expect(first.done).toBe(false);
+    if (!first.done && first.value.ok) {
+      expect(first.value.value).toEqual(sseFrame('hello'));
+    }
+
+    // Advance fake timers past keep-alive interval while upstream is quiet.
+    const keepAlivePromise = reader.next();
+    await vi.advanceTimersByTimeAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+    const keepAliveStep = await keepAlivePromise;
+    expect(keepAliveStep.done).toBe(false);
+    if (!keepAliveStep.done && keepAliveStep.value.ok) {
+      expect(keepAliveStep.value.value).toEqual(sseCommentFrame('keepalive'));
+    }
+
+    // Start another pull and dispose mid-pull without aborting host signal.
+    const pendingPull = reader.next();
+    reader.discard();
+    releaseSecondPull.fn?.();
+    await pendingPull.catch(() => {});
+
+    host.cancel(call);
+    host.close();
+
+    expect(eofCalls).toBe(0);
+    expect(panicCalls).toBe(0);
   });
 });

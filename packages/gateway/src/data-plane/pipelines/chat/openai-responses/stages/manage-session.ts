@@ -4,14 +4,14 @@ import {
   prepareSessionInput,
   wrapOpenAIResponsesSessionOutputStream,
 } from '../lib/session.ts';
-import { err, ok, required } from '@floway-dev/pipeline';
+import { err, required } from '@floway-dev/pipeline';
+import { upstreamOk } from '@floway-dev/upstream';
 
 export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses.stage.step({
   name: 'gateway:openai-responses:manage-session',
   request: {
     needs: {
       payload: required,
-      delivery: required,
     },
     provides: {
       payload: required,
@@ -19,7 +19,6 @@ export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses
   },
   response: {
     needs: {
-      'upstream.head': required,
       response: required,
     },
     provides: {
@@ -27,7 +26,6 @@ export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses
     },
   },
   shortCircuit: {
-    'upstream.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -35,7 +33,6 @@ export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses
     const prepared = await prepareSessionInput(originalPayload, scope.services, undefined);
     if (!prepared.ok) {
       return {
-        'upstream.head': null,
         response: err(prepared.error),
       };
     }
@@ -46,15 +43,20 @@ export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses
     });
     if (!res.response.ok) return res;
 
+    const { head, value: stream, usageModelKey } = res.response.value;
     return {
       ...res,
-      response: ok(wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
-        store: prepared.prepared.store,
-        wsSession: undefined,
-        responseId: createOpenAIResponsesResponseId(),
-        originalRequest: originalPayload,
-        createdAt: req.delivery.createdAt,
-      })),
+      response: upstreamOk(
+        head,
+        wrapOpenAIResponsesSessionOutputStream(scope, stream, {
+          store: prepared.prepared.store,
+          wsSession: undefined,
+          responseId: createOpenAIResponsesResponseId(),
+          originalRequest: originalPayload,
+          createdAt: Math.floor(scope.services.startedAt / 1000),
+        }),
+        usageModelKey,
+      ),
     };
   },
 });

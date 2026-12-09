@@ -1,32 +1,42 @@
 import { describe, expect, test } from 'vitest';
 
-import { azureUpstreamPlugin, parseAzureUpstreamConfig } from '../src/index.ts';
-import { anthropicHeaders, openAiHeaders } from '../src/pipelines/index.ts';
+import { azureUpstreamPlugin } from '../src/index.ts';
+import { azurePipelines } from '../src/pipelines/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import {
-  compile,
-  createHostScope,
+  defineSpace,
+  dynamic,
   getHeader,
-  isSecret,
   isStream,
-  ok,
   type HostScope,
   type HttpHeaders,
+  type Pipeline,
 } from '@floway-dev/pipeline';
-import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
-import { jsonResponse, sseResponse } from '@floway-dev/test-utils';
+import {
+  jsonResponse,
+  runPipeline,
+  sseResponse,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+} from '@floway-dev/test-utils';
 import {
   hasFlag,
   toUpstreamSnapshot,
+  UPSTREAM_OPEN_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type UpstreamModelConfig,
-  type UpstreamOp,
   type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
+  type UpstreamRequest,
+  type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
-import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
+
+type AzureOp = keyof typeof azurePipelines;
+type AzureDirectRequest<Op extends AzureOp> =
+  (typeof azurePipelines)[Op] extends Pipeline<infer Req, any, any> ? Req : never;
 
 const defaultAzureModels: UpstreamModelConfig[] = [
   {
@@ -45,7 +55,7 @@ const defaultAzureModels: UpstreamModelConfig[] = [
   },
 ];
 
-const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
+const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord & { readonly version: number } => {
   const config = {
     endpoint: 'https://example.openai.azure.com',
     apiKey: 'az-key',
@@ -55,6 +65,7 @@ const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
   return {
     id: 'up_azure',
     kind: 'azure',
+    version: 1,
     name: 'Azure Resource',
     enabled: true,
     usageRefreshIntervalMinutes: 0,
@@ -72,51 +83,44 @@ const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
   };
 };
 
-const runAzurePipeline = async <Op extends UpstreamOp>(
+const runAzurePipeline = async <Op extends AzureOp>(
   op: Op,
-  req: UpstreamPipelineRequest<Op>,
+  req: AzureDirectRequest<Op>,
   fetcher: Fetcher,
   onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineResponse<Op>> => {
-  const pipeline = azureUpstreamPlugin.pipelines[op];
-  expect(pipeline).toBeDefined();
-  const compiled = compile(pipeline!);
-  const bgTasks: Promise<unknown>[] = [];
-  const controller = new AbortController();
-  const host = createHostScope({
-    signal: controller.signal,
-    waitUntil: promise => {
-      bgTasks.push(promise);
-    },
-  });
-  const services: UpstreamServices = stubUpstreamServices({ inferenceFetcher: () => fetcher });
-
-  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
-  let res!: UpstreamPipelineResponse<Op>;
-  let completed = false;
-  try {
-    call = host.run(compiled, req, services);
-    res = await call;
-    if (onResponse !== undefined) await onResponse(res, host);
-    completed = true;
-  } finally {
-    if (call !== null) host.cancel(call);
-    if (completed) {
-      host.close();
-    } else {
-      try {
-        host.close();
-      } catch {
-        // Preserve original test failure.
-      }
-    }
-  }
-  const background = await Promise.allSettled(bgTasks);
-  expect(background.every(item => item.status === 'fulfilled')).toBe(true);
-  return res;
+  const pipeline = azurePipelines[op] as Pipeline<
+    AzureDirectRequest<Op>,
+    UpstreamPipelineResponse<Op>,
+    UpstreamServices
+  >;
+  const result = await runPipeline(
+    pipeline,
+    req,
+    stubUpstreamServices({ http: { fetcher: () => fetcher } }),
+    onResponse === undefined ? {} : { onResponse },
+  );
+  expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
+  return result.response;
 };
 
 describe('azureUpstreamPlugin', () => {
+  test('exposes all 11 Azure pipelines on azureUpstreamPlugin.pipelines', () => {
+    expect(Object.keys(azureUpstreamPlugin.pipelines).sort()).toEqual([
+      'anthropicMessages',
+      'anthropicMessagesCountTokens',
+      'decision',
+      'openaiAudioTranscriptions',
+      'openaiChatCompletions',
+      'openaiCompletions',
+      'openaiEmbeddings',
+      'openaiImagesEdits',
+      'openaiImagesGenerations',
+      'openaiResponses',
+      'openaiResponsesCompact',
+    ]);
+  });
+
   test('projects configured models into upstream models with array enabledFlags', async () => {
     const record = azureRecord({ flagOverrides: { 'vendor-qwen': true } });
     const models = await azureUpstreamPlugin.getModels(record, {
@@ -155,7 +159,60 @@ describe('azureUpstreamPlugin', () => {
     expect(models[0]!.limits.max_context_window_tokens).toBe(128000);
   });
 
-  test('sends upstream model ids, api-key headers, drops arbitrary inbound headers, and fills empty namespace descriptions', async () => {
+  test('contravariant closed-header dispatch via dynamic branch drops inbound http.headers structurally', async () => {
+    const record = azureRecord();
+    const snapshot = toUpstreamSnapshot(record);
+    const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: defaultAzureModels,
+    });
+
+    const callerSpace = defineSpace<
+      UpstreamRequest<'openaiEmbeddings'>,
+      UpstreamResponse<'openaiEmbeddings'>,
+      UpstreamServices
+    >();
+    const dispatchBranch = callerSpace.stage.branch({
+      name: 'test:dispatch-upstream',
+      request: UPSTREAM_OPEN_REQUEST,
+      to: dynamic({}),
+      execute: async (req, scope) => await scope.to.azure!(req),
+    });
+    const callerPipeline = callerSpace.compose('test:caller', {
+      request: UPSTREAM_OPEN_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [dispatchBranch.to({ azure: azureUpstreamPlugin.pipelines.openaiEmbeddings! })],
+    });
+
+    let seenHeaders: Headers | undefined;
+    const inboundHeaders: HttpHeaders = [['x-client-leak', 'must-not-forward']];
+    const req: UpstreamPipelineRequest<'openaiEmbeddings'> = {
+      'http.headers': inboundHeaders,
+      upstream: snapshot,
+      model: upstreamModel!,
+      payload: { input: 'hello' },
+    };
+
+    const result = await runPipeline(
+      callerPipeline,
+      req,
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async (_url, init) => {
+            seenHeaders = new Headers(init.headers);
+            return jsonResponse({ object: 'list', data: [], model: 'gpt-prod' });
+          },
+        },
+      }),
+    );
+
+    expect(result.response.response.ok).toBe(true);
+    expect(seenHeaders?.get('api-key')).toBe('az-key');
+    expect(seenHeaders?.get('x-client-leak')).toBeNull();
+  });
+
+  test('sends upstream model ids, api-key headers, and fills empty namespace descriptions', async () => {
     const record = azureRecord();
     const snapshot = toUpstreamSnapshot(record);
     const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
@@ -164,7 +221,6 @@ describe('azureUpstreamPlugin', () => {
       manualModels: defaultAzureModels,
     });
     const seen: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
-    const inboundHeaders: HttpHeaders = [['x-client-leak', 'must-not-forward']];
 
     const fetcher: Fetcher = async (url, init) => {
       const headers = new Headers(init.headers);
@@ -187,30 +243,28 @@ describe('azureUpstreamPlugin', () => {
     const chatRes = await runAzurePipeline(
       'openaiChatCompletions',
       {
-        'inbound.headers': inboundHeaders,
         upstream: snapshot,
         model: upstreamModel!,
-        payload: { model: 'gpt-public', messages: [{ role: 'user', content: 'hello' }] },
+        payload: { messages: [{ role: 'user', content: 'hello' }] },
       },
       fetcher,
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value)) {
+        expect(res.response.value.usageModelKey).toBeUndefined();
+        for await (const item of host.open(res.response.value.value)) {
           expect(item.ok).toBe(true);
         }
       },
     );
-    expect('usageModelKey' in chatRes).toBe(false);
+    expect(typeof chatRes['http.dialStartedAt']).toBe('number');
 
     await runAzurePipeline(
       'openaiResponses',
       {
-        'inbound.headers': inboundHeaders,
         upstream: snapshot,
         model: upstreamModel!,
         payload: {
-          model: 'gpt-public',
           input: [{
             type: 'additional_tools',
             role: 'developer',
@@ -227,7 +281,7 @@ describe('azureUpstreamPlugin', () => {
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value)) {
+        for await (const item of host.open(res.response.value.value)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -236,14 +290,16 @@ describe('azureUpstreamPlugin', () => {
     const embRes = await runAzurePipeline(
       'openaiEmbeddings',
       {
-        'inbound.headers': inboundHeaders,
         upstream: snapshot,
         model: upstreamModel!,
-        payload: { model: 'gpt-public', input: 'hello' },
+        payload: { input: 'hello' },
       },
       fetcher,
     );
-    expect(embRes.response).toEqual(ok({ object: 'list', data: [], model: 'gpt-prod' }));
+    expect(embRes.response.ok).toBe(true);
+    if (embRes.response.ok) {
+      expect(embRes.response.value.value).toEqual({ object: 'list', data: [], model: 'gpt-prod' });
+    }
 
     expect(seen.map(item => item.url)).toEqual([
       'https://example.openai.azure.com/openai/v1/chat/completions',
@@ -251,9 +307,10 @@ describe('azureUpstreamPlugin', () => {
       'https://example.openai.azure.com/openai/v1/embeddings',
     ]);
     expect(seen.map(item => item.body.model)).toEqual(['gpt-prod', 'gpt-prod', 'gpt-prod']);
+    expect(seen[0]!.body.stream).toBe(true);
+    expect(seen[1]!.body.stream).toBe(true);
     for (const item of seen) {
       expect(item.headers.get('api-key')).toBe('az-key');
-      expect(item.headers.get('x-client-leak')).toBeNull();
     }
     const responsesInput = (seen[1]!.body.input as Array<{ tools: Array<{ description: string }> }>)[0]!;
     expect(responsesInput.tools[0]!.description).toBe('Tools in the functions namespace.');
@@ -274,16 +331,15 @@ describe('azureUpstreamPlugin', () => {
     await runAzurePipeline(
       'openaiChatCompletions',
       {
-        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
-        payload: { model: 'gpt-public', messages: [{ role: 'user', content: 'hi' }], n: 2 },
+        payload: { messages: [{ role: 'user', content: 'hi' }], n: 2 },
       },
       fetcher,
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value)) {
+        for await (const item of host.open(res.response.value.value)) {
           if (!item.ok) errors.push(item.error.kind);
         }
       },
@@ -291,43 +347,80 @@ describe('azureUpstreamPlugin', () => {
     expect(errors).toEqual(['incomplete']);
   });
 
-  test('preserves compact upstream errors through the OpenAI Responses pipeline', async () => {
+  test('openaiResponsesCompact projects payload via toCompactPayloadShape, fills namespace descriptions, and preserves upstream errors', async () => {
     const record = azureRecord();
     const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
     });
-    const fetcher: Fetcher = async () => new Response('{"error":"upstream rejected the request"}', {
-      status: 418,
-      headers: { 'content-type': 'application/json', 'x-upstream-error': 'compact' },
-    });
 
-    const res = await runAzurePipeline(
+    let observedUrl = '';
+    let observedBody: Record<string, unknown> | undefined;
+    const okRes = await runAzurePipeline(
       'openaiResponsesCompact',
       {
-        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
-        payload: { model: 'gpt-public', input: [{ type: 'message', role: 'user', content: 'hello' }] },
+        payload: {
+          tools: [{ type: 'namespace', name: 'top_ns', description: '', tools: [] }],
+          temperature: 0.5,
+          store: true,
+          instructions: 'keep short',
+          input: [{
+            type: 'tool_search_output',
+            call_id: 'c1',
+            tools: [{ type: 'namespace', name: 'search_ns', description: '', tools: [] }],
+          }],
+        },
       },
-      fetcher,
+      async (url, init) => {
+        observedUrl = url;
+        observedBody = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+        return jsonResponse({ id: 'cmp_1', object: 'response.compaction', output: [] });
+      },
     );
 
-    expect(res['http.head']?.status).toBe(418);
-    expect(getHeader(res['http.head']!.headers, 'x-upstream-error')).toBe('compact');
-    expect(res.response.ok).toBe(false);
-    if (!res.response.ok) {
-      expect(res.response.error.source).toBe('upstream');
-      expect(res.response.error.status).toBe(418);
-      expect(res.response.error.body).toEqual({
-        kind: 'json',
-        value: { error: 'upstream rejected the request' },
-      });
+    expect(observedUrl).toBe('https://example.openai.azure.com/openai/v1/responses/compact');
+    expect(observedBody).toEqual({
+      model: 'gpt-prod',
+      instructions: 'keep short',
+      input: [{
+        type: 'tool_search_output',
+        call_id: 'c1',
+        tools: [{ type: 'namespace', name: 'search_ns', description: 'Tools in the search_ns namespace.', tools: [] }],
+      }],
+    });
+    expect(okRes.response.ok).toBe(true);
+    if (okRes.response.ok) {
+      expect(okRes.response.value.value).toEqual({ id: 'cmp_1', object: 'response.compaction', output: [] });
+    }
+
+    const errRes = await runAzurePipeline(
+      'openaiResponsesCompact',
+      {
+        upstream: toUpstreamSnapshot(record),
+        model: upstreamModel!,
+        payload: { input: [{ type: 'message', role: 'user', content: 'hello' }] },
+      },
+      async () => new Response('{"error":"upstream rejected the request"}', {
+        status: 418,
+        headers: { 'content-type': 'application/json', 'x-upstream-error': 'compact' },
+      }),
+    );
+
+    expect(errRes.response.ok).toBe(false);
+    if (!errRes.response.ok) {
+      expect(errRes.response.error.kind).toBe('http');
+      if (errRes.response.error.kind === 'http') {
+        expect(errRes.response.error.head.status).toBe(418);
+        expect(getHeader(errRes.response.error.head.headers, 'x-upstream-error')).toBe('compact');
+        expect(new TextDecoder().decode(errRes.response.error.body)).toBe('{"error":"upstream rejected the request"}');
+      }
     }
   });
 
-  test('supports native Azure Anthropic Messages and count_tokens omitting usageModelKey', async () => {
+  test('supports native Azure Anthropic Messages and count_tokens with flat anthropicBeta', async () => {
     const record = azureRecord({
       config: {
         endpoint: 'https://example.services.ai.azure.com/anthropic/v1',
@@ -360,43 +453,40 @@ describe('azureUpstreamPlugin', () => {
       return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
     };
 
-    const messagesRes = await runAzurePipeline(
+    await runAzurePipeline(
       'anthropicMessages',
       {
-        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
-        payload: {
-          body: { model: 'claude-public', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
-          anthropicBeta: ['context-1m'],
-        },
+        payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
+        anthropicBeta: ['context-1m'],
       },
       fetcher,
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value)) {
+        expect(res.response.value.usageModelKey).toBeUndefined();
+        for await (const item of host.open(res.response.value.value)) {
           expect(item.ok).toBe(true);
         }
       },
     );
-    expect('usageModelKey' in messagesRes).toBe(false);
 
     const countRes = await runAzurePipeline(
       'anthropicMessagesCountTokens',
       {
-        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
-        payload: {
-          body: { model: 'claude-public', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
-          anthropicBeta: ['context-1m', 'advanced-tool-use'],
-        },
+        payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
+        anthropicBeta: ['context-1m', 'advanced-tool-use'],
       },
       fetcher,
     );
-    expect(countRes.response).toEqual(ok({ input_tokens: 10 }));
-    expect('usageModelKey' in countRes).toBe(false);
+    expect(countRes.response.ok).toBe(true);
+    if (countRes.response.ok) {
+      expect(countRes.response.value.value).toEqual({ input_tokens: 10 });
+      expect(countRes.response.value.usageModelKey).toBeUndefined();
+    }
 
     expect(seen).toEqual([
       {
@@ -448,7 +538,6 @@ describe('azureUpstreamPlugin', () => {
     const res = await runAzurePipeline(
       'openaiImagesEdits',
       {
-        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: {
@@ -462,8 +551,11 @@ describe('azureUpstreamPlugin', () => {
       fetcher,
     );
 
-    expect(res['http.head']?.status).toBe(200);
-    expect(res.response.ok && !isStream(res.response.value)).toBe(true);
+    expect(res.response.ok).toBe(true);
+    if (res.response.ok) {
+      expect(res.response.value.head.status).toBe(200);
+      expect(isStream(res.response.value.value)).toBe(false);
+    }
     expect(observedUrl).toBe('https://example.openai.azure.com/openai/v1/images/edits?api-version=preview');
     expect(observedForm?.get('model')).toBe('gpt-image-2');
     expect(observedForm?.get('prompt')).toBe('replace sky');
@@ -496,7 +588,6 @@ describe('azureUpstreamPlugin', () => {
     const bytesRes = await runAzurePipeline(
       'openaiAudioTranscriptions',
       {
-        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: {
@@ -513,17 +604,22 @@ describe('azureUpstreamPlugin', () => {
       'https://example.openai.azure.com/openai/deployments/transcribe%20deployment/audio/transcriptions?api-version=2025-04-01-preview',
     );
     expect(observedForm?.get('model')).toBeNull();
-    expect(bytesRes.response).toEqual(ok({ kind: 'text', text: 'hello world' }));
+    expect(bytesRes.response.ok).toBe(true);
+    if (bytesRes.response.ok) {
+      expect(bytesRes.response.value.value).toEqual({ kind: 'text', text: 'hello world' });
+    }
 
     const events: string[] = [];
     await runAzurePipeline(
       'openaiAudioTranscriptions',
       {
-        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: {
-          entries: [{ name: 'file', value: { name: 'clip.wav', mediaType: 'audio/wav', bytes: new Uint8Array([9, 8]) } }],
+          entries: [
+            { name: 'file', value: { name: 'clip.wav', mediaType: 'audio/wav', bytes: new Uint8Array([9, 8]) } },
+            { name: 'stream', value: 'true' },
+          ],
         },
       },
       async () => sseResponse(
@@ -531,9 +627,9 @@ describe('azureUpstreamPlugin', () => {
         + 'event: transcript.text.done\ndata: {"type":"transcript.text.done","text":"hi"}\n\n',
       ),
       async (res, host) => {
-        expect(res.response.ok && isStream(res.response.value)).toBe(true);
-        if (!res.response.ok || !isStream(res.response.value)) return;
-        for await (const item of host.open(res.response.value)) {
+        expect(res.response.ok && isStream(res.response.value.value)).toBe(true);
+        if (!res.response.ok || !isStream(res.response.value.value)) return;
+        for await (const item of host.open(res.response.value.value)) {
           expect(item.ok).toBe(true);
           if (item.ok) events.push(item.value.event.type);
         }
@@ -564,7 +660,6 @@ describe('azureUpstreamPlugin', () => {
     const res = await runAzurePipeline(
       'decision',
       {
-        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: parseDecisionRequest('typesafe-systemone', {
@@ -582,31 +677,11 @@ describe('azureUpstreamPlugin', () => {
     expect(observedUrl).toBe('https://example.services.ai.azure.com/v1/systemone');
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
-      expect(res.response.value.kind).toBe('json');
-      if (res.response.value.kind === 'json') {
-        expect(JSON.stringify(res.response.value.value)).toBe(rawBody);
+      expect(res.response.value.value.kind).toBe('json');
+      if (res.response.value.value.kind === 'json') {
+        expect(JSON.stringify(res.response.value.value.value)).toBe(rawBody);
       }
     }
-  });
-
-  test('wraps Azure OpenAI api-key and Anthropic x-api-key in Secret while keeping protocol headers plain', () => {
-    const config = parseAzureUpstreamConfig({
-      endpoint: 'https://example.openai.azure.com',
-      apiKey: 'az-secret-key',
-    });
-
-    const oai = openAiHeaders(config);
-    const oaiKey = oai.find(([name]) => name.toLowerCase() === 'api-key')?.[1];
-    expect(isSecret(oaiKey)).toBe(true);
-    expect(unwrapSecret(oaiKey!)).toBe('az-secret-key');
-    expect(getHeader(oai, 'content-type')).toBe('application/json');
-
-    const ant = anthropicHeaders(config, ['context-1m']);
-    const antKey = ant.find(([name]) => name.toLowerCase() === 'x-api-key')?.[1];
-    expect(isSecret(antKey)).toBe(true);
-    expect(unwrapSecret(antKey!)).toBe('az-secret-key');
-    expect(getHeader(ant, 'anthropic-version')).toBeDefined();
-    expect(getHeader(ant, 'anthropic-beta')).toBe('context-1m');
   });
 
   test('openaiCompletions supports stream and json responses, and openaiImagesGenerations appends api-version=preview', async () => {
@@ -624,23 +699,23 @@ describe('azureUpstreamPlugin', () => {
 
     const jsonCompletion = await runAzurePipeline(
       'openaiCompletions',
-      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'hi' } },
+      { upstream: snapshot, model: model!, payload: { prompt: 'hi' } },
       async () => jsonResponse({ id: 'cmpl-1', object: 'text_completion', created: 1, model: 'gpt-prod', choices: [] }),
     );
-    expect(jsonCompletion.response.ok && !isStream(jsonCompletion.response.value)).toBe(true);
+    expect(jsonCompletion.response.ok && !isStream(jsonCompletion.response.value.value)).toBe(true);
 
     const streamChunks: string[] = [];
     await runAzurePipeline(
       'openaiCompletions',
-      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'hi', stream: true } },
+      { upstream: snapshot, model: model!, payload: { prompt: 'hi', stream: true } },
       async () => sseResponse(
         'data: {"id":"cmpl-1","object":"text_completion","created":1,"model":"gpt-prod","choices":[{"index":0,"text":"ok","finish_reason":"stop"}]}\n\n'
         + 'data: [DONE]\n\n',
       ),
       async (res, host) => {
-        expect(res.response.ok && isStream(res.response.value)).toBe(true);
-        if (!res.response.ok || !isStream(res.response.value)) return;
-        for await (const item of host.open(res.response.value)) {
+        expect(res.response.ok && isStream(res.response.value.value)).toBe(true);
+        if (!res.response.ok || !isStream(res.response.value.value)) return;
+        for await (const item of host.open(res.response.value.value)) {
           expect(item.ok).toBe(true);
           if (item.ok && 'choices' in item.value) streamChunks.push(item.value.choices[0]?.text ?? '');
         }
@@ -651,13 +726,16 @@ describe('azureUpstreamPlugin', () => {
     let imageUrl = '';
     const imageRes = await runAzurePipeline(
       'openaiImagesGenerations',
-      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'sun' } },
+      { upstream: snapshot, model: model!, payload: { prompt: 'sun' } },
       async url => {
         imageUrl = url;
         return jsonResponse({ created: 1, data: [] });
       },
     );
     expect(imageUrl).toBe('https://example.openai.azure.com/openai/v1/images/generations?api-version=preview');
-    expect(imageRes.response).toEqual(ok({ created: 1, data: [] }));
+    expect(imageRes.response.ok).toBe(true);
+    if (imageRes.response.ok) {
+      expect(imageRes.response.value.value).toEqual({ created: 1, data: [] });
+    }
   });
 });

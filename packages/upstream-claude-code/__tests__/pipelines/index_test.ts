@@ -7,19 +7,27 @@ import type {
   ClaudeCodeQuotaSnapshotEntry,
   ClaudeCodeUpstreamState,
 } from '../../src/state.ts';
-import { compile, createHostScope, getHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { readJsonRequest, testFetcher } from '@floway-dev/test-utils';
 import {
+  readJsonRequest,
+  runPipeline,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  testFetcher,
+} from '@floway-dev/test-utils';
+import {
+  responseHeadOf,
   toUpstreamSnapshot,
+  type HttpCaptureRequest,
   type UpstreamModel,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
-import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_cc_e2e';
+const textDecoder = new TextDecoder();
 
 const sonnetModel = stubUpstreamModel({
   id: 'claude-sonnet-4-5',
@@ -46,7 +54,7 @@ const activeAccount: ClaudeCodeAccountCredential = {
   usageProbeSnapshot: null,
 };
 
-const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
+const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version: number } => ({
   id: upstreamId,
   kind: 'claude-code',
   name: 'CC',
@@ -62,9 +70,10 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
   proxyFallbackList: [],
   modelPrefix: null,
   hue: 210,
+  version: 1,
 });
 
-let currentRecord: UpstreamRecord;
+let currentRecord: UpstreamRecord & { version: number };
 let runtimeRepo: UpstreamRuntimeRepo;
 
 const currentState = (): ClaudeCodeUpstreamState => currentRecord.state as ClaudeCodeUpstreamState;
@@ -81,9 +90,9 @@ beforeEach(() => {
   runtimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: {
-      getById: async () => ({ ...currentRecord, version: 1 }),
+      getById: async () => ({ ...currentRecord }),
       saveState: async (_id, mutate) => {
-        currentRecord = { ...currentRecord, state: mutate(currentRecord.state, 1) };
+        currentRecord = { ...currentRecord, state: mutate(currentRecord.state, currentRecord.version) };
       },
     },
   };
@@ -120,48 +129,61 @@ const runMessages = async (args: {
   readonly headers?: HttpHeaders;
   readonly body?: Partial<AnthropicMessagesPayload>;
   readonly anthropicBeta?: readonly string[];
+  readonly capturedRequests?: HttpCaptureRequest[];
 } = {}): Promise<{
   readonly response: UpstreamPipelineResponse<'anthropicMessages'>;
   readonly events: AnthropicMessagesStreamEventEx[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
-  const compiled = compile(claudeCodePipelines.anthropicMessages!);
-  const bg: Promise<unknown>[] = [];
-  const host = createHostScope({
-    signal: new AbortController().signal,
-    waitUntil: p => { bg.push(p); },
-  });
   const model = args.model ?? sonnetModel;
-  const body: AnthropicMessagesPayload = {
-    model: model.id,
+  const payload: AnthropicMessagesPayload = {
     max_tokens: 16,
     messages: [{ role: 'user', content: 'hi' }],
     ...args.body,
   };
-
   const events: AnthropicMessagesStreamEventEx[] = [];
-  const call = host.run(compiled, {
-    'inbound.headers': args.headers ?? [],
-    upstream: toUpstreamSnapshot(currentRecord),
-    model,
-    payload: { body, anthropicBeta: args.anthropicBeta ?? [] },
-  }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
+  const capture = args.capturedRequests === undefined
+    ? undefined
+    : (request: HttpCaptureRequest) => {
+        args.capturedRequests!.push(request);
+        return {
+          recordResponse: () => {},
+          recordChunk: () => {},
+          finish: () => {},
+          cancel: () => {},
+          fail: () => {},
+        };
+      };
 
-  let response!: UpstreamPipelineResponse<'anthropicMessages'>;
-  try {
-    response = await call;
-    if (response.response.ok) {
-      for await (const item of host.open(response.response.value)) {
-        if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
-        events.push(item.value);
-      }
-    }
-  } finally {
-    host.cancel(call);
-    host.close();
-  }
-  const background = await Promise.allSettled(bg);
-  return { response, events, background };
+  const result = await runPipeline(
+    claudeCodePipelines.anthropicMessages,
+    {
+      'http.headers': args.headers ?? [],
+      upstream: toUpstreamSnapshot(currentRecord),
+      model,
+      payload,
+      anthropicBeta: args.anthropicBeta ?? [],
+    },
+    stubUpstreamServices({
+      http: {
+        fetcher: () => testFetcher,
+        ...(capture === undefined ? {} : { capture }),
+      },
+      repo: runtimeRepo,
+    }),
+    {
+      onResponse: async (res, host) => {
+        if (res.response.ok) {
+          for await (const item of host.open(res.response.value.value)) {
+            if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
+            events.push(item.value);
+          }
+        }
+      },
+    },
+  );
+
+  return { response: result.response, events, background: result.background };
 };
 
 describe('Claude Code composed anthropicMessages pipeline', () => {
@@ -173,7 +195,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     expect(events.map(e => e.type)).toEqual(['message_start', 'message_stop']);
     const [url, init] = fetchSpy.mock.calls[0]!;
     expect(url).toBe('https://api.anthropic.com/v1/messages?beta=true');
-    const wireBody = await readJsonRequest(init as RequestInit) as AnthropicMessagesPayload;
+    const wireBody = await readJsonRequest(init as RequestInit) as Record<string, unknown>;
     expect(wireBody.stream).toBe(true);
     expect(wireBody.model).toBe('claude-sonnet-4-5-20250929');
     expect(readQuotaEntry()?.data.status).toBe('allowed');
@@ -215,6 +237,30 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     expect(wireHeaders.get('x-custom-drop')).toBeNull();
   });
 
+  test('Haiku probe checks wire req.model.upstreamModelId even when public alias omits haiku', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+    const aliasedHaiku = stubUpstreamModel({
+      id: 'fast-alias',
+      upstreamModelId: 'claude-haiku-4-5-20251001',
+      endpoints: { anthropicMessages: {} },
+    });
+
+    await runMessages({
+      model: aliasedHaiku,
+      headers: [
+        ['user-agent', 'claude-cli/2.1.280 (external, cli)'],
+        ['x-app', 'cli'],
+        ['anthropic-version', '2023-06-01'],
+      ],
+      anthropicBeta: ['oauth-2025-04-20'],
+      body: { max_tokens: 1, messages: [{ role: 'user', content: 'quota' }] },
+    });
+
+    const wireBody = await readJsonRequest(fetchSpy.mock.calls[0]![1] as RequestInit) as Record<string, unknown>;
+    expect(wireBody.model).toBe('claude-haiku-4-5-20251001');
+    expect(wireBody.system).toBeUndefined();
+  });
+
   test('Fable per-model 429 blocks only Fable while sibling models keep dispatching', async () => {
     const resetSeconds = Math.floor(Date.now() / 1000) + 6 * 24 * 60 * 60;
     const quotaHeaders = {
@@ -241,11 +287,11 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, upstreamBody, quotaHeaders));
 
     const first = await runMessages({ model: fableModel });
-    expect(first.response['http.head']?.status).toBe(429);
+    expect(responseHeadOf(first.response.response)?.status).toBe(429);
     expect(first.response.response.ok).toBe(false);
-    if (!first.response.response.ok) {
-      expect(getHeader(first.response.response.error.headers ?? [], 'retry-after')).toBe(quotaHeaders['retry-after']);
-      expect(first.response.response.error.body).toEqual({ kind: 'json', value: upstreamBody });
+    if (!first.response.response.ok && first.response.response.error.kind === 'http') {
+      expect(getHeader(first.response.response.error.head.headers, 'retry-after')).toBe(quotaHeaders['retry-after']);
+      expect(JSON.parse(textDecoder.decode(first.response.response.error.body))).toEqual(upstreamBody);
     }
     expect(readQuotaEntry()).toMatchObject({
       modelId: 'claude-fable-5-1',
@@ -253,9 +299,11 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     });
 
     const again = await runMessages({ model: fableModel });
-    expect(again.response['http.head']).toBeNull();
+    expect(again.response['http.dialStartedAt']).toBeUndefined();
     expect(again.response.response.ok).toBe(false);
-    if (!again.response.response.ok) expect(again.response.response.error.status).toBe(429);
+    if (!again.response.response.ok && again.response.response.error.kind === 'http') {
+      expect(again.response.response.error.head.status).toBe(429);
+    }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     for (const modelId of ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5']) {
@@ -268,13 +316,13 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
       });
       const res = await runMessages({ model: sibling });
       expect(res.response.response.ok).toBe(true);
-      const wireBody = await readJsonRequest(fetchSpy.mock.calls.at(-1)![1] as RequestInit) as AnthropicMessagesPayload;
+      const wireBody = await readJsonRequest(fetchSpy.mock.calls.at(-1)![1] as RequestInit) as Record<string, unknown>;
       expect(wireBody.model).toBe(modelId);
     }
     expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 
-  test('cached-token 401 refreshes token and retries end-to-end', async () => {
+  test('cached-token 401 refreshes via raw fetcher (zero dump capture of /v1/oauth/token) and retries end-to-end', async () => {
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(errorJson(401, { error: { type: 'authentication_error', message: 'expired' } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -285,10 +333,16 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
       }), { status: 200, headers: { 'content-type': 'application/json' } }))
       .mockResolvedValueOnce(sseResponse());
 
-    const { response } = await runMessages();
+    const capturedRequests: HttpCaptureRequest[] = [];
+    const { response } = await runMessages({ capturedRequests });
     expect(response.response.ok).toBe(true);
     expect(currentState().accounts[0].accessToken?.token).toBe('at_new');
     expect(currentState().accounts[0].refreshToken).toBe('rt_v2');
+    // Only the two `/v1/messages` calls enter HTTP capture; `/v1/oauth/token` never does.
+    expect(capturedRequests.map(r => r.url)).toEqual([
+      'https://api.anthropic.com/v1/messages?beta=true',
+      'https://api.anthropic.com/v1/messages?beta=true',
+    ]);
   });
 
   test('400 organization disabled sentinel surfaces verbatim AND flips state via detach', async () => {
@@ -296,10 +350,10 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(400, upstreamBody));
 
     const { response } = await runMessages();
-    expect(response['http.head']?.status).toBe(400);
+    expect(responseHeadOf(response.response)?.status).toBe(400);
     expect(response.response.ok).toBe(false);
-    if (!response.response.ok) {
-      expect(response.response.error.body).toEqual({ kind: 'json', value: upstreamBody });
+    if (!response.response.ok && response.response.error.kind === 'http') {
+      expect(JSON.parse(textDecoder.decode(response.response.error.body))).toEqual(upstreamBody);
     }
     const account = currentState().accounts[0];
     expect(account.state).toBe('refresh_failed');
@@ -307,17 +361,16 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     expect(account.accessToken).toBeNull();
   });
 
-  test('OAuth /v1/oauth/token 429 + Retry-After returns failover-eligible ProtocolError end-to-end', async () => {
+  test('OAuth /v1/oauth/token 429 + Retry-After returns failover-eligible http UpstreamError end-to-end', async () => {
     seedAccount({ accessToken: null });
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, { error: 'rate_limit_error' }, { 'retry-after': '120' }));
 
     const { response } = await runMessages();
-    expect(response['http.head']).toBeNull();
+    expect(response['http.dialStartedAt']).toBeUndefined();
     expect(response.response.ok).toBe(false);
-    if (!response.response.ok) {
-      expect(response.response.error.status).toBe(429);
-      expect(response.response.error.source).toBe('upstream');
-      expect(getHeader(response.response.error.headers ?? [], 'retry-after')).toBe('120');
+    if (!response.response.ok && response.response.error.kind === 'http') {
+      expect(response.response.error.head.status).toBe(429);
+      expect(getHeader(response.response.error.head.headers, 'retry-after')).toBe('120');
     }
     expect(currentState().accounts[0].state).toBe('active');
   });

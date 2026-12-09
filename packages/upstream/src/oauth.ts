@@ -1,6 +1,6 @@
-import type { ProtocolError } from './http/types.ts';
+import type { UpstreamError } from './http/types.ts';
+import { HTTP_TRANSPORT_FAILURE } from '@floway-dev/http';
 import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
-import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 
 // Bounded well below workerd's 30-second waitUntil ceiling so a hung refresh
 // cannot outlive isolate teardown or keep an in-isolate registry entry alive.
@@ -9,30 +9,31 @@ const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 export type OAuthDetach = (worker: () => void | Promise<void>) => void;
 
 export class OAuthRefreshTimeoutError extends Error {
+  override readonly name = 'OAuthRefreshTimeoutError';
+  readonly [HTTP_TRANSPORT_FAILURE] = true;
   readonly timeoutMs: number;
 
   constructor(timeoutMs: number) {
     super(`OAuth token refresh timed out after ${timeoutMs}ms`);
-    this.name = 'OAuthRefreshTimeoutError';
     this.timeoutMs = timeoutMs;
   }
 }
 
 export class OAuthTokenRateLimitError extends Error {
+  override readonly name = 'OAuthTokenRateLimitError';
   readonly status: number;
-  readonly body: BufferedHttpBody;
+  readonly body: Uint8Array;
   readonly retryAfter: string | null;
   readonly headers: HttpHeaders;
 
   constructor(args: {
     readonly status?: number;
     readonly message: string;
-    readonly body?: BufferedHttpBody;
+    readonly body?: Uint8Array;
     readonly retryAfter?: string | null;
     readonly headers?: HttpHeaders;
   }) {
     super(args.message);
-    this.name = 'OAuthTokenRateLimitError';
     this.status = args.status ?? 429;
     const retryAfter = args.retryAfter ?? null;
     this.retryAfter = retryAfter;
@@ -43,15 +44,14 @@ export class OAuthTokenRateLimitError extends Error {
       headers = setHeader(headers, 'retry-after', retryAfter);
     }
     this.headers = headers;
-    this.body = args.body ?? { kind: 'none' };
+    this.body = args.body ?? new Uint8Array(0);
   }
 
-  toProtocolError(): ProtocolError {
+  toUpstreamError(): UpstreamError {
     return {
-      status: this.status,
-      source: 'upstream',
+      kind: 'http',
+      head: { status: this.status, headers: this.headers },
       body: this.body,
-      ...(this.headers.length === 0 ? {} : { headers: this.headers }),
     };
   }
 }

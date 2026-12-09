@@ -15,7 +15,10 @@ import {
   isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import {
+  upstreamOk,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
   if (isGeminiGenerateContentErrorEvent(event)) return true;
@@ -27,13 +30,14 @@ const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
     || event.modelStatus !== undefined;
 };
 
-export const suppressThoughtPartsStream = (
-  scope: StageScope<any>,
+export const suppressThoughtPartsStream = <S>(
+  scope: StageScope<S>,
   source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
 ): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
     try {
       for await (const item of reader) {
+        if (producer.disposeSignal.aborted) return;
         if (!item.ok) {
           yield item;
           return;
@@ -90,9 +94,10 @@ export const shapeGeminiGenerateContentBodyStage = gatewayCoreSpaces.geminiGener
       return res;
     }
 
+    const { head, value, usageModelKey } = res.response.value;
     return {
       ...res,
-      response: ok(suppressThoughtPartsStream(scope, res.response.value)),
+      response: upstreamOk(head, suppressThoughtPartsStream(scope, value), usageModelKey),
     };
   },
 });

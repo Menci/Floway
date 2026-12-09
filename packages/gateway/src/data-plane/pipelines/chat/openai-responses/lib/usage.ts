@@ -1,4 +1,4 @@
-import { asJsonObject, type JsonObject, readJsonNumber } from '../../../../../shared/json-helpers.ts';
+import { readJsonNumber } from '../../../../../shared/json-helpers.ts';
 import { foldsExclusiveCacheTokens } from '../../../../shared/telemetry/usage.ts';
 import {
   billableServiceTier,
@@ -14,6 +14,10 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 
 export type OpenAIResponsesUsage = NonNullable<OpenAIResponsesResultEx['usage']>;
+
+type RawInputTokensDetails = NonNullable<OpenAIResponsesUsage['input_tokens_details']> & {
+  readonly cache_creation_input_tokens?: unknown;
+};
 
 const sumTokenDetails = (
   left: Record<string, unknown> | undefined,
@@ -127,30 +131,31 @@ export const billableUsageFromOpenAIResponsesEvent = (
 // 2. Exclusive cached-token accounting -> OpenAI inclusive `input_tokens`
 //    (https://github.com/openai/openai-openapi/blob/d4fb706e6e05d4cc9f1b33ca59b6e4f3e8edd439/openapi.yaml#L51043-L51049)
 //    (https://platform.claude.com/docs/en/docs/build-with-claude/prompt-caching)
-export const normalizeOpenAIResponsesUsageObject = (
-  usage: JsonObject,
+const normalizeOpenAIResponsesUsageObject = (
+  usage: OpenAIResponsesUsage,
   declaredExclusive: boolean,
   identity: string,
-): JsonObject => {
-  let next: JsonObject | null = null;
-  const ensureMutable = (): JsonObject => (next ??= { ...usage });
+): OpenAIResponsesUsage => {
+  let next: OpenAIResponsesUsage | null = null;
 
-  const rawDetails = asJsonObject(usage.input_tokens_details);
+  const rawDetails = usage.input_tokens_details as RawInputTokensDetails | undefined;
   if (rawDetails?.cache_creation_input_tokens !== undefined) {
     const { cache_creation_input_tokens: aliasWrite, ...restDetails } = rawDetails;
-    const nextDetails: JsonObject = { ...restDetails };
     const aliasCount = readJsonNumber(aliasWrite);
-    if (aliasCount != null && readJsonNumber(restDetails.cache_write_tokens) == null) {
-      nextDetails.cache_write_tokens = aliasCount;
-    }
-    ensureMutable().input_tokens_details = nextDetails;
+    const nextDetails: NonNullable<OpenAIResponsesUsage['input_tokens_details']> = {
+      ...restDetails,
+      ...(aliasCount != null && readJsonNumber(restDetails.cache_write_tokens) == null
+        ? { cache_write_tokens: aliasCount }
+        : {}),
+    };
+    next = { ...usage, input_tokens_details: nextDetails };
   }
 
   const current = next ?? usage;
   const inputTokens = readJsonNumber(current.input_tokens);
   const outputTokens = readJsonNumber(current.output_tokens);
   if (inputTokens != null && outputTokens != null) {
-    const details = asJsonObject(current.input_tokens_details);
+    const details = current.input_tokens_details;
     const cacheRead = readJsonNumber(details?.cached_tokens) ?? 0;
     const cacheWrite = readJsonNumber(details?.cache_write_tokens) ?? 0;
     if (cacheRead !== 0 || cacheWrite !== 0) {
@@ -162,7 +167,7 @@ export const normalizeOpenAIResponsesUsageObject = (
         cacheWrite,
       }, identity);
       if (fold) {
-        ensureMutable().input_tokens = inputTokens + cacheRead + cacheWrite;
+        next = { ...current, input_tokens: inputTokens + cacheRead + cacheWrite };
       }
     }
   }
@@ -175,15 +180,11 @@ export const rewriteOpenAIResponsesInboundUsageEvent = (
   declaredExclusive: boolean,
   identity: string,
 ): OpenAIResponsesStreamEventEx => {
-  if (!('response' in event)) return event;
-  const response = asJsonObject(event.response);
-  const usage = asJsonObject(response?.usage);
-  if (!response || !usage) return event;
-
+  if (!('response' in event) || event.response.usage == null) return event;
+  const usage = event.response.usage;
   const nextUsage = normalizeOpenAIResponsesUsageObject(usage, declaredExclusive, identity);
   if (nextUsage === usage) return event;
-  const nextResponse: JsonObject = { ...response, usage: nextUsage };
-  return { ...event, response: nextResponse } as unknown as OpenAIResponsesStreamEventEx;
+  return { ...event, response: { ...event.response, usage: nextUsage } };
 };
 
 export const rewriteOpenAIResponsesCompactionUsage = (
@@ -191,12 +192,8 @@ export const rewriteOpenAIResponsesCompactionUsage = (
   declaredExclusive: boolean,
   identity: string,
 ): OpenAIResponsesCompactionResultEx => {
-  const usage = asJsonObject(result.usage);
-  if (!usage) return result;
-  const nextUsage = normalizeOpenAIResponsesUsageObject(usage, declaredExclusive, identity);
-  if (nextUsage === usage) return result;
-  return {
-    ...result,
-    usage: nextUsage as unknown as OpenAIResponsesCompactionResultEx['usage'],
-  };
+  if (result.usage == null) return result;
+  const nextUsage = normalizeOpenAIResponsesUsageObject(result.usage, declaredExclusive, identity);
+  if (nextUsage === result.usage) return result;
+  return { ...result, usage: nextUsage };
 };

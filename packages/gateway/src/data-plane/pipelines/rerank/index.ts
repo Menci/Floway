@@ -41,9 +41,7 @@ export const createRerankEntry = (
       createRunFailoverStage('rerank'),
       recordRerankMeteringStage,
       createDecodeRerankResponseStage(sourceProtocol),
-      createDispatchUpstreamStage('rerank', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(plugins, 'rerank')),
+      createDispatchUpstreamStage('rerank').to(buildUpstreamTargetsForOp(plugins, 'rerank')),
     ],
   });
 

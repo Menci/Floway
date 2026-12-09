@@ -1,16 +1,19 @@
 import { gatewayCoreSpaces } from '../../../../common/space.ts';
 import {
-  affinityIdentityForCandidate,
+  affinityIdentity,
   type AffinityEgressOptions,
-} from '../../../common/affinity.ts';
+} from '../../../common/lib/affinity.ts';
 import { applyOpenAIResponsesAffinityToCompaction } from '../../lib/affinity.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { optional, required } from '@floway-dev/pipeline';
+import { upstreamOk } from '@floway-dev/upstream';
 
 export const openaiResponsesCompactAffinityEgressStage = gatewayCoreSpaces.openaiResponsesCompact.stage.step({
   name: 'gateway:openai-responses-compact:apply-affinity-egress',
   request: {
     needs: {
-      candidate: required,
+      upstream: required,
+      model: required,
+      aliasRules: optional,
     },
   },
   response: {
@@ -24,13 +27,14 @@ export const openaiResponsesCompactAffinityEgressStage = gatewayCoreSpaces.opena
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
+    const { head, value, usageModelKey } = res.response.value;
     const options: AffinityEgressOptions = {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(req.candidate),
+      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     };
     return {
       ...res,
-      response: ok(await applyOpenAIResponsesAffinityToCompaction(res.response.value, options)),
+      response: upstreamOk(head, await applyOpenAIResponsesAffinityToCompaction(value, options), usageModelKey),
     };
   },
 });

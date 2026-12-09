@@ -8,7 +8,11 @@ import {
   resolveOAuthAccessToken,
   type OAuthAccountState,
 } from '../src/oauth.ts';
+import { isFailoverTransportError } from '@floway-dev/http';
 import { getHeader } from '@floway-dev/pipeline';
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -37,6 +41,7 @@ describe('OAuth single-flight registry', () => {
       await vi.advanceTimersByTimeAsync(15_000);
       const observedDefault = await defaultError;
       expect(observedDefault).toBeInstanceOf(OAuthRefreshTimeoutError);
+      expect(isFailoverTransportError(observedDefault)).toBe(true);
       if (observedDefault instanceof OAuthRefreshTimeoutError) {
         expect(observedDefault.timeoutMs).toBe(15_000);
         expect(observedDefault.timeoutMs).toBeLessThan(30_000);
@@ -238,7 +243,7 @@ describe('OAuth single-flight registry', () => {
   });
 });
 
-describe('resolveOAuthAccessToken and rate-limit ProtocolError', () => {
+describe('resolveOAuthAccessToken and rate-limit UpstreamError', () => {
   test('returns cached usable token without minting, and recovers from invalid_grant sibling rotation', async () => {
     const registry = createOAuthFlightRegistry();
     let stored: OAuthAccountState<string, { readonly id: string }> = {
@@ -395,30 +400,44 @@ describe('resolveOAuthAccessToken and rate-limit ProtocolError', () => {
     expect(result).toEqual({ entry: 'long-lived-setup-token', freshlyMinted: false });
   });
 
-  test('preserves OAuth /token 429 and Retry-After as failover-eligible ProtocolError', () => {
+  test('tags OAuthRefreshTimeoutError as a failover transport error', () => {
+    const error = new OAuthRefreshTimeoutError(15_000);
+    expect(isFailoverTransportError(error)).toBe(true);
+    expect(isFailoverTransportError(new AggregateError([error]))).toBe(true);
+  });
+
+  test('preserves OAuth /token 429 and Retry-After as failover-eligible UpstreamError', () => {
+    const jsonBytes = textEncoder.encode(JSON.stringify({ error: 'rate_limit_exceeded' }));
     const err = new OAuthTokenRateLimitError({
       status: 429,
       message: 'Rate limited',
-      body: { kind: 'json', value: { error: 'rate_limit_exceeded' } },
+      body: jsonBytes,
       retryAfter: '45',
+      headers: [['content-type', 'application/json']],
     });
 
     expect(isOAuthTokenRateLimitError(err)).toBe(true);
-    const protocolError = err.toProtocolError();
-    expect(protocolError.status).toBe(429);
-    expect(protocolError.source).toBe('upstream');
-    expect(protocolError.body).toEqual({ kind: 'json', value: { error: 'rate_limit_exceeded' } });
-    expect(getHeader(protocolError.headers ?? [], 'retry-after')).toBe('45');
+    const upstreamError = err.toUpstreamError();
+    expect(upstreamError.kind).toBe('http');
+    if (upstreamError.kind === 'http') {
+      expect(upstreamError.head.status).toBe(429);
+      expect(upstreamError.body).toEqual(jsonBytes);
+      expect(getHeader(upstreamError.head.headers, 'content-type')).toBe('application/json');
+      expect(getHeader(upstreamError.head.headers, 'retry-after')).toBe('45');
+    }
 
+    const textBytes = textEncoder.encode('slow down');
     const direct = new OAuthTokenRateLimitError({
       status: 429,
       message: 'Rate limited text',
-      body: { kind: 'text', text: 'slow down' },
+      body: textBytes,
       retryAfter: '12',
-    }).toProtocolError();
-    expect(direct.status).toBe(429);
-    expect(direct.source).toBe('upstream');
-    expect(direct.body).toEqual({ kind: 'text', text: 'slow down' });
-    expect(getHeader(direct.headers ?? [], 'retry-after')).toBe('12');
+    }).toUpstreamError();
+    expect(direct.kind).toBe('http');
+    if (direct.kind === 'http') {
+      expect(direct.head.status).toBe(429);
+      expect(textDecoder.decode(direct.body)).toBe('slow down');
+      expect(getHeader(direct.head.headers, 'retry-after')).toBe('12');
+    }
   });
 });

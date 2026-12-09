@@ -2,49 +2,54 @@ import {
   enumerateModelCandidates,
   type GatewayModelCandidate,
 } from '../../../upstreams/resolution.ts';
-import {
-  gatewayCoreSpace,
-  type GatewayCoreOpRequest,
-  type GatewayCoreOpResponse,
-  type GatewayServices,
+import type {
+  GatewayCoreModelRoutedBaseRequest,
+  GatewayCoreOpResponse,
+  GatewayServices,
+  ModelRoutedUpstreamOp,
 } from '../space.ts';
-import { err, required, type Step } from '@floway-dev/pipeline';
+import { defineSpace, err, required, type Step } from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
-import { UPSTREAM_OP_SLUG, type ProtocolError, type UpstreamOp } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamError } from '@floway-dev/upstream';
 
 export interface ResolveCandidatesStageOptions {
   readonly name?: string;
   readonly kind: ModelKind;
   readonly supports?: (candidate: GatewayModelCandidate) => boolean;
-  readonly missingModelError: (modelId: string) => ProtocolError;
-  readonly unsupportedModelError: (modelId: string) => ProtocolError;
+  readonly missingModelError: (modelId: string) => UpstreamError;
+  readonly unsupportedModelError: (modelId: string) => UpstreamError;
 }
 
-export const createResolveCandidatesStage = <Op extends UpstreamOp>(
+export const createResolveCandidatesStage = <Op extends ModelRoutedUpstreamOp>(
   op: Op,
   options: ResolveCandidatesStageOptions,
-): Step<GatewayCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
-  const space = gatewayCoreSpace(op);
+): Step<GatewayCoreModelRoutedBaseRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
+  const space = defineSpace<
+    GatewayCoreModelRoutedBaseRequest<Op>,
+    GatewayCoreOpResponse<Op>,
+    GatewayServices
+  >();
   const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:resolve-candidates`;
 
   return space.stage.step({
     name: stageName,
     request: {
       needs: { modelId: required },
+      consumes: ['modelId'],
       provides: { candidates: required },
     },
     shortCircuit: {
-      'http.head': required,
       response: required,
     },
     execute: async (req, scope) => {
-      scope.services.dump?.requestedModel(req.modelId);
+      const { modelId, ...rest } = req;
+      scope.services.dump?.requestedModel(modelId);
 
       const { candidates, sawModel } = await enumerateModelCandidates({
         subject: scope.services.auth.user,
         upstreamIds: scope.services.auth.upstreamIds,
         randomizeUpstreams: scope.services.auth.randomizeUpstreams,
-        model: req.modelId,
+        model: modelId,
         kind: options.kind,
         repo: scope.services.gatewayRepo,
       });
@@ -56,16 +61,15 @@ export const createResolveCandidatesStage = <Op extends UpstreamOp>(
       if (viable.length === 0) {
         scope.services.dump?.error('gateway');
         const error = sawModel
-          ? options.unsupportedModelError(req.modelId)
-          : options.missingModelError(req.modelId);
+          ? options.unsupportedModelError(modelId)
+          : options.missingModelError(modelId);
         return {
-          'http.head': null,
           response: err(error),
         };
       }
 
       return await scope.next({
-        ...req,
+        ...rest,
         candidates: viable,
       });
     },

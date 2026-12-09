@@ -9,6 +9,7 @@ import {
 } from '../lib/shape.ts';
 import {
   ok,
+  optional,
   required,
   transformStream,
   type Result,
@@ -19,6 +20,7 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
+  upstreamOk,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -26,8 +28,8 @@ export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiCha
   name: 'gateway:openai-chat-completions:shape-egress',
   request: {
     needs: {
-      candidate: required,
       model: required,
+      aliasRules: optional,
       payload: required,
     },
     provides: {
@@ -41,8 +43,8 @@ export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiCha
   execute: async (req, scope) => {
     const flags = req.model.enabledFlags;
     let payload = applyOpenAIChatRoleCompatibility(req.payload, flags);
-    if (req.candidate.rules !== undefined) {
-      payload = applyRulesToOpenAIChatCompletions(payload, req.candidate.rules);
+    if (req.aliasRules !== undefined) {
+      payload = applyRulesToOpenAIChatCompletions(payload, req.aliasRules);
     }
     const isDeepSeek = hasFlag(flags, 'vendor-deepseek');
     if (isDeepSeek) payload = normalizeVendorDeepSeekOutbound(payload);
@@ -52,9 +54,11 @@ export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiCha
     const res = await scope.next(payload === req.payload ? req : { ...req, payload });
     if (!isDeepSeek || !res.response.ok) return res;
 
-    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const { head, value, usageModelKey } = res.response.value;
+    const wrapped = transformStream(scope, value, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
+          if (producer.disposeSignal.aborted) return;
           if (!item.ok) {
             yield item;
             return;
@@ -73,7 +77,7 @@ export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiCha
 
     return {
       ...res,
-      response: ok(wrapped),
+      response: upstreamOk(head, wrapped, usageModelKey),
     };
   },
 });

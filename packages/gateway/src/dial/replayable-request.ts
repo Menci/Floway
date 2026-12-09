@@ -51,11 +51,27 @@ class ReplayableRequestOwner implements ReplayableRequest {
 export const createReplayableRequest = (url: string, init: FetchInit): ReplayableRequest =>
   new ReplayableRequestOwner(url, init);
 
+const cloneHeaderLines = (input: HeadersInit | undefined): [string, string][] => {
+  if (!input) return [];
+  if (input instanceof Headers) {
+    const out: [string, string][] = [];
+    input.forEach((value, key) => { out.push([key, value]); });
+    return out;
+  }
+  if (Array.isArray(input)) {
+    return input.map(([key, value]): [string, string] => [key, value]);
+  }
+  return Object.entries(input).map(([key, value]): [string, string] => [key, value]);
+};
+
 const rebuildInitFromPrepared = (original: FetchInit, prepared: PreparedRequest): FetchInit => {
-  const headers = new Headers(original.headers);
+  // Preserve wire header lines as `[string, string][]` without passing through
+  // `new Headers(...)`, which would comma-collapse repeated header names on
+  // `direct_fetch` fallback.
+  const headers = cloneHeaderLines(original.headers);
   const targetCt = prepared.request.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1];
-  if (targetCt !== undefined && !headers.has('content-type')) {
-    headers.set('content-type', targetCt);
+  if (targetCt !== undefined && !headers.some(([name]) => name.toLowerCase() === 'content-type')) {
+    headers.push(['content-type', targetCt]);
   }
   // Copy into a freshly-allocated ArrayBuffer-backed Uint8Array so the
   // BodyInit slot accepts it under TypeScript's stricter typing — and so

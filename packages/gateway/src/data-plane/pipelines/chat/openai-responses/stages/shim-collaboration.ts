@@ -5,7 +5,7 @@ import {
 } from '../lib/collaboration-shim.ts';
 import { err, ok, required, transformStream, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import { upstreamOk, type UpstreamStreamError } from '@floway-dev/upstream';
 
 // Rewrites the reserved `collaboration` namespace to an ordinary upstream
 // namespace for plaintext execution and restores client identities on egress.
@@ -33,7 +33,6 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
     },
   },
   shortCircuit: {
-    'http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -41,7 +40,6 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return {
-        'http.head': null,
         response: err(rewritten.error),
       };
     }
@@ -52,14 +50,16 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
     });
     if (!res.response.ok) return res;
 
+    const { head, value: stream, usageModelKey } = res.response.value;
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
-    const wrappedStream = transformStream(scope, res.response.value, reader =>
+    const wrappedStream = transformStream(scope, stream, (reader, producer) =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
+            if (producer.disposeSignal.aborted) return;
             if (!item.ok) {
               yield item;
-              while (!(await reader.next()).done) {
+              while (!producer.disposeSignal.aborted && !(await reader.next()).done) {
                 // Drain to native EOF so egress metering/performance settle cleanly.
               }
               return;
@@ -74,7 +74,7 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
 
     return {
       ...res,
-      response: ok(wrappedStream),
+      response: upstreamOk(head, wrappedStream, usageModelKey),
     };
   },
 });

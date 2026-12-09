@@ -4,12 +4,12 @@ import {
   type GatewayModelCandidate,
 } from '../../../../upstreams/resolution.ts';
 import type { GatewayServices } from '../../../common/index.ts';
-import { jsonProtocolError } from '@floway-dev/upstream';
+import { jsonUpstreamError } from '@floway-dev/upstream';
 
 // The configured passthrough model is private; missing models, disabled
 // passthrough, and missing caller grants share the same 404 response.
 export const searchModelNotFoundError = () =>
-  jsonProtocolError(404, { error: { message: 'Search model not found.', type: 'api_error' } }, 'local');
+  jsonUpstreamError('rejected', 404, { error: { message: 'Search model not found.', type: 'api_error' } });
 
 export const resolvePassthroughCandidates = async (
   config: WebSearchConfig['passthroughOpenAiSearch'],

@@ -8,7 +8,7 @@ import { ClaudeCodeOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ClaudeCodeUpstreamConfig } from '../src/config.ts';
 import type { ClaudeCodeQuotaSnapshotEntry, ClaudeCodeUpstreamState } from '../src/state.ts';
 import { directFetcher } from '@floway-dev/http';
-import { UpstreamGoneError, type OAuthDetach, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { UpstreamGoneError, type OAuthDetach, type UpstreamRecord, type UpstreamStateRepo } from '@floway-dev/upstream';
 
 const accountUuid = 'acc-uuid-1';
 const upstreamId = 'up-claude-1';
@@ -65,7 +65,7 @@ let current: UpstreamRecord | null;
 let writes: ClaudeCodeUpstreamState[];
 let saveStateSpy: SaveStateSpy;
 let getByIdSpy: GetByIdSpy;
-let repo: UpstreamsRepoSlim;
+let repo: UpstreamStateRepo;
 
 beforeEach(() => {
   current = makeRecord({ accounts: [{ ...baseAccount }] });

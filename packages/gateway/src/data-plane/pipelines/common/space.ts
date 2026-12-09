@@ -19,10 +19,12 @@ import type {
 } from '@floway-dev/protocols/common';
 import type {
   HttpResponseHead,
-  HttpTransportError,
-  ProtocolError,
+  StreamTransportError,
+  UpstreamError,
   UpstreamModel,
+  UpstreamOk,
   UpstreamOp,
+  UpstreamOpRequestFields,
   UpstreamProtocolResponse,
   UpstreamRequestPayload,
   UpstreamSnapshot,
@@ -30,9 +32,13 @@ import type {
 
 export type { GatewayAuth, GatewayServices, PipelineRuntimeBindings };
 
-export type DownstreamHttpResponseBody =
+export type BufferedDownstreamHttpBody =
   | BufferedHttpBody
-  | { readonly kind: 'sse'; readonly stream: Stream<SseWritableFrame, HttpTransportError> };
+  | { readonly kind: 'bytes'; readonly bytes: Uint8Array };
+
+export type DownstreamHttpResponseBody =
+  | BufferedDownstreamHttpBody
+  | { readonly kind: 'sse'; readonly stream: Stream<SseWritableFrame, StreamTransportError> };
 
 export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;
@@ -44,17 +50,9 @@ export interface UsageEntry {
 export interface AttemptTarget<TPayload = unknown> {
   readonly candidate: GatewayModelCandidate;
   readonly payload?: TPayload;
-  readonly targetApi?: string;
-  readonly aliasRules?: AliasRules;
-  readonly affinityMatched?: boolean;
-  readonly degrades?: boolean;
 }
 
-export interface AnthropicMessagesDelivery {
-  readonly stream: boolean;
-}
-
-export interface GeminiGenerateContentDelivery {
+export interface StreamDelivery {
   readonly stream: boolean;
 }
 
@@ -67,59 +65,58 @@ export interface OpenAICompletionsDelivery {
   readonly includeUsageChunk: boolean;
 }
 
-export interface OpenAIResponsesHttpDelivery {
-  readonly stream: boolean;
-  readonly createdAt: number;
-}
-
-export interface OpenAIResponsesCompactDelivery {
-  readonly createdAt: number;
-}
-
 export interface GatewayHttpDeliveryMap {
-  readonly anthropicMessages: AnthropicMessagesDelivery;
-  readonly geminiGenerateContent: GeminiGenerateContentDelivery;
+  readonly anthropicMessages: StreamDelivery;
+  readonly geminiGenerateContent: StreamDelivery;
   readonly openaiChatCompletions: OpenAIChatCompletionsDelivery;
   readonly openaiCompletions: OpenAICompletionsDelivery;
-  readonly openaiResponses: OpenAIResponsesHttpDelivery;
-  readonly openaiResponsesCompact: OpenAIResponsesCompactDelivery;
+  readonly openaiResponses: StreamDelivery;
 }
 
-export interface GatewayHttpBaseRequest {
+export interface HttpPipelineRequest {
   'http.url': string;
   'http.method': string;
   'http.headers': HttpHeaders;
   'http.body': HttpRequestBody;
 }
 
-export interface GatewayHttpBaseResponse {
+export interface HttpPipelineResponse {
   'http.head': HttpResponseHead;
   'http.body': DownstreamHttpResponseBody;
 }
 
 export const gatewayHttpBaseSpace: Space<
-  GatewayHttpBaseRequest,
-  GatewayHttpBaseResponse,
+  HttpPipelineRequest,
+  HttpPipelineResponse,
   GatewayServices
-> = defineSpace<GatewayHttpBaseRequest, GatewayHttpBaseResponse, GatewayServices>();
+> = defineSpace<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>();
 
-export interface GatewayHttpEdgeRequest<Op extends UpstreamOp> extends GatewayHttpBaseRequest {
-  modelId: string;
+export type ModelRoutedUpstreamOp = Exclude<UpstreamOp, 'alphaSearch'>;
+
+export interface GatewayHttpOpBaseRequest<Op extends UpstreamOp> extends HttpPipelineRequest {
   payload: UpstreamRequestPayload<Op>;
 }
 
-export interface GatewayHttpDeliveryEdgeRequest<Op extends UpstreamOp, Delivery>
-  extends GatewayHttpEdgeRequest<Op> {
-  delivery: Delivery;
+export interface GatewayHttpModelRoutedBaseRequest<Op extends ModelRoutedUpstreamOp>
+  extends GatewayHttpOpBaseRequest<Op> {
+  modelId: string;
 }
 
-export type GatewayHttpOpRequest<Op extends UpstreamOp> = Op extends keyof GatewayHttpDeliveryMap
-  ? GatewayHttpDeliveryEdgeRequest<Op, GatewayHttpDeliveryMap[Op]>
-  : GatewayHttpEdgeRequest<Op>;
+export type GatewayHttpModelRoutedRequest<Op extends ModelRoutedUpstreamOp> =
+  GatewayHttpModelRoutedBaseRequest<Op> & UpstreamOpRequestFields<Op>;
 
-export interface GatewayHttpEdgeResponse<Op extends UpstreamOp> extends GatewayHttpBaseResponse {
-  'upstream.head': HttpResponseHead | null;
-  response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
+export type GatewayHttpEdgeRequest<Op extends UpstreamOp> =
+  Op extends ModelRoutedUpstreamOp
+    ? GatewayHttpModelRoutedRequest<Op>
+    : GatewayHttpOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
+
+export type GatewayHttpOpRequest<Op extends UpstreamOp> =
+  Op extends keyof GatewayHttpDeliveryMap
+    ? GatewayHttpEdgeRequest<Op> & { delivery: GatewayHttpDeliveryMap[Op] }
+    : GatewayHttpEdgeRequest<Op>;
+
+export interface GatewayHttpEdgeResponse<Op extends UpstreamOp> extends HttpPipelineResponse {
+  response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
 }
 
 export type GatewayHttpOpSpace<Op extends UpstreamOp> = Space<
@@ -151,25 +148,36 @@ export const gatewayHttpSpaces: GatewayHttpSpaceMap = Object.freeze({
 });
 
 export interface GatewayCoreBaseRequest {
-  'inbound.headers': HttpHeaders;
-  modelId: string;
+  'http.headers': HttpHeaders;
   candidates: readonly GatewayModelCandidate[];
-  candidate: GatewayModelCandidate;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
+  aliasRules: AliasRules;
 }
 
 export interface GatewayCoreBaseResponse {
-  'http.head': HttpResponseHead | null;
-  usageModelKey: string;
+  'http.dialStartedAt': number;
 }
 
-export interface GatewayCoreOpRequest<Op extends UpstreamOp> extends GatewayCoreBaseRequest {
+export interface GatewayCoreOpBaseRequest<Op extends UpstreamOp> extends GatewayCoreBaseRequest {
   payload: UpstreamRequestPayload<Op>;
 }
 
+export interface GatewayCoreModelRoutedBaseRequest<Op extends ModelRoutedUpstreamOp>
+  extends GatewayCoreOpBaseRequest<Op> {
+  modelId: string;
+}
+
+export type GatewayCoreModelRoutedRequest<Op extends ModelRoutedUpstreamOp> =
+  GatewayCoreModelRoutedBaseRequest<Op> & UpstreamOpRequestFields<Op>;
+
+export type GatewayCoreOpRequest<Op extends UpstreamOp> =
+  Op extends ModelRoutedUpstreamOp
+    ? GatewayCoreModelRoutedRequest<Op>
+    : GatewayCoreOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
+
 export interface GatewayCoreOpResponse<Op extends UpstreamOp> extends GatewayCoreBaseResponse {
-  response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
+  response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
 }
 
 export type GatewayChatCoreOp =
@@ -181,10 +189,13 @@ export type GatewayChatCoreOp =
   | 'openaiResponses'
   | 'openaiResponsesCompact';
 
-export interface GatewayChatCoreOpRequest<Op extends GatewayChatCoreOp> extends GatewayCoreOpRequest<Op> {
+export interface GatewayChatCoreOpBaseRequest<Op extends GatewayChatCoreOp>
+  extends GatewayCoreModelRoutedBaseRequest<Op> {
   attemptTargets: readonly AttemptTarget<UpstreamRequestPayload<Op>>[];
-  attemptTarget: AttemptTarget<UpstreamRequestPayload<Op>>;
 }
+
+export type GatewayChatCoreOpRequest<Op extends GatewayChatCoreOp> =
+  GatewayChatCoreOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
 
 export type GatewayCoreRequestFor<Op extends UpstreamOp> = Op extends GatewayChatCoreOp
   ? GatewayChatCoreOpRequest<Op>
@@ -218,40 +229,17 @@ export const gatewayCoreSpaces: GatewayCoreSpaceMap = Object.freeze({
   alphaSearch: defineSpace<GatewayCoreOpRequest<'alphaSearch'>, GatewayCoreOpResponse<'alphaSearch'>, GatewayServices>(),
 });
 
-export const gatewayHttpSpace = <Op extends UpstreamOp>(
-  op: Op,
-): Space<GatewayHttpEdgeRequest<Op>, GatewayHttpEdgeResponse<Op>, GatewayServices> =>
-  gatewayHttpSpaces[op] as unknown as Space<
-    GatewayHttpEdgeRequest<Op>,
-    GatewayHttpEdgeResponse<Op>,
-    GatewayServices
-  >;
-
-export const gatewayCoreSpace = <Op extends UpstreamOp>(
-  op: Op,
-): Space<GatewayCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> =>
-  gatewayCoreSpaces[op] as unknown as Space<
-    GatewayCoreOpRequest<Op>,
-    GatewayCoreOpResponse<Op>,
-    GatewayServices
-  >;
-
-export const gatewayChatCoreSpace = <Op extends GatewayChatCoreOp>(
-  op: Op,
-): Space<GatewayChatCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> =>
-  gatewayCoreSpaces[op] as unknown as Space<
-    GatewayChatCoreOpRequest<Op>,
-    GatewayCoreOpResponse<Op>,
-    GatewayServices
-  >;
-
 export const GATEWAY_CORE_REQUEST = {
-  'inbound.headers': required,
+  'http.headers': required,
   modelId: required,
   payload: required,
 } as const;
 
+export const GATEWAY_ANTHROPIC_CORE_REQUEST = {
+  ...GATEWAY_CORE_REQUEST,
+  anthropicBeta: required,
+} as const;
+
 export const GATEWAY_CORE_RESPONSE = {
-  'http.head': required,
   response: required,
 } as const;

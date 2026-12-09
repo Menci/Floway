@@ -16,14 +16,9 @@ import {
 } from '../../lib/shape.ts';
 import { openaiResponsesTarget } from '../../space.ts';
 import { prepareHostedToolsRequest } from '../../stages/run-hosted-tools/index.ts';
-import { err, ok, required } from '@floway-dev/pipeline';
-import type {
-  CanonicalOpenAIResponsesCompactPayload,
-  CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesCompactionResultEx,
-  OpenAIResponsesOutputItemEx,
-} from '@floway-dev/protocols/openai-responses';
-import { hasFlag, type HttpResponseHead } from '@floway-dev/upstream';
+import { err, required } from '@floway-dev/pipeline';
+import type { OpenAIResponsesCompactionResultEx } from '@floway-dev/protocols/openai-responses';
+import { hasFlag, upstreamOk, type HttpResponseHead } from '@floway-dev/upstream';
 
 export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.stage.branch({
   name: 'gateway:openai-responses-compact:dispatch-compact',
@@ -51,18 +46,12 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
     },
   },
   execute: async (req, scope) => {
-    const prepared = lowerCompactInputShims(
-      req.payload as unknown as CanonicalOpenAIResponsesPayload,
-      req.model,
-    );
+    const prepared = lowerCompactInputShims(req.payload, req.model);
     if (!prepared.ok) {
-      return { 'http.head': null, response: err(prepared.error) };
+      return { response: err(prepared.error) };
     }
 
-    const normalizedPayload: CanonicalOpenAIResponsesPayload = {
-      ...prepared.payload,
-      model: req.model.id,
-    };
+    const normalizedPayload = prepared.payload;
     const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
     const flagOn = hasFlag(req.model, 'openai-responses-compact-shim');
     const decryptFlagOn = hasFlag(req.model, 'openai-responses-compact-decrypt');
@@ -75,23 +64,22 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
         runGenerate: payload => scope.to.generate({ ...req, payload }),
       });
       if (simulated.kind === 'error') {
-        return { 'http.head': simulated.head, response: err(simulated.error) };
+        return { response: err(simulated.error) };
       }
       return {
-        'http.head': simulated.head,
-        response: ok(simulated.result as unknown as OpenAIResponsesCompactionResultEx),
+        response: upstreamOk(simulated.head, simulated.result, simulated.usageModelKey),
       };
     }
 
     const collaboration = rewriteCollaborationShimPayload(normalizedPayload, req.model);
     if (collaboration.kind === 'error') {
-      return { 'http.head': null, response: err(collaboration.error) };
+      return { response: err(collaboration.error) };
     }
     let nativePayload = collaboration.kind === 'rewritten' ? collaboration.payload : normalizedPayload;
 
     const hosted = await prepareHostedToolsRequest(nativePayload, req.model, scope);
     if (hosted.kind === 'error') {
-      return { 'http.head': null, response: err(hosted.error) };
+      return { response: err(hosted.error) };
     }
     if (hosted.kind === 'active') nativePayload = hosted.payload;
 
@@ -108,46 +96,45 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
     if (!decryptFlagOn) {
       const res = await scope.to.native({
         ...req,
-        payload: nativePayload as CanonicalOpenAIResponsesCompactPayload,
+        payload: nativePayload,
       });
       if (!res.response.ok) return res;
-      const restored = restoreNativeResult(res.response.value);
-      return restored === res.response.value
+      const { head, value, usageModelKey } = res.response.value;
+      const restored = restoreNativeResult(value);
+      return restored === value
         ? res
-        : { ...res, response: ok(restored) };
+        : { ...res, response: upstreamOk(head, restored, usageModelKey) };
     }
 
     const nativeCall = scope.to.native({
       ...req,
-      payload: nativePayload as CanonicalOpenAIResponsesCompactPayload,
+      payload: nativePayload,
     });
-    let nativeHead: HttpResponseHead | null;
+    let nativeHead: HttpResponseHead;
+    let nativeUsageModelKey: string | undefined;
     let nativeResult: OpenAIResponsesCompactionResultEx;
     try {
       const nativeRes = await nativeCall;
       if (!nativeRes.response.ok) {
-        return { 'http.head': nativeRes['http.head'], response: nativeRes.response };
+        return { response: nativeRes.response };
       }
-      nativeHead = nativeRes['http.head'];
-      nativeResult = restoreNativeResult(nativeRes.response.value);
+      nativeHead = nativeRes.response.value.head;
+      nativeUsageModelKey = nativeRes.response.value.usageModelKey;
+      nativeResult = restoreNativeResult(nativeRes.response.value.value);
     } finally {
       scope.cancel(nativeCall);
     }
 
     const decrypted = await runDecryptCompactionOutput({
-      originalModel: normalizedPayload.model,
-      nativeResult: nativeResult as OpenAIResponsesCompactionResultEx & {
-        readonly output: readonly OpenAIResponsesOutputItemEx[];
-      },
+      nativeResult,
       scope,
       runReplay: payload => scope.to.generate({ ...req, payload }),
     });
     if (decrypted.kind === 'error') {
-      return { 'http.head': decrypted.head, response: err(decrypted.error) };
+      return { response: err(decrypted.error) };
     }
     return {
-      'http.head': nativeHead,
-      response: ok(decrypted.result),
+      response: upstreamOk(nativeHead, decrypted.result, nativeUsageModelKey),
     };
   },
 });

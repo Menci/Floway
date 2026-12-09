@@ -12,9 +12,8 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import type { TranslateInputError } from '@floway-dev/translate';
 import {
-  jsonProtocolError,
-  type HttpResponseHead,
-  type ProtocolError,
+  jsonUpstreamError,
+  type UpstreamError,
 } from '@floway-dev/upstream';
 
 // Anthropic documents each Messages API error type with its HTTP status, and
@@ -57,9 +56,9 @@ export const anthropicMessagesGatewayError = (
   type: string,
   message: string,
   extension?: Record<string, unknown>,
-): ProtocolError => jsonProtocolError(status, anthropicMessagesErrorBody(type, message, extension), 'local');
+): UpstreamError => jsonUpstreamError('rejected', status, anthropicMessagesErrorBody(type, message, extension));
 
-export const anthropicMessagesInputError = (error: TranslateInputError): ProtocolError => {
+export const anthropicMessagesInputError = (error: TranslateInputError): UpstreamError => {
   const fields = {
     ...(error.param === undefined ? {} : { param: error.param }),
     ...(error.code === undefined ? {} : { code: error.code }),
@@ -72,7 +71,7 @@ export const anthropicMessagesInputError = (error: TranslateInputError): Protoco
   );
 };
 
-export const anthropicMessagesMissingModelError = (modelId: string): ProtocolError =>
+export const anthropicMessagesMissingModelError = (modelId: string): UpstreamError =>
   anthropicMessagesGatewayError(
     404,
     'not_found_error',
@@ -81,14 +80,14 @@ export const anthropicMessagesMissingModelError = (modelId: string): ProtocolErr
 
 export const anthropicMessagesUnsupportedModelError = (
   endpointPath: '/messages' | '/messages/count_tokens',
-) => (modelId: string): ProtocolError =>
+) => (modelId: string): UpstreamError =>
   anthropicMessagesGatewayError(
     400,
     'invalid_request_error',
     `Model ${modelId} does not support the ${endpointPath} endpoint.`,
   );
 
-export const anthropicMessagesRoutingUnavailableError = (message: string): ProtocolError =>
+export const anthropicMessagesRoutingUnavailableError = (message: string): UpstreamError =>
   anthropicMessagesGatewayError(400, 'invalid_request_error', message);
 
 export const internalAnthropicMessagesErrorPayload = (error: InternalDebugError) => ({
@@ -103,11 +102,7 @@ export const internalAnthropicMessagesErrorPayload = (error: InternalDebugError)
 export const anthropicMessagesPanicResponse = (error: unknown): Response =>
   Response.json(internalAnthropicMessagesErrorPayload(toInternalDebugError(error)), { status: 502 });
 
-export const renderAnthropicMessagesError = (
-  error: ProtocolError,
-  head: HttpResponseHead | null,
-) => renderUpstreamErrorResponse(error, {
-  head,
+export const renderAnthropicMessagesError = (error: UpstreamError) => renderUpstreamErrorResponse(error, {
   wrapNonJson: (text, status) => anthropicMessagesErrorBody(
     'api_error',
     text.trim() || `Upstream returned HTTP ${status}.`,

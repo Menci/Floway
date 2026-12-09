@@ -1,21 +1,33 @@
 import {
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpace,
-  gatewayHttpSpace,
+  type GatewayCoreModelRoutedBaseRequest,
+  type GatewayCoreOpResponse,
+  type GatewayHttpEdgeResponse,
+  type GatewayHttpModelRoutedBaseRequest,
+  type GatewayServices,
+  type ModelRoutedUpstreamOp,
 } from '../space.ts';
-import { required } from '@floway-dev/pipeline';
-import { UPSTREAM_OP_SLUG, type UpstreamOp } from '@floway-dev/upstream';
+import { defineSpace, required } from '@floway-dev/pipeline';
+import { UPSTREAM_OP_SLUG } from '@floway-dev/upstream';
 
 export interface EnterCoreStageOptions {
   readonly name?: string;
 }
 
-export const createEnterCoreStage = <Op extends UpstreamOp>(
+export const createEnterCoreStage = <Op extends ModelRoutedUpstreamOp>(
   op: Op,
   options?: EnterCoreStageOptions,
 ) => {
-  const httpSpace = gatewayHttpSpace(op);
-  const coreSpace = gatewayCoreSpace(op);
+  const httpSpace = defineSpace<
+    GatewayHttpModelRoutedBaseRequest<Op>,
+    GatewayHttpEdgeResponse<Op>,
+    GatewayServices
+  >();
+  const coreSpace = defineSpace<
+    GatewayCoreModelRoutedBaseRequest<Op>,
+    GatewayCoreOpResponse<Op>,
+    GatewayServices
+  >();
   return httpSpace.stage.branch({
     name: options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:enter-core`,
     request: {
@@ -26,32 +38,11 @@ export const createEnterCoreStage = <Op extends UpstreamOp>(
     to: {
       core: {
         space: coreSpace,
-        request: {
-          consumes: ['http.headers'],
-          provides: {
-            'inbound.headers': required,
-          },
-        },
         response: {
           needs: GATEWAY_CORE_RESPONSE,
-          consumes: ['http.head'],
-          provides: {
-            'upstream.head': required,
-          },
         },
       },
     },
-    execute: async (req, scope) => {
-      const { 'http.headers': inboundHeaders, ...reqRest } = req;
-      const res = await scope.to.core({
-        ...reqRest,
-        'inbound.headers': inboundHeaders,
-      });
-      const { 'http.head': upstreamHead, ...resRest } = res;
-      return {
-        ...resRest,
-        'upstream.head': upstreamHead,
-      };
-    },
+    execute: async (req, scope) => await scope.to.core(req),
   });
 };

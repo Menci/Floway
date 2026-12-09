@@ -12,10 +12,7 @@ import {
   geminiGenerateContentUsageOptions,
 } from './lib/usage.ts';
 import { applyGeminiGenerateContentAffinityEgressStage } from './stages/apply-affinity-egress.ts';
-import {
-  createEncodeGeminiGenerateContentHttpStage,
-  type EncodeGeminiGenerateContentHttpOptions,
-} from './stages/encode-http.ts';
+import { encodeGeminiGenerateContentHttpStage } from './stages/encode-http.ts';
 import { enterGeminiGenerateContentBodyStage } from './stages/enter-body.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
@@ -28,7 +25,7 @@ import {
   createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  createRunChatFailoverStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -59,15 +56,6 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export {
-  createGeminiGenerateContentCountTokensPipeline,
-  geminiGenerateContentCountTokensTarget,
-} from './count-tokens/index.ts';
-export { geminiGenerateContentPanicResponse } from './lib/encode-http.ts';
-export { parseGeminiGenerateContentUrl } from './lib/parse-http.ts';
-export { geminiGenerateContentGenerateTarget } from './lib/shape.ts';
-export type { GeminiGenerateContentDelivery } from '../../common/index.ts';
-
 export interface CreateGeminiGenerateContentBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
   readonly peerBodies: ChatPeerBodies;
@@ -91,9 +79,9 @@ export const createGeminiGenerateContentBody = (
         missingTerminalMessage: GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
         createTracker: createGeminiGenerateContentStreamCompletenessTracker,
       }),
-      createDispatchUpstreamStage('geminiGenerateContent', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContent')),
+      createDispatchUpstreamStage('geminiGenerateContent').to(
+        buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContent'),
+      ),
     ],
   });
 
@@ -114,7 +102,6 @@ export const createGeminiGenerateContentBody = (
 
 export interface CreateGeminiGenerateContentEntriesDeps extends CreateGeminiGenerateContentBodyDeps {
   readonly body?: ChatBodyPipeline<'geminiGenerateContent'>;
-  readonly encodeOptions?: EncodeGeminiGenerateContentHttpOptions;
 }
 
 export interface GeminiGenerateContentEntries {
@@ -141,12 +128,9 @@ export const createGeminiGenerateContentEntries = (
       }),
       createResolveAffinityStage('geminiGenerateContent', {
         analyze: (payload, scope) => analyzeGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
-        pickTargetApi: geminiGenerateContentGenerateTarget.pick,
         routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
       }),
-      createRunFailoverStage('geminiGenerateContent', {
-        source: 'attemptTargets',
-      }),
+      createRunChatFailoverStage('geminiGenerateContent'),
       applyGeminiGenerateContentAffinityEgressStage,
       enterGeminiGenerateContentBodyStage.to({ body }),
     ],
@@ -157,7 +141,7 @@ export const createGeminiGenerateContentEntries = (
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseGeminiGenerateContentHttpStage,
-      createEncodeGeminiGenerateContentHttpStage(deps.encodeOptions),
+      encodeGeminiGenerateContentHttpStage,
       createEnterCoreStage('geminiGenerateContent').to({ core }),
     ],
   });

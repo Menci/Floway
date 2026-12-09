@@ -5,8 +5,6 @@ import {
 } from '../../../../shared/internal-error.ts';
 import {
   filterResponseHeaders,
-  protocolErrorHeaders,
-  protocolErrorStatus,
   renderUpstreamErrorResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
@@ -17,10 +15,12 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { TranslateInputError } from '@floway-dev/translate';
 import {
-  jsonProtocolError,
-  type HttpResponseHead,
-  type ProtocolError,
+  jsonUpstreamError,
+  type UpstreamError,
 } from '@floway-dev/upstream';
+
+const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+const forgivingUtf8Decoder = new TextDecoder();
 
 export const googleRpcHttpStatusCode = (status: number): number =>
   Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;
@@ -95,13 +95,13 @@ export const geminiGenerateContentGatewayError = (
   status: number,
   message: string,
   extension?: Record<string, unknown>,
-): ProtocolError => jsonProtocolError(
+): UpstreamError => jsonUpstreamError(
+  'rejected',
   googleRpcHttpStatusCode(status),
   geminiGenerateContentRpcErrorPayload(status, message, extension),
-  'local',
 );
 
-export const geminiGenerateContentInputError = (error: TranslateInputError): ProtocolError => {
+export const geminiGenerateContentInputError = (error: TranslateInputError): UpstreamError => {
   const fields = {
     ...(error.param === undefined ? {} : { param: error.param }),
     ...(error.code === undefined ? {} : { code: error.code }),
@@ -113,18 +113,18 @@ export const geminiGenerateContentInputError = (error: TranslateInputError): Pro
   );
 };
 
-export const geminiGenerateContentMissingModelError = (modelId: string): ProtocolError =>
+export const geminiGenerateContentMissingModelError = (modelId: string): UpstreamError =>
   geminiGenerateContentGatewayError(404, `Model ${modelId} is not available on any configured upstream.`);
 
 export const geminiGenerateContentUnsupportedModelError = (
   endpoint: 'generate' | 'countTokens',
-) => (modelId: string): ProtocolError =>
+) => (modelId: string): UpstreamError =>
   geminiGenerateContentGatewayError(
     400,
     `Model ${modelId} does not support ${endpoint === 'countTokens' ? 'countTokens' : 'the Gemini generateContent endpoint'}.`,
   );
 
-export const geminiGenerateContentRoutingUnavailableError = (message: string): ProtocolError =>
+export const geminiGenerateContentRoutingUnavailableError = (message: string): UpstreamError =>
   geminiGenerateContentGatewayError(400, message);
 
 export const isGeminiGenerateContentErrorResponse = (
@@ -139,13 +139,22 @@ export const isGeminiGenerateContentErrorResponse = (
     && typeof payload.status === 'string';
 };
 
-export const renderGeminiGenerateContentError = (
-  error: ProtocolError,
-  head: HttpResponseHead | null,
-): RenderedHttpError => {
-  if (error.source === 'local') {
+const decodeErrorBytes = (bytes: Uint8Array): string => {
+  if (bytes.byteLength === 0) return '';
+  try {
+    return fatalUtf8Decoder.decode(bytes);
+  } catch {
+    return forgivingUtf8Decoder.decode(bytes);
+  }
+};
+
+export const renderGeminiGenerateContentError = (error: UpstreamError): RenderedHttpError => {
+  if (error.kind === 'transport') {
+    throw error.error;
+  }
+
+  if (error.kind === 'rejected') {
     return renderUpstreamErrorResponse(error, {
-      head,
       wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
         gatewayRpcStatus(status),
         text.trim() || 'Gemini generateContent request failed.',
@@ -153,32 +162,29 @@ export const renderGeminiGenerateContentError = (
     });
   }
 
-  const rawStatus = protocolErrorStatus(error, head);
-  const rawHeaders = protocolErrorHeaders(error, head);
-  const filteredHeaders = filterResponseHeaders(rawHeaders);
-
-  if (error.body.kind === 'json') {
-    // `:streamGenerateContent` returns non-2xx errors wrapped in a single-element JSON array.
-    // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
-    const parsed = error.body.value;
-    const unwrapped = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
-    if (isGeminiGenerateContentErrorResponse(unwrapped)) {
-      return {
-        head: {
-          status: googleRpcHttpStatusCode(unwrapped.error.code),
-          headers: setHeader(filteredHeaders, 'content-type', 'application/json'),
-        },
-        body: error.body,
-      };
+  const filteredHeaders = filterResponseHeaders(error.head.headers);
+  const text = decodeErrorBytes(error.body).trim();
+  if (text.length > 0) {
+    try {
+      // `:streamGenerateContent` returns non-2xx errors wrapped in a single-element JSON array.
+      // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
+      const parsed: unknown = JSON.parse(text);
+      const unwrapped = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
+      if (isGeminiGenerateContentErrorResponse(unwrapped)) {
+        return {
+          head: {
+            status: googleRpcHttpStatusCode(unwrapped.error.code),
+            headers: setHeader(filteredHeaders, 'content-type', 'application/json'),
+          },
+          body: { kind: 'bytes', bytes: error.body },
+        };
+      }
+    } catch {
+      // Non-JSON payload falls through to Google RPC wrapping.
     }
   }
 
-  const message = error.body.kind === 'text'
-    ? error.body.text.trim()
-    : error.body.kind === 'json'
-      ? JSON.stringify(error.body.value)
-      : '';
-  const status = gatewayRpcStatus(rawStatus);
+  const status = gatewayRpcStatus(error.head.status);
   return {
     head: {
       status,
@@ -186,7 +192,7 @@ export const renderGeminiGenerateContentError = (
     },
     body: {
       kind: 'json',
-      value: geminiGenerateContentRpcErrorPayload(status, message || 'Upstream Gemini generateContent request failed.'),
+      value: geminiGenerateContentRpcErrorPayload(status, text || 'Upstream Gemini generateContent request failed.'),
     },
   };
 };

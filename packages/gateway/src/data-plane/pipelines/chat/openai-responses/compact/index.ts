@@ -12,7 +12,7 @@ import {
   createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  createRunChatFailoverStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -40,10 +40,6 @@ import {
   openaiResponsesUnsupportedModelError,
 } from '../space.ts';
 import { compile, type CompiledPipeline } from '@floway-dev/pipeline';
-import type {
-  CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesResultEx,
-} from '@floway-dev/protocols/openai-responses';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
@@ -55,7 +51,7 @@ const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
         operation: 'chat',
         usage: {
           extractFromResult: (result, ctx) => {
-            const billable = billableUsageFromOpenAIResponsesResult(result as OpenAIResponsesResultEx);
+            const billable = billableUsageFromOpenAIResponsesResult(result);
             if (billable === null) return [requestOnlyUsageEntry(ctx.identity)];
             return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(billable))];
           },
@@ -63,9 +59,9 @@ const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
       }),
       normalizeCompactUsageStage,
       shapeCompactNativeRequestStage,
-      createDispatchUpstreamStage('openaiResponsesCompact', {
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(plugins, 'openaiResponsesCompact')),
+      createDispatchUpstreamStage('openaiResponsesCompact').to(
+        buildUpstreamTargetsForOp(plugins, 'openaiResponsesCompact'),
+      ),
     ],
   });
 
@@ -91,16 +87,10 @@ export const createOpenAIResponsesCompactEntry = (
       }),
       createResolveAffinityStage('openaiResponsesCompact', {
         analyze: async (payload, scope) =>
-          (await analyzeOpenAIResponsesAffinity(
-            payload as unknown as CanonicalOpenAIResponsesPayload,
-            scope.services.affinityCodec,
-          )) as unknown as Awaited<ReturnType<typeof analyzeOpenAIResponsesAffinity>>,
-        pickTargetApi: endpoints => openaiResponsesTarget.pick(endpoints),
+          await analyzeOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
         routingUnavailableError: openaiResponsesRoutingUnavailableError,
       }),
-      createRunFailoverStage('openaiResponsesCompact', {
-        source: 'attemptTargets',
-      }),
+      createRunChatFailoverStage('openaiResponsesCompact'),
       openaiResponsesCompactAffinityEgressStage,
       dispatchCompactStage.to({
         native: nativeEgress,

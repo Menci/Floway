@@ -1,19 +1,21 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { servePipelineHttp } from '../../../../src/data-plane/pipelines/common/http-host.ts';
+import { servePipelineHttp } from '../../../../src/data-plane/pipelines/common/lib/http-host.ts';
 import { createRerankEntry } from '../../../../src/data-plane/pipelines/rerank/index.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
+import { initBackgroundSchedulerResolver } from '../../../../src/runtime/background.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
+import { trackBackground } from '../../../test-utils/background-tracker.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
 } from '../common/test-fixtures.ts';
-import { ok, required, type Result } from '@floway-dev/pipeline';
-import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import { required, type Result } from '@floway-dev/pipeline';
+import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type {
   ModelPricing,
   RerankSourceProtocol,
@@ -22,12 +24,13 @@ import type {
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOk,
   upstreamOpSpaces,
   type FlagDefaults,
-  type HttpResponseHead,
-  type ProtocolError,
+  type UpstreamError,
+  type UpstreamOk,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,
   type UpstreamRecord,
@@ -85,18 +88,17 @@ const seedRerankModel = async (
 
 const createMockRerankPlugin = (
   handler: (input: { upstream: UpstreamSnapshot; payload: CanonicalRerankRequest }) => {
-    'http.head': HttpResponseHead | null;
-    response: Result<UpstreamProtocolResponse<'rerank'>, ProtocolError>;
+    response: Result<UpstreamOk<UpstreamProtocolResponse<'rerank'>>, UpstreamError>;
   },
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.rerank;
   const pipeline = space.compose('mock:rerank', {
-    request: UPSTREAM_PIPELINE_REQUEST,
+    request: UPSTREAM_OPEN_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:rerank',
-      request: UPSTREAM_PIPELINE_REQUEST,
-      response: { 'http.head': required, response: required },
+      request: UPSTREAM_OPEN_REQUEST,
+      response: { response: required },
       execute: async req => handler({
         upstream: req.upstream,
         payload: req.payload,
@@ -119,6 +121,8 @@ const mountRerankApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
+  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
+  initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   const entry = createRerankEntry(sourceProtocol, plugins);
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
@@ -130,11 +134,13 @@ const mountRerankApp = (
   app.post('/rerank', c => servePipelineHttp(c, {
     entry,
     resolveBindings: () => env.bindings,
-    waitUntil: () => p => { bg.push(p); },
-    serviceOverrides: () => ({ externalResourceFetcher: async () => new Response(null, { status: 404 }) }),
   }));
   return app;
 };
+
+afterEach(() => {
+  initBackgroundSchedulerResolver(_c => trackBackground);
+});
 
 describe('pipelines/rerank', () => {
   it('passes same-protocol bytes verbatim, bills token usage, and falls back to request-only on malformed 2xx JSON', async () => {
@@ -154,8 +160,10 @@ describe('pipelines/rerank', () => {
     const rawBody = JSON.stringify(payload);
 
     const app = mountRerankApp(env, 'jina-v1', [createMockRerankPlugin(() => ({
-      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
-      response: ok({ kind: 'json', value: payload }),
+      response: upstreamOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        { kind: 'json', value: payload },
+      ),
     }))], bg);
 
     const res = await app.request('http://localhost/rerank', {
@@ -174,8 +182,10 @@ describe('pipelines/rerank', () => {
     const bgBad: Promise<unknown>[] = [];
     await seedRerankModel(envBad, { protocol: 'jina-v1' });
     const badApp = mountRerankApp(envBad, 'jina-v1', [createMockRerankPlugin(() => ({
-      'http.head': { status: 200, headers: [['content-type', 'application/json']] },
-      response: ok({ kind: 'text', text: '{not-json' }),
+      response: upstreamOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        { kind: 'text', text: '{not-json' },
+      ),
     }))], bgBad);
     const badRes = await badApp.request('http://localhost/rerank', {
       method: 'POST',
@@ -199,18 +209,20 @@ describe('pipelines/rerank', () => {
     const plugin = createMockRerankPlugin(() => {
       dispatchCount += 1;
       return {
-        'http.head': {
-          status: 200,
-          headers: [['content-type', 'application/json'], ['x-api-warning', 'trial quota']],
-        },
-        response: ok({
-          kind: 'json',
-          value: {
-            id: 'req-1',
-            results: [{ index: 1, relevance_score: 0.9 }],
-            meta: { billed_units: { search_units: 3 }, tokens: { input_tokens: 20 } },
+        response: upstreamOk(
+          {
+            status: 200,
+            headers: [['content-type', 'application/json'], ['x-api-warning', 'trial quota']],
           },
-        }),
+          {
+            kind: 'json',
+            value: {
+              id: 'req-1',
+              results: [{ index: 1, relevance_score: 0.9 }],
+              meta: { billed_units: { search_units: 3 }, tokens: { input_tokens: 20 } },
+            },
+          },
+        ),
       };
     });
 
@@ -269,20 +281,22 @@ describe('pipelines/rerank', () => {
     await seedRerankModel(env, { protocol: 'jina-v1' });
 
     const plugin = createMockRerankPlugin(() => ({
-      'http.head': {
-        status: 200,
-        headers: [['content-type', 'application/json'], ['x-upstream-id', 'jina-bad-index']],
-      },
-      response: ok({
-        kind: 'json',
-        value: {
-          model: 'raw-reranker',
-          object: 'list',
-          usage: { total_tokens: 7 },
-          // Index 5 is outside the 1-document request array!
-          results: [{ index: 5, relevance_score: 0.9 }],
+      response: upstreamOk(
+        {
+          status: 200,
+          headers: [['content-type', 'application/json'], ['x-upstream-id', 'jina-bad-index']],
         },
-      }),
+        {
+          kind: 'json',
+          value: {
+            model: 'raw-reranker',
+            object: 'list',
+            usage: { total_tokens: 7 },
+            // Index 5 is outside the 1-document request array!
+            results: [{ index: 5, relevance_score: 0.9 }],
+          },
+        },
+      ),
     }));
 
     const app = mountRerankApp(env, 'voyage-v1', [plugin], bg);
@@ -328,28 +342,32 @@ describe('pipelines/rerank', () => {
       triedUpstreams.push(upstream.id);
       if (upstream.id === 'up_bad') {
         return {
-          'http.head': { status: 200, headers: [['content-type', 'application/json']] },
-          response: ok({
+          response: upstreamOk(
+            { status: 200, headers: [['content-type', 'application/json']] },
+            {
+              kind: 'json',
+              value: {
+                model: 'raw-reranker',
+                object: 'list',
+                results: [{ index: 99, relevance_score: 0.9 }],
+              },
+            },
+          ),
+        };
+      }
+      return {
+        response: upstreamOk(
+          { status: 200, headers: [['content-type', 'application/json']] },
+          {
             kind: 'json',
             value: {
               model: 'raw-reranker',
               object: 'list',
-              results: [{ index: 99, relevance_score: 0.9 }],
+              usage: { total_tokens: 5 },
+              results: [{ index: 0, relevance_score: 0.95 }],
             },
-          }),
-        };
-      }
-      return {
-        'http.head': { status: 200, headers: [['content-type', 'application/json']] },
-        response: ok({
-          kind: 'json',
-          value: {
-            model: 'raw-reranker',
-            object: 'list',
-            usage: { total_tokens: 5 },
-            results: [{ index: 0, relevance_score: 0.95 }],
           },
-        }),
+        ),
       };
     })], bgFailover);
 
