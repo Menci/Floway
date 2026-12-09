@@ -13,13 +13,11 @@ import {
   resolvePassthroughCandidates,
   searchModelNotFoundError,
 } from '../lib/passthrough.ts';
-import type {
-  AlphaSearchRequest,
-  AlphaSearchSubRequestOutput,
-} from '../lib/schema.ts';
+import type { AlphaSearchSubRequestOutput } from '../lib/schema.ts';
 import { filterHeaders, ok, optional, required } from '@floway-dev/pipeline';
+import type { AlphaSearchPayload } from '@floway-dev/protocols/alpha-search';
 
-const filtersFromSettings = (settings: AlphaSearchRequest['settings']): WebSearchFilters => {
+const filtersFromSettings = (settings: AlphaSearchPayload['settings']): WebSearchFilters => {
   const filters: WebSearchFilters = {
     maxResults: maxResultsForContextSize(settings?.search_context_size),
   };
@@ -95,7 +93,7 @@ export const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.ste
       return res;
     }
 
-    const body = req.payload as AlphaSearchRequest;
+    const body = req.payload;
     try {
       assertLocalWebSearchSupport(body.commands ?? {});
     } catch (error) {

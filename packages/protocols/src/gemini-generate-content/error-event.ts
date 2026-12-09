@@ -1,5 +1,8 @@
+import { googleRpcHttpStatusCode } from './error-status.ts';
 import type { GeminiGenerateContentErrorResponse, GeminiGenerateContentStreamEvent } from './index.ts';
+import type { DecodedProtocolError } from '../common/error.ts';
 import { isJsonObject } from '../common/json.ts';
+import type { BufferedHttpBody } from '../common/request-body.ts';
 
 // Official Google GenAI SDKs treat a GenerateContent chunk as an error only
 // when `error` is a non-null object; relays may emit `"error": null` alongside
@@ -29,4 +32,16 @@ export const unwrapGeminiGenerateContentErrorResponse = (
 ): GeminiGenerateContentErrorResponse | undefined => {
   const candidate = Array.isArray(value) && value.length === 1 ? value[0] : value;
   return isGeminiGenerateContentErrorResponse(candidate) ? candidate : undefined;
+};
+
+export const decodeGeminiGenerateContentError = (
+  body: BufferedHttpBody,
+): DecodedProtocolError<GeminiGenerateContentErrorResponse> | null => {
+  if (body.kind !== 'json') return null;
+  const unwrapped = unwrapGeminiGenerateContentErrorResponse(body.value);
+  if (unwrapped === undefined) return null;
+  return {
+    error: unwrapped,
+    httpStatus: googleRpcHttpStatusCode(unwrapped.error.code),
+  };
 };

@@ -1,4 +1,6 @@
+import type { DecodedProtocolError } from '../common/error.ts';
 import { isJsonObject } from '../common/json.ts';
+import type { BufferedHttpBody } from '../common/request-body.ts';
 
 export interface AnthropicErrorDetail {
   readonly type: string;
@@ -21,3 +23,11 @@ export const isAnthropicErrorBody = (value: unknown): value is AnthropicErrorBod
     && typeof error.type === 'string'
     && typeof error.message === 'string';
 };
+
+export const decodeAnthropicError = (
+  body: BufferedHttpBody,
+): DecodedProtocolError<AnthropicErrorBody> | null => (
+  body.kind === 'json' && isAnthropicErrorBody(body.value)
+    ? { error: body.value }
+    : null
+);

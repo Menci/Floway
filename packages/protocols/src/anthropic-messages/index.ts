@@ -258,6 +258,7 @@ export { createAnthropicMessagesEventAccumulator, isAnthropicMessagesErrorEvent,
 export { anthropicMessagesProtocolFrameToSSEFrame } from './to-sse.ts';
 export { PROMPT_TOO_LONG_MESSAGE, buildPromptTooLongBody } from './context-window-error.ts';
 export {
+  decodeAnthropicError,
   isAnthropicErrorBody,
   type AnthropicErrorBody,
   type AnthropicErrorDetail,

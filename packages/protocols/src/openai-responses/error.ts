@@ -1,5 +1,6 @@
-import { isOpenAIErrorBody, type OpenAIErrorBody } from '../common/error.ts';
+import { isOpenAIErrorBody, type DecodedProtocolError, type OpenAIErrorBody } from '../common/error.ts';
 import { isJsonObject } from '../common/json.ts';
+import type { BufferedHttpBody } from '../common/request-body.ts';
 
 export interface OpenAIResponsesFlatErrorBody {
   readonly type: 'error';
@@ -16,3 +17,11 @@ export const isOpenAIResponsesErrorBody = (value: unknown): value is OpenAIRespo
   if (!isJsonObject(value)) return false;
   return value.type === 'error' && typeof value.message === 'string';
 };
+
+export const decodeOpenAIResponsesError = (
+  body: BufferedHttpBody,
+): DecodedProtocolError<OpenAIResponsesErrorBody> | null => (
+  body.kind === 'json' && isOpenAIResponsesErrorBody(body.value)
+    ? { error: body.value }
+    : null
+);

@@ -7,15 +7,14 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '../../http/types.ts';
+import { operationErrorFromTransportFailure } from '../error.ts';
 import {
-  operationErrorFromTransportFailure,
-  type OperationError,
-} from '../error.ts';
-import {
+  UPSTREAM_OP_CODECS,
   UPSTREAM_OP_SLUG,
   type UpstreamOp,
   type UpstreamOpMap,
-  type UpstreamProtocolError,
+  type UpstreamOpResponseCodec,
+  type UpstreamOpStreamCodec,
   type UpstreamProtocolResponse,
   type UpstreamResult,
   type UpstreamStreamError,
@@ -39,33 +38,10 @@ import {
   type Step,
 } from '@floway-dev/pipeline';
 import {
-  decodeAnthropicMessagesStream,
-  isAnthropicErrorBody,
-} from '@floway-dev/protocols/anthropic-messages';
-import {
   isEventStreamMediaType,
-  isOpenAIErrorBody,
   type BufferedHttpBody,
-  type OpenAIErrorBody,
   type SseReadableFrame,
 } from '@floway-dev/protocols/common';
-import {
-  decodeGeminiGenerateContentStream,
-  googleRpcHttpStatusCode,
-  unwrapGeminiGenerateContentErrorResponse,
-} from '@floway-dev/protocols/gemini-generate-content';
-import { decodeOpenAIAudioTranscriptionsStream } from '@floway-dev/protocols/openai-audio';
-import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  decodeOpenAICompletionsStream,
-  type OpenAICompletionsResult,
-} from '@floway-dev/protocols/openai-completions';
-import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
-import {
-  decodeOpenAIResponsesStream,
-  isOpenAIResponsesErrorBody,
-  type OpenAIResponsesCompactionResultEx,
-} from '@floway-dev/protocols/openai-responses';
 
 type DecodeProtocolStepRequest<Op extends UpstreamOp> =
   Pick<UpstreamBaseRequest, 'upstream' | 'model'> & Pick<UpstreamOpMap[Op]['request'], 'payload'>;
@@ -100,152 +76,26 @@ export type DecodeProtocolResponseStageOptions<Op extends UpstreamOp> = {
     ? { readonly scalar?: never }
     : { readonly scalar?: DecodeProtocolScalarFn<Op> });
 
-interface DecodedErrorOutcome<TProtocolError = unknown> {
-  readonly head: HttpResponseHead;
-  readonly error: OperationError<TProtocolError>;
-}
-
-interface OpProtocolSpec<Op extends UpstreamOp> {
-  readonly decodeStream?: DecodeProtocolStreamFn<Op>;
-  readonly decodeScalar?: DecodeProtocolScalarFn<Op>;
-  readonly decodeError: (body: BufferedHttpBody, head: HttpResponseHead) => DecodedErrorOutcome<UpstreamProtocolError<Op>>;
-}
-
-const decodeOpenAIError = (
-  body: BufferedHttpBody,
-  head: HttpResponseHead,
-): DecodedErrorOutcome<OpenAIErrorBody> => (
-  body.kind === 'json' && isOpenAIErrorBody(body.value)
-    ? { head, error: { kind: 'protocol', error: body.value } }
-    : { head, error: { kind: 'raw', body } }
-);
-
-const decodeOpenAIResponsesError = (
-  body: BufferedHttpBody,
-  head: HttpResponseHead,
-): DecodedErrorOutcome<UpstreamProtocolError<'openaiResponses'>> => (
-  body.kind === 'json' && isOpenAIResponsesErrorBody(body.value)
-    ? { head, error: { kind: 'protocol', error: body.value } }
-    : { head, error: { kind: 'raw', body } }
-);
-
-const decodeAnthropicError = (
-  body: BufferedHttpBody,
-  head: HttpResponseHead,
-): DecodedErrorOutcome<UpstreamProtocolError<'anthropicMessages'>> => (
-  body.kind === 'json' && isAnthropicErrorBody(body.value)
-    ? { head, error: { kind: 'protocol', error: body.value } }
-    : { head, error: { kind: 'raw', body } }
-);
-
-const decodeGeminiError = (
-  body: BufferedHttpBody,
-  head: HttpResponseHead,
-): DecodedErrorOutcome<UpstreamProtocolError<'geminiGenerateContent'>> => {
-  if (body.kind === 'json') {
-    const unwrapped = unwrapGeminiGenerateContentErrorResponse(body.value);
-    if (unwrapped !== undefined) {
-      const status = googleRpcHttpStatusCode(unwrapped.error.code);
-      return {
-        head: status === head.status ? head : { status, headers: head.headers },
-        error: { kind: 'protocol', error: unwrapped },
-      };
-    }
-  }
-  return { head, error: { kind: 'raw', body } };
-};
-
-const decodeRawError = (
-  body: BufferedHttpBody,
-  head: HttpResponseHead,
-): DecodedErrorOutcome<never> => ({
-  head,
-  error: { kind: 'raw', body },
-});
-
-type OpProtocolSpecMap = {
-  readonly [Op in UpstreamOp]: OpProtocolSpec<Op>;
-};
-
-const OP_PROTOCOL_SPECS: OpProtocolSpecMap = Object.freeze({
-  openaiChatCompletions: {
-    decodeStream: (frames, { req, signal }) => decodeOpenAIChatCompletionsStream(frames, {
-      signal,
-      expectedChoices: req.payload.n ?? 1,
-    }),
-    decodeError: decodeOpenAIError,
-  },
-  openaiResponses: {
-    decodeStream: (frames, { signal }) => decodeOpenAIResponsesStream(frames, { signal }),
-    decodeError: decodeOpenAIResponsesError,
-  },
-  openaiResponsesCompact: {
-    decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<OpenAIResponsesCompactionResultEx>(body, head),
-    decodeError: decodeOpenAIError,
-  },
-  anthropicMessages: {
-    decodeStream: (frames, { signal }) => decodeAnthropicMessagesStream(frames, { signal }),
-    decodeError: decodeAnthropicError,
-  },
-  anthropicMessagesCountTokens: {
-    decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<Record<string, unknown>>(body, head),
-    decodeError: decodeAnthropicError,
-  },
-  geminiGenerateContent: {
-    decodeStream: (frames, { signal }) => decodeGeminiGenerateContentStream(frames, { signal }),
-    decodeError: decodeGeminiError,
-  },
-  geminiGenerateContentCountTokens: {
-    decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<Record<string, unknown>>(body, head),
-    decodeError: decodeGeminiError,
-  },
-  openaiCompletions: {
-    decodeStream: (frames, { signal }) => decodeOpenAICompletionsStream(frames, { signal }),
-    decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<OpenAICompletionsResult>(body, head),
-    decodeError: decodeOpenAIError,
-  },
-  openaiEmbeddings: {
-    decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<Record<string, unknown>>(body, head),
-    decodeError: decodeOpenAIError,
-  },
-  openaiImagesGenerations: {
-    decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
-    decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<Record<string, unknown>>(body, head),
-    decodeError: decodeOpenAIError,
-  },
-  openaiImagesEdits: {
-    decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
-    decodeScalar: (body, { head }) => parseJsonObjectFromBufferedBody<Record<string, unknown>>(body, head),
-    decodeError: decodeOpenAIError,
-  },
-  openaiAudioTranscriptions: {
-    decodeStream: (frames, { signal }) => decodeOpenAIAudioTranscriptionsStream(frames, { signal }),
-    decodeScalar: body => body,
-    decodeError: decodeOpenAIError,
-  },
-  rerank: {
-    decodeScalar: body => body,
-    decodeError: decodeRawError,
-  },
-  decision: {
-    decodeScalar: body => body,
-    decodeError: decodeRawError,
-  },
-  alphaSearch: {
-    decodeScalar: body => body,
-    decodeError: decodeOpenAIError,
-  },
-});
-
 export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
 ): Step<DecodeProtocolStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = defineSpace<DecodeProtocolStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>();
-  const spec: OpProtocolSpec<Op> = OP_PROTOCOL_SPECS[op];
+  const codec: UpstreamOpResponseCodec<Op> = UPSTREAM_OP_CODECS[op];
   const stageName = options?.name ?? `upstream:${UPSTREAM_OP_SLUG[op]}:decode-protocol-response`;
-  const streamDecoder: DecodeProtocolStreamFn<Op> | undefined = options?.stream ?? spec.decodeStream;
-  const scalarDecoder: DecodeProtocolScalarFn<Op> | undefined = options?.scalar ?? spec.decodeScalar;
+
+  const defaultStreamCodec = codec.decodeStream as UpstreamOpStreamCodec<Op> | undefined;
+  const streamDecoder: DecodeProtocolStreamFn<Op> | undefined = options?.stream
+    ?? (defaultStreamCodec === undefined
+      ? undefined
+      : (frames, { req, signal }) => defaultStreamCodec(frames, { payload: req.payload, signal }));
+
+  const scalarDecoder: DecodeProtocolScalarFn<Op> | undefined = options?.scalar
+    ?? (codec.scalarMode === 'json-object'
+      ? (body, { head }) => parseJsonObjectFromBufferedBody<UpstreamResult<Op>>(body, head)
+      : codec.scalarMode === 'buffered'
+        ? body => body as UpstreamResult<Op>
+        : undefined);
 
   return space.stage.step({
     name: stageName,
@@ -300,11 +150,21 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
           scope.open(body.stream).discard();
           throw new Error(`Invariant broken: non-2xx HTTP ${head.status} response must not carry an SSE stream`);
         }
-        const decoded = spec.decodeError(body, head);
+        const decoded = codec.decodeError?.(body) ?? null;
+        if (decoded === null) {
+          return {
+            ...rest,
+            'outbound.http.head': headResult,
+            response: err({ kind: 'raw', body }),
+          };
+        }
+        const effectiveHead = decoded.httpStatus !== undefined && decoded.httpStatus !== head.status
+          ? { status: decoded.httpStatus, headers: head.headers }
+          : head;
         return {
           ...rest,
-          'outbound.http.head': ok(decoded.head),
-          response: err(decoded.error),
+          'outbound.http.head': ok(effectiveHead),
+          response: err({ kind: 'protocol', error: decoded.error }),
         };
       }
 

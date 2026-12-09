@@ -1,4 +1,10 @@
 import { isJsonObject } from './json.ts';
+import type { BufferedHttpBody } from './request-body.ts';
+
+export interface DecodedProtocolError<TError> {
+  readonly error: TError;
+  readonly httpStatus?: number;
+}
 
 export interface OpenAIErrorDetail {
   readonly message: string;
@@ -23,6 +29,14 @@ export const isOpenAIErrorBody = (value: unknown): value is OpenAIErrorBody => {
   const error = value.error;
   return isJsonObject(error) && typeof error.message === 'string';
 };
+
+export const decodeOpenAIError = (
+  body: BufferedHttpBody,
+): DecodedProtocolError<OpenAIErrorBody> | null => (
+  body.kind === 'json' && isOpenAIErrorBody(body.value)
+    ? { error: body.value }
+    : null
+);
 
 export const openaiErrorBody = (
   message: string,

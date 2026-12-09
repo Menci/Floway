@@ -15,6 +15,7 @@ export type * from './openai-images/index.ts';
 export type * from './openai-audio/index.ts';
 export type * from './rerank/index.ts';
 export type * from './decision/index.ts';
+export type * from './alpha-search/index.ts';
 
 export {
   DEFAULT_LANGUAGE,

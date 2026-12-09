@@ -41,6 +41,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import type { AlphaSearchPayload } from '@floway-dev/protocols/alpha-search';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type {
   OpenAIImagesEditsRequest,
@@ -476,7 +477,7 @@ export interface StubSubRequestHandlers {
     >;
   }>;
   readonly onAlphaSearch?: (
-    req: { 'inbound.http.headers': HttpHeaders; payload: Record<string, unknown> },
+    req: { 'inbound.http.headers': HttpHeaders; payload: AlphaSearchPayload },
     services: GatewayServices,
   ) => Promise<{
     'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;

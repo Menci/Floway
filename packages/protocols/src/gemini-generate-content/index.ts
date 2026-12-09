@@ -135,6 +135,7 @@ export interface GeminiGenerateContentErrorResponse { error: { code: number; mes
 export type GeminiGenerateContentStreamEvent = GeminiGenerateContentResult | GeminiGenerateContentErrorResponse;
 
 export {
+  decodeGeminiGenerateContentError,
   isGeminiGenerateContentErrorEvent,
   isGeminiGenerateContentErrorResponse,
   unwrapGeminiGenerateContentErrorResponse,

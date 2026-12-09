@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { GatewayCoreOutput } from '../../../common/index.ts';
 import { required, type HttpHeaders } from '@floway-dev/pipeline';
+import type { AlphaSearchPayload } from '@floway-dev/protocols/alpha-search';
 
 export const ALPHA_SEARCH_CORE_REQUEST = {
   'inbound.http.headers': required,
@@ -45,11 +46,9 @@ export const alphaSearchRequestSchema = z.looseObject({
   settings: searchSettingsSchema.exactOptional(),
 });
 
-export type AlphaSearchRequest = z.infer<typeof alphaSearchRequestSchema>;
-
 export interface AlphaSearchSubRequestInput {
   'inbound.http.headers': HttpHeaders;
-  payload: Record<string, unknown>;
+  payload: AlphaSearchPayload;
 }
 
 export type AlphaSearchSubRequestOutput = GatewayCoreOutput<'alphaSearch'>;

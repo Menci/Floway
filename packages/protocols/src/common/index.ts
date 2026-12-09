@@ -53,8 +53,10 @@ export type {
   UploadedFile,
 } from './request-body.ts';
 export {
+  decodeOpenAIError,
   isOpenAIErrorBody,
   openaiErrorBody,
+  type DecodedProtocolError,
   type OpenAIErrorBody,
   type OpenAIErrorDetail,
   type OpenAIErrorExtra,
