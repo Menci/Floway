@@ -52,11 +52,11 @@ export interface RecordMeteringStageOptions<Op extends UpstreamOp> {
   readonly usage?: MeteringUsageOptions<Op>;
 }
 
-// Single unified metering + TTFT + performance stage. Co-locating stream-tail
-// observation with `producer.detach(...)` persistence eliminates cross-stage
-// `Promise`/`Future`/`Deferred` handles; `isInBandError` interprets valid
-// protocol error events on `Ok` items, and plain `UsageEntry[]` avoids
-// zero-consumer synthetic observation arms.
+// Unified metering, TTFT, and performance stage. Stream-tail observation runs
+// in the same stage as `producer.detach(...)` persistence so completion data
+// stays local to the stream wrapper; `isInBandError` classifies protocol error
+// events delivered as `Ok` items, and usage accumulators return plain
+// `UsageEntry[]` ready for persistence.
 export const createRecordMeteringStage = <Op extends UpstreamOp>(
   op: Op,
   options: RecordMeteringStageOptions<Op>,

@@ -224,8 +224,9 @@ const createSpace = <Req, Res, S>(): Space<Req, Res, S> => {
   return space;
 };
 
-// Spaces are static singletons specialized via ordinary TypeScript interface
-// inheritance (`extends`) and contravariant `Pipeline<in Req, out Res, in S>`.
-// Do not add `Space.extend()` or dynamic per-call space factories.
+// Declare each Space once as a module-level singleton and specialize request
+// or response contracts through ordinary TypeScript interface `extends` and
+// contravariant `Pipeline<in Req, out Res, in S>` composition so the compiler
+// verifies structural compatibility at zero runtime cost.
 export const defineSpace = <Req = EmptyRecord, Res = EmptyRecord, S = unknown>(): Space<Req, Res, S> =>
   createSpace<Req, Res, S>();

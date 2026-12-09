@@ -27,10 +27,9 @@ import {
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { HttpRequestBody, SseReadableFrame } from '@floway-dev/protocols/common';
 
-// Direct HTTP composition: `fetcher(upstream)` is pure proxy-routed transport
-// (used directly by OAuth/probes without touching dumps or TTFT), while
-// `capture` is invoked explicitly by `send-http`. Never wrap `Fetcher => Fetcher`
-// middleware or maintain implicit dial hook stacks.
+// Direct HTTP service composition: `fetcher(upstream)` provides pure
+// proxy-routed transport (also usable directly by OAuth and probe helpers),
+// while `capture` is invoked explicitly at the `send-http` boundary.
 export interface UpstreamHttpService {
   readonly fetcher: (upstream: UpstreamSnapshot) => Fetcher;
   readonly capture?: HttpCapture;
@@ -56,8 +55,9 @@ export interface UpstreamBaseRequest {
   model: UpstreamModel;
 }
 
-// Upstreams return effective `model?: UpstreamModel` rather than billing/usage
-// keys (`usageModelKey`); upstream packages never know about metering or usage.
+// Upstreams report the effective `model?: UpstreamModel` resolved during
+// execution; the gateway derives billing, telemetry, and usage attribution
+// from that `UpstreamModel` on its own side.
 export interface UpstreamBaseResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;

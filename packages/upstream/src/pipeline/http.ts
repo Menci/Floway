@@ -2,8 +2,8 @@ import type { HttpResponseHead, HttpTransportFailure } from '../http/types.ts';
 import { carryResources, type Stream } from '@floway-dev/pipeline';
 import type { BufferedHttpBody, SseReadableFrame } from '@floway-dev/protocols/common';
 
-// Pipeline-layer HTTP response bodies carrying linear `Stream` handles.
-// Kept inside `pipeline/` so `src/http/` stays free of `Stream`/`Resource`.
+// Pipeline-layer HTTP response bodies carrying linear `Stream` handles,
+// scoped under `pipeline/` alongside the stage contracts that open them.
 export type HttpResponseBody<TFrame = SseReadableFrame> =
   | { readonly kind: 'sse'; readonly stream: Stream<TFrame, HttpTransportFailure> }
   | BufferedHttpBody;

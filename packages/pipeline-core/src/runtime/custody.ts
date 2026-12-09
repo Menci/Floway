@@ -65,10 +65,9 @@ export const assertScopeOpen = (state: ScopeState, op: string): void => {
   if (state.closed) throw new Error(`Cannot call ${op} on an exited or closed scope`);
 };
 
-// Production outbound discovery is O(top-level keys) via direct handles and
-// explicit `carryResources` (and O(1) when `ownedResources.size === 0`). Never
-// add deep object traversal, cloning, or value snapshotting on the production
-// path — exhaustive verification runs strictly under `assertions: true`.
+// Production outbound discovery scans only top-level keys via direct handles
+// and explicit `carryResources` (O(1) when `ownedResources.size === 0`);
+// exhaustive graph verification and freezing run under `assertions: true`.
 const discoverResources = (values: Record<string, unknown>): Set<ResourceInternal> => {
   const resources = new Set<ResourceInternal>();
   for (const key of Object.keys(values)) {
@@ -184,8 +183,8 @@ export const launchChildCall = (
 
 // `cancelCallRecord` aborts the child `AbortController` before discarding any
 // transferred resources and severs the dependency edge so background teardown
-// panics route to `waitUntil` + `onBackgroundError` (`'cancelled-call'`) and
-// never contaminate a winning sibling attempt or caller.
+// panics route to `waitUntil` + `onBackgroundError` (`'cancelled-call'`),
+// keeping winning sibling attempts and callers isolated.
 export const cancelCallRecord = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
   owner.activeCalls.delete(promise);
   record.controller.abort();

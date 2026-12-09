@@ -1,11 +1,10 @@
 declare const RESOURCE_BRAND: unique symbol;
 
-// `Resource<T>` is the sole linear custody abstraction in `pipeline-core`.
-// Stage boundaries carry strictly two kinds of values: synchronous immutable
-// data or a linear `Resource<T>`. Never add `Stream`, `Result`, `Future`, or
-// `Deferred` to the kernel — stream semantics layer above `Resource<T>` in
-// `@floway-dev/pipeline`, and post-stream side effects run via `scope.detach`
-// inside the owning stage rather than as cross-stage async handles.
+// `Resource<T>` is the kernel's sole linear custody abstraction: every value
+// crossing a stage boundary is either synchronous immutable data or a linear
+// `Resource<T>`. Higher-level stream semantics layer above `Resource<T>` in
+// `@floway-dev/pipeline`, and post-stream side effects run inside the owning
+// stage via `scope.detach(...)` so lifecycle stays scoped to one stage.
 export interface Resource<out T> {
   readonly [RESOURCE_BRAND]: () => T;
 }
@@ -81,10 +80,9 @@ export const getCarriedResources = (value: object): readonly Resource<unknown>[]
 
 // Explicit O(1) resource declaration for composite containers crossing a stage
 // boundary (e.g. `carryResources(ok(stream), stream)`). Production discovery
-// checks only top-level record keys and this WeakMap — never add production
-// deep-BFS over business payloads, which may contain multi-MB JSON/media graphs.
-// In assertions mode, bidirectional graph verification rejects both undeclared
-// nested resources and phantom carried entries.
+// inspects top-level record keys and this WeakMap in O(keys) time, keeping
+// multi-MB JSON/media payloads off the traversal path; assertions mode runs
+// bidirectional graph verification to catch both missing and stale entries.
 export const carryResources = <T extends object>(
   value: T,
   resources: CarriedResources,
@@ -209,12 +207,11 @@ export const createResource = <T, ChildScope>(
   return handle;
 };
 
-// Custody failures must fail loudly. Explicit `scope.discard` (`strict: true`)
-// throws on invalid or double discard rather than silently no-oping; only the
-// handle-level soft discard passed to `open()` (`strict: false`, e.g.
-// `reader.discard()`) is idempotent after custody has already ended. If a
-// caller trips on strict custody checks, fix the caller's lifecycle rather than
-// weakening this guard.
+// Strict custody enforcement: explicit `scope.discard` (`strict: true`) throws
+// on invalid or duplicate disposal so ownership bugs surface immediately at
+// the faulty caller; only handle-level soft discard passed to `open()`
+// (`strict: false`, e.g. `reader.discard()`) is idempotent after custody ends.
+// When a caller trips this guard, fix the caller's ownership sequence.
 export const discardResource = (owner: ResourceOwner, internal: ResourceInternal, strict: boolean): void => {
   if (strict) {
     if (

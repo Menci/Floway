@@ -40,10 +40,10 @@ export class HttpProtocolError extends Error {
   }
 }
 
-// External `fetch()` rejections are tagged uniformly at the dial boundary via
-// `HttpTransportError` (`[HTTP_TRANSPORT_FAILURE] = true`) instead of sniffing
-// runtime-specific errno/class allowlists; internal/config bugs stay untagged
-// and propagate as panics.
+// External `fetch()` rejections are tagged uniformly at the dial boundary with
+// `HttpTransportError` (`[HTTP_TRANSPORT_FAILURE] = true`) so failover relies
+// on one portable marker across Node and workerd, leaving internal/config
+// throws untagged to surface as panics.
 export const HTTP_TRANSPORT_FAILURE: unique symbol = Symbol.for('floway.http.transportFailure') as never;
 
 export class HttpTransportError extends Error {

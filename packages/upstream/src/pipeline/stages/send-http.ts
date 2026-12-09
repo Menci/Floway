@@ -26,11 +26,10 @@ export interface SendHttpStageOptions {
   readonly name?: string;
 }
 
-// Pure outbound HTTP transport terminal: knows only HTTP request/response wire
-// primitives, never AI protocols, op policies, models, or usage. Exposes the
-// raw body as `Stream<Uint8Array, HttpTransportFailure> | null` (never an
-// ad-hoc `Resource`) and cancels the underlying WHATWG reader exclusively via
-// `producer.signal` when the owning call is aborted.
+// Outbound HTTP transport terminal operating strictly on HTTP wire primitives.
+// Exposes the raw body as `Stream<Uint8Array, HttpTransportFailure> | null`
+// and cancels the underlying WHATWG reader via `producer.signal` when the
+// owning call is aborted.
 export const createSendHttpStage = (
   options?: SendHttpStageOptions,
 ): Tail<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =>

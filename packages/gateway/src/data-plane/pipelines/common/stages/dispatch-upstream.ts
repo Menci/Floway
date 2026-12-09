@@ -76,9 +76,9 @@ type DispatchUpstreamStepRequest<Op extends UpstreamOp> =
 type DispatchUpstreamTargetRequest<Op extends UpstreamOp> =
   UpstreamBaseRequest & { payload: UpstreamOpMap[Op]['request']['payload'] };
 
-// Opaque plugin dispatch branch: gateway data-plane never statically imports
-// concrete `@floway-dev/upstream-*` packages and routes purely through
-// `UpstreamPlugin.pipelines[op]`.
+// Routes upstream execution strictly through the opaque `UpstreamPlugin.pipelines[op]`
+// map supplied at platform assembly so gateway data-plane stays decoupled from
+// concrete `@floway-dev/upstream-*` packages.
 export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   op: Op,
   options?: DispatchUpstreamStageOptions,

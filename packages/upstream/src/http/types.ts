@@ -1,9 +1,8 @@
 import type { HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
-// Pure HTTP transport primitives. Keep this directory free of pipeline runtime
-// concepts (`Stream`, `Resource`, `StageScope`, dotted Space keys) and free of
-// AI protocol, model, or usage concepts.
+// Pure HTTP transport primitives scoped solely to outbound wire I/O
+// (request/response heads, transport failures, and exchange capture).
 
 export interface OutboundHttpRequest {
   readonly url: string;
@@ -33,8 +32,8 @@ export interface HttpCaptureRecorder {
   readonly fail: (error: unknown) => void;
 }
 
-// Direct exchange capture callback invoked explicitly at the outbound HTTP
-// send boundary — never wrap `Fetcher => Fetcher` middleware around `fetcher`.
+// Explicit exchange capture callback invoked directly at the outbound HTTP
+// send boundary, keeping `Fetcher` pure proxy-routed transport.
 export type HttpCapture = (request: HttpCaptureRequest) => HttpCaptureRecorder;
 
 export type HttpTransportFailure =

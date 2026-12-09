@@ -12,10 +12,9 @@ import {
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 
-// Pure 4-arm operation error value. Deliberately omits `status`, `headers`,
-// `head`, and `source: 'upstream' | 'local'`: `'outbound.http.head'` is the
-// single source of truth for HTTP status/headers, and `'outbound.http.dialStartedAt'`
-// distinguishes dialed upstream failures from local/pre-dial rejections.
+// Pure 4-arm operation error payload. HTTP status and headers live on
+// `'outbound.http.head'` as the single source of truth, and
+// `'outbound.http.dialStartedAt'` marks dialed upstream attempts.
 export type OperationError<TProtocolError = unknown> =
   | { readonly kind: 'protocol'; readonly error: TProtocolError }
   | { readonly kind: 'raw'; readonly body: BufferedHttpBody }
@@ -40,8 +39,9 @@ export const operationErrorFromTransportFailure = (
     : { kind: 'transport', error: failure.error };
 
 // Pipeline-boundary short-circuit envelope carrying dotted Space keys.
-// Keep construction strictly inside pipeline modules — never import or return
-// this shape from non-pipeline domain/OAuth/credential modules.
+// Construct and consume this shape inside pipeline modules; non-pipeline
+// domain, OAuth, and credential helpers return plain domain values or errors
+// that pipeline stages map here.
 export interface OperationErrorResponse<TProtocolError = unknown> {
   readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   readonly 'outbound.http.dialStartedAt'?: number;

@@ -9,32 +9,29 @@ export interface StreamReader<out T, out E = never> extends AsyncIterableIterato
   discard(): void;
 }
 
-// `Stream<T, E>` intentionally has ONE cancellation channel (`scope.signal`),
-// starts its producer lazily on first pull, drains to native `{ done: true }`
-// on `dispose()`, and NEVER calls `iterator.return()` or exposes a secondary
-// `disposeSignal`.
+// `Stream<T, E>` uses a single cancellation channel (`scope.signal`), starts
+// its producer lazily on the first pull, and disposes by draining to native
+// `{ done: true }` through the producer's normal completion path.
 //
-// Why this holds:
-// - Every abandonment of a live I/O-backed stream in our architecture cancels
-//   the owning call (`host.cancel(call)`, `scope.cancel(call)`, or abnormal
-//   stage exit via `cleanupScopeAbnormalExit`), which aborts `scope.signal`
-//   synchronously before `dispose()` drains. Leaf I/O checks `producer.signal`
-//   and cancels immediately with zero extra reads; streams that already reached
-//   protocol completion close to EOF naturally.
-// - Avoiding `iterator.return()` and secondary disposal signals keeps every
-//   producer free of hidden exit jumps at every `yield`, ensures `finally`
-//   blocks run on one predictable path, and prevents internal cancellation
-//   sentinels from leaking into stage `catch` blocks.
-// - Stream `Err` values represent transport, framing, parse, premature-EOF, or
-//   abort faults; valid protocol wire error events remain `Ok` items, and
-//   `throw` inside a producer unconditionally panics.
+// Why this design holds:
+// - Abandoning a live I/O-backed stream always cancels the owning call first
+//   (`host.cancel(call)`, `scope.cancel(call)`, or abnormal stage exit via
+//   `cleanupScopeAbnormalExit`), aborting `scope.signal` synchronously before
+//   `dispose()` drains. Leaf I/O checks `producer.signal` and terminates
+//   immediately; streams that already reached protocol completion close to EOF
+//   naturally.
+// - Draining through normal iteration gives every producer one predictable
+//   exit path for `finally` cleanup, keeping yield points deterministic and
+//   stage `catch` blocks reserved for real errors.
+// - Stream `Err` items represent transport, framing, parse, premature-EOF, or
+//   abort faults; syntactically valid protocol wire error events travel as
+//   `Ok` items, and `throw` inside a producer unconditionally panics.
 //
-// If this looks wrong — e.g. if discarding a stream appears to keep draining an
-// open remote socket or hang — it is far more likely that calling business code
-// violated the call-cancellation contract (discarding a live stream without
-// cancelling its owning call) or that the call chain was misread. Verify the
-// business caller before changing `Stream` to add `iterator.return()` or a
-// second cancellation signal.
+// If discarding a stream appears to keep draining an open socket or hang,
+// treat it first as a symptom that calling business code violated the
+// call-cancellation contract (discarding a live stream while leaving its
+// owning call active) or that the call chain was misread; audit the business
+// caller's cancel-before-discard path before suspecting `Stream`.
 export interface Stream<out T, out E = never> extends Resource<StreamReader<T, E>> {
   readonly [STREAM_BRAND]: () => readonly [T, E];
 }
@@ -132,9 +129,8 @@ const buildStream = <
           if (drainStarted) return;
           drainStarted = true;
           if (done) return;
-          // Drain through the single normal exit path (no `iterator.return()`);
-          // active leaf I/O is interrupted by `scope.signal` when the owning
-          // call is cancelled.
+          // Drain through the single normal exit path; active leaf I/O is
+          // interrupted by `scope.signal` when the owning call is cancelled.
           const drain = queue.then(async () => {
             while (!done) {
               const step = await pullOnce(true);

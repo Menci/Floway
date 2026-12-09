@@ -259,11 +259,10 @@ const executeStage = async (
 
     return { response: res, resourcesToTransfer: discovered, fromOwner: stageState };
   } catch (error) {
-    // Inside stages, `throw` unconditionally means panic (bug or broken
-    // contract). Expected failures and caller aborts travel as return values
-    // (`Result`), so this catch only cleans up abnormal custody and rethrows
-    // verbatim — never wrap thrown errors into `Result` or special-case
-    // `AbortError` in the kernel.
+    // Inside stages, `throw` unconditionally signals a panic (bug or broken
+    // contract), while expected failures and caller aborts travel as `Result`
+    // return values. Clean up abnormal custody and rethrow the original error
+    // verbatim so panics surface intact to the host boundary.
     cleanupScopeAbnormalExit(stageState);
     throw error;
   }
@@ -319,11 +318,11 @@ const closeHostState = (rootState: ScopeState): void => {
   if (leakError !== null) throw leakError;
 };
 
-// Stage, stream, and detached-worker panic domains are independent and propagate
-// strictly along explicit dependency edges (`await call`, `await reader.next()`).
-// Severed background panics are never silently swallowed — they submit to
-// `waitUntil` and invoke `onBackgroundError`. Do not add a global `run.done`
-// aggregator that conflates client delivery lifetime with background work.
+// Stage, stream, and detached-worker panic domains are independent and
+// propagate strictly along explicit dependency edges (`await call`,
+// `await reader.next()`). Severed background panics submit to `waitUntil`
+// and invoke `onBackgroundError`, keeping client delivery lifetime decoupled
+// from background cleanup and persistence.
 export const createHostScope = (options: HostScopeOptions): HostScope => {
   const assertions = options.assertions === true;
   const submitBackground: BackgroundSubmitter = (promise, source) => {

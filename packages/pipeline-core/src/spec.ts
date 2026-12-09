@@ -1,8 +1,8 @@
-// `needs` / `provides` / `consumes` are declaration-only contracts validated at
-// compile time and in assertions mode; the runtime never strips, synthesizes,
-// or mutates stage keys on a stage's behalf (only branch calls shallow-project
-// onto `targetPipeline.request`). Request and response are separate namespaces:
-// downstream request edits never flow back to upstream callers on return.
+// `needs`, `provides`, and `consumes` are compile-time and assertions-mode
+// contracts; each stage constructs and returns its own exact object keys
+// (branch calls shallow-project onto `targetPipeline.request`). Request and
+// response occupy separate namespaces so downstream request values remain
+// scoped to forward execution.
 export const required: unique symbol = Symbol('required');
 export const optional: unique symbol = Symbol('optional');
 
@@ -69,8 +69,8 @@ declare const COMPILED_PIPELINE_BRAND: unique symbol;
 export const DYNAMIC_TARGET_BRAND: unique symbol = Symbol('dynamicTarget');
 
 // `Pipeline` is contravariant in `Req` and `S` and covariant in `Res` so
-// narrower business spaces compose directly via ordinary TypeScript structural
-// typing without runtime space hierarchies (`Space.extend`) or extra key params.
+// narrower business spaces compose directly through ordinary TypeScript
+// structural typing.
 export interface Pipeline<in Req, out Res, in S> {
   readonly name: string;
   readonly [PIPELINE_BRAND]: (request: Req, services: S) => Res;

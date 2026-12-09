@@ -14,7 +14,7 @@ export interface UpstreamGetModelsOptions {
 }
 
 // Non-pipeline management surface consumed by control-plane, scheduled
-// maintenance, and model-refresh callers without depending on pipeline types.
+// maintenance, and model-refresh callers.
 export interface UpstreamDescriptor {
   readonly kind: UpstreamKind;
   readonly defaultFlags: FlagDefaults;
@@ -23,8 +23,8 @@ export interface UpstreamDescriptor {
 }
 
 // Opaque upstream plugin registered into gateway data-plane dispatch.
-// `pipelines` stays a static map (never a per-request factory) and gateway
-// data-plane never imports concrete `@floway-dev/upstream-*` packages directly.
+// `pipelines` is a static op map assembled at startup so gateway data-plane
+// dispatches purely through this plugin interface.
 export interface UpstreamPlugin extends UpstreamDescriptor {
   readonly pipelines: UpstreamPipelineMap;
 }

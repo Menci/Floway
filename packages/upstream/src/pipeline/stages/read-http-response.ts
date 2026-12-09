@@ -40,11 +40,10 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
   return out;
 };
 
-// Pure HTTP framing step: decides SSE vs buffered strictly from the HTTP
-// response itself (`status` + `content-type`), never from request fields or op
-// `expectsStream`/`mode` flags. Vendor header quirks (such as missing SSE
-// `content-type`) compose as upstream-owned steps between `send-http` and
-// `read-http-response`, never as a shared `normalizeHead` callback.
+// Pure HTTP framing step: selects SSE or buffered decoding strictly from the
+// HTTP response (`status` + `content-type`) and available decoders. Vendor
+// header quirks (such as missing SSE `content-type`) compose as upstream-owned
+// steps between `send-http` and `read-http-response`.
 export const createReadHttpResponseStage = (
   options?: ReadHttpResponseStageOptions,
 ): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =>

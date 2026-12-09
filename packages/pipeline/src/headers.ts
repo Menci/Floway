@@ -1,9 +1,9 @@
 import { isSecret, type Secret } from './secret.ts';
 
 // Business-level HTTP header representation carrying `Secret<string>` entries.
-// Lives in `@floway-dev/pipeline` (never pushed down into `@floway-dev/http`,
-// which stays a pure wire transport layer unaware of `Secret`). Plain readers
-// fail loudly on `Secret` entries rather than silently redacting or unwrapping.
+// Lives in `@floway-dev/pipeline` alongside `Secret` so `@floway-dev/http`
+// stays a wire-level transport layer; plain readers throw `TypeError` on
+// `Secret` entries so callers unwrap secrets explicitly at the wire boundary.
 export type HeaderValue = string | Secret<string>;
 export type HttpHeaderEntry = readonly [string, HeaderValue];
 export type HttpHeaders = readonly HttpHeaderEntry[];

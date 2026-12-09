@@ -15,9 +15,9 @@
 // unmasked binary payloads. Lets WebSocket-tunnelled protocols stay
 // runtime-agnostic in the same way TCP+TLS protocols already are.
 //
-// Keep `@floway-dev/http` strictly a pure wire-transport library with zero
-// workspace dependencies — business-level redaction primitives (`Secret`,
-// `HttpHeaders`) live in `@floway-dev/pipeline`, never here.
+// Wire-level HTTP transport package with zero workspace dependencies: handles
+// sockets, TLS, framing, and transport errors while higher-level redaction and
+// header wrappers (`Secret`, `HttpHeaders`) live in `@floway-dev/pipeline`.
 //
 // We intend to extract and publish this package as an independent library,
 // so its export surface is the whole protocol layer rather than the subset

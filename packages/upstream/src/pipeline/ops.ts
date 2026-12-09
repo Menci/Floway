@@ -50,11 +50,11 @@ export type UpstreamStreamError = ProtocolStreamError<HttpTransportFailure>;
 
 // Canonical op descriptor table:
 // - `request` holds all op-specific request fields as equal siblings (`payload`
-//   has the exact same status as `anthropicBeta`, etc.) and every internal
-//   payload is model-free so Gemini has zero special cases between edge URL
-//   parse and outbound URL formatting.
-// - `response` declares the protocol response directly (stream, scalar, or
-//   union) without `never` sentinels.
+//   has the same status as `anthropicBeta`, etc.), and every internal payload
+//   omits model selection so Gemini shares the exact same upstream contract as
+//   all other protocols between edge URL parsing and outbound URL formatting.
+// - `response` declares each op's protocol response directly (stream, scalar,
+//   or union).
 export interface UpstreamOpMap {
   readonly openaiChatCompletions: {
     readonly request: { payload: OpenAIChatCompletionsPayloadEx };

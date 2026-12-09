@@ -1,9 +1,9 @@
-// `Result<T, E>` is deliberately pure and uncoupled from `Resource` custody:
-// expected failures and caller aborts travel as plain `Result` values while
-// `throw` is reserved for panics. Do not couple `ok()` to `carryResources` —
-// hot-path `yield ok(chunk)` stays WeakMap-free, and stage boundaries that wrap
-// a `Resource` inside `Result` attach `carryResources(ok(r), r)` explicitly
-// (enforced by assertions-mode verification).
+// Pure value-level `Result<T, E>` uncoupled from `Resource` custody: expected
+// failures and caller aborts travel as `Result` values while `throw` is
+// reserved for panics. Keeping `ok()` allocation-only leaves hot-path
+// `yield ok(chunk)` overhead minimal; stage boundaries returning a `Resource`
+// inside `Result` attach it explicitly via `carryResources(ok(r), r)`, which
+// assertions mode verifies.
 export interface Ok<out T> {
   readonly ok: true;
   readonly value: T;
