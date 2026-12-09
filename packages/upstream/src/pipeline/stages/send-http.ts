@@ -16,7 +16,6 @@ import {
   UPSTREAM_OP_SLUG,
   type UpstreamOp,
   type UpstreamProtocolResponse,
-  type UpstreamRequestPayload,
   type UpstreamResult,
   type UpstreamStreamError,
   type UpstreamStreamEvent,
@@ -91,7 +90,6 @@ export type SendHttpStageOptions<Op extends UpstreamOp> = {
 const identityStream = <T>(stream: T): T => stream;
 
 interface OpTerminalSpec<Op extends UpstreamOp> {
-  readonly expectsStream: (payload: UpstreamRequestPayload<Op>) => boolean;
   readonly decodeStream?: DecodeProtocolStreamFn<Op>;
   readonly wrapStream?: (
     stream: Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>,
@@ -105,7 +103,6 @@ type OpTerminalSpecMap = {
 
 const OP_TERMINAL_SPECS: OpTerminalSpecMap = Object.freeze({
   openaiChatCompletions: {
-    expectsStream: () => true,
     decodeStream: (frames, { req, signal }) => decodeOpenAIChatCompletionsStream(frames, {
       signal,
       expectedChoices: req.payload.n ?? 1,
@@ -113,70 +110,56 @@ const OP_TERMINAL_SPECS: OpTerminalSpecMap = Object.freeze({
     wrapStream: identityStream,
   },
   openaiResponses: {
-    expectsStream: () => true,
     decodeStream: (frames, { signal }) => decodeOpenAIResponsesStream(frames, { signal }),
     wrapStream: identityStream,
   },
   openaiResponsesCompact: {
-    expectsStream: () => false,
     decodeScalar: (bytes, { head }) => parseJsonScalarBody<OpenAIResponsesCompactionResultEx>(bytes, head),
   },
   anthropicMessages: {
-    expectsStream: () => true,
     decodeStream: (frames, { signal }) => decodeAnthropicMessagesStream(frames, { signal }),
     wrapStream: identityStream,
   },
   anthropicMessagesCountTokens: {
-    expectsStream: () => false,
     decodeScalar: (bytes, { head }) => parseJsonScalarBody<Record<string, unknown>>(bytes, head),
   },
   geminiGenerateContent: {
-    expectsStream: () => true,
     decodeStream: (frames, { signal }) => decodeGeminiGenerateContentStream(frames, { signal }),
     wrapStream: identityStream,
   },
   geminiGenerateContentCountTokens: {
-    expectsStream: () => false,
     decodeScalar: (bytes, { head }) => parseJsonScalarBody<Record<string, unknown>>(bytes, head),
   },
   openaiCompletions: {
-    expectsStream: payload => payload.stream === true,
     decodeStream: (frames, { signal }) => decodeOpenAICompletionsStream(frames, { signal }),
     wrapStream: identityStream,
     decodeScalar: (bytes, { head }) => parseJsonScalarBody<OpenAICompletionsResult>(bytes, head),
   },
   openaiEmbeddings: {
-    expectsStream: () => false,
     decodeScalar: (bytes, { head }) => parseJsonScalarBody<Record<string, unknown>>(bytes, head),
   },
   openaiImagesGenerations: {
-    expectsStream: payload => payload.stream === true,
     decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
     wrapStream: identityStream,
     decodeScalar: (bytes, { head }) => parseJsonScalarBody<Record<string, unknown>>(bytes, head),
   },
   openaiImagesEdits: {
-    expectsStream: payload => payload.parameters.stream === true || payload.parameters.stream === 'true',
     decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
     wrapStream: identityStream,
     decodeScalar: (bytes, { head }) => parseJsonScalarBody<Record<string, unknown>>(bytes, head),
   },
   openaiAudioTranscriptions: {
-    expectsStream: payload => payload.entries.some(entry => entry.name === 'stream' && entry.value === 'true'),
     decodeStream: (frames, { signal }) => decodeOpenAIAudioTranscriptionsStream(frames, { signal }),
     wrapStream: identityStream,
     decodeScalar: (bytes, { head }) => parseBufferedHttpBody(bytes, getHeader(head.headers, 'content-type')),
   },
   rerank: {
-    expectsStream: () => false,
     decodeScalar: (bytes, { head }) => parseBufferedHttpBody(bytes, getHeader(head.headers, 'content-type')),
   },
   decision: {
-    expectsStream: () => false,
     decodeScalar: (bytes, { head }) => parseBufferedHttpBody(bytes, getHeader(head.headers, 'content-type')),
   },
   alphaSearch: {
-    expectsStream: () => false,
     decodeScalar: (bytes, { head }) => parseBufferedHttpBody(bytes, getHeader(head.headers, 'content-type')),
   },
 });
@@ -239,10 +222,24 @@ export const createSendHttpStage = <Op extends UpstreamOp>(
       const head = options?.normalizeHead ? options.normalizeHead(sent.head) : sent.head;
       const contentType = getHeader(head.headers, 'content-type') ?? null;
       const isEventStream = isEventStreamMediaType(contentType ?? '');
-      const wantStream = spec.expectsStream(req.payload);
 
-      if (wantStream) {
-        if (sent.body === null && isEventStream) {
+      if (isEventStream) {
+        if (streamDecoder === undefined || spec.wrapStream === undefined) {
+          if (sent.body !== null) {
+            try {
+              await sent.body.cancel();
+            } catch {
+              // Underlying stream already closed or errored.
+            }
+          }
+          sent.capture?.cancel();
+          throw new UpstreamContractError(
+            `Upstream returned ${head.status} text/event-stream for non-streaming operation`,
+            { status: head.status, contentType, bodySnippet: '<event-stream>', headers: head.headers },
+          );
+        }
+
+        if (sent.body === null) {
           sent.capture?.finish();
           return {
             response: err({
@@ -260,22 +257,6 @@ export const createSendHttpStage = <Op extends UpstreamOp>(
             }),
             'http.dialStartedAt': sent.dialStartedAt,
           };
-        }
-        if (sent.body === null || !isEventStream) {
-          const snippet = await readDiagnosticSnippet(sent.body, scope.signal, sent.capture);
-          throw new UpstreamContractError(
-            `Upstream returned ${head.status} with content-type "${contentType ?? 'unknown'}" instead of text/event-stream. Body: ${snippet}`,
-            {
-              status: head.status,
-              contentType,
-              bodySnippet: snippet,
-              headers: head.headers,
-            },
-          );
-        }
-
-        if (streamDecoder === undefined || spec.wrapStream === undefined) {
-          throw new Error(`No stream decoder configured for upstream op "${op}"`);
         }
 
         const readable = sent.body;
@@ -436,23 +417,17 @@ export const createSendHttpStage = <Op extends UpstreamOp>(
         };
       }
 
-      if (isEventStream) {
-        if (sent.body !== null) {
-          try {
-            await sent.body.cancel();
-          } catch {
-            // Underlying stream already closed or errored.
-          }
-        }
-        sent.capture?.cancel();
-        throw new UpstreamContractError(
-          `Upstream returned ${head.status} text/event-stream for non-streaming operation`,
-          { status: head.status, contentType, bodySnippet: '<event-stream>', headers: head.headers },
-        );
-      }
-
       if (scalarDecoder === undefined) {
-        throw new Error(`No scalar decoder configured for upstream op "${op}"`);
+        const snippet = await readDiagnosticSnippet(sent.body, scope.signal, sent.capture);
+        throw new UpstreamContractError(
+          `Upstream returned ${head.status} with content-type "${contentType ?? 'unknown'}" instead of text/event-stream. Body: ${snippet}`,
+          {
+            status: head.status,
+            contentType,
+            bodySnippet: snippet,
+            headers: head.headers,
+          },
+        );
       }
 
       const read = await readResponseBytes(sent.body, scope.signal, sent.capture);

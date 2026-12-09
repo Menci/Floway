@@ -453,7 +453,7 @@ describe('createSendHttpStage', () => {
     }
   });
 
-  test('gates all 4 dual-mode ops strictly on payload stream flags', async () => {
+  test('dispatches dual-mode ops from actual response content-type and decoder support regardless of payload stream flag', async () => {
     // 1. openaiCompletions
     const completionsPipeline = buildClosedPipeline('openaiCompletions');
     const cmplScalar = await runPipeline(
@@ -646,6 +646,30 @@ describe('createSendHttpStage', () => {
       },
     );
     expect(audioEvents).toEqual(['transcript.text.done']);
+
+    // Dual-mode dispatch follows the actual upstream response media type even
+    // when it differs from payload.stream (e.g., upstream returns JSON to a
+    // stream: true completion request or SSE to a payload without stream).
+    const jsonForStreamingPayload = await runPipeline(
+      completionsPipeline,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel(),
+        payload: { prompt: 'hi', stream: true },
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(
+            JSON.stringify({ id: 'cmpl-json', object: 'text_completion', created: 1, model: 'm', choices: [{ index: 0, text: 'scalar-fallback', finish_reason: 'stop' }] }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        },
+      }),
+    );
+    expect(
+      jsonForStreamingPayload.response.response.ok
+      && !isStream(jsonForStreamingPayload.response.response.value.value),
+    ).toBe(true);
   });
 
   test('applies normalizeHead hook before SSE content-type validation and returns normalized head', async () => {
