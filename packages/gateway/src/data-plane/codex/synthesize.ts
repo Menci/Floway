@@ -27,15 +27,18 @@ const BASELINE = {
   shell_type: 'shell_command',
   // Synthesized models match modern Codex flagships in `code_mode_only` so
   // `synthesizedBaseInstructions`'s `functions.exec` / `ALL_TOOLS` guidance
-  // aligns with the exposed tools, `supports_search_tool` keeps deferred MCP
-  // tools out of `exec.description`, and `apply_patch_tool_type: 'freeform'`
+  // aligns with the exposed tools, and `apply_patch_tool_type: 'freeform'`
   // registers `tools.apply_patch` inside `exec` while hiding the top-level tool.
+  // Keep `supports_search_tool: false`: enabling it makes Codex emit
+  // `tool_search` and `defer_loading: true` tools that non-OpenAI models do
+  // not support and Floway's Responses translator explicitly rejects.
   // https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/protocol/src/openai_models.rs#L509-L514
   // https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/core/src/tools/spec_plan.rs#L268-L276
+  // https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/core/src/tools/spec_plan.rs#L397-L403
   // https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/core/src/tools/spec_plan.rs#L863-L873
   // https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/core/src/tools/spec_plan.rs#L1407-L1410
   tool_mode: 'code_mode_only',
-  supports_search_tool: true,
+  supports_search_tool: false,
   // `synthesizedBaseInstructions` already embeds `# Using skills` and
   // `# Plugins and Apps` from the flagship template; disable the client-side
   // usage injections (notably `include_apps_usage_instructions`, which defaults

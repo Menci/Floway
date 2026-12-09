@@ -49,7 +49,7 @@ describe('synthesizeCatalogEntry', () => {
     expect(entry.web_search_tool_type).toBe('text');
     expect(entry.tool_mode).toBe('code_mode_only');
     expect(entry.apply_patch_tool_type).toBe('freeform');
-    expect(entry.supports_search_tool).toBe(true);
+    expect(entry.supports_search_tool).toBe(false);
     expect(entry.include_skills_usage_instructions).toBe(false);
     expect(entry.include_plugin_usage_instructions).toBe(false);
     expect(entry.include_apps_usage_instructions).toBe(false);
