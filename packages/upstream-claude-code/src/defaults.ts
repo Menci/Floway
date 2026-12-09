@@ -23,6 +23,7 @@ export const CLAUDE_CODE_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-compact-shim': true,
   'openai-responses-compact-decrypt': false,
   'openai-responses-collaboration-shim': true,
+  'openai-responses-custom-tool-shim': false,
   'openai-responses-agent-message-shim': false,
   'openai-responses-standalone-tool-output-shim': false,
   'serialize-stream-items': false,

@@ -3,6 +3,7 @@ import { answerWebSocketWarmup } from './answer-websocket-warmup.ts';
 import { withRoleCompatibilityApplied } from './apply-role-compatibility.ts';
 import { withOpenAIResponsesCollaborationShim } from './collaboration-shim.ts';
 import { withOpenAIResponsesCompactShim } from './compact-shim.ts';
+import { withOpenAIResponsesCustomToolShim } from './custom-tool-shim.ts';
 import { withReasoningDisabledOnForcedToolChoice } from './disable-reasoning-on-forced-tool-choice.ts';
 import { withStoreForcedFalse } from './force-store-false.ts';
 import { withBillableUsageMetered } from './meter-billable-usage.ts';
@@ -46,6 +47,11 @@ import { withVendorQwenOpenAIResponsesNormalize } from './vendor-qwen-normalize.
 //     items so the upstream sees the summarized history.
 //   - withOpenAIResponsesCollaborationShim: keeps one plaintext namespace around
 //     the complete server-tool loop and restores client identities on egress.
+//   - withOpenAIResponsesCustomToolShim: gated by
+//     `openai-responses-custom-tool-shim` on native OpenAI Responses targets.
+//     Lowers `custom` tool declarations, selectors, and history onto
+//     single-string `{ input: string }` `function` tools across the full
+//     server-tool loop and restores `custom_tool_call` items and echoes on egress.
 //   - withOpenAIResponsesServerToolShim: wraps the multi-turn ReAct loop around
 //     the rest of the chain.
 //   - withUnresolvedFunctionCallNamespaceNulled: gated by
@@ -84,6 +90,7 @@ export const openaiResponsesInterceptors: readonly OpenAIResponsesInterceptor[] 
   withOpenAIResponsesStandaloneToolOutputShim,
   withOpenAIResponsesCompactShim,
   withOpenAIResponsesCollaborationShim,
+  withOpenAIResponsesCustomToolShim,
   withOpenAIResponsesServerToolShim([
     webSearchServerTool,
     imageGenerationServerTool,

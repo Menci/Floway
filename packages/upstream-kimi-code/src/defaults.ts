@@ -10,6 +10,14 @@ export const KIMI_CODE_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-compact-shim': true,
   'openai-responses-compact-decrypt': false,
   'openai-responses-collaboration-shim': true,
+  // The Responses endpoint only accepts `custom` tools named `apply_patch`
+  // with `format: { type: "grammar", syntax: "lark" }`, rejecting other custom
+  // tools such as Codex Code Mode's `exec` ("Unsupported custom tool: 'exec'.
+  // Only 'apply_patch' is supported.") as well as `text`/`regex`/omitted
+  // formats. Even on `apply_patch`, Kimi internally wraps the argument as a
+  // JSON `{"arg1": ...}` call and leaks that wrapper in input deltas.
+  // https://github.com/openai/codex/blob/4d15794336668d6098c0e36eb8e96cbbbfdb1d2d/codex-rs/core/src/tools/code_mode/execute_spec.rs
+  'openai-responses-custom-tool-shim': true,
   // The Responses endpoint rejects an `agent_message` input item outright
   // ("input.0: item type \"agent_message\" is not supported"), so a Codex
   // sub-agent task never reaches the model without the lowering.

@@ -401,6 +401,10 @@ const en = {
               label: 'OpenAI Responses Collaboration Shim',
               description: 'Uses plaintext Codex collaboration messages through an ordinary tool namespace. Enabled by default for every upstream; disable it for an upstream or model that should use its native collaboration contract.',
             },
+            'openai-responses-custom-tool-shim': {
+              label: 'OpenAI Responses Custom Tool Shim',
+              description: 'Some OpenAI Responses-compatible upstreams reject `custom` tools outright or only allow specific names and grammar formats.\nEnable this option to lower every `custom` tool declaration, selector, and history item onto a single-string `{ input: string }` `function` tool before forwarding to the upstream, and restore native `custom_tool_call` outputs and echoes on egress.\nThis option is treated as enabled when the upstream does not provide the OpenAI Responses API.',
+            },
             'openai-responses-agent-message-shim': {
               label: 'OpenAI Responses Agent Message Shim',
               description: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses-compatible upstreams drop or reject.\nEnable this option to rewrite them into ordinary user messages that are explicitly framed as coming from another agent before forwarding to the upstream.\nThis option is treated as enabled when the upstream does not provide the OpenAI Responses API.',

@@ -21,6 +21,7 @@ const flagGroupById = {
   'openai-responses-compact-shim': 'shims',
   'openai-responses-compact-decrypt': 'shims',
   'openai-responses-collaboration-shim': 'shims',
+  'openai-responses-custom-tool-shim': 'shims',
   'openai-responses-agent-message-shim': 'shims',
   'openai-responses-standalone-tool-output-shim': 'shims',
   'serialize-stream-items': 'apiCompatibility',
