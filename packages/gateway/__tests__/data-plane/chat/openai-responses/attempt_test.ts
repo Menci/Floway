@@ -108,7 +108,6 @@ test('generate isolates provider mutations with JSON-safe container cloning', as
       action: 'generate',
       ok: true,
       events: makeProviderEvents([]),
-      modelKey: 'test-model-key',
     };
   });
 
@@ -156,7 +155,7 @@ test('generate sends an explicit null namespace for unresolved calls to previous
     ],
   });
   const providerCall = vi.fn(async (_model: UpstreamModel, _body: Omit<CanonicalOpenAIResponsesPayload, 'model'>): Promise<UpstreamOpenAIResponsesResult> => ({
-    action: 'generate', ok: true, events: makeProviderEvents([]), modelKey: 'test-model-key',
+    action: 'generate', ok: true, events: makeProviderEvents([]),
   }));
 
   const flagged = makeCandidate(providerCall, new Set(['openai-responses-null-unresolved-function-call-namespace']));
@@ -191,7 +190,6 @@ test('generate treats a translated OpenAI Responses payload as opaque to native 
         sequence_number: 0,
         response: makeOpenAIResponsesResult(),
       }]),
-      modelKey: 'test-model-key',
       http: { status: 200, headers: new Headers() },
     };
   });
@@ -262,7 +260,6 @@ test('generate defers the role rewrite until after translation to OpenAI Chat Co
         });
         yield doneFrame();
       })(),
-      modelKey: 'test-model-key',
       http: { status: 200, headers: new Headers() },
     };
   });
@@ -335,7 +332,6 @@ test('generate strips disallowed headers and states a remote image URL to Anthro
           yield eventFrame<AnthropicMessagesStreamEventEx>({ type: 'message_stop' });
           yield doneFrame();
         })(),
-        modelKey: 'k',
         http: { status: 200, headers: new Headers() },
       };
     },
@@ -411,7 +407,7 @@ test('generate restores signed hosted-tool replay data without stored state', as
   ];
   const callOpenAIResponses = vi.fn(async (_model, body): Promise<UpstreamOpenAIResponsesResult> => {
     capturedBody = body as { input?: unknown[] };
-    return { action: 'generate', ok: true, events: makeProviderEvents(upstreamEvents), modelKey: 'test-model-key', http: { status: 200, headers: new Headers() } };
+    return { action: 'generate', ok: true, events: makeProviderEvents(upstreamEvents), http: { status: 200, headers: new Headers() } };
   });
   const candidate = makeCandidate(callOpenAIResponses, new Set(['openai-responses-web-search-shim']));
 
@@ -482,7 +478,7 @@ test('namespace wire mapping follows compact expansion and is isolated from oute
     assert(tool?.type === 'function' && tool.function.parameters !== undefined);
     tool.function.parameters.providerOnly = true;
     return {
-      ok: true, modelKey: 'test-model-key', events: (async function* () {
+      ok: true, events: (async function* () {
         yield eventFrame<OpenAIChatCompletionsStreamEvent>({ id: 'chat_isolation', object: 'chat.completion.chunk', created: 0, model: 'test-model', choices: [{  index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'next', type: 'function', function: { name: 'files_read_2', arguments: '{}' } }] }, finish_reason: null }] });
         yield eventFrame<OpenAIChatCompletionsStreamEvent>({ id: 'chat_isolation', object: 'chat.completion.chunk', created: 0, model: 'test-model', choices: [{  index: 0, delta: {}, finish_reason: 'tool_calls' }] });
         yield doneFrame();
@@ -552,7 +548,6 @@ test('generate lowers a standalone function_call_output to external context acro
               yield eventFrame<OpenAIChatCompletionsStreamEvent>({ id: 'chatcmpl_goal', object: 'chat.completion.chunk', created: 0, model: 'test-model', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: 'stop' }] });
               yield doneFrame();
             })(),
-            modelKey: 'k',
             http: { status: 200, headers: new Headers() },
           };
         },
@@ -588,7 +583,6 @@ test('generate translates through GenerateContent, lowers agent_message, preserv
     wireBody = JSON.stringify(body);
     return {
       ok: true,
-      modelKey: 'k',
       http: { status: 200, headers: new Headers() },
       events: (async function* () {
         yield eventFrame<GeminiGenerateContentStreamEvent>({
@@ -674,7 +668,6 @@ test('generate bills a declared exclusive-cache upstream from its folded usage',
         },
       },
     }]),
-    modelKey: 'test-model-key',
     http: { status: 200, headers: new Headers() },
   }));
 
@@ -702,7 +695,6 @@ test('generate translates flat Chat Completions reasoning_tokens into OpenAI Res
       instance: stubUpstream({
         callOpenAIChatCompletions: async (): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => ({
           ok: true,
-          modelKey: 'gemini-4-neon',
           http: { status: 200, headers: new Headers() },
           events: (async function* () {
             yield eventFrame<OpenAIChatCompletionsStreamEvent>({

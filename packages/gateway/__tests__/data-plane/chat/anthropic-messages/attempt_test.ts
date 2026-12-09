@@ -102,11 +102,11 @@ test('generate and countTokens drop the Claude Code beta flag on candidates that
   const upstreamAnthropicBeta: Array<readonly string[] | undefined> = [];
   const callAnthropicMessages = vi.fn(async (_model, _body, _signal, opts): Promise<UpstreamStreamResult<AnthropicMessagesStreamEventEx>> => {
     upstreamAnthropicBeta.push(opts?.anthropicBeta);
-    return { ok: true, events: makeProtocolFrames(makeAnthropicMessagesEvents()), modelKey: 'k', http: { status: 200, headers: new Headers() } };
+    return { ok: true, events: makeProtocolFrames(makeAnthropicMessagesEvents()), http: { status: 200, headers: new Headers() } };
   });
   const callAnthropicMessagesCountTokens = vi.fn(async (_model, _body, _signal, opts): Promise<UpstreamCallResult> => {
     upstreamAnthropicBeta.push(opts?.anthropicBeta);
-    return { http: Response.json({ input_tokens: 1 }), modelKey: 'k' };
+    return { http: Response.json({ input_tokens: 1 }) };
   });
   const candidate = makeCandidate({ callAnthropicMessages, callAnthropicMessagesCountTokens, enabledFlags: new Set(['strip-billing-attribution']) });
   const anthropicBeta = ['claude-code-20250219', 'interleaved-thinking-2025-05-14'];
@@ -140,7 +140,6 @@ test('generate lets the target system-to-developer rewrite take precedence over 
           incomplete_details: null,
         },
       }]),
-      modelKey: 'k',
       http: { status: 200, headers: new Headers() },
     };
   });
@@ -181,7 +180,7 @@ test('countTokens applies generation request transforms before provider dispatch
   const observedBodies: Array<Omit<AnthropicMessagesPayload, 'model'>> = [];
   const callAnthropicMessagesCountTokens = vi.fn(async (_model, body): Promise<UpstreamCallResult> => {
     observedBodies.push(body as Omit<AnthropicMessagesPayload, 'model'>);
-    return { http: Response.json({ input_tokens: 9 }), modelKey: 'k' };
+    return { http: Response.json({ input_tokens: 9 }) };
   });
 
   const result = await anthropicMessagesAttempt.countTokens({
@@ -228,7 +227,6 @@ test('generate translates through GenerateContent, strips model, and forwards ra
     capturedBody = body;
     return {
       ok: true,
-      modelKey: 'k',
       http: { status: 200, headers: new Headers() },
       events: makeProtocolFrames<GeminiGenerateContentStreamEvent>([{
         responseId: 'gem_msg_gw',
@@ -268,7 +266,6 @@ test('generate translates through GenerateContent, strips model, and forwards ra
       endpoints: { geminiGenerateContent: {} },
       callGeminiGenerateContent: async () => ({
         ok: false,
-        modelKey: 'k',
         http: new Response('<html>504 Gateway Timeout</html>', {
           status: 504,
           headers: new Headers({ 'content-type': 'text/html' }),
@@ -304,7 +301,6 @@ test('countTokens translates through GenerateContent, runs request interceptors,
             status: 200,
             headers: new Headers({ 'content-type': 'application/json', 'x-trace-id': 'gem-count-1' }),
           }),
-          modelKey: 'k',
         };
       },
     }),

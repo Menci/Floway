@@ -66,7 +66,6 @@ export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
       return streamingUpstreamCall(
         post(vertexOpenAIChatCompletionsUrl(config), { ...body, stream: true, model: openAIModelField(upstreamModelId) }, signal, [...opts.headers], opts),
         parseOpenAIChatCompletionsStream,
-        upstreamModelId,
         signal,
       );
     },
@@ -82,7 +81,6 @@ export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
           opts,
         ),
         parseAnthropicMessagesStream,
-        upstreamModelId,
         signal,
       );
     },
@@ -95,14 +93,13 @@ export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
         headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta),
         opts,
       );
-      return { http: response, modelKey: upstreamModelId };
+      return { http: response };
     },
     callGeminiGenerateContent: (model, body, signal, opts) => {
       const { upstreamModelId } = model;
       return streamingUpstreamCall(
         post(vertexGeminiUrl(config, upstreamModelId, 'streamGenerateContent'), body, signal, [...opts.headers], opts),
         parseGeminiGenerateContentStream,
-        upstreamModelId,
         signal,
       );
     },
@@ -119,7 +116,7 @@ export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
         ...(body.generationConfig !== undefined ? { generationConfig: body.generationConfig } : {}),
       };
       const response = await post(vertexGeminiUrl(config, upstreamModelId, 'countTokens'), request, signal, [...opts.headers], opts);
-      return { http: response, modelKey: upstreamModelId };
+      return { http: response };
     },
     callAlphaSearch: unsupported('callAlphaSearch'),
     callOpenAICompletions: unsupported('callOpenAICompletions'),

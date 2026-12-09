@@ -53,7 +53,6 @@ const runWith = async (frames: ProtocolFrame<OpenAIResponsesStreamEventEx>[]): P
       events: (async function* () {
         for (const frame of frames) yield frame;
       })(),
-      modelKey: 'test-model-key',
     }));
   return await collect(result);
 };

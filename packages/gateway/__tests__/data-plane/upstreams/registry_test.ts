@@ -91,7 +91,6 @@ for (const protocol of ['chat/completions', 'responses', 'messages'] as const) t
   const rows = await repo.usage.listAll();
   expect(rows).toHaveLength(1);
   expect(rows[0].model).toBe(publicId);
-  expect(rows[0].modelKey).toBe(rawId);
   expect(rows[0].metrics).toEqual([
     { metric: 'input_tokens', quantity: '1', unitPrice: inputPrice },
     { metric: 'input_cache_read_tokens', quantity: '1', unitPrice: cachePrice },

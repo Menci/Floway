@@ -51,13 +51,13 @@ const defaultCandidates = vi.hoisted(() => () => [{
         stub.generationsCalls.push(body);
         const response = stub.nextGenerations.shift();
         if (response === undefined) throw new Error('test did not enqueue a generations response');
-        return { http: response, modelKey: 'gpt-image-2' };
+        return { http: response };
       },
       callOpenAIImagesEdits: async (_model: unknown, request: OpenAIImagesEditsRequest) => {
         stub.editsRequests.push(request);
         const response = stub.nextEdits.shift();
         if (response === undefined) throw new Error('test did not enqueue an edits response');
-        return { http: response, modelKey: 'gpt-image-2' };
+        return { http: response };
       },
     },
   },
@@ -89,7 +89,7 @@ const { imageGenerationServerTool } = await import('../../../../../../src/data-p
 
 const shim = withOpenAIResponsesServerToolShim([imageGenerationServerTool]);
 
-const MODEL_IDENTITY = { model: 'orchestrator', upstream: 'u', modelKey: 'orchestrator', pricing: null };
+const MODEL_IDENTITY = { model: 'orchestrator', upstream: 'u', pricing: null };
 
 const emptyResult = (status: OpenAIResponsesResultEx['status']): OpenAIResponsesResultEx => ({
   id: 'upstream', object: 'response', model: 'orchestrator', output: [], status, error: null, incomplete_details: null,

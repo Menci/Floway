@@ -63,7 +63,6 @@ export const createAzureUpstream = (record: UpstreamRecord): Upstream => {
         { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
       ),
       parser,
-      upstreamModelId,
       signal,
     );
   };
@@ -71,7 +70,7 @@ export const createAzureUpstream = (record: UpstreamRecord): Upstream => {
   const callNonStreaming = async (transport: AzureTypedFetch, model: UpstreamModel, body: Record<string, unknown>, signal: AbortSignal | undefined, headers: HttpHeaderLines, opts: UpstreamCallOptions) => {
     const upstreamModelId = upstreamModelIdOf(model);
     const response = await transport(azure.config, { method: 'POST', body: jsonRequestBody({ ...body, model: upstreamModelId }), signal }, { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
-    return { http: response, modelKey: upstreamModelId };
+    return { http: response };
   };
 
   const instance: UpstreamInstance = {
@@ -105,8 +104,8 @@ export const createAzureUpstream = (record: UpstreamRecord): Upstream => {
               { extraHeaders: [...ctx.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
             );
             return response.ok
-              ? { action: 'compact', ok: true, result: (await response.json()) as OpenAIResponsesCompactionResultEx, modelKey: upstreamModelId, http: { status: response.status, headers: response.headers } }
-              : { action: 'compact', ok: false, http: response, modelKey: upstreamModelId };
+              ? { action: 'compact', ok: true, result: (await response.json()) as OpenAIResponsesCompactionResultEx, http: { status: response.status, headers: response.headers } }
+              : { action: 'compact', ok: false, http: response };
           }
           default:
             ctx.action satisfies never;
@@ -125,13 +124,13 @@ export const createAzureUpstream = (record: UpstreamRecord): Upstream => {
       const upstreamModelId = upstreamModelIdOf(model);
       const body = await serializeOpenAIImagesEditsRequest(request, upstreamModelId);
       const response = await azureFetchOpenAIImagesEdits(azure.config, { method: 'POST', body, signal }, { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
-      return { http: response, modelKey: upstreamModelId };
+      return { http: response };
     },
     callOpenAIAudioTranscriptions: async (model, request, signal, opts) => {
       const upstreamModelId = upstreamModelIdOf(model);
       const body = serializeModelPathOpenAIAudioTranscriptionRequest(request);
       const response = await azureFetchOpenAIAudioTranscriptions(azure.config, upstreamModelId, { method: 'POST', body, signal }, { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
-      return { http: response, modelKey: upstreamModelId };
+      return { http: response };
     },
     callRerank: () => Promise.reject(new Error('Azure upstream does not support callRerank')),
     callDecision: async (model: UpstreamModel, request: CanonicalDecisionRequest, signal: AbortSignal | undefined, opts: UpstreamCallOptions) => {
@@ -145,7 +144,7 @@ export const createAzureUpstream = (record: UpstreamRecord): Upstream => {
         { method: 'POST', body: jsonRequestBody(body), signal },
         { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
       );
-      return { http: response, modelKey: upstreamModelId, target };
+      return { http: response, target };
     },
   };
 

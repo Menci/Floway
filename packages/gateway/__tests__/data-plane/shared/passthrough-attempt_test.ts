@@ -22,7 +22,7 @@ const runPassthroughAttempt = async (upstream: Response): Promise<RawAttemptResu
       ...base.upstream,
       kind: 'custom',
       instance: stubUpstream({
-        callOpenAIEmbeddings: async () => ({ http: upstream, modelKey: 'test-model' }),
+        callOpenAIEmbeddings: async () => ({ http: upstream }),
       }),
     },
   });

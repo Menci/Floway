@@ -160,7 +160,6 @@ test('client-carried opaque state restores the exact preferred candidate on the 
           choices: [{  index: 0, delta: {}, finish_reason: 'stop' }],
         },
       ]),
-      modelKey: 'a',
       http: { status: 200, headers: new Headers() },
     };
   });
@@ -203,7 +202,7 @@ test('client-carried opaque state restores the exact preferred candidate on the 
 test.each([false, true])('POST /v1/chat/completions emits the usage-only chunk only when stream_options.include_usage is set (%s)', async includeUsage => {
   installRepo();
   const callOpenAIChatCompletions = vi.fn(async (): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => ({
-    ok: true, events: makeProtocolFrames(makeOpenAIChatCompletionsEvents()), modelKey: 'k', http: { status: 200, headers: new Headers() },
+    ok: true, events: makeProtocolFrames(makeOpenAIChatCompletionsEvents()), http: { status: 200, headers: new Headers() },
   }));
   queueCandidates([makeCandidate({ callOpenAIChatCompletions })]);
 
@@ -233,7 +232,7 @@ test('POST /v1/chat/completions stamps TTFT on a streamed record', async () => {
     opts?: UpstreamCallOptions,
   ): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => {
     return await (opts?.wrapUpstreamCall ?? (d => d()))(async () => ({
-      ok: true, events: makeProtocolFrames(makeOpenAIChatCompletionsEvents()), modelKey: 'k', http: { status: 200, headers: new Headers() },
+      ok: true, events: makeProtocolFrames(makeOpenAIChatCompletionsEvents()), http: { status: 200, headers: new Headers() },
     }));
   });
   queueCandidates([makeCandidate({ callOpenAIChatCompletions })]);

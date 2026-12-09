@@ -167,7 +167,7 @@ test('call* methods POST to /v1/<endpoint> with the upstream model id and Bearer
         undefined,
         noopUpstreamCallOptions(),
       );
-      assertEquals(result.modelKey, 'gpt-oss:120b');
+      assertEquals(result.ok, true);
     },
   );
 

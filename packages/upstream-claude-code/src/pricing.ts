@@ -91,11 +91,11 @@ const CLAUDE_CODE_MODEL_PRICING: Record<string, ModelPricing> = {
   'claude-mythos-5-2': FABLE_5_2_PRICING,
   'claude-mythos-5-1': FABLE_5_1_PRICING,
   'claude-mythos-5': tokenBasePricing({ input_tokens: '10', input_cache_read_tokens: '1', input_cache_write_tokens: '12.5', input_cache_write_1h_tokens: '20', output_tokens: '50' }),
-  'claude-sonnet-4-5-20250929': SONNET_PRICING,
-  'claude-opus-4-5-20251101': OPUS_PRICING,
-  'claude-haiku-4-5-20251001': tokenBasePricing({ input_tokens: '1', input_cache_read_tokens: '0.1', input_cache_write_tokens: '1.25', input_cache_write_1h_tokens: '2', output_tokens: '5' }),
-  'claude-opus-4-1-20250805': tokenBasePricing({ input_tokens: '15', input_cache_read_tokens: '1.5', input_cache_write_tokens: '18.75', input_cache_write_1h_tokens: '30', output_tokens: '75' }),
+  'claude-sonnet-4-5': SONNET_PRICING,
+  'claude-opus-4-5': OPUS_PRICING,
+  'claude-haiku-4-5': tokenBasePricing({ input_tokens: '1', input_cache_read_tokens: '0.1', input_cache_write_tokens: '1.25', input_cache_write_1h_tokens: '2', output_tokens: '5' }),
+  'claude-opus-4-1': tokenBasePricing({ input_tokens: '15', input_cache_read_tokens: '1.5', input_cache_write_tokens: '18.75', input_cache_write_1h_tokens: '30', output_tokens: '75' }),
 };
 
-export const pricingForClaudeCodeModelKey = (modelKey: string): ModelPricing | null =>
-  CLAUDE_CODE_MODEL_PRICING[modelKey] ?? null;
+export const pricingForClaudeCodePublicModelId = (modelId: string): ModelPricing | null =>
+  CLAUDE_CODE_MODEL_PRICING[modelId] ?? null;

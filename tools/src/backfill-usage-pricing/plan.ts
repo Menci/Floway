@@ -21,7 +21,6 @@ export type WriteMode = 'fill' | 'overwrite';
 export interface BackfillIntent {
   upstream: string;
   model: string;
-  modelKey: string;
   startHour: string;
   endHour: string;
   timezone: string;
@@ -85,9 +84,11 @@ export interface BackfillPlan {
 interface PlanGuards {
   upstreamConfigJson: string;
   upstreamVersion: number;
+  manualModelCount: number;
   manualModelConfigJson: string | null;
   modelsCacheRevision: number | null;
   modelsCacheFetchedAt: number | null;
+  cachedModelCount: number;
   cachedModelJson: string | null;
   guardModelsCache: boolean;
   pricedSiblingExists: boolean;
@@ -111,6 +112,7 @@ interface UpstreamRow {
 interface LoadedUpstream {
   upstream: StoredUpstream;
   version: number;
+  manualModelCount: number;
   manualModelConfigJson: string | null;
 }
 
@@ -160,7 +162,6 @@ const canonicalHour = (value: string, label: string): string => {
 export const normalizeIntent = (intent: BackfillIntent): BackfillIntent => {
   if (intent.upstream.length === 0) throw inputError('missing-upstream', 'upstream must not be empty');
   if (intent.model.length === 0) throw inputError('missing-model', 'model must not be empty');
-  if (intent.modelKey.length === 0) throw inputError('missing-model-key', 'model-key must not be empty');
   const startHour = canonicalHour(intent.startHour, 'start-hour');
   const endHour = canonicalHour(intent.endHour, 'end-hour');
   if (startHour >= endHour) throw inputError('invalid-range', 'start-hour must be before end-hour');
@@ -179,9 +180,13 @@ export const normalizeIntent = (intent: BackfillIntent): BackfillIntent => {
 export const validateUsageSchema = async (database: ToolDatabase): Promise<void> => {
   const columns = await database.query<{ name: string; type: string }>({ sql: 'PRAGMA table_info(usage)' });
   const actual = new Map(columns.rows.map(row => [row.name, row.type.toUpperCase()]));
-  const expected = ['key_id', 'model', 'upstream', 'model_key', 'hour', 'pricing_selector', 'metric', 'quantity', 'unit_price'];
+  const expected = ['key_id', 'model', 'upstream', 'hour', 'pricing_selector', 'metric', 'quantity', 'unit_price'];
   for (const column of expected) {
     if (actual.get(column) !== 'TEXT') throw new ToolError('usage-schema', `usage.${column} must be a TEXT column`, 1);
+  }
+  if (actual.size !== expected.length) {
+    const unexpected = [...actual.keys()].filter(column => !expected.includes(column)).sort();
+    throw new ToolError('usage-schema', `usage has unexpected columns: ${unexpected.join(', ')}`, 1);
   }
   const index = await database.query<{ sql: string | null }>({
     sql: "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_usage_metric_identity'",
@@ -199,15 +204,15 @@ const loadUpstream = async (database: ToolDatabase, intent: BackfillIntent): Pro
             FROM upstreams WHERE id = ?`,
       params: [intent.upstream],
     }),
-    database.query<{ upstream_model_id: string; config_json: string }>({
-      sql: 'SELECT upstream_model_id, config_json FROM upstream_manual_models WHERE upstream_id = ? ORDER BY position',
+    database.query<{ public_model_id: string; config_json: string }>({
+      sql: 'SELECT public_model_id, config_json FROM upstream_manual_models WHERE upstream_id = ? ORDER BY position',
       params: [intent.upstream],
     }),
     database.query<{ model_json: string }>({
       sql: `SELECT model_json FROM upstream_models
-            WHERE upstream_id = ? AND model_id = ? AND upstream_model_id = ?
-            ORDER BY kind LIMIT 1`,
-      params: [intent.upstream, intent.model, intent.modelKey],
+            WHERE upstream_id = ? AND model_id = ?
+            ORDER BY kind`,
+      params: [intent.upstream, intent.model],
     }),
   ]);
   if (upstreamResult.rows.length !== 1) throw inputError('upstream-not-found', `No upstream has id ${intent.upstream}`);
@@ -233,7 +238,7 @@ const loadUpstream = async (database: ToolDatabase, intent: BackfillIntent): Pro
         }),
         `${row.kind} upstream ${row.id}`,
       );
-  const matchingManualRow = manualResult.rows.find(entry => entry.upstream_model_id === intent.modelKey);
+  const matchingManualRows = manualResult.rows.filter(entry => entry.public_model_id === intent.model);
   return {
     upstream: {
       id: row.id,
@@ -242,10 +247,11 @@ const loadUpstream = async (database: ToolDatabase, intent: BackfillIntent): Pro
       manualModels,
       modelsCacheRevision: row.models_cache_revision,
       modelsCacheFetchedAt: row.models_cache_fetched_at,
-      cachedModelJson: cachedResult.rows[0]?.model_json ?? null,
+      cachedModelJsons: cachedResult.rows.map(entry => entry.model_json),
     },
     version: row.version,
-    manualModelConfigJson: matchingManualRow?.config_json ?? null,
+    manualModelCount: matchingManualRows.length,
+    manualModelConfigJson: matchingManualRows[0]?.config_json ?? null,
   };
 };
 
@@ -253,12 +259,12 @@ const stateQuery = (intent: BackfillIntent): SqlStatement => ({
   sql: `SELECT pricing_selector, metric, unit_price, COUNT(*) AS row_count,
                MIN(quantity) AS representative_quantity
         FROM usage
-        WHERE model = ? AND COALESCE(upstream, '') = ? AND model_key = ?
+        WHERE model = ? AND COALESCE(upstream, '') = ?
           AND hour >= ? AND hour < ?
           AND metric IN (SELECT CAST(value AS TEXT) FROM json_each(?))
         GROUP BY pricing_selector, metric, unit_price
         ORDER BY pricing_selector, metric, unit_price`,
-  params: [intent.model, intent.upstream, intent.modelKey, intent.startHour, intent.endHour, JSON.stringify(intent.metrics)],
+  params: [intent.model, intent.upstream, intent.startHour, intent.endHour, JSON.stringify(intent.metrics)],
 });
 
 const loadStates = async (database: ToolDatabase, intent: BackfillIntent): Promise<PriceState[]> => {
@@ -283,9 +289,9 @@ const loadPricedSiblingExists = async (database: ToolDatabase, intent: BackfillI
   const result = await database.query<{ present: number }>({
     sql: `SELECT EXISTS (
             SELECT 1 FROM usage
-            WHERE COALESCE(upstream, '') = ? AND model_key = ? AND unit_price IS NOT NULL
+            WHERE COALESCE(upstream, '') = ? AND model = ? AND unit_price IS NOT NULL
           ) AS present`,
-    params: [intent.upstream, intent.modelKey],
+    params: [intent.upstream, intent.model],
   });
   if (result.rows.length !== 1 || (result.rows[0]?.present !== 0 && result.rows[0]?.present !== 1)) {
     throw new ToolError('priced-sibling-query', 'Database returned an invalid priced-sibling result', 1);
@@ -399,7 +405,7 @@ export const buildPlan = async (
     loadStates(database, intent),
     loadPricedSiblingExists(database, intent),
   ]);
-  const resolution = resolveUsagePricing(upstream, { model: intent.model, modelKey: intent.modelKey }, options.now);
+  const resolution = resolveUsagePricing(upstream, intent.model, options.now);
   const plan = createPlan(
     database.identity,
     intent,
@@ -414,10 +420,12 @@ export const buildPlan = async (
     guards: {
       upstreamConfigJson: upstream.configJson,
       upstreamVersion: loaded.version,
+      manualModelCount: loaded.manualModelCount,
       manualModelConfigJson: loaded.manualModelConfigJson,
       modelsCacheRevision: upstream.modelsCacheRevision,
       modelsCacheFetchedAt: upstream.modelsCacheFetchedAt,
-      cachedModelJson: upstream.cachedModelJson,
+      cachedModelCount: upstream.cachedModelJsons.length,
+      cachedModelJson: upstream.cachedModelJsons[0] ?? null,
       guardModelsCache: resolution.status !== 'unavailable' && resolution.guardsModelsCache,
       pricedSiblingExists,
     },
@@ -437,7 +445,6 @@ const applyStatement = (plan: BackfillPlan, guards: PlanGuards): SqlStatement =>
   const scope = [
     plan.intent.model,
     plan.intent.upstream,
-    plan.intent.modelKey,
     plan.intent.startHour,
     plan.intent.endHour,
     JSON.stringify(plan.intent.metrics),
@@ -449,13 +456,13 @@ const applyStatement = (plan: BackfillPlan, guards: PlanGuards): SqlStatement =>
       sibling_evidence AS MATERIALIZED (
         SELECT EXISTS (
           SELECT 1 FROM usage
-          WHERE COALESCE(upstream, '') = ? AND model_key = ? AND unit_price IS NOT NULL
+          WHERE COALESCE(upstream, '') = ? AND model = ? AND unit_price IS NOT NULL
         ) AS present
       ),
       observed AS MATERIALIZED (
         SELECT pricing_selector, metric, unit_price, COUNT(*) AS row_count
         FROM usage
-        WHERE model = ? AND COALESCE(upstream, '') = ? AND model_key = ?
+        WHERE model = ? AND COALESCE(upstream, '') = ?
           AND hour >= ? AND hour < ?
           AND metric IN (SELECT CAST(value AS TEXT) FROM json_each(?))
         GROUP BY pricing_selector, metric, unit_price
@@ -480,7 +487,7 @@ const applyStatement = (plan: BackfillPlan, guards: PlanGuards): SqlStatement =>
         SELECT r.rate FROM rates AS r
         WHERE r.pricing_selector = u.pricing_selector AND r.metric = u.metric
       )
-      WHERE u.model = ? AND COALESCE(u.upstream, '') = ? AND u.model_key = ?
+      WHERE u.model = ? AND COALESCE(u.upstream, '') = ?
         AND u.hour >= ? AND u.hour < ?
         AND u.metric IN (SELECT CAST(value AS TEXT) FROM json_each(?))
         AND EXISTS (
@@ -501,21 +508,31 @@ const applyStatement = (plan: BackfillPlan, guards: PlanGuards): SqlStatement =>
             ))
         )
         AND (
+          SELECT COUNT(*) FROM upstream_manual_models
+          WHERE upstream_id = ? AND public_model_id = ?
+        ) = ?
+        AND (
           SELECT config_json FROM upstream_manual_models
-          WHERE upstream_id = ? AND upstream_model_id = ?
+          WHERE upstream_id = ? AND public_model_id = ?
           ORDER BY position LIMIT 1
         ) IS ?
         AND (? = 0 OR (
-          SELECT model_json FROM upstream_models
-          WHERE upstream_id = ? AND model_id = ? AND upstream_model_id = ?
-          ORDER BY kind LIMIT 1
-        ) IS ?)
+          (
+            SELECT COUNT(*) FROM upstream_models
+            WHERE upstream_id = ? AND model_id = ?
+          ) = ?
+          AND (
+            SELECT model_json FROM upstream_models
+            WHERE upstream_id = ? AND model_id = ?
+            ORDER BY kind LIMIT 1
+          ) IS ?
+        ))
         AND (SELECT present FROM sibling_evidence) = ?`,
     params: [
       ...rates.params,
       ...expected.params,
       plan.intent.upstream,
-      plan.intent.modelKey,
+      plan.intent.model,
       ...scope,
       ...scope,
       plan.intent.upstream,
@@ -525,12 +542,17 @@ const applyStatement = (plan: BackfillPlan, guards: PlanGuards): SqlStatement =>
       guards.guardModelsCache ? guards.modelsCacheRevision : null,
       guards.guardModelsCache ? guards.modelsCacheFetchedAt : null,
       plan.intent.upstream,
-      plan.intent.modelKey,
+      plan.intent.model,
+      guards.manualModelCount,
+      plan.intent.upstream,
+      plan.intent.model,
       guards.manualModelConfigJson,
       guards.guardModelsCache ? 1 : 0,
       plan.intent.upstream,
       plan.intent.model,
-      plan.intent.modelKey,
+      guards.guardModelsCache ? guards.cachedModelCount : 0,
+      plan.intent.upstream,
+      plan.intent.model,
       guards.guardModelsCache ? guards.cachedModelJson : null,
       guards.pricedSiblingExists ? 1 : 0,
     ],
@@ -670,7 +692,6 @@ export interface InspectionResult {
   nullPriceSlices: Array<{
     upstream: string | null;
     model: string;
-    modelKey: string;
     pricingSelector: string;
     metric: BillingMetric;
     rows: number;
@@ -688,19 +709,18 @@ export const inspectDatabase = async (database: ToolDatabase): Promise<Inspectio
     database.query<{
       upstream: string | null;
       model: string;
-      model_key: string;
       pricing_selector: string;
       metric: string;
       row_count: number;
       first_hour: string;
       last_hour: string;
     }>({
-      sql: `SELECT upstream, model, model_key, pricing_selector, metric,
+      sql: `SELECT upstream, model, pricing_selector, metric,
                    COUNT(*) AS row_count, MIN(hour) AS first_hour, MAX(hour) AS last_hour
             FROM usage
             WHERE unit_price IS NULL
-            GROUP BY upstream, model, model_key, pricing_selector, metric
-            ORDER BY upstream, model, model_key, pricing_selector, metric`,
+            GROUP BY upstream, model, pricing_selector, metric
+            ORDER BY upstream, model, pricing_selector, metric`,
     }),
   ]);
   return {
@@ -713,7 +733,6 @@ export const inspectDatabase = async (database: ToolDatabase): Promise<Inspectio
       return {
         upstream: row.upstream,
         model: row.model,
-        modelKey: row.model_key,
         pricingSelector: row.pricing_selector,
         metric: parseBillingMetric(row.metric),
         rows: row.row_count,

@@ -326,11 +326,9 @@ const maybePersistTerminalFromBodyFireAndForget = (
 };
 
 const syntheticReturn = (
-  upstreamModelId: string,
   response: Response,
 ): UpstreamStreamResult<AnthropicMessagesStreamEventEx> => ({
   ok: false,
-  modelKey: upstreamModelId,
   http: response,
 });
 
@@ -339,7 +337,6 @@ const syntheticReturn = (
 // call site and the 401-retry branch so the catch shape lives in one place.
 const ensureOrSession503 = async (
   opts: CallClaudeCodeAnthropicMessagesOptions,
-  upstreamModelId: string,
 ): Promise<EnsuredAccessToken | UpstreamStreamResult<AnthropicMessagesStreamEventEx>> => {
   try {
     return await ensureClaudeCodeAccessToken({
@@ -350,7 +347,7 @@ const ensureOrSession503 = async (
   } catch (err) {
     if (err instanceof ClaudeCodeOAuthSessionTerminatedError) {
       // ensureClaudeCodeAccessToken already persisted the terminal state.
-      return syntheticReturn(upstreamModelId, synthetic503(`Claude Code refresh failed: ${err.upstreamMessage}`));
+      return syntheticReturn(synthetic503(`Claude Code refresh failed: ${err.upstreamMessage}`));
     }
     throw err;
   }
@@ -360,10 +357,7 @@ export const callClaudeCodeAnthropicMessages = async (
   opts: CallClaudeCodeAnthropicMessagesOptions,
 ): Promise<UpstreamStreamResult<AnthropicMessagesStreamEventEx>> => {
   // `opts.model.id` is the public alias on the catalog; the dated upstream id
-  // Anthropic expects on the wire — and that the pricing table keys by — rides
-  // on `opts.model.upstreamData.upstreamModelId`. Resolve once so synthetic
-  // gates, the wire body, and the streaming-call modelKey all surface the
-  // same dated id.
+  // Anthropic expects on the wire rides on `opts.model.upstreamData.upstreamModelId`.
   const upstreamModelId = (opts.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
 
   const fresh = await opts.call.repo.upstreams.getById(opts.upstreamId);
@@ -372,7 +366,7 @@ export const callClaudeCodeAnthropicMessages = async (
   const account = state.accounts[0];
 
   if (account.state !== 'active') {
-    return syntheticReturn(upstreamModelId, synthetic503(
+    return syntheticReturn(synthetic503(
       `Claude Code account is ${account.state}: ${account.stateMessage}`,
     ));
   }
@@ -381,15 +375,15 @@ export const callClaudeCodeAnthropicMessages = async (
   const now = new Date();
   const resetIso = claudeCodeRateLimitedUntil(account.quotaSnapshot, now.getTime(), upstreamModelId);
   if (resetIso !== null) {
-    return syntheticReturn(upstreamModelId, synthetic429(
+    return syntheticReturn(synthetic429(
       `Claude Code upstream rate-limited until ${resetIso}`,
       resetIso,
       now,
     ));
   }
 
-  const ensured = await ensureOrSession503(opts, upstreamModelId);
-  if ('modelKey' in ensured) return ensured;
+  const ensured = await ensureOrSession503(opts);
+  if ('ok' in ensured) return ensured;
 
   return await performUpstreamCall(opts, upstreamModelId, ensured, false);
 };
@@ -463,7 +457,6 @@ const performUpstreamCall = async (
   const result = await streamingUpstreamCall(
     upstreamFetch,
     (body, parserOptions) => parseAnthropicMessagesStream(body, { ...parserOptions, onSseFrame: observeRawSseFrame }),
-    upstreamModelId,
     opts.signal,
   );
 
@@ -477,8 +470,8 @@ const performUpstreamCall = async (
       upstreamId: opts.upstreamId,
       repo: opts.call.repo.upstreams,
     });
-    const ensured = await ensureOrSession503(opts, upstreamModelId);
-    if ('modelKey' in ensured) return ensured;
+    const ensured = await ensureOrSession503(opts);
+    if ('ok' in ensured) return ensured;
     return await performUpstreamCall(opts, upstreamModelId, ensured, true);
   }
 

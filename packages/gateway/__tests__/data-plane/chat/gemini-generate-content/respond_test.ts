@@ -21,7 +21,6 @@ beforeEach(() => { initRepo(new InMemoryRepo()); });
 const testTelemetryModelIdentity = {
   model: 'test-model',
   upstream: 'test-upstream',
-  modelKey: 'test-model-key',
   pricing: null,
 };
 

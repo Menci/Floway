@@ -30,11 +30,10 @@ const stubParser = (body: ReadableStream<Uint8Array>): AsyncIterable<ProtocolFra
 
 test('streamingUpstreamCall returns ok:false when upstream is non-2xx', async () => {
   const response = new Response('rate limited', { status: 429 });
-  const result = await streamingUpstreamCall(Promise.resolve(response), stubParser, 'm-1', undefined);
+  const result = await streamingUpstreamCall(Promise.resolve(response), stubParser, undefined);
   assertEquals(result.ok, false);
   if (result.ok) throw new Error('expected ok:false');
   assertEquals(result.http.status, 429);
-  assertEquals(result.modelKey, 'm-1');
 });
 
 test('streamingUpstreamCall throws when 2xx content-type is not text/event-stream, including the upstream body for diagnosis', async () => {
@@ -44,7 +43,7 @@ test('streamingUpstreamCall throws when 2xx content-type is not text/event-strea
   });
   await assertRejects(async () => {
     try {
-      await streamingUpstreamCall(Promise.resolve(response), stubParser, 'm-1', undefined);
+      await streamingUpstreamCall(Promise.resolve(response), stubParser, undefined);
     } catch (error) {
       assertStringIncludes((error as Error).message, 'azure stub');
       throw error;
@@ -57,7 +56,7 @@ test('streamingUpstreamCall returns ok:true with parsed frames on 2xx SSE', asyn
     status: 202,
     headers: { 'content-type': 'Text/Event-Stream; charset=utf-8' },
   });
-  const result = await streamingUpstreamCall(Promise.resolve(response), stubParser, 'm-1', undefined);
+  const result = await streamingUpstreamCall(Promise.resolve(response), stubParser, undefined);
   assertEquals(result.ok, true);
   if (!result.ok) throw new Error('expected ok:true');
   assertEquals(result.http.status, 202);

@@ -34,7 +34,6 @@ const seedUsage = async (
     keyId,
     model,
     upstream,
-    modelKey: model,
     hour,
     pricingSelector: {},
     requests,

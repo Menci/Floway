@@ -43,7 +43,7 @@ beforeAll(async () => {
   });
   await repo.usage.set({
     keyId: 'statistics-key', model: 'statistics-model', upstream: null,
-    modelKey: 'storage-model', hour: '2026-11-01T00', pricingSelector: {}, requests: 3,
+    hour: '2026-11-01T00', pricingSelector: {}, requests: 3,
     metrics: [{ metric: 'input_tokens', quantity: '9007199254740992.5', unitPrice: '0.2' }],
   });
   await repo.performance.set({
@@ -125,13 +125,14 @@ test('D1 Usage overview reads a long window in one bounded query', async () => {
   ), slots(i) AS (
     VALUES (0) UNION ALL SELECT i + 1 FROM slots WHERE i + 1 < ${slotsPerHour}
   )
-  INSERT INTO usage_requests (key_id, model, model_key, hour, requests)
-  SELECT 'statistics-key', 'long-window-model', 'slot-' || slots.i,
-    strftime('%Y-%m-%dT%H', '2026-11-02', '+' || hours.i || ' hours'), 1
+  INSERT INTO usage_requests (key_id, model, hour, pricing_selector, requests)
+  SELECT 'statistics-key', 'long-window-model',
+    strftime('%Y-%m-%dT%H', '2026-11-02', '+' || hours.i || ' hours'),
+    json_object('serviceTier', 'slot-' || slots.i), 1
   FROM hours CROSS JOIN slots`;
   await db.prepare(seed).run();
-  await db.prepare(`INSERT INTO usage (key_id, model, model_key, hour, metric, quantity, unit_price)
-    SELECT key_id, model, model_key, hour, metric, '2', '0.5'
+  await db.prepare(`INSERT INTO usage (key_id, model, hour, pricing_selector, metric, quantity, unit_price)
+    SELECT key_id, model, hour, pricing_selector, metric, '2', '0.5'
     FROM usage_requests CROSS JOIN (
       SELECT 'input_tokens' AS metric UNION ALL SELECT 'output_tokens' UNION ALL SELECT 'input_cache_read_tokens'
     ) WHERE model = 'long-window-model'`).run();
@@ -192,7 +193,7 @@ test('D1 Usage increments integers in a batch and applies only skipped metrics t
     },
   });
   const identity = {
-    keyId: 'statistics-key', model: 'integer-model', modelKey: 'integer-model',
+    keyId: 'statistics-key', model: 'integer-model',
     upstream: null, hour: '2026-11-01T01', pricingSelector: {},
   };
   await repo.usage.set({
@@ -244,7 +245,7 @@ test('D1 rolls back the Usage request count and earlier metrics on a hard batch 
     END`).run();
 
   await expect(repo.usage.record({
-    keyId: 'statistics-key', model: 'rejected-batch', modelKey: 'rejected-batch',
+    keyId: 'statistics-key', model: 'rejected-batch',
     upstream: null, hour: '2026-11-01T02', pricingSelector: {},
     requests: 1,
     metrics: [

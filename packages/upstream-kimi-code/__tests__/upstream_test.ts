@@ -36,7 +36,6 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) test(`${proto
         ? await provider.instance.callOpenAIResponses(model, { ...payload, input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hello' }] }] }, 'generate', signal, noopUpstreamCallOptions())
         : await provider.instance.callAnthropicMessages(model, { ...payload, max_tokens: 64, messages: [{ role: 'user', content: 'hello' }] }, signal, noopAnthropicMessagesUpstreamCallOptions({ anthropicBeta: ['future-beta'] }));
     expect(captured).toMatchObject({ ...payload, model: 'kimi-for-coding', stream: true });
-    expect(result.modelKey).toBe('kimi-for-coding');
     expect(result.ok).toBe(true);
     if (!result.ok || !('events' in result)) throw new Error('Expected a streaming result');
     expect(result.http?.headers.get('x-upstream')).toBe('kept');
@@ -92,7 +91,6 @@ for (const protocol of ['chat', 'responses'] as const) test.each([
     const result = protocol === 'chat'
       ? await provider.instance.callOpenAIChatCompletions(model, { ...common, messages: [] }, undefined, noopUpstreamCallOptions())
       : await provider.instance.callOpenAIResponses(model, { ...common, input: [] }, 'generate', undefined, noopUpstreamCallOptions());
-    expect(result.modelKey).toBe(rawId);
     if (!result.ok || !('events' in result)) throw new Error('Expected a streaming result');
     expect(result.http?.headers.get('x-upstream')).toBe('kept');
     const events = [];
@@ -124,7 +122,6 @@ test.each([
     const model = (await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(model => model.id === publicId)!;
     const payload = { speed, max_tokens: 64, messages: [], vendor_extension: 'kept' };
     const result = await provider.instance.callAnthropicMessages(model, payload, undefined, noopAnthropicMessagesUpstreamCallOptions());
-    expect(result.modelKey).toBe(rawId);
     if (!result.ok) throw new Error('Expected a streaming result');
     const events = [];
     for await (const frame of result.events) if (frame.type === 'event') events.push(frame.event);
@@ -151,7 +148,6 @@ test('Anthropic refuses fast on a standard-only model before issuing any inferen
     const model = (await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(model => model.id === publicId)!;
     const result = await provider.instance.callAnthropicMessages(model, { speed: 'fast', max_tokens: 64, messages: [] }, undefined, noopAnthropicMessagesUpstreamCallOptions());
     if (result.ok) throw new Error('Expected unsupported speed error');
-    expect(result.modelKey).toBe(model.upstreamModelId);
     expect(result.http.status).toBe(400);
     expect(await result.http.json()).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
     expect(requests).toBe(1);
@@ -177,7 +173,6 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) test(`${proto
       : protocol === 'responses'
         ? await provider.instance.callOpenAIResponses(model, { service_tier: 'priority', input: [] }, 'generate', undefined, noopUpstreamCallOptions())
         : await provider.instance.callAnthropicMessages(model, { speed: 'fast', max_tokens: 64, messages: [] }, undefined, noopAnthropicMessagesUpstreamCallOptions());
-    expect(result.modelKey).toBe('kimi-for-coding-highspeed');
     if (!result.ok || !('events' in result)) throw new Error('Expected a streaming result');
     for await (const frame of result.events) expect(frame.type).toMatch(/event|done/);
   });
@@ -196,7 +191,6 @@ for (const protocol of ['chat', 'messages'] as const) test(`${protocol} refuses 
       ? await provider.instance.callOpenAIChatCompletions(model, { service_tier: 'standard', messages: [] }, undefined, noopUpstreamCallOptions())
       : await provider.instance.callAnthropicMessages(model, { speed: 'standard', max_tokens: 64, messages: [] }, undefined, noopAnthropicMessagesUpstreamCallOptions());
     if (result.ok) throw new Error('Expected fast-only model error');
-    expect(result.modelKey).toBe('kimi-for-coding-highspeed');
     expect(result.http.status).toBe(400);
     expect(await result.http.json()).toMatchObject({
       ...(protocol === 'messages' ? { type: 'error' } : {}),
@@ -218,7 +212,6 @@ for (const speed of ['standard', 'fast']) test(`count_tokens selects the fast-on
   }, async () => {
     const model = (await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(model => model.id === 'kimi-k2.7-code')!;
     const result = await provider.instance.callAnthropicMessagesCountTokens(model, { messages: [], max_tokens: 1, speed }, undefined, noopAnthropicMessagesUpstreamCallOptions());
-    expect(result.modelKey).toBe('kimi-for-coding-highspeed');
     expect(result.http.status).toBe(speed === 'fast' ? 200 : 400);
     expect(counts).toBe(speed === 'fast' ? 1 : 0);
   });

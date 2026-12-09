@@ -107,9 +107,9 @@ test('createAzureUpstream sends upstream model ids in OpenAI-shaped request bodi
       }, 'generate', undefined, noopUpstreamCallOptions());
       const embeddings = await instance.instance.callOpenAIEmbeddings(upstreamModel, { input: 'hello' }, undefined, noopUpstreamCallOptions());
 
-      assertEquals(chat.modelKey, 'gpt-prod');
-      assertEquals(responses.modelKey, 'gpt-prod');
-      assertEquals(embeddings.modelKey, 'gpt-prod');
+      assertEquals(chat.ok, true);
+      assertEquals(responses.ok, true);
+      assertEquals(embeddings.http.status, 200);
     },
   );
 
@@ -148,7 +148,6 @@ test.each(['compact'] as const)('createAzureUpstream preserves %s upstream error
       assertEquals(result.action, action);
       assertEquals(result.ok, false);
       if (result.ok) throw new Error('expected upstream error');
-      assertEquals(result.modelKey, 'gpt-prod');
       assertEquals(result.http, upstreamResponse);
       assertEquals(result.http.status, 418);
       assertEquals(result.http.headers.get('x-upstream-error'), action);
@@ -197,8 +196,8 @@ test('createAzureUpstream supports native Azure Anthropic Messages models', asyn
     async () => {
       const messages = await instance.instance.callAnthropicMessages(upstreamModel, { max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] }, undefined, { ...noopUpstreamCallOptions(), anthropicBeta: ['context-1m'] });
       const count = await instance.instance.callAnthropicMessagesCountTokens(upstreamModel, { max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] }, undefined, { ...noopUpstreamCallOptions(), anthropicBeta: ['context-1m', 'advanced-tool-use'] });
-      assertEquals(messages.modelKey, 'claude-prod');
-      assertEquals(count.modelKey, 'claude-prod');
+      assertEquals(messages.ok, true);
+      assertEquals(count.http.status, 200);
     },
   );
 
@@ -268,7 +267,6 @@ test('createAzureUpstream callOpenAIImagesEdits posts multipart with model repla
           file: new File([new Uint8Array([1, 2, 3])], 'photo.png', { type: 'image/png' }),
         }],
       }, undefined, noopUpstreamCallOptions());
-      assertEquals(result.modelKey, 'gpt-image-2');
       assertEquals(result.http.status, 200);
     },
   );

@@ -8,7 +8,7 @@ import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamStreamResult } from '@floway-dev/upstream';
 
 const okEvents = (): Promise<UpstreamStreamResult<AnthropicMessagesStreamEventEx>> =>
-  Promise.resolve({ ok: true, events: (async function* () {})(), modelKey: 'test' });
+  Promise.resolve({ ok: true, events: (async function* () {})() });
 
 const invocation = (payload: AnthropicMessagesPayload): AnthropicMessagesBoundaryCtx => ({
   payload,

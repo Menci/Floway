@@ -381,7 +381,6 @@ const mkResponseIncomplete = (
 const testTelemetryModelIdentity = {
   model: 'test-model',
   upstream: 'test-upstream',
-  modelKey: 'test-model-key',
   pricing: null,
 };
 
@@ -1462,11 +1461,9 @@ test('snapshot pass-through: upstream tools/tool_choice/temperature/parallel_too
 
 test('finalMetadata resolves with the LATEST turn modelIdentity, not turn 1', async () => {
   // The source responder reads modelIdentity from finalMetadata when
-  // recording usage / performance. A multi-turn run where upstream
-  // serves a different dated variant on a later turn (Copilot
-  // raw-variant selection) must report the latest variant — passing
-  // through firstResult.finalMetadata would freeze it to turn 1's
-  // modelKey.
+  // recording usage / performance. A multi-turn run where a later turn
+  // resolves a different identity must report the latest turn — passing
+  // through firstResult.finalMetadata would freeze it to turn 1.
   makeStubDeps();
   const shim = withOpenAIResponsesWebSearchShim;
   const inv = makeInvocation();
@@ -1483,12 +1480,10 @@ test('finalMetadata resolves with the LATEST turn modelIdentity, not turn 1', as
     return {
       type: 'events',
       events: iterable,
-      // Distinct modelKey per turn so we can prove which one
-      // finalMetadata observed.
+      // Distinct model per turn so we can prove which one finalMetadata observed.
       modelIdentity: {
-        model: 'gpt-5',
+        model: `turn-${runCalls}-model`,
         upstream: 'test-upstream',
-        modelKey: `turn-${runCalls}-key`,
         pricing: null,
       },
     };
@@ -1500,7 +1495,7 @@ test('finalMetadata resolves with the LATEST turn modelIdentity, not turn 1', as
   await collectFrames(result.events);
   assert(result.finalMetadata !== undefined);
   const meta = await result.finalMetadata;
-  assertEquals(meta.modelIdentity.modelKey, 'turn-2-key');
+  assertEquals(meta.modelIdentity.model, 'turn-2-model');
 });
 
 test('include: ["web_search_call.action.sources"] populates action.sources with search-result URLs', async () => {

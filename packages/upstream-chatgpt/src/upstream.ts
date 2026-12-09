@@ -182,7 +182,7 @@ const synthetic405 = (): Response => new Response(
 );
 
 const unsupportedStreamResult = <TEvent>(): Promise<UpstreamStreamResult<TEvent>> =>
-  Promise.resolve({ ok: false, modelKey: '', http: synthetic405() });
+  Promise.resolve({ ok: false, http: synthetic405() });
 
 const unsupportedCallResult = (): Promise<UpstreamCallResult> =>
-  Promise.resolve({ modelKey: '', http: synthetic405() });
+  Promise.resolve({ http: synthetic405() });

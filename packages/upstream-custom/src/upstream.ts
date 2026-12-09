@@ -166,10 +166,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
   ): Promise<UpstreamCallResult> => {
     const rawModelId = rawModelIdOf(model);
     return transport(config, { method: 'POST', body: jsonRequestBody({ ...body, model: rawModelId }), signal }, { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall })
-      .then(response => ({
-        http: response,
-        modelKey: rawModelId,
-      }));
+      .then(response => ({ http: response }));
   };
 
   const callStreaming = <TEvent>(
@@ -189,7 +186,6 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
         { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
       ),
       parser,
-      rawModelId,
       signal,
     );
   };
@@ -222,8 +218,8 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
           { extraHeaders: headersForCall(opts.headers), fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
         );
         return response.ok
-          ? { action: 'compact', ok: true, result: (await response.json()) as OpenAIResponsesCompactionResultEx, modelKey: rawModelId, http: { status: response.status, headers: response.headers } }
-          : { action: 'compact', ok: false, http: response, modelKey: rawModelId };
+          ? { action: 'compact', ok: true, result: (await response.json()) as OpenAIResponsesCompactionResultEx, http: { status: response.status, headers: response.headers } }
+          : { action: 'compact', ok: false, http: response };
       }
       default:
         action satisfies never;
@@ -237,7 +233,6 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
       return streamingUpstreamCall(
         customFetchGeminiGenerateContent(config, modelId, { method: 'POST', body: jsonRequestBody(body), signal }, { extraHeaders: headersForCall(opts.headers), fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall }),
         parseGeminiGenerateContentStream,
-        modelId,
         signal,
       );
     },
@@ -254,7 +249,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
         { method: 'POST', body: jsonRequestBody(request), signal },
         { extraHeaders: headersForCall(opts.headers), fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
       );
-      return { http: response, modelKey: modelId };
+      return { http: response };
     },
     callOpenAIEmbeddings: (model, body, signal, opts) => call(customFetchOpenAIEmbeddings, model, body, signal, headersForCall(opts.headers), opts),
     callOpenAIImagesGenerations: (model, body, signal, opts) => call(customFetchOpenAIImagesGenerations, model, body, signal, headersForCall(opts.headers), opts),
@@ -262,13 +257,13 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
       const rawModelId = rawModelIdOf(model);
       const body = await serializeOpenAIImagesEditsRequest(request, rawModelId);
       const response = await customFetchOpenAIImagesEdits(config, { method: 'POST', body, signal }, { extraHeaders: headersForCall(opts.headers), fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
-      return { http: response, modelKey: rawModelId };
+      return { http: response };
     },
     callOpenAIAudioTranscriptions: async (model, request, signal, opts) => {
       const rawModelId = rawModelIdOf(model);
       const body = serializeModelFieldOpenAIAudioTranscriptionRequest(request, rawModelId);
       const response = await customFetchOpenAIAudioTranscriptions(config, { method: 'POST', body, signal }, { extraHeaders: headersForCall(opts.headers), fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
-      return { http: response, modelKey: rawModelId };
+      return { http: response };
     },
     callRerank: async (model, request, signal, opts) => {
       const target = model.rerankTarget;
@@ -281,7 +276,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
         { method: 'POST', body: jsonRequestBody(body), signal },
         { extraHeaders: headersForCall(opts.headers), fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
       );
-      return { http: response, modelKey: rawModelId, target };
+      return { http: response, target };
     },
     callDecision: async (model: UpstreamModel, request: CanonicalDecisionRequest, signal: AbortSignal | undefined, opts: UpstreamCallOptions) => {
       const target = model.decisionTarget;
@@ -294,7 +289,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
         { method: 'POST', body: jsonRequestBody(body), signal },
         { extraHeaders: headersForCall(opts.headers), fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
       );
-      return { http: response, modelKey: rawModelId, target };
+      return { http: response, target };
     },
   };
 

@@ -39,5 +39,5 @@ export const answerWebSocketWarmup: OpenAIResponsesInterceptor = async (ctx, _ga
     incomplete_details: null,
     usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
   };
-  return eventResult(syntheticEventsFromResult(result), telemetryModelIdentity(ctx.candidate, ctx.candidate.model.id));
+  return eventResult(syntheticEventsFromResult(result), telemetryModelIdentity(ctx.candidate));
 };

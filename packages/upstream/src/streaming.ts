@@ -28,17 +28,16 @@ const readBodySnippet = async (response: Response): Promise<string> => {
 export const streamingUpstreamCall = async <TEvent>(
   upstreamFetch: Promise<Response>,
   parser: UpstreamStreamParser<TEvent>,
-  modelKey: string,
   signal: AbortSignal | undefined,
 ): Promise<UpstreamStreamResult<TEvent> & { http: HttpHead }> => {
   const response = await upstreamFetch;
   if (!response.ok) {
-    return { ok: false, http: response, modelKey };
+    return { ok: false, http: response };
   }
   const contentType = response.headers.get('content-type') ?? '';
   if (!response.body || !isEventStreamMediaType(contentType)) {
     const snippet = await readBodySnippet(response);
     throw new Error(`Upstream returned ${response.status} with content-type "${contentType || 'unknown'}" but stream is required (upstream must force stream=true and return text/event-stream when response.ok). Body: ${snippet}`);
   }
-  return { ok: true, events: parser(response.body, { signal }), modelKey, http: { status: response.status, headers: response.headers } };
+  return { ok: true, events: parser(response.body, { signal }), http: { status: response.status, headers: response.headers } };
 };

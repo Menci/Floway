@@ -88,7 +88,6 @@ export interface UsageRecord {
   keyId: string;
   model: string;
   upstream: string | null;
-  modelKey: string;
   hour: string;
   // Canonical, self-describing selector coordinate for this bucket. The SQL
   // identity stores its sorted-key JSON form; repository reads expose the typed
@@ -408,10 +407,10 @@ export interface SessionsRepo {
 }
 
 export interface UsageRepo {
-  // Additive upsert: on (keyId, model, upstream, modelKey, hour,
-  // pricingSelector, metric) conflict, quantities are summed exactly. The
-  // first write establishes the unit-price snapshot, including an unpriced
-  // snapshot; later writes that share the row keep it unchanged.
+  // Additive upsert: on (keyId, model, upstream, hour, pricingSelector,
+  // metric) conflict, quantities are summed exactly. The first write
+  // establishes the unit-price snapshot, including an unpriced snapshot;
+  // later writes that share the row keep it unchanged.
   record(record: UsageRecord): Promise<void>;
   query(opts: { keyIds?: readonly string[]; start: string; end: string }): Promise<UsageRecord[]>;
   queryOverview(opts: UsageOverviewQueryOptions): Promise<UsageOverviewResult[]>;

@@ -205,7 +205,7 @@ const upstreamOpenAIResponsesResultToExecuteResult = async (
   }
   // A native compaction is a turn the upstream ran and charged for, and its
   // body states the counts.
-  const modelIdentity = telemetryModelIdentity(candidate, upstreamResult.modelKey);
+  const modelIdentity = telemetryModelIdentity(candidate);
   const billableUsage = billableUsageFromOpenAIResponsesResult(upstreamResult.result);
   return eventResult(
     syntheticEventsFromCompaction(upstreamResult.result),

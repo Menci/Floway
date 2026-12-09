@@ -86,14 +86,14 @@ type ChatGPTOpenAIResponsesBody = ChatGPTResponsesBody;
 export const callChatGPTOpenAIResponses = async (opts: CallChatGPTOpenAIResponsesOptions): Promise<UpstreamStreamResult<OpenAIResponsesStreamEventEx>> => {
   const prepared = prepareChatGPTResponsesRequest(opts, 'generate');
   const ready = await prepareChatGPTCall(opts);
-  if (!ready.ok) return { ok: false, modelKey: opts.model.id, http: ready.response };
+  if (!ready.ok) return { ok: false, http: ready.response };
   return await performStreamingOpenAIResponsesCall(opts, prepared, ready.accessToken, false);
 };
 
 export const callChatGPTOpenAIResponsesCompact = async (opts: CallChatGPTOpenAIResponsesCompactOptions): Promise<UpstreamCompactionResult> => {
   const prepared = prepareChatGPTResponsesRequest(opts, 'compact');
   const ready = await prepareChatGPTCall(opts);
-  if (!ready.ok) return { ok: false, modelKey: opts.model.id, http: ready.response };
+  if (!ready.ok) return { ok: false, http: ready.response };
   return await performUnaryCompactCall(opts, prepared, ready.accessToken, false);
 };
 
@@ -101,7 +101,7 @@ export const callChatGPTAlphaSearch = async (opts: CallChatGPTAlphaSearchOptions
   const requestId = stringField(opts.body, 'id') ?? uuidV7();
   const normalized = { ...opts, body: { ...opts.body, id: requestId } };
   const ready = await prepareChatGPTCall(normalized);
-  if (!ready.ok) return { modelKey: normalized.model.id, http: ready.response };
+  if (!ready.ok) return { http: ready.response };
   return await performAlphaSearchCall(normalized, ready.accessToken, false);
 };
 
@@ -112,14 +112,14 @@ const prepareChatGPTImageCall = async (opts: ChatGPTBackendCallBase & { fallback
   // upstream gate only withholds images from an explicitly `free` plan.
   const effectivePlan = chatgptPlanObservation(ready.accessToken)
     ?? (opts.fallbackPlanType === undefined ? { planType: '' } : { planType: opts.fallbackPlanType });
-  if (!chatgptPlanSupportsImages(effectivePlan.planType)) return { ok: false, response: imageUnavailableResult(opts.model.id).http };
+  if (!chatgptPlanSupportsImages(effectivePlan.planType)) return { ok: false, response: imageUnavailableResult().http };
   const turnId = trimHeader(opts.headers, 'x-codex-image-turn-id') ?? uuidV7();
   return { ok: true, accessToken: ready.accessToken, effectivePlan, turnId };
 };
 
 export const callChatGPTOpenAIImagesGenerations = async (opts: CallChatGPTOpenAIImagesGenerationsOptions): Promise<UpstreamCallResult> => {
   const prepared = await prepareChatGPTImageCall(opts);
-  if (!prepared.ok) return { modelKey: opts.model.id, http: prepared.response };
+  if (!prepared.ok) return { http: prepared.response };
   const body = { ...opts.body, model: opts.model.id };
   const request: ChatGPTImageCallRequest = { path: CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH, body, turnId: prepared.turnId };
   return await performImageCall(opts, request, prepared.accessToken, prepared.effectivePlan, false);
@@ -127,7 +127,7 @@ export const callChatGPTOpenAIImagesGenerations = async (opts: CallChatGPTOpenAI
 
 export const callChatGPTOpenAIImagesEdits = async (opts: CallChatGPTOpenAIImagesEditsOptions): Promise<UpstreamCallResult> => {
   const prepared = await prepareChatGPTImageCall(opts);
-  if (!prepared.ok) return { modelKey: opts.model.id, http: prepared.response };
+  if (!prepared.ok) return { http: prepared.response };
   const body = await serializeOpenAIImagesEditsJsonPayload(opts.request, opts.model.id);
   const request: ChatGPTImageCallRequest = { path: CHATGPT_OPENAI_IMAGES_EDITS_PATH, body, turnId: prepared.turnId };
   return await performImageCall(opts, request, prepared.accessToken, prepared.effectivePlan, false);
@@ -422,7 +422,7 @@ const prepareChatGPTResponsesRequest = (
 
 const buildChatGPTOpenAIResponsesBody = (
   wire: ChatGPTResponsesBody,
-  modelKey: string,
+  modelId: string,
   identity: ChatGPTRequestIdentity,
   turnMetadataJson: string,
 ): Record<string, unknown> => {
@@ -432,7 +432,7 @@ const buildChatGPTOpenAIResponsesBody = (
   }
   const body: Record<string, unknown> = {
     ...wire,
-    model: modelKey,
+    model: modelId,
     store: false,
     stream: true,
     client_metadata: {
@@ -452,9 +452,9 @@ const CHATGPT_COMPACT_EXTENSION_FIELDS = ['tools', 'parallel_tool_calls', 'reaso
 
 const buildChatGPTOpenAIResponsesCompactBody = (
   wire: ChatGPTResponsesBody,
-  modelKey: string,
+  modelId: string,
 ): Record<string, unknown> => {
-  const body: Record<string, unknown> = { ...toCompactPayloadShape(wire), model: modelKey };
+  const body: Record<string, unknown> = { ...toCompactPayloadShape(wire), model: modelId };
   for (const field of CHATGPT_COMPACT_EXTENSION_FIELDS) {
     const value = wire[field];
     if (value !== undefined) body[field] = value;
@@ -713,7 +713,6 @@ const performStreamingOpenAIResponsesCall = async (
         ? frames
         : projectMovedChatGPTResponsesFields(frames, prepared.movedFields));
     },
-    opts.model.id,
     opts.signal,
   );
 
@@ -724,7 +723,7 @@ const performStreamingOpenAIResponsesCall = async (
       response: result.ok ? null : result.http,
       alreadyRetried,
       run: fresh => performStreamingOpenAIResponsesCall(opts, prepared, fresh, true),
-      onRefreshFailure: resp => ({ ok: false as const, modelKey: opts.model.id, http: resp }),
+      onRefreshFailure: resp => ({ ok: false as const, http: resp }),
     },
   );
   if (attempt.retried) return attempt.value;
@@ -755,17 +754,16 @@ const performUnaryCompactCall = async (
       response,
       alreadyRetried,
       run: fresh => performUnaryCompactCall(opts, prepared, fresh, true),
-      onRefreshFailure: resp => ({ ok: false as const, modelKey: opts.model.id, http: resp }),
+      onRefreshFailure: resp => ({ ok: false as const, http: resp }),
     },
   );
   if (attempt.retried) return attempt.value;
 
-  if (!response.ok) return { ok: false, modelKey: opts.model.id, http: response };
+  if (!response.ok) return { ok: false, http: response };
 
   const result = await response.json() as OpenAIResponsesCompactionResultEx;
   return {
     ok: true,
-    modelKey: opts.model.id,
     http: { status: response.status, headers: response.headers },
     result,
   };
@@ -804,11 +802,11 @@ const performAlphaSearchCall = async (
       response,
       alreadyRetried,
       run: fresh => performAlphaSearchCall(opts, fresh, true),
-      onRefreshFailure: resp => ({ modelKey: opts.model.id, http: resp }),
+      onRefreshFailure: resp => ({ http: resp }),
     },
   );
   if (attempt.retried) return attempt.value;
-  return { modelKey: opts.model.id, http: response };
+  return { http: response };
 };
 
 // The fixed per-request inputs for one ChatGPT image call. The path, body, and
@@ -843,15 +841,15 @@ const performImageCall = async (
       alreadyRetried,
       run: async entry => {
         const refreshedPlan = chatgptPlanObservation(entry) ?? effectivePlan;
-        if (!chatgptPlanSupportsImages(refreshedPlan.planType)) return imageUnavailableResult(opts.model.id);
+        if (!chatgptPlanSupportsImages(refreshedPlan.planType)) return imageUnavailableResult();
         return await performImageCall(opts, request, entry, refreshedPlan, true);
       },
-      onRefreshFailure: resp => ({ modelKey: opts.model.id, http: resp }),
+      onRefreshFailure: resp => ({ http: resp }),
       fallbackPlan: effectivePlan,
     },
   );
   if (attempt.retried) return attempt.value;
-  return { modelKey: opts.model.id, http: response };
+  return { http: response };
 };
 
 const parseUpstreamError = (rawText: string): { code: string | null; message: string } => {
@@ -867,8 +865,7 @@ const parseUpstreamError = (rawText: string): { code: string | null; message: st
   }
 };
 
-const imageUnavailableResult = (modelKey: string): UpstreamCallResult => ({
-  modelKey,
+const imageUnavailableResult = (): UpstreamCallResult => ({
   http: new Response(JSON.stringify({
     error: {
       type: 'image_tools_unavailable',

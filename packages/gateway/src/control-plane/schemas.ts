@@ -819,7 +819,7 @@ export const siteSettingsBody = z.object({
 // --- data transfer ---
 
 export const importBody = z.object({
-  version: z.literal(27, { error: 'version must be 27 — older export formats are not supported; re-export from the current deployment' }),
+  version: z.literal(28, { error: 'version must be 28 — older export formats are not supported; re-export from the current deployment' }),
   mode: z.enum(['merge', 'replace'], { error: "mode must be 'merge' or 'replace'" }),
   data: z.unknown().exactOptional(),
 });

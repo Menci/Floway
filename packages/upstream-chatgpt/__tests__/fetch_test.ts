@@ -798,7 +798,6 @@ describe('callChatGPTAlphaSearch', () => {
     });
 
     expect(result.http.status).toBe(200);
-    expect(result.modelKey).toBe('gpt-5.4');
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://chatgpt.com/backend-api/codex/alpha/search');
     const headers = new Headers(init.headers);

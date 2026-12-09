@@ -149,7 +149,6 @@ const queueCompletedResponse = (id = 'resp_test') => {
   const callOpenAIResponses = vi.fn(async (): Promise<UpstreamOpenAIResponsesResult> => ({
     action: 'generate', ok: true,
     events: makeProviderEvents(completedEvents(id)),
-    modelKey: 'test-model-key',
     http: { status: 200, headers: new Headers() },
   }));
   queueResolution([makeCandidate({ callOpenAIResponses })]);
@@ -168,7 +167,7 @@ test('Responses Lite input items keep their position and metadata across HTTP co
     endpoints: { openaiResponses: {} },
     callOpenAIResponses: async (_model, body) => {
       bodies.push(body as Omit<CanonicalOpenAIResponsesPayload, 'model'>);
-      return { action: 'generate', ok: true, events: makeProviderEvents(completedEvents(`resp_lite_${bodies.length}`)), modelKey: 'test-model-key' };
+      return { action: 'generate', ok: true, events: makeProviderEvents(completedEvents(`resp_lite_${bodies.length}`)) };
     },
   });
   const send = async (body: Record<string, unknown>): Promise<OpenAIResponsesResultEx> => {
@@ -282,7 +281,7 @@ const compactTurn = async (
   };
   const callOpenAIResponses = vi.fn(async (_model: unknown, _body: unknown, action: OpenAIResponsesAction): Promise<UpstreamOpenAIResponsesResult> => {
     if (action !== 'compact') throw new Error(`expected compact, got ${action}`);
-    return { action: 'compact', ok: true, result: compactionResult, modelKey: 'test-model-key', http };
+    return { action: 'compact', ok: true, result: compactionResult, http };
   });
   queueResolution([makeCandidate({ callOpenAIResponses })]);
 

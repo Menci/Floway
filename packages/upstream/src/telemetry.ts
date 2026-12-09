@@ -5,7 +5,6 @@ import type { ModelPricing } from '@floway-dev/protocols/common';
 export interface TelemetryModelIdentity {
   model: string;
   upstream: string;
-  modelKey: string;
   pricing: ModelPricing | null;
 }
 
