@@ -1,7 +1,6 @@
 import {
   carryResources,
   type HttpHeaders,
-  type Resource,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody, SseReadableFrame } from '@floway-dev/protocols/common';
@@ -52,20 +51,15 @@ export const sseHttpBody = <TFrame = SseReadableFrame>(
 ): Extract<HttpResponseBody<TFrame>, { readonly kind: 'sse' }> =>
   carryResources({ kind: 'sse' as const, stream }, stream);
 
-export interface OutboundHttpRawResponseBody {
-  readonly body: ReadableStream<Uint8Array> | null;
-  readonly recorder: HttpCaptureRecorder | undefined;
-}
-
 export interface OutboundHttpRawResponse {
   readonly head: HttpResponseHead;
-  readonly body: Resource<OutboundHttpRawResponseBody>;
+  readonly body: Stream<Uint8Array, HttpTransportFailure> | null;
 }
 
 export const outboundHttpRawResponse = (
   head: HttpResponseHead,
-  body: Resource<OutboundHttpRawResponseBody>,
-): OutboundHttpRawResponse => carryResources({ head, body }, body);
+  body: Stream<Uint8Array, HttpTransportFailure> | null,
+): OutboundHttpRawResponse => (body === null ? { head, body } : carryResources({ head, body }, body));
 
 export class UpstreamContractError extends Error {
   override readonly name = 'UpstreamContractError';

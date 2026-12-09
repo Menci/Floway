@@ -3,14 +3,25 @@ import { describe, expect, test } from 'vitest';
 import {
   createChatGPTEnsureSseContentTypeStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/ensure-sse-content-type.ts';
-import { err, getHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
+import {
+  createStream,
+  err,
+  getHeader,
+  isStream,
+  ok,
+  required,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
 import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
   outboundHttpRawResponse,
   upstreamBaseSpace,
   type HttpTransportFailure,
-  type OutboundHttpRawResponseBody,
 } from '@floway-dev/upstream';
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 const runStage = async (args: {
   readonly status?: number;
@@ -18,7 +29,7 @@ const runStage = async (args: {
   readonly transportFailure?: HttpTransportFailure;
 }) => {
   let disposed = false;
-  let observedBody: OutboundHttpRawResponseBody | null = null;
+  let observedBodyText: string | null = null;
   let observedHeaders: HttpHeaders | null = null;
   let observedStatus: number | null = null;
 
@@ -35,30 +46,35 @@ const runStage = async (args: {
       if (args.transportFailure !== undefined) {
         return { 'outbound.http.raw': err(args.transportFailure) };
       }
-      const resource = childScope.createResource<OutboundHttpRawResponseBody>({
-        setup: ({ control }) => ({
-          open: () => {
-            control.finish();
-            return { body: null, recorder: undefined };
-          },
-          dispose: () => {
-            disposed = true;
-          },
-        }),
+      const bodyStream = createStream<Result<Uint8Array, HttpTransportFailure>>(childScope, producer => {
+        producer.disposeSignal.addEventListener('abort', () => {
+          disposed = true;
+        }, { once: true });
+        return (async function* () {
+          yield ok(textEncoder.encode('data: ok\n\n'));
+        })();
       });
       return {
         'outbound.http.raw': ok(outboundHttpRawResponse(
           { status: args.status ?? 200, headers: args.headers ?? [] },
-          resource,
+          bodyStream,
         )),
       };
     },
-    onResponse: (res, host) => {
+    onResponse: async (res, host) => {
       const raw = res['outbound.http.raw'];
       if (raw.ok) {
         observedStatus = raw.value.head.status;
         observedHeaders = raw.value.head.headers;
-        observedBody = host.open(raw.value.body);
+        if (raw.value.body !== null) {
+          expect(isStream(raw.value.body)).toBe(true);
+          const parts: string[] = [];
+          for await (const chunk of host.open(raw.value.body)) {
+            expect(chunk.ok).toBe(true);
+            if (chunk.ok) parts.push(textDecoder.decode(chunk.value));
+          }
+          observedBodyText = parts.join('');
+        }
       }
     },
   });
@@ -66,14 +82,14 @@ const runStage = async (args: {
   return {
     result,
     disposed,
-    observedBody,
+    observedBodyText,
     observedHeaders,
     observedStatus,
   };
 };
 
 describe('createChatGPTEnsureSseContentTypeStage', () => {
-  test('synthesizes text/event-stream on 2xx responses when content-type is absent or blank and preserves body resource', async () => {
+  test('synthesizes text/event-stream on 2xx responses when content-type is absent or blank and preserves body stream', async () => {
     const absent = await runStage({
       status: 200,
       headers: [['x-codex-plan-type', 'plus']],
@@ -81,7 +97,7 @@ describe('createChatGPTEnsureSseContentTypeStage', () => {
     expect(absent.observedStatus).toBe(200);
     expect(getHeader(absent.observedHeaders!, 'content-type')).toBe('text/event-stream');
     expect(getHeader(absent.observedHeaders!, 'x-codex-plan-type')).toBe('plus');
-    expect(absent.observedBody).toEqual({ body: null, recorder: undefined });
+    expect(absent.observedBodyText).toBe('data: ok\n\n');
     expect(absent.disposed).toBe(false);
 
     const blank = await runStage({

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { readResponseBytes } from '../../../src/http/body.ts';
-import type { HttpCaptureRecorder } from '../../../src/http/types.ts';
+import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
 import { toUpstreamSnapshot, upstreamBaseSpace } from '../../../src/pipeline/space.ts';
 import { createSendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import {
@@ -11,7 +10,7 @@ import {
   stubUpstreamSnapshot,
 } from '../helpers.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
-import { getHeader, getHeaders, optional, required } from '@floway-dev/pipeline';
+import { getHeader, getHeaders, isStream, optional, required, type Result } from '@floway-dev/pipeline';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -92,12 +91,16 @@ describe('createSendHttpStage', () => {
         expect(getHeader(res['outbound.http.raw'].value.head.headers, 'content-type')).toBe('application/json');
         expect(getHeaders(res['outbound.http.raw'].value.head.headers, 'set-cookie')).toEqual(['a=1', 'b=2']);
 
-        const claimed = host.open(res['outbound.http.raw'].value.body);
-        const read = await readResponseBytes(claimed.body, host.signal, claimed.recorder);
-        expect(read.ok).toBe(true);
-        if (read.ok) {
-          readText = textDecoder.decode(read.value);
+        const rawBody = res['outbound.http.raw'].value.body;
+        expect(rawBody).not.toBeNull();
+        if (rawBody === null) return;
+        expect(isStream(rawBody)).toBe(true);
+        const chunks: Uint8Array[] = [];
+        for await (const item of host.open(rawBody)) {
+          expect(item.ok).toBe(true);
+          if (item.ok) chunks.push(item.value);
         }
+        readText = chunks.map(chunk => textDecoder.decode(chunk)).join('');
       },
     });
 
@@ -150,7 +153,7 @@ describe('createSendHttpStage', () => {
       }),
       onResponse: (res, host) => {
         expect(res['outbound.http.raw'].ok).toBe(true);
-        if (!res['outbound.http.raw'].ok) return;
+        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
         host.discard(res['outbound.http.raw'].value.body);
       },
     });
@@ -220,6 +223,151 @@ describe('createSendHttpStage', () => {
     expect(throwPulls).toBe(0);
     expect(throwCancelled).toBe(true);
     expect(throwCaptureEvents).toEqual(['response:200', 'cancel']);
+  });
+
+  test('finishes capture immediately on null response body and surfaces byte-stream abort and transport errors', async () => {
+    const nullCaptureEvents: string[] = [];
+    const nullRun = await runTerminalStage({
+      space: upstreamBaseSpace,
+      stage: createSendHttpStage(),
+      requestSpec: SEND_HTTP_REQUEST_SPEC,
+      responseSpec: SEND_HTTP_RESPONSE_SPEC,
+      request: {
+        upstream: stubUpstreamSnapshot(),
+        'outbound.http.url': 'https://api.example.test/v1/empty',
+        'outbound.http.method': 'GET',
+        'outbound.http.headers': [],
+        'outbound.http.body': { kind: 'none' },
+      },
+      services: stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(null, { status: 204 }),
+          capture: (): HttpCaptureRecorder => ({
+            recordResponse: head => { nullCaptureEvents.push(`response:${head.status}`); },
+            recordChunk: () => { nullCaptureEvents.push('chunk'); },
+            finish: () => { nullCaptureEvents.push('finish'); },
+            cancel: () => { nullCaptureEvents.push('cancel'); },
+            fail: () => { nullCaptureEvents.push('fail'); },
+          }),
+        },
+      }),
+    });
+    expect(nullRun.response['outbound.http.raw'].ok).toBe(true);
+    if (nullRun.response['outbound.http.raw'].ok) {
+      expect(nullRun.response['outbound.http.raw'].value.body).toBeNull();
+    }
+    expect(nullCaptureEvents).toEqual(['response:204', 'finish']);
+
+    const abortController = new AbortController();
+    const abortReason = new Error('client disconnected mid-stream');
+    let readerCancelled = false;
+    const abortCaptureEvents: string[] = [];
+    const abortItems: Result<Uint8Array, HttpTransportFailure>[] = [];
+
+    await runTerminalStage({
+      space: upstreamBaseSpace,
+      stage: createSendHttpStage(),
+      requestSpec: SEND_HTTP_REQUEST_SPEC,
+      responseSpec: SEND_HTTP_RESPONSE_SPEC,
+      request: {
+        upstream: stubUpstreamSnapshot(),
+        'outbound.http.url': 'https://api.example.test/v1/body-abort',
+        'outbound.http.method': 'POST',
+        'outbound.http.headers': [],
+        'outbound.http.body': { kind: 'none' },
+      },
+      services: stubUpstreamServices({
+        http: {
+          fetcher: () => async () => {
+            let pulls = 0;
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                pull(ctrl) {
+                  pulls += 1;
+                  if (pulls === 1) {
+                    ctrl.enqueue(textEncoder.encode('partial'));
+                    queueMicrotask(() => abortController.abort(abortReason));
+                  }
+                },
+                cancel() {
+                  readerCancelled = true;
+                },
+              }, { highWaterMark: 0 }),
+              { status: 200 },
+            );
+          },
+          capture: (): HttpCaptureRecorder => ({
+            recordResponse: head => { abortCaptureEvents.push(`response:${head.status}`); },
+            recordChunk: () => { abortCaptureEvents.push('chunk'); },
+            finish: () => { abortCaptureEvents.push('finish'); },
+            cancel: reason => { abortCaptureEvents.push(`cancel:${reason instanceof Error ? reason.message : String(reason)}`); },
+            fail: () => { abortCaptureEvents.push('fail'); },
+          }),
+        },
+      }),
+      signal: abortController.signal,
+      onResponse: async (res, host) => {
+        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+        for await (const item of host.open(res['outbound.http.raw'].value.body)) {
+          abortItems.push(item);
+        }
+      },
+    });
+
+    expect(readerCancelled).toBe(true);
+    expect(abortItems).toHaveLength(2);
+    expect(abortItems[0]?.ok).toBe(true);
+    expect(abortItems[1]).toEqual({ ok: false, error: { kind: 'aborted', reason: abortReason } });
+    expect(abortCaptureEvents).toEqual(['response:200', 'chunk', 'cancel:client disconnected mid-stream']);
+
+    const errCaptureEvents: string[] = [];
+    const errItems: Result<Uint8Array, HttpTransportFailure>[] = [];
+    await runTerminalStage({
+      space: upstreamBaseSpace,
+      stage: createSendHttpStage(),
+      requestSpec: SEND_HTTP_REQUEST_SPEC,
+      responseSpec: SEND_HTTP_RESPONSE_SPEC,
+      request: {
+        upstream: stubUpstreamSnapshot(),
+        'outbound.http.url': 'https://api.example.test/v1/body-err',
+        'outbound.http.method': 'POST',
+        'outbound.http.headers': [],
+        'outbound.http.body': { kind: 'none' },
+      },
+      services: stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(
+            new ReadableStream<Uint8Array>({
+              start(ctrl) {
+                ctrl.error('raw-string-error');
+              },
+            }),
+            { status: 200 },
+          ),
+          capture: (): HttpCaptureRecorder => ({
+            recordResponse: head => { errCaptureEvents.push(`response:${head.status}`); },
+            recordChunk: () => { errCaptureEvents.push('chunk'); },
+            finish: () => { errCaptureEvents.push('finish'); },
+            cancel: () => { errCaptureEvents.push('cancel'); },
+            fail: error => { errCaptureEvents.push(`fail:${error instanceof Error ? error.message : String(error)}`); },
+          }),
+        },
+      }),
+      onResponse: async (res, host) => {
+        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+        for await (const item of host.open(res['outbound.http.raw'].value.body)) {
+          errItems.push(item);
+        }
+      },
+    });
+
+    expect(errItems).toHaveLength(1);
+    expect(errItems[0]?.ok).toBe(false);
+    if (errItems[0] && !errItems[0].ok && errItems[0].error.kind === 'transport') {
+      expect(errItems[0].error.error).toBeInstanceOf(HttpTransportError);
+      expect(errItems[0].error.error.message).toBe('raw-string-error');
+    }
+    expect(errCaptureEvents).toEqual(['response:200', 'fail:raw-string-error']);
   });
 
   test('returns E1 transport err with dialStartedAt on failover errors and rethrows non-failover errors', async () => {

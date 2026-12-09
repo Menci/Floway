@@ -10,7 +10,6 @@ export {
   formatBufferedBodySnippet,
   parseBufferedHttpBody,
   parseJsonObjectFromBufferedBody,
-  readResponseBytes,
   serializeHttpRequestBody,
 } from './http/body.ts';
 export type { SerializedHttpRequestBody } from './http/body.ts';
@@ -34,7 +33,6 @@ export type {
   HttpResponseHead,
   HttpTransportFailure,
   OutboundHttpRawResponse,
-  OutboundHttpRawResponseBody,
 } from './http/types.ts';
 
 export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from './metrics/identity.ts';

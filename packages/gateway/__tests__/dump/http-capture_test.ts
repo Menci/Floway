@@ -2,12 +2,31 @@ import { expect, test } from 'vitest';
 
 import { createHttpCapture } from '../../src/dump/http-capture.ts';
 import type { DumpCapture } from '../../src/dump/types.ts';
-import { secret } from '@floway-dev/pipeline';
+import { optional, required, secret } from '@floway-dev/pipeline';
 import { encodeJsonBody } from '@floway-dev/protocols/common';
-import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
-import { readResponseBytes, sendHttp } from '@floway-dev/upstream';
+import { runPipeline, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
+import {
+  createSendHttpStage,
+  upstreamBaseSpace,
+  type HttpTransportFailure,
+} from '@floway-dev/upstream';
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+const sendHttpPipeline = upstreamBaseSpace.compose('test:http-capture:send-http', {
+  request: {
+    upstream: required,
+    'outbound.http.url': required,
+    'outbound.http.method': required,
+    'outbound.http.headers': required,
+    'outbound.http.body': required,
+  },
+  response: {
+    'outbound.http.raw': required,
+    'outbound.http.dialStartedAt': optional,
+  },
+  stages: [createSendHttpStage()],
+});
 
 test('redacts sealed Secret headers at rest while preserving repeated header line order', () => {
   const exchanges: DumpCapture['exchanges'] = [];
@@ -80,7 +99,7 @@ test('defensively copies request and response body buffers so caller mutations c
   expect(exchanges[0]?.response?.body).toEqual({ encoding: 'utf8', data: 'immutable-chunk' });
 });
 
-test('integrates with sendHttp and readResponseBytes across success, streaming errors, dial failures, and binary bytes', async () => {
+test('integrates with createSendHttpStage across success, streaming errors, dial failures, and binary bytes', async () => {
   const exchanges: DumpCapture['exchanges'] = [];
   const capture = createHttpCapture(exchanges);
   const upstream = stubUpstreamSnapshot({ id: 'up_capture' });
@@ -93,13 +112,17 @@ test('integrates with sendHttp and readResponseBytes across success, streaming e
       capture,
     },
   });
-  await expect(sendHttp({
-    upstream,
-    url: 'https://a.test/v1/chat',
-    method: 'POST',
-    headers: [['authorization', secret('Bearer s1')]],
-    body: { kind: 'none' },
-  }, { services: failedServices, signal: new AbortController().signal })).rejects.toBe(dialFailure);
+  await expect(runPipeline(
+    sendHttpPipeline,
+    {
+      upstream,
+      'outbound.http.url': 'https://a.test/v1/chat',
+      'outbound.http.method': 'POST',
+      'outbound.http.headers': [['authorization', secret('Bearer s1')]],
+      'outbound.http.body': { kind: 'none' },
+    },
+    failedServices,
+  )).rejects.toBe(dialFailure);
   expect(exchanges[0]?.request.headers).toEqual([['authorization', '[redacted]']]);
   expect(exchanges[0]?.error).toContain('dial failed');
   expect(exchanges[0]?.response).toBeNull();
@@ -122,17 +145,28 @@ test('integrates with sendHttp and readResponseBytes across success, streaming e
       capture,
     },
   });
-  const sentPartial = await sendHttp({
-    upstream,
-    url: 'https://b.test/v1/chat',
-    method: 'POST',
-    headers: [],
-    body: { kind: 'json', value: { ok: true } },
-  }, { services: partialServices, signal: new AbortController().signal });
-  expect(sentPartial.ok).toBe(true);
-  if (!sentPartial.ok) throw new Error('expected ok');
-  const readPartial = await readResponseBytes(sentPartial.body, new AbortController().signal, sentPartial.recorder);
-  expect(readPartial.ok).toBe(false);
+  let observedPartialError: HttpTransportFailure | null = null;
+  await runPipeline(
+    sendHttpPipeline,
+    {
+      upstream,
+      'outbound.http.url': 'https://b.test/v1/chat',
+      'outbound.http.method': 'POST',
+      'outbound.http.headers': [],
+      'outbound.http.body': { kind: 'json', value: { ok: true } },
+    },
+    partialServices,
+    {
+      onResponse: async (res, host) => {
+        expect(res['outbound.http.raw'].ok).toBe(true);
+        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+        for await (const chunk of host.open(res['outbound.http.raw'].value.body)) {
+          if (!chunk.ok) observedPartialError = chunk.error;
+        }
+      },
+    },
+  );
+  expect(observedPartialError).toEqual({ kind: 'transport', error: streamFailure });
   expect(exchanges[1]?.response).toMatchObject({
     status: 200,
     complete: false,
@@ -150,17 +184,29 @@ test('integrates with sendHttp and readResponseBytes across success, streaming e
       capture,
     },
   });
-  const sentBin = await sendHttp({
-    upstream,
-    url: 'https://c.test/bin',
-    method: 'GET',
-    headers: [],
-    body: { kind: 'none' },
-  }, { services: binaryServices, signal: new AbortController().signal });
-  expect(sentBin.ok).toBe(true);
-  if (!sentBin.ok) throw new Error('expected ok');
-  const readBin = await readResponseBytes(sentBin.body, new AbortController().signal, sentBin.recorder);
-  expect(readBin.ok).toBe(true);
+  let binaryChunksOk = false;
+  await runPipeline(
+    sendHttpPipeline,
+    {
+      upstream,
+      'outbound.http.url': 'https://c.test/bin',
+      'outbound.http.method': 'GET',
+      'outbound.http.headers': [],
+      'outbound.http.body': { kind: 'none' },
+    },
+    binaryServices,
+    {
+      onResponse: async (res, host) => {
+        expect(res['outbound.http.raw'].ok).toBe(true);
+        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+        for await (const chunk of host.open(res['outbound.http.raw'].value.body)) {
+          expect(chunk.ok).toBe(true);
+          binaryChunksOk = true;
+        }
+      },
+    },
+  );
+  expect(binaryChunksOk).toBe(true);
   expect(exchanges[2]?.response).toMatchObject({
     status: 200,
     complete: true,

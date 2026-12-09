@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 
-import { readResponseBytes } from '../../src/http/body.ts';
 import { sendHttp } from '../../src/http/send.ts';
 import type { HttpCaptureRecorder, HttpCaptureRequest } from '../../src/http/types.ts';
 import { OAuthRefreshTimeoutError } from '../../src/oauth.ts';
@@ -9,7 +8,6 @@ import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
 import { getHeaders, isSecret, secret } from '@floway-dev/pipeline';
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 class NonFailoverConfigError extends Error {
   override readonly name = 'NonFailoverConfigError';
@@ -110,13 +108,8 @@ describe('sendHttp', () => {
     ]);
     expect(captureSpy.request!.body).toEqual(textEncoder.encode('payload-bytes'));
 
-    const read = await readResponseBytes(sent.body, controller.signal, sent.recorder);
-    expect(read.ok).toBe(true);
-    if (read.ok) {
-      expect(textDecoder.decode(read.value)).toBe('{"ok":true}');
-    }
-    expect(textDecoder.decode(captureSpy.chunks[0]!)).toBe('{"ok":true}');
-    expect(captureSpy.events).toEqual(['start', 'response:201', 'chunk', 'finish']);
+    expect(await new Response(sent.body).text()).toBe('{"ok":true}');
+    expect(captureSpy.events).toEqual(['start', 'response:201']);
   });
 
   test('returns aborted failure without dialStartedAt on pre-aborted signal without invoking capture or fetcher', async () => {
@@ -274,127 +267,6 @@ describe('sendHttp', () => {
       }, { services, signal: new AbortController().signal })).rejects.toBe(error);
 
       expect(captureSpy.events).toEqual(['start', `fail:${error.message}`]);
-    }
-  });
-});
-
-describe('readResponseBytes', () => {
-  test('returns ok empty bytes for null body and aborted Result without throwing on pre-aborted signal', async () => {
-    const nullSpy = makeCaptureSpy();
-    const nullRecorder = nullSpy.capture({
-      upstreamId: 'u',
-      url: 'https://example.test',
-      method: 'POST',
-      headers: [],
-      body: undefined,
-    });
-    const emptyRead = await readResponseBytes(null, new AbortController().signal, nullRecorder);
-    expect(emptyRead.ok).toBe(true);
-    if (emptyRead.ok) {
-      expect(emptyRead.value).toEqual(new Uint8Array(0));
-    }
-    expect(nullSpy.events).toEqual(['start', 'finish']);
-
-    const controller = new AbortController();
-    const abortReason = new Error('pre-aborted');
-    controller.abort(abortReason);
-    let preCancelled = false;
-    const preSpy = makeCaptureSpy();
-    const preRecorder = preSpy.capture({
-      upstreamId: 'u',
-      url: 'https://example.test',
-      method: 'POST',
-      headers: [],
-      body: undefined,
-    });
-    const stream = new ReadableStream<Uint8Array>({
-      cancel() {
-        preCancelled = true;
-      },
-    });
-
-    const preAborted = await readResponseBytes(stream, controller.signal, preRecorder);
-    expect(preAborted).toEqual({
-      ok: false,
-      error: { kind: 'aborted', reason: abortReason },
-    });
-    expect(preCancelled).toBe(true);
-    expect(preSpy.events).toEqual(['start', 'cancel:pre-aborted']);
-  });
-
-  test('cancels reader and returns aborted Result on mid-body abort, and returns transport Result on non-abort error', async () => {
-    const controller = new AbortController();
-    const abortReason = new Error('client disconnected');
-    let readerCancelled = false;
-    const abortSpy = makeCaptureSpy();
-    const abortRecorder = abortSpy.capture({
-      upstreamId: 'u',
-      url: 'https://example.test',
-      method: 'POST',
-      headers: [],
-      body: undefined,
-    });
-
-    let pulls = 0;
-    const abortStream = new ReadableStream<Uint8Array>({
-      pull(ctrl) {
-        pulls += 1;
-        if (pulls === 1) {
-          ctrl.enqueue(textEncoder.encode('partial'));
-          queueMicrotask(() => controller.abort(abortReason));
-        }
-      },
-      cancel() {
-        readerCancelled = true;
-      },
-    });
-
-    const abortRead = await readResponseBytes(abortStream, controller.signal, abortRecorder);
-    expect(abortRead).toEqual({
-      ok: false,
-      error: { kind: 'aborted', reason: abortReason },
-    });
-    expect(readerCancelled).toBe(true);
-    expect(abortSpy.events).toEqual(['start', 'chunk', 'cancel:client disconnected']);
-
-    const errSpy = makeCaptureSpy();
-    const errRecorder = errSpy.capture({
-      upstreamId: 'u',
-      url: 'https://example.test',
-      method: 'POST',
-      headers: [],
-      body: undefined,
-    });
-    const brokenStream = new ReadableStream<Uint8Array>({
-      start(ctrl) {
-        ctrl.error('raw-string-error');
-      },
-    });
-
-    const readErr = await readResponseBytes(brokenStream, new AbortController().signal, errRecorder);
-    expect(readErr.ok).toBe(false);
-    if (!readErr.ok) {
-      expect(readErr.error.kind).toBe('transport');
-      if (readErr.error.kind === 'transport') {
-        expect(readErr.error.error).toBeInstanceOf(HttpTransportError);
-        expect(readErr.error.error.message).toBe('raw-string-error');
-      }
-    }
-    expect(errSpy.events).toEqual(['start', 'fail:raw-string-error']);
-
-    const socketError = new Error('ECONNRESET');
-    const errorStream = new ReadableStream<Uint8Array>({
-      start(ctrl) {
-        ctrl.error(socketError);
-      },
-    });
-    const readSocketErr = await readResponseBytes(errorStream, new AbortController().signal);
-    expect(readSocketErr).toEqual({
-      ok: false,
-      error: { kind: 'transport', error: socketError },
-    });
-    if (!readSocketErr.ok && readSocketErr.error.kind === 'transport') {
-      expect(readSocketErr.error.error).toBe(socketError);
     }
   });
 });

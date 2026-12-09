@@ -1,20 +1,13 @@
 import { encodeMultipartBody } from './multipart.ts';
 import {
-  abortedHttpTransportFailure,
   UpstreamContractError,
-  type HttpCaptureRecorder,
   type HttpResponseHead,
-  type HttpTransportFailure,
 } from './types.ts';
-import { HttpTransportError, isAbortError } from '@floway-dev/http';
 import {
-  err,
   getHeader,
   hasHeader,
-  ok,
   setHeader,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   encodeJsonBody,
@@ -36,18 +29,6 @@ const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy;
-};
-
-const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
-  if (totalBytes === 0) return new Uint8Array(0);
-  if (chunks.length === 1) return chunks[0]!;
-  const out = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 };
 
 export const formatBufferedBodySnippet = (
@@ -166,98 +147,5 @@ export const serializeHttpRequestBody = (
       body: toOwnedBytes(textEncoder.encode(body.text)),
       headers,
     };
-  }
-};
-
-export const readResponseBytes = async (
-  body: ReadableStream<Uint8Array> | null,
-  signal: AbortSignal,
-  recorder?: HttpCaptureRecorder,
-): Promise<Result<Uint8Array, HttpTransportFailure>> => {
-  if (signal.aborted) {
-    if (body !== null) void body.cancel(signal.reason).catch(() => {});
-    recorder?.cancel(signal.reason);
-    return err(abortedHttpTransportFailure(signal));
-  }
-
-  if (body === null) {
-    recorder?.finish();
-    return ok(new Uint8Array(0));
-  }
-
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  let cancelledByAbort = false;
-  let reachedEof = false;
-  let recorderTerminated = false;
-  const cancelState: { promise: Promise<void> | null } = { promise: null };
-
-  const onAbort = (): void => {
-    cancelledByAbort = true;
-    cancelState.promise = reader.cancel(signal.reason).catch(() => {});
-  };
-  signal.addEventListener('abort', onAbort, { once: true });
-
-  try {
-    while (true) {
-      let step: ReadableStreamReadResult<Uint8Array>;
-      try {
-        step = await reader.read();
-      } catch (error) {
-        if (cancelledByAbort || signal.aborted || isAbortError(error)) {
-          cancelledByAbort = true;
-          recorderTerminated = true;
-          recorder?.cancel(signal.aborted ? signal.reason : error);
-          return err(abortedHttpTransportFailure(signal, error));
-        }
-        recorderTerminated = true;
-        recorder?.fail(error);
-        return err({
-          kind: 'transport',
-          error: error instanceof Error ? error : new HttpTransportError(error),
-        });
-      }
-
-      if (step.done) {
-        // Cancelling a WHATWG ReadableStreamDefaultReader resolves pending
-        // reads with `{ done: true }`, so track abort-initiated cancel to
-        // avoid misclassifying cancellation as natural EOF.
-        if (cancelledByAbort || signal.aborted) {
-          recorderTerminated = true;
-          recorder?.cancel(signal.reason);
-          return err(abortedHttpTransportFailure(signal));
-        }
-        reachedEof = true;
-        recorderTerminated = true;
-        recorder?.finish();
-        return ok(concatChunks(chunks, totalBytes));
-      }
-
-      recorder?.recordChunk(step.value);
-      if (step.value.byteLength > 0) {
-        chunks.push(step.value);
-        totalBytes += step.value.byteLength;
-      }
-    }
-  } finally {
-    signal.removeEventListener('abort', onAbort);
-    if (!recorderTerminated) {
-      recorder?.cancel(cancelledByAbort ? signal.reason : undefined);
-    }
-    if (cancelState.promise !== null) {
-      await cancelState.promise;
-    } else if (!reachedEof && !cancelledByAbort) {
-      try {
-        await reader.cancel();
-      } catch {
-        // Underlying stream already closed or errored.
-      }
-    }
-    try {
-      reader.releaseLock();
-    } catch {
-      // Lock already released.
-    }
   }
 };

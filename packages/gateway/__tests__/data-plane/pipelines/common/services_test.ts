@@ -12,10 +12,25 @@ import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import { toRequestInit } from '@floway-dev/http';
-import { secret } from '@floway-dev/pipeline';
+import { optional, required, secret } from '@floway-dev/pipeline';
 import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
-import { withMockedFetch } from '@floway-dev/test-utils';
-import { readResponseBytes, sendHttp, type UpstreamRecord } from '@floway-dev/upstream';
+import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
+import { createSendHttpStage, upstreamBaseSpace, type UpstreamRecord } from '@floway-dev/upstream';
+
+const sendHttpPipeline = upstreamBaseSpace.compose('test:services:send-http', {
+  request: {
+    upstream: required,
+    'outbound.http.url': required,
+    'outbound.http.method': required,
+    'outbound.http.headers': required,
+    'outbound.http.body': required,
+  },
+  response: {
+    'outbound.http.raw': required,
+    'outbound.http.dialStartedAt': optional,
+  },
+  stages: [createSendHttpStage()],
+});
 
 const customRecord = (id: string): UpstreamRecord => ({
   id,
@@ -170,17 +185,27 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         await (await services.http.fetcher(upstream)('https://auth.example.com/token', { method: 'POST' })).text();
         expect(dump.exchanges).toHaveLength(0);
 
-        // Inference call via sendHttp records exchange and redacts Secret headers at rest.
-        const sent = await sendHttp({
-          upstream,
-          url: 'https://api.example.com/infer',
-          method: 'POST',
-          headers: [['authorization', secret('Bearer upstream-secret')]],
-          body: { kind: 'none' },
-        }, { services, signal: new AbortController().signal });
-        expect(sent.ok).toBe(true);
-        if (!sent.ok) throw new Error('expected ok');
-        await readResponseBytes(sent.body, new AbortController().signal, sent.recorder);
+        // Inference call via createSendHttpStage records exchange and redacts Secret headers at rest.
+        await runPipeline(
+          sendHttpPipeline,
+          {
+            upstream,
+            'outbound.http.url': 'https://api.example.com/infer',
+            'outbound.http.method': 'POST',
+            'outbound.http.headers': [['authorization', secret('Bearer upstream-secret')]],
+            'outbound.http.body': { kind: 'none' },
+          },
+          services,
+          {
+            onResponse: async (res, host) => {
+              expect(res['outbound.http.raw'].ok).toBe(true);
+              if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+              for await (const chunk of host.open(res['outbound.http.raw'].value.body)) {
+                expect(chunk.ok).toBe(true);
+              }
+            },
+          },
+        );
         expect(dump.exchanges).toHaveLength(1);
         expect(dump.exchanges[0]?.request.headers).toEqual([['authorization', '[redacted]']]);
 
@@ -194,16 +219,26 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         expect(sub.externalResourceFetcher).toBe(services.externalResourceFetcher);
         expect(sub.localWebSearch).toBe(services.localWebSearch);
 
-        const subSent = await sendHttp({
-          upstream,
-          url: 'https://api.example.com/sub',
-          method: 'POST',
-          headers: [],
-          body: { kind: 'none' },
-        }, { services: sub, signal: new AbortController().signal });
-        expect(subSent.ok).toBe(true);
-        if (!subSent.ok) throw new Error('expected ok');
-        await readResponseBytes(subSent.body, new AbortController().signal, subSent.recorder);
+        await runPipeline(
+          sendHttpPipeline,
+          {
+            upstream,
+            'outbound.http.url': 'https://api.example.com/sub',
+            'outbound.http.method': 'POST',
+            'outbound.http.headers': [],
+            'outbound.http.body': { kind: 'none' },
+          },
+          sub,
+          {
+            onResponse: async (res, host) => {
+              expect(res['outbound.http.raw'].ok).toBe(true);
+              if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+              for await (const chunk of host.open(res['outbound.http.raw'].value.body)) {
+                expect(chunk.ok).toBe(true);
+              }
+            },
+          },
+        );
       },
     );
 
