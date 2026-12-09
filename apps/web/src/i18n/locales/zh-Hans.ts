@@ -231,7 +231,6 @@ const zhHansCN = {
       },
       errors: {
         missing: '该上游已不存在。',
-        models: '模型数量不可用：{{message}}',
         toggle: '无法更新可用状态：{{message}}',
         reorder: '无法更新路由优先级：{{message}} {{sync}}',
         delete: '无法删除上游：{{message}}',
