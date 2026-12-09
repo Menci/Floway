@@ -1,7 +1,7 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
-  gatewayCoreSpaces,
   protocolErrorResponse,
+  type GatewayServices,
 } from '../../../common/index.ts';
 import { internalAnthropicMessagesErrorPayload } from '../lib/encode-http.ts';
 import { anthropicMessagesGenerateTarget } from '../lib/shape.ts';
@@ -12,7 +12,22 @@ import {
   shouldRunWebSearchShim,
   type ActiveAnthropicMessagesWebSearchBackend,
 } from '../lib/web-search-shim.ts';
-import { carryResources, ok, required } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  defineStep,
+  ok,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 // Rewrites native Anthropic `web_search_*` tools into ordinary client tool
 // calls when the selected target cannot execute Anthropic server tools (or
@@ -20,24 +35,29 @@ import { carryResources, ok, required } from '@floway-dev/pipeline';
 // search via `scope.services.localWebSearch`, and rewrites the response stream
 // back into Anthropic's native `server_tool_use` / `web_search_tool_result`
 // shape.
-export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMessages.stage.step({
+export const shimAnthropicMessagesWebSearchStage = defineStep({
   name: 'gateway:anthropic-messages:shim-web-search',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<AnthropicMessagesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<AnthropicMessagesPayload>(),
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+    },
+    provides: {
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+    },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
   },
   execute: async (req, scope) => {
     const targetApi = anthropicMessagesGenerateTarget.pick(req.model.endpoints);

@@ -4,7 +4,10 @@ import {
   carryResources,
   compile,
   createHostScope,
+  defineBranch,
   defineSpace,
+  defineStep,
+  defineTerminal,
   required,
 } from '../../src/index.ts';
 import type { Resource } from '../../src/index.ts';
@@ -24,10 +27,10 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     const space = defineSpace<ProdReq, ProdRes>();
 
     // 1. Zero-resource pass-through short-circuits custody discovery completely and never freezes or runs getters.
-    const passStage = space.stage.step({
+    const passStage = defineStep({
       name: 'pass',
-      request: { needs: { nested: required } },
-      response: { needs: { outcome: required } },
+      request: { needs: { nested: required<{ count: number }>() } },
+      response: { needs: { outcome: required<ProdRes['outcome']>() } },
       execute: async (req, scope) => {
         expect(Object.isFrozen(req)).toBe(false);
         expect(Object.isFrozen(req.nested)).toBe(false);
@@ -35,10 +38,10 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       },
     });
 
-    const scalarEnd = space.stage.terminal({
+    const scalarEnd = defineTerminal({
       name: 'scalar-end',
-      request: { nested: required },
-      response: { outcome: required },
+      request: { nested: required<{ count: number }>() },
+      response: { outcome: required<ProdRes['outcome']>() },
       execute: async req => ({ outcome: { value: { x: req.nested.count } } }),
     });
 
@@ -79,10 +82,13 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       { outcome: { handle: Resource<{ n: number }> }; opaque: object }
     >();
 
-    const resEnd = resSpace.stage.terminal({
+    const resEnd = defineTerminal({
       name: 'resource-end',
-      request: { leak: required },
-      response: { outcome: required, opaque: required },
+      request: { leak: required<boolean>() },
+      response: {
+        outcome: required<{ handle: Resource<{ n: number }> }>(),
+        opaque: required<object>(),
+      },
       execute: async (req, scope) => {
         const handle = scope.createResource({
           setup: () => ({
@@ -146,10 +152,10 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     const innerPipe = innerSpace.compose('inner-pipe', {
       request: { trigger: required },
       response: { carrier: required, ok: required },
-      stages: [innerSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'inner-end',
-        request: { trigger: required },
-        response: { carrier: required, ok: required },
+        request: { trigger: required<boolean>() },
+        response: { carrier: required<InnerCarrier>(), ok: required<boolean>() },
         execute: async (req, scope) => {
           sawOuterDropped = !Object.hasOwn(req, 'outerOnly');
           const innerResource = scope.createResource({
@@ -169,13 +175,12 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       })],
     });
 
-    const outerBridge = outerSpace.stage.branch({
+    const outerBridge = defineBranch({
       name: 'outer-passthrough-bridge',
-      request: { trigger: required },
+      request: { trigger: required<boolean>() },
       to: {
         toInner: {
-          space: innerSpace,
-          response: { needs: { ok: required } },
+          response: { needs: { ok: required<boolean>() } },
         },
       },
       execute: async (req, scope) => await scope.to.toInner(req),

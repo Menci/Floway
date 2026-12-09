@@ -14,7 +14,7 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../common/test-fixtures.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type {
   ModelPricing,
@@ -90,10 +90,17 @@ const createMockRerankPlugin = (
   const pipeline = space.compose('mock:rerank', {
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
-    stages: [space.stage.terminal({
+    stages: [defineTerminal({
       name: 'mock:rerank',
-      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      request: {
+        upstream: required<UpstreamSnapshot>(),
+        payload: required<CanonicalRerankRequest>(),
+      },
+      response: {
+        response: required<UpstreamPipelineResponse<'rerank'>['response']>(),
+        'outbound.http.head': required<UpstreamPipelineResponse<'rerank'>['outbound.http.head']>(),
+        'outbound.http.dialStartedAt': optional<number>(),
+      },
       execute: async req => ({
         'outbound.http.dialStartedAt': performance.now(),
         ...handler({

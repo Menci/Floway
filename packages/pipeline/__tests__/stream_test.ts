@@ -3,15 +3,18 @@ import { describe, expect, it } from 'vitest';
 import {
   compile,
   createStream,
+  defineBranch,
   defineSpace,
+  defineStep,
+  defineTerminal,
   err,
   isStream,
   ok,
   required,
   transformStream,
 } from '../src/index.ts';
-import type { BackgroundErrorSource, Result, Stream } from '../src/index.ts';
-import { createHostScope, isResource } from '@floway-dev/pipeline-core';
+import type { Result, Stream } from '../src/index.ts';
+import { createHostScope, isResource, type BackgroundErrorSource } from '@floway-dev/pipeline-core';
 
 describe('Floway Stream and StreamReader semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
@@ -24,12 +27,12 @@ describe('Floway Stream and StreamReader semantics', () => {
     let sourceDrained = false;
     let sourceYieldedAfterLimit = 0;
 
-    const collector = space.stage.step({
+    const collector = defineStep({
       name: 'collector',
       response: {
-        needs: { stream: required },
+        needs: { stream: required<Stream<string, string>>() },
         consumes: ['stream'],
-        provides: { text: required },
+        provides: { text: required<string>() },
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
@@ -55,10 +58,10 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const producer = space.stage.terminal({
+    const producer = defineTerminal({
       name: 'source',
-      request: { mode: required },
-      response: { stream: required },
+      request: { mode: required<'early-discard' | 'live-panic'>() },
+      response: { stream: required<Stream<string, string>>() },
       execute: async (req, scope) => ({
         stream: createStream(scope, async function* () {
           try {
@@ -103,20 +106,24 @@ describe('Floway Stream and StreamReader semantics', () => {
   });
 
   it('folds multi-round ReAct calls inside a stream producer using polymorphic next, enforces producer child call cancel, and propagates round-2 panics as stream panics', async () => {
+    type ReactMode = 'ok' | 'round2-panic' | 'forget-cancel';
     const space = defineSpace<
-      { round: number; mode: 'ok' | 'round2-panic' | 'forget-cancel' },
+      { round: number; mode: ReactMode },
       { stream: Stream<string, never> }
     >();
 
     const round2Panic = new Error('round2-upstream-panic');
 
-    const hostedTools = space.stage.step({
+    const hostedTools = defineStep({
       name: 'hosted-tools',
       request: {
-        needs: { round: required, mode: required },
-        provides: { round: required },
+        needs: { round: required<number>(), mode: required<ReactMode>() },
+        provides: { round: required<number>() },
       },
-      response: { needs: { stream: required }, provides: { stream: required } },
+      response: {
+        needs: { stream: required<Stream<string, never>>() },
+        provides: { stream: required<Stream<string, never>>() },
+      },
       execute: async (req, scope) => {
         const round1 = await scope.next(req);
         const folded = transformStream(scope, round1.stream, async function* (reader, producer) {
@@ -148,10 +155,10 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const upstream = space.stage.terminal({
+    const upstream = defineTerminal({
       name: 'upstream',
-      request: { round: required, mode: required },
-      response: { stream: required },
+      request: { round: required<number>(), mode: required<ReactMode>() },
+      response: { stream: required<Stream<string, never>>() },
       execute: async (req, scope) => {
         if (req.round === 2 && req.mode === 'round2-panic') {
           throw round2Panic;
@@ -215,10 +222,10 @@ describe('Floway Stream and StreamReader semantics', () => {
     const targetPipe = branchSpace.compose('branch-target', {
       request: { seed: required },
       response: { stream: required },
-      stages: [branchSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'branch-target',
-        request: { seed: required },
-        response: { stream: required },
+        request: { seed: required<string>() },
+        response: { stream: required<Stream<string, never>>() },
         execute: async (req, scope) => ({
           stream: createStream(scope, async function* () {
             yield ok(`target:${req.seed}`);
@@ -226,14 +233,14 @@ describe('Floway Stream and StreamReader semantics', () => {
         }),
       })],
     });
-    const branchProducer = branchSpace.stage.branch({
+    const branchProducer = defineBranch({
       name: 'branch-producer-stage',
-      request: { seed: required },
-      shortCircuit: { stream: required },
+      request: { seed: required<string>() },
+      shortCircuit: { stream: required<Stream<string, never>>() },
       to: {
         target: {
-          request: { provides: { seed: required } },
-          response: { needs: { stream: required } },
+          request: { provides: { seed: required<string>() } },
+          response: { needs: { stream: required<Stream<string, never>>() } },
         },
       },
       execute: async (req, scope) => ({
@@ -273,9 +280,12 @@ describe('Floway Stream and StreamReader semantics', () => {
     const space = defineSpace<Record<never, never>, { stream: Stream<string, string> }>();
     const trace: string[] = [];
 
-    const encoder = space.stage.step({
+    const encoder = defineStep({
       name: 'encoder',
-      response: { needs: { stream: required }, provides: { stream: required } },
+      response: {
+        needs: { stream: required<Stream<string, string>>() },
+        provides: { stream: required<Stream<string, string>>() },
+      },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         const encoded = transformStream(scope, res.stream, async function* (reader) {
@@ -292,9 +302,12 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const guard = space.stage.step({
+    const guard = defineStep({
       name: 'guard',
-      response: { needs: { stream: required }, provides: { stream: required } },
+      response: {
+        needs: { stream: required<Stream<string, string>>() },
+        provides: { stream: required<Stream<string, string>>() },
+      },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         const guarded = transformStream(scope, res.stream, async function* (reader) {
@@ -317,9 +330,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const source = space.stage.terminal({
+    const source = defineTerminal({
       name: 'source',
-      response: { stream: required },
+      response: { stream: required<Stream<string, string>>() },
       execute: async (_req, scope) => ({
         stream: createStream(scope, async function* () {
           try {
@@ -364,9 +377,13 @@ describe('Floway Stream and StreamReader semantics', () => {
     const cause = new Error('tcp-reset');
     const drainBoom = new Error('background-drain-panic', { cause });
 
-    const discarder = space.stage.step({
+    const discarder = defineStep({
       name: 'discarder',
-      response: { needs: { stream: required }, consumes: ['stream'], provides: { scalar: required } },
+      response: {
+        needs: { stream: required<Stream<number, never>>() },
+        consumes: ['stream'],
+        provides: { scalar: required<number>() },
+      },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         const { stream, ...rest } = res;
@@ -377,9 +394,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const source = space.stage.terminal({
+    const source = defineTerminal({
       name: 'source',
-      response: { stream: required },
+      response: { stream: required<Stream<number, never>>() },
       execute: async (_req, scope) => ({
         stream: createStream(scope, async function* () {
           yield ok(10);
@@ -420,9 +437,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     const pulled: number[] = [];
     let drained = false;
 
-    const source = space.stage.terminal({
+    const source = defineTerminal({
       name: 'queued-source',
-      response: { stream: required },
+      response: { stream: required<Stream<number, never>>() },
       execute: async (_req, scope) => ({
         stream: createStream(scope, async function* () {
           try {
@@ -475,9 +492,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     const panicCompiled = compile(space.compose('queued-panic', {
       request: {},
       response: { stream: required },
-      stages: [space.stage.terminal({
+      stages: [defineTerminal({
         name: 'panic-source',
-        response: { stream: required },
+        response: { stream: required<Stream<number, never>>() },
         execute: async (_req, scope) => ({
           stream: createStream(scope, async function* () {
             await panicGate;
@@ -515,9 +532,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     const twoCompiled = compile(space.compose('two-queued', {
       request: {},
       response: { stream: required },
-      stages: [space.stage.terminal({
+      stages: [defineTerminal({
         name: 'two-queued-source',
-        response: { stream: required },
+        response: { stream: required<Stream<number, never>>() },
         execute: async (_req, scope) => ({
           stream: createStream(scope, async function* () {
             await twoGate;
@@ -544,12 +561,13 @@ describe('Floway Stream and StreamReader semantics', () => {
   });
 
   it('panics on yielding after Err, enforces for-await early break cleanup vs holder-exit leak panic, and rejects transforming opened streams', async () => {
-    const space = defineSpace<{ mode: 'yield-after-err' | 'early-break-leak' | 'transfer-opened' }, { ok: boolean; stream?: Stream<number, string> }>();
+    type InvariantMode = 'yield-after-err' | 'early-break-leak' | 'transfer-opened';
+    const space = defineSpace<{ mode: InvariantMode }, { ok: boolean; stream?: Stream<number, string> }>();
 
-    const yieldAfterErrStage = space.stage.terminal({
+    const yieldAfterErrStage = defineTerminal({
       name: 'yield-after-err',
-      request: { mode: required },
-      response: { ok: required },
+      request: { mode: required<InvariantMode>() },
+      response: { ok: required<boolean>() },
       execute: async (req, scope) => {
         if (req.mode === 'yield-after-err') {
           const s = createStream(scope, async function* () {
@@ -630,10 +648,10 @@ describe('Floway Stream and StreamReader semantics', () => {
     let leafFinallyRan = false;
     const boom = new Error('outer stage threw before opening stream');
 
-    const outer = space.stage.step({
+    const outer = defineStep({
       name: 'outer-step',
-      request: { needs: { mode: required } },
-      response: { needs: { stream: required } },
+      request: { needs: { mode: required<'throw' | 'host-cancel'>() } },
+      response: { needs: { stream: required<Stream<string, 'aborted'>>() } },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         if (req.mode === 'throw') throw boom;
@@ -641,10 +659,10 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const leaf = space.stage.terminal({
+    const leaf = defineTerminal({
       name: 'leaf-stream',
-      request: { mode: required },
-      response: { stream: required },
+      request: { mode: required<'throw' | 'host-cancel'>() },
+      response: { stream: required<Stream<string, 'aborted'>>() },
       execute: async (_req, scope) => ({
         stream: createStream<Result<string, 'aborted'>>(scope, producer => (async function* () {
           try {

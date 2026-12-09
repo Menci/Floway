@@ -6,8 +6,55 @@
 // `provides`, and `consumes` declarations statically at definition time so
 // callers and the compiler see one invariant data-flow port signature per
 // stage identity; distinct port contracts belong to distinct stages.
-export const required: unique symbol = Symbol('required');
-export const optional: unique symbol = Symbol('optional');
+
+const SLOT_KIND: unique symbol = Symbol('slotKind');
+const SERVICE_BRAND: unique symbol = Symbol('serviceMarker');
+declare const SLOT_TYPE: unique symbol;
+declare const MISSING_TYPE_ARG: unique symbol;
+
+export interface MissingTypeArg {
+  readonly [MISSING_TYPE_ARG]: 'Pass an explicit type argument, e.g. required<MyType>()';
+}
+
+export interface AnyTypedSlot {
+  readonly [SLOT_KIND]: 'required' | 'optional';
+}
+
+export interface RequiredSlot<T> extends AnyTypedSlot {
+  readonly [SLOT_KIND]: 'required';
+  readonly [SLOT_TYPE]: (value: T) => T;
+}
+
+export interface OptionalSlot<T> extends AnyTypedSlot {
+  readonly [SLOT_KIND]: 'optional';
+  readonly [SLOT_TYPE]: (value: T) => T;
+}
+
+export type TypedKeySpec = { readonly [K: string]: AnyTypedSlot };
+
+export interface AnyServiceMarker {
+  readonly [SERVICE_BRAND]: true;
+}
+
+export interface ServiceMarker<S> extends AnyServiceMarker {
+  readonly [SLOT_TYPE]: (services: S) => S;
+}
+
+export const REQUIRED_SLOT = Object.freeze({ [SLOT_KIND]: 'required' as const });
+export const OPTIONAL_SLOT = Object.freeze({ [SLOT_KIND]: 'optional' as const });
+export const SERVICE_MARKER = Object.freeze({ [SERVICE_BRAND]: true as const });
+
+// Call `required<T>()` / `optional<T>()` to declare typed key slots on stages;
+// pass the `required` / `optional` function references directly in
+// `space.compose()` where the Space already supplies every key's type.
+export const required = <T = MissingTypeArg>(): RequiredSlot<T> =>
+  REQUIRED_SLOT as unknown as RequiredSlot<T>;
+
+export const optional = <T = MissingTypeArg>(): OptionalSlot<T> =>
+  OPTIONAL_SLOT as unknown as OptionalSlot<T>;
+
+export const service = <S = MissingTypeArg>(): ServiceMarker<S> =>
+  SERVICE_MARKER as unknown as ServiceMarker<S>;
 
 export type Presence = typeof required | typeof optional;
 export type NormalizedSpec = ReadonlyMap<string, Presence>;
@@ -17,6 +64,12 @@ export type ExactKeySpec<T, Spec> = KeySpec<T> & {
 };
 export type Simplify<T> = { [K in keyof T]: T[K] } & {};
 export type EmptyRecord = Record<never, never>;
+
+// Internal slice key remapping (`$${K}`) isolates structural read/write slice
+// assignability from `Object.prototype` members (`toString`, `valueOf`, etc.)
+// so spaces containing prototype-named keys never collide with empty slices.
+export type ExactKeySlice<T> = { readonly [K in keyof T as `$${K & string}`]: T[K] };
+export type PartialKeySlice<T> = { readonly [K in keyof T as `$${K & string}`]?: T[K] };
 
 export type RequiredSpecKeys<T, Spec extends KeySpec<T>> = {
   [K in keyof Spec & keyof T]-?: [Spec[K]] extends [typeof required] ? K : never;
@@ -31,33 +84,60 @@ export type PickSpec<T, Spec extends KeySpec<T>> = Simplify<
   & { [K in OptionalSpecKeys<T, Spec>]?: T[K] }
 >;
 
-export type ConsumesKey<T> = readonly (keyof T & string)[];
+export type SlotValue<Slot> =
+  Slot extends RequiredSlot<infer T>
+    ? T
+    : Slot extends OptionalSlot<infer T>
+      ? T
+      : never;
 
-type HandoffValue<NeedT, ProvideT, Provides, K> =
-  K extends keyof Provides & keyof ProvideT
-    ? ProvideT[K]
-    : K extends keyof NeedT ? NeedT[K] : never;
+export type ServiceOf<M> = M extends ServiceMarker<infer S> ? S : unknown;
 
-export type Handoff<
-  NeedT,
-  Needs extends KeySpec<NeedT>,
-  ProvideT,
-  Provides extends KeySpec<ProvideT>,
+export type RequiredTypedKeys<Spec> = {
+  [K in keyof Spec]-?: Spec[K] extends RequiredSlot<any> ? K : never;
+}[keyof Spec];
+
+export type OptionalTypedKeys<Spec> = {
+  [K in keyof Spec]-?: Spec[K] extends OptionalSlot<any> ? K : never;
+}[keyof Spec];
+
+export type PickTypedSpec<Spec> = Simplify<
+  { [K in RequiredTypedKeys<Spec>]: SlotValue<Spec[K]> }
+  & { [K in OptionalTypedKeys<Spec>]?: SlotValue<Spec[K]> }
+>;
+
+export type ReadTypedSlice<Spec> = Simplify<{ readonly [K in keyof Spec as `$${K & string}`]?: SlotValue<Spec[K]> }>;
+
+export type WriteTypedSlice<Spec> = Simplify<
+  { readonly [K in RequiredTypedKeys<Spec> as `$${K & string}`]: SlotValue<Spec[K]> }
+  & { readonly [K in OptionalTypedKeys<Spec> as `$${K & string}`]?: SlotValue<Spec[K]> }
+>;
+
+type TypedHandoffValue<Needs, Provides, K> =
+  K extends keyof Provides
+    ? SlotValue<Provides[K]>
+    : K extends keyof Needs
+      ? SlotValue<Needs[K]>
+      : never;
+
+export type TypedHandoff<
+  Needs,
+  Provides,
   Consumes extends readonly string[],
-  ReqKeys = RequiredSpecKeys<ProvideT, Provides> | Exclude<RequiredSpecKeys<NeedT, Needs>, Consumes[number]>,
+  ReqKeys = RequiredTypedKeys<Provides> | Exclude<RequiredTypedKeys<Needs>, Consumes[number]>,
 > = Simplify<
-  { [K in ReqKeys & PropertyKey]: HandoffValue<NeedT, ProvideT, Provides, K> }
+  { [K in ReqKeys & PropertyKey]: TypedHandoffValue<Needs, Provides, K> }
   & {
     [K in Exclude<
-      OptionalSpecKeys<ProvideT, Provides> | Exclude<OptionalSpecKeys<NeedT, Needs>, Consumes[number]>,
+      OptionalTypedKeys<Provides> | Exclude<OptionalTypedKeys<Needs>, Consumes[number]>,
       ReqKeys
-    >]?: HandoffValue<NeedT, ProvideT, Provides, K>;
+    >]?: TypedHandoffValue<Needs, Provides, K>;
   }
   & { [K in Exclude<Consumes[number], keyof Provides & string>]?: never }
 >;
 
 // Compile-time phantom brands preserving open-set pass-through carriers across
-// step and branch handoffs; never read or attached at runtime.
+// step and branch handoffs; read only by the TypeScript type checker.
 declare const REQUEST_PASSTHROUGH: unique symbol;
 declare const RESPONSE_PASSTHROUGH: unique symbol;
 
@@ -72,8 +152,7 @@ declare const COMPILED_PIPELINE_BRAND: unique symbol;
 export const DYNAMIC_TARGET_BRAND: unique symbol = Symbol('dynamicTarget');
 
 // `Pipeline` is contravariant in `Req` and `S` and covariant in `Res` so
-// narrower business spaces compose directly through ordinary TypeScript
-// structural typing.
+// composed pipelines connect cleanly across branch boundaries.
 export interface Pipeline<in Req, out Res, in S> {
   readonly name: string;
   readonly [PIPELINE_BRAND]: (request: Req, services: S) => Res;
@@ -89,14 +168,32 @@ export interface CompiledPipeline<in out Req, out Res, in S> {
 
 export type PipelineTarget<Req, Res, S> = Pipeline<Req, Res, S> | (() => Pipeline<Req, Res, S>);
 
-export interface Step<in Req, in Res, in S> {
+// Stages carry only the exact key slices they read (`in`), write (`out`), and
+// touch (`out` key unions) alongside their contravariant service contract
+// (`in S`). `space.compose()` validates every stage's read/write slices against
+// the target Space schema with exact directional soundness.
+export interface Step<
+  in ReqRead = any,
+  out ReqWrite = any,
+  out ReqKeys extends string = any,
+  in ResRead = any,
+  out ResWrite = any,
+  out ResKeys extends string = any,
+  in S = any,
+> {
   readonly name: string;
-  readonly [STEP_BRAND]: (req: Req, res: Res, services: S) => void;
+  readonly [STEP_BRAND]: (reqRead: ReqRead, resRead: ResRead, services: S) => [ReqWrite, ReqKeys, ResWrite, ResKeys];
 }
 
-export interface Tail<in Req, in Res, in S> {
+export interface Tail<
+  in ReqRead = any,
+  out ReqKeys extends string = any,
+  out ResWrite = any,
+  out ResKeys extends string = any,
+  in S = any,
+> {
   readonly name: string;
-  readonly [TAIL_BRAND]: (req: Req, res: Res, services: S) => void;
+  readonly [TAIL_BRAND]: (reqRead: ReqRead, services: S) => [ReqKeys, ResWrite, ResKeys];
 }
 
 export interface DynamicTargetMarker<Edge> {

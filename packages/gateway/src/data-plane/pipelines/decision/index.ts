@@ -5,16 +5,16 @@ import { recordDecisionMeteringStage } from './stages/record-metering.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEncodeScalarHttpStage,
-  createEnterCoreStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  encodeBufferedHttpStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayHttpSpaces,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -26,10 +26,6 @@ import {
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-const encodeDecisionHttpStage = createEncodeScalarHttpStage('decision', {
-  bodyEncoding: 'buffered',
-});
-
 export const createDecisionEntry = (
   sourceProtocol: DecisionProtocol,
   plugins: readonly UpstreamPlugin[],
@@ -38,7 +34,7 @@ export const createDecisionEntry = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('decision', {
+      createResolveCandidatesStage({
         kind: 'decision',
         supports: candidate =>
           candidate.model.endpoints.decision !== undefined
@@ -48,7 +44,7 @@ export const createDecisionEntry = (
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support decision.`),
       }),
-      createRunFailoverStage('decision'),
+      runFailoverStage,
       recordDecisionMeteringStage,
       createDecodeDecisionResponseStage(sourceProtocol),
       createDispatchUpstreamStage('decision').to(buildUpstreamTargetsForOp(plugins, 'decision')),
@@ -60,8 +56,8 @@ export const createDecisionEntry = (
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       createParseDecisionHttpStage(sourceProtocol),
-      encodeDecisionHttpStage,
-      createEnterCoreStage('decision').to({ core }),
+      encodeBufferedHttpStage,
+      enterCoreStage.to({ core }),
     ],
   }));
 };

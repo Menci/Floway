@@ -2,33 +2,34 @@ import parseHttpDate from 'http-dates';
 
 import type { DumpTranslationSnapshot } from '../../../../dump/accumulator.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
-import {
-  gatewayChatCoreSpace,
-  gatewayCoreSpace,
-  type GatewayChatCoreOp,
-  type GatewayChatCoreRequest,
-  type GatewayCoreAttemptOutput,
-  type GatewayCoreOpRequest,
-  type GatewayCoreResponse,
-  type GatewayServices,
+import type {
+  AttemptTarget,
+  GatewayChatCoreOp,
+  GatewayServices,
 } from '../space.ts';
 import {
+  defineStep,
   err,
   getHeader,
   optional,
   required,
+  service,
   type Result,
   type Scope,
-  type Step,
 } from '@floway-dev/pipeline';
+import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   abortedHttpTransportFailure,
   abortedOperationError,
   UPSTREAM_OPS,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOp,
+  type OperationError,
+  type UpstreamModel,
   type UpstreamOperationError,
+  type UpstreamOpMap,
+  type UpstreamProtocolResponse,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export interface RunFailoverStageOptions {
@@ -64,11 +65,16 @@ const stripDialStartedAt = <TRes extends { readonly 'outbound.http.dialStartedAt
   return rest;
 };
 
+interface FailoverAttemptOutput {
+  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  readonly 'outbound.http.dialStartedAt'?: number;
+  readonly response: Result<unknown, OperationError<unknown>>;
+}
+
 const runFailoverLoop = async <
-  Op extends UpstreamOp,
   TItem,
   TNextReq,
-  TRes extends GatewayCoreAttemptOutput<Op>,
+  TRes extends FailoverAttemptOutput,
 >(
   items: readonly TItem[],
   stageName: string,
@@ -79,7 +85,7 @@ const runFailoverLoop = async <
   | Omit<TRes, 'outbound.http.dialStartedAt'>
   | {
     readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    readonly response: Result<never, UpstreamOperationError<Op>>;
+    readonly response: Result<never, ReturnType<typeof abortedOperationError>>;
   }
 > => {
   let selected: {
@@ -200,82 +206,85 @@ const candidateAttemptFields = (candidate: GatewayModelCandidate) => ({
   ...(candidate.rules !== undefined ? { aliasRules: candidate.rules } : {}),
 });
 
-const FAILOVER_RESPONSE_SPEC = {
-  needs: {
-    response: required,
-    'outbound.http.head': required,
-    'outbound.http.dialStartedAt': optional,
-  },
-  consumes: ['outbound.http.dialStartedAt'],
-} as const;
+const RUN_FAILOVER_STAGE_NAME = 'gateway:run-failover';
 
-const FAILOVER_SHORT_CIRCUIT = {
-  'outbound.http.head': required,
-  response: required,
-} as const;
-
-export const createRunFailoverStage = <Op extends UpstreamOp>(
-  op: Op,
-  options?: RunFailoverStageOptions,
-): Step<GatewayCoreOpRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
-  const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:run-failover`;
-
-  return gatewayCoreSpace(op).stage.step({
-    name: stageName,
-    request: {
-      needs: { candidates: required },
-      provides: {
-        upstream: required,
-        model: required,
-        aliasRules: optional,
-      },
-      consumes: ['candidates'],
+export const runFailoverStage = defineStep({
+  name: RUN_FAILOVER_STAGE_NAME,
+  services: service<GatewayServices>(),
+  request: {
+    needs: { candidates: required<readonly GatewayModelCandidate[]>() },
+    provides: {
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
+      aliasRules: optional<AliasRules>(),
     },
-    response: FAILOVER_RESPONSE_SPEC,
-    shortCircuit: FAILOVER_SHORT_CIRCUIT,
-    execute: async (req, scope) =>
-      await runFailoverLoop(
-        req.candidates,
-        stageName,
-        scope,
-        scope.next,
-        candidate => {
-          const { candidates: _consumed, ...rest } = req;
-          return {
-            candidate,
-            req: {
-              ...rest,
-              ...candidateAttemptFields(candidate),
-            },
-          };
-        },
-      ),
-  });
-};
+    consumes: ['candidates'],
+  },
+  response: {
+    needs: {
+      response: required<Result<unknown, OperationError<unknown>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      'outbound.http.dialStartedAt': optional<number>(),
+    },
+    consumes: ['outbound.http.dialStartedAt'],
+  },
+  shortCircuit: {
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<never, ReturnType<typeof abortedOperationError>>>(),
+  },
+  execute: async (req, scope) =>
+    await runFailoverLoop(
+      req.candidates,
+      RUN_FAILOVER_STAGE_NAME,
+      scope,
+      scope.next,
+      candidate => {
+        const { candidates: _consumed, ...rest } = req;
+        return {
+          candidate,
+          req: {
+            ...rest,
+            ...candidateAttemptFields(candidate),
+          },
+        };
+      },
+    ),
+});
 
 export const createRunChatFailoverStage = <Op extends GatewayChatCoreOp>(
   op: Op,
   options?: RunFailoverStageOptions,
-): Step<GatewayChatCoreRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
+) => {
   const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:run-failover`;
 
-  return gatewayChatCoreSpace(op).stage.step({
+  return defineStep({
     name: stageName,
+    services: service<GatewayServices>(),
     request: {
       needs: {
-        attemptTargets: required,
-        payload: required,
+        attemptTargets: required<readonly AttemptTarget<UpstreamOpMap[Op]['request']['payload']>[]>(),
+        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
       },
       provides: {
-        upstream: required,
-        model: required,
-        aliasRules: optional,
-        payload: required,
+        upstream: required<UpstreamSnapshot>(),
+        model: required<UpstreamModel>(),
+        aliasRules: optional<AliasRules>(),
+        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
       },
       consumes: ['attemptTargets'],
     },
-    response: FAILOVER_RESPONSE_SPEC,
-    shortCircuit: FAILOVER_SHORT_CIRCUIT,
+    response: {
+      needs: {
+        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        'outbound.http.dialStartedAt': optional<number>(),
+      },
+      consumes: ['outbound.http.dialStartedAt'],
+    },
+    shortCircuit: {
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+    },
     execute: async (req, scope) =>
       await runFailoverLoop(
         req.attemptTargets,

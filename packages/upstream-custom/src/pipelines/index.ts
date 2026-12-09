@@ -16,7 +16,7 @@ import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
 import {
-  attachAnthropicBetaHeaderStages,
+  attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   createPrepareRequestStage,
   joinBaseAndPath,
@@ -145,7 +145,7 @@ export const customPipelines = {
         headers: applyCustomProtocolHeaders(config, 'x-api-key', headers),
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
-      attachAnthropicBetaHeaderStages.anthropicMessages,
+      attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
       readHttpResponseStage,
       sendHttpStage,
@@ -165,7 +165,7 @@ export const customPipelines = {
           headers: applyCustomProtocolHeaders(config, 'x-api-key', headers),
           body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
         })),
-        attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens,
+        attachAnthropicBetaHeaderStage,
         createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
         readHttpResponseStage,
         sendHttpStage,

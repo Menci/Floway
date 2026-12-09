@@ -9,16 +9,16 @@ import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -48,13 +48,13 @@ export const createOpenAICompletionsEntries = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('openaiCompletions', {
+      createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => candidate.model.endpoints.openaiCompletions !== undefined,
         missingModelError: openaiCompletionsMissingModelError,
         unsupportedModelError: openaiCompletionsUnsupportedModelError,
       }),
-      createRunFailoverStage('openaiCompletions'),
+      runFailoverStage,
       createRecordMeteringStage('openaiCompletions', {
         operation: 'text_completion',
         isInBandError: isOpenAICompletionsErrorEvent,
@@ -72,7 +72,7 @@ export const createOpenAICompletionsEntries = (
     stages: [
       parseOpenAICompletionsHttpStage,
       encodeOpenAICompletionsHttpStage,
-      createEnterCoreStage('openaiCompletions').to({ core }),
+      enterCoreStage.to({ core }),
     ],
   });
 

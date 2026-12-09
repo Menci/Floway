@@ -7,27 +7,27 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '../../../src/http/types.ts';
-import { sseHttpBody } from '../../../src/pipeline/http.ts';
+import type { UpstreamModel } from '../../../src/model.ts';
+import { sseHttpBody, type HttpResponseBody } from '../../../src/pipeline/http.ts';
 import {
   UPSTREAM_OPS,
   type UpstreamOp,
+  type UpstreamOperationError,
+  type UpstreamOpMap,
+  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '../../../src/pipeline/ops.ts';
 import {
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
-  upstreamOpSpace,
   upstreamOpSpaces,
   type UpstreamPipelineMap,
 } from '../../../src/pipeline/space.ts';
-import {
-  createDecodeProtocolResponseStage,
-  type DecodeProtocolResponseStageOptions,
-} from '../../../src/pipeline/stages/decode-protocol-response.ts';
+import { createDecodeProtocolResponseStage } from '../../../src/pipeline/stages/decode-protocol-response.ts';
 import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
+import type { UpstreamSnapshot } from '../../../src/record.ts';
 import {
   runPipeline,
   stubUpstreamModel,
@@ -38,15 +38,18 @@ import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
 import {
   carryResources,
   createStream,
+  defineStep,
+  defineTerminal,
   getHeader,
   getHeaders,
   isStream,
   ok,
   optional,
   required,
+  type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import type { SseReadableFrame } from '@floway-dev/protocols/common';
+import type { HttpRequestBody, SseReadableFrame } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 
@@ -56,15 +59,18 @@ class NonFailoverConfigError extends Error {
 }
 
 const createPrepareStage = (op: UpstreamOp) =>
-  upstreamBaseSpace.stage.step({
+  defineStep({
     name: `test:${UPSTREAM_OPS[op].slug}:prepare`,
     request: {
-      needs: { upstream: required, model: required },
+      needs: {
+        upstream: required<UpstreamSnapshot>(),
+        model: required<UpstreamModel>(),
+      },
       provides: {
-        'outbound.http.url': required,
-        'outbound.http.method': required,
-        'outbound.http.headers': required,
-        'outbound.http.body': required,
+        'outbound.http.url': required<string>(),
+        'outbound.http.method': required<string>(),
+        'outbound.http.headers': required<HttpHeaders>(),
+        'outbound.http.body': required<HttpRequestBody>(),
       },
     },
     execute: async (req, scope) => await scope.next({
@@ -76,22 +82,138 @@ const createPrepareStage = (op: UpstreamOp) =>
     }),
   });
 
-const buildClosedPipeline = <
-  Op extends Exclude<UpstreamOp, 'anthropicMessages' | 'anthropicMessagesCountTokens'>,
->(
-  op: Op,
-  options?: DecodeProtocolResponseStageOptions<Op>,
-) =>
-  upstreamOpSpace(op).compose(`test:${UPSTREAM_OPS[op].slug}`, {
+const defaultPipelines = {
+  openaiChatCompletions: upstreamOpSpaces.openaiChatCompletions.compose(`test:${UPSTREAM_OPS.openaiChatCompletions.slug}`, {
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      createPrepareStage(op),
-      createDecodeProtocolResponseStage(op, options),
+      createPrepareStage('openaiChatCompletions'),
+      createDecodeProtocolResponseStage('openaiChatCompletions'),
       readHttpResponseStage,
       sendHttpStage,
     ],
-  });
+  }),
+  openaiResponses: upstreamOpSpaces.openaiResponses.compose(`test:${UPSTREAM_OPS.openaiResponses.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('openaiResponses'),
+      createDecodeProtocolResponseStage('openaiResponses'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  openaiResponsesCompact: upstreamOpSpaces.openaiResponsesCompact.compose(`test:${UPSTREAM_OPS.openaiResponsesCompact.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('openaiResponsesCompact'),
+      createDecodeProtocolResponseStage('openaiResponsesCompact'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  geminiGenerateContent: upstreamOpSpaces.geminiGenerateContent.compose(`test:${UPSTREAM_OPS.geminiGenerateContent.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('geminiGenerateContent'),
+      createDecodeProtocolResponseStage('geminiGenerateContent'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  geminiGenerateContentCountTokens: upstreamOpSpaces.geminiGenerateContentCountTokens.compose(`test:${UPSTREAM_OPS.geminiGenerateContentCountTokens.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('geminiGenerateContentCountTokens'),
+      createDecodeProtocolResponseStage('geminiGenerateContentCountTokens'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  openaiCompletions: upstreamOpSpaces.openaiCompletions.compose(`test:${UPSTREAM_OPS.openaiCompletions.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('openaiCompletions'),
+      createDecodeProtocolResponseStage('openaiCompletions'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  openaiEmbeddings: upstreamOpSpaces.openaiEmbeddings.compose(`test:${UPSTREAM_OPS.openaiEmbeddings.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('openaiEmbeddings'),
+      createDecodeProtocolResponseStage('openaiEmbeddings'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  openaiImagesGenerations: upstreamOpSpaces.openaiImagesGenerations.compose(`test:${UPSTREAM_OPS.openaiImagesGenerations.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('openaiImagesGenerations'),
+      createDecodeProtocolResponseStage('openaiImagesGenerations'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  openaiImagesEdits: upstreamOpSpaces.openaiImagesEdits.compose(`test:${UPSTREAM_OPS.openaiImagesEdits.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('openaiImagesEdits'),
+      createDecodeProtocolResponseStage('openaiImagesEdits'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  openaiAudioTranscriptions: upstreamOpSpaces.openaiAudioTranscriptions.compose(`test:${UPSTREAM_OPS.openaiAudioTranscriptions.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('openaiAudioTranscriptions'),
+      createDecodeProtocolResponseStage('openaiAudioTranscriptions'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  rerank: upstreamOpSpaces.rerank.compose(`test:${UPSTREAM_OPS.rerank.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('rerank'),
+      createDecodeProtocolResponseStage('rerank'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  decision: upstreamOpSpaces.decision.compose(`test:${UPSTREAM_OPS.decision.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('decision'),
+      createDecodeProtocolResponseStage('decision'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+  alphaSearch: upstreamOpSpaces.alphaSearch.compose(`test:${UPSTREAM_OPS.alphaSearch.slug}`, {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      createPrepareStage('alphaSearch'),
+      createDecodeProtocolResponseStage('alphaSearch'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+};
 
 describe('createDecodeProtocolResponseStage', () => {
   test('composes pipelines with and without inbound headers contravariantly into UpstreamPipelineMap and keeps outbound.http.head unconsumed', async () => {
@@ -152,23 +274,27 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // Outer observer stage inspects outbound.http.head while forwarding stream response intact.
     const observedOuterHeads: HttpResponseHead[] = [];
+    const observeHeadStage = defineStep({
+      name: 'test:observe-head-step',
+      response: {
+        needs: {
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+        },
+      },
+      execute: async (req, scope) => {
+        const res = await scope.next(req);
+        if (res['outbound.http.head'].ok) {
+          observedOuterHeads.push(res['outbound.http.head'].value);
+        }
+        return res;
+      },
+    });
     const observedPipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:observe-head', {
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
-        upstreamOpSpaces.openaiChatCompletions.stage.step({
-          name: 'test:observe-head-step',
-          response: {
-            needs: { 'outbound.http.head': required, response: required },
-          },
-          execute: async (req, scope) => {
-            const res = await scope.next(req);
-            if (res['outbound.http.head'].ok) {
-              observedOuterHeads.push(res['outbound.http.head'].value);
-            }
-            return res;
-          },
-        }),
+        observeHeadStage,
         createPrepareStage('openaiChatCompletions'),
         createDecodeProtocolResponseStage('openaiChatCompletions'),
         readHttpResponseStage,
@@ -224,7 +350,7 @@ describe('createDecodeProtocolResponseStage', () => {
     let chatCancelled = false;
     const chatEvents: unknown[] = [];
     const chatRun = await runPipeline(
-      buildClosedPipeline('openaiChatCompletions'),
+      defaultPipelines.openaiChatCompletions,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -271,7 +397,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // 2. OpenAI Responses
     const responsesEventTypes: string[] = [];
     await runPipeline(
-      buildClosedPipeline('openaiResponses'),
+      defaultPipelines.openaiResponses,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -362,7 +488,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // 4. Gemini GenerateContent
     const geminiTexts: string[] = [];
     await runPipeline(
-      buildClosedPipeline('geminiGenerateContent'),
+      defaultPipelines.geminiGenerateContent,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -395,18 +521,28 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(geminiTexts).toEqual(['hello ', 'gemini']);
 
     // 5. Custom stream decoder override
+    const customStreamPipeline = upstreamOpSpaces.geminiGenerateContent.compose('test:gemini-custom-stream', {
+      request: UPSTREAM_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        createPrepareStage('geminiGenerateContent'),
+        createDecodeProtocolResponseStage('geminiGenerateContent', {
+          async *stream(frames) {
+            for await (const frame of frames) {
+              if (!frame.ok) return;
+              yield ok({
+                candidates: [{ content: { role: 'model', parts: [{ text: `custom:${frame.value.data}` }] }, finishReason: 'STOP' }],
+              });
+            }
+          },
+        }),
+        readHttpResponseStage,
+        sendHttpStage,
+      ],
+    });
     const customStreamEvents: string[] = [];
     await runPipeline(
-      buildClosedPipeline('geminiGenerateContent', {
-        async *stream(frames) {
-          for await (const frame of frames) {
-            if (!frame.ok) return;
-            yield ok({
-              candidates: [{ content: { role: 'model', parts: [{ text: `custom:${frame.value.data}` }] }, finishReason: 'STOP' }],
-            });
-          }
-        },
-      }),
+      customStreamPipeline,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -446,7 +582,7 @@ describe('createDecodeProtocolResponseStage', () => {
       output: [{ type: 'compaction' as const, id: 'c-1', encrypted_content: 'enc-blob' }],
     };
     const compactRun = await runPipeline(
-      buildClosedPipeline('openaiResponsesCompact'),
+      defaultPipelines.openaiResponsesCompact,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -463,18 +599,28 @@ describe('createDecodeProtocolResponseStage', () => {
     );
     expect(compactRun.response.response).toEqual({ ok: true, value: compactionBody });
 
+    const reshapedCompactPipeline = upstreamOpSpaces.openaiResponsesCompact.compose('test:compact-custom-scalar', {
+      request: UPSTREAM_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        createPrepareStage('openaiResponsesCompact'),
+        createDecodeProtocolResponseStage('openaiResponsesCompact', {
+          scalar: (body, { head }) => {
+            const parsed = parseJsonObjectFromBufferedBody<{ readonly id: string }>(body, head);
+            return {
+              id: `reshaped-${parsed.id}`,
+              object: 'response.compaction',
+              created_at: 42,
+              output: [],
+            };
+          },
+        }),
+        readHttpResponseStage,
+        sendHttpStage,
+      ],
+    });
     const reshapedRun = await runPipeline(
-      buildClosedPipeline('openaiResponsesCompact', {
-        scalar: (body, { head }) => {
-          const parsed = parseJsonObjectFromBufferedBody<{ readonly id: string }>(body, head);
-          return {
-            id: `reshaped-${parsed.id}`,
-            object: 'response.compaction',
-            created_at: 42,
-            output: [],
-          };
-        },
-      }),
+      reshapedCompactPipeline,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -496,7 +642,7 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // 2. Count tokens & embeddings scalar JSON objects
     const embeddingsRun = await runPipeline(
-      buildClosedPipeline('openaiEmbeddings'),
+      defaultPipelines.openaiEmbeddings,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -514,7 +660,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(embeddingsRun.response.response).toEqual({ ok: true, value: { object: 'list', data: [] } });
 
     const geminiCountRun = await runPipeline(
-      buildClosedPipeline('geminiGenerateContentCountTokens'),
+      defaultPipelines.geminiGenerateContentCountTokens,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -533,7 +679,7 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // 3. Passthrough BufferedHttpBody scalar ops: rerank, decision, alphaSearch
     const rerankRun = await runPipeline(
-      buildClosedPipeline('rerank'),
+      defaultPipelines.rerank,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -554,7 +700,7 @@ describe('createDecodeProtocolResponseStage', () => {
     });
 
     const decisionRun = await runPipeline(
-      buildClosedPipeline('decision'),
+      defaultPipelines.decision,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -580,7 +726,7 @@ describe('createDecodeProtocolResponseStage', () => {
     });
 
     const alphaRun = await runPipeline(
-      buildClosedPipeline('alphaSearch'),
+      defaultPipelines.alphaSearch,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -595,7 +741,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(alphaRun.response.response).toEqual({ ok: true, value: { kind: 'none' } });
 
     // 4. Malformed / empty / non-object JSON on JSON-object scalar op throws UpstreamContractError.
-    const embeddingsPipeline = buildClosedPipeline('openaiEmbeddings');
+    const embeddingsPipeline = defaultPipelines.openaiEmbeddings;
     for (const body of ['', '   ', '{broken', '"just-a-string"', '[1, 2, 3]']) {
       await expect(runPipeline(
         embeddingsPipeline,
@@ -618,7 +764,7 @@ describe('createDecodeProtocolResponseStage', () => {
 
   test('dispatches hybrid ops (completions, images, audio) from actual response media type regardless of payload stream flag', async () => {
     // 1. openaiCompletions (scalar, stream, and JSON response to stream: true payload)
-    const completionsPipeline = buildClosedPipeline('openaiCompletions');
+    const completionsPipeline = defaultPipelines.openaiCompletions;
     const cmplScalar = await runPipeline(
       completionsPipeline,
       {
@@ -683,7 +829,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(jsonForStreamingPayload.response.response.ok && !isStream(jsonForStreamingPayload.response.response.value)).toBe(true);
 
     // 2. openaiImagesGenerations
-    const imgGenPipeline = buildClosedPipeline('openaiImagesGenerations');
+    const imgGenPipeline = defaultPipelines.openaiImagesGenerations;
     const imgGenScalar = await runPipeline(
       imgGenPipeline,
       {
@@ -730,7 +876,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(imgGenEvents).toEqual(['image_generation.completed']);
 
     // 3. openaiImagesEdits (scalar + stream with boolean true and string 'true')
-    const imgEditPipeline = buildClosedPipeline('openaiImagesEdits');
+    const imgEditPipeline = defaultPipelines.openaiImagesEdits;
     const imgEditScalar = await runPipeline(
       imgEditPipeline,
       {
@@ -779,7 +925,7 @@ describe('createDecodeProtocolResponseStage', () => {
     }
 
     // 4. openaiAudioTranscriptions (buffered text + SSE stream)
-    const audioPipeline = buildClosedPipeline('openaiAudioTranscriptions');
+    const audioPipeline = defaultPipelines.openaiAudioTranscriptions;
     const audioScalar = await runPipeline(
       audioPipeline,
       {
@@ -833,7 +979,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // 1. OpenAIErrorBody + multi-line header preservation on outbound.http.head
     const openaiErrBody = { error: { message: 'rate limit reached', type: 'rate_limit_error', code: 'rate_limit_exceeded' } };
     const openaiErrRun = await runPipeline(
-      buildClosedPipeline('openaiChatCompletions'),
+      defaultPipelines.openaiChatCompletions,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -864,7 +1010,7 @@ describe('createDecodeProtocolResponseStage', () => {
     });
 
     // 2. OpenAIResponsesErrorBody: both nested OpenAIErrorBody and flat OpenAIResponsesFlatErrorBody
-    const responsesPipeline = buildClosedPipeline('openaiResponses');
+    const responsesPipeline = defaultPipelines.openaiResponses;
     for (const body of [
       { error: { message: 'nested error', type: 'invalid_request_error' } },
       { type: 'error', message: 'flat responses error', code: 'server_error' },
@@ -930,7 +1076,7 @@ describe('createDecodeProtocolResponseStage', () => {
     });
 
     // 4. GeminiGenerateContentErrorResponse: direct object, [{ error }] array unwrap, and RPC status normalization
-    const geminiPipeline = buildClosedPipeline('geminiGenerateContent');
+    const geminiPipeline = defaultPipelines.geminiGenerateContent;
 
     // Direct object with matching status (429)
     const directGeminiErr = { error: { code: 429, message: 'Quota exceeded', status: 'RESOURCE_EXHAUSTED' } };
@@ -1020,7 +1166,7 @@ describe('createDecodeProtocolResponseStage', () => {
   test('falls back to raw OperationError for non-protocol JSON, HTML/text, empty error bodies, and raw-only ops (rerank, decision)', async () => {
     // Non-protocol JSON on OpenAI op -> raw json
     const nonProtoJsonRun = await runPipeline(
-      buildClosedPipeline('openaiEmbeddings'),
+      defaultPipelines.openaiEmbeddings,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -1042,7 +1188,7 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // HTML error page -> raw text
     const htmlErrRun = await runPipeline(
-      buildClosedPipeline('openaiChatCompletions'),
+      defaultPipelines.openaiChatCompletions,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -1064,7 +1210,7 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // Empty non-2xx body -> raw none
     const emptyErrRun = await runPipeline(
-      buildClosedPipeline('openaiChatCompletions'),
+      defaultPipelines.openaiChatCompletions,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -1087,7 +1233,7 @@ describe('createDecodeProtocolResponseStage', () => {
       { error: { code: 400, message: 'b', status: 'INVALID_ARGUMENT' } },
     ];
     const multiGeminiRun = await runPipeline(
-      buildClosedPipeline('geminiGenerateContent'),
+      defaultPipelines.geminiGenerateContent,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -1110,7 +1256,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // rerank and decision always classify errors as raw even when shaped like OpenAIErrorBody
     const openaiShaped = { error: { message: 'bad rerank input', type: 'invalid_request_error' } };
     const rerankErrRun = await runPipeline(
-      buildClosedPipeline('rerank'),
+      defaultPipelines.rerank,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -1131,7 +1277,7 @@ describe('createDecodeProtocolResponseStage', () => {
     });
 
     const decisionErrRun = await runPipeline(
-      buildClosedPipeline('decision'),
+      defaultPipelines.decision,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -1161,7 +1307,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // 1. Bodyless 200 SSE on streaming/hybrid op -> transport OperationError wrapping UpstreamContractError + ok head
     let finishedCapture = false;
     const emptySseRun = await runPipeline(
-      buildClosedPipeline('openaiAudioTranscriptions'),
+      defaultPipelines.openaiAudioTranscriptions,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -1210,7 +1356,7 @@ describe('createDecodeProtocolResponseStage', () => {
     let scalarCaught: unknown;
     try {
       await runPipeline(
-        buildClosedPipeline('openaiEmbeddings'),
+        defaultPipelines.openaiEmbeddings,
         {
           upstream: stubUpstreamSnapshot(),
           model: stubUpstreamModel(),
@@ -1253,7 +1399,7 @@ describe('createDecodeProtocolResponseStage', () => {
     let streamCaught: unknown;
     try {
       await runPipeline(
-        buildClosedPipeline('openaiChatCompletions'),
+        defaultPipelines.openaiChatCompletions,
         {
           upstream: stubUpstreamSnapshot(),
           model: stubUpstreamModel(),
@@ -1283,7 +1429,7 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // 200 JSON on stream-only openaiResponses also throws UpstreamContractError.
     await expect(runPipeline(
-      buildClosedPipeline('openaiResponses'),
+      defaultPipelines.openaiResponses,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
@@ -1301,7 +1447,7 @@ describe('createDecodeProtocolResponseStage', () => {
   });
 
   test('propagates E1, E2, and E3 transport and abort failures across all three stages', async () => {
-    const rerankPipeline = buildClosedPipeline('rerank');
+    const rerankPipeline = defaultPipelines.rerank;
 
     // E1: failover transport error -> both head and response carry transport error; dialStartedAt present
     const failoverError = new HttpTransportError(new Error('ECONNREFUSED'));
@@ -1373,7 +1519,7 @@ describe('createDecodeProtocolResponseStage', () => {
     });
 
     // E2: post-200 mid-body transport drop & mid-body abort preserve ok outbound.http.head
-    const audioPipeline = buildClosedPipeline('openaiAudioTranscriptions');
+    const audioPipeline = defaultPipelines.openaiAudioTranscriptions;
     const midBodyDrop = new Error('connection dropped after 200 headers');
     const e2TransportRun = await runPipeline(
       audioPipeline,
@@ -1455,7 +1601,7 @@ describe('createDecodeProtocolResponseStage', () => {
     });
 
     // E3: SSE mid-stream abort, mid-stream socket reset, and O(1) unopened disposal through decoded stream
-    const chatPipeline = buildClosedPipeline('openaiChatCompletions');
+    const chatPipeline = defaultPipelines.openaiChatCompletions;
 
     const e3AbortController = new AbortController();
     const e3AbortReason = new Error('client hung up mid-sse');
@@ -1597,12 +1743,16 @@ describe('createDecodeProtocolResponseStage', () => {
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         createDecodeProtocolResponseStage('openaiChatCompletions'),
-        space.stage.terminal({
+        defineTerminal({
           name: 'test:missing-body-stub',
-          request: UPSTREAM_REQUEST,
+          request: {
+            upstream: required<UpstreamSnapshot>(),
+            model: required<UpstreamModel>(),
+            payload: required<UpstreamOpMap['openaiChatCompletions']['request']['payload']>(),
+          },
           response: {
-            'outbound.http.head': required,
-            'outbound.http.body': optional,
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
           },
           execute: async () => ({
             'outbound.http.head': ok({ status: 200, headers: [] }),
@@ -1629,12 +1779,16 @@ describe('createDecodeProtocolResponseStage', () => {
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         createDecodeProtocolResponseStage('openaiChatCompletions'),
-        space.stage.terminal({
+        defineTerminal({
           name: 'test:non2xx-sse-stub',
-          request: UPSTREAM_REQUEST,
+          request: {
+            upstream: required<UpstreamSnapshot>(),
+            model: required<UpstreamModel>(),
+            payload: required<UpstreamOpMap['openaiChatCompletions']['request']['payload']>(),
+          },
           response: {
-            'outbound.http.head': required,
-            'outbound.http.body': required,
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            'outbound.http.body': required<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream<Result<SseReadableFrame, HttpTransportFailure>>(scope, producer => {
@@ -1649,7 +1803,7 @@ describe('createDecodeProtocolResponseStage', () => {
               return (async function* () {})();
             });
             return {
-              'outbound.http.head': ok({ status: 500, headers: [['content-type', 'text/event-stream']] }),
+              'outbound.http.head': ok<HttpResponseHead>({ status: 500, headers: [['content-type', 'text/event-stream']] }),
               'outbound.http.body': carryResources(ok(sseHttpBody(stream)), stream),
             };
           },

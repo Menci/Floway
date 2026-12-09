@@ -12,7 +12,7 @@ import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/p
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
-  attachAnthropicBetaHeaderStages,
+  attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   createPrepareRequestStage,
   joinBaseAndPath,
@@ -135,7 +135,7 @@ export const azurePipelines = {
         headers: anthropicHeaders(config),
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
-      attachAnthropicBetaHeaderStages.anthropicMessages,
+      attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
       readHttpResponseStage,
       sendHttpStage,
@@ -154,7 +154,7 @@ export const azurePipelines = {
           headers: anthropicHeaders(config),
           body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
         })),
-        attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens,
+        attachAnthropicBetaHeaderStage,
         createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
         readHttpResponseStage,
         sendHttpStage,

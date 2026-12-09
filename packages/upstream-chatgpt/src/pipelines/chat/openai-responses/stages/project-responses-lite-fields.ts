@@ -5,39 +5,36 @@ import {
 } from '../../../../responses-lite.ts';
 import {
   carryResources,
+  defineStep,
   ok,
   required,
   transformStream,
-  type Step,
+  type Result,
 } from '@floway-dev/pipeline';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 // Captures top-level `tools` and `instructions` moved into Lite input items
 // during request shaping and restores them onto response snapshots in the
 // decoded SSE stream.
-export const chatgptProjectResponsesLiteFieldsStage: Step<
-  UpstreamRequest<'openaiResponses'>,
-  UpstreamResponse<'openaiResponses'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiResponses.stage.step({
+export const chatgptProjectResponsesLiteFieldsStage = defineStep({
   name: 'chatgpt:openai-responses:project-responses-lite-fields',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {

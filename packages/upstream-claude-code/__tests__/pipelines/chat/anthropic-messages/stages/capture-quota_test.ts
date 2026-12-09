@@ -13,7 +13,7 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamBaseSpace,
+  upstreamOpSpaces,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -90,7 +90,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('claudeCodeCaptureQuotaStage', () => {
   test('persists quota snapshot via detach on 2xx and 429 responses', async () => {
     const res = await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.anthropicMessages,
       stage: claudeCodeCaptureQuotaStage,
       requestSpec,
       responseSpec,
@@ -124,7 +124,7 @@ describe('claudeCodeCaptureQuotaStage', () => {
       err({ kind: 'transport' as const, error: new Error('reset') }),
     ]) {
       const res = await runStepStageContract({
-        space: upstreamBaseSpace,
+        space: upstreamOpSpaces.anthropicMessages,
         stage: claudeCodeCaptureQuotaStage,
         requestSpec,
         responseSpec,
@@ -147,7 +147,7 @@ describe('claudeCodeCaptureQuotaStage', () => {
     saveStateSpy.mockRejectedValueOnce(new Error('D1 quota write conflict'));
 
     const res = await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.anthropicMessages,
       stage: claudeCodeCaptureQuotaStage,
       requestSpec,
       responseSpec,

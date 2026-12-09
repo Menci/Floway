@@ -1,22 +1,21 @@
 import { checkWhitespaceOverflow } from '../../common/lib/whitespace-overflow.ts';
 import {
   carryResources,
+  defineStep,
   err,
   ok,
   required,
   transformStream,
-  type Step,
+  type Result,
 } from '@floway-dev/pipeline';
 import {
   isOpenAIChatCompletionsErrorEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
-  type UpstreamStreamError,
+import type {
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 const WHITESPACE_ABORT_MESSAGE = 'Copilot tool call arguments contained excessive consecutive whitespace, indicating a degenerate response.';
@@ -44,18 +43,14 @@ const isWhitespaceExceeded = (
   return false;
 };
 
-export const copilotOpenAIChatCompletionsGuardWhitespaceStage: Step<
-  UpstreamRequest<'openaiChatCompletions'>,
-  UpstreamResponse<'openaiChatCompletions'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiChatCompletions.stage.step({
+export const copilotOpenAIChatCompletionsGuardWhitespaceStage = defineStep({
   name: 'copilot:openai-chat-completions:guard-whitespace',
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
     },
   },
   execute: async (req, scope) => {

@@ -10,17 +10,20 @@ import {
 } from '../../../../state.ts';
 import { claudeCodeQuotaMetrics } from '../../../../upstream-metrics.ts';
 import {
+  defineStep,
   headersToPlainEntries,
   required,
-  type Step,
+  service,
+  type Result,
 } from '@floway-dev/pipeline';
 import {
   recordUpstreamMetrics,
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamModel,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 const persistClaudeCodeQuotaSnapshot = async (
@@ -58,21 +61,18 @@ const persistClaudeCodeQuotaSnapshot = async (
 
 // Passively captures `anthropic-ratelimit-*` headers from 2xx and 429
 // responses and persists quota snapshots via detached background work.
-export const claudeCodeCaptureQuotaStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+export const claudeCodeCaptureQuotaStage = defineStep({
   name: 'claude-code:anthropic-messages:capture-quota',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      upstream: required,
-      model: required,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
     },
   },
   response: {
     needs: {
-      'outbound.http.head': required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {

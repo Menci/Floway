@@ -1,4 +1,3 @@
-import { gatewayCoreSpaces } from '../../../../common/index.ts';
 import {
   applyAnthropicRoleCompatibility,
   shapeAnthropicMessagesSharedPayload,
@@ -8,26 +7,40 @@ import {
   prepareAnthropicMessagesWebSearchShimRequest,
 } from '../../../anthropic-messages/lib/web-search-shim.ts';
 import { applyRulesToAnthropicMessages } from '../../../common/index.ts';
-import { optional, required } from '@floway-dev/pipeline';
-import { hasFlag } from '@floway-dev/upstream';
+import {
+  defineStep,
+  optional,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { AliasRules } from '@floway-dev/protocols/common';
+import {
+  hasFlag,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamModel,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
-export const shapeGeminiGenerateContentCountTokensAnthropicRequestStage = gatewayCoreSpaces.anthropicMessagesCountTokens.stage.step({
+export const shapeGeminiGenerateContentCountTokensAnthropicRequestStage = defineStep({
   name: 'gateway:gemini-generate-content-count-tokens:shape-anthropic-request',
   request: {
     needs: {
-      model: required,
-      aliasRules: optional,
-      payload: required,
-      anthropicBeta: required,
+      model: required<UpstreamModel>(),
+      aliasRules: optional<AliasRules>(),
+      payload: required<AnthropicMessagesPayload>(),
+      anthropicBeta: required<readonly string[]>(),
     },
     provides: {
-      payload: required,
-      anthropicBeta: required,
+      payload: required<AnthropicMessagesPayload>(),
+      anthropicBeta: required<readonly string[]>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'anthropicMessagesCountTokens'>, UpstreamOperationError<'anthropicMessagesCountTokens'>>>(),
   },
   execute: async (req, scope) => {
     let payload = req.payload;

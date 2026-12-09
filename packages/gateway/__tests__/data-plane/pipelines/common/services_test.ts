@@ -15,9 +15,13 @@ import { toRequestInit } from '@floway-dev/http';
 import { optional, required, secret } from '@floway-dev/pipeline';
 import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
 import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
-import { sendHttpStage, upstreamBaseSpace, type UpstreamRecord } from '@floway-dev/upstream';
+import {
+  sendHttpStage,
+  upstreamOpSpaces,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
-const sendHttpPipeline = upstreamBaseSpace.compose('test:services:send-http', {
+const sendHttpPipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:services:send-http', {
   request: {
     upstream: required,
     'outbound.http.url': required,

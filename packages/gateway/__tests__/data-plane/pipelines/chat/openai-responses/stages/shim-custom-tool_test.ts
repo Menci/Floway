@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { customToolShimStage } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/stages/shim-custom-tool.ts';
 import {
   gatewayCoreSpaces,
+  type GatewayCoreResponse,
 } from '../../../../../../src/data-plane/pipelines/common/space.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
@@ -15,6 +16,7 @@ import {
 import {
   carryResources,
   createStream,
+  defineTerminal,
   ok,
   required,
   type Result,
@@ -82,10 +84,16 @@ const runCustomToolShim = async (args: {
     response: { 'outbound.http.head': required, response: required },
     stages: [
       customToolShimStage,
-      gatewayCoreSpaces.openaiResponses.stage.terminal({
+      defineTerminal({
         name: 'test:emit-responses',
-        request: { model: required, payload: required },
-        response: { 'outbound.http.head': required, response: required },
+        request: {
+          model: required<UpstreamModel>(),
+          payload: required<CanonicalOpenAIResponsesPayload>(),
+        },
+        response: {
+          'outbound.http.head': required<GatewayCoreResponse<'openaiResponses'>['outbound.http.head']>(),
+          response: required<GatewayCoreResponse<'openaiResponses'>['response']>(),
+        },
         execute: async (req, scope) => {
           downstreamCalled = true;
           downstreamPayload = req.payload;

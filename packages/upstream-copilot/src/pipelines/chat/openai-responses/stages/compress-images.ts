@@ -1,26 +1,15 @@
 import { compressResponsesInlineImages } from '../lib/payload.ts';
 import {
+  defineStep,
   required,
-  type Step,
+  service,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+import type {
+  UpstreamModel,
+  UpstreamServices,
 } from '@floway-dev/upstream';
-
-const COMPRESS_IMAGES_REQUEST_SPEC = {
-  needs: {
-    model: required,
-    payload: required,
-  },
-  provides: {
-    payload: required,
-  },
-} as const;
 
 const compressResponsesPayload = async (
   payload: CanonicalOpenAIResponsesPayload,
@@ -37,30 +26,18 @@ const compressResponsesPayload = async (
     : { ...payload, input: compressedInput };
 };
 
-export const copilotOpenAIResponsesCompressImagesStage: Step<
-  UpstreamRequest<'openaiResponses'>,
-  UpstreamResponse<'openaiResponses'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiResponses.stage.step({
+export const copilotOpenAIResponsesCompressImagesStage = defineStep({
   name: 'copilot:openai-responses:compress-images',
-  request: COMPRESS_IMAGES_REQUEST_SPEC,
-  execute: async (req, scope) => await scope.next({
-    ...req,
-    payload: await compressResponsesPayload(
-      req.payload,
-      req.model.upstreamModelId,
-      scope.services.imageProcessor,
-    ),
-  }),
-});
-
-export const copilotOpenAIResponsesCompactCompressImagesStage: Step<
-  UpstreamRequest<'openaiResponsesCompact'>,
-  UpstreamResponse<'openaiResponsesCompact'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiResponsesCompact.stage.step({
-  name: 'copilot:openai-responses-compact:compress-images',
-  request: COMPRESS_IMAGES_REQUEST_SPEC,
+  services: service<UpstreamServices>(),
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+    },
+    provides: {
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+    },
+  },
   execute: async (req, scope) => await scope.next({
     ...req,
     payload: await compressResponsesPayload(

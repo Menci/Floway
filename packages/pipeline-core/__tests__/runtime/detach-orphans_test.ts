@@ -4,7 +4,10 @@ import {
   compile,
   createHostScope,
   defineSpace,
+  defineStep,
+  defineTerminal,
   required,
+  service,
 } from '../../src/index.ts';
 import type { BackgroundErrorSource, LogEntry } from '../../src/index.ts';
 
@@ -22,9 +25,10 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
     const bg: Promise<unknown>[] = [];
     const bgErrors: Array<{ error: unknown; source: BackgroundErrorSource }> = [];
 
-    const stage = space.stage.terminal({
+    const stage = defineTerminal({
       name: 'detacher',
-      response: { ok: required },
+      services: service<Services>(),
+      response: { ok: required<boolean>() },
       execute: async (_req, scope) => {
         let ranSynchronously = false;
         expect(bg).toHaveLength(0);
@@ -92,9 +96,9 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
     const detachThrowCompiled = compile(detachThrowSpace.compose('detach-waituntil-throws', {
       request: {},
       response: { ok: required },
-      stages: [detachThrowSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'detach-waituntil-throws',
-        response: { ok: required },
+        response: { ok: required<boolean>() },
         execute: async (_req, scope) => {
           expect(() => scope.detach(() => { detachedRanAfterThrow = true; })).toThrow('waitUntil-closed');
           return { ok: true };
@@ -127,7 +131,7 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
     let releaseOrphans!: () => void;
     const orphanGate = new Promise<void>(resolve => { releaseOrphans = resolve; });
 
-    const throwingStage = space.stage.step({
+    const throwingStage = defineStep({
       name: 'throwing-stage',
       execute: async (req, scope) => {
         // 1. Unopened resource that panics when disposed.
@@ -166,9 +170,9 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
       },
     });
 
-    const slowChild = space.stage.terminal({
+    const slowChild = defineTerminal({
       name: 'slow-child',
-      response: { ok: required },
+      response: { ok: required<boolean>() },
       execute: async (_req, scope) => {
         await orphanGate;
         orphanChildSignalAborted = scope.signal.aborted;

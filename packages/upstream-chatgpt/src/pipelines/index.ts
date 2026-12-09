@@ -4,9 +4,12 @@ import { chatgptEnsureSseContentTypeStage } from './chat/openai-responses/stages
 import { chatgptOpenAIResponsesPrepareRequestStage } from './chat/openai-responses/stages/prepare-request.ts';
 import { chatgptProjectResponsesLiteFieldsStage } from './chat/openai-responses/stages/project-responses-lite-fields.ts';
 import { chatgptRestoreResponsesOutputStage } from './chat/openai-responses/stages/restore-responses-output.ts';
-import { chatgptAuthenticateRequestStages } from './common/stages/authenticate-request.ts';
+import {
+  chatgptAuthenticateImageRequestStage,
+  chatgptAuthenticateRequestStage,
+} from './common/stages/authenticate-request.ts';
 import { chatgptCaptureQuotaStage } from './common/stages/capture-quota.ts';
-import { chatgptLoadAccountStages } from './common/stages/load-account.ts';
+import { chatgptLoadAccountStage } from './common/stages/load-account.ts';
 import { chatgptOpenAIImagesEditsPrepareRequestStage } from './image/openai-images/edits/stages/prepare-request.ts';
 import { chatgptOpenAIImagesGenerationsPrepareRequestStage } from './image/openai-images/generations/stages/prepare-request.ts';
 import { CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS } from './image/openai-images/lib/headers.ts';
@@ -35,9 +38,9 @@ export const chatgptPipelines = {
         name: 'chatgpt:openai-responses:filter-inbound-headers',
         allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
       }),
-      chatgptLoadAccountStages.openaiResponses,
+      chatgptLoadAccountStage,
       chatgptOpenAIResponsesPrepareRequestStage,
-      chatgptAuthenticateRequestStages.openaiResponses,
+      chatgptAuthenticateRequestStage,
       chatgptCaptureQuotaStage,
       chatgptRestoreResponsesOutputStage,
       chatgptProjectResponsesLiteFieldsStage,
@@ -55,9 +58,9 @@ export const chatgptPipelines = {
         name: 'chatgpt:openai-responses-compact:filter-inbound-headers',
         allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
       }),
-      chatgptLoadAccountStages.openaiResponsesCompact,
+      chatgptLoadAccountStage,
       chatgptOpenAIResponsesCompactPrepareRequestStage,
-      chatgptAuthenticateRequestStages.openaiResponsesCompact,
+      chatgptAuthenticateRequestStage,
       chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('openaiResponsesCompact'),
       readHttpResponseStage,
@@ -72,9 +75,9 @@ export const chatgptPipelines = {
         name: 'chatgpt:alpha-search:filter-inbound-headers',
         allow: CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS,
       }),
-      chatgptLoadAccountStages.alphaSearch,
+      chatgptLoadAccountStage,
       chatgptAlphaSearchPrepareRequestStage,
-      chatgptAuthenticateRequestStages.alphaSearch,
+      chatgptAuthenticateRequestStage,
       chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('alphaSearch'),
       readHttpResponseStage,
@@ -89,9 +92,9 @@ export const chatgptPipelines = {
         name: 'chatgpt:openai-images-generations:filter-inbound-headers',
         allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
       }),
-      chatgptLoadAccountStages.openaiImagesGenerations,
+      chatgptLoadAccountStage,
       chatgptOpenAIImagesGenerationsPrepareRequestStage,
-      chatgptAuthenticateRequestStages.openaiImagesGenerations,
+      chatgptAuthenticateImageRequestStage,
       chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('openaiImagesGenerations'),
       readHttpResponseStage,
@@ -106,9 +109,9 @@ export const chatgptPipelines = {
         name: 'chatgpt:openai-images-edits:filter-inbound-headers',
         allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
       }),
-      chatgptLoadAccountStages.openaiImagesEdits,
+      chatgptLoadAccountStage,
       chatgptOpenAIImagesEditsPrepareRequestStage,
-      chatgptAuthenticateRequestStages.openaiImagesEdits,
+      chatgptAuthenticateImageRequestStage,
       chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('openaiImagesEdits'),
       readHttpResponseStage,

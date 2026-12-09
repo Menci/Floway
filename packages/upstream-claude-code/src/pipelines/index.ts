@@ -11,7 +11,7 @@ import { claudeCodePrepareRequestStage } from './chat/anthropic-messages/stages/
 import { claudeCodeSpace } from './space.ts';
 import { required } from '@floway-dev/pipeline';
 import {
-  attachAnthropicBetaHeaderStages,
+  attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
   readHttpResponseStage,
@@ -31,7 +31,7 @@ export const claudeCodePipelines = {
         name: 'claude-code:filter-inbound-headers',
         allow: [...ALLOWED_PASSTHROUGH_HEADER_NAMES, ALLOWED_STAINLESS_HEADER_RE],
       }),
-      attachAnthropicBetaHeaderStages.anthropicMessages,
+      attachAnthropicBetaHeaderStage,
       claudeCodeGateAccountStage,
       claudeCodePrepareRequestStage,
       claudeCodeAuthenticateRequestStage,

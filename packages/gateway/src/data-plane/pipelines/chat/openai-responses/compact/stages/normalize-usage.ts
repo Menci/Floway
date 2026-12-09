@@ -1,22 +1,27 @@
-import { gatewayCoreSpaces } from '../../../../common/space.ts';
 import { rewriteOpenAIResponsesCompactionUsage } from '../../lib/usage.ts';
-import { ok, required } from '@floway-dev/pipeline';
-import { hasFlag } from '@floway-dev/upstream';
+import { defineStep, ok, required, type Result } from '@floway-dev/pipeline';
+import {
+  hasFlag,
+  type UpstreamModel,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
-export const normalizeCompactUsageStage = gatewayCoreSpaces.openaiResponsesCompact.stage.step({
+export const normalizeCompactUsageStage = defineStep({
   name: 'gateway:openai-responses-compact:normalize-usage',
   request: {
     needs: {
-      upstream: required,
-      model: required,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
     },
   },
   execute: async (req, scope) => {

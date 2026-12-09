@@ -29,6 +29,8 @@ export {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
+  chatBodyResponseSlots,
+  chatTranslatedResponseEdge,
   type ChatBodyDeps,
   type ChatBodyPipeline,
   type ChatPeerBodies,
@@ -37,14 +39,12 @@ export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
 } from './stages/enforce-stream-completeness.ts';
+export { enterChatBodyStage } from './stages/enter-body.ts';
 export { createResolveAffinityStage } from './stages/resolve-affinity.ts';
 export {
   serializeAnthropicMessagesStream,
   shouldSerializeStreamItems,
 } from './lib/stream-compatibility.ts';
 export { chatTargetPicker } from './lib/target-picker.ts';
-export {
-  createTranslateEdge,
-  executePairwiseTranslation,
-} from './lib/translate.ts';
+export { executePairwiseTranslation } from './lib/translate.ts';
 export { reshapeTranslatedCountTokens } from './lib/translated-count-tokens.ts';

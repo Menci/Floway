@@ -1,35 +1,51 @@
+import type { GatewayServices } from '../../../../common/space.ts';
 import { createOpenAIResponsesResponseId } from '../../lib/items.ts';
 import {
   prepareSessionInput,
   wrapOpenAIResponsesSessionOutputStream,
 } from '../../lib/session.ts';
-import { openaiResponsesWebSocketEdgeSpace } from '../space.ts';
-import { carryResources, ok, optional, required } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  defineStep,
+  ok,
+  optional,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
-export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdgeSpace.stage.step({
+export const openaiResponsesWebSocketSessionStage = defineStep({
   name: 'gateway:openai-responses-websocket:manage-session',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      payload: required,
-      'inbound.ws.responseId': optional,
-      'inbound.ws.sessionId': optional,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+      'inbound.ws.responseId': optional<string>(),
+      'inbound.ws.sessionId': optional<string>(),
     },
     consumes: ['inbound.ws.responseId', 'inbound.ws.sessionId'],
     provides: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     const {

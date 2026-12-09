@@ -1,25 +1,29 @@
-import { gatewayHttpSpaces } from '../../../common/space.ts';
+import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
 import { parseOpenAIResponsesJsonBody } from '../lib/parse-http.ts';
-import { required } from '@floway-dev/pipeline';
+import { defineStep, required, service } from '@floway-dev/pipeline';
+import type { HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/common';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
-export const parseOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.stage.step({
+export const parseOpenAIResponsesHttpStage = defineStep({
   name: 'gateway:openai-responses:parse-http',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.url': required,
-      'inbound.http.method': required,
-      'inbound.http.body': required,
+      'inbound.http.url': required<string>(),
+      'inbound.http.method': required<string>(),
+      'inbound.http.body': required<HttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      modelId: required,
-      payload: required,
-      delivery: required,
+      modelId: required<string>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+      delivery: required<{ readonly stream: boolean }>(),
     },
   },
   shortCircuit: {
-    'inbound.http.head': required,
-    'inbound.http.body': required,
+    'inbound.http.head': required<HttpResponseHead>(),
+    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
   },
   execute: async (req, scope) => {
     const {
@@ -32,16 +36,7 @@ export const parseOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.s
     const parsed = parseOpenAIResponsesJsonBody(body);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
-      return {
-        'inbound.http.head': {
-          status: 400,
-          headers: [['content-type', 'application/json']],
-        },
-        'inbound.http.body': {
-          kind: 'json',
-          value: parsed.error,
-        },
-      };
+      return jsonErrorHttpResponse(400, parsed.error);
     }
 
     const { modelId, payload } = parsed;

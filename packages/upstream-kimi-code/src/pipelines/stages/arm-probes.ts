@@ -11,19 +11,17 @@ import {
 } from '../../probe.ts';
 import { readKimiCodeUpstreamState } from '../../state.ts';
 import {
+  defineStep,
   required,
+  service,
   type Result,
   type StageScope,
-  type Step,
 } from '@floway-dev/pipeline';
-import {
-  upstreamBaseSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
-  type UpstreamSnapshot,
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamServices,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const detachKimiCodeProbes = (
@@ -84,20 +82,17 @@ const armKimiCodeProbesForHead = (
 
 // Mounted on billable Kimi Code operations to schedule detached usage and
 // account refreshes from the observed HTTP response head.
-export const kimiCodeArmProbesStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+export const kimiCodeArmProbesStage = defineStep({
   name: 'kimi-code:arm-probes',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      upstream: required,
+      upstream: required<UpstreamSnapshot>(),
     },
   },
   response: {
     needs: {
-      'outbound.http.head': required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {

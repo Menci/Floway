@@ -1,48 +1,50 @@
 import { buildCopilotHeaders } from '../../../auth.ts';
 import { parseCopilotSnapshotAuth, resolveCopilotToken } from '../lib/auth.ts';
 import {
+  defineStep,
   deleteHeader,
   ok,
   optional,
   required,
-  type Step,
+  service,
+  type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
-import {
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
+import type { SseReadableFrame } from '@floway-dev/protocols/common';
+import type {
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamServices,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Mounts between protocol response decoding and `copilotCaptureQuotaStage` /
-// `readHttpResponseStage` on `upstreamBaseSpace`: resolves a Copilot session
-// token through the raw per-upstream fetcher so token exchanges stay outside
-// request dumps, prefixes relative endpoint paths with `token.baseUrl`, layers
-// protocol-specific headers over Copilot's default identity headers while
-// keeping `Authorization` owned by the minted Bearer token, and short-circuits
-// token-exchange failures through the standard response decoder while bypassing
-// downstream quota capture.
-export const copilotAuthenticateRequestStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+// `readHttpResponseStage`: resolves a Copilot session token through the raw
+// per-upstream fetcher so token exchanges stay outside request dumps, prefixes
+// relative endpoint paths with `token.baseUrl`, layers protocol-specific
+// headers over Copilot's default identity headers while keeping `Authorization`
+// owned by the minted Bearer token, and short-circuits token-exchange failures
+// through the standard response decoder while bypassing downstream quota
+// capture.
+export const copilotAuthenticateRequestStage = defineStep({
   name: 'copilot:authenticate-request',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      upstream: required,
-      'outbound.http.url': required,
-      'outbound.http.headers': required,
+      upstream: required<UpstreamSnapshot>(),
+      'outbound.http.url': required<string>(),
+      'outbound.http.headers': required<HttpHeaders>(),
     },
     provides: {
-      'outbound.http.url': required,
-      'outbound.http.headers': required,
+      'outbound.http.url': required<string>(),
+      'outbound.http.headers': required<HttpHeaders>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    'outbound.http.body': optional,
-    'outbound.http.dialStartedAt': optional,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
+    'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     const auth = parseCopilotSnapshotAuth(req.upstream);

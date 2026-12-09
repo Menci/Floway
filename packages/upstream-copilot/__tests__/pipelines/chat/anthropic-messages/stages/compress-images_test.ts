@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  copilotAnthropicMessagesCompressImagesStage,
-  copilotAnthropicMessagesCountTokensCompressImagesStage,
-} from '../../../../../src/pipelines/chat/anthropic-messages/stages/compress-images.ts';
+import { copilotAnthropicMessagesCompressImagesStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/compress-images.ts';
 import { ok } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
@@ -19,10 +16,9 @@ import {
   upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
-describe('Copilot Anthropic Messages compress-images stages', () => {
+describe('copilotAnthropicMessagesCompressImagesStage', () => {
   test('recompresses inline base64 Anthropic image blocks via services.imageProcessor', async () => {
     expect(copilotAnthropicMessagesCompressImagesStage.name).toBe('copilot:anthropic-messages:compress-images');
-    expect(copilotAnthropicMessagesCountTokensCompressImagesStage.name).toBe('copilot:anthropic-messages-count-tokens:compress-images');
 
     const processor: ImageProcessor = {
       compressToWebp: () => Promise.resolve(new Uint8Array([1, 2, 3])),
@@ -31,7 +27,7 @@ describe('Copilot Anthropic Messages compress-images stages', () => {
 
     await runStepStageContract({
       space: upstreamOpSpaces.anthropicMessagesCountTokens,
-      stage: copilotAnthropicMessagesCountTokensCompressImagesStage,
+      stage: copilotAnthropicMessagesCompressImagesStage,
       requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,

@@ -25,7 +25,9 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   createHostScope,
+  defineTerminal,
   ok,
+  optional,
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
@@ -138,10 +140,17 @@ const createMockAlphaSearchPlugin = (
   const pipeline = space.compose('mock:alphaSearch', {
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
-    stages: [space.stage.terminal({
+    stages: [defineTerminal({
       name: 'mock:alphaSearch',
-      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      request: {
+        'inbound.http.headers': required<HttpHeaders>(),
+        payload: required<Record<string, unknown>>(),
+      },
+      response: {
+        response: required<UpstreamPipelineResponse<'alphaSearch'>['response']>(),
+        'outbound.http.head': required<UpstreamPipelineResponse<'alphaSearch'>['outbound.http.head']>(),
+        'outbound.http.dialStartedAt': optional<number>(),
+      },
       execute: async req => ({
         'outbound.http.dialStartedAt': performance.now(),
         ...handler({

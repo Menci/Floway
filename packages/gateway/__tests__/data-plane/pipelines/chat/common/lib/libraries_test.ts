@@ -34,6 +34,7 @@ import {
   createHostScope,
   createStream,
   defineSpace,
+  defineTerminal,
   err,
   ok,
   required,
@@ -110,9 +111,12 @@ describe('chat/common domain libraries', () => {
     const pipeline = space.compose('test:serialize-streams', {
       request: {},
       response: { anth: required, resp: required },
-      stages: [space.stage.terminal({
+      stages: [defineTerminal({
         name: 'test:serialize-streams',
-        response: { anth: required, resp: required },
+        response: {
+          anth: required<unknown>(),
+          resp: required<unknown>(),
+        },
         execute: async (_req, scope) => {
           const anthSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
@@ -161,9 +165,11 @@ describe('chat/common domain libraries', () => {
     const cancelPipeline = cancelSpace.compose('test:serialize-streams-cancel', {
       request: {},
       response: { stream: required },
-      stages: [cancelSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'test:serialize-streams-cancel',
-        response: { stream: required },
+        response: {
+          stream: required<Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(),
+        },
         execute: async (_req, scope) => {
           const bufferedSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });

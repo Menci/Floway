@@ -1,7 +1,7 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import {
-  gatewayHttpSpaces,
+  jsonHttpBody,
   jsonResponseHeaders,
   sseHttpBody,
   sseResponseHeaders,
@@ -14,7 +14,13 @@ import {
   type StreamCollector,
 } from '../../common/index.ts';
 import { renderOpenAIChatCompletionsError } from '../lib/encode-http.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import {
+  defineStep,
+  ok,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   doneFrame,
   eventFrame,
@@ -30,6 +36,13 @@ import {
   type OpenAIChatCompletionsResultEx,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
+import type {
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME: SseWritableFrame = sseCommentFrame('keepalive');
 const DONE_FRAME: SseWritableFrame = sseFrame('[DONE]');
@@ -80,21 +93,22 @@ const createOpenAIChatCompletionsCollector = (
   };
 };
 
-export const encodeOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatCompletions.stage.step({
+export const encodeOpenAIChatCompletionsHttpStage = defineStep({
   name: 'gateway:openai-chat-completions:encode-http',
+  services: service<GatewayServices>(),
   request: {
-    needs: { delivery: required },
+    needs: { delivery: required<{ readonly stream: boolean; readonly includeUsageChunk: boolean }>() },
     consumes: ['delivery'],
   },
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
     provides: {
-      'inbound.http.head': required,
-      'inbound.http.body': required,
+      'inbound.http.head': required<HttpResponseHead>(),
+      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
     },
   },
   execute: async (req, scope) => {
@@ -145,7 +159,7 @@ export const encodeOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChat
           status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'inbound.http.body': { kind: 'json', value: collected.value },
+        'inbound.http.body': jsonHttpBody(collected.value),
       };
     }
 

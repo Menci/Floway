@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { ChatGPTActiveAccount } from '../../../../src/pipelines/common/lib/codex-request.ts';
-import { chatgptAuthenticateRequestStages } from '../../../../src/pipelines/common/stages/authenticate-request.ts';
+import {
+  chatgptAuthenticateImageRequestStage,
+  chatgptAuthenticateRequestStage,
+} from '../../../../src/pipelines/common/stages/authenticate-request.ts';
 import { chatgptOpSpaces } from '../../../../src/pipelines/space.ts';
 import type {
   ChatGPTAccessTokenEntry,
@@ -136,14 +139,14 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('chatgptAuthenticateRequestStages', () => {
+describe('chatgptAuthenticateRequestStage', () => {
   test('uses preloaded account with zero extra DB reads, wraps Authorization in Secret, and handles chatgpt-account-id', async () => {
     const active = seedAccount();
     let seenHeaders: HttpHeaders = [];
 
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -176,7 +179,7 @@ describe('chatgptAuthenticateRequestStages', () => {
     let seenNullHeaders: HttpHeaders = [];
     await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -213,7 +216,7 @@ describe('chatgptAuthenticateRequestStages', () => {
 
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -267,7 +270,7 @@ describe('chatgptAuthenticateRequestStages', () => {
     const nextSpy = vi.fn();
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -312,7 +315,7 @@ describe('chatgptAuthenticateRequestStages', () => {
 
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -351,7 +354,7 @@ describe('chatgptAuthenticateRequestStages', () => {
 
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -392,7 +395,7 @@ describe('chatgptAuthenticateRequestStages', () => {
     let childSignal!: AbortSignal;
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -434,7 +437,7 @@ describe('chatgptAuthenticateRequestStages', () => {
     const upstreamBody = { error: { code: 'token_invalidated', message: 're-import required' } };
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -478,7 +481,7 @@ describe('chatgptAuthenticateRequestStages', () => {
     const observedBearers: string[] = [];
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -540,7 +543,7 @@ describe('chatgptAuthenticateRequestStages', () => {
 
     const result = await runStepStageContract({
       space: chatgptOpSpaces.openaiImagesGenerations,
-      stage: chatgptAuthenticateRequestStages.openaiImagesGenerations,
+      stage: chatgptAuthenticateImageRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -588,7 +591,7 @@ describe('chatgptAuthenticateRequestStages', () => {
 
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStages.alphaSearch,
+      stage: chatgptAuthenticateRequestStage,
       requestSpec,
       responseSpec,
       childRequestSpec,

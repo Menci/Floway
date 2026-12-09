@@ -10,6 +10,8 @@ export {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   isAbortedUpstreamStreamError,
+  jsonErrorHttpResponse,
+  jsonHttpBody,
   jsonResponseHeaders,
   localApiError,
   sseHttpBody,
@@ -46,31 +48,22 @@ export {
   GATEWAY_ANTHROPIC_CORE_REQUEST,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayChatCoreSpace,
-  gatewayCoreSpace,
   gatewayCoreSpaces,
   gatewayHttpBaseSpace,
-  gatewayHttpSpace,
   gatewayHttpSpaces,
-  gatewayModelRoutedCoreSpace,
-  gatewayModelRoutedHttpSpace,
   type AttemptTarget,
   type GatewayAuth,
   type GatewayChatCoreOp,
-  type GatewayChatCoreRequest,
   type GatewayCoreAttemptOutput,
   type GatewayCoreBaseRequest,
-  type GatewayCoreOpRequest,
   type GatewayCoreOutput,
   type GatewayCoreResponse,
-  type GatewayHttpOpRequest,
+  type GatewayCoreSpaceMap,
   type GatewayHttpResponse,
-  type GatewayModelRoutedCoreRequest,
-  type GatewayModelRoutedHttpRequest,
+  type GatewayHttpSpaceMap,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
-  type ModelRoutedUpstreamOp,
   type UsageEntry,
 } from './space.ts';
 export {
@@ -79,13 +72,11 @@ export {
   type DispatchUpstreamStageOptions,
 } from './stages/dispatch-upstream.ts';
 export {
-  createEncodeScalarHttpStage,
-  type EncodeScalarHttpStageOptions,
+  createEncodeJsonHttpStage,
+  encodeBufferedHttpStage,
+  type EncodeJsonHttpStageOptions,
 } from './stages/encode-scalar-http.ts';
-export {
-  createEnterCoreStage,
-  type EnterCoreStageOptions,
-} from './stages/enter-core.ts';
+export { enterCoreStage } from './stages/enter-core.ts';
 export {
   createRecordMeteringStage,
   type RecordMeteringStageOptions,
@@ -96,6 +87,6 @@ export {
 } from './stages/resolve-candidates.ts';
 export {
   createRunChatFailoverStage,
-  createRunFailoverStage,
+  runFailoverStage,
   type RunFailoverStageOptions,
 } from './stages/run-failover.ts';

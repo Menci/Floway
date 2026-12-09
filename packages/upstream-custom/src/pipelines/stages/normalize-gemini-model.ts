@@ -1,22 +1,13 @@
 import { geminiModelIdOf } from '../../fetch.ts';
-import { required, type Step } from '@floway-dev/pipeline';
-import {
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
-} from '@floway-dev/upstream';
+import { defineStep, required } from '@floway-dev/pipeline';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Strips a single leading `models/` prefix before outbound URL formatting.
-export const customNormalizeGeminiModelStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+export const customNormalizeGeminiModelStage = defineStep({
   name: 'custom:normalize-gemini-model',
   request: {
-    needs: { model: required },
-    provides: { model: required },
+    needs: { model: required<UpstreamModel>() },
+    provides: { model: required<UpstreamModel>() },
   },
   execute: async (req, scope) => {
     const modelId = geminiModelIdOf(req.model.upstreamModelId);

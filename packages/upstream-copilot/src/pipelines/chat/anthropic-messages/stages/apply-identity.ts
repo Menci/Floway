@@ -1,31 +1,24 @@
 import { applyAnthropicClaudeCodeIdentityHeaders } from '../lib/headers.ts';
 import {
+  defineStep,
   required,
-  type Step,
+  type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
-} from '@floway-dev/upstream';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Applies Claude Code SDK session correlation (`x-interaction-id`) and proxy
 // wire identity headers after base authentication succeeds.
-export const copilotAnthropicMessagesApplyIdentityStage: Step<
-  UpstreamRequest<'anthropicMessages'>,
-  UpstreamResponse<'anthropicMessages'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessages.stage.step({
+export const copilotAnthropicMessagesApplyIdentityStage = defineStep({
   name: 'copilot:anthropic-messages:apply-identity',
   request: {
     needs: {
-      model: required,
-      payload: required,
-      'outbound.http.headers': required,
+      model: required<UpstreamModel>(),
+      payload: required<AnthropicMessagesPayload>(),
+      'outbound.http.headers': required<HttpHeaders>(),
     },
     provides: {
-      'outbound.http.headers': required,
+      'outbound.http.headers': required<HttpHeaders>(),
     },
   },
   execute: async (req, scope) => {

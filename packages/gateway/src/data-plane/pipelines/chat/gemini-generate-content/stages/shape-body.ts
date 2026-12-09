@@ -1,10 +1,10 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
 import {
   geminiGenerateContentGenerateTarget,
   shapeGeminiTranslatedPayload,
 } from '../lib/shape.ts';
 import {
   carryResources,
+  defineStep,
   ok,
   required,
   transformStream,
@@ -14,9 +14,15 @@ import {
 } from '@floway-dev/pipeline';
 import {
   isGeminiGenerateContentErrorEvent,
+  type GeminiGenerateContentPayload,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
   if (isGeminiGenerateContentErrorEvent(event)) return true;
@@ -62,20 +68,24 @@ export const suppressThoughtPartsStream = <S>(
     }
   })());
 
-export const shapeGeminiGenerateContentBodyStage = gatewayCoreSpaces.geminiGenerateContent.stage.step({
+export const shapeGeminiGenerateContentBodyStage = defineStep({
   name: 'gateway:gemini-generate-content:shape-body',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<GeminiGenerateContentPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<GeminiGenerateContentPayload>(),
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+    },
+    provides: {
+      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+    },
   },
   execute: async (req, scope) => {
     const targetApi = geminiGenerateContentGenerateTarget.pick(req.model.endpoints);

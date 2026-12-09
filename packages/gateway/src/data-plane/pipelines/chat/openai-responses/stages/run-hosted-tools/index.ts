@@ -3,27 +3,33 @@ import { jsonrepair } from 'jsonrepair';
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
-import { gatewayCoreSpaces, type GatewayCoreOutput, type GatewayServices } from '../../../../common/space.ts';
+import {
+  isAbortedUpstreamStreamError,
+  upstreamStreamErrorToError,
+  type GatewayCoreOutput,
+  type GatewayServices,
+} from '../../../../common/index.ts';
 import type {
   OpenAIImagesEditsSubRequestInput,
   OpenAIImagesGenerationsSubRequestInput,
 } from '../../../../image/openai-images/index.ts';
 import type { AlphaSearchSubRequestInput } from '../../../../search/alpha-search/index.ts';
 import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
-import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
-  isAbortedUpstreamStreamError,
   openaiResponsesInputError,
   upstreamStreamErrorMessage,
-  upstreamStreamErrorToError,
-} from '../../space.ts';
+} from '../../lib/encode-http.ts';
+import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
   carryResources,
+  defineStep,
   err,
   ok,
   required,
+  service,
   transformStream,
   type CompiledPipeline,
+  type HttpHeaders,
   type Result,
   type Scope,
   type StageScope,
@@ -56,6 +62,9 @@ import type {
   OperationError,
   OperationErrorResponse,
   UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
   UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -1325,31 +1334,32 @@ export const prepareHostedToolsRequest = async (
 export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedToolsStageOptions) => {
   const registrations = options.registrations ?? DEFAULT_HOSTED_TOOL_REGISTRATIONS;
 
-  return gatewayCoreSpaces.openaiResponses.stage.step({
+  return defineStep({
     name: 'gateway:openai-responses:run-hosted-tools',
+    services: service<GatewayServices>(),
     request: {
       needs: {
-        'inbound.http.headers': required,
-        upstream: required,
-        model: required,
-        payload: required,
+        'inbound.http.headers': required<HttpHeaders>(),
+        upstream: required<UpstreamSnapshot>(),
+        model: required<UpstreamModel>(),
+        payload: required<CanonicalOpenAIResponsesPayload>(),
       },
       provides: {
-        payload: required,
+        payload: required<CanonicalOpenAIResponsesPayload>(),
       },
     },
     response: {
       needs: {
-        response: required,
-        'outbound.http.head': required,
+        response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       },
       provides: {
-        response: required,
+        response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
       },
     },
     shortCircuit: {
-      'outbound.http.head': required,
-      response: required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     execute: async (req, scope) => {
       const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope, registrations);

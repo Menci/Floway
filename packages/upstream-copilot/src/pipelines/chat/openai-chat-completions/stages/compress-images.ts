@@ -1,25 +1,25 @@
 import { compressChatCompletionsInlineImages } from '../lib/payload.ts';
-import { required, type Step } from '@floway-dev/pipeline';
 import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+  defineStep,
+  required,
+  service,
+} from '@floway-dev/pipeline';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import type {
+  UpstreamModel,
+  UpstreamServices,
 } from '@floway-dev/upstream';
 
-export const copilotOpenAIChatCompletionsCompressImagesStage: Step<
-  UpstreamRequest<'openaiChatCompletions'>,
-  UpstreamResponse<'openaiChatCompletions'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiChatCompletions.stage.step({
+export const copilotOpenAIChatCompletionsCompressImagesStage = defineStep({
   name: 'copilot:openai-chat-completions:compress-images',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
     provides: {
-      payload: required,
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
   },
   execute: async (req, scope) => {

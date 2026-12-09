@@ -1,28 +1,37 @@
-import { gatewayHttpSpaces } from '../../../common/index.ts';
+import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
 import { parseAnthropicMessagesHttpBody } from '../lib/parse-http.ts';
-import { required } from '@floway-dev/pipeline';
+import {
+  defineStep,
+  required,
+  service,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/common';
+import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
-export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessages.stage.step({
+export const parseAnthropicMessagesHttpStage = defineStep({
   name: 'gateway:anthropic-messages:parse-http',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.url': required,
-      'inbound.http.method': required,
-      'inbound.http.headers': required,
-      'inbound.http.body': required,
+      'inbound.http.url': required<string>(),
+      'inbound.http.method': required<string>(),
+      'inbound.http.headers': required<HttpHeaders>(),
+      'inbound.http.body': required<HttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      'inbound.http.headers': required,
-      delivery: required,
-      modelId: required,
-      payload: required,
-      anthropicBeta: required,
+      'inbound.http.headers': required<HttpHeaders>(),
+      delivery: required<{ readonly stream: boolean }>(),
+      modelId: required<string>(),
+      payload: required<AnthropicMessagesPayload>(),
+      anthropicBeta: required<readonly string[]>(),
     },
   },
   shortCircuit: {
-    'inbound.http.head': required,
-    'inbound.http.body': required,
+    'inbound.http.head': required<HttpResponseHead>(),
+    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
   },
   execute: async (req, scope) => {
     const {
@@ -36,13 +45,7 @@ export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessag
     const parsed = parseAnthropicMessagesHttpBody(rawBody, rawHeaders);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
-      return {
-        'inbound.http.head': {
-          status: parsed.status,
-          headers: [['content-type', 'application/json']],
-        },
-        'inbound.http.body': { kind: 'json', value: parsed.body },
-      };
+      return jsonErrorHttpResponse(parsed.status, parsed.body);
     }
 
     return await scope.next({

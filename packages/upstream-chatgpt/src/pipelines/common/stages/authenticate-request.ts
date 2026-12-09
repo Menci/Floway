@@ -14,27 +14,25 @@ import {
   type ChatGPTAccessTokenEntry,
 } from '../../../state.ts';
 import {
-  chatgptOpSpaces,
-  type ChatGPTOp,
-  type ChatGPTOpRequest,
-} from '../../space.ts';
-import {
   chatgptImageUnavailableError,
   chatgptSynthetic503,
   parseChatGPTUpstreamError,
+  type ChatGPTActiveAccount,
 } from '../lib/codex-request.ts';
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
+  defineStep,
   err,
   ok,
   optional,
   required,
   secret,
+  service,
   setHeader,
+  type Err,
   type HttpHeaders,
   type Result,
   type Secret,
-  type Step,
 } from '@floway-dev/pipeline';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
@@ -42,11 +40,13 @@ import {
   isOAuthTokenRateLimitError,
   rawErrorResponse,
   transportErrorResponse,
-  UPSTREAM_OPS,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type OAuthDetach,
+  type OperationError,
   type OperationErrorResponse,
-  type UpstreamResponse,
   type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 const mergeRetryPlan = (
@@ -66,35 +66,34 @@ const mergeRetryPlan = (
 // eligibility, attaches sealed `Authorization` plus `chatgpt-account-id`, and
 // executes 3-way 401 recovery (access-only passthrough, `token_invalidated`
 // terminal 503, and single refresh retry reusing prepared request bytes).
-const defineChatGPTAuthenticateRequestStage = <Op extends ChatGPTOp>(
-  op: Op,
-  options: {
-    readonly checkImagePlan: boolean;
-  },
-): Step<ChatGPTOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  chatgptOpSpaces[op].stage.step({
-    name: `chatgpt:${UPSTREAM_OPS[op].slug}:authenticate-request`,
+const createChatGPTAuthenticateRequestStage = (options: {
+  readonly name: string;
+  readonly checkImagePlan: boolean;
+}) =>
+  defineStep({
+    name: options.name,
+    services: service<UpstreamServices>(),
     request: {
       needs: {
-        upstream: required,
-        'outbound.http.headers': required,
-        'chatgpt.account': required,
+        upstream: required<UpstreamSnapshot>(),
+        'outbound.http.headers': required<HttpHeaders>(),
+        'chatgpt.account': required<ChatGPTActiveAccount>(),
       },
       consumes: ['chatgpt.account'],
       provides: {
-        'outbound.http.headers': required,
+        'outbound.http.headers': required<HttpHeaders>(),
       },
     },
     response: {
       needs: {
-        response: required,
-        'outbound.http.head': required,
+        response: required<Result<unknown, OperationError<unknown>>>(),
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       },
     },
     shortCircuit: {
-      response: required,
-      'outbound.http.head': required,
-      'outbound.http.dialStartedAt': optional,
+      response: required<Err<OperationError<OpenAIErrorBody>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      'outbound.http.dialStartedAt': optional<number>(),
     },
     execute: async (req, scope) => {
       const { 'chatgpt.account': activeAccount, ...nextReq } = req;
@@ -301,14 +300,12 @@ const defineChatGPTAuthenticateRequestStage = <Op extends ChatGPTOp>(
     },
   });
 
-export type ChatGPTAuthenticateRequestStageMap = {
-  readonly [Op in ChatGPTOp]: Step<ChatGPTOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
-};
+export const chatgptAuthenticateRequestStage = createChatGPTAuthenticateRequestStage({
+  name: 'chatgpt:authenticate-request',
+  checkImagePlan: false,
+});
 
-export const chatgptAuthenticateRequestStages: ChatGPTAuthenticateRequestStageMap = Object.freeze({
-  openaiResponses: defineChatGPTAuthenticateRequestStage('openaiResponses', { checkImagePlan: false }),
-  openaiResponsesCompact: defineChatGPTAuthenticateRequestStage('openaiResponsesCompact', { checkImagePlan: false }),
-  alphaSearch: defineChatGPTAuthenticateRequestStage('alphaSearch', { checkImagePlan: false }),
-  openaiImagesGenerations: defineChatGPTAuthenticateRequestStage('openaiImagesGenerations', { checkImagePlan: true }),
-  openaiImagesEdits: defineChatGPTAuthenticateRequestStage('openaiImagesEdits', { checkImagePlan: true }),
+export const chatgptAuthenticateImageRequestStage = createChatGPTAuthenticateRequestStage({
+  name: 'chatgpt:authenticate-image-request',
+  checkImagePlan: true,
 });

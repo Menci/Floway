@@ -1,13 +1,12 @@
 import { selectKimiCodeModel } from '../../model-selection.ts';
 import { mapStreamResponse } from '../lib/stream.ts';
-import { required, type Step } from '@floway-dev/pipeline';
+import { defineStep, required, type Result } from '@floway-dev/pipeline';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 // In observed chat requests Kimi accepts `priority` and omits a response tier
@@ -15,24 +14,20 @@ import {
 // chunks whenever fast mode was requested.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://developers.openai.com/api/docs/guides/priority-processing
-export const kimiCodeMapOpenAIChatCompletionsStreamStage: Step<
-  UpstreamRequest<'openaiChatCompletions'>,
-  UpstreamResponse<'openaiChatCompletions'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiChatCompletions.stage.step({
+export const kimiCodeMapOpenAIChatCompletionsStreamStage = defineStep({
   name: 'kimi-code:openai-chat-completions:map-stream',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<{ readonly service_tier?: string | null | undefined }>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
     },
   },
   execute: async (req, scope) => {
@@ -56,24 +51,20 @@ export const kimiCodeMapOpenAIChatCompletionsStreamStage: Step<
 // requested so clients and billing match the dispatched model.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://developers.openai.com/api/docs/guides/priority-processing
-export const kimiCodeMapOpenAIResponsesStreamStage: Step<
-  UpstreamRequest<'openaiResponses'>,
-  UpstreamResponse<'openaiResponses'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiResponses.stage.step({
+export const kimiCodeMapOpenAIResponsesStreamStage = defineStep({
   name: 'kimi-code:openai-responses:map-stream',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<{ readonly service_tier?: string | null | undefined }>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {
@@ -98,23 +89,19 @@ export const kimiCodeMapOpenAIResponsesStreamStage: Step<
 // speeds through unchanged.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://platform.claude.com/docs/en/build-with-claude/fast-mode
-export const kimiCodeMapAnthropicMessagesStreamStage: Step<
-  UpstreamRequest<'anthropicMessages'>,
-  UpstreamResponse<'anthropicMessages'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessages.stage.step({
+export const kimiCodeMapAnthropicMessagesStreamStage = defineStep({
   name: 'kimi-code:anthropic-messages:map-stream',
   request: {
     needs: {
-      payload: required,
+      payload: required<{ readonly speed?: unknown }>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
     },
   },
   execute: async (req, scope) => {

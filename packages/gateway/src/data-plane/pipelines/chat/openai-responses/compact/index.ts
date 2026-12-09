@@ -4,15 +4,15 @@ import { encodeCompactHttpStage } from './stages/encode-http.ts';
 import { openaiResponsesCompactSessionStage } from './stages/manage-session.ts';
 import { normalizeCompactUsageStage } from './stages/normalize-usage.ts';
 import { parseCompactHttpStage } from './stages/parse-http.ts';
-import { shapeCompactNativeRequestStage } from './stages/shape-native-request.ts';
+import { stripCompactRequestFlagsStage } from './stages/strip-request-flags.ts';
 import { tokenUsageFromBillableUsage } from '../../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -32,13 +32,19 @@ import {
   type ChatBodyPipeline,
 } from '../../common/index.ts';
 import { analyzeOpenAIResponsesAffinity } from '../lib/affinity.ts';
-import { billableUsageFromOpenAIResponsesResult } from '../lib/usage.ts';
 import {
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
-  openaiResponsesTarget,
   openaiResponsesUnsupportedModelError,
-} from '../space.ts';
+} from '../lib/encode-http.ts';
+import { openaiResponsesTarget } from '../lib/shape.ts';
+import { billableUsageFromOpenAIResponsesResult } from '../lib/usage.ts';
+import { applyAliasRulesStage } from '../stages/apply-alias-rules.ts';
+import { applyRoleCompatibilityStage } from '../stages/apply-role-compatibility.ts';
+import { normalizeAssistantInputStage } from '../stages/normalize-assistant-input.ts';
+import { vendorDeepSeekNormalizeStage } from '../stages/normalize-vendor-deepseek.ts';
+import { vendorQwenNormalizeStage } from '../stages/normalize-vendor-qwen.ts';
+import { nullUnresolvedFunctionCallNamespaceStage } from '../stages/null-unresolved-function-call-namespace.ts';
 import { compile, type CompiledPipeline } from '@floway-dev/pipeline';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
@@ -58,7 +64,13 @@ const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
         },
       }),
       normalizeCompactUsageStage,
-      shapeCompactNativeRequestStage,
+      normalizeAssistantInputStage,
+      applyAliasRulesStage,
+      nullUnresolvedFunctionCallNamespaceStage,
+      applyRoleCompatibilityStage,
+      vendorDeepSeekNormalizeStage,
+      vendorQwenNormalizeStage,
+      stripCompactRequestFlagsStage,
       createDispatchUpstreamStage('openaiResponsesCompact').to(
         buildUpstreamTargetsForOp(plugins, 'openaiResponsesCompact'),
       ),
@@ -79,7 +91,7 @@ export const createOpenAIResponsesCompactEntry = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('openaiResponsesCompact', {
+      createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
         missingModelError: openaiResponsesMissingModelError,
@@ -106,7 +118,7 @@ export const createOpenAIResponsesCompactEntry = (
       parseCompactHttpStage,
       encodeCompactHttpStage,
       openaiResponsesCompactSessionStage,
-      createEnterCoreStage('openaiResponsesCompact').to({ core: compactCore }),
+      enterCoreStage.to({ core: compactCore }),
     ],
   });
 

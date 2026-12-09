@@ -6,7 +6,7 @@ import {
 } from '../../../src/pipelines/stages/arm-probes.ts';
 import { config as fixtureConfig, profile, recentState, record, usage } from '../../fixtures.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { err, ok, required, type Logger } from '@floway-dev/pipeline';
+import { defineTerminal, err, ok, required, type Logger, type Result } from '@floway-dev/pipeline';
 import {
   runPipeline,
   runStepStageContract,
@@ -15,7 +15,9 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamBaseSpace,
+  upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 
@@ -40,14 +42,14 @@ describe('Kimi Code arm-probes stage', () => {
         probePaths.push(new URL(url).pathname);
         return Response.json(url.endsWith('/usages') ? usage() : profile);
       };
-      const pipeline = upstreamBaseSpace.compose('test:arm-probes', {
+      const pipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:arm-probes', {
         request: { upstream: required },
         response: { 'outbound.http.head': required },
         stages: [
           kimiCodeArmProbesStage,
-          upstreamBaseSpace.stage.terminal({
+          defineTerminal({
             name: 'test:emit-head',
-            response: { 'outbound.http.head': required },
+            response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
             execute: async () => ({
               'outbound.http.head': status === 'transport'
                 ? err({ kind: 'transport' as const, error: new Error('boom') })
@@ -75,7 +77,7 @@ describe('Kimi Code arm-probes stage', () => {
     expect(await runWithStatus('transport')).toEqual([]);
 
     await expect(runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: kimiCodeArmProbesStage,
       requestSpec: { upstream: required },
       responseSpec: { 'outbound.http.head': required },

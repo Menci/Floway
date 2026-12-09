@@ -1,15 +1,10 @@
 import { rawModelFor } from '../../../../models.ts';
 import {
+  defineStep,
   required,
-  type Step,
 } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
-} from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx): string | undefined =>
   body.reasoning_effort && body.reasoning_effort !== 'none' ? body.reasoning_effort : undefined;
@@ -18,19 +13,15 @@ const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx): string | und
 // effort hints only: Copilot accepts `service_tier` on `/chat/completions` and
 // reports `service_tier: "default"`, keeping the base lane authoritative for
 // billing accuracy.
-export const copilotOpenAIChatCompletionsSelectVariantStage: Step<
-  UpstreamRequest<'openaiChatCompletions'>,
-  UpstreamResponse<'openaiChatCompletions'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiChatCompletions.stage.step({
+export const copilotOpenAIChatCompletionsSelectVariantStage = defineStep({
   name: 'copilot:openai-chat-completions:select-variant',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
     provides: {
-      model: required,
+      model: required<UpstreamModel>(),
     },
   },
   execute: async (req, scope) => {

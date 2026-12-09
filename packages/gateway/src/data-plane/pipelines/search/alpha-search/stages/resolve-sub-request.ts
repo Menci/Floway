@@ -1,24 +1,38 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   resolvePassthroughCandidates,
   searchModelNotFoundError,
 } from '../lib/passthrough.ts';
-import { required } from '@floway-dev/pipeline';
+import {
+  defineStep,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
-export const resolveAlphaSearchSubRequestStage = gatewayCoreSpaces.alphaSearch.stage.step({
+export const resolveAlphaSearchSubRequestStage = defineStep({
   name: 'gateway:alpha-search:resolve-sub-request',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      payload: required,
+      payload: required<OpenAIAlphaSearchPayload>(),
     },
     provides: {
-      candidates: required,
-      payload: required,
+      candidates: required<readonly GatewayModelCandidate[]>(),
+      payload: required<OpenAIAlphaSearchPayload>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>>(),
   },
   execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();

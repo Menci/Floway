@@ -1,26 +1,42 @@
-import { gatewayCoreSpaces } from '../../../common/space.ts';
+import type { GatewayServices } from '../../../common/space.ts';
 import {
   affinityIdentity,
   type AffinityEgressOptions,
 } from '../../common/lib/affinity.ts';
 import { wrapOpenAIResponsesAffinityStream } from '../lib/affinity.ts';
-import { carryResources, ok, optional, required } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  defineStep,
+  ok,
+  optional,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import type { AliasRules } from '@floway-dev/protocols/common';
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
-export const openaiResponsesAffinityEgressStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const openaiResponsesAffinityEgressStage = defineStep({
   name: 'gateway:openai-responses:apply-affinity-egress',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      upstream: required,
-      model: required,
-      aliasRules: optional,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
+      aliasRules: optional<AliasRules>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {

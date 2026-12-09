@@ -1,6 +1,6 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
-  gatewayHttpSpaces,
+  jsonHttpBody,
   jsonResponseHeaders,
   sseHttpBody,
   sseResponseHeaders,
@@ -17,7 +17,13 @@ import {
   internalAnthropicMessagesErrorPayload,
   renderAnthropicMessagesError,
 } from '../lib/encode-http.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import {
+  defineStep,
+  ok,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   anthropicMessagesProtocolFrameToSSEFrame,
@@ -31,7 +37,13 @@ import {
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
-import type { HttpResponseHead } from '@floway-dev/upstream';
+import type {
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
 
@@ -96,21 +108,22 @@ const createAnthropicCollector = (
   };
 };
 
-export const encodeAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessages.stage.step({
+export const encodeAnthropicMessagesHttpStage = defineStep({
   name: 'gateway:anthropic-messages:encode-http',
+  services: service<GatewayServices>(),
   request: {
-    needs: { delivery: required },
+    needs: { delivery: required<{ readonly stream: boolean }>() },
     consumes: ['delivery'],
   },
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
     provides: {
-      'inbound.http.head': required,
-      'inbound.http.body': required,
+      'inbound.http.head': required<HttpResponseHead>(),
+      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
     },
   },
   execute: async (req, scope) => {
@@ -161,7 +174,7 @@ export const encodeAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessa
           status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'inbound.http.body': { kind: 'json', value: collected.value },
+        'inbound.http.body': jsonHttpBody(collected.value),
       };
     }
 

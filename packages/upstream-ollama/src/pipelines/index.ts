@@ -7,7 +7,7 @@ import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/pr
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
-  attachAnthropicBetaHeaderStages,
+  attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   createPrepareRequestStage,
   joinBaseAndPath,
@@ -101,7 +101,7 @@ export const ollamaPipelines = {
         headers: ollamaHeaders(config),
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
-      attachAnthropicBetaHeaderStages.anthropicMessages,
+      attachAnthropicBetaHeaderStage,
       ollamaArmProbesStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
       readHttpResponseStage,
@@ -123,7 +123,7 @@ export const ollamaPipelines = {
           headers: ollamaHeaders(config),
           body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
         })),
-        attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens,
+        attachAnthropicBetaHeaderStage,
         createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
         readHttpResponseStage,
         sendHttpStage,

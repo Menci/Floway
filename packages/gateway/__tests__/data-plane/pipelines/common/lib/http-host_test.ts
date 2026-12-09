@@ -10,7 +10,11 @@ import {
   servePipelineHttp,
   stripFlowayAuthHeaders,
 } from '../../../../../src/data-plane/pipelines/common/lib/http-host.ts';
-import { gatewayHttpBaseSpace } from '../../../../../src/data-plane/pipelines/common/space.ts';
+import {
+  gatewayHttpBaseSpace,
+  type GatewayServices,
+  type InboundHttpResponse,
+} from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
@@ -19,9 +23,11 @@ import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../test-fix
 import {
   compile,
   createStream,
+  defineTerminal,
   err,
   ok,
   required,
+  service,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
@@ -33,6 +39,11 @@ import {
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
+
+const inboundHttpResponseSlots = () => ({
+  'inbound.http.head': required<InboundHttpResponse['inbound.http.head']>(),
+  'inbound.http.body': required<InboundHttpResponse['inbound.http.body']>(),
+});
 
 const mountAuthedTestRoute = (
   handler: (c: Parameters<typeof servePipelineHttp>[0]) => Promise<Response>,
@@ -66,14 +77,15 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const entry = compile(gatewayHttpBaseSpace.compose('test:echo', {
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [gatewayHttpBaseSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'test:echo',
+        services: service<GatewayServices>(),
         request: {
-          'inbound.http.headers': required,
-          'inbound.http.body': required,
+          'inbound.http.headers': required<HttpHeaders>(),
+          'inbound.http.body': required<HttpRequestBody>(),
         },
-        response: INBOUND_HTTP_RESPONSE,
-        execute: async (req, scope) => {
+        response: inboundHttpResponseSlots(),
+        execute: async (req, scope): Promise<InboundHttpResponse> => {
           observedHeaders = req['inbound.http.headers'];
           observedBody = req['inbound.http.body'];
           scope.services.dump?.requestedModel('gpt-test');
@@ -135,10 +147,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const entry = compile(gatewayHttpBaseSpace.compose('test:stream', {
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [gatewayHttpBaseSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'test:stream',
-        response: INBOUND_HTTP_RESPONSE,
-        execute: async (_req, scope) => {
+        response: inboundHttpResponseSlots(),
+        execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(sseFrame('chunk-1'));
             yield ok(sseRawFrame(''));
@@ -186,10 +198,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const noContentEntry = compile(gatewayHttpBaseSpace.compose('test:204', {
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [gatewayHttpBaseSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'test:204',
-        response: INBOUND_HTTP_RESPONSE,
-        execute: async () => ({
+        response: inboundHttpResponseSlots(),
+        execute: async (): Promise<InboundHttpResponse> => ({
           'inbound.http.head': { status: 204, headers: [] },
           'inbound.http.body': { kind: 'text', text: 'must-be-stripped' },
         }),
@@ -207,9 +219,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const panicEntry = compile(gatewayHttpBaseSpace.compose('test:panic', {
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [gatewayHttpBaseSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'test:panic',
-        response: INBOUND_HTTP_RESPONSE,
+        response: inboundHttpResponseSlots(),
         execute: async () => {
           throw new Error('pre-header boom');
         },
@@ -244,9 +256,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const entry = compile(gatewayHttpBaseSpace.compose('test:pre-header-abort', {
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [gatewayHttpBaseSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'test:pre-header-abort',
-        response: INBOUND_HTTP_RESPONSE,
+        response: inboundHttpResponseSlots(),
         execute: async (_req, scope) => {
           abortController.abort(new DOMException('client disconnected', 'AbortError'));
           throw scope.signal.reason ?? new DOMException('client disconnected', 'AbortError');
@@ -285,10 +297,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       const entry = compile(gatewayHttpBaseSpace.compose('test:ok', {
         request: INBOUND_HTTP_REQUEST,
         response: INBOUND_HTTP_RESPONSE,
-        stages: [gatewayHttpBaseSpace.stage.terminal({
+        stages: [defineTerminal({
           name: 'test:ok',
-          response: INBOUND_HTTP_RESPONSE,
-          execute: async () => ({
+          response: inboundHttpResponseSlots(),
+          execute: async (): Promise<InboundHttpResponse> => ({
             'inbound.http.head': { status: 200, headers: [] },
             'inbound.http.body': { kind: 'text', text: 'ok' },
           }),
@@ -367,10 +379,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const entry = compile(gatewayHttpBaseSpace.compose('test:stream-err', {
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
-      stages: [gatewayHttpBaseSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'test:stream-err',
-        response: INBOUND_HTTP_RESPONSE,
-        execute: async (_req, scope) => {
+        response: inboundHttpResponseSlots(),
+        execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(sseRawFrame('part-1'));
             yield err({ kind: 'transport' as const, error: new Error('broken pipe') });

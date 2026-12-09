@@ -1,4 +1,4 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityIdentity,
   serializeAnthropicMessagesStream,
@@ -7,17 +7,27 @@ import {
 } from '../../common/index.ts';
 import {
   carryResources,
+  defineStep,
   getHeader,
   ok,
   optional,
   required,
+  service,
   transformStream,
+  type HttpHeaders,
   type Result,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type { AliasRules } from '@floway-dev/protocols/common';
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
+  UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 interface OpenBlock {
   readonly type: string;
@@ -200,19 +210,24 @@ export const wrapAnthropicMessagesAffinityEgress = <S>(
 // Mounted directly below failover on the client-facing Anthropic Messages path
 // so both native and translated turns apply client stream serialization before
 // affinity sidecar stamping.
-export const applyAnthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthropicMessages.stage.step({
+export const applyAnthropicMessagesAffinityEgressStage = defineStep({
   name: 'gateway:anthropic-messages:apply-affinity-egress',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.headers': required,
-      upstream: required,
-      model: required,
-      aliasRules: optional,
+      'inbound.http.headers': required<HttpHeaders>(),
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
+      aliasRules: optional<AliasRules>(),
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+    },
+    provides: {
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+    },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);

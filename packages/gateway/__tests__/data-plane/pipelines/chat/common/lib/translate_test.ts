@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  createTranslateEdge,
-  executePairwiseTranslation,
-} from '../../../../../../src/data-plane/pipelines/chat/common/lib/translate.ts';
-import {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-} from '../../../../../../src/data-plane/pipelines/chat/common/space.ts';
-import { gatewayCoreSpaces, protocolErrorResponse } from '../../../../../../src/data-plane/pipelines/common/index.ts';
+  chatBodyResponseSlots,
+  chatTranslatedResponseEdge,
+  executePairwiseTranslation,
+} from '../../../../../../src/data-plane/pipelines/chat/common/index.ts';
+import {
+  gatewayCoreSpaces,
+  protocolErrorResponse,
+  type GatewayServices,
+} from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { DumpAccumulator } from '../../../../../../src/dump/accumulator.ts';
 import {
   createTestPipelineEnv,
@@ -21,15 +24,32 @@ import {
   compile,
   createHostScope,
   createStream,
+  defineBranch,
+  defineTerminal,
   err,
   ok,
+  required,
+  service,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  AnthropicMessagesPayload,
+  AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import { eventFrame, openaiErrorBody, type ProtocolFrame } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
-import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import type {
+  GeminiGenerateContentPayload,
+  GeminiGenerateContentStreamEvent,
+} from '@floway-dev/protocols/gemini-generate-content';
+import type {
+  OpenAIChatCompletionsPayloadEx,
+  OpenAIChatCompletionsStreamEventEx,
+} from '@floway-dev/protocols/openai-chat-completions';
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
 import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
+import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
 
 describe('chat/common/translate (pairwise cross-space branch)', () => {
   it('translates streams across spaces, captures upstream frames + targetApi, and propagates upstream Err without synthetic completion', async () => {
@@ -55,10 +75,9 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       const targetBody = responsesSpace.compose('target:responses', {
         request: CHAT_BODY_REQUEST,
         response: CHAT_BODY_RESPONSE,
-        stages: [responsesSpace.stage.terminal({
+        stages: [defineTerminal({
           name: 'target:responses',
-          request: CHAT_BODY_REQUEST,
-          response: CHAT_BODY_RESPONSE,
+          response: chatBodyResponseSlots<'openaiResponses'>(),
           execute: async (_req, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
@@ -96,12 +115,24 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       const sourceBody = chatSpace.compose('source:chat-dispatch', {
         request: CHAT_BODY_REQUEST,
         response: CHAT_BODY_RESPONSE,
-        stages: [chatSpace.stage.branch({
+        stages: [defineBranch({
           name: 'source:chat-dispatch',
-          request: CHAT_BODY_REQUEST,
-          shortCircuit: CHAT_BODY_RESPONSE,
+          services: service<GatewayServices>(),
+          request: {
+            upstream: required<UpstreamSnapshot>(),
+            model: required<UpstreamModel>(),
+            payload: required<OpenAIChatCompletionsPayloadEx>(),
+          },
+          shortCircuit: chatBodyResponseSlots<'openaiChatCompletions'>(),
           to: {
-            openaiResponses: createTranslateEdge('openaiResponses'),
+            openaiResponses: {
+              request: {
+                provides: {
+                  payload: required<CanonicalOpenAIResponsesPayload>(),
+                },
+              },
+              response: chatTranslatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
+            },
           },
           execute: async (req, scope) => await executePairwiseTranslation({
             sourceApi: 'openaiChatCompletions',
@@ -246,10 +277,9 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const targetBody = responsesSpace.compose('target:responses-dispose', {
       request: CHAT_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
-      stages: [responsesSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'target:responses-dispose',
-        request: CHAT_BODY_REQUEST,
-        response: CHAT_BODY_RESPONSE,
+        response: chatBodyResponseSlots<'openaiResponses'>(),
         execute: async (_req, scope) => {
           const stream = createStream(scope, producer => (async function* () {
             yield ok({
@@ -279,11 +309,25 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const sourceBody = chatSpace.compose('source:chat-dispose', {
       request: CHAT_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
-      stages: [chatSpace.stage.branch({
+      stages: [defineBranch({
         name: 'source:chat-dispose',
-        request: CHAT_BODY_REQUEST,
-        shortCircuit: CHAT_BODY_RESPONSE,
-        to: { openaiResponses: createTranslateEdge('openaiResponses') },
+        services: service<GatewayServices>(),
+        request: {
+          upstream: required<UpstreamSnapshot>(),
+          model: required<UpstreamModel>(),
+          payload: required<OpenAIChatCompletionsPayloadEx>(),
+        },
+        shortCircuit: chatBodyResponseSlots<'openaiChatCompletions'>(),
+        to: {
+          openaiResponses: {
+            request: {
+              provides: {
+                payload: required<CanonicalOpenAIResponsesPayload>(),
+              },
+            },
+            response: chatTranslatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
+          },
+        },
         execute: async (req, scope) => await executePairwiseTranslation({
           sourceApi: 'openaiChatCompletions',
           targetApi: 'openaiResponses',
@@ -384,10 +428,12 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const geminiTarget = gatewayCoreSpaces.geminiGenerateContent.compose('target:gemini', {
       request: CHAT_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
-      stages: [gatewayCoreSpaces.geminiGenerateContent.stage.terminal({
+      stages: [defineTerminal({
         name: 'target:gemini',
-        request: CHAT_BODY_REQUEST,
-        response: CHAT_BODY_RESPONSE,
+        request: {
+          payload: required<GeminiGenerateContentPayload>(),
+        },
+        response: chatBodyResponseSlots<'geminiGenerateContent'>(),
         execute: async (req, scope) => {
           targetSawAnthropicBeta = 'anthropicBeta' in req;
           expect('model' in req.payload).toBe(false);
@@ -410,11 +456,25 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const anthropicSource = gatewayCoreSpaces.anthropicMessages.compose('source:anthropic', {
       request: CHAT_ANTHROPIC_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
-      stages: [gatewayCoreSpaces.anthropicMessages.stage.branch({
+      stages: [defineBranch({
         name: 'source:anthropic',
-        request: CHAT_ANTHROPIC_BODY_REQUEST,
-        shortCircuit: CHAT_BODY_RESPONSE,
-        to: { geminiGenerateContent: createTranslateEdge('geminiGenerateContent') },
+        services: service<GatewayServices>(),
+        request: {
+          upstream: required<UpstreamSnapshot>(),
+          model: required<UpstreamModel>(),
+          payload: required<AnthropicMessagesPayload>(),
+        },
+        shortCircuit: chatBodyResponseSlots<'anthropicMessages'>(),
+        to: {
+          geminiGenerateContent: {
+            request: {
+              provides: {
+                payload: required<GeminiGenerateContentPayload>(),
+              },
+            },
+            response: chatTranslatedResponseEdge<'anthropicMessages', 'geminiGenerateContent'>(),
+          },
+        },
         execute: async (req, scope) => await executePairwiseTranslation({
           sourceApi: 'anthropicMessages',
           targetApi: 'geminiGenerateContent',
@@ -457,16 +517,18 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const messageStart = anthEvents.find(event => event.type === 'message_start');
     expect(messageStart?.type === 'message_start' ? messageStart.message.model : null).toBe('gemini-2.5-pro');
 
-    // Direction 2: openaiChatCompletions -> anthropicMessages (createTranslateEdge('anthropicMessages')
+    // Direction 2: openaiChatCompletions -> anthropicMessages (branch edge
     // provides flat anthropicBeta: []).
     let receivedBeta: readonly string[] | undefined;
     const anthropicTarget = gatewayCoreSpaces.anthropicMessages.compose('target:anthropic', {
       request: CHAT_ANTHROPIC_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
-      stages: [gatewayCoreSpaces.anthropicMessages.stage.terminal({
+      stages: [defineTerminal({
         name: 'target:anthropic',
-        request: CHAT_ANTHROPIC_BODY_REQUEST,
-        response: CHAT_BODY_RESPONSE,
+        request: {
+          anthropicBeta: required<readonly string[]>(),
+        },
+        response: chatBodyResponseSlots<'anthropicMessages'>(),
         execute: async (req, scope) => {
           receivedBeta = req.anthropicBeta;
           const stream = createStream(scope, () => (async function* () {
@@ -483,11 +545,26 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const chatToAnthropic = gatewayCoreSpaces.openaiChatCompletions.compose('source:chat-to-anthropic', {
       request: CHAT_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
-      stages: [gatewayCoreSpaces.openaiChatCompletions.stage.branch({
+      stages: [defineBranch({
         name: 'source:chat-to-anthropic',
-        request: CHAT_BODY_REQUEST,
-        shortCircuit: CHAT_BODY_RESPONSE,
-        to: { anthropicMessages: createTranslateEdge('anthropicMessages') },
+        services: service<GatewayServices>(),
+        request: {
+          upstream: required<UpstreamSnapshot>(),
+          model: required<UpstreamModel>(),
+          payload: required<OpenAIChatCompletionsPayloadEx>(),
+        },
+        shortCircuit: chatBodyResponseSlots<'openaiChatCompletions'>(),
+        to: {
+          anthropicMessages: {
+            request: {
+              provides: {
+                payload: required<AnthropicMessagesPayload>(),
+                anthropicBeta: required<readonly string[]>(),
+              },
+            },
+            response: chatTranslatedResponseEdge<'openaiChatCompletions', 'anthropicMessages'>(),
+          },
+        },
         execute: async (req, scope) => await executePairwiseTranslation({
           sourceApi: 'openaiChatCompletions',
           targetApi: 'anthropicMessages',

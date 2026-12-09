@@ -1,18 +1,20 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { applyRulesToAnthropicMessages } from '../../common/index.ts';
 import { applyAnthropicRoleCompatibility } from '../lib/shape.ts';
-import { optional, required } from '@floway-dev/pipeline';
+import { defineStep, optional, required } from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { AliasRules } from '@floway-dev/protocols/common';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeAnthropicMessagesEgressStage = gatewayCoreSpaces.anthropicMessages.stage.step({
+export const shapeAnthropicMessagesEgressStage = defineStep({
   name: 'gateway:anthropic-messages:shape-egress',
   request: {
     needs: {
-      model: required,
-      aliasRules: optional,
-      payload: required,
+      model: required<UpstreamModel>(),
+      aliasRules: optional<AliasRules>(),
+      payload: required<AnthropicMessagesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<AnthropicMessagesPayload>(),
     },
   },
   execute: async (req, scope) => {

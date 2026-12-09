@@ -1,15 +1,15 @@
-import { gatewayCoreSpaces } from '../../../common/space.ts';
 import { normalizeAssistantInputText } from '../lib/items.ts';
-import { required } from '@floway-dev/pipeline';
+import { defineStep, required } from '@floway-dev/pipeline';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-export const normalizeAssistantInputStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const normalizeAssistantInputStage = defineStep({
   name: 'gateway:openai-responses:normalize-assistant-input',
   request: {
     needs: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   execute: async (req, scope) => {

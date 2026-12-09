@@ -2,12 +2,10 @@ import type { Context } from 'hono';
 
 import {
   OPENAI_RESPONSES_WEBSOCKET_REQUEST,
-  openaiResponsesWebSocketEdgeSpace,
+  openaiResponsesWebSocketSpace,
   type OpenAIResponsesWebSocketRequest,
 } from './space.ts';
 import { answerWebSocketWarmupStage } from './stages/answer-websocket-warmup.ts';
-import { enterWebSocketBodyStage } from './stages/enter-body.ts';
-import { enterWebSocketCoreStage } from './stages/enter-core.ts';
 import { openaiResponsesWebSocketSessionStage } from './stages/manage-session.ts';
 import { DumpAccumulator } from '../../../../../dump/accumulator.ts';
 import { apiKeyFromContext, type AuthedContext } from '../../../../../middleware/auth.ts';
@@ -21,20 +19,26 @@ import {
   createGatewayServices,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
-  GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
+  isAbortedUpstreamStreamError,
+  resolveDefaultRuntimeBindings,
   stripFlowayAuthHeaders,
+  upstreamStreamErrorToError,
   type GatewayAuth,
   type GatewayCoreOutput,
   type GatewayServices,
 } from '../../../common/index.ts';
-import { resolveDefaultRuntimeBindings } from '../../../common/services.ts';
 import {
   createResolveAffinityStage,
+  enterChatBodyStage,
   type ChatBodyPipeline,
 } from '../../common/index.ts';
 import { analyzeOpenAIResponsesAffinity } from '../lib/affinity.ts';
+import {
+  openaiResponsesMissingModelError,
+  openaiResponsesRoutingUnavailableError,
+  openaiResponsesUnsupportedModelError,
+} from '../lib/encode-http.ts';
 import {
   createOpenAIResponsesResponseId,
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -47,14 +51,7 @@ import {
   unregisterOpenAIResponsesWsSession,
   type OpenAIResponsesWsSession,
 } from '../lib/session-store.ts';
-import {
-  isAbortedUpstreamStreamError,
-  openaiResponsesMissingModelError,
-  openaiResponsesRoutingUnavailableError,
-  openaiResponsesTarget,
-  openaiResponsesUnsupportedModelError,
-  upstreamStreamErrorToError,
-} from '../space.ts';
+import { openaiResponsesTarget } from '../lib/shape.ts';
 import { openaiResponsesAffinityEgressStage } from '../stages/apply-affinity-egress.ts';
 import { serializeStreamItemsStage } from '../stages/serialize-stream-items.ts';
 import {
@@ -133,12 +130,13 @@ export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
 
 export const createOpenAIResponsesWebSocketEntry = (
   body: ChatBodyPipeline<'openaiResponses'>,
-): OpenAIResponsesWebSocketEntry => {
-  const wsCore = gatewayCoreSpaces.openaiResponses.compose('gateway:openai-responses-websocket:core', {
-    request: GATEWAY_CORE_REQUEST,
+): OpenAIResponsesWebSocketEntry =>
+  compile(openaiResponsesWebSocketSpace.compose('gateway:openai-responses:websocket', {
+    request: OPENAI_RESPONSES_WEBSOCKET_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('openaiResponses', {
+      openaiResponsesWebSocketSessionStage,
+      createResolveCandidatesStage({
         name: 'gateway:openai-responses-websocket:resolve-candidates',
         kind: 'chat',
         supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
@@ -157,21 +155,9 @@ export const createOpenAIResponsesWebSocketEntry = (
       openaiResponsesAffinityEgressStage,
       serializeStreamItemsStage,
       answerWebSocketWarmupStage,
-      enterWebSocketBodyStage.to({ body }),
+      enterChatBodyStage.to({ body }),
     ],
-  });
-
-  const wsEdge = openaiResponsesWebSocketEdgeSpace.compose('gateway:openai-responses:websocket', {
-    request: OPENAI_RESPONSES_WEBSOCKET_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [
-      openaiResponsesWebSocketSessionStage,
-      enterWebSocketCoreStage.to({ core: wsCore }),
-    ],
-  });
-
-  return compile(wsEdge);
-};
+  }));
 
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L99-L115
 type OpenAIResponsesWebSocketClientEvent = Partial<OpenAIResponsesRequestPayloadEx> & {

@@ -9,7 +9,6 @@ import { openaiChatCompletionsTarget } from './lib/shape.ts';
 import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
 import { applyOpenAIChatCompletionsAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { encodeOpenAIChatCompletionsHttpStage } from './stages/encode-http.ts';
-import { enterOpenAIChatCompletionsBodyStage } from './stages/enter-body.ts';
 import { normalizeOpenAIChatCompletionsUsageStage } from './stages/normalize-usage.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIChatCompletionsBodyStage } from './stages/route-body.ts';
@@ -18,10 +17,10 @@ import { shapeOpenAIChatCompletionsEgressStage } from './stages/shape-egress.ts'
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -36,6 +35,7 @@ import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
   createResolveAffinityStage,
+  enterChatBodyStage,
   isOpenAIChatCompletionsFirstOutputToken,
   type ChatBodyDeps,
   type ChatBodyPipeline,
@@ -103,7 +103,7 @@ export const createOpenAIChatCompletionsEntries = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('openaiChatCompletions', {
+      createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => openaiChatCompletionsTarget.canServe(candidate.model.endpoints),
         missingModelError: openaiChatCompletionsMissingModelError,
@@ -115,7 +115,7 @@ export const createOpenAIChatCompletionsEntries = (
       }),
       createRunChatFailoverStage('openaiChatCompletions'),
       applyOpenAIChatCompletionsAffinityEgressStage,
-      enterOpenAIChatCompletionsBodyStage.to({ body }),
+      enterChatBodyStage.to({ body }),
     ],
   });
 
@@ -125,7 +125,7 @@ export const createOpenAIChatCompletionsEntries = (
     stages: [
       parseOpenAIChatCompletionsHttpStage,
       encodeOpenAIChatCompletionsHttpStage,
-      createEnterCoreStage('openaiChatCompletions').to({ core }),
+      enterCoreStage.to({ core }),
     ],
   });
 

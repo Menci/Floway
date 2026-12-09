@@ -1,16 +1,17 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { shapeOpenAIChatCompletionsBodyPayload } from '../lib/shape.ts';
-import { required } from '@floway-dev/pipeline';
+import { defineStep, required } from '@floway-dev/pipeline';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeOpenAIChatCompletionsBodyStage = gatewayCoreSpaces.openaiChatCompletions.stage.step({
+export const shapeOpenAIChatCompletionsBodyStage = defineStep({
   name: 'gateway:openai-chat-completions:shape-body',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
     provides: {
-      payload: required,
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
   },
   execute: async (req, scope) => {

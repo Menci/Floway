@@ -7,17 +7,12 @@ import {
   type UpstreamOpMap,
 } from '../ops.ts';
 import {
-  upstreamOpSpace,
-  type UpstreamOpBaseRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
-} from '../space.ts';
-import {
+  defineStep,
   optional,
   required,
   type HttpHeaders,
-  type Step,
 } from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 export interface PrepareRequestInput<Op extends UpstreamOp> {
   readonly upstream: UpstreamSnapshot;
@@ -38,24 +33,23 @@ export interface PrepareRequestStageOptions<Op extends UpstreamOp> {
 export const createPrepareRequestStage = <Op extends UpstreamOp>(
   op: Op,
   options: PrepareRequestStageOptions<Op>,
-): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = upstreamOpSpace(op);
+) => {
   const stageName = options.name ?? `upstream:${UPSTREAM_OPS[op].slug}:prepare-request`;
 
-  return space.stage.step({
+  return defineStep({
     name: stageName,
     request: {
       needs: {
-        upstream: required,
-        model: required,
-        payload: required,
-        'outbound.http.headers': optional,
+        upstream: required<UpstreamSnapshot>(),
+        model: required<UpstreamModel>(),
+        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        'outbound.http.headers': optional<HttpHeaders>(),
       },
       provides: {
-        'outbound.http.url': required,
-        'outbound.http.method': required,
-        'outbound.http.headers': required,
-        'outbound.http.body': required,
+        'outbound.http.url': required<string>(),
+        'outbound.http.method': required<string>(),
+        'outbound.http.headers': required<HttpHeaders>(),
+        'outbound.http.body': required<HttpRequestBody>(),
       },
     },
     execute: async (req, scope) => {

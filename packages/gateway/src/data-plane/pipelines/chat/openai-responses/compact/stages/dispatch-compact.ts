@@ -1,5 +1,8 @@
-import { gatewayCoreSpaces } from '../../../../common/space.ts';
-import { CHAT_BODY_REQUEST, CHAT_BODY_RESPONSE } from '../../../common/space.ts';
+import type { GatewayServices } from '../../../../common/index.ts';
+import {
+  chatBodyResponseSlots,
+  chatTranslatedResponseEdge,
+} from '../../../common/index.ts';
 import {
   restoreCollaborationCompactionOutput,
   rewriteCollaborationShimPayload,
@@ -18,40 +21,50 @@ import {
   applyDisableReasoningOnForcedToolChoice,
   applyNormalizeEmptyToolsToolChoice,
   applyStripPromptCacheKey,
+  openaiResponsesTarget,
 } from '../../lib/shape.ts';
-import { openaiResponsesTarget } from '../../space.ts';
 import { prepareHostedToolsRequest } from '../../stages/run-hosted-tools/index.ts';
-import { ok, required, type Result } from '@floway-dev/pipeline';
-import type { OpenAIResponsesCompactionResultEx } from '@floway-dev/protocols/openai-responses';
+import {
+  defineBranch,
+  ok,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesCompactionResultEx,
+} from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
   type HttpResponseHead,
   type HttpTransportFailure,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
-export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.stage.branch({
+export const dispatchCompactStage = defineBranch({
   name: 'gateway:openai-responses-compact:dispatch-compact',
-  request: CHAT_BODY_REQUEST,
-  shortCircuit: CHAT_BODY_RESPONSE,
+  services: service<GatewayServices>(),
+  request: {
+    model: required<UpstreamModel>(),
+    payload: required<CanonicalOpenAIResponsesPayload>(),
+  },
+  shortCircuit: chatBodyResponseSlots<'openaiResponsesCompact'>(),
   to: {
     native: {
       request: {
-        provides: { payload: required },
+        provides: { payload: required<CanonicalOpenAIResponsesPayload>() },
       },
       response: {
-        needs: CHAT_BODY_RESPONSE,
-        provides: CHAT_BODY_RESPONSE,
+        needs: chatBodyResponseSlots<'openaiResponsesCompact'>(),
+        provides: chatBodyResponseSlots<'openaiResponsesCompact'>(),
       },
     },
     generate: {
-      space: gatewayCoreSpaces.openaiResponses,
       request: {
-        provides: { payload: required },
+        provides: { payload: required<CanonicalOpenAIResponsesPayload>() },
       },
-      response: {
-        needs: CHAT_BODY_RESPONSE,
-        provides: CHAT_BODY_RESPONSE,
-      },
+      response: chatTranslatedResponseEdge<'openaiResponsesCompact', 'openaiResponses'>(),
     },
   },
   execute: async (req, scope) => {

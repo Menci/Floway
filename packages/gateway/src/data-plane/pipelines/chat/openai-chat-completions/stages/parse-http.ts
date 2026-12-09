@@ -1,44 +1,39 @@
-import { gatewayHttpSpaces } from '../../../common/index.ts';
-import { required } from '@floway-dev/pipeline';
+import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
+import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   isJsonObject,
   openaiErrorBody,
+  type HttpRequestBody,
   type OpenAIErrorExtra,
+  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 const badRequestResponse = (
   message: string,
   extra?: OpenAIErrorExtra,
-) => ({
-  'inbound.http.head': {
-    status: 400,
-    headers: [['content-type', 'application/json']] as const,
-  },
-  'inbound.http.body': {
-    kind: 'json' as const,
-    value: openaiErrorBody(message, 'invalid_request_error', extra),
-  },
-});
+) => jsonErrorHttpResponse(400, openaiErrorBody(message, 'invalid_request_error', extra));
 
-export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatCompletions.stage.step({
+export const parseOpenAIChatCompletionsHttpStage = defineStep({
   name: 'gateway:openai-chat-completions:parse-http',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.url': required,
-      'inbound.http.method': required,
-      'inbound.http.body': required,
+      'inbound.http.url': required<string>(),
+      'inbound.http.method': required<string>(),
+      'inbound.http.body': required<HttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      delivery: required,
-      modelId: required,
-      payload: required,
+      delivery: required<{ readonly stream: boolean; readonly includeUsageChunk: boolean }>(),
+      modelId: required<string>(),
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
   },
   shortCircuit: {
-    'inbound.http.head': required,
-    'inbound.http.body': required,
+    'inbound.http.head': required<HttpResponseHead>(),
+    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
   },
   execute: async (req, scope) => {
     const {

@@ -1,18 +1,16 @@
 import { SidecarDomain } from './sidecar-codec.ts';
 import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body.ts';
-import {
-  gatewayCoreSpaces,
-  type GatewayCoreAttemptOutput,
-  type GatewayCoreOutput,
-  type GatewayServices,
+import type {
+  GatewayCoreAttemptOutput,
+  GatewayCoreOutput,
+  GatewayServices,
 } from '../../../common/space.ts';
-import { CHAT_BODY_RESPONSE, type ChatTargetApi } from '../space.ts';
+import type { ChatTargetApi } from '../space.ts';
 import {
   carryResources,
   err,
   headersToPlainEntries,
   ok,
-  required,
   transformStream,
   type Result,
   type StageScope,
@@ -36,62 +34,6 @@ import type {
   UpstreamStreamError,
   UpstreamStreamEvent,
 } from '@floway-dev/upstream';
-
-const translateEdges = Object.freeze({
-  anthropicMessages: {
-    space: gatewayCoreSpaces.anthropicMessages,
-    request: {
-      provides: {
-        payload: required,
-        anthropicBeta: required,
-      },
-    },
-    response: {
-      needs: CHAT_BODY_RESPONSE,
-      provides: CHAT_BODY_RESPONSE,
-    },
-  },
-  geminiGenerateContent: {
-    space: gatewayCoreSpaces.geminiGenerateContent,
-    request: {
-      provides: {
-        payload: required,
-      },
-    },
-    response: {
-      needs: CHAT_BODY_RESPONSE,
-      provides: CHAT_BODY_RESPONSE,
-    },
-  },
-  openaiChatCompletions: {
-    space: gatewayCoreSpaces.openaiChatCompletions,
-    request: {
-      provides: {
-        payload: required,
-      },
-    },
-    response: {
-      needs: CHAT_BODY_RESPONSE,
-      provides: CHAT_BODY_RESPONSE,
-    },
-  },
-  openaiResponses: {
-    space: gatewayCoreSpaces.openaiResponses,
-    request: {
-      provides: {
-        payload: required,
-      },
-    },
-    response: {
-      needs: CHAT_BODY_RESPONSE,
-      provides: CHAT_BODY_RESPONSE,
-    },
-  },
-} as const);
-
-export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
-  targetOp: TargetOp,
-): (typeof translateEdges)[TargetOp] => translateEdges[targetOp];
 
 export interface PairwiseTranslationOptions<
   SourceOp extends ChatTargetApi,

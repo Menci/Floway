@@ -46,7 +46,7 @@ export interface UpstreamServices {
 // identical value primitives. Upstreams that inspect inbound client headers
 // declare `'inbound.http.headers': required` alongside `UPSTREAM_REQUEST`;
 // other upstreams declare `UPSTREAM_REQUEST` directly.
-export interface UpstreamBaseRequest {
+interface UpstreamBaseRequest {
   'inbound.http.headers': HttpHeaders;
   'outbound.http.url': string;
   'outbound.http.method': string;
@@ -56,28 +56,18 @@ export interface UpstreamBaseRequest {
   model: UpstreamModel;
 }
 
-export interface UpstreamBaseResponse {
+interface UpstreamBaseResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.body': Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
 }
 
-export const upstreamBaseSpace = defineSpace<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
->();
-
-export interface UpstreamOpBaseRequest<Op extends UpstreamOp> extends UpstreamBaseRequest {
-  payload: UpstreamOpMap[Op]['request']['payload'];
-}
-
-export type UpstreamRequest<Op extends UpstreamOp> =
-  UpstreamOpBaseRequest<Op>
+type UpstreamRequest<Op extends UpstreamOp> =
+  UpstreamBaseRequest
   & UpstreamOpMap[Op]['request'];
 
-export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
+interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
 
@@ -115,7 +105,7 @@ export type UpstreamPipelineMap = {
   readonly [Op in UpstreamOp]?: UpstreamPipeline<Op, UpstreamServices>;
 };
 
-export type UpstreamOpSpaceMap = {
+type UpstreamOpSpaceMap = {
   readonly [Op in UpstreamOp]: Space<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
 };
 
@@ -136,17 +126,3 @@ export const upstreamOpSpaces: UpstreamOpSpaceMap = Object.freeze({
   decision: defineSpace<UpstreamRequest<'decision'>, UpstreamResponse<'decision'>, UpstreamServices>(),
   alphaSearch: defineSpace<UpstreamRequest<'alphaSearch'>, UpstreamResponse<'alphaSearch'>, UpstreamServices>(),
 });
-
-const asDomainBaseSpace = <BaseReq, BaseRes>() =>
-  <Req extends BaseReq, Res extends BaseRes>(
-    space: Space<Req, Res, UpstreamServices>,
-  ): Space<BaseReq, BaseRes, UpstreamServices> =>
-    space as unknown as Space<BaseReq, BaseRes, UpstreamServices>;
-
-// Returns the existing `upstreamOpSpaces[op]` singleton typed with the uniform
-// `UpstreamOpBaseRequest<Op>` key set so op-generic stages bind directly to the
-// centralized domain Space while `Op` remains uninstantiated.
-export const upstreamOpSpace = <Op extends UpstreamOp>(
-  op: Op,
-): Space<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
-  asDomainBaseSpace<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>>()(upstreamOpSpaces[op]);

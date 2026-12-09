@@ -4,11 +4,10 @@ import { tokenUsage } from '../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEncodeScalarHttpStage,
-  createEnterCoreStage,
+  createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -16,6 +15,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -35,8 +35,8 @@ const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null =>
   return typeof promptTokens === 'number' ? tokenUsage({ input: promptTokens }) : null;
 };
 
-const encodeOpenAIEmbeddingsHttpStage = createEncodeScalarHttpStage('openaiEmbeddings', {
-  bodyEncoding: 'json',
+const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
+  name: 'gateway:openai-embeddings:encode-http',
 });
 
 export const createOpenAIEmbeddingsEntry = (
@@ -46,7 +46,7 @@ export const createOpenAIEmbeddingsEntry = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('openaiEmbeddings', {
+      createResolveCandidatesStage({
         kind: 'embedding',
         supports: candidate => candidate.model.endpoints.openaiEmbeddings !== undefined,
         missingModelError: modelId =>
@@ -54,7 +54,7 @@ export const createOpenAIEmbeddingsEntry = (
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the /embeddings endpoint.`),
       }),
-      createRunFailoverStage('openaiEmbeddings'),
+      runFailoverStage,
       createRecordMeteringStage('openaiEmbeddings', {
         operation: 'embeddings',
         usage: {
@@ -75,7 +75,7 @@ export const createOpenAIEmbeddingsEntry = (
     stages: [
       parseOpenAIEmbeddingsHttpStage,
       encodeOpenAIEmbeddingsHttpStage,
-      createEnterCoreStage('openaiEmbeddings').to({ core }),
+      enterCoreStage.to({ core }),
     ],
   }));
 };

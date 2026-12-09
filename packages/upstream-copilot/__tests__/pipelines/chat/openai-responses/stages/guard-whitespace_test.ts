@@ -2,7 +2,14 @@ import { describe, expect, test } from 'vitest';
 
 import { MAX_CONSECUTIVE_WHITESPACE } from '../../../../../src/pipelines/chat/common/lib/whitespace-overflow.ts';
 import { copilotOpenAIResponsesGuardWhitespaceStage } from '../../../../../src/pipelines/chat/openai-responses/stages/guard-whitespace.ts';
-import { carryResources, createStream, ok, type Result } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  createStream,
+  defineTerminal,
+  ok,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
   runPipeline,
@@ -14,6 +21,10 @@ import {
   UPSTREAM_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -26,9 +37,12 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         copilotOpenAIResponsesGuardWhitespaceStage,
-        upstreamOpSpaces.openaiResponses.stage.terminal({
+        defineTerminal({
           name: 'test:emit-overflow',
-          response: UPSTREAM_PIPELINE_RESPONSE,
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+          },
           execute: async (_req, scope) => {
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
               yield ok({

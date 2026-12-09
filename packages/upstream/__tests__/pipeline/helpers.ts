@@ -13,7 +13,7 @@ import {
   type Pipeline,
   type required,
   type Space,
-  type Tail,
+  type SpaceTail,
 } from '@floway-dev/pipeline';
 
 export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> = {}): UpstreamRuntimeRepo => ({
@@ -120,7 +120,7 @@ export const runTerminalStage = async <
   const ResSpec extends ExactSpec<Res, ResSpec>,
 >(options: {
   readonly space: Space<Req, Res, S>;
-  readonly stage: Tail<Req, Res, S>;
+  readonly stage: SpaceTail<Req, Res, S>;
   readonly requestSpec: ReqSpec;
   readonly responseSpec: ResSpec;
   readonly request: PickSpec<Req, ReqSpec>;

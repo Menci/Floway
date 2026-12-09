@@ -1,31 +1,37 @@
 import {
-  gatewayHttpBaseSpace,
-  INBOUND_HTTP_REQUEST,
-  INBOUND_HTTP_RESPONSE,
+  jsonErrorHttpResponse,
+  type GatewayServices,
 } from '../../../common/index.ts';
 import { geminiGenerateContentRpcErrorPayload } from '../lib/encode-http.ts';
 import { parseGeminiGenerateContentUrl } from '../lib/parse-http.ts';
+import {
+  defineBranch,
+  required,
+  service,
+} from '@floway-dev/pipeline';
+import type { SseWritableFrame } from '@floway-dev/protocols/common';
+import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
-export const routeGeminiGenerateContentActionStage = gatewayHttpBaseSpace.stage.branch({
+export const routeGeminiGenerateContentActionStage = defineBranch({
   name: 'gateway:gemini-generate-content:route-action',
-  request: INBOUND_HTTP_REQUEST,
-  shortCircuit: INBOUND_HTTP_RESPONSE,
+  services: service<GatewayServices>(),
+  request: {
+    'inbound.http.url': required<string>(),
+  },
+  shortCircuit: {
+    'inbound.http.head': required<HttpResponseHead>(),
+    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+  },
   to: {
-    generate: { response: { needs: INBOUND_HTTP_RESPONSE } },
-    countTokens: { response: { needs: INBOUND_HTTP_RESPONSE } },
+    generate: {},
+    countTokens: {},
   },
   execute: async (req, scope) => {
     const parsed = parseGeminiGenerateContentUrl(req['inbound.http.url']);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       const payload = geminiGenerateContentRpcErrorPayload(parsed.status, parsed.message);
-      return {
-        'inbound.http.head': {
-          status: payload.error.code,
-          headers: [['content-type', 'application/json']],
-        },
-        'inbound.http.body': { kind: 'json', value: payload },
-      };
+      return jsonErrorHttpResponse(payload.error.code, payload);
     }
     if (parsed.value.action === 'countTokens') {
       return await scope.to.countTokens(req);
@@ -35,12 +41,6 @@ export const routeGeminiGenerateContentActionStage = gatewayHttpBaseSpace.stage.
     }
     scope.services.dump?.error('gateway');
     const payload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${parsed.value.action}`);
-    return {
-      'inbound.http.head': {
-        status: payload.error.code,
-        headers: [['content-type', 'application/json']],
-      },
-      'inbound.http.body': { kind: 'json', value: payload },
-    };
+    return jsonErrorHttpResponse(payload.error.code, payload);
   },
 });

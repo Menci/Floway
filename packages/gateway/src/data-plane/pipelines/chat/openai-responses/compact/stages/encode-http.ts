@@ -1,21 +1,33 @@
-import { renderOperationErrorResponse } from '../../../../common/lib/errors.ts';
-import { jsonResponseHeaders } from '../../../../common/lib/http-encode.ts';
-import { gatewayHttpSpaces } from '../../../../common/space.ts';
+import {
+  jsonHttpBody,
+  jsonResponseHeaders,
+  renderOperationErrorResponse,
+  type GatewayServices,
+} from '../../../../common/index.ts';
 import { completeOpenAIResponsesCompaction } from '../../lib/compact.ts';
-import { wrapNonJsonOpenAIResponsesError } from '../../space.ts';
-import { required } from '@floway-dev/pipeline';
+import { wrapNonJsonOpenAIResponsesError } from '../../lib/encode-http.ts';
+import { defineStep, required, service, type Result } from '@floway-dev/pipeline';
+import type { SseWritableFrame } from '@floway-dev/protocols/common';
+import type {
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
-export const encodeCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.stage.step({
+export const encodeCompactHttpStage = defineStep({
   name: 'gateway:openai-responses-compact:encode-http',
+  services: service<GatewayServices>(),
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
     provides: {
-      'inbound.http.head': required,
-      'inbound.http.body': required,
+      'inbound.http.head': required<HttpResponseHead>(),
+      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
     },
   },
   execute: async (req, scope) => {
@@ -53,7 +65,7 @@ export const encodeCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.s
         status: upstreamHead.status,
         headers: jsonResponseHeaders(upstreamHead),
       },
-      'inbound.http.body': { kind: 'json', value: completed },
+      'inbound.http.body': jsonHttpBody(completed),
     };
   },
 });

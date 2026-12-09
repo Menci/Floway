@@ -1,4 +1,3 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { applyRulesToOpenAIChatCompletions } from '../../common/index.ts';
 import {
   applyOpenAIChatRoleCompatibility,
@@ -9,36 +8,46 @@ import {
 } from '../lib/shape.ts';
 import {
   carryResources,
+  defineStep,
   ok,
   optional,
   required,
   transformStream,
   type Result,
 } from '@floway-dev/pipeline';
+import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,
+  type OpenAIChatCompletionsPayloadEx,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
+  type UpstreamModel,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
-export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiChatCompletions.stage.step({
+export const shapeOpenAIChatCompletionsEgressStage = defineStep({
   name: 'gateway:openai-chat-completions:shape-egress',
   request: {
     needs: {
-      model: required,
-      aliasRules: optional,
-      payload: required,
+      model: required<UpstreamModel>(),
+      aliasRules: optional<AliasRules>(),
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
     provides: {
-      payload: required,
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+    },
+    provides: {
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+    },
   },
   execute: async (req, scope) => {
     const flags = req.model.enabledFlags;

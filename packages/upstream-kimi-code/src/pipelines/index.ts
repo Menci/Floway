@@ -9,14 +9,12 @@ import {
   kimiCodeMapOpenAIResponsesStreamStage,
 } from './stages/map-stream.ts';
 import {
-  kimiCodeSelectAnthropicMessagesCountTokensModelStage,
-  kimiCodeSelectAnthropicMessagesModelStage,
-  kimiCodeSelectOpenAIChatCompletionsModelStage,
-  kimiCodeSelectOpenAIResponsesModelStage,
+  kimiCodeSelectAnthropicModelStage,
+  kimiCodeSelectOpenAIModelStage,
 } from './stages/select-model.ts';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import {
-  attachAnthropicBetaHeaderStages,
+  attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   createPrepareRequestStage,
   readHttpResponseStage,
@@ -56,7 +54,7 @@ export const kimiCodePipelines = {
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      kimiCodeSelectOpenAIChatCompletionsModelStage,
+      kimiCodeSelectOpenAIModelStage,
       kimiCodeMapOpenAIChatCompletionsStreamStage,
       createPrepareRequestStage('openaiChatCompletions', {
         name: 'kimi-code:openai-chat-completions:prepare-request',
@@ -89,7 +87,7 @@ export const kimiCodePipelines = {
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      kimiCodeSelectOpenAIResponsesModelStage,
+      kimiCodeSelectOpenAIModelStage,
       kimiCodeMapOpenAIResponsesStreamStage,
       createPrepareRequestStage('openaiResponses', {
         name: 'kimi-code:openai-responses:prepare-request',
@@ -122,7 +120,7 @@ export const kimiCodePipelines = {
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      kimiCodeSelectAnthropicMessagesModelStage,
+      kimiCodeSelectAnthropicModelStage,
       kimiCodeMapAnthropicMessagesStreamStage,
       createPrepareRequestStage('anthropicMessages', {
         name: 'kimi-code:anthropic-messages:prepare-request',
@@ -143,7 +141,7 @@ export const kimiCodePipelines = {
           };
         },
       }),
-      attachAnthropicBetaHeaderStages.anthropicMessages,
+      attachAnthropicBetaHeaderStage,
       kimiCodeArmProbesStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
       readHttpResponseStage,
@@ -155,7 +153,7 @@ export const kimiCodePipelines = {
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      kimiCodeSelectAnthropicMessagesCountTokensModelStage,
+      kimiCodeSelectAnthropicModelStage,
       createPrepareRequestStage('anthropicMessagesCountTokens', {
         name: 'kimi-code:anthropic-messages-count-tokens:prepare-request',
         prepare: ({ upstream, model, payload }) => {
@@ -174,7 +172,7 @@ export const kimiCodePipelines = {
           };
         },
       }),
-      attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens,
+      attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
       readHttpResponseStage,
       sendHttpStage,

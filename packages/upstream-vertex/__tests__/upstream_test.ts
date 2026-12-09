@@ -12,6 +12,7 @@ import { vertexPipelines } from '../src/pipelines/index.ts';
 import { vertexAuthenticateRequestStage } from '../src/pipelines/stages/authenticate-request.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError, type Fetcher } from '@floway-dev/http';
 import {
+  defineBranch,
   err,
   getHeader,
   isSecret,
@@ -35,13 +36,14 @@ import {
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
   upstreamOpSpaces,
   type HttpCapture,
   type HttpCaptureRequest,
   type UpstreamModel,
   type UpstreamModelConfig,
+  type UpstreamOpMap,
   type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 const MODELS: UpstreamModelConfig[] = [
@@ -368,9 +370,14 @@ describe('vertexUpstreamPlugin', () => {
     const { fetcher, api } = recordingFetcher(() => jsonResponse({ totalTokens: 5 }));
 
     const dispatchSpace = upstreamOpSpaces.geminiGenerateContentCountTokens;
-    const dispatchBranch = dispatchSpace.stage.branch({
+    const dispatchBranch = defineBranch({
       name: 'test:dispatch-with-inbound-headers',
-      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+      request: {
+        upstream: required<UpstreamSnapshot>(),
+        model: required<UpstreamModel>(),
+        payload: required<UpstreamOpMap['geminiGenerateContentCountTokens']['request']['payload']>(),
+        'inbound.http.headers': required<HttpHeaders>(),
+      },
       to: {
         vertex: {},
       },
@@ -509,7 +516,7 @@ describe('vertexUpstreamPlugin', () => {
     const childSignals: AbortSignal[] = [];
 
     const { response } = await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: vertexAuthenticateRequestStage,
       requestSpec: { upstream: required, 'outbound.http.headers': required },
       responseSpec: {

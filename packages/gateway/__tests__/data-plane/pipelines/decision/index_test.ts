@@ -14,7 +14,7 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../common/test-fixtures.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   encodeJsonBody,
@@ -35,6 +35,7 @@ import {
   UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
+  type UpstreamModel,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
   type UpstreamRecord,
@@ -95,10 +96,17 @@ const createMockDecisionPlugin = (
   const pipeline = space.compose('mock:decision', {
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
-    stages: [space.stage.terminal({
+    stages: [defineTerminal({
       name: 'mock:decision',
-      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      request: {
+        model: required<UpstreamModel>(),
+        payload: required<CanonicalDecisionRequest>(),
+      },
+      response: {
+        response: required<UpstreamPipelineResponse<'decision'>['response']>(),
+        'outbound.http.head': required<UpstreamPipelineResponse<'decision'>['outbound.http.head']>(),
+        'outbound.http.dialStartedAt': optional<number>(),
+      },
       execute: async req => ({
         'outbound.http.dialStartedAt': performance.now(),
         ...handler({

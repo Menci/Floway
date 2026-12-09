@@ -1,29 +1,39 @@
-import { gatewayCoreSpaces } from '../../../common/space.ts';
+import { openaiResponsesInputError } from '../lib/encode-http.ts';
 import { lowerStandaloneToolOutputContent } from '../lib/items.ts';
-import { openaiResponsesInputError, openaiResponsesTarget } from '../space.ts';
-import { required } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import { hasFlag } from '@floway-dev/upstream';
+import { openaiResponsesTarget } from '../lib/shape.ts';
+import { defineStep, required, type Result } from '@floway-dev/pipeline';
+import type {
+  CanonicalOpenAIResponsesInputItem,
+  CanonicalOpenAIResponsesPayload,
+} from '@floway-dev/protocols/openai-responses';
+import {
+  hasFlag,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamModel,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 // Lowers `function_call_output` items without `call_id` to `<external_{name}>`
 // user messages when the target is not OpenAI Responses or when
 // `openai-responses-standalone-tool-output-shim` is enabled.
 // https://github.com/openai/codex/blob/8011b92bc82d4cc1b6dc3f35c0cd28768c797c97/codex-rs/context-fragments/src/additional_context.rs#L35-L46
 // https://github.com/openai/codex/issues/42088
-export const standaloneToolOutputShimStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const standaloneToolOutputShimStage = defineStep({
   name: 'gateway:openai-responses:shim-standalone-tool-output',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTarget.pick(req.model.endpoints);

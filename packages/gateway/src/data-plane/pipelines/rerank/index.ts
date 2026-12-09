@@ -6,14 +6,14 @@ import { resolveRerankCandidatesStage } from './stages/resolve-candidates.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEncodeScalarHttpStage,
-  createEnterCoreStage,
-  createRunFailoverStage,
+  encodeBufferedHttpStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayHttpSpaces,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -25,10 +25,6 @@ import {
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-const encodeRerankHttpStage = createEncodeScalarHttpStage('rerank', {
-  bodyEncoding: 'buffered',
-});
-
 export const createRerankEntry = (
   sourceProtocol: RerankSourceProtocol,
   plugins: readonly UpstreamPlugin[],
@@ -38,7 +34,7 @@ export const createRerankEntry = (
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       resolveRerankCandidatesStage,
-      createRunFailoverStage('rerank'),
+      runFailoverStage,
       recordRerankMeteringStage,
       createDecodeRerankResponseStage(sourceProtocol),
       createDispatchUpstreamStage('rerank').to(buildUpstreamTargetsForOp(plugins, 'rerank')),
@@ -50,8 +46,8 @@ export const createRerankEntry = (
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       createParseRerankHttpStage(sourceProtocol),
-      encodeRerankHttpStage,
-      createEnterCoreStage('rerank').to({ core }),
+      encodeBufferedHttpStage,
+      enterCoreStage.to({ core }),
     ],
   }));
 };

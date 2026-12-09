@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  copilotAnthropicMessagesCountTokensNormalizeBetaStage,
-  copilotAnthropicMessagesNormalizeBetaStage,
-} from '../../../../../src/pipelines/chat/anthropic-messages/stages/normalize-beta.ts';
+import { copilotAnthropicMessagesNormalizeBetaStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/normalize-beta.ts';
 import { ok } from '@floway-dev/pipeline';
 import {
   runStepStageContract,
@@ -17,15 +14,14 @@ import {
   upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
-describe('Copilot Anthropic Messages normalize-beta stages', () => {
+describe('copilotAnthropicMessagesNormalizeBetaStage', () => {
   test('filters unsupported beta tokens and pairs required Copilot beta flags', async () => {
     expect(copilotAnthropicMessagesNormalizeBetaStage.name).toBe('copilot:anthropic-messages:normalize-beta');
-    expect(copilotAnthropicMessagesCountTokensNormalizeBetaStage.name).toBe('copilot:anthropic-messages-count-tokens:normalize-beta');
 
     let downstreamBeta: readonly string[] = [];
     await runStepStageContract({
       space: upstreamOpSpaces.anthropicMessagesCountTokens,
-      stage: copilotAnthropicMessagesCountTokensNormalizeBetaStage,
+      stage: copilotAnthropicMessagesNormalizeBetaStage,
       requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,

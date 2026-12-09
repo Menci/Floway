@@ -1,7 +1,7 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
 import {
   carryResources,
   createStream,
+  defineStep,
   getHeader,
   ok,
   required,
@@ -15,7 +15,14 @@ import {
   type AnthropicMessagesPayload,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 // Claude Code issues one-token probes (`Hi` for `/model` validation, `test` for
 // credential checks) that fail on OpenAI Responses (`max_output_tokens >= 16`).
@@ -45,18 +52,18 @@ export const isClaudeCodeProbe = (payload: AnthropicMessagesPayload, headers: Ht
   return prompt !== null && PROBE_PROMPTS.has(prompt);
 };
 
-export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.stage.step({
+export const answerClaudeCodeProbeStage = defineStep({
   name: 'gateway:anthropic-messages:answer-claude-code-probe',
   request: {
     needs: {
-      'inbound.http.headers': required,
-      model: required,
-      payload: required,
+      'inbound.http.headers': required<HttpHeaders>(),
+      model: required<UpstreamModel>(),
+      payload: required<AnthropicMessagesPayload>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
   },
   execute: async (req, scope) => {
     if (!isClaudeCodeProbe(req.payload, req['inbound.http.headers'])) {

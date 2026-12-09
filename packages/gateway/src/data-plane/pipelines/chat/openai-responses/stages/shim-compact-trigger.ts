@@ -1,5 +1,4 @@
-import { gatewayCoreSpaces } from '../../../common/space.ts';
-import { CHAT_BODY_RESPONSE } from '../../common/space.ts';
+import { chatBodyResponseSlots } from '../../common/index.ts';
 import {
   collectSummaryTurnFromStream,
   containsCompactionTrigger,
@@ -8,34 +7,44 @@ import {
   runSimulatedCompaction,
   syntheticStreamFromResult,
 } from '../lib/compact.ts';
-import { openaiResponsesTarget } from '../space.ts';
-import { carryResources, ok, required, type Result } from '@floway-dev/pipeline';
-import type { OpenAIResponsesResultEx } from '@floway-dev/protocols/openai-responses';
+import { openaiResponsesTarget } from '../lib/shape.ts';
+import {
+  carryResources,
+  defineStep,
+  ok,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesResultEx,
+} from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
   type HttpResponseHead,
   type HttpTransportFailure,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 // Mounted inside `openaiResponsesBody`: unconditionally expands portable
 // gateway-owned compaction containers, and handles `compaction_trigger`
 // RemoteCompactionV2 turns when the compact shim or compact-decrypt is active.
-export const compactTriggerShimStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const compactTriggerShimStage = defineStep({
   name: 'gateway:openai-responses:shim-compact-trigger',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   response: {
-    needs: CHAT_BODY_RESPONSE,
-    provides: CHAT_BODY_RESPONSE,
+    needs: chatBodyResponseSlots<'openaiResponses'>(),
+    provides: chatBodyResponseSlots<'openaiResponses'>(),
   },
-  shortCircuit: CHAT_BODY_RESPONSE,
+  shortCircuit: chatBodyResponseSlots<'openaiResponses'>(),
   execute: async (req, scope) => {
     const expanded = expandShimCompactionItems(req.payload);
     const expandedReq = expanded === req.payload ? req : { ...req, payload: expanded };

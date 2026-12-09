@@ -8,8 +8,17 @@ import {
   optional,
   required,
   type Pipeline,
+  type Result,
 } from '@floway-dev/pipeline';
-import type { UpstreamOpMap, UpstreamPlugin } from '@floway-dev/upstream';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOp,
+  UpstreamOperationError,
+  UpstreamOpMap,
+  UpstreamPlugin,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 export type { ChatTargetApi };
 
@@ -31,6 +40,20 @@ export const CHAT_BODY_RESPONSE = {
   'outbound.http.head': required,
   'outbound.http.dialStartedAt': optional,
 } as const;
+
+export const chatBodyResponseSlots = <Op extends UpstreamOp>() => ({
+  response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+  'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+  'outbound.http.dialStartedAt': optional<number>(),
+});
+
+export const chatTranslatedResponseEdge = <
+  SourceOp extends UpstreamOp,
+  TargetOp extends UpstreamOp,
+>() => ({
+  needs: chatBodyResponseSlots<TargetOp>(),
+  provides: chatBodyResponseSlots<SourceOp>(),
+});
 
 export type ChatBodyRequest<Op extends ChatTargetApi> =
   Pick<GatewayCoreBaseRequest, 'inbound.http.headers' | 'upstream' | 'model'>

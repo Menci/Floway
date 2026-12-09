@@ -3,36 +3,21 @@ import {
   selectKimiCodeOpenAIModel,
 } from '../../model-selection.ts';
 import {
+  defineStep,
   optional,
   required,
-  type Step,
+  type Err,
+  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   protocolErrorResponse,
-  upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type OperationError,
   type UpstreamModel,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
 } from '@floway-dev/upstream';
-
-const SELECT_MODEL_REQUEST_SPEC = {
-  needs: {
-    model: required,
-    payload: required,
-  },
-  provides: {
-    model: required,
-  },
-} as const;
-
-const SELECT_MODEL_SHORT_CIRCUIT_SPEC = {
-  'outbound.http.head': required,
-  'outbound.http.dialStartedAt': optional,
-  response: required,
-} as const;
 
 const openAIBadRequest = (message: string) =>
   protocolErrorResponse<OpenAIErrorBody>(400, {
@@ -45,14 +30,22 @@ const anthropicBadRequest = (message: string) =>
     error: { type: 'invalid_request_error', message },
   });
 
-export const kimiCodeSelectOpenAIChatCompletionsModelStage: Step<
-  UpstreamRequest<'openaiChatCompletions'>,
-  UpstreamResponse<'openaiChatCompletions'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiChatCompletions.stage.step({
-  name: 'kimi-code:openai-chat-completions:select-model',
-  request: SELECT_MODEL_REQUEST_SPEC,
-  shortCircuit: SELECT_MODEL_SHORT_CIRCUIT_SPEC,
+export const kimiCodeSelectOpenAIModelStage = defineStep({
+  name: 'kimi-code:openai:select-model',
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<{ readonly service_tier?: string | null | undefined }>(),
+    },
+    provides: {
+      model: required<UpstreamModel>(),
+    },
+  },
+  shortCircuit: {
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    'outbound.http.dialStartedAt': optional<number>(),
+    response: required<Err<OperationError<OpenAIErrorBody>>>(),
+  },
   execute: async (req, scope) => {
     const selection = selectKimiCodeOpenAIModel(req.model, req.payload.service_tier);
     if (!selection.ok) return openAIBadRequest(selection.error);
@@ -61,46 +54,22 @@ export const kimiCodeSelectOpenAIChatCompletionsModelStage: Step<
   },
 });
 
-export const kimiCodeSelectOpenAIResponsesModelStage: Step<
-  UpstreamRequest<'openaiResponses'>,
-  UpstreamResponse<'openaiResponses'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiResponses.stage.step({
-  name: 'kimi-code:openai-responses:select-model',
-  request: SELECT_MODEL_REQUEST_SPEC,
-  shortCircuit: SELECT_MODEL_SHORT_CIRCUIT_SPEC,
-  execute: async (req, scope) => {
-    const selection = selectKimiCodeOpenAIModel(req.model, req.payload.service_tier);
-    if (!selection.ok) return openAIBadRequest(selection.error);
-    const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
-    return await scope.next({ ...req, model: resolvedModel });
+export const kimiCodeSelectAnthropicModelStage = defineStep({
+  name: 'kimi-code:anthropic:select-model',
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<{ readonly speed?: unknown }>(),
+    },
+    provides: {
+      model: required<UpstreamModel>(),
+    },
   },
-});
-
-export const kimiCodeSelectAnthropicMessagesModelStage: Step<
-  UpstreamRequest<'anthropicMessages'>,
-  UpstreamResponse<'anthropicMessages'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessages.stage.step({
-  name: 'kimi-code:anthropic-messages:select-model',
-  request: SELECT_MODEL_REQUEST_SPEC,
-  shortCircuit: SELECT_MODEL_SHORT_CIRCUIT_SPEC,
-  execute: async (req, scope) => {
-    const selection = selectKimiCodeMessagesModel(req.model, req.payload.speed);
-    if (!selection.ok) return anthropicBadRequest(selection.error);
-    const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
-    return await scope.next({ ...req, model: resolvedModel });
+  shortCircuit: {
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    'outbound.http.dialStartedAt': optional<number>(),
+    response: required<Err<OperationError<AnthropicErrorBody>>>(),
   },
-});
-
-export const kimiCodeSelectAnthropicMessagesCountTokensModelStage: Step<
-  UpstreamRequest<'anthropicMessagesCountTokens'>,
-  UpstreamResponse<'anthropicMessagesCountTokens'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessagesCountTokens.stage.step({
-  name: 'kimi-code:anthropic-messages-count-tokens:select-model',
-  request: SELECT_MODEL_REQUEST_SPEC,
-  shortCircuit: SELECT_MODEL_SHORT_CIRCUIT_SPEC,
   execute: async (req, scope) => {
     const selection = selectKimiCodeMessagesModel(req.model, req.payload.speed);
     if (!selection.ok) return anthropicBadRequest(selection.error);

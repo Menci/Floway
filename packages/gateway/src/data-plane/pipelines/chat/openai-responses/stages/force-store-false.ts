@@ -1,16 +1,16 @@
-import { gatewayCoreSpaces } from '../../../common/space.ts';
-import { required } from '@floway-dev/pipeline';
-import { hasFlag } from '@floway-dev/upstream';
+import { defineStep, required } from '@floway-dev/pipeline';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { hasFlag, type UpstreamModel } from '@floway-dev/upstream';
 
-export const forceStoreFalseStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const forceStoreFalseStage = defineStep({
   name: 'gateway:openai-responses:force-store-false',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   execute: async (req, scope) => {

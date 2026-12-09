@@ -1,4 +1,4 @@
-import { openaiResponsesInputError } from '../space.ts';
+import { openaiResponsesInputError } from './encode-http.ts';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,

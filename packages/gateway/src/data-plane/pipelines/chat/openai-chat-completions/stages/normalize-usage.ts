@@ -1,7 +1,7 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { normalizeOpenAIChatUsageObject } from '../lib/usage.ts';
 import {
   carryResources,
+  defineStep,
   ok,
   required,
   transformStream,
@@ -13,22 +13,30 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
+  type UpstreamModel,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
+  type UpstreamSnapshot,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 // Runs in egress below metering and above `shape-egress` so billing,
 // translation, and client egress all observe canonical OpenAI usage chunks.
-export const normalizeOpenAIChatCompletionsUsageStage = gatewayCoreSpaces.openaiChatCompletions.stage.step({
+export const normalizeOpenAIChatCompletionsUsageStage = defineStep({
   name: 'gateway:openai-chat-completions:normalize-usage',
   request: {
     needs: {
-      upstream: required,
-      model: required,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+    },
+    provides: {
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+    },
   },
   execute: async (req, scope) => {
     const declaredExclusive = hasFlag(req.model.enabledFlags, 'usage-exclusive-cached-tokens');

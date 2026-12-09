@@ -1,16 +1,17 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { applyRulesToGeminiGenerateContent } from '../../common/index.ts';
-import { optional, required } from '@floway-dev/pipeline';
+import { defineStep, optional, required } from '@floway-dev/pipeline';
+import type { AliasRules } from '@floway-dev/protocols/common';
+import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 
-export const shapeGeminiGenerateContentEgressStage = gatewayCoreSpaces.geminiGenerateContent.stage.step({
+export const shapeGeminiGenerateContentEgressStage = defineStep({
   name: 'gateway:gemini-generate-content:shape-egress',
   request: {
     needs: {
-      aliasRules: optional,
-      payload: required,
+      aliasRules: optional<AliasRules>(),
+      payload: required<GeminiGenerateContentPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<GeminiGenerateContentPayload>(),
     },
   },
   execute: async (req, scope) => {

@@ -6,10 +6,9 @@ import type { UsageMeasurement } from '../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -18,6 +17,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   localApiError,
   requestOnlyUsageEntry,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -51,7 +51,7 @@ export const createOpenAIAudioTranscriptionsEntry = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('openaiAudioTranscriptions', {
+      createResolveCandidatesStage({
         kind: 'transcription',
         supports: candidate => candidate.model.endpoints.openaiAudioTranscriptions !== undefined,
         missingModelError: modelId =>
@@ -59,7 +59,7 @@ export const createOpenAIAudioTranscriptionsEntry = (
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the ${SOURCE_API} endpoint.`),
       }),
-      createRunFailoverStage('openaiAudioTranscriptions'),
+      runFailoverStage,
       createRecordMeteringStage('openaiAudioTranscriptions', {
         operation: 'audio_transcription',
         isInBandError: item => isOpenAIErrorPayload(item.event),
@@ -116,7 +116,7 @@ export const createOpenAIAudioTranscriptionsEntry = (
     stages: [
       parseOpenAIAudioTranscriptionsHttpStage,
       encodeOpenAIAudioTranscriptionsHttpStage,
-      createEnterCoreStage('openaiAudioTranscriptions').to({ core }),
+      enterCoreStage.to({ core }),
     ],
   }));
 };

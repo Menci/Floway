@@ -1,33 +1,25 @@
 import { parseCustomConfigFromSnapshot } from '../lib/config.ts';
 import {
+  defineStep,
   getHeaders,
   required,
   type HttpHeaderEntry,
-  type Step,
+  type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
-} from '@floway-dev/upstream';
+import type { UpstreamSnapshot } from '@floway-dev/upstream';
 
 // Evaluates operator ingress header rules in declared order, emitting
 // configured literals and allowlisted inbound headers as initial outbound headers.
-export const customFilterInboundHeadersStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+export const customFilterInboundHeadersStage = defineStep({
   name: 'custom:filter-inbound-headers',
   request: {
     needs: {
-      upstream: required,
-      'inbound.http.headers': required,
+      upstream: required<UpstreamSnapshot>(),
+      'inbound.http.headers': required<HttpHeaders>(),
     },
     consumes: ['inbound.http.headers'],
     provides: {
-      'outbound.http.headers': required,
+      'outbound.http.headers': required<HttpHeaders>(),
     },
   },
   execute: async (req, scope) => {

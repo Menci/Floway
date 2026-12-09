@@ -4,21 +4,19 @@ import {
 } from '../../../../access-token.ts';
 import { ClaudeCodeOAuthSessionTerminatedError } from '../../../../auth/oauth.ts';
 import type { ClaudeCodeAccountCredential } from '../../../../state.ts';
-import {
-  claudeCodeSpace,
-  type ClaudeCodeRequest,
-  type ClaudeCodeResponse,
-} from '../../../space.ts';
 import { claudeCodeSynthetic503 } from '../lib/errors.ts';
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
+  defineStep,
   err,
   ok,
   optional,
   required,
+  service,
   setHeader,
+  type Err,
+  type HttpHeaders,
   type Result,
-  type Step,
 } from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import {
@@ -26,41 +24,42 @@ import {
   isOAuthTokenRateLimitError,
   rawErrorResponse,
   transportErrorResponse,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type OAuthDetach,
+  type OperationError,
   type OperationErrorResponse,
   type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Acquires a proxy-routed OAuth or setup-token bearer lease, attaches sealed
 // authorization headers, and performs one cache-invalidation retry when a
 // cached OAuth token returns 401 while reusing the already-prepared body.
-export const claudeCodeAuthenticateRequestStage: Step<
-  ClaudeCodeRequest,
-  ClaudeCodeResponse,
-  UpstreamServices
-> = claudeCodeSpace.stage.step({
+export const claudeCodeAuthenticateRequestStage = defineStep({
   name: 'claude-code:anthropic-messages:authenticate-request',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      upstream: required,
-      'outbound.http.headers': required,
-      'claudeCode.account': required,
+      upstream: required<UpstreamSnapshot>(),
+      'outbound.http.headers': required<HttpHeaders>(),
+      'claudeCode.account': required<ClaudeCodeAccountCredential>(),
     },
     consumes: ['claudeCode.account'],
     provides: {
-      'outbound.http.headers': required,
+      'outbound.http.headers': required<HttpHeaders>(),
     },
   },
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
+      response: required<Result<unknown, OperationError<AnthropicErrorBody>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
   },
   shortCircuit: {
-    response: required,
-    'outbound.http.head': required,
-    'outbound.http.dialStartedAt': optional,
+    response: required<Err<OperationError<AnthropicErrorBody>>>(),
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     const { 'claudeCode.account': account, ...nextReq } = req;

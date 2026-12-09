@@ -1,32 +1,27 @@
 import { restoreChatGPTResponsesOutput } from '../../../../responses-output.ts';
 import {
   carryResources,
+  defineStep,
   ok,
   required,
   transformStream,
-  type Step,
+  type Result,
 } from '@floway-dev/pipeline';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+import type {
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 // Reconstructs closed `output_item.done` items omitted from terminal Codex
 // `response.{completed,incomplete,failed}` snapshots.
-export const chatgptRestoreResponsesOutputStage: Step<
-  UpstreamRequest<'openaiResponses'>,
-  UpstreamResponse<'openaiResponses'>,
-  UpstreamServices
-> = upstreamOpSpaces.openaiResponses.stage.step({
+export const chatgptRestoreResponsesOutputStage = defineStep({
   name: 'chatgpt:openai-responses:restore-responses-output',
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {

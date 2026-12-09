@@ -1,4 +1,5 @@
-import { openaiResponsesInputError, openaiResponsesTarget } from '../space.ts';
+import { openaiResponsesInputError } from './encode-http.ts';
+import { openaiResponsesTarget } from './shape.ts';
 import {
   buildCustomToolInputSchema,
   unwrapCustomToolInput,

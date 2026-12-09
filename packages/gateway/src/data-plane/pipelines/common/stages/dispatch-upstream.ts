@@ -1,19 +1,29 @@
-import { gatewayCoreSpace } from '../space.ts';
-import { dynamic, required } from '@floway-dev/pipeline';
+import {
+  defineBranch,
+  dynamic,
+  optional,
+  required,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
 import {
   protocolErrorResponse,
   UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
-  UPSTREAM_REQUEST,
-  upstreamOpSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamModel,
   type UpstreamOp,
+  type UpstreamOperationError,
+  type UpstreamOpMap,
   type UpstreamPipeline,
   type UpstreamPlugin,
   type UpstreamProtocolError,
+  type UpstreamProtocolResponse,
   type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const buildUpstreamTargetsForOp = <Op extends UpstreamOp>(
@@ -71,20 +81,25 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
 ) => {
   const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:dispatch-upstream`;
 
-  return gatewayCoreSpace(op).stage.branch({
+  return defineBranch({
     name: stageName,
     request: {
-      ...UPSTREAM_REQUEST,
-      'inbound.http.headers': required,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
+      payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+      'inbound.http.headers': required<HttpHeaders>(),
     },
     shortCircuit: {
-      'outbound.http.head': required,
-      response: required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
     },
     to: dynamic({
-      space: upstreamOpSpace(op),
       response: {
-        needs: UPSTREAM_PIPELINE_RESPONSE,
+        needs: {
+          response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
       },
     }),
     execute: async (req, scope) => {

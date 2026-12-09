@@ -1,23 +1,36 @@
-import { gatewayCoreSpaces } from '../../../common/space.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../lib/usage.ts';
-import { carryResources, ok, required, transformStream, type Result } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  defineStep,
+  ok,
+  required,
+  transformStream,
+  type Result,
+} from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, type UpstreamStreamError } from '@floway-dev/upstream';
+import {
+  hasFlag,
+  type UpstreamModel,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
+  type UpstreamSnapshot,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
-export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const normalizeUsageStage = defineStep({
   name: 'gateway:openai-responses:normalize-usage',
   request: {
     needs: {
-      upstream: required,
-      model: required,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {

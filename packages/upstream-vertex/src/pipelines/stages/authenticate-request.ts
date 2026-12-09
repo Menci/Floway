@@ -9,27 +9,25 @@ import {
 import { parseVertexUpstreamSnapshot } from '../lib/config.ts';
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
+  defineStep,
   err,
   headersFromWebHeaders,
   ok,
   optional,
   required,
   secret,
+  service,
   setHeader,
   type HttpHeaders,
   type Result,
   type StageScope,
-  type Step,
 } from '@floway-dev/pipeline';
 import type { SseReadableFrame } from '@floway-dev/protocols/common';
 import {
   abortedHttpTransportFailure,
-  upstreamBaseSpace,
   type HttpResponseBody,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -62,7 +60,7 @@ type AcquireLeaseResult =
 const acquireLease = async (
   upstream: UpstreamSnapshot,
   credentials: VertexCredentials,
-  scope: StageScope<UpstreamServices>,
+  scope: Pick<StageScope<UpstreamServices>, 'services' | 'signal' | 'detach' | 'log'>,
   forceRefresh: boolean,
 ): Promise<AcquireLeaseResult> => {
   const dialStartedAt = performance.now();
@@ -120,30 +118,32 @@ const acquireLease = async (
   }
 };
 
-// Mounts between protocol response decoding and `readHttpResponseStage` on
-// `upstreamBaseSpace` so auth retries inspect `outbound.http.head` directly
-// and token-exchange failures flow through the standard response decoder.
-export const vertexAuthenticateRequestStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+// Mounts between protocol response decoding and `readHttpResponseStage` so auth
+// retries inspect `outbound.http.head` directly and token-exchange failures flow
+// through the standard response decoder.
+export const vertexAuthenticateRequestStage = defineStep({
   name: 'vertex:authenticate-request',
+  services: service<UpstreamServices>(),
   request: {
-    needs: { upstream: required, 'outbound.http.headers': required },
-    provides: { 'outbound.http.headers': required },
+    needs: {
+      upstream: required<UpstreamSnapshot>(),
+      'outbound.http.headers': required<HttpHeaders>(),
+    },
+    provides: {
+      'outbound.http.headers': required<HttpHeaders>(),
+    },
   },
   response: {
     needs: {
-      'outbound.http.head': required,
-      'outbound.http.body': optional,
-      'outbound.http.dialStartedAt': optional,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
+      'outbound.http.dialStartedAt': optional<number>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    'outbound.http.body': optional,
-    'outbound.http.dialStartedAt': optional,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
+    'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {

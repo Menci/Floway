@@ -1,19 +1,18 @@
 import { createOpenAIResponsesCompactEntry } from './compact/index.ts';
 import { analyzeOpenAIResponsesAffinity } from './lib/affinity.ts';
-import { openaiResponsesPanicResponse } from './lib/encode-http.ts';
-import { billableUsageFromOpenAIResponsesEvent } from './lib/usage.ts';
 import {
   openaiResponsesMissingModelError,
+  openaiResponsesPanicResponse,
   openaiResponsesRoutingUnavailableError,
-  openaiResponsesTarget,
   openaiResponsesUnsupportedModelError,
-} from './space.ts';
+} from './lib/encode-http.ts';
+import { openaiResponsesTarget } from './lib/shape.ts';
+import { billableUsageFromOpenAIResponsesEvent } from './lib/usage.ts';
 import { openaiResponsesAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { applyAliasRulesStage } from './stages/apply-alias-rules.ts';
 import { applyRoleCompatibilityStage } from './stages/apply-role-compatibility.ts';
 import { disableReasoningOnForcedToolChoiceStage } from './stages/disable-reasoning-on-forced-tool-choice.ts';
 import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
-import { enterOpenAIResponsesBodyStage } from './stages/enter-body.ts';
 import { forceStoreFalseStage } from './stages/force-store-false.ts';
 import { openaiResponsesHttpSessionStage } from './stages/manage-session.ts';
 import { normalizeAssistantInputStage } from './stages/normalize-assistant-input.ts';
@@ -45,10 +44,10 @@ import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts'
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -66,6 +65,7 @@ import {
   CHAT_BODY_RESPONSE,
   createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
+  enterChatBodyStage,
   isOpenAIResponsesFirstOutputToken,
   type ChatBodyDeps,
   type ChatBodyPipeline,
@@ -193,7 +193,7 @@ export const createOpenAIResponsesEntries = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('openaiResponses', {
+      createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
         missingModelError: openaiResponsesMissingModelError,
@@ -207,7 +207,7 @@ export const createOpenAIResponsesEntries = (
       createRunChatFailoverStage('openaiResponses'),
       openaiResponsesAffinityEgressStage,
       serializeStreamItemsStage,
-      enterOpenAIResponsesBodyStage.to({ body }),
+      enterChatBodyStage.to({ body }),
     ],
   });
 
@@ -218,7 +218,7 @@ export const createOpenAIResponsesEntries = (
       parseOpenAIResponsesHttpStage,
       encodeOpenAIResponsesHttpStage,
       openaiResponsesHttpSessionStage,
-      createEnterCoreStage('openaiResponses').to({ core: httpCore }),
+      enterCoreStage.to({ core: httpCore }),
     ],
   });
 

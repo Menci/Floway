@@ -1,10 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  kimiCodeSelectAnthropicMessagesCountTokensModelStage,
-  kimiCodeSelectAnthropicMessagesModelStage,
-  kimiCodeSelectOpenAIChatCompletionsModelStage,
-  kimiCodeSelectOpenAIResponsesModelStage,
+  kimiCodeSelectAnthropicModelStage,
+  kimiCodeSelectOpenAIModelStage,
 } from '../../../src/pipelines/stages/select-model.ts';
 import { err, ok } from '@floway-dev/pipeline';
 import {
@@ -21,9 +19,8 @@ import {
 } from '@floway-dev/upstream';
 
 describe('Kimi Code select-model stages', () => {
-  test('OpenAI select-model stages update model for downstream and short-circuit 400 on fast-only mismatch', async () => {
-    expect(kimiCodeSelectOpenAIChatCompletionsModelStage.name).toBe('kimi-code:openai-chat-completions:select-model');
-    expect(kimiCodeSelectOpenAIResponsesModelStage.name).toBe('kimi-code:openai-responses:select-model');
+  test('OpenAI select-model stage updates model for downstream and short-circuits 400 on fast-only mismatch', async () => {
+    expect(kimiCodeSelectOpenAIModelStage.name).toBe('kimi-code:openai:select-model');
 
     const dualModel = stubUpstreamModel({
       id: 'kimi-k3.1-pro',
@@ -33,7 +30,7 @@ describe('Kimi Code select-model stages', () => {
     let downstreamModelId: string | undefined;
     await runStepStageContract({
       space: upstreamOpSpaces.openaiChatCompletions,
-      stage: kimiCodeSelectOpenAIChatCompletionsModelStage,
+      stage: kimiCodeSelectOpenAIModelStage,
       requestSpec: UPSTREAM_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: UPSTREAM_REQUEST,
@@ -64,7 +61,7 @@ describe('Kimi Code select-model stages', () => {
     let calledNext = false;
     const shortRes = await runStepStageContract({
       space: upstreamOpSpaces.openaiResponses,
-      stage: kimiCodeSelectOpenAIResponsesModelStage,
+      stage: kimiCodeSelectOpenAIModelStage,
       requestSpec: UPSTREAM_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: UPSTREAM_REQUEST,
@@ -94,9 +91,8 @@ describe('Kimi Code select-model stages', () => {
     }
   });
 
-  test('Anthropic select-model stages resolve speed lane and reject unsupported fast requests with Anthropic 400', async () => {
-    expect(kimiCodeSelectAnthropicMessagesModelStage.name).toBe('kimi-code:anthropic-messages:select-model');
-    expect(kimiCodeSelectAnthropicMessagesCountTokensModelStage.name).toBe('kimi-code:anthropic-messages-count-tokens:select-model');
+  test('Anthropic select-model stage resolves speed lane and rejects unsupported fast requests with Anthropic 400', async () => {
+    expect(kimiCodeSelectAnthropicModelStage.name).toBe('kimi-code:anthropic:select-model');
 
     const dualModel = stubUpstreamModel({
       id: 'kimi-k3.1-pro',
@@ -106,7 +102,7 @@ describe('Kimi Code select-model stages', () => {
     let downstreamModelId: string | undefined;
     await runStepStageContract({
       space: upstreamOpSpaces.anthropicMessagesCountTokens,
-      stage: kimiCodeSelectAnthropicMessagesCountTokensModelStage,
+      stage: kimiCodeSelectAnthropicModelStage,
       requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,
@@ -138,7 +134,7 @@ describe('Kimi Code select-model stages', () => {
     let calledNext = false;
     const rejectedRes = await runStepStageContract({
       space: upstreamOpSpaces.anthropicMessages,
-      stage: kimiCodeSelectAnthropicMessagesModelStage,
+      stage: kimiCodeSelectAnthropicModelStage,
       requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,

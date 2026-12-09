@@ -6,6 +6,7 @@ import {
   createHostScope,
   createStream,
   defineSpace,
+  defineTerminal,
   deleteHeader,
   err,
   filterHeaders,
@@ -21,7 +22,7 @@ import {
   setHeader,
   unwrapSecret,
 } from '../src/index.ts';
-import type { HttpHeaders, LogEntry, Result, Stream } from '../src/index.ts';
+import type { HttpHeaders, LogEntry, Result, Secret, Stream } from '../src/index.ts';
 import { isResult } from '../src/result.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
@@ -50,9 +51,12 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     const uncarried = compile(space.compose('ok-uncarried-rejects', {
       request: {},
       response: { direct: required, nested: required },
-      stages: [space.stage.terminal({
+      stages: [defineTerminal({
         name: 'emit-uncarried',
-        response: { direct: required, nested: required },
+        response: {
+          direct: required<Result<Stream<string, never>, string>>(),
+          nested: required<Result<{ readonly stream: Stream<string, never> }, string>>(),
+        },
         execute: async (_req, scope) => {
           const directStream = createStream<Result<string, never>>(scope, () => (async function* () {
             yield ok('direct-item');
@@ -79,9 +83,12 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     const compiled = compile(space.compose('ok-resource-carry', {
       request: {},
       response: { direct: required, nested: required },
-      stages: [space.stage.terminal({
+      stages: [defineTerminal({
         name: 'emit-streams',
-        response: { direct: required, nested: required },
+        response: {
+          direct: required<Result<Stream<string, never>, string>>(),
+          nested: required<Result<{ readonly stream: Stream<string, never> }, string>>(),
+        },
         execute: async (_req, scope) => {
           const directStream = createStream<Result<string, never>>(scope, () => (async function* () {
             yield ok('direct-item');
@@ -198,10 +205,10 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     const cyclicNode: Record<string, unknown> = { label: 'loop' };
     cyclicNode.self = cyclicNode;
 
-    const tail = space.stage.terminal({
+    const tail = defineTerminal({
       name: 'logger-stage',
-      request: { token: required },
-      response: { ok: required },
+      request: { token: required<Secret<string>>() },
+      response: { ok: required<boolean>() },
       execute: async (req, scope) => {
         scope.log.info('handling request', {
           token: req.token,

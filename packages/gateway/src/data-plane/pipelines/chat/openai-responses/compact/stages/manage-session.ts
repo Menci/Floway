@@ -1,32 +1,40 @@
-import { gatewayHttpSpaces } from '../../../../common/space.ts';
+import type { GatewayServices } from '../../../../common/space.ts';
 import { createOpenAIResponsesResponseId } from '../../lib/items.ts';
 import {
   persistCompactionOutput,
   prepareSessionInput,
 } from '../../lib/session.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { defineStep, ok, required, service, type Result } from '@floway-dev/pipeline';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
-export const openaiResponsesCompactSessionStage = gatewayHttpSpaces.openaiResponsesCompact.stage.step({
+export const openaiResponsesCompactSessionStage = defineStep({
   name: 'gateway:openai-responses-compact:manage-session',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
   },
   execute: async (req, scope) => {
     const originalPayload = req.payload;

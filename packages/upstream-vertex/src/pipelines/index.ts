@@ -11,7 +11,7 @@ import { openAIModelField, stripModelField, VERTEX_ANTHROPIC_VERSION } from './l
 import { vertexAuthenticateRequestStage } from './stages/authenticate-request.ts';
 import type { HttpHeaders } from '@floway-dev/pipeline';
 import {
-  attachAnthropicBetaHeaderStages,
+  attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   createPrepareRequestStage,
   readHttpResponseStage,
@@ -86,7 +86,7 @@ export const vertexPipelines = {
           },
         };
       }),
-      attachAnthropicBetaHeaderStages.anthropicMessages,
+      attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
       vertexAuthenticateRequestStage,
       readHttpResponseStage,
@@ -116,7 +116,7 @@ export const vertexPipelines = {
             },
           };
         }),
-        attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens,
+        attachAnthropicBetaHeaderStage,
         createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
         vertexAuthenticateRequestStage,
         readHttpResponseStage,

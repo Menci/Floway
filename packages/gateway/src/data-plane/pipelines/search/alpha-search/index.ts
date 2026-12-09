@@ -4,19 +4,19 @@ import {
   type AlphaSearchSubRequestOutput,
 } from './lib/schema.ts';
 import { encodeAlphaSearchHttpStage } from './stages/encode-http.ts';
-import { enterAlphaSearchCoreStage } from './stages/enter-core.ts';
 import { parseAlphaSearchHttpStage } from './stages/parse-http.ts';
 import { resolveAlphaSearchSubRequestStage } from './stages/resolve-sub-request.ts';
 import { routeAlphaSearchCoreStage } from './stages/route-search.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createRunFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -41,7 +41,7 @@ export const createAlphaSearchSubRequestEntry = (
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       resolveAlphaSearchSubRequestStage,
-      createRunFailoverStage('alphaSearch'),
+      runFailoverStage,
       createDispatchUpstreamStage('alphaSearch').to(
         buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
       ),
@@ -56,7 +56,7 @@ export const createAlphaSearchEntry = (
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       routeAlphaSearchCoreStage,
-      createRunFailoverStage('alphaSearch'),
+      runFailoverStage,
       createDispatchUpstreamStage('alphaSearch').to(
         buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
       ),
@@ -69,7 +69,7 @@ export const createAlphaSearchEntry = (
     stages: [
       parseAlphaSearchHttpStage,
       encodeAlphaSearchHttpStage,
-      enterAlphaSearchCoreStage.to({ core }),
+      enterCoreStage.to({ core }),
     ],
   }));
 };

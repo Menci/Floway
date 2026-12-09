@@ -5,6 +5,8 @@ import {
   compile,
   createHostScope,
   defineSpace,
+  defineStep,
+  defineTerminal,
   required,
 } from '../../src/index.ts';
 import type { BackgroundErrorSource, Resource } from '../../src/index.ts';
@@ -27,14 +29,14 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     const abortedCandidates: string[] = [];
     const disposed: string[] = [];
 
-    const failover = space.stage.step({
+    const failover = defineStep({
       name: 'failover',
       request: {
-        needs: { candidates: required },
-        provides: { candidate: required },
+        needs: { candidates: required<readonly string[]>() },
+        provides: { candidate: required<string>() },
         consumes: ['candidates'],
       },
-      response: { needs: { outcome: required, bundle: required } },
+      response: { needs: { outcome: required<PrimaryOutcome>(), bundle: required<SideBundle>() } },
       execute: async (req, scope) => {
         const { candidates, ...rest } = req;
         for (let i = 0; i < candidates.length; i += 1) {
@@ -50,10 +52,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const provider = space.stage.terminal({
+    const provider = defineTerminal({
       name: 'provider',
-      request: { candidate: required },
-      response: { outcome: required, bundle: required },
+      request: { candidate: required<string>() },
+      response: { outcome: required<PrimaryOutcome>(), bundle: required<SideBundle>() },
       execute: async (req, scope) => {
         const primary = scope.createResource({
           setup: ({ scope: childScope, control }) => ({
@@ -129,14 +131,14 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       { status: number; body: string }
     >();
 
-    const authRetry = space.stage.step({
+    const authRetry = defineStep({
       name: 'auth-retry',
       request: {
-        needs: { token: required, mode: required },
-        provides: { token: required },
+        needs: { token: required<string>(), mode: required<'retry-ok' | 'refresh-429'>() },
+        provides: { token: required<string>() },
       },
-      response: { needs: { status: required } },
-      shortCircuit: { status: required, body: required },
+      response: { needs: { status: required<number>() } },
+      shortCircuit: { status: required<number>(), body: required<string>() },
       execute: async (req, scope) => {
         const firstCall = scope.next(req);
         const firstRes = await firstCall;
@@ -150,10 +152,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const httpEnd = space.stage.terminal({
+    const httpEnd = defineTerminal({
       name: 'http-end',
-      request: { token: required },
-      response: { status: required, body: required },
+      request: { token: required<string>() },
+      response: { status: required<number>(), body: required<string>() },
       execute: async req => (
         req.token === 'expired'
           ? { status: 401, body: 'unauthorized' }
@@ -187,10 +189,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     let releaseFast!: () => void;
     const fastGate = new Promise<void>(resolve => { releaseFast = resolve; });
 
-    const ioEnd = space.stage.terminal({
+    const ioEnd = defineTerminal({
       name: 'fake-io',
-      request: { mode: required },
-      response: { ok: required },
+      request: { mode: required<'hang' | 'fast'>() },
+      response: { ok: required<boolean>() },
       execute: async (req, scope) => {
         observedSignal = scope.signal;
         const onAbort = (): void => {};
@@ -260,8 +262,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
   });
 
   it('separates per-direction same-named keys, restricts discard() to Resources, and handles cancel(call) across pending, fulfilled, and already-rejected states', async () => {
+    type CancelAction = 'pending-panic' | 'pending-late-resource' | 'rejected';
     // Same key name `payload` has string type in request and number type in response.
-    const space = defineSpace<{ payload: string; action: 'pending-panic' | 'pending-late-resource' | 'rejected' }, { payload: number }>();
+    const space = defineSpace<{ payload: string; action: CancelAction }, { payload: number }>();
 
     const latePanic = new Error('late-pending-panic', { cause: 'io-reset' });
     let releasePending!: () => void;
@@ -269,14 +272,14 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     let lateResourceDisposed = false;
 
     const childSpace = defineSpace<
-      { action: 'pending-panic' | 'pending-late-resource' | 'rejected' },
+      { action: CancelAction },
       { payload: number; lateResource?: Resource<number> }
     >();
 
-    const childEnd = childSpace.stage.terminal({
+    const childEnd = defineTerminal({
       name: 'child-end',
-      request: { action: required },
-      response: { payload: required, lateResource: required },
+      request: { action: required<CancelAction>() },
+      response: { payload: required<number>(), lateResource: required<Resource<number>>() },
       execute: async (req, scope) => {
         if (req.action === 'rejected') throw new Error('immediate-reject');
         await pendingGate;
@@ -299,10 +302,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       stages: [childEnd],
     }));
 
-    const driver = space.stage.terminal({
+    const driver = defineTerminal({
       name: 'driver',
-      request: { payload: required, action: required },
-      response: { payload: required },
+      request: { payload: required<string>(), action: required<CancelAction>() },
+      response: { payload: required<number>() },
       execute: async (req, scope) => {
         const sub = scope.run(childCompiled, { action: req.action }, {});
         expect(Object.getPrototypeOf(sub)).toBe(Promise.prototype);
@@ -389,9 +392,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
   it('surfaces unawaited rejection on non-cancelled calls via native unhandledRejection', async () => {
     const space = defineSpace<Record<never, never>, { ok: boolean }>();
     const boom = new Error('unawaited-native-rejection');
-    const failing = space.stage.terminal({
+    const failing = defineTerminal({
       name: 'failing',
-      response: { ok: required },
+      response: { ok: required<boolean>() },
       execute: async () => { throw boom; },
     });
     const compiled = compile(space.compose('failing', { request: {}, response: { ok: required }, stages: [failing] }));
@@ -420,10 +423,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     const subCompiled = compile(space.compose('sub', {
       request: { bug: required },
       response: { ok: required },
-      stages: [space.stage.terminal({
+      stages: [defineTerminal({
         name: 'sub-end',
-        request: { bug: required },
-        response: { ok: required },
+        request: { bug: required<string>() },
+        response: { ok: required<boolean>() },
         execute: async req => {
           if (req.bug === 'rejected') throw new Error('sub-fail');
           if (req.bug === 'pending') await new Promise(resolve => setTimeout(resolve, 20));
@@ -432,10 +435,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       })],
     }));
 
-    const leakyStep = space.stage.step({
+    const leakyStep = defineStep({
       name: 'leaky-step',
-      request: { needs: { bug: required } },
-      response: { needs: { ok: required } },
+      request: { needs: { bug: required<string>() } },
+      response: { needs: { ok: required<boolean>() } },
       execute: async (req, scope) => {
         if (req.bug === 'two-continuations') {
           await scope.next(req);
@@ -465,10 +468,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const end = space.stage.terminal({
+    const end = defineTerminal({
       name: 'end',
-      request: { bug: required },
-      response: { ok: required },
+      request: { bug: required<string>() },
+      response: { ok: required<boolean>() },
       execute: async req => {
         if (req.bug === 'uncancelled-rejected') throw new Error('child-err');
         if (req.bug === 'uncancelled-pending') await new Promise(resolve => setTimeout(resolve, 5));

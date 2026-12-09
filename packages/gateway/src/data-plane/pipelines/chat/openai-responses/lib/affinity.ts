@@ -1,6 +1,5 @@
 import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
-import type { GatewayServices } from '../../../common/space.ts';
 import {
   affinityIdentityOf,
   candidateSatisfiesAffinityIdentity,
@@ -349,8 +348,8 @@ const createNaturalItemWrapper = (options: AffinityEgressOptions) => {
   return { wrapItem, wrapResult };
 };
 
-export const wrapOpenAIResponsesAffinityStream = (
-  scope: StageScope<GatewayServices>,
+export const wrapOpenAIResponsesAffinityStream = <S>(
+  scope: StageScope<S>,
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>

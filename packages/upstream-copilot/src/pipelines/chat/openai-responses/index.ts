@@ -5,10 +5,7 @@ import {
   stripImageGenerationFromPayload,
   stripServiceTier,
 } from './lib/payload.ts';
-import {
-  copilotOpenAIResponsesCompactCompressImagesStage,
-  copilotOpenAIResponsesCompressImagesStage,
-} from './stages/compress-images.ts';
+import { copilotOpenAIResponsesCompressImagesStage } from './stages/compress-images.ts';
 import { copilotOpenAIResponsesGuardWhitespaceStage } from './stages/guard-whitespace.ts';
 import {
   copilotOpenAIResponsesCompactItemIdMembraneStage,
@@ -77,7 +74,7 @@ export const copilotOpenAIResponsesCompactPipeline = upstreamOpSpaces.openaiResp
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotOpenAIResponsesCompactSelectVariantStage,
-    copilotOpenAIResponsesCompactCompressImagesStage,
+    copilotOpenAIResponsesCompressImagesStage,
     copilotOpenAIResponsesCompactItemIdMembraneStage,
     createPrepareRequestStage('openaiResponsesCompact', {
       name: 'copilot:openai-responses-compact:prepare-request',

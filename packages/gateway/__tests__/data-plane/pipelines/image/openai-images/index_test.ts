@@ -20,7 +20,7 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../../common/test-fixtures.ts';
-import { createHostScope, ok, required } from '@floway-dev/pipeline';
+import { createHostScope, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
@@ -86,10 +86,16 @@ const createMockImagesPlugin = (handlers: {
     : genSpace.compose('mock:images-generations', {
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
-        stages: [genSpace.stage.terminal({
+        stages: [defineTerminal({
           name: 'mock:images-generations',
-          request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-          response: UPSTREAM_PIPELINE_RESPONSE,
+          request: {
+            payload: required<UpstreamOpMap['openaiImagesGenerations']['request']['payload']>(),
+          },
+          response: {
+            response: required<UpstreamPipelineResponse<'openaiImagesGenerations'>['response']>(),
+            'outbound.http.head': required<UpstreamPipelineResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
+            'outbound.http.dialStartedAt': optional<number>(),
+          },
           execute: async req => ({
             'outbound.http.dialStartedAt': performance.now(),
             ...handlers.generations!(req.payload),
@@ -102,10 +108,16 @@ const createMockImagesPlugin = (handlers: {
     : editSpace.compose('mock:images-edits', {
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
-        stages: [editSpace.stage.terminal({
+        stages: [defineTerminal({
           name: 'mock:images-edits',
-          request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-          response: UPSTREAM_PIPELINE_RESPONSE,
+          request: {
+            payload: required<OpenAIImagesEditsRequest>(),
+          },
+          response: {
+            response: required<UpstreamPipelineResponse<'openaiImagesEdits'>['response']>(),
+            'outbound.http.head': required<UpstreamPipelineResponse<'openaiImagesEdits'>['outbound.http.head']>(),
+            'outbound.http.dialStartedAt': optional<number>(),
+          },
           execute: async req => ({
             'outbound.http.dialStartedAt': performance.now(),
             ...handlers.edits!(req.payload),

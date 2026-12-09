@@ -1,12 +1,27 @@
 import { toInternalDebugError } from '../../../shared/internal-error.ts';
-import { rerankCoreSpace, type RerankUsage } from '../space.ts';
-import { err, ok, optional, required } from '@floway-dev/pipeline';
+import type { RerankUsage } from '../space.ts';
+import {
+  defineStep,
+  err,
+  ok,
+  optional,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
 import {
   parseRerankResponse,
   parseRerankUsage,
   renderRerankResponse,
+  type CanonicalRerankRequest,
 } from '@floway-dev/protocols/rerank';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 // Inspects buffered upstream responses, extracts rerank usage into a typed
 // response field, and performs cross-dialect response translation below
@@ -14,23 +29,23 @@ import {
 // upstream errors so performance settles as failed while any already-parsed
 // upstream usage is still billed.
 export const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =>
-  rerankCoreSpace.stage.step({
+  defineStep({
     name: `gateway:rerank:${sourceProtocol}:decode-response`,
     request: {
       needs: {
-        model: required,
-        payload: required,
+        model: required<UpstreamModel>(),
+        payload: required<CanonicalRerankRequest>(),
       },
     },
     response: {
       needs: {
-        response: required,
-        'outbound.http.head': required,
+        response: required<Result<UpstreamProtocolResponse<'rerank'>, UpstreamOperationError<'rerank'>>>(),
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       },
       provides: {
-        'outbound.http.head': required,
-        response: required,
-        rerankUsage: optional,
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        response: required<Result<UpstreamProtocolResponse<'rerank'>, UpstreamOperationError<'rerank'>>>(),
+        rerankUsage: optional<RerankUsage>(),
       },
     },
     execute: async (req, scope) => {

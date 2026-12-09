@@ -1,16 +1,17 @@
-import { gatewayCoreSpaces } from '../../../common/space.ts';
 import { applyRulesToOpenAIResponses } from '../../common/lib/alias-rules.ts';
-import { optional, required } from '@floway-dev/pipeline';
+import { defineStep, optional, required } from '@floway-dev/pipeline';
+import type { AliasRules } from '@floway-dev/protocols/common';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-export const applyAliasRulesStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const applyAliasRulesStage = defineStep({
   name: 'gateway:openai-responses:apply-alias-rules',
   request: {
     needs: {
-      aliasRules: optional,
-      payload: required,
+      aliasRules: optional<AliasRules>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   execute: async (req, scope) => {

@@ -6,35 +6,37 @@ import { uuidV7 } from '../../../../ids.ts';
 import {
   buildCodexWireHeaders,
   trimHeader,
+  type ChatGPTActiveAccount,
   type ChatGPTRequestIdentity,
 } from '../../../common/lib/codex-request.ts';
-import { chatgptOpSpaces, type ChatGPTOpRequest } from '../../../space.ts';
-import { required, type Step } from '@floway-dev/pipeline';
-import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import {
+  defineStep,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 export const CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS = [
   'x-codex-turn-metadata',
 ] as const;
 
 // Pure synchronous `/codex/alpha/search` wire projection.
-export const chatgptAlphaSearchPrepareRequestStage: Step<
-  ChatGPTOpRequest<'alphaSearch'>,
-  UpstreamResponse<'alphaSearch'>,
-  UpstreamServices
-> = chatgptOpSpaces.alphaSearch.stage.step({
+export const chatgptAlphaSearchPrepareRequestStage = defineStep({
   name: 'chatgpt:alpha-search:prepare-request',
   request: {
     needs: {
-      model: required,
-      payload: required,
-      'chatgpt.account': required,
-      'outbound.http.headers': required,
+      model: required<UpstreamModel>(),
+      payload: required<OpenAIAlphaSearchPayload>(),
+      'chatgpt.account': required<ChatGPTActiveAccount>(),
+      'outbound.http.headers': required<HttpHeaders>(),
     },
     provides: {
-      'outbound.http.url': required,
-      'outbound.http.method': required,
-      'outbound.http.headers': required,
-      'outbound.http.body': required,
+      'outbound.http.url': required<string>(),
+      'outbound.http.method': required<string>(),
+      'outbound.http.headers': required<HttpHeaders>(),
+      'outbound.http.body': required<HttpRequestBody>(),
     },
   },
   execute: async (req, scope) => {

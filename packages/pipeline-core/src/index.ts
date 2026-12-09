@@ -1,6 +1,14 @@
 export { compile } from './graph/compile.ts';
 export { defineSpace } from './graph/space.ts';
-export type { Branch, DynamicBranch, Space, StageFactory, StaticBranch } from './graph/types.ts';
+export { defineBranch, defineStep, defineTerminal } from './graph/stage.ts';
+export type {
+  DynamicBranch,
+  Space,
+  SpaceBranch,
+  SpaceStep,
+  SpaceTail,
+  StaticBranch,
+} from './graph/types.ts';
 export type { LogEntry, Logger, LogLevel, LogSink } from './log.ts';
 export { carryResources, isResource } from './resource.ts';
 export type {
@@ -19,15 +27,18 @@ export type {
   Scope,
   StageScope,
 } from './scope.ts';
-export { dynamic, optional, required } from './spec.ts';
+export { dynamic, optional, required, service } from './spec.ts';
 export type {
   CompiledPipeline,
   KeySpec,
+  OptionalSlot,
   PassthroughRequest,
   PassthroughResponse,
   PickSpec,
   Pipeline,
   PipelineTarget,
+  RequiredSlot,
+  ServiceMarker,
   Step,
   Tail,
 } from './spec.ts';

@@ -1,26 +1,44 @@
-import { enumerateModelCandidates } from '../../../upstreams/resolution.ts';
 import {
-  gatewayCoreSpaces,
+  enumerateModelCandidates,
+  type GatewayModelCandidate,
+} from '../../../upstreams/resolution.ts';
+import {
   localApiError,
+  type GatewayServices,
 } from '../../common/index.ts';
-import { required } from '@floway-dev/pipeline';
-import { rerankRequestIncompatibility } from '@floway-dev/protocols/rerank';
+import {
+  defineStep,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import {
+  rerankRequestIncompatibility,
+  type CanonicalRerankRequest,
+} from '@floway-dev/protocols/rerank';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
-export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step({
+export const resolveRerankCandidatesStage = defineStep({
   name: 'gateway:rerank:resolve-candidates',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      modelId: required,
-      payload: required,
+      modelId: required<string>(),
+      payload: required<CanonicalRerankRequest>(),
     },
     consumes: ['modelId'],
     provides: {
-      candidates: required,
+      candidates: required<readonly GatewayModelCandidate[]>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'rerank'>, UpstreamOperationError<'rerank'>>>(),
   },
   execute: async (req, scope) => {
     const { modelId: model, ...rest } = req;

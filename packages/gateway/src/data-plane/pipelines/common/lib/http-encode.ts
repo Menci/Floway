@@ -1,6 +1,6 @@
 import { filterResponseHeaders, protocolErrorResponse } from './errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
-import type { GatewayServices } from '../space.ts';
+import type { GatewayServices, InboundHttpResponse } from '../space.ts';
 import {
   err,
   getHeader,
@@ -16,6 +16,7 @@ import {
 import {
   isJsonMediaType,
   openaiErrorBody,
+  type BufferedHttpBody,
   type OpenAIErrorBody,
   type OpenAIErrorExtra,
   type SseWritableFrame,
@@ -29,6 +30,24 @@ import {
 } from '@floway-dev/upstream';
 
 export { sseHttpBody };
+
+export const jsonHttpBody = (
+  value: unknown,
+): Extract<BufferedHttpBody, { readonly kind: 'json' }> => ({
+  kind: 'json',
+  value,
+});
+
+export const jsonErrorHttpResponse = (
+  status: number,
+  value: unknown,
+): InboundHttpResponse => ({
+  'inbound.http.head': {
+    status,
+    headers: [['content-type', 'application/json']],
+  },
+  'inbound.http.body': jsonHttpBody(value),
+});
 
 export const INBOUND_HTTP_REQUEST = {
   'inbound.http.url': required,

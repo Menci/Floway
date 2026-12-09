@@ -12,7 +12,7 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '../helpers.ts';
-import { required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { defineTerminal, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 describe('createPrepareRequestStage', () => {
@@ -39,13 +39,13 @@ describe('createPrepareRequestStage', () => {
       response: {},
       stages: [
         defaultNamed,
-        upstreamOpSpaces.openaiEmbeddings.stage.terminal({
+        defineTerminal({
           name: 'test:capture-closed',
           request: {
-            'outbound.http.url': required,
-            'outbound.http.method': required,
-            'outbound.http.headers': required,
-            'outbound.http.body': required,
+            'outbound.http.url': required<string>(),
+            'outbound.http.method': required<string>(),
+            'outbound.http.headers': required<HttpHeaders>(),
+            'outbound.http.body': required<HttpRequestBody>(),
           },
           response: {},
           execute: async req => {
@@ -96,10 +96,10 @@ describe('createPrepareRequestStage', () => {
       stages: [
         createFilterInboundHeadersStage({ allow: ['x-trace-id'] }),
         openPrepare,
-        upstreamOpSpaces.openaiEmbeddings.stage.terminal({
+        defineTerminal({
           name: 'test:capture-open',
           request: {
-            'outbound.http.headers': required,
+            'outbound.http.headers': required<HttpHeaders>(),
           },
           response: {},
           execute: async req => {

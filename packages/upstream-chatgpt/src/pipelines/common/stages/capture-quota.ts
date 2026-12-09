@@ -5,33 +5,32 @@ import {
   putChatGPTQuota,
 } from '../../../quota.ts';
 import {
+  defineStep,
   headersToPlainEntries,
   required,
-  type Step,
+  service,
+  type Result,
 } from '@floway-dev/pipeline';
-import {
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamServices,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Passively parses `x-codex-*` quota headers on 2xx and 429 responses and
 // persists snapshots via detached background work when readings are present.
-export const chatgptCaptureQuotaStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+export const chatgptCaptureQuotaStage = defineStep({
   name: 'chatgpt:capture-quota',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      upstream: required,
+      upstream: required<UpstreamSnapshot>(),
     },
   },
   response: {
     needs: {
-      'outbound.http.head': required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {

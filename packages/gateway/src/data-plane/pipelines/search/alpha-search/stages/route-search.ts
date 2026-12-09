@@ -8,14 +8,29 @@ import {
   UnsupportedLocalWebSearchFeatureError,
   type WebSearchFilters,
 } from '../../../../tools/web-search/operations.ts';
-import { gatewayCoreSpaces } from '../../../common/index.ts';
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   resolvePassthroughCandidates,
   searchModelNotFoundError,
 } from '../lib/passthrough.ts';
 import type { AlphaSearchSubRequestOutput } from '../lib/schema.ts';
-import { filterHeaders, ok, required } from '@floway-dev/pipeline';
+import {
+  defineStep,
+  filterHeaders,
+  ok,
+  required,
+  service,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): WebSearchFilters => {
   const filters: WebSearchFilters = {
@@ -43,22 +58,23 @@ const jsonOkResponse = (body: Record<string, unknown>): AlphaSearchSubRequestOut
   response: ok({ kind: 'json', value: body }),
 });
 
-export const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.step({
+export const routeAlphaSearchCoreStage = defineStep({
   name: 'gateway:alpha-search:route-search',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.headers': required,
-      payload: required,
+      'inbound.http.headers': required<HttpHeaders>(),
+      payload: required<OpenAIAlphaSearchPayload>(),
     },
     provides: {
-      'inbound.http.headers': required,
-      candidates: required,
-      payload: required,
+      'inbound.http.headers': required<HttpHeaders>(),
+      candidates: required<readonly GatewayModelCandidate[]>(),
+      payload: required<OpenAIAlphaSearchPayload>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>>(),
   },
   execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();

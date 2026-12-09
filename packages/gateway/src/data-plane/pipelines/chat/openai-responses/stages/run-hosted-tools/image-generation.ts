@@ -10,16 +10,14 @@ import type {
   HostedToolSlotReturn,
 } from './index.ts';
 import { sleep } from '../../../../../../shared/sleep.ts';
-import { isAbortedUpstreamStreamError } from '../../../../common/lib/http-encode.ts';
+import { isAbortedUpstreamStreamError } from '../../../../common/index.ts';
+import { upstreamStreamErrorMessage } from '../../lib/encode-http.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
 } from '../../lib/external-image-fetcher.ts';
-import {
-  openaiResponsesTarget,
-  upstreamStreamErrorMessage,
-} from '../../space.ts';
+import { openaiResponsesTarget } from '../../lib/shape.ts';
 import {
   getHeader,
   isStream,

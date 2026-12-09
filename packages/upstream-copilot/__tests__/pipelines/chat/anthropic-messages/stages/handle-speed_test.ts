@@ -1,8 +1,18 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesHandleSpeedStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/handle-speed.ts';
-import { carryResources, createStream, ok, type Result } from '@floway-dev/pipeline';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import {
+  carryResources,
+  createStream,
+  defineTerminal,
+  ok,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
+import type {
+  AnthropicMessagesPayload,
+  AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import {
   runPipeline,
   stubUpstreamModel,
@@ -13,6 +23,10 @@ import {
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -26,10 +40,15 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         copilotAnthropicMessagesHandleSpeedStage,
-        upstreamOpSpaces.anthropicMessages.stage.terminal({
+        defineTerminal({
           name: 'test:emit-messages',
-          request: UPSTREAM_ANTHROPIC_REQUEST,
-          response: UPSTREAM_PIPELINE_RESPONSE,
+          request: {
+            payload: required<AnthropicMessagesPayload>(),
+          },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+          },
           execute: async (req, scope) => {
             observedSpeed = req.payload.speed;
             const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {

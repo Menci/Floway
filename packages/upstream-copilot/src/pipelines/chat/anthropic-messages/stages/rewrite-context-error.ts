@@ -1,30 +1,27 @@
 import { rewriteAnthropicContextWindowError } from '../lib/payload.ts';
 import {
+  defineStep,
   err,
   required,
-  type Step,
+  type Result,
 } from '@floway-dev/pipeline';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
-export const copilotAnthropicMessagesRewriteContextErrorStage: Step<
-  UpstreamRequest<'anthropicMessages'>,
-  UpstreamResponse<'anthropicMessages'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessages.stage.step({
+export const copilotAnthropicMessagesRewriteContextErrorStage = defineStep({
   name: 'copilot:anthropic-messages:rewrite-context-error',
   response: {
     needs: {
-      'outbound.http.head': required,
-      response: required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
     },
     provides: {
-      'outbound.http.head': required,
-      response: required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
     },
   },
   execute: async (req, scope) => {

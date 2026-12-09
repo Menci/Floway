@@ -1,5 +1,11 @@
-import { gatewayHttpSpaces } from '../../../../common/index.ts';
-import { getHeader, required } from '@floway-dev/pipeline';
+import { jsonErrorHttpResponse, type GatewayServices } from '../../../../common/index.ts';
+import {
+  defineStep,
+  getHeader,
+  required,
+  service,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
 import {
   isBase64ImageDataUrl,
   isJsonMediaType,
@@ -7,12 +13,14 @@ import {
   isMultipartFormDataMediaType,
   openaiErrorBody,
   type HttpRequestBody,
+  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
   OpenAIImageEditReference,
   OpenAIImagesEditsRequest,
   OpenAIImagesEditsSource,
 } from '@floway-dev/protocols/openai-images';
+import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 const openaiImageEditSource = (value: unknown, path: string): OpenAIImagesEditsSource | string => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -118,36 +126,31 @@ const prepareMultipartOpenAIImagesEdit = (
   };
 };
 
-export const parseOpenAIImagesEditsHttpStage = gatewayHttpSpaces.openaiImagesEdits.stage.step({
+export const parseOpenAIImagesEditsHttpStage = defineStep({
   name: 'gateway:openai-images-edits:parse-http',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.url': required,
-      'inbound.http.method': required,
-      'inbound.http.headers': required,
-      'inbound.http.body': required,
+      'inbound.http.url': required<string>(),
+      'inbound.http.method': required<string>(),
+      'inbound.http.headers': required<HttpHeaders>(),
+      'inbound.http.body': required<HttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      modelId: required,
-      payload: required,
+      modelId: required<string>(),
+      payload: required<OpenAIImagesEditsRequest>(),
     },
   },
   shortCircuit: {
-    'inbound.http.head': required,
-    'inbound.http.body': required,
+    'inbound.http.head': required<HttpResponseHead>(),
+    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
   },
   execute: async (req, scope) => {
     const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
-      return {
-        'inbound.http.head': {
-          status: 400,
-          headers: [['content-type', 'application/json']] as [string, string][],
-        },
-        'inbound.http.body': { kind: 'json' as const, value: openaiErrorBody(message, 'api_error') },
-      };
+      return jsonErrorHttpResponse(400, openaiErrorBody(message, 'api_error'));
     };
 
     const contentType = getHeader(req['inbound.http.headers'], 'content-type');

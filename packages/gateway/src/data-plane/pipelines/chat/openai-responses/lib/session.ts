@@ -118,8 +118,8 @@ export const prepareSessionInput = async <
 // so each row commits before that frame is yielded. The response snapshot commits
 // separately before a successful terminal frame so an immediate follow-up turn
 // referencing `previous_response_id` always observes the committed snapshot.
-export const wrapOpenAIResponsesSessionOutputStream = (
-  scope: StageScope<GatewayServices>,
+export const wrapOpenAIResponsesSessionOutputStream = <S>(
+  scope: StageScope<S>,
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;

@@ -4,28 +4,44 @@ import {
   requestOnlyUsageEntry,
   telemetryIdentity,
   usageEntryFromTokenUsage,
+  type GatewayServices,
   type UsageEntry,
 } from '../../common/index.ts';
-import { decisionCoreSpace } from '../space.ts';
-import { optional, required } from '@floway-dev/pipeline';
+import type { DecisionMeasuredUsage } from '../space.ts';
+import {
+  defineStep,
+  optional,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 // Floway bills decision models on disjoint input and prompt-caching tokens;
 // responses without usage still settle a request-only usage entry alongside
 // performance telemetry.
-export const recordDecisionMeteringStage = decisionCoreSpace.stage.step({
+export const recordDecisionMeteringStage = defineStep({
   name: 'gateway:decision:record-metering',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      upstream: required,
-      model: required,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
     },
   },
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
-      'outbound.http.dialStartedAt': optional,
-      decisionUsage: optional,
+      response: required<Result<UpstreamProtocolResponse<'decision'>, UpstreamOperationError<'decision'>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      'outbound.http.dialStartedAt': optional<number>(),
+      decisionUsage: optional<DecisionMeasuredUsage>(),
     },
     consumes: ['decisionUsage'],
   },

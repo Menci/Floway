@@ -4,39 +4,36 @@ import {
 } from '../lib/payload.ts';
 import {
   carryResources,
+  defineStep,
   ok,
   required,
   transformStream,
-  type Step,
+  type Result,
 } from '@floway-dev/pipeline';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
-export const copilotAnthropicMessagesNormalizeThinkingStage: Step<
-  UpstreamRequest<'anthropicMessages'>,
-  UpstreamResponse<'anthropicMessages'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessages.stage.step({
+export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
   name: 'copilot:anthropic-messages:normalize-thinking',
   request: {
     needs: {
-      model: required,
-      payload: required,
+      model: required<UpstreamModel>(),
+      payload: required<AnthropicMessagesPayload>(),
     },
     provides: {
-      payload: required,
+      payload: required<AnthropicMessagesPayload>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
     },
   },
   execute: async (req, scope) => {

@@ -1,14 +1,13 @@
 import { parseBufferedHttpBody } from '../../http/body.ts';
-import type { HttpTransportFailure } from '../../http/types.ts';
-import { sseHttpBody } from '../http.ts';
+import type { HttpResponseHead, HttpTransportFailure } from '../../http/types.ts';
 import {
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
-} from '../space.ts';
+  sseHttpBody,
+  type HttpResponseBody,
+  type OutboundHttpRawResponse,
+} from '../http.ts';
 import {
   carryResources,
+  defineStep,
   err,
   getHeader,
   ok,
@@ -16,7 +15,6 @@ import {
   required,
   transformStream,
   type Result,
-  type Step,
 } from '@floway-dev/pipeline';
 import {
   decodeSSEFrames,
@@ -40,82 +38,81 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
 // HTTP response (`status` + `content-type`) and available decoders. Vendor
 // header quirks (such as missing SSE `content-type`) compose as upstream-owned
 // steps between `send-http` and `read-http-response`.
-export const readHttpResponseStage: Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =
-  upstreamBaseSpace.stage.step({
-    name: 'upstream:read-http-response',
-    response: {
-      needs: {
-        'outbound.http.raw': required,
-      },
-      consumes: ['outbound.http.raw'],
-      provides: {
-        'outbound.http.head': required,
-        'outbound.http.body': optional,
-      },
+export const readHttpResponseStage = defineStep({
+  name: 'upstream:read-http-response',
+  response: {
+    needs: {
+      'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>(),
     },
-    execute: async (req, scope) => {
-      const res = await scope.next(req);
-      const { 'outbound.http.raw': raw, ...rest } = res;
+    consumes: ['outbound.http.raw'],
+    provides: {
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
+    },
+  },
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { 'outbound.http.raw': raw, ...rest } = res;
 
-      if (!raw.ok) {
-        return {
-          ...rest,
-          'outbound.http.head': err(raw.error),
-        };
-      }
+    if (!raw.ok) {
+      return {
+        ...rest,
+        'outbound.http.head': err(raw.error),
+      };
+    }
 
-      const { head, body } = raw.value;
-      const contentType = getHeader(head.headers, 'content-type') ?? null;
-      const is2xx = head.status >= 200 && head.status < 300;
-      const isEventStream = is2xx && isEventStreamMediaType(contentType ?? '');
+    const { head, body } = raw.value;
+    const contentType = getHeader(head.headers, 'content-type') ?? null;
+    const is2xx = head.status >= 200 && head.status < 300;
+    const isEventStream = is2xx && isEventStreamMediaType(contentType ?? '');
 
-      if (body === null) {
-        return {
-          ...rest,
-          'outbound.http.head': ok(head),
-          'outbound.http.body': ok({ kind: 'none' }),
-        };
-      }
+    if (body === null) {
+      return {
+        ...rest,
+        'outbound.http.head': ok(head),
+        'outbound.http.body': ok({ kind: 'none' }),
+      };
+    }
 
-      if (isEventStream) {
-        const stream = transformStream<
-          Uint8Array,
-          HttpTransportFailure,
-          Result<SseReadableFrame, HttpTransportFailure>
-        >(scope, body, reader => decodeSSEFrames(reader));
-
-        return {
-          ...rest,
-          'outbound.http.head': ok(head),
-          'outbound.http.body': carryResources(ok(sseHttpBody(stream)), stream),
-        };
-      }
-
-      const reader = scope.open(body);
-      const chunks: Uint8Array[] = [];
-      let totalBytes = 0;
-      try {
-        for await (const chunk of reader) {
-          if (!chunk.ok) {
-            return {
-              ...rest,
-              'outbound.http.head': ok(head),
-              'outbound.http.body': err(chunk.error),
-            };
-          }
-          if (chunk.value.byteLength > 0) {
-            chunks.push(chunk.value);
-            totalBytes += chunk.value.byteLength;
-          }
-        }
-      } finally {
-        reader.discard();
-      }
+    if (isEventStream) {
+      const stream = transformStream<
+        Uint8Array,
+        HttpTransportFailure,
+        Result<SseReadableFrame, HttpTransportFailure>
+      >(scope, body, reader => decodeSSEFrames(reader));
 
       return {
         ...rest,
         'outbound.http.head': ok(head),
-        'outbound.http.body': ok(parseBufferedHttpBody(concatChunks(chunks, totalBytes), contentType)),
+        'outbound.http.body': carryResources(ok(sseHttpBody(stream)), stream),
       };
-    },
-  });
+    }
+
+    const reader = scope.open(body);
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      for await (const chunk of reader) {
+        if (!chunk.ok) {
+          return {
+            ...rest,
+            'outbound.http.head': ok(head),
+            'outbound.http.body': err(chunk.error),
+          };
+        }
+        if (chunk.value.byteLength > 0) {
+          chunks.push(chunk.value);
+          totalBytes += chunk.value.byteLength;
+        }
+      }
+    } finally {
+      reader.discard();
+    }
+
+    return {
+      ...rest,
+      'outbound.http.head': ok(head),
+      'outbound.http.body': ok(parseBufferedHttpBody(concatChunks(chunks, totalBytes), contentType)),
+    };
+  },
+});

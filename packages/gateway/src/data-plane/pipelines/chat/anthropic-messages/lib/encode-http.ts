@@ -115,12 +115,17 @@ export const internalAnthropicMessagesErrorPayload = (error: InternalDebugError)
 export const anthropicMessagesPanicResponse = (error: unknown): Response =>
   Response.json(internalAnthropicMessagesErrorPayload(toInternalDebugError(error)), { status: 502 });
 
+export const wrapNonJsonAnthropicMessagesError = (
+  text: string,
+  status: number,
+): AnthropicErrorBody => anthropicMessagesErrorBody(
+  'api_error',
+  text.trim() || `Upstream returned HTTP ${status}.`,
+);
+
 export const renderAnthropicMessagesError = (
   headResult: Result<HttpResponseHead, HttpTransportFailure>,
   error: OperationError<unknown>,
 ): RenderedHttpError => renderOperationErrorResponse(headResult, error, {
-  wrapNonJson: (text, status) => anthropicMessagesErrorBody(
-    'api_error',
-    text.trim() || `Upstream returned HTTP ${status}.`,
-  ),
+  wrapNonJson: wrapNonJsonAnthropicMessagesError,
 });

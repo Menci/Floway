@@ -1,22 +1,29 @@
 import {
   filterResponseHeaders,
-  gatewayHttpSpaces,
   renderOperationErrorResponse,
   wrapNonJsonApiError,
 } from '../../../common/index.ts';
-import { required } from '@floway-dev/pipeline';
+import { defineStep, required, type Result } from '@floway-dev/pipeline';
+import type { SseWritableFrame } from '@floway-dev/protocols/common';
+import type {
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
-export const encodeAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
+export const encodeAlphaSearchHttpStage = defineStep({
   name: 'gateway:alpha-search:encode-http',
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
+      response: required<Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
     provides: {
-      'inbound.http.head': required,
-      'inbound.http.body': required,
+      'inbound.http.head': required<HttpResponseHead>(),
+      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
     },
   },
   execute: async (req, scope) => {

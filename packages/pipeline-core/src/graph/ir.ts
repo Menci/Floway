@@ -1,4 +1,10 @@
-import { optional, required } from '../spec.ts';
+import {
+  optional,
+  OPTIONAL_SLOT,
+  required,
+  REQUIRED_SLOT,
+  SERVICE_MARKER,
+} from '../spec.ts';
 import type { NormalizedSpec, Pipeline, Presence } from '../spec.ts';
 
 export const EMPTY_SPEC: NormalizedSpec = new Map();
@@ -73,7 +79,6 @@ export interface CompiledPipelineInternal {
   readonly resolvedTargets: ReadonlyMap<PipelineInternal, ReadonlyMap<string, PipelineInternal>>;
 }
 
-export const knownSpaces = new WeakSet<object>();
 export const stepInternals = new WeakMap<object, StepInternal>();
 export const branchInternals = new WeakMap<object, BranchInternal>();
 export const tailInternals = new WeakMap<object, TailInternal>();
@@ -88,15 +93,40 @@ export const edgeForTarget = (
   targetKey: string,
 ): NormalizedBranchEdge => (edges.kind === 'named' ? edges.edges.get(targetKey)! : edges.edge);
 
-export const normalizeSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {
+export const validateServiceMarker = (rawServices: unknown, context: string): void => {
+  if (rawServices !== undefined && rawServices !== SERVICE_MARKER) {
+    throw new Error(`Invalid services marker in ${context}; call service<S>()`);
+  }
+};
+
+export const normalizeComposeSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {
   if (raw === undefined) return EMPTY_SPEC;
   const map = new Map<string, Presence>();
   for (const key of Object.keys(raw)) {
     const value = raw[key];
-    if (value !== required && value !== optional) {
+    if (value === required) {
+      map.set(key, required);
+    } else if (value === optional) {
+      map.set(key, optional);
+    } else {
       throw new Error(`Invalid presence marker for key "${key}" in ${context}`);
     }
-    map.set(key, value);
+  }
+  return map;
+};
+
+export const normalizeStageSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {
+  if (raw === undefined) return EMPTY_SPEC;
+  const map = new Map<string, Presence>();
+  for (const key of Object.keys(raw)) {
+    const value = raw[key];
+    if (value === REQUIRED_SLOT) {
+      map.set(key, required);
+    } else if (value === OPTIONAL_SLOT) {
+      map.set(key, optional);
+    } else {
+      throw new Error(`Invalid slot marker for key "${key}" in ${context}; call required<T>() or optional<T>()`);
+    }
   }
   return map;
 };
@@ -108,8 +138,8 @@ export const normalizeDirectionEdge = (raw: Record<string, unknown> | undefined,
   raw === undefined
     ? { needs: EMPTY_SPEC, provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES }
     : {
-        needs: normalizeSpec(raw.needs as Record<string, unknown> | undefined, `${context}.needs`),
-        provides: normalizeSpec(raw.provides as Record<string, unknown> | undefined, `${context}.provides`),
+        needs: normalizeStageSpec(raw.needs as Record<string, unknown> | undefined, `${context}.needs`),
+        provides: normalizeStageSpec(raw.provides as Record<string, unknown> | undefined, `${context}.provides`),
         consumes: normalizeConsumes(raw.consumes as readonly string[] | undefined),
       };
 
@@ -122,17 +152,12 @@ const normalizeBranchOutgoingRequest = (
     throw new Error(`Branch edge "${context}" must declare request needs at top-level branch.request`);
   }
   return {
-    provides: normalizeSpec(raw.provides as Record<string, unknown> | undefined, `${context}.provides`),
+    provides: normalizeStageSpec(raw.provides as Record<string, unknown> | undefined, `${context}.provides`),
     consumes: normalizeConsumes(raw.consumes as readonly string[] | undefined),
   };
 };
 
-export const normalizeBranchEdge = (raw: Record<string, unknown>, context: string): NormalizedBranchEdge => {
-  if (raw.space !== undefined && (typeof raw.space !== 'object' || raw.space === null || !knownSpaces.has(raw.space))) {
-    throw new Error(`Invalid target space in ${context}`);
-  }
-  return {
-    request: normalizeBranchOutgoingRequest(raw.request as Record<string, unknown> | undefined, `${context}.request`),
-    response: normalizeDirectionEdge(raw.response as Record<string, unknown> | undefined, `${context}.response`),
-  };
-};
+export const normalizeBranchEdge = (raw: Record<string, unknown>, context: string): NormalizedBranchEdge => ({
+  request: normalizeBranchOutgoingRequest(raw.request as Record<string, unknown> | undefined, `${context}.request`),
+  response: normalizeDirectionEdge(raw.response as Record<string, unknown> | undefined, `${context}.response`),
+});

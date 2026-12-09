@@ -1,24 +1,36 @@
-import { gatewayCoreSpaces } from '../../../common/space.ts';
 import {
   serializeOpenAIResponsesStream,
   shouldSerializeStreamItems,
 } from '../../common/lib/stream-compatibility.ts';
-import { carryResources, getHeader, ok, required } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  defineStep,
+  getHeader,
+  ok,
+  required,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
-export const serializeStreamItemsStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const serializeStreamItemsStage = defineStep({
   name: 'gateway:openai-responses:serialize-stream-items',
   request: {
     needs: {
-      'inbound.http.headers': required,
-      model: required,
+      'inbound.http.headers': required<HttpHeaders>(),
+      model: required<UpstreamModel>(),
     },
   },
   response: {
     needs: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required,
+      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {

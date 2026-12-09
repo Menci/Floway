@@ -1,274 +1,186 @@
-import type { StageScope } from '../scope.ts';
 import type {
-  ConsumesKey,
-  DYNAMIC_TARGET_BRAND,
-  DynamicTargetMarker,
   EmptyRecord,
+  ExactKeySlice,
   ExactKeySpec,
-  Handoff,
-  KeySpec,
-  OptionalSpecKeys,
+  PartialKeySlice,
   PassthroughRequest,
   PassthroughResponse,
   PickSpec,
+  PickTypedSpec,
   Pipeline,
   PipelineTarget,
-  RequiredSpecKeys,
+  RequiredTypedKeys,
   Simplify,
   Step,
   Tail,
+  TypedHandoff,
+  TypedKeySpec,
+  WriteTypedSlice,
 } from '../spec.ts';
 
-declare const SPACE_BRAND: unique symbol;
-declare const SAME_SPACE_TARGET_BRAND: unique symbol;
-
-interface BranchEdgeMeta<
-  TargetReq = unknown,
-  TargetRes = unknown,
-  ReqProvides = unknown,
-  ReqConsumes extends readonly string[] = readonly string[],
-  ResNeeds = unknown,
-  ResProvides = unknown,
-  ResConsumes extends readonly string[] = readonly string[],
-> {
-  readonly targetReq: TargetReq;
-  readonly targetRes: TargetRes;
-  readonly reqProvides: ReqProvides;
-  readonly reqConsumes: ReqConsumes;
-  readonly resNeeds: ResNeeds;
-  readonly resProvides: ResProvides;
-  readonly resConsumes: ResConsumes;
-}
-
-type KnownKeys<T> = { [K in keyof T]: string extends K ? never : number extends K ? never : K }[keyof T];
 type UnionToIntersection<U> = (U extends any ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
-type SameSpaceTarget = { readonly [SAME_SPACE_TARGET_BRAND]: true };
 
-type AnySpaceBrand = {
-  readonly [SPACE_BRAND]: { readonly request: unknown; readonly response: unknown; readonly services: unknown };
-};
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type KeysOf<T> = T extends unknown ? keyof T & string : never;
+type DistributiveExactKeySlice<T> = T extends unknown ? ExactKeySlice<T> : never;
+type DistributivePartialKeySlice<T> = T extends unknown ? PartialKeySlice<T> : never;
 
-type ResolveSpace<T, Default> = T extends SameSpaceTarget ? Default : T;
-type EdgeTarget<Edge, Dir extends 'request' | 'response', Fallback> =
-  Edge extends { readonly space: { readonly [SPACE_BRAND]: Record<Dir, infer T> } } ? T : Fallback;
-type EdgeSpec<Edge, Dir extends 'request' | 'response', Field extends 'needs' | 'provides'> =
-  Edge extends Record<Dir, Record<Field, infer S>> ? S : EmptyRecord;
-type EdgeConsumes<Edge, Dir extends 'request' | 'response'> =
-  Edge extends Record<Dir, { readonly consumes: infer C extends readonly string[] }> ? C : readonly [];
-type AsKeySpec<T, Spec> = Spec extends KeySpec<T> ? Spec : EmptyRecord;
-type IsSameSpaceEdge<Edge> = Edge extends { readonly space: AnySpaceBrand } ? false : true;
+type RequiredKeysOf<T> = T extends unknown
+  ? {
+    [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K;
+  }[keyof T] & string
+  : never;
 
-type ValidatedBranchEdge<CallerReq, CallerRes, Edge> = {
-  readonly space?: AnySpaceBrand;
+export interface BranchEdgeDecl {
   readonly request?: {
     readonly needs?: never;
-    readonly provides?: ExactKeySpec<EdgeTarget<Edge, 'request', CallerReq>, EdgeSpec<Edge, 'request', 'provides'>>;
-    readonly consumes?: ConsumesKey<CallerReq>;
+    readonly provides?: TypedKeySpec;
+    readonly consumes?: readonly string[];
   };
   readonly response?: {
-    readonly needs?: ExactKeySpec<EdgeTarget<Edge, 'response', CallerRes>, EdgeSpec<Edge, 'response', 'needs'>>;
-    readonly provides?: ExactKeySpec<CallerRes, EdgeSpec<Edge, 'response', 'provides'>>;
-    readonly consumes?: ConsumesKey<EdgeTarget<Edge, 'response', CallerRes>>;
+    readonly needs?: TypedKeySpec;
+    readonly provides?: TypedKeySpec;
+    readonly consumes?: readonly string[];
   };
-};
+}
 
-type ValidatedBranchEdges<CallerReq, CallerRes, Edges> = {
-  readonly [K in keyof Edges]: ValidatedBranchEdge<CallerReq, CallerRes, Edges[K]>;
-};
+export type EdgeSpec<Edge, Dir extends 'request' | 'response', Field extends 'needs' | 'provides'> =
+  Edge extends Record<Dir, Record<Field, infer S>> ? S : EmptyRecord;
 
-type EdgeCallFn<CallerReq, CallerRes, ReqNeeds extends KeySpec<CallerReq>, Edge> = (
-  req: PassthroughRequest<Handoff<
-    CallerReq,
+export type EdgeConsumes<Edge, Dir extends 'request' | 'response'> =
+  Edge extends Record<Dir, { readonly consumes: infer C extends readonly string[] }> ? C : readonly [];
+
+export type EdgeCallFn<ReqNeeds, Edge> = (
+  req: PassthroughRequest<TypedHandoff<
     ReqNeeds,
-    EdgeTarget<Edge, 'request', CallerReq>,
-    AsKeySpec<EdgeTarget<Edge, 'request', CallerReq>, EdgeSpec<Edge, 'request', 'provides'>>,
+    EdgeSpec<Edge, 'request', 'provides'>,
     EdgeConsumes<Edge, 'request'>
   >>,
-) => Promise<PassthroughResponse<PickSpec<
-  EdgeTarget<Edge, 'response', CallerRes>,
-  AsKeySpec<EdgeTarget<Edge, 'response', CallerRes>, EdgeSpec<Edge, 'response', 'needs'>>
->>>;
+) => Promise<PassthroughResponse<PickTypedSpec<EdgeSpec<Edge, 'response', 'needs'>>>>;
 
-type EdgeHandoffReturn<CallerRes, Edge> = Handoff<
-  EdgeTarget<Edge, 'response', CallerRes>,
-  AsKeySpec<EdgeTarget<Edge, 'response', CallerRes>, EdgeSpec<Edge, 'response', 'needs'>>,
-  CallerRes,
-  AsKeySpec<CallerRes, EdgeSpec<Edge, 'response', 'provides'>>,
+export type EdgeHandoffReturn<Edge> = TypedHandoff<
+  EdgeSpec<Edge, 'response', 'needs'>,
+  EdgeSpec<Edge, 'response', 'provides'>,
   EdgeConsumes<Edge, 'response'>
 >;
 
-type EdgeTargetMetaOf<Edge> = BranchEdgeMeta<
-  EdgeTarget<Edge, 'request', SameSpaceTarget>,
-  EdgeTarget<Edge, 'response', SameSpaceTarget>,
-  IsSameSpaceEdge<Edge> extends true ? EmptyRecord : EdgeSpec<Edge, 'request', 'provides'>,
-  EdgeConsumes<Edge, 'request'>,
-  EdgeSpec<Edge, 'response', 'needs'>,
-  IsSameSpaceEdge<Edge> extends true ? EmptyRecord : EdgeSpec<Edge, 'response', 'provides'>,
-  IsSameSpaceEdge<Edge> extends true ? readonly [] : EdgeConsumes<Edge, 'response'>
->;
+type TargetInOf<T> = T extends PipelineTarget<infer I, any, any> ? I : never;
+type TargetOutOf<T> = T extends PipelineTarget<any, infer O, any> ? O : never;
+type TargetSOf<T> = T extends PipelineTarget<any, any, infer S> ? S : never;
 
-// Request type handed into a branch target: unconsumed keys keep their caller
-// types, required or consumed-then-provided keys take the target type, and
-// unconsumed optional-provided keys carry `CallerReq[K] | TargetReq[K]`.
-type EdgeHandedOffReq<
-  Meta extends BranchEdgeMeta,
-  CallerReq,
-  TReq = ResolveSpace<Meta['targetReq'], CallerReq>,
-  P extends KeySpec<TReq> = AsKeySpec<TReq, Meta['reqProvides']>,
-  C extends string = Meta['reqConsumes'][number],
-> = Simplify<
-  Pick<CallerReq, Exclude<keyof CallerReq, (keyof P & string) | C>>
-  & { [K in RequiredSpecKeys<TReq, P>]: TReq[K] }
-  & { [K in Exclude<OptionalSpecKeys<TReq, P> & keyof CallerReq, C>]: CallerReq[K] | TReq[K] }
-  & { [K in Exclude<OptionalSpecKeys<TReq, P>, Exclude<keyof CallerReq, C>>]?: TReq[K] }
->;
+type EdgeGuaranteedReqReplaced<Edge> =
+  (RequiredTypedKeys<EdgeSpec<Edge, 'request', 'provides'>> & string) | EdgeConsumes<Edge, 'request'>[number];
 
-type ExpectedNeedValue<TRes, CallerRes, K extends keyof TRes, Overwrite> =
-  K extends Overwrite ? TRes[K] : K extends keyof CallerRes ? TRes[K] & CallerRes[K] : never;
+type EdgeGuaranteedResReplaced<Edge> =
+  (RequiredTypedKeys<EdgeSpec<Edge, 'response', 'provides'>> & string) | EdgeConsumes<Edge, 'response'>[number];
 
-// Response type accepted from a branch target: required needs must be present,
-// consumed or required-provided keys may carry target types, and every other
-// pass-through key must stay assignable to CallerRes (or be absent if foreign).
-type EdgeExpectedTargetRes<
-  Meta extends BranchEdgeMeta,
-  CallerRes,
-  TRes = ResolveSpace<Meta['targetRes'], CallerRes>,
-  RN extends KeySpec<TRes> = AsKeySpec<TRes, Meta['resNeeds']>,
-  RP extends KeySpec<CallerRes> = AsKeySpec<CallerRes, Meta['resProvides']>,
-  Overwrite extends string = Meta['resConsumes'][number] | (RequiredSpecKeys<CallerRes, RP> & string),
-> = Simplify<
-  { [K in RequiredSpecKeys<TRes, RN>]: ExpectedNeedValue<TRes, CallerRes, K, Overwrite> }
-  & { [K in OptionalSpecKeys<TRes, RN>]?: ExpectedNeedValue<TRes, CallerRes, K, Overwrite> }
-  & { [K in Exclude<KnownKeys<TRes>, keyof RN>]?: K extends Overwrite ? TRes[K] : K extends keyof CallerRes ? CallerRes[K] : never }
-  & { [K in Exclude<KnownKeys<CallerRes>, KnownKeys<TRes> | keyof RN | Overwrite>]?: CallerRes[K] }
->;
+type PassthroughTargetIn<Edge, TIn> = DistributiveOmit<TIn, EdgeGuaranteedReqReplaced<Edge>>;
+type PassthroughTargetOut<Edge, TOut> = DistributiveOmit<TOut, EdgeGuaranteedResReplaced<Edge>>;
 
-type ShortCircuitArm<Res, ShortCircuit> = ShortCircuit extends KeySpec<Res> ? PickSpec<Res, ShortCircuit> : never;
+// Evaluates to `Target` when edge-provided request values fit `TIn` and no
+// consumed-without-reprovide key is required by `TIn`; evaluates to `never` at
+// the outer target slot (outside contravariant `Pipeline<in Req>`) otherwise.
+type ValidTargetForEdge<Edge, TIn, Target> =
+  WriteTypedSlice<EdgeSpec<Edge, 'request', 'provides'>> extends PartialKeySlice<Pick<TIn, keyof EdgeSpec<Edge, 'request', 'provides'> & keyof TIn>>
+    ? (Exclude<EdgeConsumes<Edge, 'request'>[number], keyof EdgeSpec<Edge, 'request', 'provides'> & string> & RequiredKeysOf<TIn> extends never
+        ? Target
+        : never)
+    : never;
 
-export interface StaticBranch<Req, Res, S, EdgesMeta extends Record<string, BranchEdgeMeta>> {
+export interface StaticBranch<
+  in OwnReqRead = any,
+  out OwnReqKeys extends string = any,
+  out OwnResWrite = any,
+  out OwnResKeys extends string = any,
+  in S = any,
+  Edges extends Readonly<Record<string, BranchEdgeDecl>> = Readonly<Record<string, BranchEdgeDecl>>,
+> {
   readonly name: string;
-  readonly to: <ExtReq extends Req = Req, ExtRes extends Res = Res, ExtS extends S = S>(
-    targets: {
-      readonly [K in keyof EdgesMeta]: PipelineTarget<
-        EdgeHandedOffReq<EdgesMeta[K], ExtReq>,
-        EdgeExpectedTargetRes<EdgesMeta[K], ExtRes>,
-        ExtS
+  readonly to: <
+    const Targets extends {
+      readonly [K in keyof Edges]: PipelineTarget<
+        any,
+        PickTypedSpec<EdgeSpec<Edges[K], 'response', 'needs'>>,
+        any
       >;
     },
-  ) => Tail<ExtReq, ExtRes, ExtS>;
+  >(
+    targets: Targets & {
+      readonly [K in keyof Edges]: ValidTargetForEdge<
+        Edges[K],
+        NoInfer<TargetInOf<Targets[K]>>,
+        PipelineTarget<any, PickTypedSpec<EdgeSpec<Edges[K], 'response', 'needs'>>, any>
+      >;
+    },
+  ) => Tail<
+    OwnReqRead & UnionToIntersection<{ [K in keyof Edges]: UnionToIntersection<DistributivePartialKeySlice<PassthroughTargetIn<Edges[K], TargetInOf<Targets[K]>>>> }[keyof Edges]>,
+    OwnReqKeys | { [K in keyof Edges]: RequiredKeysOf<PassthroughTargetIn<Edges[K], TargetInOf<Targets[K]>>> }[keyof Edges],
+    OwnResWrite | { [K in keyof Edges]: WriteTypedSlice<EdgeSpec<Edges[K], 'response', 'provides'>> | DistributiveExactKeySlice<PassthroughTargetOut<Edges[K], TargetOutOf<Targets[K]>>> }[keyof Edges],
+    OwnResKeys | { [K in keyof Edges]: (keyof EdgeSpec<Edges[K], 'response', 'provides'> & string) | KeysOf<PassthroughTargetOut<Edges[K], TargetOutOf<Targets[K]>>> }[keyof Edges],
+    S & UnionToIntersection<{ [K in keyof Edges]: TargetSOf<Targets[K]> }[keyof Edges]>
+  >;
 }
 
-export interface DynamicBranch<Req, Res, S, EdgeMeta extends BranchEdgeMeta> {
+export interface DynamicBranch<
+  in OwnReqRead = any,
+  out OwnReqKeys extends string = any,
+  out OwnResWrite = any,
+  out OwnResKeys extends string = any,
+  in S = any,
+  Edge extends BranchEdgeDecl = BranchEdgeDecl,
+> {
   readonly name: string;
-  readonly to: <ExtReq extends Req = Req, ExtRes extends Res = Res, ExtS extends S = S>(
-    targets: Readonly<Record<string, PipelineTarget<
-      EdgeHandedOffReq<EdgeMeta, ExtReq>,
-      UnionToIntersection<EdgeExpectedTargetRes<EdgeMeta, ExtRes>>,
-      ExtS
-    >>>,
-  ) => Tail<ExtReq, ExtRes, ExtS>;
+  readonly to: <
+    TIn = EmptyRecord,
+    TOut extends PickTypedSpec<EdgeSpec<Edge, 'response', 'needs'>> = PickTypedSpec<EdgeSpec<Edge, 'response', 'needs'>>,
+    TS = unknown,
+  >(
+    targets: Readonly<Record<string, PipelineTarget<TIn, TOut, TS>>>
+      & Readonly<Record<string, ValidTargetForEdge<Edge, NoInfer<TIn>, PipelineTarget<TIn, TOut, TS>>>>,
+  ) => Tail<
+    OwnReqRead & UnionToIntersection<DistributivePartialKeySlice<PassthroughTargetIn<Edge, TIn>>>,
+    OwnReqKeys | RequiredKeysOf<PassthroughTargetIn<Edge, TIn>>,
+    OwnResWrite | WriteTypedSlice<EdgeSpec<Edge, 'response', 'provides'>> | DistributiveExactKeySlice<PassthroughTargetOut<Edge, TOut>>,
+    OwnResKeys | (keyof EdgeSpec<Edge, 'response', 'provides'> & string) | KeysOf<PassthroughTargetOut<Edge, TOut>>,
+    S & TS
+  >;
 }
 
-export type Branch<Req, Res, S> = StaticBranch<Req, Res, S, any> | DynamicBranch<Req, Res, S, any>;
+export type SpaceStep<Req, Res, S> = Step<
+  ExactKeySlice<Req>,
+  PartialKeySlice<Req>,
+  keyof Req & string,
+  ExactKeySlice<Res>,
+  PartialKeySlice<Res>,
+  keyof Res & string,
+  S
+>;
 
-export interface StageFactory<Req, Res, S> {
-  step<
-    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
-    const ReqProvides extends ExactKeySpec<Req, ReqProvides> = EmptyRecord,
-    const ReqConsumes extends ConsumesKey<Req> = readonly [],
-    const ResNeeds extends ExactKeySpec<Res, ResNeeds> = EmptyRecord,
-    const ResProvides extends ExactKeySpec<Res, ResProvides> = EmptyRecord,
-    const ResConsumes extends ConsumesKey<Res> = readonly [],
-    const ShortCircuit extends ExactKeySpec<Res, ShortCircuit> | undefined = undefined,
-  >(decl: {
-    readonly name: string;
-    readonly request?: {
-      readonly needs?: ReqNeeds;
-      readonly provides?: ReqProvides;
-      readonly consumes?: ReqConsumes;
-    };
-    readonly response?: {
-      readonly needs?: ResNeeds;
-      readonly provides?: ResProvides;
-      readonly consumes?: ResConsumes;
-    };
-    readonly shortCircuit?: ShortCircuit;
-    readonly execute: (
-      req: PassthroughRequest<PickSpec<Req, ReqNeeds>>,
-      scope: StageScope<
-        S,
-        (req: PassthroughRequest<Handoff<Req, ReqNeeds, Req, ReqProvides, ReqConsumes>>) => Promise<PassthroughResponse<PickSpec<Res, ResNeeds>>>
-      >,
-    ) => Promise<
-      | PassthroughResponse<Handoff<Res, ResNeeds, Res, ResProvides, ResConsumes>>
-      | ShortCircuitArm<Res, ShortCircuit>
-    >;
-  }): Step<Req, Res, S>;
+export type SpaceTail<Req, Res, S> = Tail<
+  ExactKeySlice<Req>,
+  keyof Req & string,
+  PartialKeySlice<Res>,
+  keyof Res & string,
+  S
+>;
 
-  // Dynamic branch
-  branch<
-    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
-    const ShortCircuit extends ExactKeySpec<Res, ShortCircuit> | undefined = undefined,
-    const Edge extends ValidatedBranchEdge<Req, Res, Edge> = EmptyRecord,
-  >(decl: {
-    readonly name: string;
-    readonly request?: ReqNeeds;
-    readonly to: DynamicTargetMarker<Edge>;
-    readonly shortCircuit?: ShortCircuit;
-    readonly execute: (
-      req: PassthroughRequest<PickSpec<Req, ReqNeeds>>,
-      scope: StageScope<
-        S,
-        never,
-        Readonly<Record<string, EdgeCallFn<Req, Res, ReqNeeds, Edge> | undefined>>
-      >,
-    ) => Promise<
-      | PassthroughResponse<EdgeHandoffReturn<Res, Edge>>
-      | ShortCircuitArm<Res, ShortCircuit>
-    >;
-  }): DynamicBranch<Req, Res, S, EdgeTargetMetaOf<Edge>>;
+export type SpaceBranch<Req, Res, S> =
+  | StaticBranch<ExactKeySlice<Req>, keyof Req & string, PartialKeySlice<Res>, keyof Res & string, S, any>
+  | DynamicBranch<ExactKeySlice<Req>, keyof Req & string, PartialKeySlice<Res>, keyof Res & string, S, any>;
 
-  // Static named branch
-  branch<
-    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
-    const ShortCircuit extends ExactKeySpec<Res, ShortCircuit> | undefined = undefined,
-    const Edges extends ValidatedBranchEdges<Req, Res, Edges> = EmptyRecord,
-  >(decl: {
-    readonly name: string;
-    readonly request?: ReqNeeds;
-    readonly to: Edges & ValidatedBranchEdges<Req, Res, Edges> & { readonly [DYNAMIC_TARGET_BRAND]?: never };
-    readonly shortCircuit?: ShortCircuit;
-    readonly execute: (
-      req: PassthroughRequest<PickSpec<Req, ReqNeeds>>,
-      scope: StageScope<
-        S,
-        never,
-        { readonly [K in keyof Edges]: EdgeCallFn<Req, Res, ReqNeeds, Edges[K]> }
-      >,
-    ) => Promise<
-      | { [K in keyof Edges]: PassthroughResponse<EdgeHandoffReturn<Res, Edges[K]>> }[keyof Edges]
-      | ShortCircuitArm<Res, ShortCircuit>
-    >;
-  }): StaticBranch<Req, Res, S, { readonly [K in keyof Edges & string]: EdgeTargetMetaOf<Edges[K]> }>;
+type RejectOverlap<Base, Extra> = {
+  readonly [K in keyof Extra]: K extends keyof Base ? never : Extra[K];
+};
 
-  terminal<
-    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
-    const ResProvides extends ExactKeySpec<Res, ResProvides> = EmptyRecord,
-  >(decl: {
-    readonly name: string;
-    readonly request?: ReqNeeds;
-    readonly response: ResProvides;
-    readonly execute: (
-      req: PickSpec<Req, ReqNeeds>,
-      scope: StageScope<S>,
-    ) => Promise<PickSpec<Res, ResProvides>>;
-  }): Tail<Req, Res, S>;
-}
-
+// Pure schema/validation space: derives extended schemas with disjoint keys via
+// `extend()`, validates stage slice compatibility and pipeline shape at
+// `compose()`, and pairs with `compile()` for whole-graph data-flow checks.
 export interface Space<Req, Res, S = unknown> {
-  readonly [SPACE_BRAND]: { readonly request: Req; readonly response: Res; readonly services: S };
-
-  readonly stage: StageFactory<Req, Res, S>;
+  extend<
+    ExtraReq extends RejectOverlap<Req, ExtraReq> = EmptyRecord,
+    ExtraRes extends RejectOverlap<Res, ExtraRes> = EmptyRecord,
+    ExtS extends S = S,
+  >(): Space<Simplify<Req & ExtraReq>, Simplify<Res & ExtraRes>, ExtS>;
 
   compose<
     const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
@@ -276,6 +188,6 @@ export interface Space<Req, Res, S = unknown> {
   >(name: string, spec: {
     readonly request: ReqSpec;
     readonly response: ResSpec;
-    readonly stages: readonly [...Step<Req, Res, S>[], Tail<Req, Res, S>];
+    readonly stages: readonly [...SpaceStep<Req, Res, S>[], SpaceTail<Req, Res, S>];
   }): Pipeline<PickSpec<Req, ReqSpec>, PickSpec<Res, ResSpec>, S>;
 }

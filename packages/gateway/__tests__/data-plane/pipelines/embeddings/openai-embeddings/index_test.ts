@@ -14,7 +14,7 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../../common/test-fixtures.ts';
-import { err, ok, required } from '@floway-dev/pipeline';
+import { defineTerminal, err, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   OPTIONAL_FLAG_IDS,
@@ -80,10 +80,18 @@ const createMockEmbeddingsPlugin = (
   const pipeline = space.compose('mock:openaiEmbeddings', {
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
-    stages: [space.stage.terminal({
+    stages: [defineTerminal({
       name: 'mock:openaiEmbeddings',
-      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      request: {
+        upstream: required<UpstreamSnapshot>(),
+        model: required<UpstreamModel>(),
+        payload: required<UpstreamOpMap['openaiEmbeddings']['request']['payload']>(),
+      },
+      response: {
+        response: required<UpstreamPipelineResponse<'openaiEmbeddings'>['response']>(),
+        'outbound.http.head': required<UpstreamPipelineResponse<'openaiEmbeddings'>['outbound.http.head']>(),
+        'outbound.http.dialStartedAt': optional<number>(),
+      },
       execute: async req => ({
         'outbound.http.dialStartedAt': performance.now(),
         ...handler({

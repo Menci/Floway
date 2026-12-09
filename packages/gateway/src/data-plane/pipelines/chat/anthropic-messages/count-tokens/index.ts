@@ -1,15 +1,13 @@
-import { applyAnthropicMessagesCountTokensGeminiRulesStage } from './stages/apply-gemini-rules.ts';
-import { encodeAnthropicMessagesCountTokensHttpStage } from './stages/encode-http.ts';
 import { parseAnthropicMessagesCountTokensHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesCountTokensTargetStage } from './stages/route-target.ts';
-import { shapeAnthropicMessagesCountTokensEgressStage } from './stages/shape-egress.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
+  createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
+  enterCoreStage,
   GATEWAY_ANTHROPIC_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -26,18 +24,26 @@ import {
   CHAT_BODY_RESPONSE,
   createResolveAffinityStage,
 } from '../../common/index.ts';
+import { shapeGeminiGenerateContentEgressStage } from '../../gemini-generate-content/stages/shape-egress.ts';
 import { analyzeAnthropicMessagesAffinity } from '../lib/affinity.ts';
 import { anthropicMessagesCountTokensTarget } from '../lib/count-tokens.ts';
 import {
   anthropicMessagesMissingModelError,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
+  wrapNonJsonAnthropicMessagesError,
 } from '../lib/encode-http.ts';
+import { shapeAnthropicMessagesEgressStage } from '../stages/shape-egress.ts';
 import {
   compile,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
+
+const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
+  name: 'gateway:anthropic-messages-count-tokens:encode-http',
+  wrapNonJson: wrapNonJsonAnthropicMessagesError,
+});
 
 export const createAnthropicMessagesCountTokensEntry = (deps: {
   readonly plugins: readonly UpstreamPlugin[];
@@ -46,7 +52,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
     request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      shapeAnthropicMessagesCountTokensEgressStage,
+      shapeAnthropicMessagesEgressStage,
       createRecordMeteringStage('anthropicMessagesCountTokens', {
         operation: 'chat',
       }),
@@ -60,7 +66,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      applyAnthropicMessagesCountTokensGeminiRulesStage,
+      shapeGeminiGenerateContentEgressStage,
       createRecordMeteringStage('geminiGenerateContentCountTokens', {
         operation: 'chat',
       }),
@@ -74,7 +80,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
     request: GATEWAY_ANTHROPIC_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('anthropicMessagesCountTokens', {
+      createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => anthropicMessagesCountTokensTarget.canServe(candidate.model.endpoints),
         missingModelError: anthropicMessagesMissingModelError,
@@ -98,7 +104,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
     stages: [
       parseAnthropicMessagesCountTokensHttpStage,
       encodeAnthropicMessagesCountTokensHttpStage,
-      createEnterCoreStage('anthropicMessagesCountTokens').to({ core }),
+      enterCoreStage.to({ core }),
     ],
   });
 

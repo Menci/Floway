@@ -12,7 +12,6 @@ export {
   runBranchStageContract,
   runPipeline,
   runStepStageContract,
-  runTerminalStageContract,
 } from './pipeline.ts';
 export type { RunPipelineOptions, StageContractResult } from './pipeline.ts';
 export {

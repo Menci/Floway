@@ -1,9 +1,19 @@
+import { chatTargetPicker } from '../../common/index.ts';
 import {
   collectOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
 import { hasFlag, type FlagId } from '@floway-dev/upstream';
+
+// Covers both generate and compact: every non-Responses target is reachable
+// via the compact shim, which pivots compact to generate dispatch.
+export const openaiResponsesTarget = chatTargetPicker([
+  'openaiResponses',
+  'anthropicMessages',
+  'openaiChatCompletions',
+  'geminiGenerateContent',
+]);
 
 export const applyOpenAIResponsesRoleCompatibility = (
   payload: CanonicalOpenAIResponsesPayload,

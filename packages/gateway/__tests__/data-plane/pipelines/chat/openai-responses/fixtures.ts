@@ -17,6 +17,7 @@ import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
+  type GatewayCoreResponse,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -33,9 +34,12 @@ import {
   carryResources,
   compile,
   createStream,
+  defineTerminal,
   err,
   ok,
+  optional,
   required,
+  service,
   type CompiledPipeline,
   type HttpHeaders,
   type Result,
@@ -65,9 +69,12 @@ import {
   type UpstreamKind,
   type UpstreamModel,
   type UpstreamOperationError,
+  type UpstreamOpMap,
+  type UpstreamPipelineResponse,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,
   type UpstreamRecord,
+  type UpstreamSnapshot,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -245,10 +252,19 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      genSpace.stage.terminal({
+      defineTerminal({
         name: `test-plugin:${kind}:openaiResponses`,
-        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-        response: UPSTREAM_PIPELINE_RESPONSE,
+        request: {
+          upstream: required<UpstreamSnapshot>(),
+          model: required<UpstreamModel>(),
+          payload: required<CanonicalOpenAIResponsesPayload>(),
+          'inbound.http.headers': required<HttpHeaders>(),
+        },
+        response: {
+          response: required<UpstreamPipelineResponse<'openaiResponses'>['response']>(),
+          'outbound.http.head': required<UpstreamPipelineResponse<'openaiResponses'>['outbound.http.head']>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
         execute: async (req, scope) => {
           const dialStartedAt = performance.now();
           if (handlers.onGenerate === undefined) {
@@ -307,10 +323,19 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      compactSpace.stage.terminal({
+      defineTerminal({
         name: `test-plugin:${kind}:openaiResponsesCompact`,
-        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-        response: UPSTREAM_PIPELINE_RESPONSE,
+        request: {
+          upstream: required<UpstreamSnapshot>(),
+          model: required<UpstreamModel>(),
+          payload: required<CanonicalOpenAIResponsesPayload>(),
+          'inbound.http.headers': required<HttpHeaders>(),
+        },
+        response: {
+          response: required<UpstreamPipelineResponse<'openaiResponsesCompact'>['response']>(),
+          'outbound.http.head': required<UpstreamPipelineResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
         execute: async req => {
           const dialStartedAt = performance.now();
           if (handlers.onCompact !== undefined) {
@@ -372,10 +397,13 @@ export const createStubPeerBodies = (
     request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      anthropicSpace.stage.terminal({
+      defineTerminal({
         name: 'test-peer:anthropicMessages',
-        request: CHAT_ANTHROPIC_BODY_REQUEST,
-        response: CHAT_BODY_RESPONSE,
+        response: {
+          response: required<GatewayCoreResponse<'anthropicMessages'>['response']>(),
+          'outbound.http.head': required<GatewayCoreResponse<'anthropicMessages'>['outbound.http.head']>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
         execute: async () => ({
           'outbound.http.head': ok<HttpResponseHead>({ status: 501, headers: [['content-type', 'application/json']] }),
           response: err<UpstreamOperationError<'anthropicMessages'>>({
@@ -391,10 +419,13 @@ export const createStubPeerBodies = (
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      geminiSpace.stage.terminal({
+      defineTerminal({
         name: 'test-peer:geminiGenerateContent',
-        request: CHAT_BODY_REQUEST,
-        response: CHAT_BODY_RESPONSE,
+        response: {
+          response: required<GatewayCoreResponse<'geminiGenerateContent'>['response']>(),
+          'outbound.http.head': required<GatewayCoreResponse<'geminiGenerateContent'>['outbound.http.head']>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
         execute: async () => ({
           'outbound.http.head': ok<HttpResponseHead>({ status: 501, headers: [['content-type', 'application/json']] }),
           response: err<UpstreamOperationError<'geminiGenerateContent'>>({
@@ -410,10 +441,17 @@ export const createStubPeerBodies = (
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      chatSpace.stage.terminal({
+      defineTerminal({
         name: 'test-peer:openaiChatCompletions',
-        request: CHAT_BODY_REQUEST,
-        response: CHAT_BODY_RESPONSE,
+        request: {
+          model: required<UpstreamModel>(),
+          payload: required<UpstreamOpMap['openaiChatCompletions']['request']['payload']>(),
+        },
+        response: {
+          response: required<GatewayCoreResponse<'openaiChatCompletions'>['response']>(),
+          'outbound.http.head': required<GatewayCoreResponse<'openaiChatCompletions'>['outbound.http.head']>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
         execute: async (req, scope) => {
           const chunks: readonly OpenAIChatCompletionsStreamEventEx[] = handlers.chatCompletionsEvents !== undefined
             ? await handlers.chatCompletionsEvents({ model: req.model, payload: req.payload })
@@ -497,10 +535,18 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      imgGenSpace.stage.terminal({
+      defineTerminal({
         name: 'test-subreq:imageGenerations',
-        request: GATEWAY_CORE_REQUEST,
-        response: GATEWAY_CORE_RESPONSE,
+        services: service<GatewayServices>(),
+        request: {
+          'inbound.http.headers': required<HttpHeaders>(),
+          modelId: required<string>(),
+          payload: required<OpenAIImagesGenerationsPayload>(),
+        },
+        response: {
+          response: required<GatewayCoreResponse<'openaiImagesGenerations'>['response']>(),
+          'outbound.http.head': required<GatewayCoreResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
+        },
         execute: async (req, scope) => {
           if (handlers.onImageGenerations !== undefined) {
             return await handlers.onImageGenerations(req, scope.services);
@@ -521,10 +567,18 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      imgEditSpace.stage.terminal({
+      defineTerminal({
         name: 'test-subreq:imageEdits',
-        request: GATEWAY_CORE_REQUEST,
-        response: GATEWAY_CORE_RESPONSE,
+        services: service<GatewayServices>(),
+        request: {
+          'inbound.http.headers': required<HttpHeaders>(),
+          modelId: required<string>(),
+          payload: required<OpenAIImagesEditsRequest>(),
+        },
+        response: {
+          response: required<GatewayCoreResponse<'openaiImagesEdits'>['response']>(),
+          'outbound.http.head': required<GatewayCoreResponse<'openaiImagesEdits'>['outbound.http.head']>(),
+        },
         execute: async (req, scope) => {
           if (handlers.onImageEdits !== undefined) {
             return await handlers.onImageEdits(req, scope.services);
@@ -545,10 +599,17 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
     request: { 'inbound.http.headers': required, payload: required },
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      alphaSpace.stage.terminal({
+      defineTerminal({
         name: 'test-subreq:alphaSearch',
-        request: { 'inbound.http.headers': required, payload: required },
-        response: GATEWAY_CORE_RESPONSE,
+        services: service<GatewayServices>(),
+        request: {
+          'inbound.http.headers': required<HttpHeaders>(),
+          payload: required<OpenAIAlphaSearchPayload>(),
+        },
+        response: {
+          response: required<GatewayCoreResponse<'alphaSearch'>['response']>(),
+          'outbound.http.head': required<GatewayCoreResponse<'alphaSearch'>['outbound.http.head']>(),
+        },
         execute: async (req, scope) => {
           if (handlers.onAlphaSearch !== undefined) {
             return await handlers.onAlphaSearch(req, scope.services);

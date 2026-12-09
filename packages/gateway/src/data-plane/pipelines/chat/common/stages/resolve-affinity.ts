@@ -1,21 +1,29 @@
-import {
-  gatewayChatCoreSpace,
-  type AttemptTarget,
-  type GatewayChatCoreOp,
-  type GatewayChatCoreRequest,
-  type GatewayCoreResponse,
-  type GatewayServices,
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
+import type {
+  AttemptTarget,
+  GatewayChatCoreOp,
+  GatewayServices,
 } from '../../../common/space.ts';
 import {
   selectAffinityCandidates,
   type AffinityRequestAnalysis,
 } from '../lib/affinity.ts';
-import { required, type Scope, type Step } from '@floway-dev/pipeline';
+import {
+  defineStep,
+  required,
+  service,
+  type Result,
+  type Scope,
+} from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPS,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type OperationErrorResponse,
+  type UpstreamOperationError,
   type UpstreamOpMap,
   type UpstreamProtocolError,
+  type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 export type AffinityResolveScope = Pick<Scope, 'signal'> & { readonly services: GatewayServices };
@@ -37,24 +45,25 @@ export interface ResolveAffinityStageOptions<Op extends GatewayChatCoreOp> {
 export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
   op: Op,
   options: ResolveAffinityStageOptions<Op>,
-): Step<GatewayChatCoreRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
+) => {
   const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:resolve-affinity`;
 
-  return gatewayChatCoreSpace(op).stage.step({
+  return defineStep({
     name: stageName,
+    services: service<GatewayServices>(),
     request: {
       needs: {
-        candidates: required,
-        payload: required,
+        candidates: required<readonly GatewayModelCandidate[]>(),
+        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
       },
       provides: {
-        attemptTargets: required,
+        attemptTargets: required<readonly AttemptTarget<UpstreamOpMap[Op]['request']['payload']>[]>(),
       },
       consumes: ['candidates'],
     },
     shortCircuit: {
-      'outbound.http.head': required,
-      response: required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
     },
     execute: async (req, scope) => {
       const analysis = await options.analyze(req.payload, scope);

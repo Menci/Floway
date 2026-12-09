@@ -5,7 +5,14 @@ import {
   copilotOpenAIResponsesCompactItemIdMembraneStage,
   copilotOpenAIResponsesItemIdMembraneStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/item-id-membrane.ts';
-import { carryResources, createStream, ok, type Result } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  createStream,
+  defineTerminal,
+  ok,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
@@ -22,6 +29,10 @@ import {
   UPSTREAM_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -35,10 +46,15 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         copilotOpenAIResponsesItemIdMembraneStage,
-        upstreamOpSpaces.openaiResponses.stage.terminal({
+        defineTerminal({
           name: 'test:emit-responses',
-          request: UPSTREAM_REQUEST,
-          response: UPSTREAM_PIPELINE_RESPONSE,
+          request: {
+            payload: required<CanonicalOpenAIResponsesPayload>(),
+          },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+          },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {

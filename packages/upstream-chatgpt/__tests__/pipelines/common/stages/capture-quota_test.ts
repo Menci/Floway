@@ -14,7 +14,7 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamBaseSpace,
+  upstreamOpSpaces,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -76,7 +76,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('chatgptCaptureQuotaStage', () => {
   test('persists x-codex-* quota snapshot via detach on 2xx and 429', async () => {
     await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.alphaSearch,
       stage: chatgptCaptureQuotaStage,
       requestSpec,
       responseSpec,
@@ -115,7 +115,7 @@ describe('chatgptCaptureQuotaStage', () => {
       err({ kind: 'transport' as const, error: new Error('reset') }),
     ]) {
       const res = await runStepStageContract({
-        space: upstreamBaseSpace,
+        space: upstreamOpSpaces.alphaSearch,
         stage: chatgptCaptureQuotaStage,
         requestSpec,
         responseSpec,
@@ -136,7 +136,7 @@ describe('chatgptCaptureQuotaStage', () => {
     repoStub.saveState.mockRejectedValueOnce(new Error('D1 busy'));
 
     const res = await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.alphaSearch,
       stage: chatgptCaptureQuotaStage,
       requestSpec,
       responseSpec,

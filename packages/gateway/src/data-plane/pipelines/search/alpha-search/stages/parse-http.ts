@@ -1,35 +1,33 @@
-import { gatewayHttpSpaces } from '../../../common/index.ts';
+import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
 import { alphaSearchRequestSchema } from '../lib/schema.ts';
-import { required } from '@floway-dev/pipeline';
+import { defineStep, required, service } from '@floway-dev/pipeline';
+import type { HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/common';
+import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
+import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
-export const parseAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
+export const parseAlphaSearchHttpStage = defineStep({
   name: 'gateway:alpha-search:parse-http',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.url': required,
-      'inbound.http.method': required,
-      'inbound.http.body': required,
+      'inbound.http.url': required<string>(),
+      'inbound.http.method': required<string>(),
+      'inbound.http.body': required<HttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      payload: required,
+      payload: required<OpenAIAlphaSearchPayload>(),
     },
   },
   shortCircuit: {
-    'inbound.http.head': required,
-    'inbound.http.body': required,
+    'inbound.http.head': required<HttpResponseHead>(),
+    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
   },
   execute: async (req, scope) => {
     const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
-      return {
-        'inbound.http.head': {
-          status: 400,
-          headers: [['content-type', 'application/json']] as [string, string][],
-        },
-        'inbound.http.body': { kind: 'json' as const, value: { error: message } },
-      };
+      return jsonErrorHttpResponse(400, { error: message });
     };
 
     if (rawBody.kind !== 'json') {

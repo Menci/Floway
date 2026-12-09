@@ -1,18 +1,19 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { shapeAnthropicMessagesSharedPayload } from '../lib/shape.ts';
-import { required } from '@floway-dev/pipeline';
+import { defineStep, required } from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeAnthropicMessagesBodyStage = gatewayCoreSpaces.anthropicMessages.stage.step({
+export const shapeAnthropicMessagesBodyStage = defineStep({
   name: 'gateway:anthropic-messages:shape-body',
   request: {
     needs: {
-      model: required,
-      payload: required,
-      anthropicBeta: required,
+      model: required<UpstreamModel>(),
+      payload: required<AnthropicMessagesPayload>(),
+      anthropicBeta: required<readonly string[]>(),
     },
     provides: {
-      payload: required,
-      anthropicBeta: required,
+      payload: required<AnthropicMessagesPayload>(),
+      anthropicBeta: required<readonly string[]>(),
     },
   },
   execute: async (req, scope) => {

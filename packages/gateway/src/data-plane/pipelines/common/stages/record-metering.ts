@@ -10,28 +10,33 @@ import {
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from '../lib/metering.ts';
-import {
-  gatewayCoreSpace,
-  type GatewayCoreOpRequest,
-  type GatewayCoreResponse,
-  type GatewayServices,
-  type UsageEntry,
+import type {
+  GatewayServices,
+  UsageEntry,
 } from '../space.ts';
 import {
   carryResources,
+  defineStep,
   isStream,
   ok,
   optional,
   required,
+  service,
   transformStream,
-  type Step,
+  type Result,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPS,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamModel,
   type UpstreamOp,
+  type UpstreamOperationError,
+  type UpstreamOpMap,
   type UpstreamProtocolResponse,
   type UpstreamResult,
+  type UpstreamSnapshot,
   type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
@@ -56,27 +61,28 @@ export interface RecordMeteringStageOptions<Op extends UpstreamOp> {
 export const createRecordMeteringStage = <Op extends UpstreamOp>(
   op: Op,
   options: RecordMeteringStageOptions<Op>,
-): Step<GatewayCoreOpRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
+) => {
   const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:record-metering`;
   const usageOptions = options.usage;
 
-  return gatewayCoreSpace(op).stage.step({
+  return defineStep({
     name: stageName,
+    services: service<GatewayServices>(),
     request: {
       needs: {
-        upstream: required,
-        model: required,
-        payload: required,
+        upstream: required<UpstreamSnapshot>(),
+        model: required<UpstreamModel>(),
+        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
       },
     },
     response: {
       needs: {
-        response: required,
-        'outbound.http.head': required,
-        'outbound.http.dialStartedAt': optional,
+        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        'outbound.http.dialStartedAt': optional<number>(),
       },
       provides: {
-        response: required,
+        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
       },
     },
     execute: async (req, scope) => {

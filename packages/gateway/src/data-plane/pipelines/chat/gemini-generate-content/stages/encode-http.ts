@@ -1,6 +1,6 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
-  gatewayHttpSpaces,
+  jsonHttpBody,
   jsonResponseHeaders,
   sseHttpBody,
   sseResponseHeaders,
@@ -16,7 +16,13 @@ import {
   geminiGenerateContentInternalErrorPayload,
   renderGeminiGenerateContentError,
 } from '../lib/encode-http.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import {
+  defineStep,
+  ok,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   eventFrame,
   sseRawFrame,
@@ -31,7 +37,13 @@ import {
   type GeminiGenerateContentResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { HttpResponseHead } from '@floway-dev/upstream';
+import type {
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 // GenerateContent defines no keep-alive event, and Google's Go SDK rejects
 // SSE comments: every `\n\n`-delimited block must start with `data:`, except
@@ -85,21 +97,22 @@ const createGeminiCollector = (
   };
 };
 
-export const encodeGeminiGenerateContentHttpStage = gatewayHttpSpaces.geminiGenerateContent.stage.step({
+export const encodeGeminiGenerateContentHttpStage = defineStep({
   name: 'gateway:gemini-generate-content:encode-http',
+  services: service<GatewayServices>(),
   request: {
-    needs: { delivery: required },
+    needs: { delivery: required<{ readonly stream: boolean }>() },
     consumes: ['delivery'],
   },
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
+      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
     provides: {
-      'inbound.http.head': required,
-      'inbound.http.body': required,
+      'inbound.http.head': required<HttpResponseHead>(),
+      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
     },
   },
   execute: async (req, scope) => {
@@ -150,7 +163,7 @@ export const encodeGeminiGenerateContentHttpStage = gatewayHttpSpaces.geminiGene
           status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'inbound.http.body': { kind: 'json', value: collected.value },
+        'inbound.http.body': jsonHttpBody(collected.value),
       };
     }
 

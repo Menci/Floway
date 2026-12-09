@@ -6,10 +6,10 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { UpstreamServices, UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 export const mapKimiCodeStreamEvents = <TEvent>(
-  scope: StageScope<UpstreamServices>,
+  scope: StageScope,
   stream: Stream<TEvent, UpstreamStreamError>,
   map: (event: TEvent) => TEvent,
 ): Stream<TEvent, UpstreamStreamError> =>
@@ -29,7 +29,7 @@ export const mapKimiCodeStreamEvents = <TEvent>(
 
 export const mapStreamResponse = <TEvent, TError>(
   result: Result<Stream<TEvent, UpstreamStreamError>, TError>,
-  scope: StageScope<UpstreamServices>,
+  scope: StageScope,
   mapEvent: (event: TEvent) => TEvent,
 ): Result<Stream<TEvent, UpstreamStreamError>, TError> => {
   if (!result.ok) return result;

@@ -2,7 +2,6 @@ import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { isOpenAIErrorPayload, openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import {
   filterResponseHeaders,
-  gatewayHttpSpaces,
   renderOperationErrorResponse,
   sseHttpBody,
   sseResponseHeaders,
@@ -10,27 +9,41 @@ import {
   wrapSseStream,
   type GatewayServices,
 } from '../../../common/index.ts';
-import { isStream, required } from '@floway-dev/pipeline';
+import {
+  defineStep,
+  isStream,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   eventFrame,
   sseCommentFrame,
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
+import type {
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 
-export const encodeOpenAIAudioTranscriptionsHttpStage = gatewayHttpSpaces.openaiAudioTranscriptions.stage.step({
+export const encodeOpenAIAudioTranscriptionsHttpStage = defineStep({
   name: 'gateway:openai-audio-transcriptions:encode-http',
+  services: service<GatewayServices>(),
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
+      response: required<Result<UpstreamProtocolResponse<'openaiAudioTranscriptions'>, UpstreamOperationError<'openaiAudioTranscriptions'>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
     provides: {
-      'inbound.http.head': required,
-      'inbound.http.body': required,
+      'inbound.http.head': required<HttpResponseHead>(),
+      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
     },
   },
   execute: async (req, scope) => {

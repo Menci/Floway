@@ -22,9 +22,12 @@ import {
   carryResources,
   createHostScope,
   createStream,
+  defineTerminal,
   err,
   ok,
+  optional,
   required,
+  service,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
@@ -42,10 +45,12 @@ import {
   UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
+  type UpstreamModel,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
   type UpstreamRecord,
   type UpstreamServices,
+  type UpstreamSnapshot,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -108,10 +113,20 @@ const makeCompletionsPlugin = (
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
-          space.stage.terminal({
+          defineTerminal({
             name: 'test:upstream:openaiCompletions',
-            request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-            response: UPSTREAM_PIPELINE_RESPONSE,
+            services: service<UpstreamServices>(),
+            request: {
+              upstream: required<UpstreamSnapshot>(),
+              model: required<UpstreamModel>(),
+              payload: required<OpenAICompletionsPayload>(),
+              'inbound.http.headers': required<HttpHeaders>(),
+            },
+            response: {
+              response: required<UpstreamPipelineResponse<'openaiCompletions'>['response']>(),
+              'outbound.http.head': required<UpstreamPipelineResponse<'openaiCompletions'>['outbound.http.head']>(),
+              'outbound.http.dialStartedAt': optional<number>(),
+            },
             execute: async (req, scope) => await handler(req as never, scope),
           }),
         ],

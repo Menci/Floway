@@ -1,4 +1,4 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityIdentity,
   type AffinityEgressOptions,
@@ -6,14 +6,17 @@ import {
 import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
 import {
   carryResources,
+  defineStep,
   ok,
   optional,
   required,
+  service,
   transformStream,
   type Result,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
+import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,
   isOpenAIChatCompletionsTerminalFinishReason,
@@ -21,7 +24,13 @@ import {
   type OpenAIChatCompletionsStreamEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
+  UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 interface ChoiceState {
   opaque?: string;
@@ -179,18 +188,23 @@ export const wrapOpenAIChatCompletionsAffinityEgress = <S>(
     }
   })());
 
-export const applyOpenAIChatCompletionsAffinityEgressStage = gatewayCoreSpaces.openaiChatCompletions.stage.step({
+export const applyOpenAIChatCompletionsAffinityEgressStage = defineStep({
   name: 'gateway:openai-chat-completions:apply-affinity-egress',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      upstream: required,
-      model: required,
-      aliasRules: optional,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
+      aliasRules: optional<AliasRules>(),
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+    },
+    provides: {
+      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+    },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);

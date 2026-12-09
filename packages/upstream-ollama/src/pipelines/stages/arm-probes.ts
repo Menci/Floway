@@ -4,19 +4,17 @@ import { readOllamaUpstreamState } from '../../state.ts';
 import { isOllamaUsageEnabled, isOllamaUsageProbeDue, refreshOllamaUsageProbe } from '../../usage-probe.ts';
 import { parseOllamaConfigFromSnapshot } from '../lib/config.ts';
 import {
+  defineStep,
   required,
+  service,
   type Result,
   type StageScope,
-  type Step,
 } from '@floway-dev/pipeline';
-import {
-  upstreamBaseSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
-  type UpstreamSnapshot,
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamServices,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 const shouldArmOllamaProbes = (
@@ -64,17 +62,14 @@ const armOllamaProbes = (
   });
 };
 
-export const ollamaArmProbesStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+export const ollamaArmProbesStage = defineStep({
   name: 'ollama:arm-probes',
+  services: service<UpstreamServices>(),
   request: {
-    needs: { upstream: required },
+    needs: { upstream: required<UpstreamSnapshot>() },
   },
   response: {
-    needs: { 'outbound.http.head': required },
+    needs: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
   },
   execute: async (req, scope) => {
     const config = parseOllamaConfigFromSnapshot(req.upstream);

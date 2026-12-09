@@ -1,26 +1,33 @@
-import { gatewayHttpSpaces } from '../../../common/index.ts';
-import { required } from '@floway-dev/pipeline';
-import { isJsonObject, openaiErrorBody } from '@floway-dev/protocols/common';
+import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
+import { defineStep, required, service } from '@floway-dev/pipeline';
+import {
+  isJsonObject,
+  openaiErrorBody,
+  type HttpRequestBody,
+  type SseWritableFrame,
+} from '@floway-dev/protocols/common';
 import type { OpenAICompletionsPayload } from '@floway-dev/protocols/openai-completions';
+import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
-export const parseOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletions.stage.step({
+export const parseOpenAICompletionsHttpStage = defineStep({
   name: 'gateway:openai-completions:parse-http',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.url': required,
-      'inbound.http.method': required,
-      'inbound.http.body': required,
+      'inbound.http.url': required<string>(),
+      'inbound.http.method': required<string>(),
+      'inbound.http.body': required<HttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      delivery: required,
-      modelId: required,
-      payload: required,
+      delivery: required<{ readonly includeUsageChunk: boolean }>(),
+      modelId: required<string>(),
+      payload: required<OpenAICompletionsPayload>(),
     },
   },
   shortCircuit: {
-    'inbound.http.head': required,
-    'inbound.http.body': required,
+    'inbound.http.head': required<HttpResponseHead>(),
+    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
   },
   execute: async (req, scope) => {
     const {
@@ -31,13 +38,7 @@ export const parseOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletio
     } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
-      return {
-        'inbound.http.head': {
-          status: 400,
-          headers: [['content-type', 'application/json']] as [string, string][],
-        },
-        'inbound.http.body': { kind: 'json' as const, value: openaiErrorBody(message) },
-      };
+      return jsonErrorHttpResponse(400, openaiErrorBody(message));
     };
 
     if (rawBody.kind !== 'json') {

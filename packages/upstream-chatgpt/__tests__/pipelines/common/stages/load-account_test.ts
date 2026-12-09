@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { ChatGPTActiveAccount } from '../../../../src/pipelines/common/lib/codex-request.ts';
-import { chatgptLoadAccountStages } from '../../../../src/pipelines/common/stages/load-account.ts';
+import { chatgptLoadAccountStage } from '../../../../src/pipelines/common/stages/load-account.ts';
 import { chatgptOpSpaces } from '../../../../src/pipelines/space.ts';
 import type {
   ChatGPTAccountCredential,
@@ -89,13 +89,13 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('chatgptLoadAccountStages', () => {
+describe('chatgptLoadAccountStage', () => {
   test('reads state once and forwards active account identity and credential', async () => {
     let observedAccount: ChatGPTActiveAccount | undefined;
 
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStages.alphaSearch,
+      stage: chatgptLoadAccountStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -128,7 +128,7 @@ describe('chatgptLoadAccountStages', () => {
 
     const result = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStages.alphaSearch,
+      stage: chatgptLoadAccountStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -151,7 +151,7 @@ describe('chatgptLoadAccountStages', () => {
     const nextSpy = vi.fn();
     const inactive = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStages.alphaSearch,
+      stage: chatgptLoadAccountStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -180,7 +180,7 @@ describe('chatgptLoadAccountStages', () => {
     });
     const expiredAccessOnly = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStages.alphaSearch,
+      stage: chatgptLoadAccountStage,
       requestSpec,
       responseSpec,
       childRequestSpec,
@@ -205,7 +205,7 @@ describe('chatgptLoadAccountStages', () => {
     seedAccount({ refresh_token: null, accessToken: null });
     const missingAccessOnly = await runStepStageContract({
       space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStages.alphaSearch,
+      stage: chatgptLoadAccountStage,
       requestSpec,
       responseSpec,
       childRequestSpec,

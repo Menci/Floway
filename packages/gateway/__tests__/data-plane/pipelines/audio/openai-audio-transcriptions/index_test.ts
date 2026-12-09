@@ -19,9 +19,12 @@ import {
 import {
   carryResources,
   createStream,
+  defineTerminal,
   err,
   ok,
+  optional,
   required,
+  service,
   type Result,
   type StageScope,
   type Stream,
@@ -117,10 +120,17 @@ const createMockAudioPlugin = (
   const pipeline = space.compose('mock:openaiAudioTranscriptions', {
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
-    stages: [space.stage.terminal({
+    stages: [defineTerminal({
       name: 'mock:openaiAudioTranscriptions',
-      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      services: service<UpstreamServices>(),
+      request: {
+        payload: required<OpenAIAudioTranscriptionRequest>(),
+      },
+      response: {
+        response: required<UpstreamPipelineResponse<'openaiAudioTranscriptions'>['response']>(),
+        'outbound.http.head': required<UpstreamPipelineResponse<'openaiAudioTranscriptions'>['outbound.http.head']>(),
+        'outbound.http.dialStartedAt': optional<number>(),
+      },
       execute: async (req, scope) => ({
         'outbound.http.dialStartedAt': performance.now(),
         ...handler(req.payload, scope),

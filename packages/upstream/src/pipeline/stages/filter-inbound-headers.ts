@@ -1,10 +1,9 @@
 import {
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
-} from '../space.ts';
-import { filterHeaders, required, type Step } from '@floway-dev/pipeline';
+  defineStep,
+  filterHeaders,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
 
 export interface FilterInboundHeadersStageOptions {
   readonly name?: string;
@@ -13,9 +12,7 @@ export interface FilterInboundHeadersStageOptions {
 
 // Projects `inbound.http.headers` onto initial `outbound.http.headers` through
 // a static allowlist so downstream stages operate solely on outbound headers.
-export const createFilterInboundHeadersStage = (
-  options: FilterInboundHeadersStageOptions,
-): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> => {
+export const createFilterInboundHeadersStage = (options: FilterInboundHeadersStageOptions) => {
   const exactNames = new Set<string>();
   const patterns: RegExp[] = [];
   for (const entry of options.allow) {
@@ -35,12 +32,12 @@ export const createFilterInboundHeadersStage = (
     return false;
   };
 
-  return upstreamBaseSpace.stage.step({
+  return defineStep({
     name: options.name ?? 'upstream:filter-inbound-headers',
     request: {
-      needs: { 'inbound.http.headers': required },
+      needs: { 'inbound.http.headers': required<HttpHeaders>() },
       consumes: ['inbound.http.headers'],
-      provides: { 'outbound.http.headers': required },
+      provides: { 'outbound.http.headers': required<HttpHeaders>() },
     },
     execute: async (req, scope) => {
       const { 'inbound.http.headers': inboundHeaders, ...rest } = req;

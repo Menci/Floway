@@ -7,13 +7,13 @@ import { encodeJsonBody } from '@floway-dev/protocols/common';
 import { runPipeline, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 import {
   sendHttpStage,
-  upstreamBaseSpace,
+  upstreamOpSpaces,
   type HttpTransportFailure,
 } from '@floway-dev/upstream';
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
-const sendHttpPipeline = upstreamBaseSpace.compose('test:http-capture:send-http', {
+const sendHttpPipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:http-capture:send-http', {
   request: {
     upstream: required,
     'outbound.http.url': required,

@@ -1,7 +1,7 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import {
-  gatewayHttpSpaces,
+  jsonHttpBody,
   jsonResponseHeaders,
   protocolErrorResponse,
   renderOperationErrorResponse,
@@ -11,8 +11,11 @@ import {
   type GatewayServices,
 } from '../../../common/index.ts';
 import {
+  defineStep,
   isStream,
   required,
+  service,
+  type Result,
 } from '@floway-dev/pipeline';
 import {
   doneFrame,
@@ -24,7 +27,14 @@ import {
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
-import type { OperationErrorResponse } from '@floway-dev/upstream';
+import type {
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  OperationErrorResponse,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 const DONE_FRAME = sseFrame('[DONE]');
@@ -53,21 +63,22 @@ const encodeOpenAISseFailure = (
   return sseFrame(JSON.stringify(payload));
 };
 
-export const encodeOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompletions.stage.step({
+export const encodeOpenAICompletionsHttpStage = defineStep({
   name: 'gateway:openai-completions:encode-http',
+  services: service<GatewayServices>(),
   request: {
-    needs: { delivery: required },
+    needs: { delivery: required<{ readonly includeUsageChunk: boolean }>() },
     consumes: ['delivery'],
   },
   response: {
     needs: {
-      response: required,
-      'outbound.http.head': required,
+      response: required<Result<UpstreamProtocolResponse<'openaiCompletions'>, UpstreamOperationError<'openaiCompletions'>>>(),
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
     provides: {
-      'inbound.http.head': required,
-      'inbound.http.body': required,
+      'inbound.http.head': required<HttpResponseHead>(),
+      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
     },
   },
   execute: async (req, scope) => {
@@ -104,7 +115,7 @@ export const encodeOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompleti
           status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'inbound.http.body': { kind: 'json', value },
+        'inbound.http.body': jsonHttpBody(value),
       };
     }
 

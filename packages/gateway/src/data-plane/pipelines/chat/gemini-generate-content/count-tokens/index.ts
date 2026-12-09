@@ -1,15 +1,14 @@
-import { encodeGeminiGenerateContentCountTokensHttpStage } from './stages/encode-http.ts';
 import { parseGeminiGenerateContentCountTokensHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentCountTokensTargetStage } from './stages/route-target.ts';
 import { shapeGeminiGenerateContentCountTokensAnthropicRequestStage } from './stages/shape-anthropic-request.ts';
-import { shapeGeminiGenerateContentCountTokensEgressStage } from './stages/shape-egress.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
+  createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -31,10 +30,20 @@ import { geminiGenerateContentCountTokensTarget } from '../lib/count-tokens.ts';
 import {
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
+  geminiGenerateContentRpcErrorPayload,
   geminiGenerateContentUnsupportedModelError,
 } from '../lib/encode-http.ts';
+import { shapeGeminiGenerateContentEgressStage } from '../stages/shape-egress.ts';
 import type { Pipeline } from '@floway-dev/pipeline';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
+
+const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStage({
+  name: 'gateway:gemini-generate-content-count-tokens:encode-http',
+  wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
+    status,
+    text.trim() || 'Upstream token counting request failed.',
+  ),
+});
 
 export const createGeminiGenerateContentCountTokensPipeline = (deps: {
   readonly plugins: readonly UpstreamPlugin[];
@@ -43,7 +52,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      shapeGeminiGenerateContentCountTokensEgressStage,
+      shapeGeminiGenerateContentEgressStage,
       createRecordMeteringStage('geminiGenerateContentCountTokens', {
         operation: 'chat',
       }),
@@ -71,7 +80,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('geminiGenerateContentCountTokens', {
+      createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => geminiGenerateContentCountTokensTarget.canServe(candidate.model.endpoints),
         missingModelError: geminiGenerateContentMissingModelError,
@@ -95,7 +104,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     stages: [
       parseGeminiGenerateContentCountTokensHttpStage,
       encodeGeminiGenerateContentCountTokensHttpStage,
-      createEnterCoreStage('geminiGenerateContentCountTokens').to({ core }),
+      enterCoreStage.to({ core }),
     ],
   });
 };

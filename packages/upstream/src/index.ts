@@ -90,10 +90,7 @@ export type {
   OutboundHttpRawResponse,
 } from './pipeline/http.ts';
 
-export {
-  attachAnthropicBetaHeaderStages,
-  type AttachAnthropicBetaHeaderStages,
-} from './pipeline/stages/attach-anthropic-beta-header.ts';
+export { attachAnthropicBetaHeaderStage } from './pipeline/stages/attach-anthropic-beta-header.ts';
 
 export { createFilterInboundHeadersStage } from './pipeline/stages/filter-inbound-headers.ts';
 export type { FilterInboundHeadersStageOptions } from './pipeline/stages/filter-inbound-headers.ts';
@@ -134,22 +131,14 @@ export {
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
-  upstreamOpSpace,
   upstreamOpSpaces,
 } from './pipeline/space.ts';
 export type {
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
   UpstreamHttpService,
-  UpstreamOpBaseRequest,
-  UpstreamOpSpaceMap,
   UpstreamPipeline,
   UpstreamPipelineMap,
   UpstreamPipelineRequest,
   UpstreamPipelineResponse,
-  UpstreamRequest,
-  UpstreamResponse,
   UpstreamServices,
 } from './pipeline/space.ts';
 

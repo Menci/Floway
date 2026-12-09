@@ -3,10 +3,9 @@ import { tokenUsageFromOpenAIImagesBody } from '../../../../shared/telemetry/usa
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -14,6 +13,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayCoreOutput,
   type GatewayServices,
@@ -21,7 +21,7 @@ import {
   type InboundHttpResponse,
 } from '../../../common/index.ts';
 import { createOpenAIImagesStreamUsageAccumulator } from '../lib/usage.ts';
-import { createEncodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
+import { encodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
 import {
   compile,
   type CompiledPipeline,
@@ -41,8 +41,6 @@ export interface OpenAIImagesGenerationsSubRequestInput {
 
 export type OpenAIImagesGenerationsSubRequestOutput = GatewayCoreOutput<'openaiImagesGenerations'>;
 
-const encodeOpenAIImagesGenerationsHttpStage = createEncodeOpenAIImagesHttpStage('openaiImagesGenerations');
-
 const createGenerationsCorePipeline = (
   name: string,
   plugins: readonly UpstreamPlugin[],
@@ -51,7 +49,7 @@ const createGenerationsCorePipeline = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('openaiImagesGenerations', {
+      createResolveCandidatesStage({
         kind: 'image',
         supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
         missingModelError: modelId =>
@@ -59,7 +57,7 @@ const createGenerationsCorePipeline = (
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`, { code: 'model_not_supported' }),
       }),
-      createRunFailoverStage('openaiImagesGenerations'),
+      runFailoverStage,
       createRecordMeteringStage('openaiImagesGenerations', {
         operation: 'image_generation',
         isInBandError: item => isOpenAIImagesErrorEvent(item.event),
@@ -90,8 +88,8 @@ export const createOpenAIImagesGenerationsEntry = (
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIImagesGenerationsHttpStage,
-      encodeOpenAIImagesGenerationsHttpStage,
-      createEnterCoreStage('openaiImagesGenerations').to({ core }),
+      encodeOpenAIImagesHttpStage,
+      enterCoreStage.to({ core }),
     ],
   }));
 };

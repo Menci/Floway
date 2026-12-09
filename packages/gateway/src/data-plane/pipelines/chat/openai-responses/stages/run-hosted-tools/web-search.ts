@@ -34,7 +34,7 @@ import {
   type WebSearchFilters,
   type WebSearchOperation,
 } from '../../../../../tools/web-search/operations.ts';
-import { openaiResponsesTarget } from '../../space.ts';
+import { openaiResponsesTarget } from '../../lib/shape.ts';
 import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,

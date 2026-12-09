@@ -1,33 +1,37 @@
 import { formatBufferedBodySnippet } from '../../http/body.ts';
-import { UpstreamContractError } from '../../http/types.ts';
+import {
+  UpstreamContractError,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+} from '../../http/types.ts';
+import type { UpstreamModel } from '../../model.ts';
+import type { UpstreamSnapshot } from '../../record.ts';
 import { operationErrorFromTransportFailure } from '../error.ts';
+import type { HttpResponseBody } from '../http.ts';
 import {
   UPSTREAM_OPS,
   type DecodeProtocolScalarFn,
   type DecodeProtocolStreamFn,
   type UpstreamOp,
+  type UpstreamOperationError,
+  type UpstreamOpMap,
   type UpstreamOpSpec,
   type UpstreamProtocolResponse,
   type UpstreamResult,
   type UpstreamStreamEvent,
 } from '../ops.ts';
 import {
-  upstreamOpSpace,
-  type UpstreamOpBaseRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
-} from '../space.ts';
-import {
   carryResources,
+  defineStep,
   err,
   getHeader,
   ok,
   optional,
   required,
   transformStream,
-  type Step,
+  type Result,
 } from '@floway-dev/pipeline';
-import { isEventStreamMediaType } from '@floway-dev/protocols/common';
+import { isEventStreamMediaType, type SseReadableFrame } from '@floway-dev/protocols/common';
 
 export type DecodeProtocolResponseStageOptions<Op extends UpstreamOp> = {
   readonly name?: string;
@@ -41,31 +45,30 @@ export type DecodeProtocolResponseStageOptions<Op extends UpstreamOp> = {
 export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
-): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = upstreamOpSpace(op);
+) => {
   const spec: UpstreamOpSpec<Op> = UPSTREAM_OPS[op];
   const stageName = options?.name ?? `upstream:${spec.slug}:decode-protocol-response`;
   const streamDecoder = options?.stream ?? spec.decodeStream;
   const scalarDecoder = options?.scalar ?? spec.decodeScalar;
 
-  return space.stage.step({
+  return defineStep({
     name: stageName,
     request: {
       needs: {
-        upstream: required,
-        model: required,
-        payload: required,
+        upstream: required<UpstreamSnapshot>(),
+        model: required<UpstreamModel>(),
+        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
       },
     },
     response: {
       needs: {
-        'outbound.http.head': required,
-        'outbound.http.body': optional,
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
       },
       consumes: ['outbound.http.body'],
       provides: {
-        'outbound.http.head': required,
-        response: required,
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
       },
     },
     execute: async (req, scope) => {

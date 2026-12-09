@@ -13,7 +13,6 @@ import {
 } from './lib/usage.ts';
 import { applyGeminiGenerateContentAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { encodeGeminiGenerateContentHttpStage } from './stages/encode-http.ts';
-import { enterGeminiGenerateContentBodyStage } from './stages/enter-body.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentBodyStage } from './stages/route-body.ts';
@@ -22,10 +21,10 @@ import { shapeGeminiGenerateContentEgressStage } from './stages/shape-egress.ts'
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
+  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -42,6 +41,7 @@ import {
   CHAT_BODY_RESPONSE,
   createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
+  enterChatBodyStage,
   isGeminiGenerateContentFirstOutputToken,
   type ChatBodyDeps,
   type ChatBodyPipeline,
@@ -114,7 +114,7 @@ export const createGeminiGenerateContentEntries = (
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('geminiGenerateContent', {
+      createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => geminiGenerateContentGenerateTarget.canServe(candidate.model.endpoints),
         missingModelError: geminiGenerateContentMissingModelError,
@@ -126,7 +126,7 @@ export const createGeminiGenerateContentEntries = (
       }),
       createRunChatFailoverStage('geminiGenerateContent'),
       applyGeminiGenerateContentAffinityEgressStage,
-      enterGeminiGenerateContentBodyStage.to({ body }),
+      enterChatBodyStage.to({ body }),
     ],
   });
 
@@ -136,7 +136,7 @@ export const createGeminiGenerateContentEntries = (
     stages: [
       parseGeminiGenerateContentHttpStage,
       encodeGeminiGenerateContentHttpStage,
-      createEnterCoreStage('geminiGenerateContent').to({ core }),
+      enterCoreStage.to({ core }),
     ],
   });
 

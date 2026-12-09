@@ -1,21 +1,18 @@
+import { openaiResponsesInputError } from './encode-http.ts';
 import {
   lowerAgentMessageContent,
   lowerStandaloneToolOutputContent,
   normalizeAssistantInputText,
 } from './items.ts';
 import { completeUsage } from './response-resource.ts';
+import { openaiResponsesTarget } from './shape.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
-import type {
-  GatewayCoreAttemptOutput,
-  GatewayServices,
-} from '../../../common/space.ts';
 import {
-  openaiResponsesInputError,
-  openaiResponsesTarget,
   upstreamStreamErrorToError,
-} from '../space.ts';
+  type GatewayCoreAttemptOutput,
+} from '../../../common/index.ts';
 import {
   createStream,
   err,
@@ -277,8 +274,8 @@ export const toCompactErrorOutcome = (
   };
 };
 
-export const syntheticStreamFromResult = (
-  scope: StageScope<GatewayServices>,
+export const syntheticStreamFromResult = <S>(
+  scope: StageScope<S>,
   result: OpenAIResponsesResultEx,
   terminal?: 'response.completed',
 ): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>

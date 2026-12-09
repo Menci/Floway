@@ -5,7 +5,7 @@ import {
   kimiCodeMapOpenAIChatCompletionsStreamStage,
   kimiCodeMapOpenAIResponsesStreamStage,
 } from '../../../src/pipelines/stages/map-stream.ts';
-import { carryResources, createStream, ok, type Result } from '@floway-dev/pipeline';
+import { carryResources, createStream, defineTerminal, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
@@ -20,6 +20,10 @@ import {
   UPSTREAM_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -32,9 +36,12 @@ describe('Kimi Code map-stream stages', () => {
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         kimiCodeMapOpenAIChatCompletionsStreamStage,
-        upstreamOpSpaces.openaiChatCompletions.stage.terminal({
+        defineTerminal({
           name: 'test:emit-chat',
-          response: UPSTREAM_PIPELINE_RESPONSE,
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+          },
           execute: async (_req, scope) => {
             const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
               yield ok({
@@ -91,9 +98,12 @@ describe('Kimi Code map-stream stages', () => {
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         kimiCodeMapOpenAIResponsesStreamStage,
-        upstreamOpSpaces.openaiResponses.stage.terminal({
+        defineTerminal({
           name: 'test:emit-responses',
-          response: UPSTREAM_PIPELINE_RESPONSE,
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+          },
           execute: async (_req, scope) => {
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
               yield ok({
@@ -168,9 +178,12 @@ describe('Kimi Code map-stream stages', () => {
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         kimiCodeMapAnthropicMessagesStreamStage,
-        upstreamOpSpaces.anthropicMessages.stage.terminal({
+        defineTerminal({
           name: 'test:emit-anthropic',
-          response: UPSTREAM_PIPELINE_RESPONSE,
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+          },
           execute: async (_req, scope) => {
             const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
               yield ok({

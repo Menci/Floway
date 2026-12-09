@@ -5,7 +5,10 @@ import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
 } from '../../../../../src/data-plane/pipelines/common/lib/metering.ts';
-import { gatewayCoreSpaces } from '../../../../../src/data-plane/pipelines/common/space.ts';
+import {
+  gatewayCoreSpaces,
+  type GatewayCoreResponse,
+} from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createRecordMeteringStage } from '../../../../../src/data-plane/pipelines/common/stages/record-metering.ts';
 import { foldsExclusiveCacheTokens } from '../../../../../src/data-plane/shared/telemetry/usage.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
@@ -20,6 +23,7 @@ import {
   compile,
   createHostScope,
   createStream,
+  defineTerminal,
   err,
   isStream,
   ok,
@@ -84,13 +88,12 @@ describe('egress metering stage', () => {
             },
           },
         }),
-        space.stage.terminal({
+        defineTerminal({
           name: 'test:mock-upstream',
-          request: { upstream: required, model: required },
           response: {
-            response: required,
-            'outbound.http.head': required,
-            'outbound.http.dialStartedAt': required,
+            response: required<GatewayCoreResponse<'openaiChatCompletions'>['response']>(),
+            'outbound.http.head': required<GatewayCoreResponse<'openaiChatCompletions'>['outbound.http.head']>(),
+            'outbound.http.dialStartedAt': required<number>(),
           },
           execute: async (_req, scope) => {
             const dialStartedAt = performance.now() - 42;
@@ -199,12 +202,12 @@ describe('egress metering stage', () => {
               ),
             },
           }),
-          space.stage.terminal({
+          defineTerminal({
             name: `test:${mode}`,
             response: {
-              response: required,
-              'outbound.http.head': required,
-              'outbound.http.dialStartedAt': optional,
+              response: required<GatewayCoreResponse<'openaiAudioTranscriptions'>['response']>(),
+              'outbound.http.head': required<GatewayCoreResponse<'openaiAudioTranscriptions'>['outbound.http.head']>(),
+              'outbound.http.dialStartedAt': optional<number>(),
             },
             execute: async () => {
               if (mode === 'pre-dial') {
@@ -309,9 +312,12 @@ describe('egress metering stage', () => {
             }),
           },
         }),
-        space.stage.terminal({
+        defineTerminal({
           name: 'test:stalled-stream',
-          response: { response: required, 'outbound.http.head': required },
+          response: {
+            response: required<GatewayCoreResponse<'openaiChatCompletions'>['response']>(),
+            'outbound.http.head': required<GatewayCoreResponse<'openaiChatCompletions'>['outbound.http.head']>(),
+          },
           execute: async (_req, scope) => {
             const stream = createStream<
               Result<UpstreamStreamEvent<'openaiChatCompletions'>, UpstreamStreamError>,
@@ -422,9 +428,12 @@ describe('egress metering stage', () => {
             }),
           },
         }),
-        space.stage.terminal({
+        defineTerminal({
           name: `test:${mode}`,
-          response: { response: required, 'outbound.http.head': required },
+          response: {
+            response: required<GatewayCoreResponse<'openaiChatCompletions'>['response']>(),
+            'outbound.http.head': required<GatewayCoreResponse<'openaiChatCompletions'>['outbound.http.head']>(),
+          },
           execute: async (_req, scope) => {
             const stream = createStream(scope, () => (async function* () {
               if (mode === 'aborted-err') {
@@ -510,9 +519,12 @@ describe('egress metering stage', () => {
             },
           },
         }),
-        space.stage.terminal({
+        defineTerminal({
           name: 'test:scalar',
-          response: { response: required, 'outbound.http.head': required },
+          response: {
+            response: required<GatewayCoreResponse<'openaiEmbeddings'>['response']>(),
+            'outbound.http.head': required<GatewayCoreResponse<'openaiEmbeddings'>['outbound.http.head']>(),
+          },
           execute: async () => ({
             response: ok({ data: [] }),
             'outbound.http.head': ok({ status: 200, headers: [] }),

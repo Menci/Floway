@@ -18,6 +18,8 @@ import {
   createHostScope,
   createStream,
   defineSpace,
+  defineStep,
+  defineTerminal,
   err,
   ok,
   required,
@@ -41,12 +43,17 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     >();
     let drainedRemainder = false;
 
-    const collectStage = collectSpace.stage.step({
+    const collectStage = defineStep({
       name: 'test:collect',
       response: {
-        needs: GATEWAY_CORE_RESPONSE,
+        needs: {
+          response: required<GatewayCoreResponse<'anthropicMessages'>['response']>(),
+          'outbound.http.head': required<GatewayCoreResponse<'anthropicMessages'>['outbound.http.head']>(),
+        },
         consumes: ['response', 'outbound.http.head'],
-        provides: { collected: required },
+        provides: {
+          collected: required<Result<AnthropicMessagesResult, RenderedHttpError>>(),
+        },
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
@@ -262,10 +269,11 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       response: { response: required },
       stages: [
         cancelCompleteness,
-        space.stage.terminal({
+        defineTerminal({
           name: 'test:enforce-completeness-upstream',
-          request: {},
-          response: { response: required },
+          response: {
+            response: required<GatewayCoreResponse<'anthropicMessages'>['response']>(),
+          },
           execute: async (_req, scope) => {
             const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
               yield ok({ type: 'ping' as const });

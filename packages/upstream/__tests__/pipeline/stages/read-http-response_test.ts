@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
-import { upstreamBaseSpace } from '../../../src/pipeline/space.ts';
+import { upstreamOpSpaces } from '../../../src/pipeline/space.ts';
 import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import {
@@ -16,7 +16,7 @@ import { isRawNumber, type SseReadableFrame } from '@floway-dev/protocols/common
 const textEncoder = new TextEncoder();
 
 const buildReadHttpPipeline = () =>
-  upstreamBaseSpace.compose('test:read-http-response', {
+  upstreamOpSpaces.openaiChatCompletions.compose('test:read-http-response', {
     request: {
       upstream: required,
       'outbound.http.url': required,

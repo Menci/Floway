@@ -3,32 +3,50 @@ import {
   requestOnlyUsageEntry,
   telemetryIdentity,
 } from '../../../../common/lib/metering.ts';
-import { gatewayCoreSpaces } from '../../../../common/space.ts';
-import { carryResources, createStream, ok, required, type Result } from '@floway-dev/pipeline';
+import type { GatewayServices } from '../../../../common/space.ts';
+import {
+  carryResources,
+  createStream,
+  defineStep,
+  ok,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   openaiResponsesResultToEvents,
+  type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
+  UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 // Codex opens every WebSocket session with a `generate: false` prewarm. Answer
 // locally on the WebSocket pipeline only so HTTP `generate: false` is never
 // intercepted, while committing the staged input snapshot and recording a
 // zero-token request row without dialing an upstream.
 // https://github.com/openai/codex/blob/6989c6548b3737f108e2bb5ae1171b1d2032e30c/codex-rs/core/src/client.rs#L2181-L2184
-export const answerWebSocketWarmupStage = gatewayCoreSpaces.openaiResponses.stage.step({
+export const answerWebSocketWarmupStage = defineStep({
   name: 'gateway:openai-responses-websocket:answer-websocket-warmup',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      upstream: required,
-      model: required,
-      payload: required,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     if (req.payload.generate !== false) return await scope.next(req);

@@ -1,14 +1,11 @@
 import { rawModelFor } from '../../../models.ts';
 import {
+  defineStep,
   required,
-  type Step,
 } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPS,
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 export type CopilotStandardOp =
@@ -20,17 +17,15 @@ export type CopilotStandardOp =
 // Resolves the endpoint-capable raw Copilot variant for standard ops, updating
 // downstream `req.model` when the raw variant differs from the incoming
 // `upstreamModelId`.
-export const createCopilotSelectVariantStage = (
-  op: CopilotStandardOp,
-): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =>
-  upstreamBaseSpace.stage.step({
+export const createCopilotSelectVariantStage = (op: CopilotStandardOp) =>
+  defineStep({
     name: `copilot:${UPSTREAM_OPS[op].slug}:select-variant`,
     request: {
       needs: {
-        model: required,
+        model: required<UpstreamModel>(),
       },
       provides: {
-        model: required,
+        model: required<UpstreamModel>(),
       },
     },
     execute: async (req, scope) => {

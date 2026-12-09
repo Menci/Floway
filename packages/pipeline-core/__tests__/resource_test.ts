@@ -5,6 +5,8 @@ import {
   compile,
   createHostScope,
   defineSpace,
+  defineStep,
+  defineTerminal,
   optional,
   required,
 } from '../src/index.ts';
@@ -12,18 +14,19 @@ import type { BackgroundErrorSource, Resource } from '../src/index.ts';
 
 describe('Floway linear Resource lifecycle, move, settle, and dispose semantics', () => {
   it('supports opening, natural finish, soft settle auto-dispose, explicit discard, and background dispose panic reporting', async () => {
+    type ResourceMode = 'finish' | 'settle' | 'discard' | 'dispose-panic' | 'leak-unopened' | 'leak-opened';
     const space = defineSpace<
-      { mode: 'finish' | 'settle' | 'discard' | 'dispose-panic' | 'leak-unopened' | 'leak-opened' },
+      { mode: ResourceMode },
       { value: number }
     >();
 
     const disposeBoom = new Error('resource-dispose-boom', { cause: 'io-err' });
     const events: string[] = [];
 
-    const stage = space.stage.terminal({
+    const stage = defineTerminal({
       name: 'resource-driver',
-      request: { mode: required },
-      response: { value: required },
+      request: { mode: required<ResourceMode>() },
+      response: { value: required<number>() },
       execute: async (req, scope) => {
         const res = scope.createResource({
           setup: ({ control }) => ({
@@ -139,13 +142,16 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       { handle: Resource<Puller> }
     >();
 
-    const wrapper = space.stage.step({
+    const wrapper = defineStep({
       name: 'wrapper',
       request: {
-        needs: { round: required, forgetCancel: optional },
-        provides: { round: required },
+        needs: { round: required<number>(), forgetCancel: optional<boolean>() },
+        provides: { round: required<number>() },
       },
-      response: { needs: { handle: required }, provides: { handle: required } },
+      response: {
+        needs: { handle: required<Resource<Puller>>() },
+        provides: { handle: required<Resource<Puller>>() },
+      },
       execute: async (req, scope) => {
         const round1 = await scope.next(req);
         const combined = scope.createResource<Puller>({
@@ -181,10 +187,10 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       },
     });
 
-    const source = space.stage.terminal({
+    const source = defineTerminal({
       name: 'source',
-      request: { round: required },
-      response: { handle: required },
+      request: { round: required<number>() },
+      response: { handle: required<Resource<Puller>>() },
       execute: async (req, scope) => ({
         handle: scope.createResource<Puller>({
           setup: ({ control }) => ({
@@ -229,9 +235,9 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
     const invalidCompiled = compile(invalidSpace.compose('invalid-move', {
       request: {},
       response: { ok: required },
-      stages: [invalidSpace.stage.terminal({
+      stages: [defineTerminal({
         name: 'invalid-move',
-        response: { ok: required },
+        response: { ok: required<boolean>() },
         execute: async (_req, scope) => {
           expect(() => carryResources({}, {} as unknown as Resource<unknown>)).toThrow(/Invalid Resource/);
           const r = scope.createResource({

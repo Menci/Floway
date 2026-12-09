@@ -18,7 +18,7 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
-import { upstreamBaseSpace } from '@floway-dev/upstream';
+import { upstreamOpSpaces } from '@floway-dev/upstream';
 
 const copilotSnapshot = () => stubUpstreamSnapshot({
   id: 'up_copilot_auth_stage',
@@ -72,7 +72,7 @@ describe('copilotAuthenticateRequestStage', () => {
     let observedHeaders: HttpHeaders = [];
 
     const result = await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiEmbeddings,
       stage: copilotAuthenticateRequestStage,
       requestSpec: {
         upstream: required,
@@ -145,7 +145,7 @@ describe('copilotAuthenticateRequestStage', () => {
     let calledNext = false;
 
     const result = await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiEmbeddings,
       stage: copilotAuthenticateRequestStage,
       requestSpec: {
         upstream: required,

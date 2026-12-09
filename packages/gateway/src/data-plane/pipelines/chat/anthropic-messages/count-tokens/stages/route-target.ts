@@ -1,7 +1,6 @@
-import { gatewayCoreSpaces } from '../../../../common/index.ts';
+import type { GatewayServices } from '../../../../common/index.ts';
 import {
-  CHAT_ANTHROPIC_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
+  chatTranslatedResponseEdge,
   reshapeTranslatedCountTokens,
   SidecarDomain,
 } from '../../../common/index.ts';
@@ -16,37 +15,51 @@ import {
   prepareAnthropicMessagesWebSearchShimRequest,
   shouldRunWebSearchShim,
 } from '../../lib/web-search-shim.ts';
-import { required } from '@floway-dev/pipeline';
+import {
+  defineBranch,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
-export const routeAnthropicMessagesCountTokensTargetStage = gatewayCoreSpaces.anthropicMessagesCountTokens.stage.branch({
+export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
   name: 'gateway:anthropic-messages-count-tokens:route-target',
-  request: CHAT_ANTHROPIC_BODY_REQUEST,
+  services: service<GatewayServices>(),
+  request: {
+    upstream: required<UpstreamSnapshot>(),
+    model: required<UpstreamModel>(),
+    payload: required<AnthropicMessagesPayload>(),
+    anthropicBeta: required<readonly string[]>(),
+  },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'anthropicMessagesCountTokens'>, UpstreamOperationError<'anthropicMessagesCountTokens'>>>(),
   },
   to: {
     self: {
       request: {
         provides: {
-          payload: required,
-          anthropicBeta: required,
+          payload: required<AnthropicMessagesPayload>(),
+          anthropicBeta: required<readonly string[]>(),
         },
-      },
-      response: {
-        needs: CHAT_BODY_RESPONSE,
       },
     },
     geminiGenerateContent: {
-      space: gatewayCoreSpaces.geminiGenerateContentCountTokens,
       request: {
-        provides: { payload: required },
+        provides: { payload: required<GeminiGenerateContentPayload>() },
       },
-      response: {
-        needs: CHAT_BODY_RESPONSE,
-        provides: CHAT_BODY_RESPONSE,
-      },
+      response: chatTranslatedResponseEdge<'anthropicMessagesCountTokens', 'geminiGenerateContentCountTokens'>(),
     },
   },
   execute: async (req, scope) => {

@@ -1,8 +1,15 @@
 import type { TokenUsage } from '../../../../repo/types.ts';
 import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import { tokenUsage } from '../../../shared/telemetry/usage.ts';
-import { decisionCoreSpace, type DecisionMeasuredUsage } from '../space.ts';
-import { err, ok, optional, required } from '@floway-dev/pipeline';
+import type { DecisionMeasuredUsage } from '../space.ts';
+import {
+  defineStep,
+  err,
+  ok,
+  optional,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   isJsonObject,
   splitInclusiveInputTokens,
@@ -14,6 +21,13 @@ import {
   renderDecisionResponse,
   type DecisionUsage,
 } from '@floway-dev/protocols/decision';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+} from '@floway-dev/upstream';
 
 // Decision models bill disjoint input and prompt-caching tokens; output tokens
 // carry no charge and are omitted from the settled TokenUsage.
@@ -38,22 +52,22 @@ const decisionTokenUsage = (usage: DecisionUsage): TokenUsage | null => {
 // dialect parse/render failures also become 502 upstream errors while
 // preserving any already-parsed valid usage for billing.
 export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
-  decisionCoreSpace.stage.step({
+  defineStep({
     name: `gateway:decision:${sourceProtocol}:decode-response`,
     request: {
       needs: {
-        model: required,
+        model: required<UpstreamModel>(),
       },
     },
     response: {
       needs: {
-        response: required,
-        'outbound.http.head': required,
+        response: required<Result<UpstreamProtocolResponse<'decision'>, UpstreamOperationError<'decision'>>>(),
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       },
       provides: {
-        'outbound.http.head': required,
-        response: required,
-        decisionUsage: optional,
+        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        response: required<Result<UpstreamProtocolResponse<'decision'>, UpstreamOperationError<'decision'>>>(),
+        decisionUsage: optional<DecisionMeasuredUsage>(),
       },
     },
     execute: async (req, scope) => {

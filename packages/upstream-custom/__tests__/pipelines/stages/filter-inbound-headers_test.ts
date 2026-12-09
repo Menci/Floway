@@ -7,7 +7,7 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
-import { upstreamBaseSpace } from '@floway-dev/upstream';
+import { upstreamOpSpaces } from '@floway-dev/upstream';
 
 describe('customFilterInboundHeadersStage', () => {
   test('emits repeated ingress header rules in declared order, drops unconfigured headers, and consumes inbound.http.headers', async () => {
@@ -17,7 +17,7 @@ describe('customFilterInboundHeadersStage', () => {
     let hasInboundDownstream = true;
 
     await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: customFilterInboundHeadersStage,
       requestSpec: {
         upstream: required,
@@ -72,7 +72,7 @@ describe('customFilterInboundHeadersStage', () => {
 
   test('rejects non-custom upstream snapshots', async () => {
     await expect(runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: customFilterInboundHeadersStage,
       requestSpec: {
         upstream: required,

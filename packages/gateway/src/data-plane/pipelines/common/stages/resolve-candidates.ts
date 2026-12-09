@@ -2,45 +2,45 @@ import {
   enumerateModelCandidates,
   type GatewayModelCandidate,
 } from '../../../upstreams/resolution.ts';
+import type { GatewayServices } from '../space.ts';
 import {
-  gatewayModelRoutedCoreSpace,
-  type GatewayCoreResponse,
-  type GatewayModelRoutedCoreRequest,
-  type GatewayServices,
-  type ModelRoutedUpstreamOp,
-} from '../space.ts';
-import { required, type Step } from '@floway-dev/pipeline';
+  defineStep,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
-import {
-  UPSTREAM_OPS,
-  type OperationErrorResponse,
-  type UpstreamProtocolError,
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  OperationError,
+  OperationErrorResponse,
 } from '@floway-dev/upstream';
 
-export interface ResolveCandidatesStageOptions<Op extends ModelRoutedUpstreamOp = ModelRoutedUpstreamOp> {
+export interface ResolveCandidatesStageOptions<TError = unknown> {
   readonly name?: string;
   readonly kind: ModelKind;
   readonly supports?: (candidate: GatewayModelCandidate) => boolean;
-  readonly missingModelError: (modelId: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
-  readonly unsupportedModelError: (modelId: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
+  readonly missingModelError: (modelId: string) => OperationErrorResponse<TError>;
+  readonly unsupportedModelError: (modelId: string) => OperationErrorResponse<TError>;
 }
 
-export const createResolveCandidatesStage = <Op extends ModelRoutedUpstreamOp>(
-  op: Op,
-  options: ResolveCandidatesStageOptions<Op>,
-): Step<GatewayModelRoutedCoreRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
-  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:resolve-candidates`;
+export const createResolveCandidatesStage = <TError>(
+  options: ResolveCandidatesStageOptions<TError>,
+) => {
+  const stageName = options.name ?? 'gateway:resolve-candidates';
 
-  return gatewayModelRoutedCoreSpace(op).stage.step({
+  return defineStep({
     name: stageName,
+    services: service<GatewayServices>(),
     request: {
-      needs: { modelId: required },
+      needs: { modelId: required<string>() },
       consumes: ['modelId'],
-      provides: { candidates: required },
+      provides: { candidates: required<readonly GatewayModelCandidate[]>() },
     },
     shortCircuit: {
-      'outbound.http.head': required,
-      response: required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<never, OperationError<TError>>>(),
     },
     execute: async (req, scope) => {
       const { modelId, ...rest } = req;

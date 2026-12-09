@@ -9,7 +9,11 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
-import { upstreamBaseSpace, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import {
+  upstreamOpSpaces,
+  type UpstreamRecord,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 const cloudUpstream = (overrides: { id?: string; config?: Record<string, unknown> } = {}) =>
   stubUpstreamSnapshot({
@@ -56,7 +60,7 @@ describe('ollamaArmProbesStage', () => {
     const seenPaths: string[] = [];
 
     const run = await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: ollamaArmProbesStage,
       requestSpec: { upstream: required },
       responseSpec: { 'outbound.http.head': required },
@@ -91,7 +95,7 @@ describe('ollamaArmProbesStage', () => {
       head: ReturnType<typeof ok<{ status: number; headers: [] }>> | ReturnType<typeof err<{ kind: 'transport'; error: Error }>>,
     ) =>
       await runStepStageContract({
-        space: upstreamBaseSpace,
+        space: upstreamOpSpaces.openaiChatCompletions,
         stage: ollamaArmProbesStage,
         requestSpec: { upstream: required },
         responseSpec: { 'outbound.http.head': required },
@@ -120,7 +124,7 @@ describe('ollamaArmProbesStage', () => {
 
   test('rejects non-ollama upstream snapshots', async () => {
     await expect(runStepStageContract({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: ollamaArmProbesStage,
       requestSpec: { upstream: required },
       responseSpec: { 'outbound.http.head': required },

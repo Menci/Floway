@@ -17,7 +17,7 @@ import {
 import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
   outboundHttpRawResponse,
-  upstreamBaseSpace,
+  upstreamOpSpaces,
   type HttpTransportFailure,
 } from '@floway-dev/upstream';
 
@@ -34,7 +34,7 @@ const runStage = async (args: {
   let observedStatus: number | null = null;
 
   const result = await runStepStageContract({
-    space: upstreamBaseSpace,
+    space: upstreamOpSpaces.openaiResponses,
     stage: chatgptEnsureSseContentTypeStage,
     requestSpec: {},
     responseSpec: { 'outbound.http.raw': required },

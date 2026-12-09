@@ -4,30 +4,40 @@ import {
   runBranchStageContract,
   runPipeline,
   runStepStageContract,
-  runTerminalStageContract,
 } from '../src/pipeline.ts';
 import { stubUpstreamServices, stubUpstreamSnapshot } from '../src/stubs.ts';
-import { carryResources, createStream, defineSpace, ok, required, type Result, type Stream } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  createStream,
+  defineBranch,
+  defineSpace,
+  defineStep,
+  defineTerminal,
+  ok,
+  required,
+  type Result,
+  type Stream,
+} from '@floway-dev/pipeline';
 import type { OperationError } from '@floway-dev/upstream';
 
 describe('Floway stage contract test helpers', () => {
   it('verifies stage continuation handoffs with the @floway-dev/test-utils canary utility even when open remainder is empty', async () => {
     const space = defineSpace<{ value: number }, { result: number }>();
 
-    const goodStage = space.stage.step({
+    const goodStage = defineStep({
       name: 'good-handoff',
-      request: { needs: { value: required } },
-      response: { needs: { result: required }, provides: { result: required } },
+      request: { needs: { value: required<number>() } },
+      response: { needs: { result: required<number>() }, provides: { result: required<number>() } },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         return { ...res, result: res.result * 2 };
       },
     });
 
-    const buggyDroppingStage = space.stage.step({
+    const buggyDroppingStage = defineStep({
       name: 'drops-open-set',
-      request: { needs: { value: required } },
-      response: { needs: { result: required }, provides: { result: required } },
+      request: { needs: { value: required<number>() } },
+      response: { needs: { result: required<number>() }, provides: { result: required<number>() } },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         return { result: res.result * 2 } as unknown as typeof res;
@@ -59,10 +69,10 @@ describe('Floway stage contract test helpers', () => {
       next: async req => ({ result: req.value }),
     })).rejects.toThrow(/Non-consumed key "__floway_stage_contract_canary__" was dropped/);
 
-    const branchStage = space.stage.branch({
+    const branchStage = defineBranch({
       name: 'branch-canary',
-      request: { value: required },
-      to: { target: { response: { needs: { result: required } } } },
+      request: { value: required<number>() },
+      to: { target: { response: { needs: { result: required<number>() } } } },
       execute: async (req, scope) => await scope.to.target(req),
     });
     const branchRes = await runBranchStageContract({
@@ -81,22 +91,6 @@ describe('Floway stage contract test helpers', () => {
       },
     });
     expect(branchRes.response).toEqual({ result: 10 });
-
-    const terminalStage = space.stage.terminal({
-      name: 'terminal-canary',
-      request: { value: required },
-      response: { result: required },
-      execute: async req => ({ result: req.value + 5 }),
-    });
-    const terminalRes = await runTerminalStageContract({
-      space,
-      stage: terminalStage,
-      requestSpec: { value: required },
-      responseSpec: { result: required },
-      request: { value: 10 },
-      services: {},
-    });
-    expect(terminalRes.response).toEqual({ result: 15 });
   });
 
   it('runs pipelines with UpstreamSnapshot version and explicit carryResources Stream results', async () => {
@@ -115,10 +109,10 @@ describe('Floway stage contract test helpers', () => {
       request: { label: required },
       response: { response: required },
       stages: [
-        space.stage.terminal({
+        defineTerminal({
           name: 'test:produce-stream',
-          request: { label: required },
-          response: { response: required },
+          request: { label: required<string>() },
+          response: { response: required<Result<Stream<string, never>, OperationError>>() },
           execute: async (req, scope) => {
             const stream = createStream<Result<string, never>>(scope, () => (async function* () {
               yield ok(req.label);

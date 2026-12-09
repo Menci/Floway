@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
 import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
-import { upstreamBaseSpace } from '../../../src/pipeline/space.ts';
+import type { OutboundHttpRawResponse } from '../../../src/pipeline/http.ts';
+import { upstreamOpSpaces } from '../../../src/pipeline/space.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import { toUpstreamSnapshot } from '../../../src/record.ts';
 import {
@@ -11,7 +12,7 @@ import {
   stubUpstreamSnapshot,
 } from '../helpers.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
-import { getHeader, getHeaders, isStream, optional, required, type Result } from '@floway-dev/pipeline';
+import { defineStep, getHeader, getHeaders, isStream, optional, required, type Result } from '@floway-dev/pipeline';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -45,7 +46,7 @@ describe('sendHttpStage', () => {
     let readText = '';
 
     const run = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -115,7 +116,7 @@ describe('sendHttpStage', () => {
     const discardCaptureEvents: string[] = [];
 
     const discardRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -166,20 +167,21 @@ describe('sendHttpStage', () => {
     const throwCaptureEvents: string[] = [];
     const outerBoom = new Error('outer stage failed before opening raw body');
 
-    const throwingPipeline = upstreamBaseSpace.compose('test:outer-throws-before-open', {
+    const failAfterSendStage = defineStep({
+      name: 'test:fail-after-send',
+      response: {
+        needs: { 'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>() },
+      },
+      execute: async (req, scope) => {
+        await scope.next(req);
+        throw outerBoom;
+      },
+    });
+    const throwingPipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:outer-throws-before-open', {
       request: SEND_HTTP_REQUEST_SPEC,
       response: SEND_HTTP_RESPONSE_SPEC,
       stages: [
-        upstreamBaseSpace.stage.step({
-          name: 'test:fail-after-send',
-          response: {
-            needs: { 'outbound.http.raw': required },
-          },
-          execute: async (req, scope) => {
-            await scope.next(req);
-            throw outerBoom;
-          },
-        }),
+        failAfterSendStage,
         sendHttpStage,
       ],
     });
@@ -225,7 +227,7 @@ describe('sendHttpStage', () => {
   test('finishes capture immediately on null response body and surfaces byte-stream abort and transport errors', async () => {
     const nullCaptureEvents: string[] = [];
     const nullRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -262,7 +264,7 @@ describe('sendHttpStage', () => {
     const abortItems: Result<Uint8Array, HttpTransportFailure>[] = [];
 
     await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -320,7 +322,7 @@ describe('sendHttpStage', () => {
     const errCaptureEvents: string[] = [];
     const errItems: Result<Uint8Array, HttpTransportFailure>[] = [];
     await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -370,7 +372,7 @@ describe('sendHttpStage', () => {
   test('returns E1 transport err with dialStartedAt on failover errors and rethrows non-failover errors', async () => {
     const failoverError = new HttpTransportError(new Error('ECONNREFUSED'));
     const failoverRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -399,7 +401,7 @@ describe('sendHttpStage', () => {
 
     const configError = new NonFailoverConfigError('invalid proxy key');
     await expect(runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -425,7 +427,7 @@ describe('sendHttpStage', () => {
     let fetcherCalled = false;
 
     const preRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -459,7 +461,7 @@ describe('sendHttpStage', () => {
     const midCaptureEvents: string[] = [];
 
     const midRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,

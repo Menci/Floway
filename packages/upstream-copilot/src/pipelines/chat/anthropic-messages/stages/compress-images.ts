@@ -1,49 +1,27 @@
 import { compressAnthropicInlineImages } from '../lib/payload.ts';
 import {
+  defineStep,
   required,
-  type Step,
+  service,
 } from '@floway-dev/pipeline';
-import {
-  upstreamOpSpaces,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  UpstreamModel,
+  UpstreamServices,
 } from '@floway-dev/upstream';
 
-const COMPRESS_IMAGES_REQUEST_SPEC = {
-  needs: {
-    model: required,
-    payload: required,
-  },
-  provides: {
-    payload: required,
-  },
-} as const;
-
-export const copilotAnthropicMessagesCompressImagesStage: Step<
-  UpstreamRequest<'anthropicMessages'>,
-  UpstreamResponse<'anthropicMessages'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessages.stage.step({
+export const copilotAnthropicMessagesCompressImagesStage = defineStep({
   name: 'copilot:anthropic-messages:compress-images',
-  request: COMPRESS_IMAGES_REQUEST_SPEC,
-  execute: async (req, scope) => await scope.next({
-    ...req,
-    payload: await compressAnthropicInlineImages(
-      req.payload,
-      req.model.upstreamModelId,
-      scope.services.imageProcessor,
-    ),
-  }),
-});
-
-export const copilotAnthropicMessagesCountTokensCompressImagesStage: Step<
-  UpstreamRequest<'anthropicMessagesCountTokens'>,
-  UpstreamResponse<'anthropicMessagesCountTokens'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessagesCountTokens.stage.step({
-  name: 'copilot:anthropic-messages-count-tokens:compress-images',
-  request: COMPRESS_IMAGES_REQUEST_SPEC,
+  services: service<UpstreamServices>(),
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<AnthropicMessagesPayload>(),
+    },
+    provides: {
+      payload: required<AnthropicMessagesPayload>(),
+    },
+  },
   execute: async (req, scope) => await scope.next({
     ...req,
     payload: await compressAnthropicInlineImages(

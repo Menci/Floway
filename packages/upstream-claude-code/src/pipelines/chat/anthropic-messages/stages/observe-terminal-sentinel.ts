@@ -6,17 +6,19 @@ import {
   type ClaudeCodeAccountCredential,
 } from '../../../../state.ts';
 import {
+  defineStep,
   required,
-  type Step,
+  service,
+  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import {
   formatBufferedBodySnippet,
-  upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type OperationError,
-  type UpstreamRequest,
-  type UpstreamResponse,
   type UpstreamServices,
+  type UpstreamSnapshot,
   type UpstreamStateRepo,
 } from '@floway-dev/upstream';
 
@@ -67,21 +69,18 @@ const persistClaudeCodeTerminalAccountState = async (
 // Detects credential-class 400/403 terminal sentinels from upstream error
 // responses and schedules a detached account state transition while returning
 // the upstream response verbatim.
-export const claudeCodeObserveTerminalSentinelStage: Step<
-  UpstreamRequest<'anthropicMessages'>,
-  UpstreamResponse<'anthropicMessages'>,
-  UpstreamServices
-> = upstreamOpSpaces.anthropicMessages.stage.step({
+export const claudeCodeObserveTerminalSentinelStage = defineStep({
   name: 'claude-code:anthropic-messages:observe-terminal-sentinel',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      upstream: required,
+      upstream: required<UpstreamSnapshot>(),
     },
   },
   response: {
     needs: {
-      'outbound.http.head': required,
-      response: required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<unknown, OperationError<AnthropicErrorBody>>>(),
     },
   },
   execute: async (req, scope) => {

@@ -1,20 +1,32 @@
 import { describe, expect, test } from 'vitest';
 
 import { upstreamOpSpaces } from '../../../src/pipeline/space.ts';
-import { attachAnthropicBetaHeaderStages } from '../../../src/pipeline/stages/attach-anthropic-beta-header.ts';
+import { attachAnthropicBetaHeaderStage } from '../../../src/pipeline/stages/attach-anthropic-beta-header.ts';
 import { runPipeline, stubUpstreamServices } from '../helpers.ts';
-import { getHeader, required, type HttpHeaders } from '@floway-dev/pipeline';
+import {
+  defineTerminal,
+  getHeader,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
 
-describe('attachAnthropicBetaHeaderStages', () => {
+describe('attachAnthropicBetaHeaderStage', () => {
   test('sets comma-joined anthropic-beta when flags are present and deletes existing header when empty across both Anthropic ops', async () => {
-    expect(attachAnthropicBetaHeaderStages.anthropicMessages.name).toBe(
-      'upstream:anthropic-messages:attach-anthropic-beta-header',
-    );
-    expect(attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens.name).toBe(
-      'upstream:anthropic-messages-count-tokens:attach-anthropic-beta-header',
-    );
+    expect(attachAnthropicBetaHeaderStage.name).toBe('upstream:attach-anthropic-beta-header');
 
     let capturedHeaders: HttpHeaders = [];
+    const captureHeadersStage = defineTerminal({
+      name: 'test:capture-headers',
+      request: {
+        'outbound.http.headers': required<HttpHeaders>(),
+      },
+      response: {},
+      execute: async req => {
+        capturedHeaders = req['outbound.http.headers'];
+        return {};
+      },
+    });
+
     const messagesPipeline = upstreamOpSpaces.anthropicMessages.compose('test:attach-beta-messages', {
       request: {
         anthropicBeta: required,
@@ -22,18 +34,8 @@ describe('attachAnthropicBetaHeaderStages', () => {
       },
       response: {},
       stages: [
-        attachAnthropicBetaHeaderStages.anthropicMessages,
-        upstreamOpSpaces.anthropicMessages.stage.terminal({
-          name: 'test:capture-headers',
-          request: {
-            'outbound.http.headers': required,
-          },
-          response: {},
-          execute: async req => {
-            capturedHeaders = req['outbound.http.headers'];
-            return {};
-          },
-        }),
+        attachAnthropicBetaHeaderStage,
+        captureHeadersStage,
       ],
     });
 
@@ -60,18 +62,8 @@ describe('attachAnthropicBetaHeaderStages', () => {
         },
         response: {},
         stages: [
-          attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens,
-          upstreamOpSpaces.anthropicMessagesCountTokens.stage.terminal({
-            name: 'test:capture-headers',
-            request: {
-              'outbound.http.headers': required,
-            },
-            response: {},
-            execute: async req => {
-              capturedHeaders = req['outbound.http.headers'];
-              return {};
-            },
-          }),
+          attachAnthropicBetaHeaderStage,
+          captureHeadersStage,
         ],
       },
     );

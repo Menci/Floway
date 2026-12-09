@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  copilotOpenAIResponsesCompactCompressImagesStage,
-  copilotOpenAIResponsesCompressImagesStage,
-} from '../../../../../src/pipelines/chat/openai-responses/stages/compress-images.ts';
+import { copilotOpenAIResponsesCompressImagesStage } from '../../../../../src/pipelines/chat/openai-responses/stages/compress-images.ts';
 import { err, ok } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -22,7 +19,6 @@ import {
 describe('copilotOpenAIResponsesCompressImagesStage', () => {
   test('recompresses inline base64 input_image parts via services.imageProcessor before forwarding payload', async () => {
     expect(copilotOpenAIResponsesCompressImagesStage.name).toBe('copilot:openai-responses:compress-images');
-    expect(copilotOpenAIResponsesCompactCompressImagesStage.name).toBe('copilot:openai-responses-compact:compress-images');
 
     const processor: ImageProcessor = {
       compressToWebp: () => Promise.resolve(new Uint8Array([1, 2, 3])),

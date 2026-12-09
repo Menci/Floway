@@ -14,7 +14,6 @@ import {
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
 import { applyAnthropicMessagesAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
-import { enterAnthropicMessagesBodyStage } from './stages/enter-body.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesBodyStage } from './stages/route-body.ts';
 import { shapeAnthropicMessagesBodyStage } from './stages/shape-body.ts';
@@ -23,10 +22,10 @@ import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  createEnterCoreStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
+  enterCoreStage,
   GATEWAY_ANTHROPIC_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
@@ -42,6 +41,7 @@ import {
   CHAT_BODY_RESPONSE,
   createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
+  enterChatBodyStage,
   isAnthropicMessagesFirstOutputToken,
   type ChatBodyDeps,
   type ChatBodyPipeline,
@@ -115,7 +115,7 @@ export const createAnthropicMessagesEntries = (
     request: GATEWAY_ANTHROPIC_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createResolveCandidatesStage('anthropicMessages', {
+      createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => anthropicMessagesGenerateTarget.canServe(candidate.model.endpoints),
         missingModelError: anthropicMessagesMissingModelError,
@@ -127,7 +127,7 @@ export const createAnthropicMessagesEntries = (
       }),
       createRunChatFailoverStage('anthropicMessages'),
       applyAnthropicMessagesAffinityEgressStage,
-      enterAnthropicMessagesBodyStage.to({ body }),
+      enterChatBodyStage.to({ body }),
     ],
   });
 
@@ -137,7 +137,7 @@ export const createAnthropicMessagesEntries = (
     stages: [
       parseAnthropicMessagesHttpStage,
       encodeAnthropicMessagesHttpStage,
-      createEnterCoreStage('anthropicMessages').to({ core }),
+      enterCoreStage.to({ core }),
     ],
   });
 

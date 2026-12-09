@@ -9,15 +9,9 @@ import {
   stripKnownSpeed,
 } from './lib/payload.ts';
 import { copilotAnthropicMessagesApplyIdentityStage } from './stages/apply-identity.ts';
-import {
-  copilotAnthropicMessagesCompressImagesStage,
-  copilotAnthropicMessagesCountTokensCompressImagesStage,
-} from './stages/compress-images.ts';
+import { copilotAnthropicMessagesCompressImagesStage } from './stages/compress-images.ts';
 import { copilotAnthropicMessagesHandleSpeedStage } from './stages/handle-speed.ts';
-import {
-  copilotAnthropicMessagesCountTokensNormalizeBetaStage,
-  copilotAnthropicMessagesNormalizeBetaStage,
-} from './stages/normalize-beta.ts';
+import { copilotAnthropicMessagesNormalizeBetaStage } from './stages/normalize-beta.ts';
 import { copilotAnthropicMessagesNormalizeThinkingStage } from './stages/normalize-thinking.ts';
 import { copilotAnthropicMessagesRewriteContextErrorStage } from './stages/rewrite-context-error.ts';
 import {
@@ -27,7 +21,7 @@ import {
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
 import {
-  attachAnthropicBetaHeaderStages,
+  attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   createPrepareRequestStage,
   readHttpResponseStage,
@@ -60,7 +54,7 @@ export const copilotAnthropicMessagesPipeline = upstreamOpSpaces.anthropicMessag
         };
       },
     }),
-    attachAnthropicBetaHeaderStages.anthropicMessages,
+    attachAnthropicBetaHeaderStage,
     copilotAnthropicMessagesRewriteContextErrorStage,
     createDecodeProtocolResponseStage('anthropicMessages'),
     copilotAuthenticateRequestStage,
@@ -76,8 +70,8 @@ export const copilotAnthropicMessagesCountTokensPipeline = upstreamOpSpaces.anth
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotAnthropicMessagesCountTokensSelectVariantStage,
-    copilotAnthropicMessagesCountTokensCompressImagesStage,
-    copilotAnthropicMessagesCountTokensNormalizeBetaStage,
+    copilotAnthropicMessagesCompressImagesStage,
+    copilotAnthropicMessagesNormalizeBetaStage,
     createPrepareRequestStage('anthropicMessagesCountTokens', {
       name: 'copilot:anthropic-messages-count-tokens:prepare-request',
       prepare: ({ model, payload }) => ({
@@ -87,7 +81,7 @@ export const copilotAnthropicMessagesCountTokensPipeline = upstreamOpSpaces.anth
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       }),
     }),
-    attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens,
+    attachAnthropicBetaHeaderStage,
     createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
     copilotAuthenticateRequestStage,
     copilotCaptureQuotaStage,

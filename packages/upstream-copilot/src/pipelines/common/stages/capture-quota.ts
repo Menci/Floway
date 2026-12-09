@@ -5,15 +5,17 @@ import {
   type QuotaHeaderSource,
 } from '../../../quota.ts';
 import {
+  defineStep,
   required,
+  service,
+  type Result,
   type StageScope,
-  type Step,
 } from '@floway-dev/pipeline';
-import {
-  upstreamBaseSpace,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
-  type UpstreamServices,
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamServices,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Best-effort passive quota harvest from data-plane response headers via
@@ -45,20 +47,17 @@ export const detachCopilotQuotaCapture = (
 // Mounted downstream of `copilotAuthenticateRequestStage` so passive quota
 // harvesting observes strictly data-plane responses and skips token-exchange
 // short-circuits.
-export const copilotCaptureQuotaStage: Step<
-  UpstreamBaseRequest,
-  UpstreamBaseResponse,
-  UpstreamServices
-> = upstreamBaseSpace.stage.step({
+export const copilotCaptureQuotaStage = defineStep({
   name: 'copilot:capture-quota',
+  services: service<UpstreamServices>(),
   request: {
     needs: {
-      upstream: required,
+      upstream: required<UpstreamSnapshot>(),
     },
   },
   response: {
     needs: {
-      'outbound.http.head': required,
+      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {

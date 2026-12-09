@@ -1,21 +1,17 @@
 import {
-  gatewayCoreSpace,
-  type GatewayCoreOpRequest,
-  type GatewayCoreResponse,
-  type GatewayServices,
-} from '../../../common/space.ts';
-import {
   carryResources,
+  defineStep,
   err,
   isStream,
   ok,
   required,
   transformStream,
-  type Step,
+  type Result,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPS,
+  type UpstreamOperationError,
   type UpstreamProtocolResponse,
   type UpstreamStreamError,
   type UpstreamStreamEvent,
@@ -39,14 +35,18 @@ export interface EnforceStreamCompletenessStageOptions<Op extends UpstreamStream
 export const createEnforceStreamCompletenessStage = <Op extends UpstreamStreamOp>(
   op: Op,
   options: EnforceStreamCompletenessStageOptions<Op>,
-): Step<GatewayCoreOpRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
+) => {
   const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:enforce-stream-completeness`;
 
-  return gatewayCoreSpace(op).stage.step({
+  return defineStep({
     name: stageName,
     response: {
-      needs: { response: required },
-      provides: { response: required },
+      needs: {
+        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+      },
+      provides: {
+        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+      },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);

@@ -1,19 +1,21 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityIdentity,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
   carryResources,
+  defineStep,
   ok,
   optional,
   required,
+  service,
   transformStream,
   type Result,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import { captureExtras } from '@floway-dev/protocols/common';
+import { captureExtras, type AliasRules } from '@floway-dev/protocols/common';
 import {
   GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS,
   GEMINI_GENERATE_CONTENT_RESULT_KEYS,
@@ -25,7 +27,13 @@ import {
   type GeminiGenerateContentResult as WireResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type {
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
+  UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 interface GeminiGenerateContentCandidateWithParts extends WireCandidate {
   index: number;
@@ -466,18 +474,23 @@ const transferCandidateMetadataForward = (
   }
 };
 
-export const applyGeminiGenerateContentAffinityEgressStage = gatewayCoreSpaces.geminiGenerateContent.stage.step({
+export const applyGeminiGenerateContentAffinityEgressStage = defineStep({
   name: 'gateway:gemini-generate-content:apply-affinity-egress',
+  services: service<GatewayServices>(),
   request: {
     needs: {
-      upstream: required,
-      model: required,
-      aliasRules: optional,
+      upstream: required<UpstreamSnapshot>(),
+      model: required<UpstreamModel>(),
+      aliasRules: optional<AliasRules>(),
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+    },
+    provides: {
+      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+    },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);

@@ -24,13 +24,13 @@ import {
   hasFlag,
   toUpstreamSnapshot,
   type HttpCaptureRequest,
-  type UpstreamBaseRequest,
   type UpstreamModel,
   type UpstreamOpMap,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
+  type UpstreamSnapshot,
   type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
@@ -105,7 +105,7 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
   readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
 }> => {
   assertEquals(copilotUpstreamPlugin.pipelines, copilotPipelines);
-  type ClosedRequest = Pick<UpstreamBaseRequest, 'upstream' | 'model'> & UpstreamOpMap[Op]['request'];
+  type ClosedRequest = { upstream: UpstreamSnapshot; model: UpstreamModel } & UpstreamOpMap[Op]['request'];
   const pipeline = copilotPipelines[op] as Pipeline<ClosedRequest, UpstreamPipelineResponse<Op>, UpstreamServices>;
   const capturedRequests = options.capturedRequests;
   const capture = capturedRequests === undefined

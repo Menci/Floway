@@ -2,14 +2,18 @@ import { describe, expect, test } from 'vitest';
 
 import { copilotCaptureQuotaStage } from '../../../../src/pipelines/common/stages/capture-quota.ts';
 import { readCopilotUpstreamState } from '../../../../src/state.ts';
-import { err, ok, required } from '@floway-dev/pipeline';
+import { defineTerminal, err, ok, required, type Result } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
-import { upstreamBaseSpace } from '@floway-dev/upstream';
+import {
+  upstreamOpSpaces,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+} from '@floway-dev/upstream';
 
 describe('copilotCaptureQuotaStage', () => {
   test('persists valid quota snapshot via scope.detach and leaves state untouched on missing headers or transport error', async () => {
@@ -28,14 +32,14 @@ describe('copilotCaptureQuotaStage', () => {
     const runWithHead = async (
       head: ReturnType<typeof ok<{ status: number; headers: readonly [string, string][] }>> | ReturnType<typeof err<{ kind: 'transport'; error: Error }>>,
     ): Promise<number> => {
-      const pipeline = upstreamBaseSpace.compose('test:copilot-capture-quota', {
+      const pipeline = upstreamOpSpaces.openaiEmbeddings.compose('test:copilot-capture-quota', {
         request: { upstream: required },
         response: { 'outbound.http.head': required },
         stages: [
           copilotCaptureQuotaStage,
-          upstreamBaseSpace.stage.terminal({
+          defineTerminal({
             name: 'test:emit-head',
-            response: { 'outbound.http.head': required },
+            response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
             execute: async () => ({ 'outbound.http.head': head }),
           }),
         ],

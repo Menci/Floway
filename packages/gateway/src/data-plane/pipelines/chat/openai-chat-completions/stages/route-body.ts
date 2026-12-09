@@ -1,33 +1,73 @@
-import { gatewayCoreSpaces } from '../../../common/index.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
-  CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
-  createTranslateEdge,
+  chatTranslatedResponseEdge,
   executePairwiseTranslation,
 } from '../../common/index.ts';
 import { openaiChatCompletionsInputError } from '../lib/encode-http.ts';
 import { openaiChatCompletionsTarget } from '../lib/shape.ts';
-import { required } from '@floway-dev/pipeline';
+import {
+  defineBranch,
+  required,
+  service,
+  type Result,
+} from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   routeOpenAIChatCompletionsViaAnthropicMessages,
   routeOpenAIChatCompletionsViaGeminiGenerateContent,
   routeOpenAIChatCompletionsViaOpenAIResponses,
 } from '@floway-dev/translate';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
-export const routeOpenAIChatCompletionsBodyStage = gatewayCoreSpaces.openaiChatCompletions.stage.branch({
+export const routeOpenAIChatCompletionsBodyStage = defineBranch({
   name: 'gateway:openai-chat-completions:route-body',
-  request: CHAT_BODY_REQUEST,
+  services: service<GatewayServices>(),
+  request: {
+    upstream: required<UpstreamSnapshot>(),
+    model: required<UpstreamModel>(),
+    payload: required<OpenAIChatCompletionsPayloadEx>(),
+  },
   shortCircuit: {
-    'outbound.http.head': required,
-    response: required,
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
   },
   to: {
-    self: {
-      response: { needs: CHAT_BODY_RESPONSE },
+    self: {},
+    anthropicMessages: {
+      request: {
+        provides: {
+          payload: required<AnthropicMessagesPayload>(),
+          anthropicBeta: required<readonly string[]>(),
+        },
+      },
+      response: chatTranslatedResponseEdge<'openaiChatCompletions', 'anthropicMessages'>(),
     },
-    anthropicMessages: createTranslateEdge('anthropicMessages'),
-    openaiResponses: createTranslateEdge('openaiResponses'),
-    geminiGenerateContent: createTranslateEdge('geminiGenerateContent'),
+    openaiResponses: {
+      request: {
+        provides: {
+          payload: required<CanonicalOpenAIResponsesPayload>(),
+        },
+      },
+      response: chatTranslatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
+    },
+    geminiGenerateContent: {
+      request: {
+        provides: {
+          payload: required<GeminiGenerateContentPayload>(),
+        },
+      },
+      response: chatTranslatedResponseEdge<'openaiChatCompletions', 'geminiGenerateContent'>(),
+    },
   },
   execute: async (req, scope) => {
     const targetApi = openaiChatCompletionsTarget.pick(req.model.endpoints);
