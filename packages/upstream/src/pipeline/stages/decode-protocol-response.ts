@@ -1,30 +1,18 @@
-import {
-  formatBufferedBodySnippet,
-  parseJsonObjectFromBufferedBody,
-} from '../../http/body.ts';
-import {
-  UpstreamContractError,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-} from '../../http/types.ts';
+import { formatBufferedBodySnippet } from '../../http/body.ts';
+import { UpstreamContractError } from '../../http/types.ts';
 import { operationErrorFromTransportFailure } from '../error.ts';
 import {
-  UPSTREAM_OP_CODECS,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
+  type DecodeProtocolScalarFn,
+  type DecodeProtocolStepRequest,
+  type DecodeProtocolStreamFn,
   type UpstreamOp,
-  type UpstreamOpMap,
-  type UpstreamOpResponseCodec,
-  type UpstreamOpStreamCodec,
+  type UpstreamOpSpec,
   type UpstreamProtocolResponse,
   type UpstreamResult,
-  type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '../ops.ts';
-import type {
-  UpstreamBaseRequest,
-  UpstreamResponse,
-  UpstreamServices,
-} from '../space.ts';
+import type { UpstreamResponse, UpstreamServices } from '../space.ts';
 import {
   carryResources,
   defineSpace,
@@ -34,38 +22,9 @@ import {
   optional,
   required,
   transformStream,
-  type Result,
   type Step,
 } from '@floway-dev/pipeline';
-import {
-  isEventStreamMediaType,
-  type BufferedHttpBody,
-  type SseReadableFrame,
-} from '@floway-dev/protocols/common';
-
-type DecodeProtocolStepRequest<Op extends UpstreamOp> =
-  Pick<UpstreamBaseRequest, 'upstream' | 'model'> & Pick<UpstreamOpMap[Op]['request'], 'payload'>;
-
-export interface DecodeProtocolStreamContext<Op extends UpstreamOp> {
-  readonly req: DecodeProtocolStepRequest<Op>;
-  readonly head: HttpResponseHead;
-  readonly signal: AbortSignal;
-}
-
-export interface DecodeProtocolScalarContext<Op extends UpstreamOp> {
-  readonly req: DecodeProtocolStepRequest<Op>;
-  readonly head: HttpResponseHead;
-}
-
-export type DecodeProtocolStreamFn<Op extends UpstreamOp> = (
-  frames: AsyncIterable<Result<SseReadableFrame, HttpTransportFailure>>,
-  context: DecodeProtocolStreamContext<Op>,
-) => AsyncIterable<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>;
-
-export type DecodeProtocolScalarFn<Op extends UpstreamOp> = (
-  body: BufferedHttpBody,
-  context: DecodeProtocolScalarContext<Op>,
-) => UpstreamResult<Op>;
+import { isEventStreamMediaType } from '@floway-dev/protocols/common';
 
 export type DecodeProtocolResponseStageOptions<Op extends UpstreamOp> = {
   readonly name?: string;
@@ -81,21 +40,10 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
   options?: DecodeProtocolResponseStageOptions<Op>,
 ): Step<DecodeProtocolStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = defineSpace<DecodeProtocolStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>();
-  const codec: UpstreamOpResponseCodec<Op> = UPSTREAM_OP_CODECS[op];
-  const stageName = options?.name ?? `upstream:${UPSTREAM_OP_SLUG[op]}:decode-protocol-response`;
-
-  const defaultStreamCodec = codec.decodeStream as UpstreamOpStreamCodec<Op> | undefined;
-  const streamDecoder: DecodeProtocolStreamFn<Op> | undefined = options?.stream
-    ?? (defaultStreamCodec === undefined
-      ? undefined
-      : (frames, { req, signal }) => defaultStreamCodec(frames, { payload: req.payload, signal }));
-
-  const scalarDecoder: DecodeProtocolScalarFn<Op> | undefined = options?.scalar
-    ?? (codec.scalarMode === 'json-object'
-      ? (body, { head }) => parseJsonObjectFromBufferedBody<UpstreamResult<Op>>(body, head)
-      : codec.scalarMode === 'buffered'
-        ? body => body as UpstreamResult<Op>
-        : undefined);
+  const spec: UpstreamOpSpec<Op> = UPSTREAM_OPS[op];
+  const stageName = options?.name ?? `upstream:${spec.slug}:decode-protocol-response`;
+  const streamDecoder = options?.stream ?? spec.decodeStream;
+  const scalarDecoder = options?.scalar ?? spec.decodeScalar;
 
   return space.stage.step({
     name: stageName,
@@ -150,7 +98,7 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
           scope.open(body.stream).discard();
           throw new Error(`Invariant broken: non-2xx HTTP ${head.status} response must not carry an SSE stream`);
         }
-        const decoded = codec.decodeError?.(body) ?? null;
+        const decoded = spec.decodeError?.(body) ?? null;
         if (decoded === null) {
           return {
             ...rest,

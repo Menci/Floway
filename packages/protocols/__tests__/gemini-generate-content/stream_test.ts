@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { decodeSSEFrames, streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
-import { isGeminiGenerateContentErrorEvent } from '../../src/gemini-generate-content/error-event.ts';
+import { isGeminiGenerateContentErrorEvent } from '../../src/gemini-generate-content/error.ts';
 import { decodeGeminiGenerateContentStream } from '../../src/gemini-generate-content/stream.ts';
 import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrames } from '../common/test-utils.ts';
 import { assertEquals } from '@floway-dev/test-utils';

@@ -7,7 +7,7 @@ import {
   type ModelRoutedUpstreamOp,
 } from '../space.ts';
 import { defineSpace, required } from '@floway-dev/pipeline';
-import { UPSTREAM_OP_SLUG, type UpstreamOpMap } from '@floway-dev/upstream';
+import { UPSTREAM_OPS, type UpstreamOpMap } from '@floway-dev/upstream';
 
 export interface EnterCoreStageOptions {
   readonly name?: string;
@@ -32,7 +32,7 @@ export const createEnterCoreStage = <Op extends ModelRoutedUpstreamOp>(
     GatewayServices
   >();
   return httpSpace.stage.branch({
-    name: options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:enter-core`,
+    name: options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:enter-core`,
     request: {
       'inbound.http.headers': required,
       modelId: required,

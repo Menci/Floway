@@ -14,7 +14,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   type UpstreamProtocolResponse,
   type UpstreamStreamError,
   type UpstreamStreamEvent,
@@ -44,7 +44,7 @@ export const createEnforceStreamCompletenessStage = <Op extends UpstreamStreamOp
     GatewayCoreResponse<Op>,
     GatewayServices
   >();
-  const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:enforce-stream-completeness`;
+  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:enforce-stream-completeness`;
 
   return space.stage.step({
     name: stageName,

@@ -22,7 +22,7 @@ import {
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   upstreamOpSpaces,
   type HttpResponseHead,
   type HttpTransportFailure,
@@ -155,7 +155,7 @@ export const createKimiCodeDispatchRequestStage = <Op extends KimiCodeStandardOp
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `kimi-code:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
+    name: `kimi-code:${UPSTREAM_OPS[op].slug}:dispatch-request`,
     request: {
       needs: UPSTREAM_CLOSED_REQUEST,
       provides: OUTBOUND_HTTP_PROVIDES,
@@ -199,7 +199,7 @@ export const createKimiCodeAnthropicDispatchRequestStage = <Op extends KimiCodeA
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `kimi-code:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
+    name: `kimi-code:${UPSTREAM_OPS[op].slug}:dispatch-request`,
     request: {
       needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
       provides: OUTBOUND_HTTP_PROVIDES,

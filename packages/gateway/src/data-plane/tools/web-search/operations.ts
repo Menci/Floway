@@ -11,6 +11,13 @@ import type { ConfiguredWebSearchBackend, WebSearchBackend, WebSearchBackendName
 import type { Repo } from '../../../repo/types.ts';
 import { truncatePreservingCodePoints } from '../../shared/text.ts';
 import { isAbortError } from '@floway-dev/http';
+import {
+  isOpenAIAlphaSearchContextSize,
+  isOpenAIAlphaSearchResponseLength,
+  OPENAI_ALPHA_SEARCH_RESPONSE_LENGTHS,
+  type OpenAIAlphaSearchContextSize,
+  type OpenAIAlphaSearchResponseLength,
+} from '@floway-dev/protocols/openai-alpha-search';
 import type { OpenAIResponsesWebSearchAction, OpenAIResponsesWebSearchTextResult } from '@floway-dev/protocols/openai-responses';
 
 // Search-context-size → result-count mapping. Approximates the ~40 results
@@ -19,23 +26,20 @@ import type { OpenAIResponsesWebSearchAction, OpenAIResponsesWebSearchTextResult
 // context-window cost. `medium` is the native default (matches openai-python
 // `WebSearchTool.search_context_size` docstring: "Defaults to 'medium'").
 //   https://github.com/openai/openai-python/blob/f16fbbd2bd25dc1ff150b5f78dbd15ff6bab6d91/src/openai/types/responses/web_search_tool.py#L65-L70
-export const CONTEXT_SIZE_TO_MAX_RESULTS: Record<'low' | 'medium' | 'high', number> = {
+export const CONTEXT_SIZE_TO_MAX_RESULTS: Record<OpenAIAlphaSearchContextSize, number> = {
   low: 10,
   medium: 20,
   high: 40,
 };
 
-export const DEFAULT_SEARCH_CONTEXT_SIZE: keyof typeof CONTEXT_SIZE_TO_MAX_RESULTS = 'medium';
+export const DEFAULT_SEARCH_CONTEXT_SIZE: OpenAIAlphaSearchContextSize = 'medium';
 
-const SEARCH_CONTEXT_SIZES = new Set<keyof typeof CONTEXT_SIZE_TO_MAX_RESULTS>(['low', 'medium', 'high']);
-
-export const isSearchContextSize = (v: unknown): v is keyof typeof CONTEXT_SIZE_TO_MAX_RESULTS =>
-  typeof v === 'string' && SEARCH_CONTEXT_SIZES.has(v as keyof typeof CONTEXT_SIZE_TO_MAX_RESULTS);
+export const isSearchContextSize = isOpenAIAlphaSearchContextSize;
 
 // Default to native's documented default (`medium`) when omitted. Without
 // this, a provider-side default (e.g. Tavily's smaller baseline count) would
 // silently shrink the result set on requests that didn't set the field.
-export const maxResultsForContextSize = (size: keyof typeof CONTEXT_SIZE_TO_MAX_RESULTS | undefined): number =>
+export const maxResultsForContextSize = (size: OpenAIAlphaSearchContextSize | undefined): number =>
   CONTEXT_SIZE_TO_MAX_RESULTS[size ?? DEFAULT_SEARCH_CONTEXT_SIZE];
 
 // Codex documents `response_length` as the result-count control.
@@ -46,10 +50,9 @@ export const maxResultsForContextSize = (size: keyof typeof CONTEXT_SIZE_TO_MAX_
 // The local adapters express that ranking budget as a result-count cap; the
 // numbers reuse the context-size slots and are caps, not a promise that a
 // provider returns exactly that many hits.
-export const SEARCH_RESPONSE_LENGTHS = ['short', 'medium', 'long'] as const;
-export type SearchResponseLength = typeof SEARCH_RESPONSE_LENGTHS[number];
-export const isSearchResponseLength = (value: unknown): value is SearchResponseLength =>
-  typeof value === 'string' && (SEARCH_RESPONSE_LENGTHS as readonly string[]).includes(value);
+export const SEARCH_RESPONSE_LENGTHS = OPENAI_ALPHA_SEARCH_RESPONSE_LENGTHS;
+export type SearchResponseLength = OpenAIAlphaSearchResponseLength;
+export const isSearchResponseLength = isOpenAIAlphaSearchResponseLength;
 
 export const maxResultsForResponseLength = (length: SearchResponseLength): number => {
   switch (length) {

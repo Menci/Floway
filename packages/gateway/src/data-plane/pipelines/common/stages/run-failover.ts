@@ -23,7 +23,7 @@ import {
 import {
   abortedHttpTransportFailure,
   abortedOperationError,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOp,
@@ -229,7 +229,7 @@ export const createRunFailoverStage = <Op extends UpstreamOp>(
   options?: RunFailoverStageOptions,
 ): Step<RunFailoverStepRequest, GatewayCoreResponse<Op>, GatewayServices> => {
   const space = defineSpace<RunFailoverStepRequest, GatewayCoreResponse<Op>, GatewayServices>();
-  const stageName = options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:run-failover`;
+  const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:run-failover`;
 
   return space.stage.step({
     name: stageName,
@@ -269,7 +269,7 @@ export const createRunChatFailoverStage = <Op extends GatewayChatCoreOp>(
   options?: RunFailoverStageOptions,
 ): Step<RunChatFailoverStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const space = defineSpace<RunChatFailoverStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices>();
-  const stageName = options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:run-failover`;
+  const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:run-failover`;
 
   return space.stage.step({
     name: stageName,

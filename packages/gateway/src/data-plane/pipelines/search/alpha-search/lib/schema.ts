@@ -2,7 +2,10 @@ import { z } from 'zod';
 
 import type { GatewayCoreOutput } from '../../../common/index.ts';
 import { required, type HttpHeaders } from '@floway-dev/pipeline';
-import type { AlphaSearchPayload } from '@floway-dev/protocols/alpha-search';
+import {
+  OPENAI_ALPHA_SEARCH_CONTEXT_SIZES,
+  type OpenAIAlphaSearchPayload,
+} from '@floway-dev/protocols/openai-alpha-search';
 
 export const ALPHA_SEARCH_CORE_REQUEST = {
   'inbound.http.headers': required,
@@ -26,7 +29,7 @@ const searchSettingsSchema = z.looseObject({
     country: z.string().exactOptional(),
     timezone: z.string().exactOptional(),
   }).exactOptional(),
-  search_context_size: z.enum(['low', 'medium', 'high']).exactOptional(),
+  search_context_size: z.enum(OPENAI_ALPHA_SEARCH_CONTEXT_SIZES).exactOptional(),
   image_settings: z.looseObject({
     max_results: z.number().int().nonnegative().exactOptional(),
     caption: z.boolean().exactOptional(),
@@ -42,13 +45,14 @@ const searchSettingsSchema = z.looseObject({
 // shared command engine so passthrough stays lossless and the local capability
 // gate can reject unimplemented fields explicitly.
 export const alphaSearchRequestSchema = z.looseObject({
+  id: z.string().exactOptional(),
   commands: z.looseObject({}).exactOptional(),
   settings: searchSettingsSchema.exactOptional(),
-});
+}) satisfies z.ZodType<OpenAIAlphaSearchPayload>;
 
 export interface AlphaSearchSubRequestInput {
   'inbound.http.headers': HttpHeaders;
-  payload: AlphaSearchPayload;
+  payload: OpenAIAlphaSearchPayload;
 }
 
 export type AlphaSearchSubRequestOutput = GatewayCoreOutput<'alphaSearch'>;

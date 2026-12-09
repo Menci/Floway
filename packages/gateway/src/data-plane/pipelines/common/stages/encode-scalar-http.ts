@@ -7,7 +7,7 @@ import type {
 import { defineSpace, isStream, required, type Step } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   type UpstreamOp,
 } from '@floway-dev/upstream';
 
@@ -26,7 +26,7 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
     GatewayHttpResponse<Op>,
     GatewayServices
   >();
-  const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:encode-scalar-http`;
+  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:encode-scalar-http`;
   const wrapNonJson = options.wrapNonJson ?? wrapNonJsonApiError;
 
   return space.stage.step({

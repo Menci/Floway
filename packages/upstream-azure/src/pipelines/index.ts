@@ -25,7 +25,7 @@ import {
   joinBaseAndPath,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type OutboundHttpRequest,
@@ -53,7 +53,7 @@ const composeAzurePipeline = <Op extends AzureStandardOp>(
     UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`azure:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`azure:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -75,7 +75,7 @@ const composeAzureAnthropicPipeline = <Op extends AzureAnthropicOp>(
     UpstreamRequest<'anthropicMessages'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`azure:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`azure:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

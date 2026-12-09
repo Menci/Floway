@@ -1008,7 +1008,6 @@ export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './can
 export { toOpenAIResponsesInputItem, toOpenAIResponsesInputItems } from './history.ts';
 export {
   decodeOpenAIResponsesError,
-  isOpenAIResponsesErrorBody,
   type OpenAIResponsesErrorBody,
   type OpenAIResponsesFlatErrorBody,
 } from './error.ts';

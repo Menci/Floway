@@ -15,7 +15,7 @@ export type * from './openai-images/index.ts';
 export type * from './openai-audio/index.ts';
 export type * from './rerank/index.ts';
 export type * from './decision/index.ts';
-export type * from './alpha-search/index.ts';
+export type * from './openai-alpha-search/index.ts';
 
 export {
   DEFAULT_LANGUAGE,
@@ -154,7 +154,7 @@ export {
   splitInclusiveOutputTokens,
 } from './common/usage.ts';
 
-export { isGeminiGenerateContentErrorEvent } from './gemini-generate-content/error-event.ts';
+export { isGeminiGenerateContentErrorEvent } from './gemini-generate-content/error.ts';
 
 export {
   GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS,

@@ -18,7 +18,7 @@ import {
   joinBaseAndPath,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type OutboundHttpRequest,
@@ -42,7 +42,7 @@ const composeOllamaPipeline = <Op extends OllamaStandardOp>(
     UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`ollama:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`ollama:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -65,7 +65,7 @@ const composeOllamaAnthropicPipeline = <Op extends OllamaAnthropicOp>(
     UpstreamRequest<'anthropicMessages'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`ollama:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`ollama:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

@@ -9,7 +9,7 @@ import {
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   upstreamOpSpaces,
   type OutboundHttpRequest,
   type UpstreamBaseRequest,
@@ -58,7 +58,7 @@ export const createVertexPrepareRequestStage = <Op extends VertexStandardOp>(
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `vertex:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    name: `vertex:${UPSTREAM_OPS[op].slug}:prepare-request`,
     request: {
       needs: UPSTREAM_CLOSED_REQUEST,
       provides: OUTBOUND_HTTP_PROVIDES,
@@ -81,7 +81,7 @@ export const createVertexAnthropicPrepareRequestStage = <Op extends VertexAnthro
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `vertex:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    name: `vertex:${UPSTREAM_OPS[op].slug}:prepare-request`,
     request: {
       needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
       provides: OUTBOUND_HTTP_PROVIDES,

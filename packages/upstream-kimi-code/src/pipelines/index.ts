@@ -24,7 +24,7 @@ import {
   protocolErrorResponse,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type OperationErrorResponse,
@@ -65,7 +65,7 @@ const composeKimiCodePipeline = <Op extends KimiCodeStandardOp>(
     UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`kimi-code:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`kimi-code:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -87,7 +87,7 @@ const composeKimiCodeAnthropicPipeline = <Op extends KimiCodeAnthropicOp>(
     UpstreamRequest<'anthropicMessages'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`kimi-code:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`kimi-code:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

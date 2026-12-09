@@ -27,7 +27,7 @@ import {
   joinBaseAndPath,
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_OPEN_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type UpstreamBaseRequest,
@@ -56,7 +56,7 @@ const composeCustomPipeline = <Op extends CustomStandardOp>(
     UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`custom:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`custom:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_OPEN_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -78,7 +78,7 @@ const composeCustomAnthropicPipeline = <Op extends CustomAnthropicOp>(
     UpstreamRequest<'anthropicMessages'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`custom:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`custom:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

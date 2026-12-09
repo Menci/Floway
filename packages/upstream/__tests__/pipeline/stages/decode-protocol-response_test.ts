@@ -9,7 +9,7 @@ import {
 } from '../../../src/http/types.ts';
 import { sseHttpBody } from '../../../src/pipeline/http.ts';
 import {
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   type UpstreamOp,
   type UpstreamOpMap,
   type UpstreamStreamError,
@@ -63,7 +63,7 @@ class NonFailoverConfigError extends Error {
 
 const createPrepareStage = (op: UpstreamOp) =>
   upstreamBaseSpace.stage.step({
-    name: `test:${UPSTREAM_OP_SLUG[op]}:prepare`,
+    name: `test:${UPSTREAM_OPS[op].slug}:prepare`,
     request: {
       needs: { upstream: required, model: required },
       provides: {
@@ -75,7 +75,7 @@ const createPrepareStage = (op: UpstreamOp) =>
     },
     execute: async (req, scope) => await scope.next({
       ...req,
-      'outbound.http.url': `https://api.example.test/${UPSTREAM_OP_SLUG[op]}`,
+      'outbound.http.url': `https://api.example.test/${UPSTREAM_OPS[op].slug}`,
       'outbound.http.method': 'POST',
       'outbound.http.headers': [['content-type', 'application/json']],
       'outbound.http.body': { kind: 'none' },
@@ -92,7 +92,7 @@ const buildClosedPipeline = <
     UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >().compose(`test:${UPSTREAM_OP_SLUG[op]}`, {
+  >().compose(`test:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

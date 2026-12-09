@@ -11,7 +11,7 @@ import {
 } from '../lib/affinity.ts';
 import { defineSpace, required, type Scope, type Step } from '@floway-dev/pipeline';
 import {
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   type OperationErrorResponse,
   type UpstreamOpMap,
   type UpstreamProtocolError,
@@ -48,7 +48,7 @@ export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
     GatewayCoreResponse<Op>,
     GatewayServices
   >();
-  const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:resolve-affinity`;
+  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:resolve-affinity`;
 
   return space.stage.step({
     name: stageName,

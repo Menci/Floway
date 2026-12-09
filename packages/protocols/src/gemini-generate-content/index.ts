@@ -136,10 +136,10 @@ export type GeminiGenerateContentStreamEvent = GeminiGenerateContentResult | Gem
 
 export {
   decodeGeminiGenerateContentError,
+  geminiGenerateContentStatusForHttpStatus,
+  googleRpcHttpStatusCode,
   isGeminiGenerateContentErrorEvent,
-  isGeminiGenerateContentErrorResponse,
-  unwrapGeminiGenerateContentErrorResponse,
-} from './error-event.ts';
+} from './error.ts';
 export { GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, GEMINI_GENERATE_CONTENT_RESULT_KEYS } from './field-keys.ts';
 export { GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE, createGeminiGenerateContentCandidateCompletion, isGeminiGenerateContentPromptBlockReason, isGeminiGenerateContentTerminalEvent, collectGeminiGenerateContentProtocolEventsToResult } from './to-result.ts';
 export { appendGeminiGenerateContentPart, createGeminiGenerateContentEventAccumulator, isGeminiGenerateContentTerminalFinishReason, mergeGeminiGenerateContentLogprobsResult, reassembleGeminiGenerateContentEvents, type GeminiGenerateContentEventAccumulator } from './reassemble.ts';
@@ -150,5 +150,4 @@ export {
 } from './stream.ts';
 
 export { geminiGenerateContentPartKind, hasGeminiGenerateContentPartData, type GeminiGenerateContentPartKind } from './part.ts';
-export { geminiGenerateContentStatusForHttpStatus, googleRpcHttpStatusCode } from './error-status.ts';
 export { billableUsageFromGeminiGenerateContentEvent, billableUsageFromGeminiGenerateContentUsage } from './usage.ts';

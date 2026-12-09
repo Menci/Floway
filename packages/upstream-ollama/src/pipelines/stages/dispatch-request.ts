@@ -13,7 +13,7 @@ import {
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   upstreamOpSpaces,
   type HttpResponseHead,
   type HttpTransportFailure,
@@ -111,7 +111,7 @@ export const createOllamaDispatchRequestStage = <Op extends OllamaStandardOp>(
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `ollama:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
+    name: `ollama:${UPSTREAM_OPS[op].slug}:dispatch-request`,
     request: {
       needs: UPSTREAM_CLOSED_REQUEST,
       provides: OUTBOUND_HTTP_PROVIDES,
@@ -149,7 +149,7 @@ export const createOllamaAnthropicDispatchRequestStage = <Op extends OllamaAnthr
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `ollama:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
+    name: `ollama:${UPSTREAM_OPS[op].slug}:dispatch-request`,
     request: {
       needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
       provides: OUTBOUND_HTTP_PROVIDES,

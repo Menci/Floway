@@ -14,7 +14,7 @@ import type { OpenAIImagesOp } from '../lib/usage.ts';
 import { defineSpace, isStream, required, type Step, type Stream } from '@floway-dev/pipeline';
 import { eventFrame, sseCommentFrame, sseFrame, type SseWritableFrame } from '@floway-dev/protocols/common';
 import { isOpenAIImagesErrorEvent, type OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
-import { UPSTREAM_OP_SLUG, type UpstreamStreamError } from '@floway-dev/upstream';
+import { UPSTREAM_OPS, type UpstreamStreamError } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 
@@ -28,7 +28,7 @@ export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(
   >();
 
   return space.stage.step({
-    name: `gateway:${UPSTREAM_OP_SLUG[op]}:encode-http`,
+    name: `gateway:${UPSTREAM_OPS[op].slug}:encode-http`,
     response: {
       needs: {
         response: required,
@@ -56,7 +56,7 @@ export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(
       }
 
       if (!headResult.ok) {
-        throw new Error(`gateway:${UPSTREAM_OP_SLUG[op]}:encode-http: successful response arrived without outbound.http.head`);
+        throw new Error(`gateway:${UPSTREAM_OPS[op].slug}:encode-http: successful response arrived without outbound.http.head`);
       }
 
       const upstreamHead = headResult.value;

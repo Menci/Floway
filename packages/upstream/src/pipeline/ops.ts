@@ -1,7 +1,9 @@
 import type { OperationError } from './error.ts';
-import type { HttpTransportFailure } from '../http/types.ts';
+import { parseJsonObjectFromBufferedBody } from '../http/body.ts';
+import type { HttpResponseHead, HttpTransportFailure } from '../http/types.ts';
+import type { UpstreamModel } from '../model.ts';
+import type { UpstreamSnapshot } from '../record.ts';
 import type { Result, Stream } from '@floway-dev/pipeline';
-import type { AlphaSearchPayload } from '@floway-dev/protocols/alpha-search';
 import {
   decodeAnthropicError,
   decodeAnthropicMessagesStream,
@@ -25,6 +27,7 @@ import {
   type GeminiGenerateContentPayload,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
+import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
   decodeOpenAIAudioTranscriptionsStream,
   type OpenAIAudioTranscriptionRequest,
@@ -147,7 +150,7 @@ export interface UpstreamOpMap {
     readonly error: OpenAIErrorBody;
   };
   readonly alphaSearch: {
-    readonly request: { payload: AlphaSearchPayload };
+    readonly request: { payload: OpenAIAlphaSearchPayload };
     readonly response: BufferedHttpBody;
     readonly error: OpenAIErrorBody;
   };
@@ -167,114 +170,132 @@ export type UpstreamStreamOp = {
 export type UpstreamProtocolError<Op extends UpstreamOp> = UpstreamOpMap[Op]['error'];
 export type UpstreamOperationError<Op extends UpstreamOp> = OperationError<UpstreamProtocolError<Op>>;
 
-export const UPSTREAM_OP_SLUG = Object.freeze({
-  openaiChatCompletions: 'openai-chat-completions',
-  openaiResponses: 'openai-responses',
-  openaiResponsesCompact: 'openai-responses-compact',
-  anthropicMessages: 'anthropic-messages',
-  anthropicMessagesCountTokens: 'anthropic-messages-count-tokens',
-  geminiGenerateContent: 'gemini-generate-content',
-  geminiGenerateContentCountTokens: 'gemini-generate-content-count-tokens',
-  openaiCompletions: 'openai-completions',
-  openaiEmbeddings: 'openai-embeddings',
-  openaiImagesGenerations: 'openai-images-generations',
-  openaiImagesEdits: 'openai-images-edits',
-  openaiAudioTranscriptions: 'openai-audio-transcriptions',
-  rerank: 'rerank',
-  decision: 'decision',
-  alphaSearch: 'alpha-search',
-} as const satisfies Record<UpstreamOp, string>);
+export interface DecodeProtocolStepRequest<Op extends UpstreamOp> {
+  readonly upstream: UpstreamSnapshot;
+  readonly model: UpstreamModel;
+  readonly payload: UpstreamOpMap[Op]['request']['payload'];
+}
 
-export type UpstreamOpStreamCodec<Op extends UpstreamOp> = (
+export interface DecodeProtocolStreamContext<Op extends UpstreamOp> {
+  readonly req: DecodeProtocolStepRequest<Op>;
+  readonly head: HttpResponseHead;
+  readonly signal: AbortSignal;
+}
+
+export interface DecodeProtocolScalarContext<Op extends UpstreamOp> {
+  readonly req: DecodeProtocolStepRequest<Op>;
+  readonly head: HttpResponseHead;
+}
+
+export type DecodeProtocolStreamFn<Op extends UpstreamOp> = (
   frames: AsyncIterable<Result<SseReadableFrame, HttpTransportFailure>>,
-  context: {
-    readonly payload: UpstreamOpMap[Op]['request']['payload'];
-    readonly signal: AbortSignal;
-  },
+  context: DecodeProtocolStreamContext<Op>,
 ) => AsyncIterable<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>;
 
-export interface UpstreamOpResponseCodec<Op extends UpstreamOp> {
-  readonly decodeStream?: [UpstreamStreamEvent<Op>] extends [never]
-    ? never
-    : UpstreamOpStreamCodec<Op>;
-  readonly scalarMode?: [UpstreamResult<Op>] extends [never]
-    ? never
-    : [UpstreamResult<Op>] extends [BufferedHttpBody]
-        ? 'buffered'
-        : 'json-object';
+export type DecodeProtocolScalarFn<Op extends UpstreamOp> = (
+  body: BufferedHttpBody,
+  context: DecodeProtocolScalarContext<Op>,
+) => UpstreamResult<Op>;
+
+export interface UpstreamOpSpec<Op extends UpstreamOp> {
+  readonly slug: string;
+  readonly decodeStream?: DecodeProtocolStreamFn<Op>;
+  readonly decodeScalar?: DecodeProtocolScalarFn<Op>;
   readonly decodeError?: (
     body: BufferedHttpBody,
   ) => DecodedProtocolError<UpstreamProtocolError<Op>> | null;
 }
 
-export type UpstreamOpCodecMap = {
-  readonly [Op in UpstreamOp]: UpstreamOpResponseCodec<Op>;
+const decodeJsonObject = <T>(
+  body: BufferedHttpBody,
+  { head }: { readonly head: HttpResponseHead },
+): T => parseJsonObjectFromBufferedBody<T>(body, head);
+
+const passthroughBufferedBody = (body: BufferedHttpBody): BufferedHttpBody => body;
+
+type UpstreamOpSpecs = {
+  readonly [Op in UpstreamOp]: UpstreamOpSpec<Op>;
 };
 
-export const UPSTREAM_OP_CODECS: UpstreamOpCodecMap = Object.freeze<UpstreamOpCodecMap>({
+export const UPSTREAM_OPS: UpstreamOpSpecs = Object.freeze<UpstreamOpSpecs>({
   openaiChatCompletions: {
-    decodeStream: (frames, { payload, signal }) => decodeOpenAIChatCompletionsStream(frames, {
+    slug: 'openai-chat-completions',
+    decodeStream: (frames, { req, signal }) => decodeOpenAIChatCompletionsStream(frames, {
       signal,
-      expectedChoices: payload.n ?? 1,
+      expectedChoices: req.payload.n ?? 1,
     }),
     decodeError: decodeOpenAIError,
   },
   openaiResponses: {
+    slug: 'openai-responses',
     decodeStream: (frames, { signal }) => decodeOpenAIResponsesStream(frames, { signal }),
     decodeError: decodeOpenAIResponsesError,
   },
   openaiResponsesCompact: {
-    scalarMode: 'json-object',
+    slug: 'openai-responses-compact',
+    decodeScalar: decodeJsonObject<OpenAIResponsesCompactionResultEx>,
     decodeError: decodeOpenAIError,
   },
   anthropicMessages: {
+    slug: 'anthropic-messages',
     decodeStream: (frames, { signal }) => decodeAnthropicMessagesStream(frames, { signal }),
     decodeError: decodeAnthropicError,
   },
   anthropicMessagesCountTokens: {
-    scalarMode: 'json-object',
+    slug: 'anthropic-messages-count-tokens',
+    decodeScalar: decodeJsonObject<Record<string, unknown>>,
     decodeError: decodeAnthropicError,
   },
   geminiGenerateContent: {
+    slug: 'gemini-generate-content',
     decodeStream: (frames, { signal }) => decodeGeminiGenerateContentStream(frames, { signal }),
     decodeError: decodeGeminiGenerateContentError,
   },
   geminiGenerateContentCountTokens: {
-    scalarMode: 'json-object',
+    slug: 'gemini-generate-content-count-tokens',
+    decodeScalar: decodeJsonObject<Record<string, unknown>>,
     decodeError: decodeGeminiGenerateContentError,
   },
   openaiCompletions: {
+    slug: 'openai-completions',
     decodeStream: (frames, { signal }) => decodeOpenAICompletionsStream(frames, { signal }),
-    scalarMode: 'json-object',
+    decodeScalar: decodeJsonObject<OpenAICompletionsResult>,
     decodeError: decodeOpenAIError,
   },
   openaiEmbeddings: {
-    scalarMode: 'json-object',
+    slug: 'openai-embeddings',
+    decodeScalar: decodeJsonObject<Record<string, unknown>>,
     decodeError: decodeOpenAIError,
   },
   openaiImagesGenerations: {
+    slug: 'openai-images-generations',
     decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
-    scalarMode: 'json-object',
+    decodeScalar: decodeJsonObject<Record<string, unknown>>,
     decodeError: decodeOpenAIError,
   },
   openaiImagesEdits: {
+    slug: 'openai-images-edits',
     decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
-    scalarMode: 'json-object',
+    decodeScalar: decodeJsonObject<Record<string, unknown>>,
     decodeError: decodeOpenAIError,
   },
   openaiAudioTranscriptions: {
+    slug: 'openai-audio-transcriptions',
     decodeStream: (frames, { signal }) => decodeOpenAIAudioTranscriptionsStream(frames, { signal }),
-    scalarMode: 'buffered',
+    decodeScalar: passthroughBufferedBody,
     decodeError: decodeOpenAIError,
   },
   rerank: {
-    scalarMode: 'buffered',
+    slug: 'rerank',
+    decodeScalar: passthroughBufferedBody,
   },
   decision: {
-    scalarMode: 'buffered',
+    slug: 'decision',
+    decodeScalar: passthroughBufferedBody,
   },
   alphaSearch: {
-    scalarMode: 'buffered',
+    slug: 'alpha-search',
+    decodeScalar: passthroughBufferedBody,
     decodeError: decodeOpenAIError,
   },
 });

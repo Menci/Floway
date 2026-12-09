@@ -5,7 +5,6 @@ import {
 import { uuidV7 } from '../../../../ids.ts';
 import {
   buildCodexWireHeaders,
-  stringField,
   trimHeader,
   type ChatGPTRequestIdentity,
 } from '../../../common/lib/codex-request.ts';
@@ -45,7 +44,8 @@ export const chatgptAlphaSearchDispatchRequestStage = upstreamOpSpaces.alphaSear
       upstream: req.upstream,
       scope,
       buildRequest: ({ account }) => {
-        const requestId = stringField(req.payload, 'id') ?? uuidV7();
+        const trimmedId = req.payload.id?.trim();
+        const requestId = trimmedId !== undefined && trimmedId.length > 0 ? trimmedId : uuidV7();
         const identity: ChatGPTRequestIdentity = {
           installationId: account.openaiDeviceId,
           sessionId: requestId,

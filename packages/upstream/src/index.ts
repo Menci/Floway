@@ -97,19 +97,19 @@ export { createReadHttpResponseStage } from './pipeline/stages/read-http-respons
 export type { ReadHttpResponseStageOptions } from './pipeline/stages/read-http-response.ts';
 
 export { createDecodeProtocolResponseStage } from './pipeline/stages/decode-protocol-response.ts';
+export type { DecodeProtocolResponseStageOptions } from './pipeline/stages/decode-protocol-response.ts';
+
+export { UPSTREAM_OPS } from './pipeline/ops.ts';
 export type {
-  DecodeProtocolResponseStageOptions,
   DecodeProtocolScalarContext,
   DecodeProtocolScalarFn,
+  DecodeProtocolStepRequest,
   DecodeProtocolStreamContext,
   DecodeProtocolStreamFn,
-} from './pipeline/stages/decode-protocol-response.ts';
-
-export { UPSTREAM_OP_SLUG } from './pipeline/ops.ts';
-export type {
   UpstreamOp,
   UpstreamOperationError,
   UpstreamOpMap,
+  UpstreamOpSpec,
   UpstreamProtocolError,
   UpstreamProtocolResponse,
   UpstreamResult,

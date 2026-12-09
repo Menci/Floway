@@ -9,7 +9,7 @@ import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
 import {
   protocolErrorResponse,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
@@ -93,7 +93,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
     UpstreamResponse<Op>,
     UpstreamServices
   >;
-  const stageName = options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:dispatch-upstream`;
+  const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:dispatch-upstream`;
 
   return space.stage.branch({
     name: stageName,

@@ -22,7 +22,7 @@ import {
   createReadHttpResponseStage,
   createSendHttpStage,
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type UpstreamPipelineMap,
@@ -51,7 +51,7 @@ const createStandardCopilotPipeline = <Op extends CopilotStandardOp>(
     CopilotStandardRequest<Op>,
     UpstreamResponse<Op>,
     UpstreamServices
-  >).compose(`copilot:${UPSTREAM_OP_SLUG[op]}`, {
+  >).compose(`copilot:${UPSTREAM_OPS[op].slug}`, {
     request: UPSTREAM_CLOSED_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

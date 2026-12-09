@@ -15,9 +15,9 @@ import {
 } from '../lib/passthrough.ts';
 import type { AlphaSearchSubRequestOutput } from '../lib/schema.ts';
 import { filterHeaders, ok, optional, required } from '@floway-dev/pipeline';
-import type { AlphaSearchPayload } from '@floway-dev/protocols/alpha-search';
+import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 
-const filtersFromSettings = (settings: AlphaSearchPayload['settings']): WebSearchFilters => {
+const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): WebSearchFilters => {
   const filters: WebSearchFilters = {
     maxResults: maxResultsForContextSize(settings?.search_context_size),
   };

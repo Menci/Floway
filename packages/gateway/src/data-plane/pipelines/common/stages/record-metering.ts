@@ -28,7 +28,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   type UpstreamOp,
   type UpstreamOpMap,
   type UpstreamProtocolResponse,
@@ -66,7 +66,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
     GatewayCoreResponse<Op>,
     GatewayServices
   >();
-  const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:record-metering`;
+  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:record-metering`;
   const usageOptions = options.usage;
 
   return space.stage.step({

@@ -8,7 +8,7 @@ import {
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   upstreamOpSpaces,
   type OutboundHttpRequest,
   type UpstreamBaseRequest,
@@ -71,7 +71,7 @@ export const createAzurePrepareRequestStage = <Op extends AzureStandardOp>(
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `azure:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    name: `azure:${UPSTREAM_OPS[op].slug}:prepare-request`,
     request: {
       needs: UPSTREAM_CLOSED_REQUEST,
       provides: OUTBOUND_HTTP_PROVIDES,
@@ -88,7 +88,7 @@ export const createAzureAnthropicPrepareRequestStage = <Op extends AzureAnthropi
   ) => OutboundHttpRequest,
 ): Step<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<Op>, UpstreamServices> =>
   (upstreamOpSpaces[op] as unknown as Space<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<Op>, UpstreamServices>).stage.step({
-    name: `azure:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    name: `azure:${UPSTREAM_OPS[op].slug}:prepare-request`,
     request: {
       needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
       provides: OUTBOUND_HTTP_PROVIDES,

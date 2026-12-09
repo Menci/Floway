@@ -4,7 +4,7 @@ import { optional, required, type Space } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   upstreamOpSpaces,
   type UpstreamBaseRequest,
   type UpstreamModel,
@@ -37,7 +37,7 @@ export const createCopilotStandardDispatchRequestStage = <Op extends CopilotStan
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `copilot:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
+    name: `copilot:${UPSTREAM_OPS[op].slug}:dispatch-request`,
     request: {
       needs: UPSTREAM_CLOSED_REQUEST,
       provides: {

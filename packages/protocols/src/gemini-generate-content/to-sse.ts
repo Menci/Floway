@@ -1,4 +1,4 @@
-import { isGeminiGenerateContentErrorEvent } from './error-event.ts';
+import { isGeminiGenerateContentErrorEvent } from './error.ts';
 import type { GeminiGenerateContentStreamEvent } from './index.ts';
 import { type ProtocolFrame, type SseFrame, type SseRawFrame, sseFrame, sseRawFrame } from '../common/index.ts';
 

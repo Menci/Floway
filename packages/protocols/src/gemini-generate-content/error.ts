@@ -1,8 +1,30 @@
-import { googleRpcHttpStatusCode } from './error-status.ts';
 import type { GeminiGenerateContentErrorResponse, GeminiGenerateContentStreamEvent } from './index.ts';
 import type { DecodedProtocolError } from '../common/error.ts';
 import { isJsonObject } from '../common/json.ts';
 import type { BufferedHttpBody } from '../common/request-body.ts';
+
+// Google RPC status names for the HTTP error codes used by this protocol.
+// https://ai.google.dev/api/rest/v1beta/Status
+const HTTP_ERROR_STATUSES = new Map<number, string>([
+  [400, 'INVALID_ARGUMENT'],
+  [401, 'UNAUTHENTICATED'],
+  [403, 'PERMISSION_DENIED'],
+  [404, 'NOT_FOUND'],
+  [408, 'DEADLINE_EXCEEDED'],
+  [409, 'ABORTED'],
+  [429, 'RESOURCE_EXHAUSTED'],
+  [500, 'INTERNAL'],
+  [501, 'UNIMPLEMENTED'],
+  [502, 'UNAVAILABLE'],
+  [503, 'UNAVAILABLE'],
+  [504, 'DEADLINE_EXCEEDED'],
+]);
+
+export const geminiGenerateContentStatusForHttpStatus = (status: number): string | undefined =>
+  HTTP_ERROR_STATUSES.get(status);
+
+export const googleRpcHttpStatusCode = (status: number): number =>
+  Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;
 
 // Official Google GenAI SDKs treat a GenerateContent chunk as an error only
 // when `error` is a non-null object; relays may emit `"error": null` alongside
@@ -14,7 +36,7 @@ export const isGeminiGenerateContentErrorEvent = (
 ): event is GeminiGenerateContentErrorResponse =>
   'error' in event && isJsonObject(event.error);
 
-export const isGeminiGenerateContentErrorResponse = (
+const isGeminiGenerateContentErrorResponse = (
   value: unknown,
 ): value is GeminiGenerateContentErrorResponse => {
   if (!isJsonObject(value)) return false;
@@ -27,21 +49,14 @@ export const isGeminiGenerateContentErrorResponse = (
 
 // `:streamGenerateContent` returns non-2xx errors wrapped in a single-element JSON array.
 // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
-export const unwrapGeminiGenerateContentErrorResponse = (
-  value: unknown,
-): GeminiGenerateContentErrorResponse | undefined => {
-  const candidate = Array.isArray(value) && value.length === 1 ? value[0] : value;
-  return isGeminiGenerateContentErrorResponse(candidate) ? candidate : undefined;
-};
-
 export const decodeGeminiGenerateContentError = (
   body: BufferedHttpBody,
 ): DecodedProtocolError<GeminiGenerateContentErrorResponse> | null => {
   if (body.kind !== 'json') return null;
-  const unwrapped = unwrapGeminiGenerateContentErrorResponse(body.value);
-  if (unwrapped === undefined) return null;
+  const candidate = Array.isArray(body.value) && body.value.length === 1 ? body.value[0] : body.value;
+  if (!isGeminiGenerateContentErrorResponse(candidate)) return null;
   return {
-    error: unwrapped,
-    httpStatus: googleRpcHttpStatusCode(unwrapped.error.code),
+    error: candidate,
+    httpStatus: googleRpcHttpStatusCode(candidate.error.code),
   };
 };

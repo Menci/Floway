@@ -9,7 +9,7 @@ import {
 import {
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_OPEN_REQUEST,
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   upstreamOpSpaces,
   type OutboundHttpRequest,
   type UpstreamBaseRequest,
@@ -70,7 +70,7 @@ export const createCustomPrepareRequestStage = <Op extends CustomStandardOp>(
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `custom:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    name: `custom:${UPSTREAM_OPS[op].slug}:prepare-request`,
     request: {
       needs: UPSTREAM_OPEN_REQUEST,
       consumes: ['inbound.http.headers'],
@@ -105,7 +105,7 @@ export const createCustomAnthropicPrepareRequestStage = <Op extends CustomAnthro
     UpstreamResponse<Op>,
     UpstreamServices
   >).stage.step({
-    name: `custom:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    name: `custom:${UPSTREAM_OPS[op].slug}:prepare-request`,
     request: {
       needs: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
       consumes: ['inbound.http.headers'],

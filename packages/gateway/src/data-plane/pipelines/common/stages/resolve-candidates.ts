@@ -10,7 +10,7 @@ import type {
 import { defineSpace, required, type Step } from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
 import {
-  UPSTREAM_OP_SLUG,
+  UPSTREAM_OPS,
   type OperationErrorResponse,
   type UpstreamProtocolError,
 } from '@floway-dev/upstream';
@@ -37,7 +37,7 @@ export const createResolveCandidatesStage = <Op extends ModelRoutedUpstreamOp>(
     GatewayCoreResponse<Op>,
     GatewayServices
   >();
-  const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:resolve-candidates`;
+  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:resolve-candidates`;
 
   return space.stage.step({
     name: stageName,
