@@ -2,44 +2,25 @@ import type { CustomAuthStyle, CustomUpstreamConfig } from '../../config.ts';
 import { ANTHROPIC_VERSION } from '../../fetch.ts';
 import {
   deleteHeader,
-  getHeaders,
   hasHeader,
   secret,
   setHeader,
-  type HttpHeaderEntry,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
-export interface ResolveCustomHeadersOptions {
-  readonly anthropicBeta?: readonly string[];
+export interface ApplyCustomProtocolHeadersOptions {
   readonly bodyKind?: HttpRequestBody['kind'];
 }
 
-export const resolveCustomHeaders = (
+// Protocol credentials and body Content-Type take precedence over operator-configured headers.
+export const applyCustomProtocolHeaders = (
   config: CustomUpstreamConfig,
   authStyle: CustomAuthStyle,
-  inboundHeaders: HttpHeaders,
-  options: ResolveCustomHeadersOptions = {},
+  baseHeaders: HttpHeaders,
+  options: ApplyCustomProtocolHeadersOptions = {},
 ): HttpHeaders => {
-  // Emit configured and passthrough rules in exact rule order as separate
-  // entries; inbound headers without a passthrough rule are never forwarded.
-  const ruleEntries: HttpHeaderEntry[] = [];
-  for (const rule of config.ingressHeadersRules) {
-    const key = rule.key.toLowerCase();
-    if (rule.value !== null) {
-      ruleEntries.push([key, rule.value]);
-    } else {
-      for (const clientValue of getHeaders(inboundHeaders, key)) {
-        ruleEntries.push([key, clientValue]);
-      }
-    }
-  }
-
-  // Apply protocol credentials and transport-owned headers authoritatively
-  // after operator rules so credentials and framing cannot be overwritten.
-  let headers: HttpHeaders = ruleEntries;
-  headers = deleteHeader(headers, 'authorization');
+  let headers = deleteHeader(baseHeaders, 'authorization');
   headers = deleteHeader(headers, 'x-api-key');
   headers = deleteHeader(headers, 'x-goog-api-key');
 
@@ -56,17 +37,8 @@ export const resolveCustomHeaders = (
     }
   }
 
-  if (options.anthropicBeta !== undefined) {
-    headers = deleteHeader(headers, 'anthropic-beta');
-    if (options.anthropicBeta.length > 0) {
-      headers = setHeader(headers, 'anthropic-beta', options.anthropicBeta.join(','));
-    }
-  }
-
   const bodyKind = options.bodyKind ?? 'json';
-  headers = bodyKind === 'json'
+  return bodyKind === 'json'
     ? setHeader(headers, 'Content-Type', 'application/json')
     : deleteHeader(headers, 'content-type');
-
-  return headers;
 };

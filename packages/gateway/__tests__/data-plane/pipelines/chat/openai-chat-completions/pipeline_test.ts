@@ -38,6 +38,7 @@ import {
   createHostScope,
   createStream,
   ok,
+  required,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
@@ -54,9 +55,9 @@ import type {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_ANTHROPIC_OPEN_REQUEST,
-  UPSTREAM_OPEN_REQUEST,
+  UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamOp,
@@ -185,8 +186,8 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 ) => {
   const space = upstreamOpSpaces[op];
   const requestSpec = op === 'anthropicMessages' || op === 'anthropicMessagesCountTokens'
-    ? UPSTREAM_ANTHROPIC_OPEN_REQUEST
-    : UPSTREAM_OPEN_REQUEST;
+    ? { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required } as const
+    : { ...UPSTREAM_REQUEST, 'inbound.http.headers': required } as const;
   return space.compose(`test:upstream:${op}`, {
     request: requestSpec,
     response: UPSTREAM_PIPELINE_RESPONSE,

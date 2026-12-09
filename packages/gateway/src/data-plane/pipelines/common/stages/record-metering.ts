@@ -10,15 +10,15 @@ import {
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from '../lib/metering.ts';
-import type {
-  GatewayCoreBaseRequest,
-  GatewayCoreResponse,
-  GatewayServices,
-  UsageEntry,
+import {
+  gatewayCoreSpace,
+  type GatewayCoreOpRequest,
+  type GatewayCoreResponse,
+  type GatewayServices,
+  type UsageEntry,
 } from '../space.ts';
 import {
   carryResources,
-  defineSpace,
   isStream,
   ok,
   optional,
@@ -30,15 +30,11 @@ import {
 import {
   UPSTREAM_OPS,
   type UpstreamOp,
-  type UpstreamOpMap,
   type UpstreamProtocolResponse,
   type UpstreamResult,
   type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
-
-type RecordMeteringStepRequest<Op extends UpstreamOp> =
-  Pick<GatewayCoreBaseRequest, 'upstream' | 'model'> & Pick<UpstreamOpMap[Op]['request'], 'payload'>;
 
 export interface RecordMeteringStageOptions<Op extends UpstreamOp> {
   readonly name?: string;
@@ -60,16 +56,11 @@ export interface RecordMeteringStageOptions<Op extends UpstreamOp> {
 export const createRecordMeteringStage = <Op extends UpstreamOp>(
   op: Op,
   options: RecordMeteringStageOptions<Op>,
-): Step<RecordMeteringStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
-  const space = defineSpace<
-    RecordMeteringStepRequest<Op>,
-    GatewayCoreResponse<Op>,
-    GatewayServices
-  >();
+): Step<GatewayCoreOpRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:record-metering`;
   const usageOptions = options.usage;
 
-  return space.stage.step({
+  return gatewayCoreSpace(op).stage.step({
     name: stageName,
     request: {
       needs: {

@@ -211,7 +211,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
       expect(capturedRequests).toHaveLength(1);
       const headerNames = capturedRequests[0]!.headers.map(([name]) => name);
       if (protocol === 'messages') {
-        expect(headerNames).toEqual(['anthropic-beta', 'authorization', 'content-type']);
+        expect(headerNames).toEqual(['authorization', 'content-type', 'anthropic-beta']);
       } else {
         expect(headerNames).toEqual(['authorization', 'content-type']);
       }

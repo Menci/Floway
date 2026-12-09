@@ -2,16 +2,17 @@ import parseHttpDate from 'http-dates';
 
 import type { DumpTranslationSnapshot } from '../../../../dump/accumulator.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
-import type {
-  AttemptTarget,
-  GatewayChatCoreOp,
-  GatewayCoreAttemptOutput,
-  GatewayCoreBaseRequest,
-  GatewayCoreResponse,
-  GatewayServices,
+import {
+  gatewayChatCoreSpace,
+  gatewayCoreSpace,
+  type GatewayChatCoreOp,
+  type GatewayChatCoreRequest,
+  type GatewayCoreAttemptOutput,
+  type GatewayCoreOpRequest,
+  type GatewayCoreResponse,
+  type GatewayServices,
 } from '../space.ts';
 import {
-  defineSpace,
   err,
   getHeader,
   optional,
@@ -28,7 +29,6 @@ import {
   type HttpTransportFailure,
   type UpstreamOp,
   type UpstreamOperationError,
-  type UpstreamOpMap,
 } from '@floway-dev/upstream';
 
 export interface RunFailoverStageOptions {
@@ -200,16 +200,6 @@ const candidateAttemptFields = (candidate: GatewayModelCandidate) => ({
   ...(candidate.rules !== undefined ? { aliasRules: candidate.rules } : {}),
 });
 
-type RunFailoverStepRequest =
-  Pick<GatewayCoreBaseRequest, 'candidates' | 'upstream' | 'model' | 'aliasRules'>;
-
-type RunChatFailoverStepRequest<Op extends GatewayChatCoreOp> =
-  Pick<GatewayCoreBaseRequest, 'upstream' | 'model' | 'aliasRules'>
-  & Pick<UpstreamOpMap[Op]['request'], 'payload'>
-  & {
-    attemptTargets: readonly AttemptTarget<UpstreamOpMap[Op]['request']['payload']>[];
-  };
-
 const FAILOVER_RESPONSE_SPEC = {
   needs: {
     response: required,
@@ -227,11 +217,10 @@ const FAILOVER_SHORT_CIRCUIT = {
 export const createRunFailoverStage = <Op extends UpstreamOp>(
   op: Op,
   options?: RunFailoverStageOptions,
-): Step<RunFailoverStepRequest, GatewayCoreResponse<Op>, GatewayServices> => {
-  const space = defineSpace<RunFailoverStepRequest, GatewayCoreResponse<Op>, GatewayServices>();
+): Step<GatewayCoreOpRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:run-failover`;
 
-  return space.stage.step({
+  return gatewayCoreSpace(op).stage.step({
     name: stageName,
     request: {
       needs: { candidates: required },
@@ -267,11 +256,10 @@ export const createRunFailoverStage = <Op extends UpstreamOp>(
 export const createRunChatFailoverStage = <Op extends GatewayChatCoreOp>(
   op: Op,
   options?: RunFailoverStageOptions,
-): Step<RunChatFailoverStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
-  const space = defineSpace<RunChatFailoverStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices>();
+): Step<GatewayChatCoreRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:run-failover`;
 
-  return space.stage.step({
+  return gatewayChatCoreSpace(op).stage.step({
     name: stageName,
     request: {
       needs: {

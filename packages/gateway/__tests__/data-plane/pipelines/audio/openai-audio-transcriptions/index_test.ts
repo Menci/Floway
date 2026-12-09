@@ -21,6 +21,7 @@ import {
   createStream,
   err,
   ok,
+  required,
   type Result,
   type StageScope,
   type Stream,
@@ -33,8 +34,8 @@ import type {
 } from '@floway-dev/protocols/openai-audio';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamPipelineResponse,
@@ -114,11 +115,11 @@ const createMockAudioPlugin = (
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.openaiAudioTranscriptions;
   const pipeline = space.compose('mock:openaiAudioTranscriptions', {
-    request: UPSTREAM_OPEN_REQUEST,
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:openaiAudioTranscriptions',
-      request: UPSTREAM_OPEN_REQUEST,
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       execute: async (req, scope) => ({
         'outbound.http.dialStartedAt': performance.now(),

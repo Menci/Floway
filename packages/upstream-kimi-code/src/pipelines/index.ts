@@ -1,40 +1,32 @@
-import type { KimiCodeUpstreamConfig } from '../config.ts';
+import { parseKimiCodeUpstreamSnapshot } from '../config.ts';
 import { kimiCodeUrl } from '../fetch.ts';
-import {
-  selectKimiCodeMessagesModel,
-  selectKimiCodeOpenAIModel,
-} from '../model-selection.ts';
+import { selectKimiCodeModel } from '../model-selection.ts';
 import { kimiCodeJsonHeaders } from './lib/headers.ts';
-import { mapStreamResponse } from './lib/stream.ts';
+import { kimiCodeArmProbesStage } from './stages/arm-probes.ts';
 import {
-  createKimiCodeAnthropicDispatchRequestStage,
-  createKimiCodeDispatchRequestStage,
-  type KimiCodeAnthropicOp,
-  type KimiCodeStandardOp,
-  type PreparedKimiCodeDispatch,
-} from './stages/dispatch-request.ts';
-import { err, ok, type PickSpec, type Result, type Space } from '@floway-dev/pipeline';
-import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
-import { FAST_SERVICE_TIER, isFastServiceTier, type OpenAIErrorBody } from '@floway-dev/protocols/common';
-import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
+  kimiCodeMapAnthropicMessagesStreamStage,
+  kimiCodeMapOpenAIChatCompletionsStreamStage,
+  kimiCodeMapOpenAIResponsesStreamStage,
+} from './stages/map-stream.ts';
 import {
+  kimiCodeSelectAnthropicMessagesCountTokensModelStage,
+  kimiCodeSelectAnthropicMessagesModelStage,
+  kimiCodeSelectOpenAIChatCompletionsModelStage,
+  kimiCodeSelectOpenAIResponsesModelStage,
+} from './stages/select-model.ts';
+import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
+import {
+  attachAnthropicBetaHeaderStages,
   createDecodeProtocolResponseStage,
-  createReadHttpResponseStage,
-  createSendHttpStage,
-  protocolErrorResponse,
-  UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-  UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OPS,
+  createPrepareRequestStage,
+  readHttpResponseStage,
+  sendHttpStage,
+  UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
-  type OperationErrorResponse,
-  type UpstreamBaseRequest,
-  type UpstreamOpMap,
+  type UpstreamModel,
   type UpstreamPipelineMap,
-  type UpstreamProtocolError,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
 } from '@floway-dev/upstream';
 
 const kimiCodeMessagesWireBody = <T extends { readonly speed?: unknown }>(body: T): Omit<T, 'speed'> | T => {
@@ -43,214 +35,149 @@ const kimiCodeMessagesWireBody = <T extends { readonly speed?: unknown }>(body: 
   return wireBody;
 };
 
-const openAIBadRequest = (message: string) =>
-  err(protocolErrorResponse<OpenAIErrorBody>(400, {
-    error: { type: 'invalid_request_error', message },
-  }));
+const kimiCodeOpenAIWireServiceTier = (
+  model: UpstreamModel,
+  serviceTier: string | null | undefined,
+): string | undefined => {
+  if (!isFastServiceTier(serviceTier)) return undefined;
+  const lane = selectKimiCodeModel(model, true)?.lane;
+  return lane === 'fast' ? FAST_SERVICE_TIER : 'default';
+};
 
-const anthropicBadRequest = (message: string) =>
-  err(protocolErrorResponse<AnthropicErrorBody>(400, {
-    type: 'error',
-    error: { type: 'invalid_request_error', message },
-  }));
-
-const composeKimiCodePipeline = <Op extends KimiCodeStandardOp>(
-  op: Op,
-  prepare: (
-    req: PickSpec<UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>, typeof UPSTREAM_CLOSED_REQUEST>,
-    config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, OperationErrorResponse<UpstreamProtocolError<Op>>>,
-) =>
-  (upstreamOpSpaces[op] as unknown as Space<
-    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
-    UpstreamResponse<Op>,
-    UpstreamServices
-  >).compose(`kimi-code:${UPSTREAM_OPS[op].slug}`, {
-    request: UPSTREAM_CLOSED_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
-    stages: [
-      createKimiCodeDispatchRequestStage(op, prepare),
-      createDecodeProtocolResponseStage(op),
-      createReadHttpResponseStage(),
-      createSendHttpStage(),
-    ],
-  });
-
-const composeKimiCodeAnthropicPipeline = <Op extends KimiCodeAnthropicOp>(
-  op: Op,
-  prepare: (
-    req: PickSpec<UpstreamRequest<'anthropicMessages'>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
-    config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, OperationErrorResponse<UpstreamProtocolError<Op>>>,
-) =>
-  (upstreamOpSpaces[op] as unknown as Space<
-    UpstreamRequest<'anthropicMessages'>,
-    UpstreamResponse<Op>,
-    UpstreamServices
-  >).compose(`kimi-code:${UPSTREAM_OPS[op].slug}`, {
-    request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
-    stages: [
-      createKimiCodeAnthropicDispatchRequestStage(op, prepare),
-      createDecodeProtocolResponseStage(op),
-      createReadHttpResponseStage(),
-      createSendHttpStage(),
-    ],
-  });
-
-// Forward thinking and effort unchanged. Observed responses echo the id that
-// was requested, so neither this layer nor the caller can tell which model
-// actually served a request the service routed differently; the documented
-// disabled-thinking behaviour for K3 and K2.7 Code Highspeed makes that a real
-// possibility rather than a hypothetical. Model-scoped restrictions would
-// instead present a request-dependent upstream rule as a gateway limit.
+// Forward thinking and effort unchanged so request-dependent upstream routing
+// remains transparent to callers.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 //
-// Fixed coding-service endpoints; the catalog contains conversational models,
-// so unrelated Open Platform capabilities are not inferred from model names.
-// Kimi Code exposes no native `/responses/compact` endpoint, so
-// `openaiResponsesCompact` is statically omitted from this map.
+// Fixed coding-service endpoints scoped strictly to the coding catalog. Kimi
+// Code exposes chat, responses, messages, and count-tokens endpoints and omits
+// `openaiResponsesCompact` statically from this map.
 export const kimiCodePipelines = {
-  openaiChatCompletions: composeKimiCodePipeline(
-    'openaiChatCompletions',
-    ({ model, payload }, config) => {
-      const selection = selectKimiCodeOpenAIModel(model, payload.service_tier);
-      if (!selection.ok) return openAIBadRequest(selection.error);
+  openaiChatCompletions: upstreamOpSpaces.openaiChatCompletions.compose('kimi-code:openai-chat-completions', {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      kimiCodeSelectOpenAIChatCompletionsModelStage,
+      kimiCodeMapOpenAIChatCompletionsStreamStage,
+      createPrepareRequestStage('openaiChatCompletions', {
+        name: 'kimi-code:openai-chat-completions:prepare-request',
+        prepare: ({ upstream, model, payload }) => {
+          const config = parseKimiCodeUpstreamSnapshot(upstream);
+          const tier = kimiCodeOpenAIWireServiceTier(model, payload.service_tier);
+          return {
+            url: kimiCodeUrl(config, '/chat/completions'),
+            method: 'POST',
+            headers: kimiCodeJsonHeaders(config),
+            body: {
+              kind: 'json',
+              value: {
+                ...(tier === undefined ? payload : { ...payload, service_tier: tier }),
+                model: model.upstreamModelId,
+                stream: true,
+              },
+            },
+          };
+        },
+      }),
+      kimiCodeArmProbesStage,
+      createDecodeProtocolResponseStage('openaiChatCompletions'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
 
-      const { modelId, lane } = selection.value;
-      const fast = isFastServiceTier(payload.service_tier);
-      // In observed chat requests Kimi accepted `priority` without a response
-      // tier marker and rejected `fast`. Expose the selected catalog lane on
-      // emitted chunks whenever fast mode was requested.
-      // https://www.kimi.com/code/docs/en/kimi-code/models.html
-      // https://developers.openai.com/api/docs/guides/priority-processing
-      const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-      const wireBody = {
-        ...(fast ? { ...payload, service_tier: tier } : payload),
-        model: modelId,
-        stream: true,
-      };
+  openaiResponses: upstreamOpSpaces.openaiResponses.compose('kimi-code:openai-responses', {
+    request: UPSTREAM_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      kimiCodeSelectOpenAIResponsesModelStage,
+      kimiCodeMapOpenAIResponsesStreamStage,
+      createPrepareRequestStage('openaiResponses', {
+        name: 'kimi-code:openai-responses:prepare-request',
+        prepare: ({ upstream, model, payload }) => {
+          const config = parseKimiCodeUpstreamSnapshot(upstream);
+          const tier = kimiCodeOpenAIWireServiceTier(model, payload.service_tier);
+          return {
+            url: kimiCodeUrl(config, '/responses'),
+            method: 'POST',
+            headers: kimiCodeJsonHeaders(config),
+            body: {
+              kind: 'json',
+              value: {
+                ...(tier === undefined ? payload : { ...payload, service_tier: tier }),
+                model: model.upstreamModelId,
+                stream: true,
+              },
+            },
+          };
+        },
+      }),
+      kimiCodeArmProbesStage,
+      createDecodeProtocolResponseStage('openaiResponses'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
 
-      return ok({
-        url: kimiCodeUrl(config, '/chat/completions'),
-        method: 'POST',
-        headers: kimiCodeJsonHeaders(config),
-        body: { kind: 'json', value: wireBody },
-        resolvedModelId: modelId,
-        armProbes: true,
-        ...(fast
-          ? {
-              transformResponse: (response, scope) => mapStreamResponse(
-                response,
-                scope,
-                event => (isOpenAIChatCompletionsErrorEvent(event) ? event : { ...event, service_tier: tier }),
-              ),
-            }
-          : {}),
-      });
-    },
-  ),
+  anthropicMessages: upstreamOpSpaces.anthropicMessages.compose('kimi-code:anthropic-messages', {
+    request: UPSTREAM_ANTHROPIC_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      kimiCodeSelectAnthropicMessagesModelStage,
+      kimiCodeMapAnthropicMessagesStreamStage,
+      createPrepareRequestStage('anthropicMessages', {
+        name: 'kimi-code:anthropic-messages:prepare-request',
+        prepare: ({ upstream, model, payload }) => {
+          const config = parseKimiCodeUpstreamSnapshot(upstream);
+          return {
+            url: kimiCodeUrl(config, '/messages'),
+            method: 'POST',
+            headers: kimiCodeJsonHeaders(config),
+            body: {
+              kind: 'json',
+              value: {
+                ...kimiCodeMessagesWireBody(payload),
+                model: model.upstreamModelId,
+                stream: true,
+              },
+            },
+          };
+        },
+      }),
+      attachAnthropicBetaHeaderStages.anthropicMessages,
+      kimiCodeArmProbesStage,
+      createDecodeProtocolResponseStage('anthropicMessages'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
 
-  openaiResponses: composeKimiCodePipeline(
-    'openaiResponses',
-    ({ model, payload }, config) => {
-      const selection = selectKimiCodeOpenAIModel(model, payload.service_tier);
-      if (!selection.ok) return openAIBadRequest(selection.error);
-
-      const { modelId, lane } = selection.value;
-      const fast = isFastServiceTier(payload.service_tier);
-      // Expose the selected catalog lane on Responses events whenever fast mode
-      // was requested so clients and billing match the dispatched model.
-      // https://www.kimi.com/code/docs/en/kimi-code/models.html
-      // https://developers.openai.com/api/docs/guides/priority-processing
-      const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-      const wireBody = {
-        ...(fast ? { ...payload, service_tier: tier } : payload),
-        model: modelId,
-        stream: true,
-      };
-
-      return ok({
-        url: kimiCodeUrl(config, '/responses'),
-        method: 'POST',
-        headers: kimiCodeJsonHeaders(config),
-        body: { kind: 'json', value: wireBody },
-        resolvedModelId: modelId,
-        armProbes: true,
-        ...(fast
-          ? {
-              transformResponse: (response, scope) => mapStreamResponse(
-                response,
-                scope,
-                event => ('response' in event ? { ...event, response: { ...event.response, service_tier: tier } } : event),
-              ),
-            }
-          : {}),
-      });
-    },
-  ),
-
-  anthropicMessages: composeKimiCodeAnthropicPipeline(
-    'anthropicMessages',
-    ({ model, payload, anthropicBeta }, config) => {
-      const speed = payload.speed;
-      const selection = selectKimiCodeMessagesModel(model, speed);
-      if (!selection.ok) return anthropicBadRequest(selection.error);
-
-      const { modelId } = selection.value;
-      const wireBody = {
-        ...kimiCodeMessagesWireBody(payload),
-        model: modelId,
-        stream: true,
-      };
-      // Messages accepted `speed` without echoing a usage speed marker. Stamp
-      // known speeds onto `message_start` usage; omit wrapping for absent or
-      // unknown open-string speeds.
-      // https://www.kimi.com/code/docs/en/kimi-code/models.html
-      // https://platform.claude.com/docs/en/build-with-claude/fast-mode
-      const knownSpeed = speed === 'fast' || speed === 'standard' ? speed : undefined;
-
-      return ok({
-        url: kimiCodeUrl(config, '/messages'),
-        method: 'POST',
-        headers: kimiCodeJsonHeaders(config, anthropicBeta),
-        body: { kind: 'json', value: wireBody },
-        resolvedModelId: modelId,
-        armProbes: true,
-        ...(knownSpeed !== undefined
-          ? {
-              transformResponse: (response, scope) => mapStreamResponse(
-                response,
-                scope,
-                event => (event.type === 'message_start'
-                  ? { ...event, message: { ...event.message, usage: { ...event.message.usage, speed: knownSpeed } } }
-                  : event),
-              ),
-            }
-          : {}),
-      });
-    },
-  ),
-
-  anthropicMessagesCountTokens: composeKimiCodeAnthropicPipeline(
-    'anthropicMessagesCountTokens',
-    ({ model, payload, anthropicBeta }, config) => {
-      const selection = selectKimiCodeMessagesModel(model, payload.speed);
-      if (!selection.ok) return anthropicBadRequest(selection.error);
-
-      const wireBody = {
-        ...kimiCodeMessagesWireBody(payload),
-        model: selection.value.modelId,
-      };
-
-      return ok({
-        url: kimiCodeUrl(config, '/messages/count_tokens'),
-        method: 'POST',
-        headers: kimiCodeJsonHeaders(config, anthropicBeta),
-        body: { kind: 'json', value: wireBody },
-        resolvedModelId: selection.value.modelId,
-        armProbes: false,
-      });
-    },
-  ),
+  anthropicMessagesCountTokens: upstreamOpSpaces.anthropicMessagesCountTokens.compose('kimi-code:anthropic-messages-count-tokens', {
+    request: UPSTREAM_ANTHROPIC_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      kimiCodeSelectAnthropicMessagesCountTokensModelStage,
+      createPrepareRequestStage('anthropicMessagesCountTokens', {
+        name: 'kimi-code:anthropic-messages-count-tokens:prepare-request',
+        prepare: ({ upstream, model, payload }) => {
+          const config = parseKimiCodeUpstreamSnapshot(upstream);
+          return {
+            url: kimiCodeUrl(config, '/messages/count_tokens'),
+            method: 'POST',
+            headers: kimiCodeJsonHeaders(config),
+            body: {
+              kind: 'json',
+              value: {
+                ...kimiCodeMessagesWireBody(payload),
+                model: model.upstreamModelId,
+              },
+            },
+          };
+        },
+      }),
+      attachAnthropicBetaHeaderStages.anthropicMessagesCountTokens,
+      createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
 } satisfies UpstreamPipelineMap;

@@ -224,9 +224,12 @@ const createSpace = <Req, Res, S>(): Space<Req, Res, S> => {
   return space;
 };
 
-// Declare each Space once as a module-level singleton and specialize request
-// or response contracts through ordinary TypeScript interface `extends` and
-// contravariant `Pipeline<in Req, out Res, in S>` composition so the compiler
+// Declare each Space once as a module-level singleton inside a centralized
+// domain `space.ts` module representing a real domain boundary. Stage and
+// pipeline variance (`Step<in Req, in Res, in S>`, `Pipeline<in Req, out Res, in S>`)
+// supports reuse from centralized domain base Spaces into their domain op
+// Spaces; each stage is defined directly on its owning domain Space and
+// specialized through ordinary TypeScript interface `extends` so the compiler
 // verifies structural compatibility at zero runtime cost.
 export const defineSpace = <Req = EmptyRecord, Res = EmptyRecord, S = unknown>(): Space<Req, Res, S> =>
   createSpace<Req, Res, S>();

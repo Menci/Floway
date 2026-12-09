@@ -24,6 +24,7 @@ import {
   createStream,
   err,
   ok,
+  required,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
@@ -37,8 +38,8 @@ import type {
 } from '@floway-dev/protocols/openai-completions';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamPipelineResponse,
@@ -104,12 +105,12 @@ const makeCompletionsPlugin = (
     defaultFlags: EMPTY_DEFAULT_FLAGS,
     pipelines: {
       openaiCompletions: space.compose('test:upstream:openaiCompletions', {
-        request: UPSTREAM_OPEN_REQUEST,
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
           space.stage.terminal({
             name: 'test:upstream:openaiCompletions',
-            request: UPSTREAM_OPEN_REQUEST,
+            request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
             response: UPSTREAM_PIPELINE_RESPONSE,
             execute: async (req, scope) => await handler(req as never, scope),
           }),

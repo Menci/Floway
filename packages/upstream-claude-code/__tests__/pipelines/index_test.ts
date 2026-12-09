@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import * as mimicry from '../../src/pipelines/chat/anthropic-messages/lib/mimicry.ts';
 import { claudeCodePipelines } from '../../src/pipelines/index.ts';
 import type {
   ClaudeCodeAccessTokenEntry,
@@ -72,6 +73,7 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
 });
 
 let currentRecord: UpstreamRecord & { version: number };
+let getByIdSpy: ReturnType<typeof vi.fn<UpstreamRuntimeRepo['upstreams']['getById']>>;
 let runtimeRepo: UpstreamRuntimeRepo;
 
 const currentState = (): ClaudeCodeUpstreamState => currentRecord.state as ClaudeCodeUpstreamState;
@@ -85,10 +87,11 @@ const seedAccount = (overrides: Partial<ClaudeCodeAccountCredential> = {}): void
 beforeEach(() => {
   vi.useRealTimers();
   seedAccount();
+  getByIdSpy = vi.fn(async () => ({ ...currentRecord }));
   runtimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: {
-      getById: async () => ({ ...currentRecord }),
+      getById: getByIdSpy,
       saveState: async (_id, mutate) => {
         currentRecord = { ...currentRecord, state: mutate(currentRecord.state, currentRecord.version) };
       },
@@ -420,5 +423,73 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     expect(incompleteLog).toContain('request_id=req_diag_123');
     expect(incompleteLog).toContain('cf_ray=8abc123-SJC');
     expect(incompleteLog).toContain('trace_response=00-traceid-spanid-01');
+  });
+
+  test('performs strictly 1 DB read on hot path and runs mimicry once across 401 retry with identical body', async () => {
+    const mimicrySpy = vi.spyOn(mimicry, 'applyClaudeCodeMimicry');
+    const bodies: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).includes('/v1/oauth/token')) {
+        return new Response(JSON.stringify({
+          access_token: 'at_new',
+          refresh_token: 'rt_v2',
+          expires_in: 600,
+          scope: 'user:inference',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      bodies.push(await new Response(init?.body).text());
+      if (bodies.length === 1) {
+        return errorJson(401, { error: { type: 'authentication_error', message: 'expired' } });
+      }
+      return sseResponse();
+    });
+
+    const { response } = await runMessages();
+    expect(response.response.ok).toBe(true);
+    expect(mimicrySpy).toHaveBeenCalledTimes(1);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toBe(bodies[0]);
+
+    getByIdSpy.mockClear();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+    const hot = await runMessages();
+    expect(hot.response.response.ok).toBe(true);
+    expect(getByIdSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('preflight 503 and cached-quota 429 gates short-circuit before mimicry', async () => {
+    const mimicrySpy = vi.spyOn(mimicry, 'applyClaudeCodeMimicry');
+    seedAccount({ state: 'session_terminated', stateMessage: 'revoked' });
+
+    const inactive = await runMessages();
+    expect(mimicrySpy).not.toHaveBeenCalled();
+    expect(inactive.response['outbound.http.head'].ok).toBe(true);
+    if (inactive.response['outbound.http.head'].ok) {
+      expect(inactive.response['outbound.http.head'].value.status).toBe(503);
+    }
+
+    const resetIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    seedAccount({
+      quotaSnapshot: {
+        fetchedAt: Date.now(),
+        data: {
+          status: 'rejected',
+          reset: resetIso,
+          fallbackAvailable: null,
+          fallbackPercentage: null,
+          representativeClaim: 'five_hour',
+          overage: null,
+          fiveHour: null,
+          sevenDay: null,
+          raw: {},
+        },
+      },
+    });
+    const limited = await runMessages();
+    expect(mimicrySpy).not.toHaveBeenCalled();
+    expect(limited.response['outbound.http.head'].ok).toBe(true);
+    if (limited.response['outbound.http.head'].ok) {
+      expect(limited.response['outbound.http.head'].value.status).toBe(429);
+    }
   });
 });

@@ -16,12 +16,8 @@ export const openAiHeaders = (
       ]
     : [['api-key', secret(config.apiKey)]];
 
-export const anthropicHeaders = (
-  config: AzureUpstreamConfig,
-  anthropicBeta: readonly string[],
-): HttpHeaders => [
+export const anthropicHeaders = (config: AzureUpstreamConfig): HttpHeaders => [
   ['x-api-key', secret(config.apiKey)],
   ['anthropic-version', ANTHROPIC_VERSION],
   ['content-type', 'application/json'],
-  ...(anthropicBeta.length > 0 ? [['anthropic-beta', anthropicBeta.join(',')] as const] : []),
 ];

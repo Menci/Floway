@@ -24,16 +24,13 @@ describe('Azure pipeline headers', () => {
     expect(getHeader(multipartHeaders, 'content-type')).toBeUndefined();
   });
 
-  test('anthropicHeaders wraps x-api-key in Secret and appends anthropic-beta only when non-empty', () => {
-    const withBeta = anthropicHeaders(config, ['context-1m', 'advanced-tool-use']);
-    const withBetaKey = withBeta.find(([name]) => name.toLowerCase() === 'x-api-key')?.[1];
-    expect(isSecret(withBetaKey)).toBe(true);
-    expect(unwrapSecret(withBetaKey!)).toBe('az-secret-key');
-    expect(getHeader(withBeta, 'anthropic-version')).toBe('2023-06-01');
-    expect(getHeader(withBeta, 'content-type')).toBe('application/json');
-    expect(getHeader(withBeta, 'anthropic-beta')).toBe('context-1m,advanced-tool-use');
-
-    const withoutBeta = anthropicHeaders(config, []);
-    expect(getHeader(withoutBeta, 'anthropic-beta')).toBeUndefined();
+  test('anthropicHeaders wraps x-api-key in Secret and sets anthropic-version and content-type', () => {
+    const headers = anthropicHeaders(config);
+    const key = headers.find(([name]) => name.toLowerCase() === 'x-api-key')?.[1];
+    expect(isSecret(key)).toBe(true);
+    expect(unwrapSecret(key!)).toBe('az-secret-key');
+    expect(getHeader(headers, 'anthropic-version')).toBe('2023-06-01');
+    expect(getHeader(headers, 'content-type')).toBe('application/json');
+    expect(getHeader(headers, 'anthropic-beta')).toBeUndefined();
   });
 });

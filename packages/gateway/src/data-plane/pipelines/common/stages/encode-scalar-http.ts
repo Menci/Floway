@@ -1,10 +1,12 @@
 import { filterResponseHeaders, renderOperationErrorResponse } from '../lib/errors.ts';
 import { jsonResponseHeaders, wrapNonJsonApiError } from '../lib/http-encode.ts';
-import type {
-  GatewayHttpResponse,
-  GatewayServices,
+import {
+  gatewayHttpSpace,
+  type GatewayHttpOpRequest,
+  type GatewayHttpResponse,
+  type GatewayServices,
 } from '../space.ts';
-import { defineSpace, isStream, required, type Step } from '@floway-dev/pipeline';
+import { isStream, required, type Step } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_OPS,
@@ -20,16 +22,11 @@ export interface EncodeScalarHttpStageOptions {
 export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
   op: Op,
   options: EncodeScalarHttpStageOptions,
-): Step<Record<never, never>, GatewayHttpResponse<Op>, GatewayServices> => {
-  const space = defineSpace<
-    Record<never, never>,
-    GatewayHttpResponse<Op>,
-    GatewayServices
-  >();
+): Step<GatewayHttpOpRequest<Op>, GatewayHttpResponse<Op>, GatewayServices> => {
   const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:encode-scalar-http`;
   const wrapNonJson = options.wrapNonJson ?? wrapNonJsonApiError;
 
-  return space.stage.step({
+  return gatewayHttpSpace(op).stage.step({
     name: stageName,
     response: {
       needs: {

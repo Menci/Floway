@@ -86,14 +86,14 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
     const std = prepareChatGPTResponsesRequest({
       op: 'openaiResponses',
       payload,
-      inboundHeaders: [],
+      headers: [],
       model: standardModel,
       openaiDeviceId: 'dev-1',
     });
     const lite = prepareChatGPTResponsesRequest({
       op: 'openaiResponses',
       payload,
-      inboundHeaders: [],
+      headers: [],
       model: liteModel,
       openaiDeviceId: 'dev-1',
     });
@@ -109,7 +109,7 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
     const prepared = prepareChatGPTResponsesRequest({
       op: 'openaiResponses',
       payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] },
-      inboundHeaders: [
+      headers: [
         ['session-id', 'sess-1'],
         ['thread-id', 'thread-override'],
       ],
@@ -126,7 +126,7 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
     const prepared = prepareChatGPTResponsesRequest({
       op: 'openaiResponses',
       payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] },
-      inboundHeaders: [
+      headers: [
         ['originator', 'chatgpt_cca'],
         ['x-codex-image-turn-id', 'img-turn-1'],
       ],

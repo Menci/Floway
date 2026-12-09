@@ -1,69 +1,118 @@
-import { chatgptOpenAIResponsesCompactDispatchRequestStage } from './chat/openai-responses/compact/stages/dispatch-request.ts';
-import { chatgptOpenAIResponsesDispatchRequestStage } from './chat/openai-responses/stages/dispatch-request.ts';
-import { createChatGPTEnsureSseContentTypeStage } from './chat/openai-responses/stages/ensure-sse-content-type.ts';
-import { chatgptOpenAIImagesEditsDispatchRequestStage } from './image/openai-images/edits/stages/dispatch-request.ts';
-import { chatgptOpenAIImagesGenerationsDispatchRequestStage } from './image/openai-images/generations/stages/dispatch-request.ts';
-import { chatgptAlphaSearchDispatchRequestStage } from './search/alpha-search/stages/dispatch-request.ts';
+import { chatgptOpenAIResponsesCompactPrepareRequestStage } from './chat/openai-responses/compact/stages/prepare-request.ts';
+import { CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS } from './chat/openai-responses/lib/prepare.ts';
+import { chatgptEnsureSseContentTypeStage } from './chat/openai-responses/stages/ensure-sse-content-type.ts';
+import { chatgptOpenAIResponsesPrepareRequestStage } from './chat/openai-responses/stages/prepare-request.ts';
+import { chatgptProjectResponsesLiteFieldsStage } from './chat/openai-responses/stages/project-responses-lite-fields.ts';
+import { chatgptRestoreResponsesOutputStage } from './chat/openai-responses/stages/restore-responses-output.ts';
+import { chatgptAuthenticateRequestStages } from './common/stages/authenticate-request.ts';
+import { chatgptCaptureQuotaStage } from './common/stages/capture-quota.ts';
+import { chatgptLoadAccountStages } from './common/stages/load-account.ts';
+import { chatgptOpenAIImagesEditsPrepareRequestStage } from './image/openai-images/edits/stages/prepare-request.ts';
+import { chatgptOpenAIImagesGenerationsPrepareRequestStage } from './image/openai-images/generations/stages/prepare-request.ts';
+import { CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS } from './image/openai-images/lib/headers.ts';
+import {
+  CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS,
+  chatgptAlphaSearchPrepareRequestStage,
+} from './search/alpha-search/stages/prepare-request.ts';
+import { chatgptOpSpaces } from './space.ts';
+import { required } from '@floway-dev/pipeline';
 import {
   createDecodeProtocolResponseStage,
-  createReadHttpResponseStage,
-  createSendHttpStage,
-  UPSTREAM_OPEN_REQUEST,
+  createFilterInboundHeadersStage,
+  readHttpResponseStage,
+  sendHttpStage,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  UPSTREAM_REQUEST,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
 export const chatgptPipelines = {
-  openaiResponses: upstreamOpSpaces.openaiResponses.compose('chatgpt:openai-responses', {
-    request: UPSTREAM_OPEN_REQUEST,
+  openaiResponses: chatgptOpSpaces.openaiResponses.compose('chatgpt:openai-responses', {
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      chatgptOpenAIResponsesDispatchRequestStage,
+      createFilterInboundHeadersStage({
+        name: 'chatgpt:openai-responses:filter-inbound-headers',
+        allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
+      }),
+      chatgptLoadAccountStages.openaiResponses,
+      chatgptOpenAIResponsesPrepareRequestStage,
+      chatgptAuthenticateRequestStages.openaiResponses,
+      chatgptCaptureQuotaStage,
+      chatgptRestoreResponsesOutputStage,
+      chatgptProjectResponsesLiteFieldsStage,
       createDecodeProtocolResponseStage('openaiResponses'),
-      createReadHttpResponseStage(),
-      createChatGPTEnsureSseContentTypeStage(),
-      createSendHttpStage(),
+      readHttpResponseStage,
+      chatgptEnsureSseContentTypeStage,
+      sendHttpStage,
     ],
   }),
-  openaiResponsesCompact: upstreamOpSpaces.openaiResponsesCompact.compose('chatgpt:openai-responses-compact', {
-    request: UPSTREAM_OPEN_REQUEST,
+  openaiResponsesCompact: chatgptOpSpaces.openaiResponsesCompact.compose('chatgpt:openai-responses-compact', {
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      chatgptOpenAIResponsesCompactDispatchRequestStage,
+      createFilterInboundHeadersStage({
+        name: 'chatgpt:openai-responses-compact:filter-inbound-headers',
+        allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
+      }),
+      chatgptLoadAccountStages.openaiResponsesCompact,
+      chatgptOpenAIResponsesCompactPrepareRequestStage,
+      chatgptAuthenticateRequestStages.openaiResponsesCompact,
+      chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('openaiResponsesCompact'),
-      createReadHttpResponseStage(),
-      createSendHttpStage(),
+      readHttpResponseStage,
+      sendHttpStage,
     ],
   }),
-  alphaSearch: upstreamOpSpaces.alphaSearch.compose('chatgpt:alpha-search', {
-    request: UPSTREAM_OPEN_REQUEST,
+  alphaSearch: chatgptOpSpaces.alphaSearch.compose('chatgpt:alpha-search', {
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      chatgptAlphaSearchDispatchRequestStage,
+      createFilterInboundHeadersStage({
+        name: 'chatgpt:alpha-search:filter-inbound-headers',
+        allow: CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS,
+      }),
+      chatgptLoadAccountStages.alphaSearch,
+      chatgptAlphaSearchPrepareRequestStage,
+      chatgptAuthenticateRequestStages.alphaSearch,
+      chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('alphaSearch'),
-      createReadHttpResponseStage(),
-      createSendHttpStage(),
+      readHttpResponseStage,
+      sendHttpStage,
     ],
   }),
-  openaiImagesGenerations: upstreamOpSpaces.openaiImagesGenerations.compose('chatgpt:openai-images-generations', {
-    request: UPSTREAM_OPEN_REQUEST,
+  openaiImagesGenerations: chatgptOpSpaces.openaiImagesGenerations.compose('chatgpt:openai-images-generations', {
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      chatgptOpenAIImagesGenerationsDispatchRequestStage,
+      createFilterInboundHeadersStage({
+        name: 'chatgpt:openai-images-generations:filter-inbound-headers',
+        allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
+      }),
+      chatgptLoadAccountStages.openaiImagesGenerations,
+      chatgptOpenAIImagesGenerationsPrepareRequestStage,
+      chatgptAuthenticateRequestStages.openaiImagesGenerations,
+      chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('openaiImagesGenerations'),
-      createReadHttpResponseStage(),
-      createSendHttpStage(),
+      readHttpResponseStage,
+      sendHttpStage,
     ],
   }),
-  openaiImagesEdits: upstreamOpSpaces.openaiImagesEdits.compose('chatgpt:openai-images-edits', {
-    request: UPSTREAM_OPEN_REQUEST,
+  openaiImagesEdits: chatgptOpSpaces.openaiImagesEdits.compose('chatgpt:openai-images-edits', {
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
-      chatgptOpenAIImagesEditsDispatchRequestStage,
+      createFilterInboundHeadersStage({
+        name: 'chatgpt:openai-images-edits:filter-inbound-headers',
+        allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
+      }),
+      chatgptLoadAccountStages.openaiImagesEdits,
+      chatgptOpenAIImagesEditsPrepareRequestStage,
+      chatgptAuthenticateRequestStages.openaiImagesEdits,
+      chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('openaiImagesEdits'),
-      createReadHttpResponseStage(),
-      createSendHttpStage(),
+      readHttpResponseStage,
+      sendHttpStage,
     ],
   }),
 } satisfies UpstreamPipelineMap;

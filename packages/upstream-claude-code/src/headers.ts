@@ -19,6 +19,25 @@
 
 export const CLAUDE_CLI_VERSION = '2.1.280';
 
+// Curated inbound header allowlist forwarded when an incoming request already
+// matches genuine Claude Code traffic.
+// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
+export const ALLOWED_PASSTHROUGH_HEADER_NAMES = [
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'anthropic-dangerous-direct-browser-access',
+  'anthropic-version',
+  'content-type',
+  'sec-fetch-mode',
+  'user-agent',
+  'x-app',
+  'x-claude-code-session-id',
+  'x-client-request-id',
+] as const;
+
+export const ALLOWED_STAINLESS_HEADER_RE = /^x-stainless-(?:retry-count|timeout|lang|package-version|os|arch|runtime|runtime-version|helper-method)$/;
+
 // `@anthropic-ai/sdk` version bundled inside Claude Code v2.1.280; surfaces
 // on the wire as `X-Stainless-Package-Version`.
 // https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.280.tgz

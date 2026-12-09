@@ -1,4 +1,3 @@
-import { normalizeCompactionResult } from './item-id-membrane.ts';
 import { compactionResponse } from '../../../../compaction.ts';
 import { getHeader } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
@@ -30,5 +29,5 @@ export const decodeCopilotCompactionResult = (
       },
     );
   }
-  return normalizeCompactionResult(compactionResponse(req.payload.input, raw));
+  return compactionResponse(req.payload.input, raw);
 };

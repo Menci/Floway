@@ -4,7 +4,6 @@ import { operationErrorFromTransportFailure } from '../error.ts';
 import {
   UPSTREAM_OPS,
   type DecodeProtocolScalarFn,
-  type DecodeProtocolStepRequest,
   type DecodeProtocolStreamFn,
   type UpstreamOp,
   type UpstreamOpSpec,
@@ -12,10 +11,14 @@ import {
   type UpstreamResult,
   type UpstreamStreamEvent,
 } from '../ops.ts';
-import type { UpstreamResponse, UpstreamServices } from '../space.ts';
+import {
+  upstreamOpSpace,
+  type UpstreamOpBaseRequest,
+  type UpstreamResponse,
+  type UpstreamServices,
+} from '../space.ts';
 import {
   carryResources,
-  defineSpace,
   err,
   getHeader,
   ok,
@@ -38,8 +41,8 @@ export type DecodeProtocolResponseStageOptions<Op extends UpstreamOp> = {
 export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
-): Step<DecodeProtocolStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = defineSpace<DecodeProtocolStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>();
+): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = upstreamOpSpace(op);
   const spec: UpstreamOpSpec<Op> = UPSTREAM_OPS[op];
   const stageName = options?.name ?? `upstream:${spec.slug}:decode-protocol-response`;
   const streamDecoder = options?.stream ?? spec.decodeStream;

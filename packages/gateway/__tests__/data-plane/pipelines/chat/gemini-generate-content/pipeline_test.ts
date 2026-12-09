@@ -56,9 +56,9 @@ import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/o
 import {
   createDecodeProtocolResponseStage,
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_ANTHROPIC_OPEN_REQUEST,
-  UPSTREAM_OPEN_REQUEST,
+  UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamOp,
@@ -187,8 +187,8 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 ) => {
   const space = upstreamOpSpaces[op];
   const requestSpec = op === 'anthropicMessages' || op === 'anthropicMessagesCountTokens'
-    ? UPSTREAM_ANTHROPIC_OPEN_REQUEST
-    : UPSTREAM_OPEN_REQUEST;
+    ? { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required } as const
+    : { ...UPSTREAM_REQUEST, 'inbound.http.headers': required } as const;
   return space.compose(`test:upstream:${op}`, {
     request: requestSpec,
     response: UPSTREAM_PIPELINE_RESPONSE,
@@ -460,13 +460,13 @@ describe('chat/gemini-generate-content pipeline', () => {
     const geminiSpace = upstreamOpSpaces.geminiGenerateContent;
     const rpcErrorPlugin = makePlugin('custom', {
       geminiGenerateContent: geminiSpace.compose('test:upstream:gemini-rpc-array-error', {
-        request: UPSTREAM_OPEN_REQUEST,
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
           createDecodeProtocolResponseStage('geminiGenerateContent'),
           geminiSpace.stage.terminal({
             name: 'test:upstream:gemini-rpc-array-error:wire',
-            request: UPSTREAM_OPEN_REQUEST,
+            request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
             response: {
               'outbound.http.head': required,
               'outbound.http.body': required,

@@ -1,10 +1,11 @@
-import type {
-  GatewayCoreResponse,
-  GatewayServices,
+import {
+  gatewayCoreSpace,
+  type GatewayCoreOpRequest,
+  type GatewayCoreResponse,
+  type GatewayServices,
 } from '../../../common/space.ts';
 import {
   carryResources,
-  defineSpace,
   err,
   isStream,
   ok,
@@ -38,15 +39,10 @@ export interface EnforceStreamCompletenessStageOptions<Op extends UpstreamStream
 export const createEnforceStreamCompletenessStage = <Op extends UpstreamStreamOp>(
   op: Op,
   options: EnforceStreamCompletenessStageOptions<Op>,
-): Step<Record<never, never>, GatewayCoreResponse<Op>, GatewayServices> => {
-  const space = defineSpace<
-    Record<never, never>,
-    GatewayCoreResponse<Op>,
-    GatewayServices
-  >();
+): Step<GatewayCoreOpRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:enforce-stream-completeness`;
 
-  return space.stage.step({
+  return gatewayCoreSpace(op).stage.step({
     name: stageName,
     response: {
       needs: { response: required },

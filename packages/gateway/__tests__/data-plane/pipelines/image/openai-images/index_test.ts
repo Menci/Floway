@@ -20,13 +20,13 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../../common/test-fixtures.ts';
-import { createHostScope, ok } from '@floway-dev/pipeline';
+import { createHostScope, ok, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamModel,
@@ -84,11 +84,11 @@ const createMockImagesPlugin = (handlers: {
   const genPipeline = handlers.generations === undefined
     ? undefined
     : genSpace.compose('mock:images-generations', {
-        request: UPSTREAM_OPEN_REQUEST,
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [genSpace.stage.terminal({
           name: 'mock:images-generations',
-          request: UPSTREAM_OPEN_REQUEST,
+          request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
           response: UPSTREAM_PIPELINE_RESPONSE,
           execute: async req => ({
             'outbound.http.dialStartedAt': performance.now(),
@@ -100,11 +100,11 @@ const createMockImagesPlugin = (handlers: {
   const editPipeline = handlers.edits === undefined
     ? undefined
     : editSpace.compose('mock:images-edits', {
-        request: UPSTREAM_OPEN_REQUEST,
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [editSpace.stage.terminal({
           name: 'mock:images-edits',
-          request: UPSTREAM_OPEN_REQUEST,
+          request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
           response: UPSTREAM_PIPELINE_RESPONSE,
           execute: async req => ({
             'outbound.http.dialStartedAt': performance.now(),

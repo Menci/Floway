@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 
 import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
 import { upstreamBaseSpace } from '../../../src/pipeline/space.ts';
-import { createReadHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
-import { createSendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
+import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
+import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import {
   runPipeline,
   stubUpstreamServices,
@@ -15,7 +15,7 @@ import { isRawNumber, type SseReadableFrame } from '@floway-dev/protocols/common
 
 const textEncoder = new TextEncoder();
 
-const buildReadHttpPipeline = (name?: string) =>
+const buildReadHttpPipeline = () =>
   upstreamBaseSpace.compose('test:read-http-response', {
     request: {
       upstream: required,
@@ -30,8 +30,8 @@ const buildReadHttpPipeline = (name?: string) =>
       'outbound.http.dialStartedAt': optional,
     },
     stages: [
-      createReadHttpResponseStage(name === undefined ? undefined : { name }),
-      createSendHttpStage(),
+      readHttpResponseStage,
+      sendHttpStage,
     ],
   });
 
@@ -43,10 +43,9 @@ const baseRequest = () => ({
   'outbound.http.body': { kind: 'none' } as const,
 });
 
-describe('createReadHttpResponseStage', () => {
+describe('readHttpResponseStage', () => {
   test('passes through E1 transport and pre-dial abort failures on outbound.http.head with outbound.http.body absent', async () => {
-    expect(createReadHttpResponseStage().name).toBe('upstream:read-http-response');
-    expect(createReadHttpResponseStage({ name: 'custom:read' }).name).toBe('custom:read');
+    expect(readHttpResponseStage.name).toBe('upstream:read-http-response');
 
     const pipeline = buildReadHttpPipeline();
     const transportError = new HttpTransportError(new Error('ECONNRESET'));

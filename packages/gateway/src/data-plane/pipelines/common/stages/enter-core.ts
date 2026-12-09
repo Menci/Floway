@@ -1,37 +1,21 @@
 import {
   GATEWAY_CORE_RESPONSE,
-  type GatewayCoreResponse,
-  type GatewayHttpResponse,
-  type GatewayServices,
-  type InboundHttpRequest,
+  gatewayModelRoutedCoreSpace,
+  gatewayModelRoutedHttpSpace,
   type ModelRoutedUpstreamOp,
 } from '../space.ts';
-import { defineSpace, required } from '@floway-dev/pipeline';
-import { UPSTREAM_OPS, type UpstreamOpMap } from '@floway-dev/upstream';
+import { required } from '@floway-dev/pipeline';
+import { UPSTREAM_OPS } from '@floway-dev/upstream';
 
 export interface EnterCoreStageOptions {
   readonly name?: string;
 }
 
-type EnterCoreRequest<Op extends ModelRoutedUpstreamOp> =
-  Pick<InboundHttpRequest, 'inbound.http.headers'>
-  & { modelId: string; payload: UpstreamOpMap[Op]['request']['payload'] };
-
 export const createEnterCoreStage = <Op extends ModelRoutedUpstreamOp>(
   op: Op,
   options?: EnterCoreStageOptions,
-) => {
-  const httpSpace = defineSpace<
-    EnterCoreRequest<Op>,
-    GatewayHttpResponse<Op>,
-    GatewayServices
-  >();
-  const coreSpace = defineSpace<
-    EnterCoreRequest<Op>,
-    GatewayCoreResponse<Op>,
-    GatewayServices
-  >();
-  return httpSpace.stage.branch({
+) =>
+  gatewayModelRoutedHttpSpace(op).stage.branch({
     name: options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:enter-core`,
     request: {
       'inbound.http.headers': required,
@@ -40,7 +24,7 @@ export const createEnterCoreStage = <Op extends ModelRoutedUpstreamOp>(
     },
     to: {
       core: {
-        space: coreSpace,
+        space: gatewayModelRoutedCoreSpace(op),
         response: {
           needs: GATEWAY_CORE_RESPONSE,
         },
@@ -48,4 +32,3 @@ export const createEnterCoreStage = <Op extends ModelRoutedUpstreamOp>(
     },
     execute: async (req, scope) => await scope.to.core(req),
   });
-};

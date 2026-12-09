@@ -56,8 +56,8 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
   type HttpResponseHead,
@@ -242,12 +242,12 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
   const compactSpace = upstreamOpSpaces.openaiResponsesCompact;
 
   const genPipeline = genSpace.compose(`test-plugin:${kind}:openaiResponses`, {
-    request: UPSTREAM_OPEN_REQUEST,
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       genSpace.stage.terminal({
         name: `test-plugin:${kind}:openaiResponses`,
-        request: UPSTREAM_OPEN_REQUEST,
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => {
           const dialStartedAt = performance.now();
@@ -304,12 +304,12 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
   });
 
   const compactPipeline = compactSpace.compose(`test-plugin:${kind}:openaiResponsesCompact`, {
-    request: UPSTREAM_OPEN_REQUEST,
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       compactSpace.stage.terminal({
         name: `test-plugin:${kind}:openaiResponsesCompact`,
-        request: UPSTREAM_OPEN_REQUEST,
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async req => {
           const dialStartedAt = performance.now();

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  createChatGPTEnsureSseContentTypeStage,
+  chatgptEnsureSseContentTypeStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/ensure-sse-content-type.ts';
 import {
   carryResources,
@@ -35,7 +35,7 @@ const runStage = async (args: {
 
   const result = await runStepStageContract({
     space: upstreamBaseSpace,
-    stage: createChatGPTEnsureSseContentTypeStage(),
+    stage: chatgptEnsureSseContentTypeStage,
     requestSpec: {},
     responseSpec: { 'outbound.http.raw': required },
     childRequestSpec: {},
@@ -85,7 +85,7 @@ const runStage = async (args: {
   };
 };
 
-describe('createChatGPTEnsureSseContentTypeStage', () => {
+describe('chatgptEnsureSseContentTypeStage', () => {
   test('synthesizes text/event-stream on 2xx responses when content-type is absent or blank and preserves body stream', async () => {
     const absent = await runStage({
       status: 200,

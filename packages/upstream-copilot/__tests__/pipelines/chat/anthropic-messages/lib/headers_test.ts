@@ -1,10 +1,13 @@
 import { test } from 'vitest';
 
+import { buildCopilotHeaders, CLAUDE_AGENT_USER_AGENT } from '../../../../../src/auth.ts';
 import {
   anthropicMessagesHaveImage,
+  applyAnthropicClaudeCodeIdentityHeaders,
   classifyAnthropicCompact,
+  deriveAnthropicCountTokensWireHeaders,
   deriveAnthropicInitiator,
-  deriveAnthropicMessagesHeaders,
+  deriveAnthropicMessagesWireHeaders,
   normalizeCopilotAnthropicBeta,
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/headers.ts';
 import { getHeader, hasHeader } from '@floway-dev/pipeline';
@@ -94,53 +97,71 @@ test('normalizeCopilotAnthropicBeta synthesizes interleaved thinking only withou
   );
 });
 
-test('deriveAnthropicMessagesHeaders preserves x-initiator: agent on compact and auto-continue turns and handles Claude Code proxy carve-out', async () => {
+test('deriveAnthropicMessagesWireHeaders and applyAnthropicClaudeCodeIdentityHeaders preserve compact/auto-continue initiator and Claude Code proxy carve-out', async () => {
   const autoContinuePayload = basePayload({
     messages: [{
       role: 'user',
       content: 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.',
     }],
   });
-  const autoContinue = await deriveAnthropicMessagesHeaders({
-    upstreamModelId: 'claude-sonnet-4-6',
-    preMutationPayload: autoContinuePayload,
-    wireBody: autoContinuePayload,
-    anthropicBeta: [],
-  });
-  assertEquals(autoContinue.identity, 'vscode-chat');
-  assertEquals(autoContinue.interactionType, undefined);
-  assertEquals(getHeader(autoContinue.extraHeaders, 'x-initiator'), 'agent');
+  const autoContinueHeaders = deriveAnthropicMessagesWireHeaders(autoContinuePayload, autoContinuePayload);
+  assertEquals(getHeader(autoContinueHeaders, 'x-initiator'), 'agent');
+  assertEquals(hasHeader(autoContinueHeaders, 'x-interaction-type'), false);
 
-  // Missing session_id keeps standard vscode-chat identity without x-interaction-id.
-  const partialMeta = basePayload({ metadata: { user_id: JSON.stringify({ device_id: 'dev-1' }) } });
-  const partial = await deriveAnthropicMessagesHeaders({
-    upstreamModelId: 'claude-sonnet-4-6',
-    preMutationPayload: partialMeta,
-    wireBody: partialMeta,
-    anthropicBeta: [],
-  });
-  assertEquals(partial.identity, 'vscode-chat');
-  assertEquals(hasHeader(partial.extraHeaders, 'x-interaction-id'), false);
+  const compactPayload = basePayload({ messages: [{ role: 'user', content: COMPACT_LAST_MESSAGE_TEXT }] });
+  const compactHeaders = deriveAnthropicMessagesWireHeaders(compactPayload, compactPayload);
+  assertEquals(getHeader(compactHeaders, 'x-initiator'), 'agent');
+  assertEquals(getHeader(compactHeaders, 'x-interaction-type'), 'conversation-compaction');
 
-  // session_id alone still threads x-interaction-id while keeping vscode-chat identity.
-  const sessOnly = basePayload({ metadata: { user_id: JSON.stringify({ session_id: 'sess-alone' }) } });
-  const sessOnlyResult = await deriveAnthropicMessagesHeaders({
-    upstreamModelId: 'claude-sonnet-4-6',
-    preMutationPayload: sessOnly,
-    wireBody: sessOnly,
-    anthropicBeta: [],
-  });
-  assertEquals(sessOnlyResult.identity, 'vscode-chat');
-  assertEquals(getHeader(sessOnlyResult.extraHeaders, 'x-interaction-id'), '19be0c9e-9a65-43eb-be80-efb2770d4510');
+  const countHeaders = deriveAnthropicCountTokensWireHeaders(basePayload({
+    messages: [{
+      role: 'user',
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }],
+    }],
+  }));
+  assertEquals(getHeader(countHeaders, 'x-initiator'), 'user');
+  assertEquals(getHeader(countHeaders, 'copilot-vision-request'), 'true');
 
-  // claude-opus-4-8 skips claude-code-proxy identity (WAF 403 carve-out) but keeps x-interaction-id.
-  const opus48Payload = basePayload({ metadata: { user_id: JSON.stringify({ device_id: 'dev-1', session_id: 'sess-1' }) } });
-  const opus48 = await deriveAnthropicMessagesHeaders({
-    upstreamModelId: 'claude-opus-4-8',
-    preMutationPayload: opus48Payload,
-    wireBody: opus48Payload,
-    anthropicBeta: [],
-  });
-  assertEquals(opus48.identity, 'vscode-chat');
-  assertEquals(getHeader(opus48.extraHeaders, 'x-interaction-id'), 'abe633f3-a47a-4758-974e-abe9160daf36');
+  const baseAuthHeaders = buildCopilotHeaders('tok-test');
+
+  // Missing session_id retains standard vscode-chat identity and omits x-interaction-id.
+  const partial = await applyAnthropicClaudeCodeIdentityHeaders(
+    baseAuthHeaders,
+    'claude-sonnet-4-6',
+    JSON.stringify({ device_id: 'dev-1' }),
+  );
+  assertEquals(getHeader(partial, 'copilot-integration-id'), 'vscode-chat');
+  assertEquals(hasHeader(partial, 'x-interaction-id'), false);
+
+  // session_id alone threads x-interaction-id while keeping vscode-chat identity.
+  const sessOnly = await applyAnthropicClaudeCodeIdentityHeaders(
+    baseAuthHeaders,
+    'claude-sonnet-4-6',
+    JSON.stringify({ session_id: 'sess-alone' }),
+  );
+  assertEquals(getHeader(sessOnly, 'copilot-integration-id'), 'vscode-chat');
+  assertEquals(getHeader(sessOnly, 'x-interaction-id'), '19be0c9e-9a65-43eb-be80-efb2770d4510');
+
+  // Eligible model with both identifiers switches to claude-code-proxy identity.
+  const proxy = await applyAnthropicClaudeCodeIdentityHeaders(
+    baseAuthHeaders,
+    'claude-sonnet-4.6',
+    JSON.stringify({ device_id: 'dev-1', session_id: 'sess-1' }),
+  );
+  assertEquals(hasHeader(proxy, 'copilot-integration-id'), false);
+  assertEquals(getHeader(proxy, 'user-agent'), CLAUDE_AGENT_USER_AGENT);
+  assertEquals(getHeader(proxy, 'openai-intent'), 'messages-proxy');
+  assertEquals(getHeader(proxy, 'x-interaction-type'), 'messages-proxy');
+  assertEquals(getHeader(proxy, 'x-interaction-id'), 'abe633f3-a47a-4758-974e-abe9160daf36');
+
+  // claude-opus-4-8 (dash, dot, or variant spelling) keeps vscode-chat identity and x-interaction-id.
+  for (const opus48Id of ['claude-opus-4-8', 'claude-opus-4.8', 'claude-opus-4.8-1m']) {
+    const opus48 = await applyAnthropicClaudeCodeIdentityHeaders(
+      baseAuthHeaders,
+      opus48Id,
+      JSON.stringify({ device_id: 'dev-1', session_id: 'sess-1' }),
+    );
+    assertEquals(getHeader(opus48, 'copilot-integration-id'), 'vscode-chat');
+    assertEquals(getHeader(opus48, 'x-interaction-id'), 'abe633f3-a47a-4758-974e-abe9160daf36');
+  }
 });

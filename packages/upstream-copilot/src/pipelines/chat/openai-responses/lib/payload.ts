@@ -1,4 +1,3 @@
-import { restoreInputItemIds } from './item-id-membrane.ts';
 import { memoizedDataUrlCompressor } from '../../common/lib/image-compression.ts';
 import { targetSizeForOpenAIResponsesChat } from '../../common/lib/image-size.ts';
 import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
@@ -220,27 +219,4 @@ export const deriveResponsesHeaders = (
     headers = setHeader(headers, 'copilot-vision-request', 'true');
   }
   return headers;
-};
-
-export const prepareResponsesPayload = async (
-  payload: CanonicalOpenAIResponsesPayload,
-  upstreamModelId: string,
-  imageProcessor?: ImageProcessor,
-): Promise<CanonicalOpenAIResponsesPayload> => {
-  const compressedInput = await compressResponsesInlineImages(
-    payload.input,
-    upstreamModelId,
-    imageProcessor,
-  );
-  const withImages = compressedInput === payload.input
-    ? payload
-    : { ...payload, input: compressedInput };
-
-  return restoreInputItemIds(
-    stripImageGenerationFromPayload(
-      stripServiceTier(
-        fillEmptyNamespaceDescriptions(withImages),
-      ),
-    ),
-  );
 };

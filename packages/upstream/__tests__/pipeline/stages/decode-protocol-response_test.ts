@@ -11,28 +11,23 @@ import { sseHttpBody } from '../../../src/pipeline/http.ts';
 import {
   UPSTREAM_OPS,
   type UpstreamOp,
-  type UpstreamOpMap,
   type UpstreamStreamError,
 } from '../../../src/pipeline/ops.ts';
 import {
-  UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-  UPSTREAM_ANTHROPIC_OPEN_REQUEST,
-  UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OPEN_REQUEST,
+  UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamBaseSpace,
+  upstreamOpSpace,
   upstreamOpSpaces,
-  type UpstreamBaseRequest,
   type UpstreamPipelineMap,
-  type UpstreamResponse,
-  type UpstreamServices,
 } from '../../../src/pipeline/space.ts';
 import {
   createDecodeProtocolResponseStage,
   type DecodeProtocolResponseStageOptions,
 } from '../../../src/pipeline/stages/decode-protocol-response.ts';
-import { createReadHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
-import { createSendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
+import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
+import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import {
   runPipeline,
   stubUpstreamModel,
@@ -43,7 +38,6 @@ import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
 import {
   carryResources,
   createStream,
-  defineSpace,
   getHeader,
   getHeaders,
   isStream,
@@ -88,72 +82,68 @@ const buildClosedPipeline = <
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
 ) =>
-  defineSpace<
-    UpstreamBaseRequest & Pick<UpstreamOpMap[Op]['request'], 'payload'>,
-    UpstreamResponse<Op>,
-    UpstreamServices
-  >().compose(`test:${UPSTREAM_OPS[op].slug}`, {
-    request: UPSTREAM_CLOSED_REQUEST,
+  upstreamOpSpace(op).compose(`test:${UPSTREAM_OPS[op].slug}`, {
+    request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createPrepareStage(op),
       createDecodeProtocolResponseStage(op, options),
-      createReadHttpResponseStage(),
-      createSendHttpStage(),
+      readHttpResponseStage,
+      sendHttpStage,
     ],
   });
 
 describe('createDecodeProtocolResponseStage', () => {
-  test('composes closed-header and open-header pipelines contravariantly into UpstreamPipelineMap and keeps outbound.http.head unconsumed', async () => {
+  test('composes pipelines with and without inbound headers contravariantly into UpstreamPipelineMap and keeps outbound.http.head unconsumed', async () => {
     const pipelines = {
-      openaiChatCompletions: upstreamOpSpaces.openaiChatCompletions.compose('test:open-chat', {
-        request: UPSTREAM_OPEN_REQUEST,
+      openaiChatCompletions: upstreamOpSpaces.openaiChatCompletions.compose('test:with-inbound-chat', {
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
           createPrepareStage('openaiChatCompletions'),
           createDecodeProtocolResponseStage('openaiChatCompletions'),
-          createReadHttpResponseStage(),
-          createSendHttpStage(),
+          readHttpResponseStage,
+          sendHttpStage,
         ],
       }),
-      openaiResponses: upstreamOpSpaces.openaiResponses.compose('test:closed-responses', {
-        request: UPSTREAM_CLOSED_REQUEST,
+      openaiResponses: upstreamOpSpaces.openaiResponses.compose('test:responses', {
+        request: UPSTREAM_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
           createPrepareStage('openaiResponses'),
           createDecodeProtocolResponseStage('openaiResponses'),
-          createReadHttpResponseStage(),
-          createSendHttpStage(),
+          readHttpResponseStage,
+          sendHttpStage,
         ],
       }),
-      openaiResponsesCompact: upstreamOpSpaces.openaiResponsesCompact.compose('test:closed-compact', {
-        request: UPSTREAM_CLOSED_REQUEST,
+      openaiResponsesCompact: upstreamOpSpaces.openaiResponsesCompact.compose('test:compact', {
+        request: UPSTREAM_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
           createPrepareStage('openaiResponsesCompact'),
           createDecodeProtocolResponseStage('openaiResponsesCompact'),
-          createReadHttpResponseStage(),
-          createSendHttpStage(),
+          readHttpResponseStage,
+          sendHttpStage,
         ],
       }),
-      anthropicMessages: upstreamOpSpaces.anthropicMessages.compose('test:closed-anthropic', {
-        request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+      anthropicMessages: upstreamOpSpaces.anthropicMessages.compose('test:anthropic', {
+        request: UPSTREAM_ANTHROPIC_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
           createPrepareStage('anthropicMessages'),
           createDecodeProtocolResponseStage('anthropicMessages'),
-          createReadHttpResponseStage(),
-          createSendHttpStage(),
+          readHttpResponseStage,
+          sendHttpStage,
         ],
       }),
-      anthropicMessagesCountTokens: upstreamOpSpaces.anthropicMessagesCountTokens.compose('test:open-anthropic-count', {
-        request: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+      anthropicMessagesCountTokens: upstreamOpSpaces.anthropicMessagesCountTokens.compose('test:with-inbound-anthropic-count', {
+        request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
           createPrepareStage('anthropicMessagesCountTokens'),
           createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
-          createReadHttpResponseStage(),
-          createSendHttpStage(),
+          readHttpResponseStage,
+          sendHttpStage,
         ],
       }),
     } satisfies UpstreamPipelineMap;
@@ -163,7 +153,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // Outer observer stage inspects outbound.http.head while forwarding stream response intact.
     const observedOuterHeads: HttpResponseHead[] = [];
     const observedPipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:observe-head', {
-      request: UPSTREAM_CLOSED_REQUEST,
+      request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         upstreamOpSpaces.openaiChatCompletions.stage.step({
@@ -181,8 +171,8 @@ describe('createDecodeProtocolResponseStage', () => {
         }),
         createPrepareStage('openaiChatCompletions'),
         createDecodeProtocolResponseStage('openaiChatCompletions'),
-        createReadHttpResponseStage(),
-        createSendHttpStage(),
+        readHttpResponseStage,
+        sendHttpStage,
       ],
     });
 
@@ -313,13 +303,13 @@ describe('createDecodeProtocolResponseStage', () => {
     // 3. Anthropic Messages: completes immediately on message_stop while HTTP body stays open.
     let anthropicCancelled = false;
     const anthropicPipeline = upstreamOpSpaces.anthropicMessages.compose('test:anthropic-messages', {
-      request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+      request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         createPrepareStage('anthropicMessages'),
         createDecodeProtocolResponseStage('anthropicMessages'),
-        createReadHttpResponseStage(),
-        createSendHttpStage(),
+        readHttpResponseStage,
+        sendHttpStage,
       ],
     });
     const anthropicEvents: string[] = [];
@@ -903,13 +893,13 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // 3. AnthropicErrorBody
     const anthropicPipeline = upstreamOpSpaces.anthropicMessages.compose('test:anthropic-errors', {
-      request: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
+      request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         createPrepareStage('anthropicMessages'),
         createDecodeProtocolResponseStage('anthropicMessages'),
-        createReadHttpResponseStage(),
-        createSendHttpStage(),
+        readHttpResponseStage,
+        sendHttpStage,
       ],
     });
     const anthropicErrBody = {
@@ -1603,13 +1593,13 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // Missing outbound.http.body when outbound.http.head is ok.
     const missingBodyPipeline = space.compose('test:invariant-missing-body', {
-      request: UPSTREAM_CLOSED_REQUEST,
+      request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         createDecodeProtocolResponseStage('openaiChatCompletions'),
         space.stage.terminal({
           name: 'test:missing-body-stub',
-          request: UPSTREAM_CLOSED_REQUEST,
+          request: UPSTREAM_REQUEST,
           response: {
             'outbound.http.head': required,
             'outbound.http.body': optional,
@@ -1635,13 +1625,13 @@ describe('createDecodeProtocolResponseStage', () => {
     let drained = false;
     let aborted = false;
     const non2xxSsePipeline = space.compose('test:invariant-non2xx-sse', {
-      request: UPSTREAM_CLOSED_REQUEST,
+      request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         createDecodeProtocolResponseStage('openaiChatCompletions'),
         space.stage.terminal({
           name: 'test:non2xx-sse-stub',
-          request: UPSTREAM_CLOSED_REQUEST,
+          request: UPSTREAM_REQUEST,
           response: {
             'outbound.http.head': required,
             'outbound.http.body': required,

@@ -260,6 +260,58 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     }
   });
 
+  test('rejects inactive or expired access-only account before payload shaping (malformed upstreamData not reached)', async () => {
+    const brokenModel = stubUpstreamModel({
+      id: 'gpt-5.4',
+      upstreamModelId: 'gpt-5.4',
+      upstreamData: { useResponsesLite: 'not-a-boolean' },
+    });
+
+    seedAccount({ state: 'session_terminated' });
+    const inactive = await runOp('openaiResponses', {
+      model: brokenModel,
+      payload: { input: [], stream: true },
+    });
+    expect(inactive.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(inactive.response['outbound.http.head'].ok).toBe(true);
+    if (inactive.response['outbound.http.head'].ok) {
+      expect(inactive.response['outbound.http.head'].value.status).toBe(503);
+    }
+    expect(inactive.response.response.ok).toBe(false);
+
+    seedAccount({
+      refresh_token: null,
+      accessToken: { token: 'at_expired', expiresAt: Date.now() - 1000, refreshedAt: 'now' },
+    });
+    const expiredAccessOnly = await runOp('openaiResponsesCompact', {
+      model: brokenModel,
+      payload: { input: [] },
+    });
+    expect(expiredAccessOnly.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(expiredAccessOnly.response['outbound.http.head'].ok).toBe(true);
+    if (expiredAccessOnly.response['outbound.http.head'].ok) {
+      expect(expiredAccessOnly.response['outbound.http.head'].value.status).toBe(503);
+    }
+    expect(expiredAccessOnly.response.response.ok).toBe(false);
+  });
+
+  test('reads session_id hint header into canonical session-id without leaking underscore header onto the wire', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+    await runOp('openaiResponses', {
+      model,
+      headers: [
+        ['session_id', 'underscore-session'],
+        ['x-codex-image-turn-id', 'img-turn-drop'],
+      ],
+      payload: { input: [], stream: true },
+    });
+
+    const headers = new Headers((fetchSpy.mock.calls[0]![1] as RequestInit).headers);
+    expect(headers.get('session-id')).toBe('underscore-session');
+    expect(headers.get('session_id')).toBeNull();
+    expect(headers.get('x-codex-image-turn-id')).toBeNull();
+  });
+
   test('replaces the same quota family on success while preserving unrelated families', async () => {
     const until = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString();
     const unrelated = { fetchedAt: 1, data: { observed_at: '2026-06-05T00:00:00.000Z', active_limit: 'other', primary_used_percent: 100, ratelimited_until: until } };

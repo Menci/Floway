@@ -55,9 +55,9 @@ import { openaiErrorBody, sseCommentFrame, sseFrame } from '@floway-dev/protocol
 import { ProxyDialError } from '@floway-dev/proxy';
 import { runBranchStageContract, runStepStageContract } from '@floway-dev/test-utils';
 import {
-  UPSTREAM_ANTHROPIC_OPEN_REQUEST,
-  UPSTREAM_OPEN_REQUEST,
+  UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   UpstreamContractError,
   upstreamOpSpaces,
   type UpstreamOpMap,
@@ -526,11 +526,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       defaultFlags: {} as UpstreamPlugin['defaultFlags'],
       pipelines: {
         anthropicMessagesCountTokens: anthropicSpace.compose('mock:count-tokens', {
-          request: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+          request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
           response: UPSTREAM_PIPELINE_RESPONSE,
           stages: [anthropicSpace.stage.terminal({
             name: 'mock:count-tokens',
-            request: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+            request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
             response: UPSTREAM_PIPELINE_RESPONSE,
             execute: async req => {
               receivedBeta = req.anthropicBeta;
@@ -543,11 +543,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           })],
         }),
         openaiResponsesCompact: compactSpace.compose('mock:compact', {
-          request: UPSTREAM_OPEN_REQUEST,
+          request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
           response: UPSTREAM_PIPELINE_RESPONSE,
           stages: [compactSpace.stage.terminal({
             name: 'mock:compact',
-            request: UPSTREAM_OPEN_REQUEST,
+            request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
             response: UPSTREAM_PIPELINE_RESPONSE,
             execute: async req => ({
               'outbound.http.head': ok({ status: 200, headers: [] }),
@@ -678,7 +678,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         GatewayServices
       >(),
       stage: emptyStage,
-      requestSpec: UPSTREAM_OPEN_REQUEST,
+      requestSpec: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
         'inbound.http.headers': [],

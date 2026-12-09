@@ -90,11 +90,23 @@ export type {
   OutboundHttpRawResponse,
 } from './pipeline/http.ts';
 
-export { createSendHttpStage } from './pipeline/stages/send-http.ts';
-export type { SendHttpStageOptions } from './pipeline/stages/send-http.ts';
+export {
+  attachAnthropicBetaHeaderStages,
+  type AttachAnthropicBetaHeaderStages,
+} from './pipeline/stages/attach-anthropic-beta-header.ts';
 
-export { createReadHttpResponseStage } from './pipeline/stages/read-http-response.ts';
-export type { ReadHttpResponseStageOptions } from './pipeline/stages/read-http-response.ts';
+export { createFilterInboundHeadersStage } from './pipeline/stages/filter-inbound-headers.ts';
+export type { FilterInboundHeadersStageOptions } from './pipeline/stages/filter-inbound-headers.ts';
+
+export { createPrepareRequestStage } from './pipeline/stages/prepare-request.ts';
+export type {
+  PrepareRequestInput,
+  PrepareRequestStageOptions,
+} from './pipeline/stages/prepare-request.ts';
+
+export { sendHttpStage } from './pipeline/stages/send-http.ts';
+
+export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 
 export { createDecodeProtocolResponseStage } from './pipeline/stages/decode-protocol-response.ts';
 export type { DecodeProtocolResponseStageOptions } from './pipeline/stages/decode-protocol-response.ts';
@@ -119,18 +131,18 @@ export type {
 } from './pipeline/ops.ts';
 
 export {
-  UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-  UPSTREAM_ANTHROPIC_OPEN_REQUEST,
-  UPSTREAM_CLOSED_REQUEST,
-  UPSTREAM_OPEN_REQUEST,
+  UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamBaseSpace,
+  upstreamOpSpace,
   upstreamOpSpaces,
 } from './pipeline/space.ts';
 export type {
   UpstreamBaseRequest,
   UpstreamBaseResponse,
   UpstreamHttpService,
+  UpstreamOpBaseRequest,
   UpstreamOpSpaceMap,
   UpstreamPipeline,
   UpstreamPipelineMap,

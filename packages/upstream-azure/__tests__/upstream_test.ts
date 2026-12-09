@@ -4,10 +4,10 @@ import { azureUpstreamPlugin } from '../src/index.ts';
 import { azurePipelines } from '../src/pipelines/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import {
-  defineSpace,
   dynamic,
   getHeader,
   isStream,
+  required,
   type HostScope,
   type HttpHeaders,
   type Pipeline,
@@ -23,14 +23,13 @@ import {
 import {
   hasFlag,
   toUpstreamSnapshot,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
+  upstreamOpSpaces,
   type UpstreamModelConfig,
   type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
-  type UpstreamRequest,
-  type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
@@ -159,7 +158,7 @@ describe('azureUpstreamPlugin', () => {
     expect(models[0]!.limits.max_context_window_tokens).toBe(128000);
   });
 
-  test('contravariant closed-header dispatch via dynamic branch drops inbound.http.headers structurally', async () => {
+  test('contravariant dispatch via dynamic branch drops inbound.http.headers structurally when upstream omits it', async () => {
     const record = azureRecord();
     const snapshot = toUpstreamSnapshot(record);
     const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
@@ -168,19 +167,15 @@ describe('azureUpstreamPlugin', () => {
       manualModels: defaultAzureModels,
     });
 
-    const callerSpace = defineSpace<
-      UpstreamRequest<'openaiEmbeddings'>,
-      UpstreamResponse<'openaiEmbeddings'>,
-      UpstreamServices
-    >();
+    const callerSpace = upstreamOpSpaces.openaiEmbeddings;
     const dispatchBranch = callerSpace.stage.branch({
       name: 'test:dispatch-upstream',
-      request: UPSTREAM_OPEN_REQUEST,
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       to: dynamic({}),
       execute: async (req, scope) => await scope.to.azure!(req),
     });
     const callerPipeline = callerSpace.compose('test:caller', {
-      request: UPSTREAM_OPEN_REQUEST,
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [dispatchBranch.to({ azure: azureUpstreamPlugin.pipelines.openaiEmbeddings! })],
     });

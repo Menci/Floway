@@ -2,7 +2,10 @@
 // contracts; each stage constructs and returns its own exact object keys
 // (branch calls shallow-project onto `targetPipeline.request`). Request and
 // response occupy separate namespaces so downstream request values remain
-// scoped to forward execution.
+// scoped to forward execution. Every stage factory fixes its `needs`,
+// `provides`, and `consumes` declarations statically at definition time so
+// callers and the compiler see one invariant data-flow port signature per
+// stage identity; distinct port contracts belong to distinct stages.
 export const required: unique symbol = Symbol('required');
 export const optional: unique symbol = Symbol('optional');
 

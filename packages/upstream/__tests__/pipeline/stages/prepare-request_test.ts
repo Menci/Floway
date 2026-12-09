@@ -1,0 +1,132 @@
+import { describe, expect, test } from 'vitest';
+
+import {
+  UPSTREAM_REQUEST,
+  upstreamOpSpaces,
+} from '../../../src/pipeline/space.ts';
+import { createFilterInboundHeadersStage } from '../../../src/pipeline/stages/filter-inbound-headers.ts';
+import { createPrepareRequestStage } from '../../../src/pipeline/stages/prepare-request.ts';
+import {
+  runPipeline,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+} from '../helpers.ts';
+import { required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
+
+describe('createPrepareRequestStage', () => {
+  test('composes cleanly with or without preceding outbound.http.headers and projects outbound HTTP fields synchronously', async () => {
+    const defaultNamed = createPrepareRequestStage('openaiEmbeddings', {
+      prepare: ({ model, payload, headers }) => ({
+        url: `https://api.example.test/v1/embeddings/${model.upstreamModelId}`,
+        method: 'POST',
+        headers: setHeader(headers, 'content-type', 'application/json'),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      }),
+    });
+    expect(defaultNamed.name).toBe('upstream:openai-embeddings:prepare-request');
+
+    let capturedClosed: {
+      url: string;
+      method: string;
+      headers: HttpHeaders;
+      body: HttpRequestBody;
+    } | undefined;
+
+    const closedPipeline = upstreamOpSpaces.openaiEmbeddings.compose('test:prepare-closed', {
+      request: UPSTREAM_REQUEST,
+      response: {},
+      stages: [
+        defaultNamed,
+        upstreamOpSpaces.openaiEmbeddings.stage.terminal({
+          name: 'test:capture-closed',
+          request: {
+            'outbound.http.url': required,
+            'outbound.http.method': required,
+            'outbound.http.headers': required,
+            'outbound.http.body': required,
+          },
+          response: {},
+          execute: async req => {
+            capturedClosed = {
+              url: req['outbound.http.url'],
+              method: req['outbound.http.method'],
+              headers: req['outbound.http.headers'],
+              body: req['outbound.http.body'],
+            };
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      closedPipeline,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel({ upstreamModelId: 'text-embedding-3-large' }),
+        payload: { input: 'hello' },
+      },
+      stubUpstreamServices(),
+    );
+
+    expect(capturedClosed).toEqual({
+      url: 'https://api.example.test/v1/embeddings/text-embedding-3-large',
+      method: 'POST',
+      headers: [['content-type', 'application/json']],
+      body: { kind: 'json', value: { input: 'hello', model: 'text-embedding-3-large' } },
+    });
+
+    let capturedOpenHeaders: HttpHeaders | undefined;
+    const openPrepare = createPrepareRequestStage('openaiEmbeddings', {
+      name: 'custom:openai-embeddings:prepare-request',
+      prepare: ({ model, payload, headers }) => ({
+        url: 'https://api.example.test/v1/embeddings',
+        method: 'POST',
+        headers: setHeader(headers, 'content-type', 'application/json'),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      }),
+    });
+    expect(openPrepare.name).toBe('custom:openai-embeddings:prepare-request');
+
+    const openPipeline = upstreamOpSpaces.openaiEmbeddings.compose('test:prepare-open', {
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+      response: {},
+      stages: [
+        createFilterInboundHeadersStage({ allow: ['x-trace-id'] }),
+        openPrepare,
+        upstreamOpSpaces.openaiEmbeddings.stage.terminal({
+          name: 'test:capture-open',
+          request: {
+            'outbound.http.headers': required,
+          },
+          response: {},
+          execute: async req => {
+            capturedOpenHeaders = req['outbound.http.headers'];
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      openPipeline,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel({ upstreamModelId: 'text-embedding-3-small' }),
+        payload: { input: 'hello' },
+        'inbound.http.headers': [
+          ['x-trace-id', 'trace-9'],
+          ['authorization', 'Bearer dropped'],
+        ],
+      },
+      stubUpstreamServices(),
+    );
+
+    expect(capturedOpenHeaders).toEqual([
+      ['x-trace-id', 'trace-9'],
+      ['content-type', 'application/json'],
+    ]);
+  });
+});

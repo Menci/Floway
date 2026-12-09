@@ -1,15 +1,16 @@
-import type {
-  AttemptTarget,
-  GatewayChatCoreOp,
-  GatewayCoreBaseRequest,
-  GatewayCoreResponse,
-  GatewayServices,
+import {
+  gatewayChatCoreSpace,
+  type AttemptTarget,
+  type GatewayChatCoreOp,
+  type GatewayChatCoreRequest,
+  type GatewayCoreResponse,
+  type GatewayServices,
 } from '../../../common/space.ts';
 import {
   selectAffinityCandidates,
   type AffinityRequestAnalysis,
 } from '../lib/affinity.ts';
-import { defineSpace, required, type Scope, type Step } from '@floway-dev/pipeline';
+import { required, type Scope, type Step } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPS,
   type OperationErrorResponse,
@@ -30,27 +31,16 @@ export interface ResolveAffinityStageOptions<Op extends GatewayChatCoreOp> {
   readonly routingUnavailableError: (message: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
 }
 
-interface ResolveAffinityStepRequest<Op extends GatewayChatCoreOp> {
-  candidates: GatewayCoreBaseRequest['candidates'];
-  payload: UpstreamOpMap[Op]['request']['payload'];
-  attemptTargets: readonly AttemptTarget<UpstreamOpMap[Op]['request']['payload']>[];
-}
-
 // Resolves client-carried affinity once per request and projects each viable
-// candidate into an immutable AttemptTarget so failover never re-runs HMAC/AEAD
-// verification or AST walks per attempt.
+// candidate into an immutable AttemptTarget so failover reuses precomputed
+// HMAC/AEAD verification and AST results across attempts.
 export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
   op: Op,
   options: ResolveAffinityStageOptions<Op>,
-): Step<ResolveAffinityStepRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
-  const space = defineSpace<
-    ResolveAffinityStepRequest<Op>,
-    GatewayCoreResponse<Op>,
-    GatewayServices
-  >();
+): Step<GatewayChatCoreRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:resolve-affinity`;
 
-  return space.stage.step({
+  return gatewayChatCoreSpace(op).stage.step({
     name: stageName,
     request: {
       needs: {

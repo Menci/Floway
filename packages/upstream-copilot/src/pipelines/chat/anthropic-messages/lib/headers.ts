@@ -1,22 +1,30 @@
 import { deriveSessionInteractionId, parseUserIdMetadata } from './claude-code-metadata.ts';
-import type { CopilotWireIdentity } from '../../../../auth.ts';
-import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { CLAUDE_AGENT_USER_AGENT } from '../../../../auth.ts';
+import { copilotPublicModelId } from '../../../../model-name.ts';
+import { deleteHeader, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
   AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
 
-// `claude-opus-4-8` is currently excluded from the Claude Code SDK proxy
-// identity: Copilot's WAF returned HTTP 403 (`x-endpoint-integration-forbidden`)
-// when sending `vscode_claude_code` without `copilot-integration-id` on 4-8,
-// whereas the default `vscode-chat` identity succeeds with 200. Probed
-// 2026-05-29; remove once Copilot accepts the Claude-Code identity on 4-8.
+// `claude-opus-4-8` remains on the default `vscode-chat` identity: Copilot's
+// WAF returned HTTP 403 (`x-endpoint-integration-forbidden`) for the
+// `vscode_claude_code` proxy identity on 4-8 (probed 2026-05-29).
 //
 // References:
 // - https://github.com/microsoft/vscode-copilot-chat/blob/5863f5a7088958050792b5dccbe8b46c6e13eccc/src/extension/chatSessions/claude/node/claudeLanguageModelServer.ts#L479-L516
 // - https://github.com/caozhiyuan/copilot-api/blob/88840ed80000635902b90a35989b1e795d289fdf/src/services/copilot/create-messages.ts#L110-L116
 const UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY = new Set(['claude-opus-4-8']);
+
+const isClaudeAgentIdentityRejected = (upstreamModelId: string): boolean => {
+  const publicId = copilotPublicModelId(upstreamModelId);
+  if (UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY.has(publicId)) return true;
+  for (const rejected of UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY) {
+    if (publicId.startsWith(`${rejected}-`)) return true;
+  }
+  return false;
+};
 
 // Constants ported verbatim from caozhiyuan/copilot-api so detection drift
 // stays observable when their values move.
@@ -147,64 +155,66 @@ export const normalizeCopilotAnthropicBeta = (
   return nextBeta;
 };
 
-export interface DerivedAnthropicHeaders {
-  readonly identity: CopilotWireIdentity;
-  readonly interactionType?: string;
-  readonly extraHeaders: HttpHeaders;
-}
-
-export const deriveAnthropicMessagesHeaders = async (args: {
-  readonly upstreamModelId: string;
-  readonly preMutationPayload: AnthropicMessagesPayload;
-  readonly wireBody: AnthropicMessagesPayload;
-  readonly anthropicBeta: readonly string[];
-}): Promise<DerivedAnthropicHeaders> => {
-  const compactKind = classifyAnthropicCompact(args.preMutationPayload);
-  const metadata = parseUserIdMetadata(args.preMutationPayload.metadata?.user_id ?? undefined);
-  const useClaudeCodeProxy = !UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY.has(args.upstreamModelId)
-    && metadata.safetyIdentifier !== null
-    && metadata.sessionId !== null;
-
-  // Compact-summary and auto-continue turns are harness-driven and must stay
-  // `x-initiator: agent` rather than falling back to the final user-role turn.
+// Synchronous per-request wire headers for Copilot `/v1/messages`. Compact
+// summary and auto-continue turns stay `x-initiator: agent`, and compact
+// summary requests mark `x-interaction-type: conversation-compaction`.
+export const deriveAnthropicMessagesWireHeaders = (
+  preMutationPayload: Pick<AnthropicMessagesPayload, 'messages' | 'system'>,
+  wireBody: Pick<AnthropicMessagesPayload, 'messages'>,
+): HttpHeaders => {
+  const compactKind = classifyAnthropicCompact(preMutationPayload);
   const initiator: 'user' | 'agent' = compactKind !== null
     ? 'agent'
-    : deriveAnthropicInitiator(args.wireBody.messages);
+    : deriveAnthropicInitiator(wireBody.messages);
 
-  let extraHeaders: HttpHeaders = [['x-initiator', initiator]];
-  if (anthropicMessagesHaveImage(args.wireBody.messages)) {
-    extraHeaders = setHeader(extraHeaders, 'copilot-vision-request', 'true');
+  let headers: HttpHeaders = [['x-initiator', initiator]];
+  if (anthropicMessagesHaveImage(wireBody.messages)) {
+    headers = setHeader(headers, 'copilot-vision-request', 'true');
   }
+  if (compactKind === 'compact-request') {
+    headers = setHeader(headers, 'x-interaction-type', 'conversation-compaction');
+  }
+  return headers;
+};
+
+export const deriveAnthropicCountTokensWireHeaders = (
+  wireBody: Pick<AnthropicMessagesPayload, 'messages'>,
+): HttpHeaders => {
+  let headers: HttpHeaders = [['x-initiator', deriveAnthropicInitiator(wireBody.messages)]];
+  if (anthropicMessagesHaveImage(wireBody.messages)) {
+    headers = setHeader(headers, 'copilot-vision-request', 'true');
+  }
+  return headers;
+};
+
+// Threads `x-interaction-id` whenever Claude Code session metadata is present,
+// and switches eligible models to the `claude-code-proxy` wire identity
+// (omitting `copilot-integration-id` and setting `messages-proxy` intent).
+export const applyAnthropicClaudeCodeIdentityHeaders = async (
+  headers: HttpHeaders,
+  upstreamModelId: string,
+  userId: string | undefined,
+): Promise<HttpHeaders> => {
+  const metadata = parseUserIdMetadata(userId);
+  let next = headers;
+
   if (metadata.sessionId !== null) {
-    extraHeaders = setHeader(
-      extraHeaders,
+    next = setHeader(
+      next,
       'x-interaction-id',
       await deriveSessionInteractionId(metadata.sessionId),
     );
   }
-  const normalizedBeta = normalizeCopilotAnthropicBeta(args.anthropicBeta, args.wireBody);
-  if (normalizedBeta.length > 0) {
-    extraHeaders = setHeader(extraHeaders, 'anthropic-beta', normalizedBeta.join(','));
+
+  const useClaudeCodeProxy = !isClaudeAgentIdentityRejected(upstreamModelId)
+    && metadata.safetyIdentifier !== null
+    && metadata.sessionId !== null;
+  if (useClaudeCodeProxy) {
+    next = setHeader(next, 'user-agent', CLAUDE_AGENT_USER_AGENT);
+    next = deleteHeader(next, 'copilot-integration-id');
+    next = setHeader(next, 'openai-intent', 'messages-proxy');
+    next = setHeader(next, 'x-interaction-type', 'messages-proxy');
   }
 
-  return {
-    identity: useClaudeCodeProxy ? 'claude-code-proxy' : 'vscode-chat',
-    ...(compactKind === 'compact-request' ? { interactionType: 'conversation-compaction' } : {}),
-    extraHeaders,
-  };
-};
-
-export const deriveAnthropicCountTokensHeaders = (
-  wireBody: AnthropicMessagesPayload,
-  anthropicBeta: readonly string[],
-): HttpHeaders => {
-  let extraHeaders: HttpHeaders = [['x-initiator', deriveAnthropicInitiator(wireBody.messages)]];
-  if (anthropicMessagesHaveImage(wireBody.messages)) {
-    extraHeaders = setHeader(extraHeaders, 'copilot-vision-request', 'true');
-  }
-  const normalizedBeta = normalizeCopilotAnthropicBeta(anthropicBeta, wireBody);
-  if (normalizedBeta.length > 0) {
-    extraHeaders = setHeader(extraHeaders, 'anthropic-beta', normalizedBeta.join(','));
-  }
-  return extraHeaders;
+  return next;
 };

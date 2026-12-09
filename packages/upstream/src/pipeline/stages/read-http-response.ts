@@ -24,10 +24,6 @@ import {
   type SseReadableFrame,
 } from '@floway-dev/protocols/common';
 
-export interface ReadHttpResponseStageOptions {
-  readonly name?: string;
-}
-
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
   if (totalBytes === 0) return new Uint8Array(0);
   if (chunks.length === 1) return chunks[0]!;
@@ -44,11 +40,9 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
 // HTTP response (`status` + `content-type`) and available decoders. Vendor
 // header quirks (such as missing SSE `content-type`) compose as upstream-owned
 // steps between `send-http` and `read-http-response`.
-export const createReadHttpResponseStage = (
-  options?: ReadHttpResponseStageOptions,
-): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =>
+export const readHttpResponseStage: Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =
   upstreamBaseSpace.stage.step({
-    name: options?.name ?? 'upstream:read-http-response',
+    name: 'upstream:read-http-response',
     response: {
       needs: {
         'outbound.http.raw': required,

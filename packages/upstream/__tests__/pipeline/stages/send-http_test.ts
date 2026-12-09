@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
 import { upstreamBaseSpace } from '../../../src/pipeline/space.ts';
-import { createSendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
+import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import { toUpstreamSnapshot } from '../../../src/record.ts';
 import {
   runPipeline,
@@ -34,13 +34,9 @@ const SEND_HTTP_RESPONSE_SPEC = {
   'outbound.http.dialStartedAt': optional,
 } as const;
 
-describe('createSendHttpStage', () => {
+describe('sendHttpStage', () => {
   test('dials outbound.http.* request into outbound.http.raw + dialStartedAt and hands off claimed body without double-cancelling', async () => {
-    const defaultStage = createSendHttpStage();
-    expect(defaultStage.name).toBe('upstream:send-http');
-
-    const namedStage = createSendHttpStage({ name: 'custom:send-http' });
-    expect(namedStage.name).toBe('custom:send-http');
+    expect(sendHttpStage.name).toBe('upstream:send-http');
 
     const captureEvents: string[] = [];
     let seenUrl = '';
@@ -50,7 +46,7 @@ describe('createSendHttpStage', () => {
 
     const run = await runTerminalStage({
       space: upstreamBaseSpace,
-      stage: namedStage,
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {
@@ -120,7 +116,7 @@ describe('createSendHttpStage', () => {
 
     const discardRun = await runTerminalStage({
       space: upstreamBaseSpace,
-      stage: createSendHttpStage(),
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {
@@ -184,7 +180,7 @@ describe('createSendHttpStage', () => {
             throw outerBoom;
           },
         }),
-        createSendHttpStage(),
+        sendHttpStage,
       ],
     });
 
@@ -230,7 +226,7 @@ describe('createSendHttpStage', () => {
     const nullCaptureEvents: string[] = [];
     const nullRun = await runTerminalStage({
       space: upstreamBaseSpace,
-      stage: createSendHttpStage(),
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {
@@ -267,7 +263,7 @@ describe('createSendHttpStage', () => {
 
     await runTerminalStage({
       space: upstreamBaseSpace,
-      stage: createSendHttpStage(),
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {
@@ -325,7 +321,7 @@ describe('createSendHttpStage', () => {
     const errItems: Result<Uint8Array, HttpTransportFailure>[] = [];
     await runTerminalStage({
       space: upstreamBaseSpace,
-      stage: createSendHttpStage(),
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {
@@ -375,7 +371,7 @@ describe('createSendHttpStage', () => {
     const failoverError = new HttpTransportError(new Error('ECONNREFUSED'));
     const failoverRun = await runTerminalStage({
       space: upstreamBaseSpace,
-      stage: createSendHttpStage(),
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {
@@ -404,7 +400,7 @@ describe('createSendHttpStage', () => {
     const configError = new NonFailoverConfigError('invalid proxy key');
     await expect(runTerminalStage({
       space: upstreamBaseSpace,
-      stage: createSendHttpStage(),
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {
@@ -430,7 +426,7 @@ describe('createSendHttpStage', () => {
 
     const preRun = await runTerminalStage({
       space: upstreamBaseSpace,
-      stage: createSendHttpStage(),
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {
@@ -464,7 +460,7 @@ describe('createSendHttpStage', () => {
 
     const midRun = await runTerminalStage({
       space: upstreamBaseSpace,
-      stage: createSendHttpStage(),
+      stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
       request: {

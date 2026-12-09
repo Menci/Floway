@@ -2,12 +2,14 @@ import {
   enumerateModelCandidates,
   type GatewayModelCandidate,
 } from '../../../upstreams/resolution.ts';
-import type {
-  GatewayCoreResponse,
-  GatewayServices,
-  ModelRoutedUpstreamOp,
+import {
+  gatewayModelRoutedCoreSpace,
+  type GatewayCoreResponse,
+  type GatewayModelRoutedCoreRequest,
+  type GatewayServices,
+  type ModelRoutedUpstreamOp,
 } from '../space.ts';
-import { defineSpace, required, type Step } from '@floway-dev/pipeline';
+import { required, type Step } from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_OPS,
@@ -23,23 +25,13 @@ export interface ResolveCandidatesStageOptions<Op extends ModelRoutedUpstreamOp 
   readonly unsupportedModelError: (modelId: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
 }
 
-interface ResolveCandidatesStepRequest {
-  modelId: string;
-  candidates: readonly GatewayModelCandidate[];
-}
-
 export const createResolveCandidatesStage = <Op extends ModelRoutedUpstreamOp>(
   op: Op,
   options: ResolveCandidatesStageOptions<Op>,
-): Step<ResolveCandidatesStepRequest, GatewayCoreResponse<Op>, GatewayServices> => {
-  const space = defineSpace<
-    ResolveCandidatesStepRequest,
-    GatewayCoreResponse<Op>,
-    GatewayServices
-  >();
+): Step<GatewayModelRoutedCoreRequest<Op>, GatewayCoreResponse<Op>, GatewayServices> => {
   const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:resolve-candidates`;
 
-  return space.stage.step({
+  return gatewayModelRoutedCoreSpace(op).stage.step({
     name: stageName,
     request: {
       needs: { modelId: required },

@@ -12,7 +12,7 @@ import {
   parseSseEvents,
   seedUpstreamModel,
 } from '../../fixtures.ts';
-import { carryResources, createStream, err, ok, type Result } from '@floway-dev/pipeline';
+import { carryResources, createStream, err, ok, required, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
@@ -24,8 +24,8 @@ import type {
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamPlugin,
@@ -391,12 +391,12 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       defaultFlags: Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults,
       pipelines: {
         openaiImagesGenerations: imgSpace.compose('test:image-stream-upstream', {
-          request: UPSTREAM_OPEN_REQUEST,
+          request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
           response: UPSTREAM_PIPELINE_RESPONSE,
           stages: [
             imgSpace.stage.terminal({
               name: 'test:image-stream-upstream',
-              request: UPSTREAM_OPEN_REQUEST,
+              request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
               response: UPSTREAM_PIPELINE_RESPONSE,
               execute: async (req, scope) => {
                 seenImagePayloads.push(req.payload);

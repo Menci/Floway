@@ -15,7 +15,7 @@ import { toRequestInit } from '@floway-dev/http';
 import { optional, required, secret } from '@floway-dev/pipeline';
 import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
 import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
-import { createSendHttpStage, upstreamBaseSpace, type UpstreamRecord } from '@floway-dev/upstream';
+import { sendHttpStage, upstreamBaseSpace, type UpstreamRecord } from '@floway-dev/upstream';
 
 const sendHttpPipeline = upstreamBaseSpace.compose('test:services:send-http', {
   request: {
@@ -29,7 +29,7 @@ const sendHttpPipeline = upstreamBaseSpace.compose('test:services:send-http', {
     'outbound.http.raw': required,
     'outbound.http.dialStartedAt': optional,
   },
-  stages: [createSendHttpStage()],
+  stages: [sendHttpStage],
 });
 
 const customRecord = (id: string): UpstreamRecord => ({
@@ -185,7 +185,7 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         await (await services.http.fetcher(upstream)('https://auth.example.com/token', { method: 'POST' })).text();
         expect(dump.exchanges).toHaveLength(0);
 
-        // Inference call via createSendHttpStage records exchange and redacts Secret headers at rest.
+        // Inference call via sendHttpStage records exchange and redacts Secret headers at rest.
         await runPipeline(
           sendHttpPipeline,
           {

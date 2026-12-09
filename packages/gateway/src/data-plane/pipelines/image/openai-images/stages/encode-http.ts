@@ -1,17 +1,19 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import {
+  gatewayHttpSpace,
   jsonResponseHeaders,
   renderOperationErrorResponse,
   sseHttpBody,
   sseResponseHeaders,
   wrapNonJsonApiError,
   wrapSseStream,
+  type GatewayHttpOpRequest,
   type GatewayHttpResponse,
   type GatewayServices,
 } from '../../../common/index.ts';
 import type { OpenAIImagesOp } from '../lib/usage.ts';
-import { defineSpace, isStream, required, type Step, type Stream } from '@floway-dev/pipeline';
+import { isStream, required, type Step, type Stream } from '@floway-dev/pipeline';
 import { eventFrame, sseCommentFrame, sseFrame, type SseWritableFrame } from '@floway-dev/protocols/common';
 import { isOpenAIImagesErrorEvent, type OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import { UPSTREAM_OPS, type UpstreamStreamError } from '@floway-dev/upstream';
@@ -20,14 +22,8 @@ const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 
 export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(
   op: Op,
-): Step<Record<never, never>, GatewayHttpResponse<Op>, GatewayServices> => {
-  const space = defineSpace<
-    Record<never, never>,
-    GatewayHttpResponse<Op>,
-    GatewayServices
-  >();
-
-  return space.stage.step({
+): Step<GatewayHttpOpRequest<Op>, GatewayHttpResponse<Op>, GatewayServices> =>
+  gatewayHttpSpace(op).stage.step({
     name: `gateway:${UPSTREAM_OPS[op].slug}:encode-http`,
     response: {
       needs: {
@@ -106,4 +102,3 @@ export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(
       };
     },
   });
-};

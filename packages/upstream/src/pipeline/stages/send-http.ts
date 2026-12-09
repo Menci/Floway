@@ -22,19 +22,13 @@ import {
   type Tail,
 } from '@floway-dev/pipeline';
 
-export interface SendHttpStageOptions {
-  readonly name?: string;
-}
-
 // Outbound HTTP transport terminal operating strictly on HTTP wire primitives.
 // Exposes the raw body as `Stream<Uint8Array, HttpTransportFailure> | null`
 // and cancels the underlying WHATWG reader via `producer.signal` when the
 // owning call is aborted.
-export const createSendHttpStage = (
-  options?: SendHttpStageOptions,
-): Tail<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =>
+export const sendHttpStage: Tail<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =
   upstreamBaseSpace.stage.terminal({
-    name: options?.name ?? 'upstream:send-http',
+    name: 'upstream:send-http',
     request: {
       'outbound.http.url': required,
       'outbound.http.method': required,

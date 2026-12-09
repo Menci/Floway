@@ -9,8 +9,9 @@ import {
 import { parseVertexUpstreamSnapshot } from '../lib/config.ts';
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
-  defineSpace,
+  err,
   headersFromWebHeaders,
+  ok,
   optional,
   required,
   secret,
@@ -20,30 +21,18 @@ import {
   type StageScope,
   type Step,
 } from '@floway-dev/pipeline';
+import type { SseReadableFrame } from '@floway-dev/protocols/common';
 import {
-  abortedErrorResponse,
-  rawErrorResponse,
-  transportErrorResponse,
+  abortedHttpTransportFailure,
+  upstreamBaseSpace,
+  type HttpResponseBody,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type OperationError,
-  type OperationErrorResponse,
+  type UpstreamBaseRequest,
+  type UpstreamBaseResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
-
-interface VertexAuthRequest {
-  readonly upstream: UpstreamSnapshot;
-  readonly 'outbound.http.headers': HttpHeaders;
-}
-
-interface VertexAuthResponse {
-  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt': number;
-  readonly response: Result<unknown, OperationError>;
-}
-
-const vertexAuthSpace = defineSpace<VertexAuthRequest, VertexAuthResponse, UpstreamServices>();
 
 const attachAuthHeaders = (
   headers: HttpHeaders,
@@ -60,9 +49,15 @@ const attachAuthHeaders = (
   return setHeader(nextHeaders, 'authorization', secret(`Bearer ${token}`));
 };
 
+interface AuthFailureShortCircuit {
+  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  readonly 'outbound.http.body'?: Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
+  readonly 'outbound.http.dialStartedAt'?: number;
+}
+
 type AcquireLeaseResult =
   | { readonly ok: true; readonly lease: VertexAccessTokenLease }
-  | { readonly ok: false; readonly response: OperationErrorResponse<never> };
+  | { readonly ok: false; readonly response: AuthFailureShortCircuit };
 
 const acquireLease = async (
   upstream: UpstreamSnapshot,
@@ -77,7 +72,7 @@ const acquireLease = async (
       version: upstream.version,
       credentials,
       // Call the raw proxy-aware fetcher directly so OAuth credentials and
-      // minted tokens never enter HTTP capture dumps or inference TTFT.
+      // minted tokens stay outside HTTP capture dumps and inference TTFT.
       fetcher: scope.services.http.fetcher(upstream),
       repo: scope.services.repo,
       forceRefresh,
@@ -94,34 +89,45 @@ const acquireLease = async (
     if (scope.signal.aborted || isAbortError(error)) {
       return {
         ok: false,
-        response: abortedErrorResponse(scope.signal, error),
+        response: {
+          'outbound.http.head': err(abortedHttpTransportFailure(scope.signal, error)),
+        },
       };
     }
     if (error instanceof VertexTokenExchangeError) {
       return {
         ok: false,
-        response: rawErrorResponse(
-          { status: error.status, headers: headersFromWebHeaders(error.headers) },
-          error.body,
-          error.dialStartedAt,
-        ),
+        response: {
+          'outbound.http.head': ok({
+            status: error.status,
+            headers: headersFromWebHeaders(error.headers),
+          }),
+          'outbound.http.body': ok(error.body),
+          ...(error.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': error.dialStartedAt }),
+        },
       };
     }
     if (isFailoverTransportError(error)) {
       return {
         ok: false,
-        response: transportErrorResponse(error, dialStartedAt),
+        response: {
+          'outbound.http.head': err({ kind: 'transport', error }),
+          'outbound.http.dialStartedAt': dialStartedAt,
+        },
       };
     }
     throw error;
   }
 };
 
+// Mounts between protocol response decoding and `readHttpResponseStage` on
+// `upstreamBaseSpace` so auth retries inspect `outbound.http.head` directly
+// and token-exchange failures flow through the standard response decoder.
 export const vertexAuthenticateRequestStage: Step<
-  VertexAuthRequest,
-  VertexAuthResponse,
+  UpstreamBaseRequest,
+  UpstreamBaseResponse,
   UpstreamServices
-> = vertexAuthSpace.stage.step({
+> = upstreamBaseSpace.stage.step({
   name: 'vertex:authenticate-request',
   request: {
     needs: { upstream: required, 'outbound.http.headers': required },
@@ -130,18 +136,20 @@ export const vertexAuthenticateRequestStage: Step<
   response: {
     needs: {
       'outbound.http.head': required,
+      'outbound.http.body': optional,
       'outbound.http.dialStartedAt': optional,
-      response: required,
     },
   },
   shortCircuit: {
     'outbound.http.head': required,
+    'outbound.http.body': optional,
     'outbound.http.dialStartedAt': optional,
-    response: required,
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return {
+        'outbound.http.head': err(abortedHttpTransportFailure(scope.signal)),
+      };
     }
 
     const { config, credentials } = parseVertexUpstreamSnapshot(req.upstream);
@@ -157,8 +165,7 @@ export const vertexAuthenticateRequestStage: Step<
     const firstRes = await firstCall;
 
     if (
-      firstRes.response.ok
-      || !firstRes['outbound.http.head'].ok
+      !firstRes['outbound.http.head'].ok
       || firstRes['outbound.http.head'].value.status !== 401
     ) {
       return firstRes;
@@ -172,7 +179,9 @@ export const vertexAuthenticateRequestStage: Step<
     scope.cancel(firstCall);
     await firstLease.invalidate();
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return {
+        'outbound.http.head': err(abortedHttpTransportFailure(scope.signal)),
+      };
     }
 
     const retryAttempt = await acquireLease(req.upstream, credentials, scope, true);
@@ -184,8 +193,7 @@ export const vertexAuthenticateRequestStage: Step<
       'outbound.http.headers': attachAuthHeaders(req['outbound.http.headers'], config, credentials, retryLease.token),
     });
     if (
-      !retryRes.response.ok
-      && retryRes['outbound.http.head'].ok
+      retryRes['outbound.http.head'].ok
       && retryRes['outbound.http.head'].value.status === 401
     ) {
       await retryLease.invalidate();

@@ -43,8 +43,9 @@ export interface UpstreamServices {
 
 // Inbound client headers and outbound remote HTTP traffic are distinct
 // directional namespaces (`inbound.http.*` vs `outbound.http.*`) sharing
-// identical value primitives. Closed-header upstreams omit `inbound.http.headers`
-// contravariantly via `UPSTREAM_CLOSED_REQUEST`.
+// identical value primitives. Upstreams that inspect inbound client headers
+// declare `'inbound.http.headers': required` alongside `UPSTREAM_REQUEST`;
+// other upstreams declare `UPSTREAM_REQUEST` directly.
 export interface UpstreamBaseRequest {
   'inbound.http.headers': HttpHeaders;
   'outbound.http.url': string;
@@ -72,33 +73,26 @@ export const upstreamBaseSpace = defineSpace<
   UpstreamServices
 >();
 
+export interface UpstreamOpBaseRequest<Op extends UpstreamOp> extends UpstreamBaseRequest {
+  payload: UpstreamOpMap[Op]['request']['payload'];
+}
+
 export type UpstreamRequest<Op extends UpstreamOp> =
-  UpstreamBaseRequest
-  & { payload: UpstreamOpMap[Op]['request']['payload'] }
+  UpstreamOpBaseRequest<Op>
   & UpstreamOpMap[Op]['request'];
 
 export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
 
-export const UPSTREAM_CLOSED_REQUEST = {
+export const UPSTREAM_REQUEST = {
   upstream: required,
   model: required,
   payload: required,
 } as const;
 
-export const UPSTREAM_OPEN_REQUEST = {
-  ...UPSTREAM_CLOSED_REQUEST,
-  'inbound.http.headers': required,
-} as const;
-
-export const UPSTREAM_ANTHROPIC_CLOSED_REQUEST = {
-  ...UPSTREAM_CLOSED_REQUEST,
-  anthropicBeta: required,
-} as const;
-
-export const UPSTREAM_ANTHROPIC_OPEN_REQUEST = {
-  ...UPSTREAM_OPEN_REQUEST,
+export const UPSTREAM_ANTHROPIC_REQUEST = {
+  ...UPSTREAM_REQUEST,
   anthropicBeta: required,
 } as const;
 
@@ -147,3 +141,17 @@ export const upstreamOpSpaces: UpstreamOpSpaceMap = Object.freeze({
   decision: defineSpace<UpstreamRequest<'decision'>, UpstreamResponse<'decision'>, UpstreamServices>(),
   alphaSearch: defineSpace<UpstreamRequest<'alphaSearch'>, UpstreamResponse<'alphaSearch'>, UpstreamServices>(),
 });
+
+const asDomainBaseSpace = <BaseReq, BaseRes>() =>
+  <Req extends BaseReq, Res extends BaseRes>(
+    space: Space<Req, Res, UpstreamServices>,
+  ): Space<BaseReq, BaseRes, UpstreamServices> =>
+    space as unknown as Space<BaseReq, BaseRes, UpstreamServices>;
+
+// Returns the existing `upstreamOpSpaces[op]` singleton typed with the uniform
+// `UpstreamOpBaseRequest<Op>` key set so op-generic stages bind directly to the
+// centralized domain Space while `Op` remains uninstantiated.
+export const upstreamOpSpace = <Op extends UpstreamOp>(
+  op: Op,
+): Space<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
+  asDomainBaseSpace<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>>()(upstreamOpSpaces[op]);

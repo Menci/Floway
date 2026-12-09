@@ -1,0 +1,134 @@
+import { describe, expect, test } from 'vitest';
+
+import { ollamaArmProbesStage } from '../../../src/pipelines/stages/arm-probes.ts';
+import { CREDIT_BALANCE, USAGE_TOTALS } from '../../usage-fixture.ts';
+import { HttpTransportError } from '@floway-dev/http';
+import { err, ok, required } from '@floway-dev/pipeline';
+import {
+  runStepStageContract,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+} from '@floway-dev/test-utils';
+import { upstreamBaseSpace, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+
+const cloudUpstream = (overrides: { id?: string; config?: Record<string, unknown> } = {}) =>
+  stubUpstreamSnapshot({
+    id: overrides.id ?? 'up_ollama_arm_probes',
+    kind: 'ollama',
+    version: 1,
+    config: overrides.config ?? { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
+  });
+
+const probeRepo = (id = 'up_ollama_arm_probes'): UpstreamRuntimeRepo => {
+  let state: unknown = null;
+  const record: UpstreamRecord & { readonly version: number } = {
+    id,
+    kind: 'ollama',
+    version: 1,
+    name: 'Ollama Cloud',
+    enabled: true,
+    usageRefreshIntervalMinutes: 0,
+    sortOrder: 0,
+    createdAt: '2026-08-01T00:00:00.000Z',
+    updatedAt: '2026-08-01T00:00:00.000Z',
+    config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
+    state: null,
+    flagOverrides: {},
+    disabledPublicModelIds: [],
+    proxyFallbackList: [],
+    modelPrefix: null,
+    hue: 210,
+  };
+  return {
+    recordUpstreamMetric: async () => {},
+    upstreams: {
+      getById: async () => ({ ...record, state }),
+      saveState: async (_id, mutate) => {
+        state = mutate(state, 1);
+      },
+    },
+  };
+};
+
+describe('ollamaArmProbesStage', () => {
+  test.each([200, 429])('arms detached usage and account probes on HTTP %i when cloud usage is enabled', async status => {
+    expect(ollamaArmProbesStage.name).toBe('ollama:arm-probes');
+    const seenPaths: string[] = [];
+
+    const run = await runStepStageContract({
+      space: upstreamBaseSpace,
+      stage: ollamaArmProbesStage,
+      requestSpec: { upstream: required },
+      responseSpec: { 'outbound.http.head': required },
+      childRequestSpec: { upstream: required },
+      childResponseSpec: { 'outbound.http.head': required },
+      request: { upstream: cloudUpstream({ id: `up_ollama_arm_${status}` }) },
+      services: stubUpstreamServices({
+        repo: probeRepo(`up_ollama_arm_${status}`),
+        http: {
+          fetcher: () => async url => {
+            const path = new URL(url).pathname;
+            seenPaths.push(path);
+            if (path === '/api/usage') return Response.json(USAGE_TOTALS);
+            if (path === '/api/balance') return Response.json(CREDIT_BALANCE);
+            return Response.json({ Plan: 'pro', Name: 'op', Email: 'op@example.com' });
+          },
+        },
+      }),
+      next: async () => ({
+        'outbound.http.head': ok({ status, headers: [] }),
+      }),
+    });
+
+    expect(run.background).toHaveLength(1);
+    expect(run.background[0]!.status).toBe('fulfilled');
+    expect(seenPaths.sort()).toEqual(['/api/balance', '/api/me', '/api/usage']);
+  });
+
+  test('skips detached probes on non-429 errors, transport failures, disabled cloud usage, and empty upstream id', async () => {
+    const runProbeCheck = async (
+      upstream: ReturnType<typeof cloudUpstream>,
+      head: ReturnType<typeof ok<{ status: number; headers: [] }>> | ReturnType<typeof err<{ kind: 'transport'; error: Error }>>,
+    ) =>
+      await runStepStageContract({
+        space: upstreamBaseSpace,
+        stage: ollamaArmProbesStage,
+        requestSpec: { upstream: required },
+        responseSpec: { 'outbound.http.head': required },
+        childRequestSpec: { upstream: required },
+        childResponseSpec: { 'outbound.http.head': required },
+        request: { upstream },
+        services: stubUpstreamServices({ repo: probeRepo() }),
+        next: async () => ({ 'outbound.http.head': head }),
+      });
+
+    expect((await runProbeCheck(cloudUpstream(), ok({ status: 400, headers: [] }))).background).toHaveLength(0);
+    expect((await runProbeCheck(cloudUpstream(), ok({ status: 500, headers: [] }))).background).toHaveLength(0);
+    expect((await runProbeCheck(
+      cloudUpstream(),
+      err({ kind: 'transport', error: new HttpTransportError(new Error('dial reset')) }),
+    )).background).toHaveLength(0);
+    expect((await runProbeCheck(
+      cloudUpstream({ config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test' } }),
+      ok({ status: 200, headers: [] }),
+    )).background).toHaveLength(0);
+    expect((await runProbeCheck(
+      cloudUpstream({ id: '' }),
+      ok({ status: 200, headers: [] }),
+    )).background).toHaveLength(0);
+  });
+
+  test('rejects non-ollama upstream snapshots', async () => {
+    await expect(runStepStageContract({
+      space: upstreamBaseSpace,
+      stage: ollamaArmProbesStage,
+      requestSpec: { upstream: required },
+      responseSpec: { 'outbound.http.head': required },
+      childRequestSpec: { upstream: required },
+      childResponseSpec: { 'outbound.http.head': required },
+      request: { upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }) },
+      services: stubUpstreamServices(),
+      next: async () => ({ 'outbound.http.head': ok({ status: 200, headers: [] }) }),
+    })).rejects.toThrow('Expected ollama upstream record, got custom');
+  });
+});

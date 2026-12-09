@@ -31,6 +31,17 @@ import type { UpstreamModel } from '@floway-dev/upstream';
 
 export type ChatGPTResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
+// Inbound hint headers consumed when deriving Codex session identity and turn
+// metadata for `/codex/responses` and `/codex/responses/compact`.
+export const CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS = [
+  'x-codex-turn-metadata',
+  'session-id',
+  'session_id',
+  'thread-id',
+  'x-client-request-id',
+  'x-codex-window-id',
+] as const;
+
 // ChatGPT backend rejects requests carrying any of these fields with a
 // `Unsupported parameter: <name>` 4xx. They are regular OpenAI Responses API
 // fields that the ChatGPT-subscription path does not honor. Source-protocol
@@ -137,23 +148,23 @@ export interface PreparedChatGPTResponsesRequest {
 export const prepareChatGPTResponsesRequest = (args: {
   readonly op: ChatGPTResponsesOp;
   readonly payload: CanonicalOpenAIResponsesPayload;
-  readonly inboundHeaders: HttpHeaders;
+  readonly headers: HttpHeaders;
   readonly model: UpstreamModel;
   readonly openaiDeviceId: string;
 }): PreparedChatGPTResponsesRequest => {
-  const { op, payload, inboundHeaders, model, openaiDeviceId } = args;
+  const { op, payload, headers, model, openaiDeviceId } = args;
   const responsesLite = chatgptModelUsesResponsesLite(model);
   const action = op === 'openaiResponsesCompact' ? 'compact' : 'generate';
 
   const clientMetadata = { ...clientChatGPTClientMetadata(payload) };
   delete clientMetadata[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY];
-  const clientTurnMetadata = callerTurnMetadata(inboundHeaders, clientMetadata);
+  const clientTurnMetadata = callerTurnMetadata(headers, clientMetadata);
 
   // Derive deterministic session identity from the caller's unmodified
-  // instructions BEFORE injecting Standard default instructions so Standard
+  // instructions ahead of Standard default-instruction injection so Standard
   // and Lite models hash identically when instructions are omitted.
   const identity = buildChatGPTRequestIdentity({
-    headers: inboundHeaders,
+    headers,
     openaiDeviceId,
     input: payload.input,
     instructions: payload.instructions,

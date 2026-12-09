@@ -12,7 +12,6 @@ import { vertexPipelines } from '../src/pipelines/index.ts';
 import { vertexAuthenticateRequestStage } from '../src/pipelines/stages/authenticate-request.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError, type Fetcher } from '@floway-dev/http';
 import {
-  defineSpace,
   err,
   getHeader,
   isSecret,
@@ -20,7 +19,6 @@ import {
   optional,
   required,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
@@ -35,14 +33,12 @@ import {
 import {
   hasFlag,
   toUpstreamSnapshot,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
+  upstreamBaseSpace,
   upstreamOpSpaces,
   type HttpCapture,
   type HttpCaptureRequest,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type OperationError,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamServices,
@@ -367,21 +363,21 @@ describe('vertexUpstreamPlugin', () => {
     ]);
   });
 
-  test('closed-header dispatch drops arbitrary client headers while preserving auth and quota headers', async () => {
+  test('dispatch drops arbitrary client headers while preserving auth and quota headers', async () => {
     const { model, snapshot, services } = setup();
     const { fetcher, api } = recordingFetcher(() => jsonResponse({ totalTokens: 5 }));
 
     const dispatchSpace = upstreamOpSpaces.geminiGenerateContentCountTokens;
     const dispatchBranch = dispatchSpace.stage.branch({
-      name: 'test:open-dispatch',
-      request: UPSTREAM_OPEN_REQUEST,
+      name: 'test:dispatch-with-inbound-headers',
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       to: {
         vertex: {},
       },
       execute: async (req, scope) => await scope.to.vertex(req),
     });
     const hostPipeline = dispatchSpace.compose('test:host-dispatch', {
-      request: UPSTREAM_OPEN_REQUEST,
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [dispatchBranch.to({ vertex: vertexUpstreamPlugin.pipelines.geminiGenerateContentCountTokens! })],
     });
@@ -512,23 +508,21 @@ describe('vertexUpstreamPlugin', () => {
     const { fetcher, token } = recordingFetcher();
     const childSignals: AbortSignal[] = [];
 
-    const space = defineSpace<
-      { upstream: ReturnType<typeof snapshot>; 'outbound.http.headers': HttpHeaders },
-      {
-        'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-        'outbound.http.dialStartedAt': number;
-        response: Result<Record<string, unknown>, OperationError>;
-      },
-      UpstreamServices
-    >();
-
     const { response } = await runStepStageContract({
-      space,
+      space: upstreamBaseSpace,
       stage: vertexAuthenticateRequestStage,
       requestSpec: { upstream: required, 'outbound.http.headers': required },
-      responseSpec: { 'outbound.http.head': required, 'outbound.http.dialStartedAt': optional, response: required },
+      responseSpec: {
+        'outbound.http.head': required,
+        'outbound.http.body': optional,
+        'outbound.http.dialStartedAt': optional,
+      },
       childRequestSpec: { upstream: required, 'outbound.http.headers': required },
-      childResponseSpec: { 'outbound.http.head': required, 'outbound.http.dialStartedAt': optional, response: required },
+      childResponseSpec: {
+        'outbound.http.head': required,
+        'outbound.http.body': optional,
+        'outbound.http.dialStartedAt': optional,
+      },
       allowShortCircuit: true,
       request: {
         upstream: snapshot(),
@@ -540,19 +534,16 @@ describe('vertexUpstreamPlugin', () => {
         if (childSignals.length === 1) {
           return {
             'outbound.http.head': ok({ status: 401, headers: [] }),
+            'outbound.http.body': ok({ kind: 'text', text: 'unauthorized' }),
             'outbound.http.dialStartedAt': 10,
-            response: err({
-              kind: 'raw',
-              body: { kind: 'text', text: 'unauthorized' },
-            }),
           };
         }
         // Attempt 1's child scope must already be cancelled via scope.cancel(firstCall).
         expect(childSignals[0]!.aborted).toBe(true);
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
+          'outbound.http.body': ok({ kind: 'json', value: { ok: true } }),
           'outbound.http.dialStartedAt': 20,
-          response: ok({ ok: true }),
         };
       },
     });
@@ -560,7 +551,7 @@ describe('vertexUpstreamPlugin', () => {
     expect(childSignals).toHaveLength(2);
     expect(token).toHaveLength(1);
     expect(response['outbound.http.head'].ok).toBe(true);
-    expect(response.response.ok).toBe(true);
+    expect(response['outbound.http.body']?.ok).toBe(true);
     expect(response['outbound.http.dialStartedAt']).toBe(20);
   });
 

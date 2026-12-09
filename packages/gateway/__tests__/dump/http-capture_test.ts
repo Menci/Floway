@@ -6,7 +6,7 @@ import { optional, required, secret } from '@floway-dev/pipeline';
 import { encodeJsonBody } from '@floway-dev/protocols/common';
 import { runPipeline, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 import {
-  createSendHttpStage,
+  sendHttpStage,
   upstreamBaseSpace,
   type HttpTransportFailure,
 } from '@floway-dev/upstream';
@@ -25,7 +25,7 @@ const sendHttpPipeline = upstreamBaseSpace.compose('test:http-capture:send-http'
     'outbound.http.raw': required,
     'outbound.http.dialStartedAt': optional,
   },
-  stages: [createSendHttpStage()],
+  stages: [sendHttpStage],
 });
 
 test('redacts sealed Secret headers at rest while preserving repeated header line order', () => {
@@ -99,7 +99,7 @@ test('defensively copies request and response body buffers so caller mutations c
   expect(exchanges[0]?.response?.body).toEqual({ encoding: 'utf8', data: 'immutable-chunk' });
 });
 
-test('integrates with createSendHttpStage across success, streaming errors, dial failures, and binary bytes', async () => {
+test('integrates with sendHttpStage across success, streaming errors, dial failures, and binary bytes', async () => {
   const exchanges: DumpCapture['exchanges'] = [];
   const capture = createHttpCapture(exchanges);
   const upstream = stubUpstreamSnapshot({ id: 'up_capture' });

@@ -14,7 +14,7 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../common/test-fixtures.ts';
-import { ok } from '@floway-dev/pipeline';
+import { ok, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   encodeJsonBody,
@@ -31,8 +31,8 @@ import {
 } from '@floway-dev/protocols/decision';
 import {
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  UPSTREAM_REQUEST,
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamPipelineResponse,
@@ -93,11 +93,11 @@ const createMockDecisionPlugin = (
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.decision;
   const pipeline = space.compose('mock:decision', {
-    request: UPSTREAM_OPEN_REQUEST,
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:decision',
-      request: UPSTREAM_OPEN_REQUEST,
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       execute: async req => ({
         'outbound.http.dialStartedAt': performance.now(),

@@ -1,25 +1,18 @@
-import type {
-  GatewayCoreBaseRequest,
-  GatewayCoreResponse,
-  GatewayServices,
-} from '../space.ts';
-import { defineSpace, dynamic, required, type Space } from '@floway-dev/pipeline';
+import { gatewayCoreSpace } from '../space.ts';
+import { dynamic, required } from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
 import {
   protocolErrorResponse,
   UPSTREAM_OPS,
-  UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
-  type UpstreamBaseRequest,
+  UPSTREAM_REQUEST,
+  upstreamOpSpace,
   type UpstreamOp,
-  type UpstreamOpMap,
   type UpstreamPipeline,
   type UpstreamPlugin,
   type UpstreamProtocolError,
-  type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
@@ -69,13 +62,6 @@ export interface DispatchUpstreamStageOptions {
   readonly name?: string;
 }
 
-type DispatchUpstreamStepRequest<Op extends UpstreamOp> =
-  Pick<GatewayCoreBaseRequest, 'inbound.http.headers' | 'upstream' | 'model'>
-  & { payload: UpstreamOpMap[Op]['request']['payload'] };
-
-type DispatchUpstreamTargetRequest<Op extends UpstreamOp> =
-  UpstreamBaseRequest & { payload: UpstreamOpMap[Op]['request']['payload'] };
-
 // Routes upstream execution strictly through the opaque `UpstreamPlugin.pipelines[op]`
 // map supplied at platform assembly so gateway data-plane stays decoupled from
 // concrete `@floway-dev/upstream-*` packages.
@@ -83,27 +69,20 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   op: Op,
   options?: DispatchUpstreamStageOptions,
 ) => {
-  const space = defineSpace<
-    DispatchUpstreamStepRequest<Op>,
-    GatewayCoreResponse<Op>,
-    GatewayServices
-  >();
-  const upstreamSpace = upstreamOpSpaces[op] as Space<
-    DispatchUpstreamTargetRequest<Op>,
-    UpstreamResponse<Op>,
-    UpstreamServices
-  >;
   const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:dispatch-upstream`;
 
-  return space.stage.branch({
+  return gatewayCoreSpace(op).stage.branch({
     name: stageName,
-    request: UPSTREAM_OPEN_REQUEST,
+    request: {
+      ...UPSTREAM_REQUEST,
+      'inbound.http.headers': required,
+    },
     shortCircuit: {
       'outbound.http.head': required,
       response: required,
     },
     to: dynamic({
-      space: upstreamSpace,
+      space: upstreamOpSpace(op),
       response: {
         needs: UPSTREAM_PIPELINE_RESPONSE,
       },

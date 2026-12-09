@@ -94,7 +94,7 @@ describe('Ollama auth headers', () => {
     expect(chatAuth).toBeNull();
   });
 
-  test('trims configured apiKey, wraps Authorization in Secret, and places auth and Content-Type after anthropic-beta', async () => {
+  test('trims configured apiKey, wraps Authorization in Secret, and attaches anthropic-beta', async () => {
     const captured: HttpCaptureRequest[] = [];
     await runPipeline(
       ollamaPipelines.anthropicMessages,
@@ -121,11 +121,11 @@ describe('Ollama auth headers', () => {
 
     expect(captured).toHaveLength(1);
     const headers = captured[0]!.headers;
-    expect(headers.map(([name]) => name)).toEqual(['anthropic-beta', 'Authorization', 'Content-Type']);
-    expect(headers[0]![1]).toBe('context-1m,interleaved-thinking');
-    expect(isSecret(headers[1]![1])).toBe(true);
-    expect(unwrapSecret(headers[1]![1])).toBe('Bearer ollama_test');
-    expect(headers[2]![1]).toBe('application/json');
+    expect(headers.map(([name]) => name)).toEqual(['Authorization', 'Content-Type', 'anthropic-beta']);
+    expect(isSecret(headers[0]![1])).toBe(true);
+    expect(unwrapSecret(headers[0]![1])).toBe('Bearer ollama_test');
+    expect(headers[1]![1]).toBe('application/json');
+    expect(headers[2]![1]).toBe('context-1m,interleaved-thinking');
   });
 
   test('ollamaFetchShow applies Authorization and Content-Type authoritatively', async () => {
