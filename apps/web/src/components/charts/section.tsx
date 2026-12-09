@@ -14,7 +14,6 @@ import { SeriesMarker } from './series-marker';
 import { invertedSeries, isolatedSeries, toggledSeries } from './series-selection';
 import { fluentComponents } from '../../fluent';
 import { Trans, useTranslation } from '../../i18n/translation';
-import { EmptyStateLine } from '../ui/empty-state';
 import { SectionHeader } from '../ui/section-header';
 
 const {
@@ -58,7 +57,6 @@ export function ChartSection({
   actions,
   children,
   controlsLabel,
-  emptyText,
   entries,
   hidden,
   onHiddenChange,
@@ -69,7 +67,6 @@ export function ChartSection({
   actions?: ReactNode;
   children: ReactNode;
   controlsLabel: string;
-  emptyText: string;
   entries: readonly SeriesLegendEntry[];
   hidden: Set<string>;
   onHiddenChange: (next: Set<string>) => void;
@@ -164,38 +161,38 @@ export function ChartSection({
         </Toolbar>
       } />
 
-      {hasLegendItems
-        ? <div className="flex flex-wrap gap-1.5 min-w-0">
-            {orderedEntries.map(entry => renderSeriesTag(entry, seriesColor(entry)))}
+      {hasLegendItems && (
+        <div className="flex flex-wrap gap-1.5 min-w-0">
+          {orderedEntries.map(entry => renderSeriesTag(entry, seriesColor(entry)))}
 
-            {other !== undefined && otherMembers.length > 0 && <>
-              <InteractionTag appearance="outline" shape="circular" size="small">
-                <Tooltip content={otherTooltip} relationship="description">
-                  <InteractionTagPrimary
-                    className={otherAllHidden ? 'line-through opacity-[0.55]' : ''}
-                    hasSecondaryAction
-                    icon={<SeriesMarker className="mx-[4px]" color={other.color} />}
-                    onClick={event => { if (event.shiftKey) isolateOtherWhole(); else toggleOtherWhole(); }}
-                    onDoubleClick={isolateOtherWhole}
-                  >
-                    {otherPartiallyHidden
-                      ? t('monitoring.charts.series.otherPartial', { visible: otherVisibleCount, count: otherMembers.length })
-                      : t('monitoring.charts.series.otherCount', { count: otherMembers.length })}
-                  </InteractionTagPrimary>
-                </Tooltip>
-                <InteractionTagSecondary
-                  aria-expanded={otherExpanded}
-                  aria-label={t(otherExpanded ? 'monitoring.charts.series.collapseOther' : 'monitoring.charts.series.expandOther')}
-                  onClick={() => setOtherExpanded(current => !current)}
+          {other !== undefined && otherMembers.length > 0 && <>
+            <InteractionTag appearance="outline" shape="circular" size="small">
+              <Tooltip content={otherTooltip} relationship="description">
+                <InteractionTagPrimary
+                  className={otherAllHidden ? 'line-through opacity-[0.55]' : ''}
+                  hasSecondaryAction
+                  icon={<SeriesMarker className="mx-[4px]" color={other.color} />}
+                  onClick={event => { if (event.shiftKey) isolateOtherWhole(); else toggleOtherWhole(); }}
+                  onDoubleClick={isolateOtherWhole}
                 >
-                  {otherExpanded ? <ChevronUp12Regular /> : <ChevronDown12Regular />}
-                </InteractionTagSecondary>
-              </InteractionTag>
+                  {otherPartiallyHidden
+                    ? t('monitoring.charts.series.otherPartial', { visible: otherVisibleCount, count: otherMembers.length })
+                    : t('monitoring.charts.series.otherCount', { count: otherMembers.length })}
+                </InteractionTagPrimary>
+              </Tooltip>
+              <InteractionTagSecondary
+                aria-expanded={otherExpanded}
+                aria-label={t(otherExpanded ? 'monitoring.charts.series.collapseOther' : 'monitoring.charts.series.expandOther')}
+                onClick={() => setOtherExpanded(current => !current)}
+              >
+                {otherExpanded ? <ChevronUp12Regular /> : <ChevronDown12Regular />}
+              </InteractionTagSecondary>
+            </InteractionTag>
 
-              {otherExpanded && otherMembers.map(member => renderSeriesTag(member, other.color))}
-            </>}
-          </div>
-        : <EmptyStateLine>{emptyText}</EmptyStateLine>}
+            {otherExpanded && otherMembers.map(member => renderSeriesTag(member, other.color))}
+          </>}
+        </div>
+      )}
 
       <div className="min-w-0" style={{ minHeight: chartHeight }}>{children}</div>
     </section>

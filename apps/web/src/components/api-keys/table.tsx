@@ -1,4 +1,4 @@
-import { ArrowClockwiseRegular, DeleteRegular, EditRegular, MoreHorizontalRegular } from '@fluentui/react-icons';
+import { ArrowClockwiseRegular, DeleteRegular, EditRegular, HistoryRegular, MoreHorizontalRegular } from '@fluentui/react-icons';
 import { useMemo } from 'react';
 
 import type { ApiKey, UpstreamOption } from '../../api/types';
@@ -11,8 +11,9 @@ import { useNow } from '../../lib/use-now';
 import { useDangerActionClasses, useDangerTextClass } from '../ui/danger';
 import { useNarrowListItemClass } from '../ui/narrow-list-item';
 import { ResourceListEmptyState } from '../ui/resource-list';
+import { RouteMenuItem } from '../ui/route-menu-item';
 import { ScrollArea } from '../ui/scroll-area';
-import { sortDirectionProps, TABLE_ACTIONS_WITH_LEADING_WIDTH, TableActions, TableActionsHeader, stopRowSelection } from '../ui/table-actions';
+import { sortDirectionProps, TABLE_ACTIONS_WITH_LEADING_WIDTH, TableActions, TableActionsHeader, stopRowSelection, tableActionsWidth } from '../ui/table-actions';
 import { TableColumns } from '../ui/table-columns';
 import { TooltipIconButton } from '../ui/tooltip-icon-button';
 import { TruncationTooltip } from '../ui/truncation-tooltip';
@@ -33,6 +34,8 @@ const useStyles = makeStyles({
 });
 
 const RELATIVE_REFRESH_MS = 30_000;
+
+const capturedRequestsPath = (keyId: string) => `/dashboard/monitor/requests?key=${encodeURIComponent(keyId)}`;
 
 export function KeysTable({
   clipboard, disabled, keys, onDelete, onEdit, onRotate, onSelect, selectedKeyId, upstreams,
@@ -126,6 +129,11 @@ export function KeysTable({
               <Button appearance="subtle" aria-label={t('apiKeys.table.actions')} disabled={disabled} icon={<MoreHorizontalRegular />} />
             </MenuTrigger>
             <MenuPopover><MenuList>
+              {key.dump_retention_seconds !== null && (
+                <RouteMenuItem icon={<HistoryRegular />} to={capturedRequestsPath(key.id)}>
+                  {t('apiKeys.actions.viewCapturedRequests')}
+                </RouteMenuItem>
+              )}
               <MenuItem icon={copyOutcomeIcon(clipboard.outcomeFor(copyTag))} onClick={() => clipboard.copy(key.key, copyTag)}>{copyLabel(clipboard.outcomeFor(copyTag), t('apiKeys.actions.copy'))}</MenuItem>
               <MenuItem icon={<EditRegular />} onClick={() => onEdit(key)}>{t('apiKeys.actions.edit')}</MenuItem>
               <MenuItem icon={<ArrowClockwiseRegular />} onClick={() => onRotate(key)}>{t('apiKeys.actions.rotate')}</MenuItem>
@@ -137,6 +145,10 @@ export function KeysTable({
     })}
   </List>;
 
+  const actionsWidth = keys.some(key => key.dump_retention_seconds !== null)
+    ? tableActionsWidth(5)
+    : TABLE_ACTIONS_WITH_LEADING_WIDTH;
+
   return (
     <ScrollArea axes="horizontal" className="min-w-0">
       <Table
@@ -145,7 +157,7 @@ export function KeysTable({
         className="min-w-[920px]"
         role="grid"
       >
-        <TableColumns widths={[null, null, '120px', '120px', '132px', '148px', TABLE_ACTIONS_WITH_LEADING_WIDTH]} />
+        <TableColumns widths={[null, null, '120px', '120px', '132px', '148px', actionsWidth]} />
         <TableHeader>
           <TableRow>
             <TableSelectionCell
@@ -222,12 +234,22 @@ export function KeysTable({
                   : <span>{t('apiKeys.table.never')}</span>}
               </TableCell>
               <TableCell>
-                <TableActions leading={<TooltipIconButton
-                  disabled={disabled}
-                  icon={copyOutcomeIcon(clipboard.outcomeFor(copyTag))}
-                  label={copyLabel(clipboard.outcomeFor(copyTag), t('apiKeys.actions.copy'))}
-                  onClick={() => clipboard.copy(key.key, copyTag)}
-                />}>
+                <TableActions leading={<>
+                  {key.dump_retention_seconds !== null && (
+                    <TooltipIconButton
+                      disabled={disabled}
+                      icon={<HistoryRegular />}
+                      label={t('apiKeys.actions.viewCapturedRequestsNamed', { name: key.name })}
+                      to={capturedRequestsPath(key.id)}
+                    />
+                  )}
+                  <TooltipIconButton
+                    disabled={disabled}
+                    icon={copyOutcomeIcon(clipboard.outcomeFor(copyTag))}
+                    label={copyLabel(clipboard.outcomeFor(copyTag), t('apiKeys.actions.copy'))}
+                    onClick={() => clipboard.copy(key.key, copyTag)}
+                  />
+                </>}>
                   <TooltipIconButton disabled={disabled} icon={<EditRegular />} label={t('apiKeys.actions.editNamed', { name: key.name })} onClick={() => onEdit(key)} />
                   <TooltipIconButton disabled={disabled} icon={<ArrowClockwiseRegular />} label={t('apiKeys.actions.rotateNamed', { name: key.name })} onClick={() => onRotate(key)} />
                   <TooltipIconButton danger disabled={disabled} icon={<DeleteRegular />} label={t('apiKeys.actions.deleteNamed', { name: key.name })} onClick={() => onDelete(key)} />

@@ -70,12 +70,20 @@ test('Floway dispatches every provider and persists read-only subscription probe
   expect(mocks.fetch).toHaveBeenCalledTimes(10);
 });
 
-test('opt-out, disabled upstreams, setup tokens, local Ollama and scoped-only egress issue no probes', async () => {
-  for (const record of [{ ...copilot('opt-out'), usageRefreshIntervalMinutes: 0 }, { ...copilot('disabled'), enabled: false }, claude(true), { ...ollama(), config: { baseUrl: 'https://local.example', cloudUsage: false } }, { ...copilot('scoped'), proxyFallbackList: [{ id: 'direct_fetch', colos: ['TEST'] }] }]) {
+test('opt-out, disabled upstreams, setup tokens and local Ollama issue no probes', async () => {
+  for (const record of [{ ...copilot('opt-out'), usageRefreshIntervalMinutes: 0 }, { ...copilot('disabled'), enabled: false }, claude(true), { ...ollama(), config: { baseUrl: 'https://local.example', cloudUsage: false } }]) {
     await repo.upstreams.insert({ upstream: record });
   }
   await runUpstreamScheduledTasks(null);
   expect(mocks.fetch).not.toHaveBeenCalled();
+});
+
+test('locationless scheduled tasks still probe upstreams with colo-scoped-only egress policies', async () => {
+  await repo.upstreams.insert({ upstream: { ...copilot('scoped'), proxyFallbackList: [{ id: 'direct_fetch', colos: ['HKG'] }] } });
+  mocks.fetch.mockImplementation(async () => Response.json({ quota_snapshots: { premium_interactions: { entitlement: 300, quota_remaining: 200, percent_remaining: 200 / 3, unlimited: false } } }));
+  await runUpstreamScheduledTasks(null);
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  expect((await repo.upstreams.getById('scoped'))?.state).toMatchObject({ quotaSnapshot: { fetchedAt: NOW } });
 });
 
 test('a usage endpoint auth failure preserves inference credential health and other upstreams still run', async () => {

@@ -15,6 +15,7 @@ const assertCodexBaseEdits = (ws: Workspace, baseUrl: string): void => {
   expect(edits.get('suppress_unstable_features_warning'), 'under-development feature warning suppressed').toBe(true);
   expect(edits.get('model_providers.floway.name'), 'provider name is Floway').toBe('Floway');
   expect(edits.get('model_providers.floway.base_url'), 'provider base_url targets the Codex data-plane path').toBe(codexBase);
+  expect(edits.get('model_providers.floway.model_catalog_url'), 'provider model_catalog_url targets the Codex catalog endpoint explicitly').toBe(`${codexBase}/models`);
   const auth = edits.get('model_providers.floway.auth') as { command?: unknown; args?: unknown };
   expect(auth.command, 'provider auth uses the host shell on Unix').toBe('sh');
   expect(JSON.stringify(auth.args), 'provider auth reads the token under the active CODEX_HOME').toBe(JSON.stringify(['-c', 'cat "${CODEX_HOME:-$HOME/.codex}/floway-token"']));
@@ -25,7 +26,7 @@ const assertCodexBaseEdits = (ws: Workspace, baseUrl: string): void => {
   expect(edits.get('features.standalone_web_search'), 'client-owned web search enabled').toBe(true);
   expect(edits.has('model')).toBeTruthy();
   expect(edits.has('model_reasoning_effort')).toBeTruthy();
-  expect(edits.size, 'the batch contains only the provider, feature-warning, feature, model, and effort leaves managed by Floway').toBe(12);
+  expect(edits.size, 'the batch contains only the provider, feature-warning, feature, model, and effort leaves managed by Floway').toBe(13);
 };
 
 const assertStagedToken = (ws: Workspace, codexHome?: string): void => {
@@ -153,6 +154,7 @@ for (const [label, runner] of [['Bash', runShellInstaller], ['PowerShell', runPo
     expect(configText, 'real config.toml enables client-owned web search').toContain('standalone_web_search = true');
     expect(configText, 'real config.toml suppresses the paired under-development warning').toContain('suppress_unstable_features_warning = true');
     expect(configText, 'real config.toml carries the provider base_url').toContain(`base_url = "${codexBase}"`);
+    expect(configText, 'real config.toml carries the explicit model_catalog_url').toContain(`model_catalog_url = "${codexBase}/models"`);
     expect(configText, 'real config.toml carries the selected model').toContain('model = "gpt-5-codex"');
     expect(configText, 'real config.toml carries the selected effort').toContain('model_reasoning_effort = "high"');
     expect(configText, 'real config.toml carries command auth on Unix').toContain('command = "sh"');

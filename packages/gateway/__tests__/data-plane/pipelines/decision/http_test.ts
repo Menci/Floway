@@ -1,9 +1,11 @@
 import { test } from 'vitest';
 
+import { initDumpBroker, initDumpStore } from '../../../../src/dump/registry.ts';
 import type { Repo } from '../../../../src/repo/types.ts';
+import { installDumpStubs } from '../../../dump/test-fixtures.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
-import type { DecisionTarget, ModelPricing } from '@floway-dev/protocols/common';
+import { modelPricing, tokenPricingEntry, type DecisionTarget, type ModelPricing } from '@floway-dev/protocols/common';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
@@ -152,6 +154,98 @@ test('/v1/decisions surfaces a cross-dialect upstream body it cannot parse', asy
 
   await withMockedFetch(
     () => new Response('upstream is unavailable', { status: 200, headers: { 'content-type': 'text/plain' } }),
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/decisions', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({
+          model: 'public-decision',
+          input: 'The API returns 500.',
+          questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+        }),
+      });
+      assertEquals(response.status, 502);
+    },
+  );
+});
+
+test('/v1/decisions splits cached input tokens and selects long-context pricing on total input', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
+  const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
+  await saveDecisionUpstream(
+    repo,
+    { protocol: 'openai-decisions' },
+    modelPricing(
+      tokenPricingEntry({ input_tokens: '0.1', input_cache_read_tokens: '0.01', input_cache_write_tokens: '0.125' }),
+      tokenPricingEntry({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25' }, { inputTokens: { operator: 'gt', value: 272000 } }),
+    ),
+  );
+
+  const usages = [
+    // Exact boundary: total = 272000 stays on Base rates.
+    { input_tokens: 272000, input_tokens_details: { cached_tokens: 200000, cache_write_tokens: 50000 }, output_tokens: 0 },
+    // One token past boundary: bare input (22001) is below 272000, but total
+    // prompt (272001) enters the long-context band.
+    { input_tokens: 272001, input_tokens_details: { cached_tokens: 200000, cache_write_tokens: 50000 }, output_tokens: 0 },
+  ];
+  for (const usage of usages) {
+    await withMockedFetch(
+      async () => jsonResponse({
+        model: 'gpt-6-luna',
+        answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
+        usage,
+      }),
+      async () => {
+        const response = await requestAppWithWarmModels('/v1/decisions', {
+          method: 'POST',
+          headers: requestHeaders(apiKey.key),
+          body: JSON.stringify({
+            model: 'public-decision',
+            input: 'The API returns 500.',
+            questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+          }),
+        });
+        assertEquals(response.status, 200);
+      },
+    );
+  }
+
+  await flushAsyncWork();
+  const records = await repo.usage.listAll();
+  assertEquals(records.length, 2);
+  const base = records.find(record => Object.keys(record.pricingSelector).length === 0)!;
+  const longContext = records.find(record => Object.keys(record.pricingSelector).length > 0)!;
+  assertEquals(base.metrics, [
+    { metric: 'input_tokens', quantity: '22000', unitPrice: '0.0000001' },
+    { metric: 'input_cache_read_tokens', quantity: '200000', unitPrice: '0.00000001' },
+    { metric: 'input_cache_write_tokens', quantity: '50000', unitPrice: '0.000000125' },
+  ]);
+  assertEquals(longContext.pricingSelector, { inputTokens: { operator: 'gt', value: 272000 } });
+  assertEquals(longContext.metrics, [
+    { metric: 'input_tokens', quantity: '22001', unitPrice: '0.0000002' },
+    { metric: 'input_cache_read_tokens', quantity: '200000', unitPrice: '0.00000002' },
+    { metric: 'input_cache_write_tokens', quantity: '50000', unitPrice: '0.00000025' },
+  ]);
+  assertEquals(dumpStubs.stored.map(entry => ({
+    inputTokens: entry.record.meta.inputTokens,
+    outputTokens: entry.record.meta.outputTokens,
+  })), [
+    { inputTokens: 272000, outputTokens: null },
+    { inputTokens: 272001, outputTokens: null },
+  ]);
+});
+
+test('/v1/decisions rejects upstream usage whose cache counts exceed input_tokens', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveDecisionUpstream(repo, { protocol: 'openai-decisions' });
+
+  await withMockedFetch(
+    async () => jsonResponse({
+      model: 'gpt-6-luna',
+      answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
+      usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 80, cache_write_tokens: 30 }, output_tokens: 0 },
+    }),
     async () => {
       const response = await requestAppWithWarmModels('/v1/decisions', {
         method: 'POST',

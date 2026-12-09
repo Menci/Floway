@@ -46,7 +46,19 @@ describe('a new user without a group', () => {
     renderInApp(<OutcomeToastProvider><UserDialog mode="create" actorId={1} groups={[]} onOpenChange={vi.fn()} onSaved={vi.fn(async () => {})} open /></OutcomeToastProvider>);
     const warning = () => screen.queryByText(i18n.t('directory.users.createdWithoutAccess'));
     expect(warning()).not.toBeNull();
+    expect(screen.queryByText(/default api key/i)).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: i18n.t('directory.users.form.administrator') })); });
     expect(warning()).toBeNull();
+  });
+
+  it('hides the username hint while a username validation error is shown', async () => {
+    renderInApp(<OutcomeToastProvider><UserDialog mode="create" actorId={1} groups={[]} onOpenChange={vi.fn()} onSaved={vi.fn(async () => {})} open /></OutcomeToastProvider>);
+    expect(screen.getByText(i18n.t('directory.users.form.usernameHint'))).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(i18n.t('directory.users.form.username')), { target: { value: 'invalid user!' } });
+      screen.getByRole('button', { name: i18n.t('directory.users.actions.create') }).click();
+    });
+    expect(screen.getByText(i18n.t('directory.users.validation.username'))).toBeTruthy();
+    expect(screen.queryByText(i18n.t('directory.users.form.usernameHint'))).toBeNull();
   });
 });

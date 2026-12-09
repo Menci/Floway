@@ -25,13 +25,15 @@ const baseUpstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 
   updatedAt: '2026-09-01T00:00:00.000Z',
   config: overrides.kind === 'azure'
     ? { endpoint: 'https://example.openai.azure.com', apiKey: 'az-key' }
-    : {
-        baseUrl: 'https://custom.example.com',
-        apiKey: 'sk-test',
-        endpoints: { openaiChatCompletions: {} },
-        ingressHeadersRules: [],
-        modelsFetch: { enabled: true, authStyle: 'bearer' },
-      },
+    : overrides.kind === 'vertex'
+      ? { projectId: 'my-project', location: 'global', credentials: '{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}' }
+      : {
+          baseUrl: 'https://custom.example.com',
+          apiKey: 'sk-test',
+          endpoints: { openaiChatCompletions: {} },
+          ingressHeadersRules: [],
+          modelsFetch: { enabled: true, authStyle: 'bearer' },
+        },
   state: null,
   flagOverrides: {},
   disabledPublicModelIds: [],
@@ -243,9 +245,10 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
     }));
     await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_net_custom', kind: 'custom', sortOrder: 2 }));
     await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_disabled', kind: 'custom', enabled: false, sortOrder: 3 }));
+    await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_vertex', kind: 'vertex', sortOrder: 4 }));
 
     const t0 = 1_800_000_000_000;
-    for (const id of ['up_azure', 'up_local_custom', 'up_net_custom']) {
+    for (const id of ['up_azure', 'up_local_custom', 'up_net_custom', 'up_vertex']) {
       const stored = (await repo.upstreams.getById(id))!;
       await repo.upstreams.publishModelsRefresh({
         id,
@@ -257,13 +260,14 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
     }
 
     const dueAfterHour = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION, t0 + 60 * 60_000);
-    expect(dueAfterHour.map(c => [c.id, c.requiresNetwork])).toEqual([['up_net_custom', true]]);
+    expect(dueAfterHour.map(c => c.id)).toEqual(['up_net_custom']);
 
     const dueOnBump = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION + 1, t0 + 1_000);
-    expect(dueOnBump.map(c => [c.id, c.requiresNetwork])).toEqual([
-      ['up_azure', false],
-      ['up_local_custom', false],
-      ['up_net_custom', true],
+    expect(dueOnBump.map(c => c.id)).toEqual([
+      'up_azure',
+      'up_local_custom',
+      'up_net_custom',
+      'up_vertex',
     ]);
   });
 });

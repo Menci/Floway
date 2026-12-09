@@ -922,6 +922,7 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       assertEquals(systemOne.kind, 'decision');
       assertEquals(systemOne.endpoints, { decision: {} });
       assertEquals(systemOne.decisionTarget, { protocol: 'typesafe-systemone' });
+      assertEquals(systemOne.pricing !== undefined, true);
 
       const parsedSysOne = parseDecisionRequest('typesafe-systemone', {
         model: 'microsoft-decision-1',
@@ -938,6 +939,7 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
 
       const openaiDec = models.find(model => model.id === 'gpt-6-luna-decisions')!;
       assertEquals(openaiDec.decisionTarget, { protocol: 'openai-decisions' });
+      assertEquals(openaiDec.pricing !== undefined, true);
       const parsedOpenAI = parseDecisionRequest('openai-decisions', {
         model: 'gpt-6-luna-decisions',
         input: 'The API returns 500 on every call.',

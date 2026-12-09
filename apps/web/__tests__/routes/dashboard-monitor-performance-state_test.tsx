@@ -297,4 +297,16 @@ describe('Performance table state', () => {
     expect(modelOrder()).toEqual(after);
     expect(screen.getByRole('columnheader', { name: sort === 'ttft' ? 'TTFT p99' : 'Worst 1% speed' }).getAttribute('aria-sort')).toBe('descending');
   });
+
+  it('places filters, KPIs, chart controls, and chart inside one panel with the breakdown table in a separate panel below', () => {
+    const { container } = renderPage('');
+
+    const panels = [...container.querySelectorAll('.fui-Card')];
+    expect(panels).toHaveLength(2);
+    const [overviewPanel, tablePanel] = panels;
+    expect(overviewPanel!.contains(screen.getByRole('combobox', { name: i18n.t('monitoring.performance.groupBy.label') }))).toBe(true);
+    expect(overviewPanel!.contains(screen.getByRole('radio', { name: 'TTFT' }))).toBe(true);
+    expect(overviewPanel!.contains(screen.getByText(chartTitle({ ttft: 'p95' })))).toBe(true);
+    expect(tablePanel!.contains(screen.getByRole('table', { name: i18n.t('monitoring.performance.groupBy.model') }))).toBe(true);
+  });
 });

@@ -49,4 +49,18 @@ describe('API key upstream limits', () => {
       body: expect.stringContaining('"upstream_ids":null'),
     }));
   });
+
+  it('renders retention rows as plain cards without an in-dialog captured requests link', () => {
+    renderInApp(<OutcomeToastProvider><KeyDialog
+      apiKey={{ ...apiKey, dump_retention_seconds: 3600 }}
+      mode="edit"
+      models={[]}
+      onOpenChange={vi.fn()}
+      onSaved={vi.fn(async () => {})}
+      open
+      upstreams={[]}
+    /></OutcomeToastProvider>);
+
+    expect(screen.queryByRole('link')).toBeNull();
+  });
 });

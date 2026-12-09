@@ -916,7 +916,7 @@ test('envelopes root combinator tool schemas on GenerateContent, unwraps calls, 
       parametersJsonSchema: {
         type: 'object',
         properties: {
-          arguments: tools[0].parameters,
+          arguments: { anyOf: tools[0].parameters.anyOf },
         },
         required: ['arguments'],
         additionalProperties: false,

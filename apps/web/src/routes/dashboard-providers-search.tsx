@@ -1,4 +1,4 @@
-import { ArrowRouting24Regular, EyeOffRegular, EyeRegular, GlobeSearch24Regular } from '@fluentui/react-icons';
+import { ArrowRouting24Regular, DismissRegular, EyeOffRegular, EyeRegular, GlobeSearch24Regular } from '@fluentui/react-icons';
 import type { InferResponseType } from 'hono/client';
 import { useCallback, useMemo, useState } from 'react';
 
@@ -12,6 +12,7 @@ import microsoftIconUrl from '../assets/microsoft-color.svg';
 import tavilyIconUrl from '../assets/tavily-color.svg';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { eligibleSearchUpstreams, servesChatFor } from '../components/search/eligibility';
+import { useDangerTextClass } from '../components/ui/danger';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { EmptyStateLine } from '../components/ui/empty-state';
 import { Dropdown, LISTBOX_POSITIONING } from '../components/ui/fluent-form-controls';
@@ -110,7 +111,7 @@ export default function DashboardProvidersSearch({ loaderData }: Route.Component
     <section className="dashboard-page max-w-[960px]">
       <DashboardPageHeader
         description={t('search.description')}
-        title={t('search.heading')}
+        title={t('search.title')}
       />
 
       {loadError && (
@@ -131,6 +132,7 @@ function SearchSettings({ config, models, upstreams }: {
 }) {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
+  const dangerText = useDangerTextClass();
   const [draft, setDraft] = useState<SearchConfig>(config);
 
   const [saving, setSaving] = useState(false);
@@ -291,7 +293,6 @@ function SearchSettings({ config, models, upstreams }: {
               />}
               disabled={activeOption === undefined || draft.backend === 'disabled'}
               onChange={handleApiKeyChange}
-              placeholder={t('search.apiKeyPlaceholder')}
               revealed={secretVisible}
               value={activeOption?.getApiKey(draft) ?? ''}
             />
@@ -397,9 +398,17 @@ function SearchSettings({ config, models, upstreams }: {
 
       {testResult && (
         <Panel className={PANEL_STACK_CLASS}>
-          <SectionHeader level={2} title={t('search.testResults')} />
+          <SectionHeader
+            actions={<TooltipIconButton
+              icon={<DismissRegular />}
+              label={t('common.dismiss')}
+              onClick={() => setTestResult(null)}
+            />}
+            level={2}
+            title={t('search.testResults')}
+          />
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <StatusBadge tone={testResult.ok ? 'success' : 'danger'}>
               {testResult.ok ? t('search.testBadge.ok') : t('search.testBadge.error')}
             </StatusBadge>
@@ -416,7 +425,7 @@ function SearchSettings({ config, models, upstreams }: {
           {testResult.ok && testResult.results ? (
             testResult.results.length === 0 ? (
               <Text size={200} className="text-fui-fg3">
-                {t('search.testSuccess', { count: 0 })}
+                {t('search.testNoResults')}
               </Text>
             ) : (
               <ul className="m-0 p-0 list-none">
@@ -453,9 +462,14 @@ function SearchSettings({ config, models, upstreams }: {
               </ul>
             )
           ) : !testResult.ok ? (
-            <OutcomeMessageBar onDismiss={() => setTestResult(null)} title={testResult.error.code}>
-              {testResult.error.message}
-            </OutcomeMessageBar>
+            <div className="grid gap-1" role="alert">
+              <Text className={dangerText} size={300} weight="semibold">
+                {testResult.error.code}
+              </Text>
+              <Text className="text-fui-fg2" size={300}>
+                {testResult.error.message}
+              </Text>
+            </div>
           ) : null}
         </Panel>
       )}

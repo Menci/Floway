@@ -6,11 +6,13 @@ import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
 import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
 import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
 import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
+import { vertexUpstreamPlugin } from '@floway-dev/upstream-vertex';
 
 const upstreamPluginsByKind: Record<UpstreamKind, UpstreamPlugin> = {
   copilot: copilotUpstreamPlugin,
   custom: customUpstreamPlugin,
   azure: azureUpstreamPlugin,
+  vertex: vertexUpstreamPlugin,
   chatgpt: chatgptUpstreamPlugin,
   'claude-code': claudeCodeUpstreamPlugin,
   'kimi-code': kimiCodeUpstreamPlugin,
@@ -21,6 +23,7 @@ export const allUpstreamPlugins: readonly UpstreamPlugin[] = [
   copilotUpstreamPlugin,
   customUpstreamPlugin,
   azureUpstreamPlugin,
+  vertexUpstreamPlugin,
   chatgptUpstreamPlugin,
   claudeCodeUpstreamPlugin,
   kimiCodeUpstreamPlugin,

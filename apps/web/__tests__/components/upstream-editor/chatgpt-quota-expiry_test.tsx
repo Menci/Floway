@@ -33,7 +33,7 @@ afterEach(() => vi.useRealTimers());
 const rateLimited = i18n.t('upstreams.signals.rateLimited');
 const rateLimitedUntil = (node: Element | null) =>
   node?.textContent?.startsWith(i18n.t('upstreams.editor.chatgpt.rateLimitedUntil', { time: '' })) ?? false;
-const statusLabel = (key: 'active' | 'heavy', percent?: number) => i18n.t(`upstreams.editor.chatgpt.status.${key}`, { percent });
+const heavyStatus = (percent: number) => i18n.t('upstreams.editor.chatgpt.status.heavy', { percent });
 const remaining = (percent: number) => i18n.t('upstreams.editor.quotaRemainingPercent', { percent });
 
 beforeEach(() => { primeDefaultSession(); });
@@ -74,7 +74,7 @@ describe('ChatGPT projected quota on list and card', () => {
     });
     expect(list.queryByText(rateLimited)).toBeNull();
     expect(card.queryAllByText((_, node) => rateLimitedUntil(node) && node!.children.length === 0)).toHaveLength(0);
-    expect(card.getByText(statusLabel('heavy', 100))).toBeTruthy();
+    expect(card.getByText(heavyStatus(100))).toBeTruthy();
     expect(list.getAllByText('0%').length).toBeGreaterThan(0);
     expect(card.getAllByText(remaining(0)).length).toBeGreaterThan(0);
     expect(projected.chatgpt_quota.premium).toEqual(quota);
@@ -82,7 +82,7 @@ describe('ChatGPT projected quota on list and card', () => {
     const { ratelimited_until: _until, ...unlimited } = quota;
     const fresh = { ...projected, chatgpt_quota: { premium: { ...unlimited, primary_used_percent: 12, secondary_used_percent: 35 } } };
     view.rerender(<><div data-testid="list"><UpstreamSignals record={fresh} /></div><div data-testid="card"><ChatGPTAccountCard record={fresh} /></div></>);
-    expect(card.getByText(statusLabel('active'))).toBeTruthy();
+    expect(card.queryByText(heavyStatus(100))).toBeNull();
     expect(list.getByText('88%')).toBeTruthy();
     expect(card.getByText(remaining(88))).toBeTruthy();
     expect(list.queryByText('0%')).toBeNull();

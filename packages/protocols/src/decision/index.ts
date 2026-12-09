@@ -164,6 +164,16 @@ export interface CanonicalDecisionResponse {
   answers: readonly DecisionAnswer[];
 }
 
+// On OpenAI Decisions, `cachedTokens` and `cacheWriteTokens` are subsets of
+// `inputTokens`.
+// https://developers.openai.com/api/reference/resources/decisions/methods/create
+export interface DecisionUsage {
+  inputTokens?: number;
+  cachedTokens?: number;
+  cacheWriteTokens?: number;
+  outputTokens?: number;
+}
+
 export interface ParsedDecisionRequest {
   model: string;
   request: CanonicalDecisionRequest;

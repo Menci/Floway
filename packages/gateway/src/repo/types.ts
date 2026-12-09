@@ -4,7 +4,7 @@ import type { PerformanceTelemetryContext } from '../data-plane/shared/telemetry
 import type { WebSearchConfig, WebSearchBackendName } from '../shared/web-search-backends.ts';
 import type { AgentSetupRepository } from '@floway-dev/agent-setup';
 import type { AliasSelection, AliasTarget, AnnouncedMetadata, BillingMetric, DecimalString, ModelKind, ModelPrefixConfig, PricingSelector, UserPreferences } from '@floway-dev/protocols/common';
-import type { UpstreamModel, ProxyFallbackEntry, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamModel, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
 
 export interface UpstreamModelsCacheError {
   message: string;
@@ -493,8 +493,6 @@ export interface UpstreamModelsWritePayload {
 export interface DueModelsRefreshCandidate {
   readonly id: string;
   readonly version: number;
-  readonly proxyFallbackList: ProxyFallbackEntry[];
-  readonly requiresNetwork: boolean;
 }
 
 export interface UpstreamInsertInput {

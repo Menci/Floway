@@ -63,6 +63,14 @@ describe('ChatGPT account status', () => {
     const entries = quotaEntries({ daily: { observed_at: PAST, ratelimited_until: FUTURE } }, NOW);
     expect(accountStatus({ kind: 'present', credential }, entries)).toEqual({ tone: 'danger', reason: 'session-terminated', detail: 'revoked' });
   });
+
+  it('returns null for healthy or unobserved accounts and warns on heavy usage', () => {
+    expect(accountStatus(activeLookup, [])).toBeNull();
+    expect(accountStatus(activeLookup, quotaEntries({ daily: { observed_at: PAST, primary_used_percent: 79 } }, NOW))).toBeNull();
+    expect(accountStatus(activeLookup, quotaEntries({ daily: { observed_at: PAST, primary_used_percent: 85 } }, NOW))).toEqual({
+      tone: 'warning', reason: 'heavy', percent: 85,
+    });
+  });
 });
 
 describe('ChatGPT credential lookup without an account id', () => {

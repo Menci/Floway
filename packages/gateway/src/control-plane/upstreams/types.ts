@@ -42,6 +42,10 @@ import type {
   OllamaUpstreamConfig as StoredOllamaUpstreamConfig,
   OllamaUpstreamState as StoredOllamaUpstreamState,
 } from '@floway-dev/upstream-ollama';
+import type {
+  VertexUpstreamConfig as StoredVertexUpstreamConfig,
+  VertexUpstreamState as StoredVertexUpstreamState,
+} from '@floway-dev/upstream-vertex';
 
 export type { ClaudeCodeQuotaWindow, ChatGPTQuotaSnapshot, ChatGPTQuotaSnapshotMap, ChatGPTRateLimitResetCredit, ChatGPTRateLimitResetCredits, CustomModelsFetch, ProxyFallbackEntry };
 export type { UpstreamModelsFailureResponse } from '@floway-dev/upstream';
@@ -60,6 +64,15 @@ export type AzureUpstreamConfig = Omit<StoredAzureUpstreamConfig, 'apiKey'> & {
   apiKey?: string;
   apiKeySet?: boolean;
 };
+
+export type VertexUpstreamConfig = Omit<StoredVertexUpstreamConfig, 'credentials'> & {
+  credentials?: string;
+  credentialsSet?: boolean;
+};
+
+export interface VertexUpstreamState {
+  accessToken: { expiresAt: number } | null;
+}
 
 export type CopilotUser = StoredCopilotUpstreamConfig['user'];
 
@@ -149,6 +162,7 @@ interface SerializedUpstreamRecordBase {
 
 type RedactedCustomConfig = CustomConfigFields & { apiKeySet: boolean };
 type RedactedAzureConfig = Omit<StoredAzureUpstreamConfig, 'apiKey'> & { apiKeySet: boolean };
+type RedactedVertexConfig = Omit<StoredVertexUpstreamConfig, 'credentials'> & { credentialsSet: boolean };
 type RedactedCopilotConfig = Omit<StoredCopilotUpstreamConfig, 'githubToken'> & { githubTokenSet: boolean };
 type RedactedKimiCodeConfig = Omit<StoredKimiCodeUpstreamConfig, 'apiKey'> & { apiKeySet: boolean };
 type RedactedOllamaConfig = Omit<StoredOllamaUpstreamConfig, 'apiKey'> & { apiKeySet: boolean };
@@ -171,6 +185,7 @@ type RedactedClaudeCodeCredential = Pick<
 export type RedactedSerializedUpstreamRecord =
   | (SerializedUpstreamRecordBase & { kind: 'custom'; config: RedactedCustomConfig; manual_models: UpstreamModelConfig[]; state: null })
   | (SerializedUpstreamRecordBase & { kind: 'azure'; config: RedactedAzureConfig; manual_models: UpstreamModelConfig[]; state: null })
+  | (SerializedUpstreamRecordBase & { kind: 'vertex'; config: RedactedVertexConfig; manual_models: UpstreamModelConfig[]; state: VertexUpstreamState | null })
   | (SerializedUpstreamRecordBase & { kind: 'copilot'; config: RedactedCopilotConfig; state: CopilotUpstreamState | null })
   | (SerializedUpstreamRecordBase & { kind: 'chatgpt'; config: StoredChatGPTUpstreamConfig; state: { accounts: RedactedChatGPTCredential[] } })
   | (SerializedUpstreamRecordBase & { kind: 'claude-code'; config: StoredClaudeCodeUpstreamConfig; state: { accounts: RedactedClaudeCodeCredential[] } })
@@ -180,6 +195,7 @@ export type RedactedSerializedUpstreamRecord =
 export type FullSerializedUpstreamRecord =
   | (SerializedUpstreamRecordBase & { kind: 'custom'; config: StoredCustomUpstreamConfig; manual_models: UpstreamModelConfig[]; state: null })
   | (SerializedUpstreamRecordBase & { kind: 'azure'; config: StoredAzureUpstreamConfig; manual_models: UpstreamModelConfig[]; state: null })
+  | (SerializedUpstreamRecordBase & { kind: 'vertex'; config: StoredVertexUpstreamConfig; manual_models: UpstreamModelConfig[]; state: StoredVertexUpstreamState | null })
   | (SerializedUpstreamRecordBase & { kind: 'copilot'; config: StoredCopilotUpstreamConfig; state: StoredCopilotUpstreamState | null })
   | (SerializedUpstreamRecordBase & { kind: 'chatgpt'; config: StoredChatGPTUpstreamConfig; state: StoredChatGPTUpstreamState })
   | (SerializedUpstreamRecordBase & { kind: 'claude-code'; config: StoredClaudeCodeUpstreamConfig; state: StoredClaudeCodeUpstreamState })
@@ -193,6 +209,7 @@ type BlueprintUpstreamRecordBase = Omit<SerializedUpstreamRecordBase, 'hue'>;
 export type BlueprintSerializedUpstreamRecord =
   | (BlueprintUpstreamRecordBase & { kind: 'custom'; config: StoredCustomUpstreamConfig; manual_models: UpstreamModelConfig[]; state: null })
   | (BlueprintUpstreamRecordBase & { kind: 'azure'; config: StoredAzureUpstreamConfig; manual_models: UpstreamModelConfig[]; state: null })
+  | (BlueprintUpstreamRecordBase & { kind: 'vertex'; config: StoredVertexUpstreamConfig; manual_models: UpstreamModelConfig[]; state: null })
   | (BlueprintUpstreamRecordBase & { kind: 'copilot'; config: StoredCopilotUpstreamConfig; state: null })
   | (BlueprintUpstreamRecordBase & { kind: 'chatgpt'; config: { accounts: ChatGPTAccountIdentity[] }; state: { accounts: ChatGPTAccountCredential[] } })
   | (BlueprintUpstreamRecordBase & { kind: 'claude-code'; config: { accounts: ClaudeCodeAccountIdentity[] }; state: { accounts: ClaudeCodeAccountCredential[] } })
@@ -222,6 +239,7 @@ interface DashboardUpstreamRecordBase extends SerializedUpstreamRecordBase {
 export type UpstreamRecord =
   | (DashboardUpstreamRecordBase & { kind: 'custom'; config: CustomUpstreamConfig; manual_models: UpstreamModelConfig[]; state: null })
   | (DashboardUpstreamRecordBase & { kind: 'azure'; config: AzureUpstreamConfig; manual_models: UpstreamModelConfig[]; state: null })
+  | (DashboardUpstreamRecordBase & { kind: 'vertex'; config: VertexUpstreamConfig; manual_models: UpstreamModelConfig[]; state: VertexUpstreamState | StoredVertexUpstreamState | null })
   | (DashboardUpstreamRecordBase & { kind: 'copilot'; config: CopilotUpstreamConfig; state: CopilotUpstreamState | StoredCopilotUpstreamState | null })
   | (DashboardUpstreamRecordBase & { kind: 'chatgpt'; config: ChatGPTUpstreamConfig; state: ChatGPTUpstreamState; chatgpt_quota?: ChatGPTQuotaSnapshotMap | null })
   | (DashboardUpstreamRecordBase & { kind: 'claude-code'; config: ClaudeCodeUpstreamConfig; state: ClaudeCodeUpstreamState })

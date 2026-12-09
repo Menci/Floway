@@ -90,6 +90,7 @@ const projectList = [
   './packages/upstream-custom/tsconfig.json',
   './packages/upstream-kimi-code/tsconfig.json',
   './packages/upstream-ollama/tsconfig.json',
+  './packages/upstream-vertex/tsconfig.json',
   './tools/tsconfig.json',
 ];
 

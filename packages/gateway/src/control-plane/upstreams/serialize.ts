@@ -12,6 +12,7 @@ import { assertCopilotUpstreamRecord, assertCopilotUpstreamState } from '@floway
 import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
 import { assertKimiCodeUpstreamRecord, readKimiCodeUpstreamState } from '@floway-dev/upstream-kimi-code';
 import { assertOllamaUpstreamRecord, readOllamaUpstreamState } from '@floway-dev/upstream-ollama';
+import { assertVertexUpstreamRecord, readVertexUpstreamState } from '@floway-dev/upstream-vertex';
 
 export type { FullSerializedUpstreamRecord } from './types.ts';
 
@@ -74,6 +75,20 @@ export const upstreamRecordToJson = (
       config: { endpoint: config.endpoint, apiKeySet: hasSecret(config.apiKey) },
       manual_models: clone([...manualModels]),
       state: stateless(upstream),
+    };
+  }
+  case 'vertex': {
+    const { config } = assertVertexUpstreamRecord(upstream);
+    const parsedState = upstream.state === null ? null : readVertexUpstreamState(upstream.state);
+    const state = parsedState === null
+      ? null
+      : { accessToken: parsedState.accessToken === null ? null : { expiresAt: parsedState.accessToken.expiresAt } };
+    return {
+      ...base,
+      kind: 'vertex',
+      config: { projectId: config.projectId, location: config.location, credentialsSet: hasSecret(config.credentials) },
+      manual_models: clone([...manualModels]),
+      state,
     };
   }
   case 'copilot': {
@@ -171,6 +186,16 @@ export const upstreamRecordToFullJson = (
     const record = assertAzureUpstreamRecord(upstream);
     return { ...base, kind: 'azure', config: clone(record.config), manual_models: clone([...manualModels]), state: stateless(upstream) };
   }
+  case 'vertex': {
+    const record = assertVertexUpstreamRecord(upstream);
+    return {
+      ...base,
+      kind: 'vertex',
+      config: clone(record.config),
+      manual_models: clone([...manualModels]),
+      state: upstream.state === null ? null : readVertexUpstreamState(upstream.state),
+    };
+  }
   case 'copilot': {
     const record = assertCopilotUpstreamRecord(upstream);
     if (record.state !== null) assertCopilotUpstreamState(record.state);
@@ -225,6 +250,10 @@ export const blueprintUpstreamRecord = (kind: UpstreamKind): BlueprintSerialized
     return { ...base, kind, config: { baseUrl: '', apiKey: '', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [], modelsFetch: { enabled: true, authStyle: 'bearer' } }, manual_models: [], state: null };
   case 'azure':
     return { ...base, kind, config: { endpoint: '', apiKey: '' }, manual_models: [], state: null };
+  case 'vertex':
+    // Global is the endpoint Google recommends for availability.
+    // https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed#global-multi-region-and-regional-endpoints
+    return { ...base, kind, config: { projectId: '', location: 'global', credentials: '' }, manual_models: [], state: null };
   case 'chatgpt':
     return { ...base, kind, config: { accounts: [] }, state: { accounts: [] } };
   case 'claude-code':

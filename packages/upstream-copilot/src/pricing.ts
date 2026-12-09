@@ -56,6 +56,11 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
     ),
   )],
   ['claude-haiku-4-5', tokenBasePricing({ input_tokens: '1', input_cache_read_tokens: '0.1', input_cache_write_tokens: '1.25', output_tokens: '5' })],
+  // Copilot's billing card lists Fable 5.2 GA at Anthropic's standard $8/$40
+  // rates with 0.025× cache reads and no separate Fast lane.
+  // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
+  // https://platform.claude.com/docs/en/models/fable-5-2/overview
+  ['claude-fable-5-2', tokenBasePricing({ input_tokens: '8', input_cache_read_tokens: '0.2', input_cache_write_tokens: '10', output_tokens: '40' })],
   // Fable 5.1 keeps Fable 5's input/output rates and cuts cache reads to
   // 0.025×. GitHub lists no separate Fast lane.
   // https://github.blog/changelog/2026-09-01-claude-fable-5-1-generally-available-in-github-copilot
@@ -142,6 +147,18 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
     tokenPricingEntry({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25', output_tokens: '0.75' }, { inputTokens: { operator: 'gt', value: 272000 } }),
     tokenPricingEntry({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25', output_tokens: '1' }, { serviceTier: 'priority' }),
     tokenPricingEntry({ input_tokens: '0.4', input_cache_read_tokens: '0.04', input_cache_write_tokens: '0.5', output_tokens: '1.5' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
+  )],
+  // Copilot serves OpenAI's Decisions endpoint under `gpt-6-luna-decisions`
+  // while GitHub's billing page lists only chat `gpt-6-luna`. OpenAI bills
+  // Decisions at GPT-6 Luna's standard input and prompt-caching rates across
+  // both context bands (30m cache writes only; Decisions has no service_tier
+  // lane) and does not charge for output tokens.
+  // https://developers.openai.com/api/docs/guides/decisions#pricing-and-availability
+  // https://developers.openai.com/api/docs/pricing
+  // https://developers.openai.com/api/reference/resources/decisions/methods/create
+  ['gpt-6-luna-decisions', modelPricing(
+    tokenPricingEntry({ input_tokens: '0.1', input_cache_read_tokens: '0.01', input_cache_write_tokens: '0.125' }),
+    tokenPricingEntry({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25' }, { inputTokens: { operator: 'gt', value: 272000 } }),
   )],
   // GPT-5.6 Sol, and the lane Copilot publishes as the separate raw variant
   // `gpt-5.6-sol-fast` and this table reaches through the merged public id.
@@ -291,14 +308,23 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://github.com/microsoft/vscode/blob/5582533430f001c356c9eb45d2de5faae08e7481/src/vs/platform/agentHost/common/agentModelPricing.ts
   ['mai-code-1.1-flash', tokenBasePricing({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25', output_tokens: '1.2' })],
   [/^mai-code-1-flash/, tokenBasePricing({ input_tokens: '0.75', input_cache_read_tokens: '0.075', output_tokens: '4.5' })],
-  // MAI-Code-2.x1 is preview-gated to Business and Enterprise and quotes a
-  // cache-read rate but no cache-write rate, so the entry carries the metrics
-  // Copilot actually prices. MAI-Code-2-Flash quotes zero across every metric,
-  // and microsoft-decision-1 has no token metrics at all: like
-  // `trajectory-compaction` below, neither gets a rule, because a promotional
-  // zero is Copilot's charge rather than a rate these entries can record.
-  // https://github.com/microsoft/vscode/blob/5582533430f001c356c9eb45d2de5faae08e7481/src/vs/platform/agentHost/common/agentModelPricing.ts
-  ['mai-code-2', tokenBasePricing({ input_tokens: '1', input_cache_read_tokens: '0.05', output_tokens: '5' })],
+  // MAI Code 2 and MAI Code 2 Flash reached GA on 2026-11-17 at half-price
+  // launch promotional rates through 2027-05-17, doubling on 2027-05-17
+  // ($1.00/$0.05/$5.00 and $0.10/$0.01/$0.50 respectively) — recheck both
+  // after that date. Neither quotes a cache-write rate or a long-context band.
+  // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
+  // https://microsoft.ai/news/introducing-mai-code-2-and-mai-code-2-flash/
+  // https://github.com/anomalyco/models.dev/blob/cd2f97fc0f772de252385285a3118a8ff170df12/providers/github-copilot/models/mai-code-2.toml
+  // https://github.com/anomalyco/models.dev/blob/d6f89810f3c6e55bc21b7aeb72fbe5819df598b2/providers/github-copilot/models/mai-code-2-flash.toml
+  ['mai-code-2', tokenBasePricing({ input_tokens: '0.5', input_cache_read_tokens: '0.025', output_tokens: '2.5' })],
+  ['mai-code-2-flash', tokenBasePricing({ input_tokens: '0.05', input_cache_read_tokens: '0.005', output_tokens: '0.25' })],
+  // Copilot's catalog omits token metrics for Microsoft-Decision-1 and
+  // GitHub's billing page does not list it. Microsoft sells the model in
+  // Foundry at a single Global Standard input rate of $0.042 / 1M tokens
+  // with output tokens included at no charge and no separate cache meter.
+  // https://prices.azure.com/api/retail/prices?$filter=productName%20eq%20%27Microsoft%20Decision%20Models%27
+  // https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/introducing-microsoft-decision-1-1-build-faster-more-efficient-ai-applications-w/4573877
+  ['microsoft-decision-1', tokenBasePricing({ input_tokens: '0.042' })],
   // GPT Image 2.5 Flare is a preview-gated image model. OpenAI bills its text
   // and image input separately and prices output only in image tokens; the
   // cached image rate has no `BILLING_METRICS` member, so the entry records

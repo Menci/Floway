@@ -16,6 +16,7 @@ import { EditorIconButton, useUiTextEditorPortal } from './editor-icon-button';
 import { useEditorTranslation } from './use-editor-t';
 import { fluentComponents } from '../../fluent';
 import { supportedLanguages } from '../../i18n/languages';
+import { UiTextImportError, type UiTextImportErrorCode } from '../../i18n/ui-text-editor/core/engine';
 import { isInsideUiTextEditor } from '../../i18n/ui-text-editor/dom-registry';
 import { getAltKeyLabel } from '../../i18n/ui-text-editor/mirror';
 import {
@@ -31,6 +32,13 @@ import { useCopyToClipboard } from '../ui/use-copy-to-clipboard';
 const { Button, Popover, PopoverSurface, PopoverTrigger, Text, Tooltip } = fluentComponents;
 
 const MAX_HISTORY_PREVIEW_ROWS = 2;
+
+const IMPORT_ERROR_KEYS = {
+  notInitialized: 'common.uiTextEditor.importNotReady',
+  invalidSyntax: 'common.uiTextEditor.importInvalidJson',
+  invalidFormat: 'common.uiTextEditor.importInvalidFormat',
+  unsupportedVersion: 'common.uiTextEditor.importUnsupportedVersion',
+} as const satisfies Record<UiTextImportErrorCode, string>;
 
 interface PreviewSegment {
   id: string;
@@ -378,9 +386,11 @@ export function EditsPanel({
         setShowHistory(false);
       }
     } catch (error) {
-      setErrorNotice(t('common.uiTextEditor.importError', {
-        message: error instanceof Error ? error.message : String(error),
-      }));
+      if (error instanceof UiTextImportError) {
+        setErrorNotice(t(IMPORT_ERROR_KEYS[error.code]));
+        return;
+      }
+      throw error;
     }
   };
 

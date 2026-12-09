@@ -9,10 +9,18 @@ import { useLocation, type NavigateOptions } from 'react-router';
 // reads it is the render after the commit, and that also answers the back
 // button, since returning to an entry reached by a page change is itself one.
 const PAGE_CHANGE = 'flowayPageChange';
+const RESTORE_SCROLL = 'flowayRestoreScroll';
 export const pageNavigation = { state: { [PAGE_CHANGE]: true } } as const;
+// An in-app back link pushes a new entry rather than popping history, so it
+// carries its own mark to tell the destination page frame to restore the
+// scroll position the user left on that route.
+export const backNavigation = { state: { [PAGE_CHANGE]: true, [RESTORE_SCROLL]: true } } as const;
 
 export const isPageChange = (state: unknown): boolean =>
   typeof state === 'object' && state !== null && PAGE_CHANGE in state;
+
+export const shouldRestoreScroll = (state: unknown): boolean =>
+  typeof state === 'object' && state !== null && RESTORE_SCROLL in state;
 
 // The options a page replaces its own history entry with -- restating its query
 // string, or standing in the URL of the record it just created. An entry

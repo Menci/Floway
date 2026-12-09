@@ -49,6 +49,3 @@ const normalizeColos = (colos: readonly string[] | undefined): string[] | undefi
 // we don't defend the "empty means all colos" interpretation here.
 export const entryMatchesColo = (entry: ProxyFallbackEntry, currentColo: string | null): boolean =>
   entry.colos === undefined || (currentColo !== null && entry.colos.includes(currentColo));
-
-export const hasLocationIndependentEgress = (entries: readonly ProxyFallbackEntry[]): boolean =>
-  entries.length === 0 || entries.some(entry => entry.colos === undefined);

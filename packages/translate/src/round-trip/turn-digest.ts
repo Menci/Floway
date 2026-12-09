@@ -1,5 +1,5 @@
 import { hashRoundTripContent } from './hash.ts';
-import { isSupportedSidecarVersion, type RoundTripSidecarVersion } from './sidecar.ts';
+import { isSupportedSidecarVersion, ROUND_TRIP_SIDECAR_VERSION, type RoundTripSidecarVersion } from './sidecar.ts';
 import type { IRJSONObject, IRJSONValue } from '../ir/common/json.ts';
 
 export type RoundTripTurnDigest = Uint8Array;
@@ -32,15 +32,15 @@ export const verifyRoundTripTurnDigest = async (material: IRJSONValue, sourceTur
   return digest.length === sourceTurnDigest.length && digest.every((byte, index) => byte === sourceTurnDigest[index]);
 };
 
-export type TurnDigestMaterialProjector<Turn> = (turn: Turn) => IRJSONValue;
+export type TurnDigestMaterialProjector<Turn> = (turn: Turn, version: RoundTripSidecarVersion) => IRJSONValue;
 
 /** Protocols provide native digest material; the shared digest format owns version selection. */
 export const createTurnDigestComputer = <Turn>(
   materialOf: TurnDigestMaterialProjector<Turn>,
-): (turn: Turn) => Promise<RoundTripTurnDigest> => turn => computeRoundTripTurnDigest(materialOf(turn));
+): (turn: Turn) => Promise<RoundTripTurnDigest> => turn => computeRoundTripTurnDigest(materialOf(turn, ROUND_TRIP_SIDECAR_VERSION));
 
 export const createTurnDigestVerifier = <Turn>(
-  materialOf: (turn: Turn, version: RoundTripSidecarVersion) => IRJSONValue,
+  materialOf: TurnDigestMaterialProjector<Turn>,
 ): (turn: Turn, sourceTurnDigest: RoundTripTurnDigest, version: number) => Promise<boolean> => (turn, sourceTurnDigest, version) =>
   isSupportedSidecarVersion(version)
     ? verifyRoundTripTurnDigest(materialOf(turn, version), sourceTurnDigest)

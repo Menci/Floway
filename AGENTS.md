@@ -77,4 +77,5 @@
 | Package | `packages/upstream-custom` | Integrates OpenAI-compatible upstreams. |
 | Package | `packages/upstream-kimi-code` | Integrates Kimi Code subscriptions. |
 | Package | `packages/upstream-ollama` | Integrates Ollama. |
+| Package | `packages/upstream-vertex` | Integrates Google Vertex AI. |
 | Package | `tools` | Provides repository operation tooling. |

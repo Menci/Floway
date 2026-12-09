@@ -26,14 +26,39 @@ const backup = (overrides: Record<string, unknown> = {}) => JSON.stringify({
 });
 
 describe('backup file validation', () => {
+  it('classifies invalid JSON as invalidJson', () => {
+    expect(parseBackupFile('{not valid json')).toEqual({ ok: false, kind: 'invalidJson' });
+  });
+
+  it('classifies mismatched numeric backup versions as unsupportedVersion', () => {
+    expect(parseBackupFile(backup({ version: BACKUP_FILE_VERSION - 1 }))).toEqual({
+      ok: false,
+      kind: 'unsupportedVersion',
+      found: BACKUP_FILE_VERSION - 1,
+      expected: BACKUP_FILE_VERSION,
+    });
+  });
+
   it('rejects unknown fields instead of stripping them', () => {
-    expect(parseBackupFile(backup({ typo: true })).ok).toBe(false);
-    expect(parseBackupFile(backup({ data: { ...data, typo: [] } })).ok).toBe(false);
+    expect(parseBackupFile(backup({ typo: true }))).toEqual({ ok: false, kind: 'invalidStructure' });
+    expect(parseBackupFile(backup({ data: { ...data, typo: [] } }))).toEqual({
+      ok: false,
+      kind: 'invalidStructure',
+      details: 'data',
+    });
   });
 
   it('keeps performance presence synchronized with its flag', () => {
-    expect(parseBackupFile(backup({ data: { ...data, performance: [] } })).ok).toBe(false);
-    expect(parseBackupFile(backup({ data: { ...data, performanceIncluded: true } })).ok).toBe(false);
+    expect(parseBackupFile(backup({ data: { ...data, performance: [] } }))).toEqual({
+      ok: false,
+      kind: 'invalidStructure',
+      details: 'data.performance',
+    });
+    expect(parseBackupFile(backup({ data: { ...data, performanceIncluded: true } }))).toEqual({
+      ok: false,
+      kind: 'invalidStructure',
+      details: 'data.performance',
+    });
     expect(parseBackupFile(backup({ data: { ...data, performanceIncluded: true, performance: [] } })).ok).toBe(true);
   });
 });

@@ -7,6 +7,8 @@ describe('Agent Setup snippets', () => {
     const config = { model: null, reasoningEffort: null };
     const unix = buildAgentCodexSnippet('https://floway.example', config, 'unix');
     const windows = buildAgentCodexSnippet('https://floway.example', config, 'windows');
+    expect(unix).toContain('model_catalog_url = "https://floway.example/azure-api.codex/models"');
+    expect(windows).toContain('model_catalog_url = "https://floway.example/azure-api.codex/models"');
     expect(unix).toContain('command = "sh"');
     expect(unix).not.toContain('powershell');
     expect(windows).toContain('command = "powershell"');

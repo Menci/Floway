@@ -112,7 +112,6 @@ export function LoginForm() {
                 autoComplete="username"
                 autoFocus
                 disabled={isSubmitting}
-                placeholder={t('auth.login.usernamePlaceholder')}
               />
             </Field>
           )}
@@ -131,7 +130,6 @@ export function LoginForm() {
                 {...field}
                 autoComplete="current-password"
                 disabled={isSubmitting}
-                placeholder={t('auth.login.passwordPlaceholder')}
                 type="password"
               />
             </Field>

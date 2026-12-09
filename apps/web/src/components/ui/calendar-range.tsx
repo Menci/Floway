@@ -4,12 +4,39 @@ import { CalendarNavigationIcon } from './calendar-navigation-icon';
 import { useTranslation } from '../../i18n/translation';
 import { calendarDate, parseCalendarDate } from '../../lib/calendar-date';
 import { formatDate, numericDate } from '../../lib/format-time';
+import { prefersReducedMotion } from '../../lib/reduced-motion';
 import { useLocale } from '../../lib/use-locale';
-import { RANGE_CELL_BORDER, RANGE_CELL_STROKE, RANGE_CELL_SIZE, RANGE_CONTENT_SIZE, RANGE_DRILL_EASING, RANGE_DRILL_MS, RANGE_DRILL_OUT_MS, RANGE_HEADER_FADE_MS, RANGE_LARGE_COLUMNS, RANGE_NAVIGATION_MS, RANGE_SNAPSHOT_MS, rangeNavigationFrames } from '../../winui/calendar-range';
+import {
+  CALENDAR_DRILL_IN_MS,
+  CALENDAR_DRILL_OUT_MS,
+  CALENDAR_DRILL_SCALE_DOWN,
+  CALENDAR_DRILL_SCALE_UP,
+  RANGE_CELL_BORDER,
+  RANGE_CELL_SIZE,
+  RANGE_CELL_STROKE,
+  RANGE_CONTENT_SIZE,
+  RANGE_LARGE_COLUMNS,
+} from '../../winui/calendar-range';
+import {
+  CONTROL_FAST_ANIMATION_MS,
+  CONTROL_FAST_OUT_SLOW_IN_EASING,
+  CONTROL_NORMAL_ANIMATION_MS,
+} from '../../winui/motion';
 
 export interface CalendarRangeSelection { start: string | null; end: string | null }
 type Mode = 'month' | 'year' | 'decade' | 'century';
+type CalendarMotion =
+  | { kind: 'navigate'; direction: number }
+  | { kind: 'drill'; direction: 'up' | 'down' };
 const modes: Mode[] = ['month', 'year', 'decade', 'century'];
+
+const syncStartTime = (...batch: (Animation | undefined)[]) => {
+  const startTime = document.timeline?.currentTime;
+  if (startTime === null || startTime === undefined) return;
+  for (const animation of batch) {
+    if (animation) animation.startTime = startTime;
+  }
+};
 // SfCalendarDateRangePicker's default bounds and NavigatorState range selection.
 // https://www.nuget.org/packages/Syncfusion.Calendar.WinUI/35.1.39
 const MIN_DATE = '1920-01-01';
@@ -44,15 +71,15 @@ export function CalendarRange({ autoFocus = false, displayDate, onChange, value 
   const drillSnapshotsRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLButtonElement>(null);
   const focusAfterChange = useRef(autoFocus);
-  const motion = useRef<{ kind: 'navigate' | 'up' | 'down'; direction: number } | null>(null);
+  const motion = useRef<CalendarMotion | null>(null);
   const snapshot = useRef<HTMLElement | null>(null);
-  // Native grid slides remain available during view drills and inherit their
-  // opacity/scale; keep the two animation scopes and snapshot hosts independent.
-  // https://www.nuget.org/packages/Syncfusion.Calendar.WinUI/35.1.39
-  const animations = useRef<{ navigation: Animation[]; drill: Animation[]; header: Animation[] }>({ navigation: [], drill: [], header: [] });
-  const cancelAnimations = (kind: keyof typeof animations.current) => {
-    animations.current[kind].forEach(animation => animation.cancel());
-    animations.current[kind] = [];
+  const animations = useRef<Animation[]>([]);
+  const cancelAnimations = () => {
+    animations.current.forEach(animation => animation.cancel());
+    animations.current = [];
+    navigationSnapshotsRef.current?.replaceChildren();
+    drillSnapshotsRef.current?.replaceChildren();
+    snapshot.current = null;
   };
   const start = scope(mode, date);
   const end = scopeEnd(mode, start);
@@ -66,18 +93,14 @@ export function CalendarRange({ autoFocus = false, displayDate, onChange, value 
     : mode === 'year' ? date.getFullYear().toLocaleString(locale, { useGrouping: false }) : `${start.getFullYear()} - ${end.getFullYear()}`;
 
   const transitionTo = (nextMode: Mode, nextDate: Date, nextFocus: string, transferFocus: boolean) => {
-    const kind = nextMode === mode ? 'navigate' : modes.indexOf(nextMode) > modes.indexOf(mode) ? 'up' : 'down';
+    const nextMotion: CalendarMotion = nextMode === mode
+      ? { kind: 'navigate', direction: nextDate.getTime() < date.getTime() ? -1 : 1 }
+      : { kind: 'drill', direction: modes.indexOf(nextMode) > modes.indexOf(mode) ? 'up' : 'down' };
     const root = panelRef.current;
-    const host = kind === 'navigate' ? navigationSnapshotsRef.current : drillSnapshotsRef.current;
+    const host = nextMotion.kind === 'navigate' ? navigationSnapshotsRef.current : drillSnapshotsRef.current;
     if (!root || !host) throw new Error('The range calendar must be mounted');
-    cancelAnimations('navigation');
-    navigationSnapshotsRef.current!.replaceChildren();
-    if (kind !== 'navigate') {
-      cancelAnimations('drill');
-      cancelAnimations('header');
-      drillSnapshotsRef.current!.replaceChildren();
-    }
-    const target = kind === 'navigate' ? root.querySelector<HTMLElement>('.floway-range-grid')! : root;
+    cancelAnimations();
+    const target = nextMotion.kind === 'navigate' ? root.querySelector<HTMLElement>('.floway-range-grid')! : root;
     const copy = target.cloneNode(true) as HTMLElement;
     copy.classList.add('floway-range-snapshot');
     copy.setAttribute('aria-hidden', 'true');
@@ -88,7 +111,7 @@ export function CalendarRange({ autoFocus = false, displayDate, onChange, value 
     copy.style.height = `${target.offsetHeight}px`;
     host.append(copy);
     snapshot.current = copy;
-    motion.current = { kind, direction: nextDate.getTime() < date.getTime() ? -1 : 1 };
+    motion.current = nextMotion;
     focusAfterChange.current = transferFocus || nextMode === 'century';
     setView({ mode: nextMode, date: nextDate, focused: nextFocus });
   };
@@ -113,27 +136,48 @@ export function CalendarRange({ autoFocus = false, displayDate, onChange, value 
     const panel = panelRef.current;
     if (!transition || !old || !panel) return;
     motion.current = null;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { old.remove(); return; }
+    snapshot.current = null;
+    if (prefersReducedMotion()) { old.remove(); return; }
     if (transition.kind === 'navigate') {
       const target = panel.querySelector<HTMLElement>('.floway-range-grid')!;
       const distance = transition.direction * RANGE_CONTENT_SIZE;
-      const outgoing = old.animate(rangeNavigationFrames(distance, false), { duration: RANGE_NAVIGATION_MS, fill: 'both' });
-      const incoming = target.animate(rangeNavigationFrames(distance, true), { duration: RANGE_NAVIGATION_MS, fill: 'both' });
-      const hide = old.animate([{ visibility: 'visible' }, { visibility: 'hidden' }], { duration: 0, delay: RANGE_SNAPSHOT_MS, fill: 'both' });
-      incoming.addEventListener('finish', () => { old.remove(); incoming.cancel(); }, { once: true });
-      animations.current.navigation.push(outgoing, incoming, hide);
-    } else {
-      const headerAnimation = headerRef.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: RANGE_HEADER_FADE_MS, fill: 'both' });
-      if (headerAnimation) animations.current.header.push(headerAnimation);
-      const upward = transition.kind === 'up';
-      const outgoing = old.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: `scale(${upward ? 0.84 : 1.29})` }], { duration: RANGE_DRILL_OUT_MS, easing: RANGE_DRILL_EASING, fill: 'both' });
-      const incoming = panel.animate([{ opacity: 0, transform: `scale(${upward ? 1.29 : 0.84})` }, { opacity: 1, transform: 'scale(1)' }], { duration: RANGE_DRILL_MS - RANGE_DRILL_OUT_MS, delay: RANGE_DRILL_OUT_MS, easing: RANGE_DRILL_EASING, fill: 'both' });
+      const outgoing = old.animate(
+        [{ transform: 'translateX(0px)' }, { transform: `translateX(${-distance}px)` }],
+        { duration: CONTROL_NORMAL_ANIMATION_MS, easing: CONTROL_FAST_OUT_SLOW_IN_EASING, fill: 'forwards' },
+      );
+      const incoming = target.animate(
+        [{ transform: `translateX(${distance}px)` }, { transform: 'translateX(0px)' }],
+        { duration: CONTROL_NORMAL_ANIMATION_MS, easing: CONTROL_FAST_OUT_SLOW_IN_EASING, fill: 'none' },
+      );
+      syncStartTime(outgoing, incoming);
       outgoing.addEventListener('finish', () => old.remove(), { once: true });
-      incoming.addEventListener('finish', () => incoming.cancel(), { once: true });
-      animations.current.drill.push(outgoing, incoming);
+      animations.current.push(outgoing, incoming);
+    } else {
+      const upward = transition.direction === 'up';
+      const outgoingScale = upward ? CALENDAR_DRILL_SCALE_DOWN : CALENDAR_DRILL_SCALE_UP;
+      const incomingScale = upward ? CALENDAR_DRILL_SCALE_UP : CALENDAR_DRILL_SCALE_DOWN;
+      const outgoing = old.animate(
+        [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: `scale(${outgoingScale})` }],
+        { duration: CALENDAR_DRILL_OUT_MS, easing: CONTROL_FAST_OUT_SLOW_IN_EASING, fill: 'forwards' },
+      );
+      const incoming = panel.animate(
+        [{ opacity: 0, transform: `scale(${incomingScale})` }, { opacity: 1, transform: 'scale(1)' }],
+        { duration: CALENDAR_DRILL_IN_MS, delay: CALENDAR_DRILL_OUT_MS, easing: CONTROL_FAST_OUT_SLOW_IN_EASING, fill: 'backwards' },
+      );
+      const headerAnimation = headerRef.current?.animate(
+        [{ opacity: 0 }, { opacity: 1 }],
+        { duration: CONTROL_FAST_ANIMATION_MS, easing: 'linear', fill: 'none' },
+      );
+      syncStartTime(outgoing, incoming, headerAnimation);
+      outgoing.addEventListener('finish', () => old.remove(), { once: true });
+      animations.current.push(outgoing, incoming);
+      if (headerAnimation) animations.current.push(headerAnimation);
     }
   }, [view, focusKey]);
-  useLayoutEffect(() => () => Object.values(animations.current).flat().forEach(animation => animation.cancel()), []);
+  useLayoutEffect(() => () => {
+    animations.current.forEach(animation => animation.cancel());
+    animations.current = [];
+  }, []);
   const clampDate = (date: Date) => parseCalendarDate(calendarDate(date) < MIN_DATE ? MIN_DATE : calendarDate(date) > MAX_DATE ? MAX_DATE : calendarDate(date));
   const addMonths = (date: Date, count: number) => {
     const month = dateAt(date.getFullYear(), date.getMonth() + count);

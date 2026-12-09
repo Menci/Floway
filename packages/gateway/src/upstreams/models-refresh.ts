@@ -9,17 +9,31 @@ import type { BackgroundScheduler } from '@floway-dev/platform';
 import { UpstreamModelsUnavailableError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 import { projectAzureModels } from '@floway-dev/upstream-azure';
 import { assertCustomUpstreamRecord, fetchCustomModels, projectCustomModels } from '@floway-dev/upstream-custom';
+import { projectVertexModels } from '@floway-dev/upstream-vertex';
 
 export type ModelsRefreshResult =
   | { readonly kind: 'discovered'; readonly entries: UpstreamModelEntry[]; readonly publication: 'published'; readonly version: number }
   | { readonly kind: 'discovered'; readonly entries: UpstreamModelEntry[]; readonly publication: 'lost-race' }
   | { readonly kind: 'backoff' | 'not-due' | 'superseded' };
 
-export const supportsManualModels = (kind: UpstreamRecord['kind']): kind is 'custom' | 'azure' | 'ollama' =>
-  kind === 'custom' || kind === 'azure' || kind === 'ollama';
+// Kinds whose catalog is exactly the operator's manual models: nothing is
+// listed upstream, so the catalog materializes locally and never goes stale.
+export const hasLocalManualCatalog = (kind: UpstreamRecord['kind']): kind is 'azure' | 'vertex' =>
+  kind === 'azure' || kind === 'vertex';
+
+export const supportsManualModels = (kind: UpstreamRecord['kind']): kind is 'custom' | 'azure' | 'vertex' | 'ollama' =>
+  kind === 'custom' || kind === 'ollama' || hasLocalManualCatalog(kind);
+
+export const projectLocalManualCatalog = (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]): UpstreamModel[] => {
+  switch (record.kind) {
+  case 'azure': return projectAzureModels(record, manualModels);
+  case 'vertex': return projectVertexModels(record, manualModels);
+  default: throw new Error(`Upstream kind ${record.kind} does not have a local manual catalog`);
+  }
+};
 
 export const upstreamRequiresNetworkForModels = (record: Pick<UpstreamRecord, 'kind' | 'config'>): boolean => {
-  if (record.kind === 'azure') return false;
+  if (hasLocalManualCatalog(record.kind)) return false;
   if (record.kind === 'custom') {
     const cfg = record.config as { modelsFetch?: { enabled?: boolean } } | null | undefined;
     return cfg?.modelsFetch?.enabled !== false;
@@ -135,7 +149,7 @@ const tagModelEntries = (
   manualModels: readonly UpstreamModelConfig[],
   models: readonly UpstreamModel[],
 ): UpstreamModelEntry[] => {
-  if (kind === 'azure') return models.map(model => ({ source: 'manual', model }));
+  if (hasLocalManualCatalog(kind)) return models.map(model => ({ source: 'manual', model }));
   if (kind !== 'custom' && kind !== 'ollama') return models.map(model => ({ source: 'auto', model }));
   const manualUpstreamIds = new Set(manualModels.map(model => model.upstreamModelId));
   return models.map(model => ({
@@ -184,8 +198,8 @@ const runSavedRefresh = async (input: {
   let models: UpstreamModel[];
   try {
     if (!requiresNetwork) {
-      models = record.kind === 'azure'
-        ? projectAzureModels(record, manualModels)
+      models = hasLocalManualCatalog(record.kind)
+        ? projectLocalManualCatalog(record, manualModels)
         : projectCustomModels(record, manualModels);
     } else {
       const createFetcher = input.mode === 'explicit' ? createValidatedPerRequestFetcher : createPerRequestFetcher;

@@ -19,9 +19,10 @@ export type SourceTurnSlot<AssistantTurn> =
 /**
  * A request read into what a writer consumes.
  *
- * The request's own instruction field opens `turns` when the protocol has one. It is
- * a client turn rather than a field of its own, which is what lets a writer
- * place it by position the same way it places every other turn.
+ * When a protocol has a top-level instruction field, it opens `turns` as a
+ * leading client slot so `resolveReading` folds it into the opening client
+ * turn and writers place it by item position alongside any following client
+ * items.
  */
 export interface SourceReading<AssistantTurn> {
   readonly request: IRInputRequestHeader;
@@ -36,12 +37,9 @@ export const resolveReading = async <AssistantTurn, Resolved>(
   const append = (input: readonly IRInputTurn[]): void => {
     for (const turn of input) {
       const previous = turns.at(-1);
-      // Instructions and system/developer messages retain their source boundaries. Other
-      // adjacent client pieces belong to the same turn, including server
-      // results followed by the client's next message.
-      if (previous?.kind === 'client' && turn.kind === 'client'
-        && !previous.items.some(item => item.type === 'instruction' || item.type === 'message' && item.role !== 'user')
-        && !turn.items.some(item => item.type === 'instruction' || item.type === 'message' && item.role !== 'user')) {
+      // Adjacent client turns collapse into one ordered run so target writers
+      // see every item between assistant boundaries together.
+      if (previous?.kind === 'client' && turn.kind === 'client') {
         turns[turns.length - 1] = { kind: 'client', items: [...previous.items, ...turn.items] };
       } else {
         turns.push(turn);

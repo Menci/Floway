@@ -1,5 +1,5 @@
 import { TranslateInputException } from './input-error.ts';
-import { isPlainJSONObject, parseJSONObject } from './json/object.ts';
+import { isPlainJSONObject, parseJSONObject, sameJSONValue } from './json/object.ts';
 import type { RestoredAssistantTurn } from '../composition/reading.ts';
 import type { IRInputTurnWithCallIds } from '../composition/request/call-ids.ts';
 import type { IRInputRequestHeader, IRInputTool } from '../ir/input/types.ts';
@@ -8,6 +8,7 @@ import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 const ENVELOPE_KEY = 'arguments';
 const ENVELOPE_POINTER = `#/properties/${ENVELOPE_KEY}`;
 const ROOT_COMBINATORS = ['oneOf', 'anyOf', 'allOf'] as const;
+const UNION_COMBINATORS = ['oneOf', 'anyOf'] as const;
 const DYNAMIC_RECURSION_KEYS = new Set(['$recursiveRef', '$recursiveAnchor', '$dynamicRef', '$dynamicAnchor']);
 
 // Subschema positions from draft 2020-12 and draft-07.
@@ -31,61 +32,212 @@ const rewriteLocalReference = (reference: string): string => {
   return reference;
 };
 
-const relocateSchema = (schema: Record<string, unknown>, rebaseReferences: boolean): Record<string, unknown> => {
-  // Fragment references in a schema resource with its own $id resolve against that resource.
-  const rebase = rebaseReferences && typeof schema.$id !== 'string';
-  const relocateChild = (value: unknown): unknown => isPlainJSONObject(value) ? relocateSchema(value, rebase) : value;
-  let changed = false;
-  const entries = Object.entries(schema).map(([keyword, value]): [string, unknown] => {
-    if (DYNAMIC_RECURSION_KEYS.has(keyword)) {
-      throw new TranslateInputException('Cannot translate a tool schema with a root combinator and dynamic recursive references.');
-    }
-    if (keyword === '$ref' && rebase && typeof value === 'string') {
-      const rewritten = rewriteLocalReference(value);
-      if (rewritten !== value) changed = true;
-      return [keyword, rewritten];
-    }
-    if (SCHEMA_MAP_KEYWORDS.has(keyword) && isPlainJSONObject(value)) {
-      let mapChanged = false;
-      const relocatedEntries = Object.entries(value).map(([name, child]): [string, unknown] => {
-        const relocated = relocateChild(child);
-        if (relocated !== child) mapChanged = true;
-        return [name, relocated];
-      });
-      if (!mapChanged) return [keyword, value];
-      changed = true;
-      return [keyword, Object.fromEntries(relocatedEntries)];
-    }
-    if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) {
-      let arrayChanged = false;
-      const relocatedItems = value.map(item => {
-        const relocated = relocateChild(item);
-        if (relocated !== item) arrayChanged = true;
-        return relocated;
-      });
-      if (!arrayChanged) return [keyword, value];
-      changed = true;
-      return [keyword, relocatedItems];
-    }
-    if (SCHEMA_VALUE_KEYWORDS.has(keyword)) {
-      const relocated = relocateChild(value);
-      if (relocated !== value) changed = true;
-      return [keyword, relocated];
-    }
-    return [keyword, value];
-  });
-  return changed ? Object.fromEntries(entries) : schema;
+const mapSubschemas = (
+  schema: Record<string, unknown>,
+  onRef: (reference: string) => string,
+): Record<string, unknown> => {
+  const visit = (node: Record<string, unknown>, rebaseReferences: boolean): Record<string, unknown> => {
+    // Fragment references in a schema resource with its own $id resolve against that resource.
+    const rebase = rebaseReferences && typeof node.$id !== 'string';
+    const visitChild = (value: unknown): unknown => isPlainJSONObject(value) ? visit(value, rebase) : value;
+    let changed = false;
+    const entries = Object.entries(node).map(([keyword, value]): [string, unknown] => {
+      if (DYNAMIC_RECURSION_KEYS.has(keyword)) {
+        throw new TranslateInputException('Cannot translate a tool schema with a root combinator and dynamic recursive references.');
+      }
+      if (keyword === '$ref' && rebase && typeof value === 'string') {
+        const rewritten = onRef(value);
+        if (rewritten !== value) changed = true;
+        return [keyword, rewritten];
+      }
+      if (SCHEMA_MAP_KEYWORDS.has(keyword) && isPlainJSONObject(value)) {
+        let mapChanged = false;
+        const visitedEntries = Object.entries(value).map(([name, child]): [string, unknown] => {
+          const visited = visitChild(child);
+          if (visited !== child) mapChanged = true;
+          return [name, visited];
+        });
+        if (!mapChanged) return [keyword, value];
+        changed = true;
+        return [keyword, Object.fromEntries(visitedEntries)];
+      }
+      if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) {
+        let arrayChanged = false;
+        const visitedItems = value.map(item => {
+          const visited = visitChild(item);
+          if (visited !== item) arrayChanged = true;
+          return visited;
+        });
+        if (!arrayChanged) return [keyword, value];
+        changed = true;
+        return [keyword, visitedItems];
+      }
+      if (SCHEMA_VALUE_KEYWORDS.has(keyword)) {
+        const visited = visitChild(value);
+        if (visited !== value) changed = true;
+        return [keyword, visited];
+      }
+      return [keyword, value];
+    });
+    return changed ? Object.fromEntries(entries) : node;
+  };
+  return visit(schema, true);
 };
 
-// Anthropic Messages `input_schema` and GenerateContent `parametersJsonSchema`
-// accept JSON Schema combinators below root properties while rejecting or
-// mis-enforcing them at the tool schema root. Dynamic recursive references
-// cannot be relocated under a property without changing resource traversal.
+const stringList = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.every((item): item is string => typeof item === 'string') ? value : undefined;
+
+interface SharedObjectConstraint {
+  readonly type: 'object';
+  readonly properties?: Record<string, unknown>;
+  readonly required?: readonly string[];
+  readonly additionalProperties?: unknown;
+}
+
+const mergeAdditionalProperties = (parent: unknown, child: unknown): unknown => {
+  if (parent === undefined) return child;
+  if (child === undefined) return parent;
+  if (parent === false || child === false) return false;
+  if (parent === true) return child;
+  if (child === true) return parent;
+  if (sameJSONValue(parent, child)) return parent;
+  return { allOf: [parent, child] };
+};
+
+const ensureBranchObjectType = (branch: unknown): unknown => {
+  if (!isPlainJSONObject(branch)) return branch;
+  if (typeof branch.$ref === 'string' || branch.type !== undefined || hasRootToolSchemaCombinator(branch)) return branch;
+  return { type: 'object', ...branch };
+};
+
+const pushObjectConstraintsIntoBranch = (branch: unknown, shared: SharedObjectConstraint): unknown => {
+  if (branch === true) return shared;
+  if (!isPlainJSONObject(branch)) return branch;
+  if (typeof branch.$ref === 'string' || hasRootToolSchemaCombinator(branch) || (branch.type !== undefined && branch.type !== 'object')) {
+    return { allOf: [shared, branch] };
+  }
+  const branchProperties = isPlainJSONObject(branch.properties) ? branch.properties : undefined;
+  let mergedProperties: Record<string, unknown> | undefined = branchProperties;
+  if (shared.properties !== undefined) {
+    const merged: Record<string, unknown> = { ...shared.properties };
+    if (branchProperties !== undefined) {
+      for (const [name, propSchema] of Object.entries(branchProperties)) {
+        if (!Object.hasOwn(merged, name)) {
+          merged[name] = propSchema;
+        } else if (!sameJSONValue(merged[name], propSchema)) {
+          merged[name] = { allOf: [merged[name], propSchema] };
+        }
+      }
+    }
+    mergedProperties = merged;
+  }
+  const branchRequired = stringList(branch.required);
+  const mergedRequired = shared.required !== undefined || branchRequired !== undefined
+    ? [...new Set([...(shared.required ?? []), ...(branchRequired ?? [])])]
+    : undefined;
+  const mergedAdditionalProperties = mergeAdditionalProperties(shared.additionalProperties, branch.additionalProperties);
+  return {
+    ...branch,
+    type: 'object',
+    ...(mergedProperties === undefined ? {} : { properties: mergedProperties }),
+    ...(mergedRequired === undefined ? {} : { required: mergedRequired }),
+    ...(mergedAdditionalProperties === undefined ? {} : { additionalProperties: mergedAdditionalProperties }),
+  };
+};
+
+const allocateDefKey = (defs: Record<string, unknown> | undefined): string => {
+  const base = 'envelopedRootObject';
+  if (defs === undefined || !Object.hasOwn(defs, base)) return base;
+  let suffix = 2;
+  while (Object.hasOwn(defs, `${base}_${suffix}`)) suffix++;
+  return `${base}_${suffix}`;
+};
+
+// Gemini-backed Chat Completions endpoints (such as Copilot's Gemini models)
+// reject `anyOf` nodes that also declare sibling `type` or `properties`, even
+// inside the envelope property.
+// https://github.com/googleapis/python-genai/issues/1578
+const normalizeEnvelopedCombinator = (schema: Record<string, unknown>): Record<string, unknown> => {
+  const hasObjectType = schema.type === 'object';
+  const rawProperties = isPlainJSONObject(schema.properties) ? schema.properties : undefined;
+  const rawRequired = stringList(schema.required);
+  const hasAdditionalProperties = schema.additionalProperties !== undefined;
+  const hasObjectSiblings = hasObjectType || rawProperties !== undefined || rawRequired !== undefined || hasAdditionalProperties;
+
+  const hasNonEmptyProperties = rawProperties !== undefined && Object.keys(rawProperties).length > 0;
+  const nonEmptyRequired = rawRequired !== undefined && rawRequired.length > 0 ? rawRequired : undefined;
+  const hasSubstantiveConstraints = hasNonEmptyProperties || nonEmptyRequired !== undefined || hasAdditionalProperties;
+
+  const hasAllOf = Array.isArray(schema.allOf);
+  const nonEmptyUnionKey = UNION_COMBINATORS.find(key => Array.isArray(schema[key]) && schema[key].length > 0);
+  const canNormalize = hasObjectSiblings && (!hasSubstantiveConstraints || hasAllOf || nonEmptyUnionKey !== undefined);
+
+  const defKey = canNormalize && hasNonEmptyProperties
+    ? allocateDefKey(isPlainJSONObject(schema.$defs) ? schema.$defs : undefined)
+    : undefined;
+  const defPointer = defKey === undefined ? undefined : `${ENVELOPE_POINTER}/$defs/${defKey}`;
+  let hoisted = false;
+  const relocated = mapSubschemas(schema, ref => {
+    if (defPointer !== undefined && (ref === '#/properties' || ref.startsWith('#/properties/'))) {
+      hoisted = true;
+      return `${defPointer}${ref.slice(1)}`;
+    }
+    return rewriteLocalReference(ref);
+  });
+  if (!canNormalize) return relocated;
+
+  const relocatedProperties = hasNonEmptyProperties ? relocated.properties as Record<string, unknown> : undefined;
+  const sharedObjectConstraint: SharedObjectConstraint = {
+    type: 'object',
+    ...(relocatedProperties === undefined ? {} : { properties: relocatedProperties }),
+    ...(nonEmptyRequired === undefined ? {} : { required: nonEmptyRequired }),
+    ...(hasAdditionalProperties ? { additionalProperties: relocated.additionalProperties } : {}),
+  };
+
+  const stripped: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(relocated)) {
+    if (key === 'type' && hasObjectType) continue;
+    if (key === 'properties' && rawProperties !== undefined) continue;
+    if (key === 'required' && rawRequired !== undefined) continue;
+    if (key === 'additionalProperties' && hasAdditionalProperties) continue;
+    stripped[key] = value;
+  }
+  if (hoisted && defKey !== undefined) {
+    stripped.$defs = {
+      ...(isPlainJSONObject(relocated.$defs) ? relocated.$defs : {}),
+      [defKey]: sharedObjectConstraint,
+    };
+  }
+
+  if (hasAllOf) {
+    const branches = hasObjectType ? (relocated.allOf as unknown[]).map(ensureBranchObjectType) : relocated.allOf as unknown[];
+    if (hasSubstantiveConstraints) stripped.allOf = [sharedObjectConstraint, ...branches];
+    else if (hasObjectType) stripped.allOf = branches;
+    return stripped;
+  }
+
+  if (nonEmptyUnionKey !== undefined) {
+    const branches = relocated[nonEmptyUnionKey] as unknown[];
+    if (hasSubstantiveConstraints) {
+      stripped[nonEmptyUnionKey] = branches.map(branch => pushObjectConstraintsIntoBranch(branch, sharedObjectConstraint));
+    } else if (hasObjectType) {
+      stripped[nonEmptyUnionKey] = branches.map(ensureBranchObjectType);
+    }
+  }
+  return stripped;
+};
+
+// Anthropic Messages `input_schema`, GenerateContent `parametersJsonSchema`,
+// and OpenAI Chat Completions `parameters` accept JSON Schema combinators below
+// root properties while rejecting or mis-enforcing them at the tool schema
+// root. Dynamic recursive references cannot be relocated under a property
+// without changing resource traversal.
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use#specifying-client-tools
 // https://ai.google.dev/api/caching#FunctionDeclaration
+// https://developers.openai.com/api/docs/guides/structured-outputs#root-objects-must-not-be-anyof-and-must-be-an-object
 export const envelopeRootToolSchema = (schema: Record<string, unknown>): Record<string, unknown> => ({
   type: 'object',
-  properties: { [ENVELOPE_KEY]: relocateSchema(schema, true) },
+  properties: { [ENVELOPE_KEY]: normalizeEnvelopedCombinator(schema) },
   required: [ENVELOPE_KEY],
   additionalProperties: false,
 });

@@ -1,7 +1,6 @@
 import { getUpstreamPlugin } from '../data-plane/upstreams/registry.ts';
 import { createPerRequestFetcher } from '../dial/per-request.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../repo/index.ts';
-import { hasLocationIndependentEgress } from '../repo/proxy-fallback-list.ts';
 
 export const runUpstreamScheduledTasks = async (runtimeLocation: string | null): Promise<void> => {
   const repo = getRepo();
@@ -13,10 +12,7 @@ export const runUpstreamScheduledTasks = async (runtimeLocation: string | null):
     if (runScheduledTask === undefined || !record.enabled || !record.usageRefreshIntervalMinutes) return;
     try {
       await runScheduledTask(record, {
-        fetcher: async fresh => {
-          if (runtimeLocation === null && !hasLocationIndependentEgress(fresh.proxyFallbackList)) return null;
-          return (await createPerRequestFetcher(runtimeLocation, [fresh], repo))(fresh.id);
-        },
+        fetcher: async fresh => (await createPerRequestFetcher(runtimeLocation, [fresh], repo))(fresh.id),
         repo: runtimeRepo,
       });
     } catch (cause) {

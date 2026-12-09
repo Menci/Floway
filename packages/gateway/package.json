@@ -52,6 +52,7 @@
     "@floway-dev/upstream-custom": "workspace:*",
     "@floway-dev/upstream-kimi-code": "workspace:*",
     "@floway-dev/upstream-ollama": "workspace:*",
+    "@floway-dev/upstream-vertex": "workspace:*",
     "@floway-dev/proxy": "workspace:*",
     "@floway-dev/translate": "workspace:*",
     "@hono/zod-validator": "^0.8.0",

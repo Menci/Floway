@@ -176,7 +176,7 @@ describe('assistant-turn sidecar protocols', () => {
     expect(turns.flatMap(({ items }) => items)).toEqual(input);
   });
 
-  it('checks Responses bodies and statuses in order within each item type independently of other metadata', async () => {
+  it('checks Responses bodies in order within each item type independently of other metadata', async () => {
     const turn = responseTurn();
     const check = await computeOpenAIResponsesTurnDigest(fixtureSidecar(findOpenAIResponsesSidecarOccurrences(turn)).turn);
     expect(await verifyResponsesTurn(turn, check)).toBe(true);
@@ -186,8 +186,6 @@ describe('assistant-turn sidecar protocols', () => {
       [turn[0], { ...turn[1] as Extract<OpenAIResponsesOutputItemEx, { type: 'function_call' }>, name: 'edited-name' }, turn[2]],
       [turn[0], { ...turn[1] as Extract<OpenAIResponsesOutputItemEx, { type: 'function_call' }>, namespace: 'different-tool-namespace' }, turn[2]],
       [turn[0], { ...turn[1] as Extract<OpenAIResponsesOutputItemEx, { type: 'function_call' }>, arguments: '{"q":"changed"}' }, turn[2]],
-      [{ ...turn[0] as Extract<OpenAIResponsesOutputItemEx, { type: 'message' }>, status: 'incomplete' }, ...turn.slice(1)],
-      [turn[0], { ...turn[1] as Extract<OpenAIResponsesOutputItemEx, { type: 'function_call' }>, status: 'incomplete' }, turn[2]],
       [...turn, turn[1]],
     ]) expect(await verifyResponsesTurn(changed, check)).toBe(false);
     expect(await verifyResponsesTurn([turn[1], turn[0], turn[2]], check)).toBe(true);
@@ -254,51 +252,65 @@ describe('assistant-turn sidecar protocols', () => {
     ]) expect(await verifyResponsesTurn(changed, check)).toBe(false);
   });
 
-  it('checks status on every status-bearing Responses replay material variant', async () => {
-    const cases: Array<{
-      original: Parameters<typeof computeOpenAIResponsesTurnDigest>[0];
-      changed: Parameters<typeof verifyOpenAIResponsesTurnDigest>[0];
+  it('ignores item status across Responses variants in v4 while retaining v3 status verification', async () => {
+    const variants: Array<{
+      completed: Parameters<typeof computeOpenAIResponsesTurnDigest>[0];
+      changedStatus: Parameters<typeof verifyOpenAIResponsesTurnDigest>[0];
+      withoutStatus?: Parameters<typeof verifyOpenAIResponsesTurnDigest>[0];
     }> = [
       {
-        original: [{ type: 'message', id: 'message-original', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'answer', annotations: [] }] }],
-        changed: [{ type: 'message', id: 'message-changed', role: 'assistant', status: 'incomplete', content: [{ type: 'output_text', text: 'answer', annotations: [] }] }],
+        completed: [{ type: 'reasoning', id: 'rs-1', status: 'completed', summary: [{ type: 'summary_text', text: 'plan' }], content: [{ type: 'reasoning_text', text: 'trace' }] }],
+        changedStatus: [{ type: 'reasoning', id: 'rs-1', status: 'incomplete', summary: [{ type: 'summary_text', text: 'plan' }], content: [{ type: 'reasoning_text', text: 'trace' }] }],
+        withoutStatus: [{ type: 'reasoning', id: 'rs-1', summary: [{ type: 'summary_text', text: 'plan' }], content: [{ type: 'reasoning_text', text: 'trace' }] }],
       },
       {
-        original: [{ type: 'reasoning', id: 'reasoning', status: 'completed', summary: [] }],
-        changed: [{ type: 'reasoning', id: 'reasoning', status: 'incomplete', summary: [] }],
+        completed: [{ type: 'message', id: 'message-original', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'answer', annotations: [] }] }],
+        changedStatus: [{ type: 'message', id: 'message-changed', role: 'assistant', status: 'incomplete', content: [{ type: 'output_text', text: 'answer', annotations: [] }] }],
+        withoutStatus: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] }],
       },
       {
-        original: [{ type: 'function_call', call_id: 'function', name: 'lookup', arguments: '{}', status: 'completed' }],
-        changed: [{ type: 'function_call', call_id: 'function', name: 'lookup', arguments: '{}', status: 'incomplete' }],
+        completed: [{ type: 'function_call', call_id: 'function', name: 'lookup', arguments: '{}', status: 'completed' }],
+        changedStatus: [{ type: 'function_call', call_id: 'function', name: 'lookup', arguments: '{}', status: 'incomplete' }],
+        withoutStatus: [{ type: 'function_call', call_id: 'function', name: 'lookup', arguments: '{}' }],
       },
       {
-        original: [{ type: 'custom_tool_call', call_id: 'custom', name: 'format', input: 'value', status: 'completed' }],
-        changed: [{ type: 'custom_tool_call', call_id: 'custom', name: 'format', input: 'value', status: 'incomplete' }],
+        completed: [{ type: 'custom_tool_call', call_id: 'custom', name: 'format', input: 'value', status: 'completed' }],
+        changedStatus: [{ type: 'custom_tool_call', call_id: 'custom', name: 'format', input: 'value', status: 'incomplete' }],
+        withoutStatus: [{ type: 'custom_tool_call', call_id: 'custom', name: 'format', input: 'value' }],
       },
       {
-        original: [{ type: 'image_generation_call', id: 'image', result: 'image', status: 'completed' }],
-        changed: [{ type: 'image_generation_call', id: 'image', result: 'image', status: 'failed' }],
+        completed: [{ type: 'image_generation_call', id: 'image', result: 'image', status: 'completed' }],
+        changedStatus: [{ type: 'image_generation_call', id: 'image', result: 'image', status: 'failed' }],
       },
       {
-        original: [{ type: 'web_search_call', id: 'search', status: 'completed' }],
-        changed: [{ type: 'web_search_call', id: 'search', status: 'failed' }],
+        completed: [{ type: 'web_search_call', id: 'search', status: 'completed' }],
+        changedStatus: [{ type: 'web_search_call', id: 'search', status: 'failed' }],
+        withoutStatus: [{ type: 'web_search_call', id: 'search' }],
       },
     ];
 
-    for (const { original, changed } of cases) {
-      const originalCheck = await computeOpenAIResponsesTurnDigest(original);
-      const changedCheck = await computeOpenAIResponsesTurnDigest(changed);
-      expect(await verifyOpenAIResponsesTurnDigest(changed, originalCheck, ROUND_TRIP_SIDECAR_VERSION)).toBe(false);
-      expect(await verifyOpenAIResponsesTurnDigest(original, changedCheck, ROUND_TRIP_SIDECAR_VERSION)).toBe(false);
+    for (const { completed, changedStatus, withoutStatus } of variants) {
+      const digest = await computeOpenAIResponsesTurnDigest(completed);
+      expect(await verifyOpenAIResponsesTurnDigest(changedStatus, digest, ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
+      if (withoutStatus !== undefined) {
+        expect(await verifyOpenAIResponsesTurnDigest(withoutStatus, digest, ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
+      }
     }
 
-    const statusless = [{ type: 'function_call' as const, call_id: 'function', name: 'lookup', arguments: '{}' }];
-    const statuslessCheck = await computeOpenAIResponsesTurnDigest(statusless);
-    expect(await verifyOpenAIResponsesTurnDigest(statusless, statuslessCheck, ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
-    expect(await verifyOpenAIResponsesTurnDigest(cases[2].original, statuslessCheck, ROUND_TRIP_SIDECAR_VERSION)).toBe(false);
+    const v3Turn = [...variants[0].completed, ...variants[1].completed, ...variants[2].completed];
+    const v3Material = [
+      ['message', [{ type: 'message', status: 'completed', content: [['output_text', [{ type: 'output_text', text: 'answer' }]]] }]],
+      ['reasoning', [{ type: 'reasoning', status: 'completed', summary: 'plan', content: 'trace' }]],
+      ['tool_call', [{ type: 'function_call', status: 'completed', call_id: 'function', name: 'lookup', arguments: '{}' }]],
+    ];
+    const v3Digest = await hashRoundTripContent(JSON.stringify(v3Material));
+    expect(await verifyOpenAIResponsesTurnDigest(v3Turn, v3Digest, 3)).toBe(true);
+    expect(await verifyOpenAIResponsesTurnDigest([...variants[0].withoutStatus!, ...variants[1].completed, ...variants[2].completed], v3Digest, 3)).toBe(false);
+    expect(await verifyOpenAIResponsesTurnDigest([...variants[0].completed, ...variants[1].changedStatus, ...variants[2].completed], v3Digest, 3)).toBe(false);
+    expect(await verifyOpenAIResponsesTurnDigest([...variants[0].completed, ...variants[1].completed, ...variants[2].withoutStatus!], v3Digest, 3)).toBe(false);
   });
 
-  it('locks Responses function_call and custom_tool_call relative order in v3 while retaining v1/v2 verification', async () => {
+  it('locks Responses function_call and custom_tool_call relative order from v3 onward while retaining v1/v2 verification', async () => {
     const fnCall: Extract<OpenAIResponsesOutputItemEx, { type: 'function_call' }> = {
       type: 'function_call', call_id: 'fc-1', name: 'lookup', arguments: '{}', status: 'completed',
     };
@@ -308,9 +320,9 @@ describe('assistant-turn sidecar protocols', () => {
     const message: Extract<OpenAIResponsesOutputItemEx, { type: 'message' }> = {
       type: 'message', id: 'msg-1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'ok', annotations: [] }],
     };
-    const v3Digest = await computeOpenAIResponsesTurnDigest([message, fnCall, customCall]);
-    expect(await verifyOpenAIResponsesTurnDigest([fnCall, customCall, message], v3Digest, 3)).toBe(true);
-    expect(await verifyOpenAIResponsesTurnDigest([message, customCall, fnCall], v3Digest, 3)).toBe(false);
+    const currentDigest = await computeOpenAIResponsesTurnDigest([message, fnCall, customCall]);
+    expect(await verifyOpenAIResponsesTurnDigest([fnCall, customCall, message], currentDigest, ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
+    expect(await verifyOpenAIResponsesTurnDigest([message, customCall, fnCall], currentDigest, ROUND_TRIP_SIDECAR_VERSION)).toBe(false);
     // v1/v2 digests bucketed function_call and custom_tool_call separately and must continue verifying.
     const v1Material = [
       ['custom_tool_call', [{ type: 'custom_tool_call', status: 'completed', call_id: 'ctc-1', name: 'format', input: 'text' }]],
@@ -333,7 +345,7 @@ describe('assistant-turn sidecar protocols', () => {
     const second: AnthropicMessagesAssistantMessage = { role: 'assistant', content: [continued, carrier] };
     const user: AnthropicMessagesMessage = { role: 'user', content: 'question' };
     const turns = partitionAnthropicMessagesTurns([first, second, user]);
-    expect(turns.map(({ role, items }) => [role, items.length])).toEqual([['assistant', 2], ['user', 1]]);
+    expect(turns.map(({ role, items }) => [role, items.length])).toEqual([['assistant', 2], ['client', 1]]);
     expect(turns.map(({ items }) => items).flat()).toEqual([first, second, user]);
     const targetTurn = [first, second];
     const inspection = fixtureSidecar(findAnthropicMessagesSidecarOccurrences(targetTurn));

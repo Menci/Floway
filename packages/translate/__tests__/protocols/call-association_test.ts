@@ -332,3 +332,100 @@ test.each(['deltas', 'initial input'])('Responses keeps malformed Anthropic cust
     warn.mockRestore();
   }
 });
+
+test('Responses envelopes root combinators for Chat Completions, unwraps calls, wraps history, and restores sidecars', async () => {
+  const options = { sidecarCodec: createTestSidecarCodec() };
+  const tool: OpenAIResponsesTool = {
+    type: 'function',
+    name: 'submit',
+    strict: true,
+    parameters: {
+      type: 'object',
+      properties: { common: { type: 'string' } },
+      required: ['common'],
+      anyOf: [
+        { properties: { a: { type: 'string' } }, required: ['a'] },
+        { properties: { b: { type: 'number' } }, required: ['b'] },
+      ],
+    },
+  };
+  const first = expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions({
+    stream: true,
+    input: [{ type: 'message', role: 'user', content: 'start' }],
+    tools: [tool],
+  }, options));
+  expect(first.target.tools?.[0]).toEqual({
+    type: 'function',
+    function: {
+      name: 'submit',
+      strict: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          arguments: {
+            anyOf: [
+              { type: 'object', properties: { common: { type: 'string' }, a: { type: 'string' } }, required: ['common', 'a'] },
+              { type: 'object', properties: { common: { type: 'string' }, b: { type: 'number' } }, required: ['common', 'b'] },
+            ],
+          },
+        },
+        required: ['arguments'],
+        additionalProperties: false,
+      },
+    },
+  });
+
+  const unwrapped = JSON.stringify({ common: 'x', a: 'hello' });
+  const wrapped = JSON.stringify({ arguments: { common: 'x', a: 'hello' } });
+  const frames: ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] = [
+    eventFrame({
+      id: 'chat', object: 'chat.completion.chunk', created: 1, model: 'm',
+      choices: [{
+        index: 0,
+        delta: {
+          role: 'assistant',
+          reasoning_content: 'native reasoning',
+          tool_calls: [{ index: 0, type: 'function', id: 'native', function: { name: 'submit', arguments: wrapped.slice(0, 14) } }],
+        },
+        finish_reason: null,
+      }],
+    }),
+    eventFrame({
+      id: 'chat', object: 'chat.completion.chunk', created: 1, model: 'm',
+      choices: [{
+        index: 0,
+        delta: {
+          tool_calls: [{ index: 0, function: { arguments: wrapped.slice(14) } }],
+        },
+        finish_reason: 'tool_calls',
+      }],
+    }),
+    doneFrame(),
+  ];
+  const result = await collectOpenAIResponsesProtocolEventsToResult(first.events(iterate(frames)));
+  const call = result.output.find(item => item.type === 'function_call');
+  expect(call).toMatchObject({ type: 'function_call', name: 'submit', arguments: unwrapped });
+  if (call?.type !== 'function_call') throw new Error('expected function call');
+
+  const replay = expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions({
+    stream: true,
+    tools: [tool],
+    input: [
+      ...toOpenAIResponsesInputItems(result.output),
+      { type: 'function_call_output', call_id: call.call_id, output: 'done' },
+      { type: 'function_call', call_id: 'call_2', name: 'submit', arguments: '{"common":"y","b":2}', status: 'completed' },
+      { type: 'function_call_output', call_id: 'call_2', output: 'done2' },
+    ],
+  }, options));
+  const assistants = replay.target.messages.filter(message => message.role === 'assistant');
+  expect(assistants).toHaveLength(2);
+  expect(assistants[0]).toMatchObject({
+    role: 'assistant',
+    reasoning_content: 'native reasoning',
+    tool_calls: [{ id: 'native', type: 'function', function: { name: 'submit', arguments: wrapped } }],
+  });
+  expect(assistants[1]).toMatchObject({
+    role: 'assistant',
+    tool_calls: [{ id: 'call_2', type: 'function', function: { name: 'submit', arguments: '{"arguments":{"common":"y","b":2}}' } }],
+  });
+});
