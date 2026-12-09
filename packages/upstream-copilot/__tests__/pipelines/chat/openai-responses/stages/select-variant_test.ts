@@ -18,7 +18,7 @@ import {
 } from '@floway-dev/upstream';
 
 describe('Copilot OpenAI Responses select-variant stages', () => {
-  test('selects fast variant on priority service_tier and omits response.model when variant matches incoming id', async () => {
+  test('selects fast variant on priority service_tier and preserves base model id when tier is omitted', async () => {
     expect(copilotOpenAIResponsesSelectVariantStage.name).toBe('copilot:openai-responses:select-variant');
     expect(copilotOpenAIResponsesCompactSelectVariantStage.name).toBe('copilot:openai-responses-compact:select-variant');
 
@@ -34,7 +34,7 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
     });
 
     let downstreamModelId: string | undefined;
-    const fastRes = await runStepStageContract({
+    await runStepStageContract({
       space: upstreamOpSpaces.openaiResponses,
       stage: copilotOpenAIResponsesSelectVariantStage,
       requestSpec: UPSTREAM_REQUEST,
@@ -56,9 +56,9 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
       },
     });
     expect(downstreamModelId).toBe('gpt-5.6-sol-fast');
-    expect(fastRes.response.model).toEqual({ ...model, upstreamModelId: 'gpt-5.6-sol-fast' });
 
-    const compactRes = await runStepStageContract({
+    let compactDownstreamModelId: string | undefined;
+    await runStepStageContract({
       space: upstreamOpSpaces.openaiResponsesCompact,
       stage: copilotOpenAIResponsesCompactSelectVariantStage,
       requestSpec: UPSTREAM_REQUEST,
@@ -71,11 +71,14 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
         payload: { input: [] },
       },
       services: stubUpstreamServices(),
-      next: async () => ({
-        'outbound.http.head': ok({ status: 400, headers: [] }),
-        response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-      }),
+      next: async req => {
+        compactDownstreamModelId = req.model.upstreamModelId;
+        return {
+          'outbound.http.head': ok({ status: 400, headers: [] }),
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+        };
+      },
     });
-    expect(compactRes.response.model).toBeUndefined();
+    expect(compactDownstreamModelId).toBe('gpt-5.6-sol');
   });
 });

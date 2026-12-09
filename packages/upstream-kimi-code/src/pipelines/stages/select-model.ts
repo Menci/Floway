@@ -28,12 +28,6 @@ const SELECT_MODEL_REQUEST_SPEC = {
   },
 } as const;
 
-const SELECT_MODEL_RESPONSE_SPEC = {
-  provides: {
-    model: required,
-  },
-} as const;
-
 const SELECT_MODEL_SHORT_CIRCUIT_SPEC = {
   'outbound.http.head': required,
   'outbound.http.dialStartedAt': optional,
@@ -58,14 +52,12 @@ export const kimiCodeSelectOpenAIChatCompletionsModelStage: Step<
 > = upstreamOpSpaces.openaiChatCompletions.stage.step({
   name: 'kimi-code:openai-chat-completions:select-model',
   request: SELECT_MODEL_REQUEST_SPEC,
-  response: SELECT_MODEL_RESPONSE_SPEC,
   shortCircuit: SELECT_MODEL_SHORT_CIRCUIT_SPEC,
   execute: async (req, scope) => {
     const selection = selectKimiCodeOpenAIModel(req.model, req.payload.service_tier);
     if (!selection.ok) return openAIBadRequest(selection.error);
     const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
-    const res = await scope.next({ ...req, model: resolvedModel });
-    return { ...res, model: resolvedModel };
+    return await scope.next({ ...req, model: resolvedModel });
   },
 });
 
@@ -76,14 +68,12 @@ export const kimiCodeSelectOpenAIResponsesModelStage: Step<
 > = upstreamOpSpaces.openaiResponses.stage.step({
   name: 'kimi-code:openai-responses:select-model',
   request: SELECT_MODEL_REQUEST_SPEC,
-  response: SELECT_MODEL_RESPONSE_SPEC,
   shortCircuit: SELECT_MODEL_SHORT_CIRCUIT_SPEC,
   execute: async (req, scope) => {
     const selection = selectKimiCodeOpenAIModel(req.model, req.payload.service_tier);
     if (!selection.ok) return openAIBadRequest(selection.error);
     const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
-    const res = await scope.next({ ...req, model: resolvedModel });
-    return { ...res, model: resolvedModel };
+    return await scope.next({ ...req, model: resolvedModel });
   },
 });
 
@@ -94,14 +84,12 @@ export const kimiCodeSelectAnthropicMessagesModelStage: Step<
 > = upstreamOpSpaces.anthropicMessages.stage.step({
   name: 'kimi-code:anthropic-messages:select-model',
   request: SELECT_MODEL_REQUEST_SPEC,
-  response: SELECT_MODEL_RESPONSE_SPEC,
   shortCircuit: SELECT_MODEL_SHORT_CIRCUIT_SPEC,
   execute: async (req, scope) => {
     const selection = selectKimiCodeMessagesModel(req.model, req.payload.speed);
     if (!selection.ok) return anthropicBadRequest(selection.error);
     const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
-    const res = await scope.next({ ...req, model: resolvedModel });
-    return { ...res, model: resolvedModel };
+    return await scope.next({ ...req, model: resolvedModel });
   },
 });
 
@@ -112,13 +100,11 @@ export const kimiCodeSelectAnthropicMessagesCountTokensModelStage: Step<
 > = upstreamOpSpaces.anthropicMessagesCountTokens.stage.step({
   name: 'kimi-code:anthropic-messages-count-tokens:select-model',
   request: SELECT_MODEL_REQUEST_SPEC,
-  response: SELECT_MODEL_RESPONSE_SPEC,
   shortCircuit: SELECT_MODEL_SHORT_CIRCUIT_SPEC,
   execute: async (req, scope) => {
     const selection = selectKimiCodeMessagesModel(req.model, req.payload.speed);
     if (!selection.ok) return anthropicBadRequest(selection.error);
     const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
-    const res = await scope.next({ ...req, model: resolvedModel });
-    return { ...res, model: resolvedModel };
+    return await scope.next({ ...req, model: resolvedModel });
   },
 });

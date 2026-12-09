@@ -103,7 +103,7 @@ export const stripChatGPTUnsupportedFields = (
 
 const buildChatGPTOpenAIResponsesBody = (
   wire: CanonicalOpenAIResponsesPayload,
-  modelKey: string,
+  upstreamModelId: string,
   identity: ChatGPTRequestIdentity,
   turnMetadataJson: string,
   callerClientMetadata: Record<string, unknown>,
@@ -114,7 +114,7 @@ const buildChatGPTOpenAIResponsesBody = (
   }
   const body: Record<string, unknown> = {
     ...wire,
-    model: modelKey,
+    model: upstreamModelId,
     store: false,
     stream: true,
     client_metadata: {
@@ -128,9 +128,9 @@ const buildChatGPTOpenAIResponsesBody = (
 
 const buildChatGPTOpenAIResponsesCompactBody = (
   wire: CanonicalOpenAIResponsesPayload,
-  modelKey: string,
+  upstreamModelId: string,
 ): Record<string, unknown> => {
-  const body: Record<string, unknown> = { ...toCompactPayloadShape(wire), model: modelKey };
+  const body: Record<string, unknown> = { ...toCompactPayloadShape(wire), model: upstreamModelId };
   for (const field of CHATGPT_COMPACT_EXTENSION_FIELDS) {
     const value = wire[field];
     if (value !== undefined) body[field] = value;

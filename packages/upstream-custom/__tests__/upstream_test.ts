@@ -391,7 +391,6 @@ describe('customUpstreamPlugin', () => {
       fetcher,
     );
     expect(countRes.response.ok).toBe(true);
-    expect(countRes.model).toBeUndefined();
     await runCustomPipeline(
       'openaiEmbeddings',
       { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: 'hi' } },

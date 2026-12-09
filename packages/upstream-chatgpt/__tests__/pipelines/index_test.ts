@@ -607,7 +607,6 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     if (response['outbound.http.head'].ok) {
       expect(response['outbound.http.head'].value.status).toBe(200);
     }
-    expect(response.model).toBeUndefined();
     if (response.response.ok) {
       expect(response.response.value).toEqual({
         kind: 'json',

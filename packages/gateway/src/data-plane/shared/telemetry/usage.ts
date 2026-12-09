@@ -256,7 +256,6 @@ export const recordUsage = async (
       keyId,
       model: modelIdentity.model,
       upstream: modelIdentity.upstream,
-      modelKey: modelIdentity.modelKey,
       hour: currentHour(),
       pricingSelector: priced.selector,
       requests: 1,

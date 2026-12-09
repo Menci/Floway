@@ -113,10 +113,9 @@ describe('custom Gemini support', () => {
     expect(observedHeaders?.get('x-goog-api-key')).toBe('AIza-test');
     expect(observedHeaders?.get('authorization')).toBeNull();
     expect(res.response.ok).toBe(true);
-    expect(res.model).toBeUndefined();
   });
 
-  test('baseUrl and trailing-slash /v1beta/models override avoid // and return updated model when models/ is stripped', async () => {
+  test('baseUrl and trailing-slash /v1beta/models override avoid // when models/ is stripped', async () => {
     const record = buildUpstream('https://gemini-proxy.example.com/api/gemini', {
       '/v1beta/models': '/v1beta/models/',
     });
@@ -150,10 +149,9 @@ describe('custom Gemini support', () => {
 
     expect(observedUrl).toBe('https://gemini-proxy.example.com/api/gemini/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse');
     expect(res.response.ok).toBe(true);
-    expect(res.model).toEqual({ ...model!, upstreamModelId: 'gemini-3-flash' });
   });
 
-  test('countTokens strips trailing slashes on /v1beta/models override, wraps generateContentRequest, and returns updated model when models/ is stripped', async () => {
+  test('countTokens strips trailing slashes on /v1beta/models override and wraps generateContentRequest when models/ is stripped', async () => {
     const record = buildUpstream('https://generativelanguage.googleapis.com', {
       '/v1beta/models': '/v1beta/models/',
     });
@@ -187,7 +185,6 @@ describe('custom Gemini support', () => {
     if (res.response.ok) {
       expect(res.response.value).toEqual({ totalTokens: 12 });
     }
-    expect(res.model).toEqual({ ...model!, upstreamModelId: 'gemini-3-flash' });
     expect(observedUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:countTokens');
     expect(observedBody).toEqual({
       generateContentRequest: {

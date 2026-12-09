@@ -132,16 +132,17 @@ ineligible.
 
 ## Upstream Identity
 
-- Copilot usage stores raw variant suffixes such as `-high`, `-xhigh`, and
-  `-1m` in `model_key`. Its pricing table is keyed by the public id that survives
-  variant merging: catalog projection merges the raw variants first, and
-  `pricingForCopilotPublicModelId` is a plain table match over anchored keys that
-  normalizes nothing itself.
-- Claude Code resolves pricing from the dated raw upstream id before catalog
-  aliases are merged into public ids.
+- Copilot pricing is keyed by the public id that survives variant merging:
+  catalog projection merges the raw `-high`, `-xhigh`, `-1m`, and `-fast`
+  variants first, and `pricingForCopilotPublicModelId` is a plain table match
+  over anchored keys that normalizes nothing itself.
+- Claude Code resolves pricing from the de-dated public model id after
+  `aliasFromApiId` strips any `-YYYYMMDD` revision suffix.
 - Kimi Code uses the final public family id after lane merging. Its opaque
   `kimi-for-coding` channel and `-highspeed` sibling name different model versions.
-- ChatGPT and Ollama use the raw upstream slug directly.
+- ChatGPT and Ollama use the upstream model slug directly (with Ollama manual
+  models falling back through their configured `upstreamModelId` when no manual
+  pricing is set).
 
 ## Source Cautions
 

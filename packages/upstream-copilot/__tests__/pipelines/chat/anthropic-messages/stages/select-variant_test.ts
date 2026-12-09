@@ -36,7 +36,7 @@ describe('Copilot Anthropic Messages select-variant stages', () => {
     });
 
     let messagesDownstreamModelId: string | undefined;
-    const msgRes = await runStepStageContract({
+    await runStepStageContract({
       space: upstreamOpSpaces.anthropicMessages,
       stage: copilotAnthropicMessagesSelectVariantStage,
       requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
@@ -59,10 +59,9 @@ describe('Copilot Anthropic Messages select-variant stages', () => {
       },
     });
     expect(messagesDownstreamModelId).toBe('claude-opus-4.7-fast');
-    expect(msgRes.response.model).toEqual({ ...model, upstreamModelId: 'claude-opus-4.7-fast' });
 
     let countDownstreamModelId: string | undefined;
-    const countRes = await runStepStageContract({
+    await runStepStageContract({
       space: upstreamOpSpaces.anthropicMessagesCountTokens,
       stage: copilotAnthropicMessagesCountTokensSelectVariantStage,
       requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
@@ -85,6 +84,5 @@ describe('Copilot Anthropic Messages select-variant stages', () => {
       },
     });
     expect(countDownstreamModelId).toBe('claude-opus-4.7-1m');
-    expect(countRes.response.model).toEqual({ ...model, upstreamModelId: 'claude-opus-4.7-1m' });
   });
 });

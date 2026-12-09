@@ -32,5 +32,5 @@ export const modelsCacheStatus = (
   lastError: record.modelsCache.lastError
     ? { message: record.modelsCache.lastError.message, at: record.modelsCache.lastError.at }
     : null,
-  modelCount: record.modelsCache.fetchedAt !== null ? modelCount : null,
+  modelCount,
 });

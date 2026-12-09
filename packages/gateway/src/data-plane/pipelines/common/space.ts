@@ -80,7 +80,6 @@ export interface GatewayCoreBaseRequest {
 export interface GatewayCoreResponse<Op extends UpstreamOp> {
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
-  model: UpstreamModel;
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
 

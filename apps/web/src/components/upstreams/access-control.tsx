@@ -2,7 +2,7 @@ import { ShieldKeyhole24Regular } from '@fluentui/react-icons';
 import { useCallback, useId, useMemo } from 'react';
 
 import { UpstreamBadge } from './upstream-kind-badge';
-import type { ControlPlaneModel, UpstreamOption } from '../../api/types';
+import type { UpstreamOption } from '../../api/types';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { moveItem, ReorderHandle, type ReorderList, useReorderList } from '../ui/reorder-list';
@@ -24,8 +24,7 @@ const {
 
 interface UpstreamAccessRow {
   id: string;
-  // Null is a count nobody knows: the upstream is disabled and never cached a
-  // catalog while it was on.
+  // Null when the upstream has never populated a model catalog yet.
   modelCount: number | null;
   name: string;
   selected: boolean;
@@ -37,21 +36,19 @@ export function UpstreamAccessControl({
   available,
   disabled,
   ids,
-  models,
   onChange,
   override,
 }: {
   available: UpstreamOption[];
   disabled: boolean;
   ids: string[];
-  models: ControlPlaneModel[];
   onChange: (value: { override: boolean; ids: string[] }) => void;
   override: boolean;
 }) {
   const { t } = useTranslation();
   const warningId = useId();
   const emptySelection = override && ids.length === 0;
-  const rows = useMemo(() => accessRows(available, ids, models), [available, ids, models]);
+  const rows = useMemo(() => accessRows(available, ids), [available, ids]);
 
   const toggleOverride = useCallback((next: boolean) => {
     onChange({ override: next, ids });
@@ -139,21 +136,12 @@ function AccessRow({ disabled, index, onToggle, reorder, row }: {
 const accessRows = (
   available: UpstreamOption[],
   ids: string[],
-  models: ControlPlaneModel[],
 ): UpstreamAccessRow[] => {
   const selected = new Set(ids);
   const byId = new Map(available.map(upstream => [upstream.id, upstream]));
-  const modelCounts = new Map<string, number>();
-  for (const model of models) {
-    for (const id of new Set(model.upstreams.map(upstream => upstream.id))) {
-      modelCounts.set(id, (modelCounts.get(id) ?? 0) + 1);
-    }
-  }
-  // A disabled upstream contributes nothing to the live catalog these counts
-  // come from, so it reports the size of the catalog it stored while it was on.
   const rowFor = (upstream: UpstreamOption, isSelected: boolean): UpstreamAccessRow => ({
     id: upstream.id,
-    modelCount: upstream.enabled ? (modelCounts.get(upstream.id) ?? 0) : upstream.cachedModelCount,
+    modelCount: upstream.modelCount,
     name: upstream.name,
     selected: isSelected,
     unavailable: false,

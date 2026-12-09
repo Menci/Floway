@@ -25,19 +25,17 @@ export const recordDecisionMeteringStage = decisionCoreSpace.stage.step({
       response: required,
       'outbound.http.head': required,
       'outbound.http.dialStartedAt': optional,
-      model: optional,
       decisionUsage: optional,
     },
-    consumes: ['model', 'decisionUsage'],
+    consumes: ['decisionUsage'],
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { model: resModel, decisionUsage, ...rest } = res;
-    const effectiveModel = resModel ?? req.model;
+    const { decisionUsage, ...rest } = res;
 
     const entries: UsageEntry[] = [];
     if (decisionUsage !== undefined) {
-      const identity = telemetryIdentity(req.upstream, effectiveModel);
+      const identity = telemetryIdentity(req.upstream, req.model);
       entries.push(
         decisionUsage.tokens === null
           ? requestOnlyUsageEntry(identity)

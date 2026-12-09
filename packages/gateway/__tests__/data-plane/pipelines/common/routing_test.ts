@@ -549,11 +549,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             name: 'mock:compact',
             request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
             response: UPSTREAM_PIPELINE_RESPONSE,
-            execute: async req => ({
+            execute: async () => ({
               'outbound.http.head': ok({ status: 200, headers: [] }),
               response: ok({ id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] }),
               'outbound.http.dialStartedAt': 200,
-              model: { ...req.model, upstreamModelId: 'gpt-compact-key' },
             }),
           })],
         }),
@@ -615,13 +614,13 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             provides: { upstream: required, model: required },
           },
           response: {
-            needs: { response: required, 'outbound.http.dialStartedAt': optional, model: optional },
-            consumes: ['outbound.http.dialStartedAt', 'model'],
+            needs: { response: required, 'outbound.http.dialStartedAt': optional },
+            consumes: ['outbound.http.dialStartedAt'],
           },
           execute: async (req, scope) => {
             const { modelId: _m, ...rest } = req;
             const out = await scope.next({ ...rest, upstream: candidate.upstream, model: candidate.model });
-            const { 'outbound.http.dialStartedAt': _d, model: _rm, ...clean } = out;
+            const { 'outbound.http.dialStartedAt': _d, ...clean } = out;
             return clean;
           },
         }),

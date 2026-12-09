@@ -56,15 +56,11 @@ export interface UpstreamBaseRequest {
   model: UpstreamModel;
 }
 
-// Upstreams report the effective `model?: UpstreamModel` resolved during
-// execution; the gateway derives billing, telemetry, and usage attribution
-// from that `UpstreamModel` on its own side.
 export interface UpstreamBaseResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.body': Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
-  model: UpstreamModel;
 }
 
 export const upstreamBaseSpace = defineSpace<
@@ -100,7 +96,6 @@ export const UPSTREAM_PIPELINE_RESPONSE = {
   response: required,
   'outbound.http.head': required,
   'outbound.http.dialStartedAt': optional,
-  model: optional,
 } as const;
 
 export type UpstreamPipelineRequest<Op extends UpstreamOp> =

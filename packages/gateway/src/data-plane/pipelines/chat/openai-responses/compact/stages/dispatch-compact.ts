@@ -11,6 +11,10 @@ import {
   toCompactErrorOutcome,
 } from '../../lib/compact.ts';
 import {
+  restoreCustomToolCompactionOutput,
+  rewriteCustomToolShimPayload,
+} from '../../lib/custom-tool-shim.ts';
+import {
   applyDisableReasoningOnForcedToolChoice,
   applyNormalizeEmptyToolsToolChoice,
   applyStripPromptCacheKey,
@@ -86,6 +90,12 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
     }
     let nativePayload = collaboration.kind === 'rewritten' ? collaboration.payload : normalizedPayload;
 
+    const customTool = rewriteCustomToolShimPayload(nativePayload, req.model);
+    if (customTool.kind === 'error') {
+      return customTool.outcome;
+    }
+    if (customTool.kind === 'rewritten') nativePayload = customTool.payload;
+
     const hosted = await prepareHostedToolsRequest(nativePayload, req.model, scope);
     if (hosted.kind === 'error') {
       return hosted.outcome;
@@ -96,11 +106,14 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
     nativePayload = applyNormalizeEmptyToolsToolChoice(nativePayload, req.model.enabledFlags);
     nativePayload = applyStripPromptCacheKey(nativePayload, req.model.enabledFlags);
 
-    const restoreNativeResult = (result: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx => (
-      collaboration.kind === 'rewritten'
-        ? restoreCollaborationCompactionOutput(result, collaboration.targetNamespace, collaboration.names)
-        : result
-    );
+    const restoreNativeResult = (result: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx => {
+      const afterCustomTool = customTool.kind === 'rewritten'
+        ? restoreCustomToolCompactionOutput(result, customTool.plan)
+        : result;
+      return collaboration.kind === 'rewritten'
+        ? restoreCollaborationCompactionOutput(afterCustomTool, collaboration.targetNamespace, collaboration.names)
+        : afterCustomTool;
+    };
 
     if (!decryptFlagOn) {
       const res = await scope.to.native({

@@ -10,14 +10,13 @@
 // 4.6+ and Fable 5+ return with the alias already (no date),
 // so the alias derivation is the identity. The catalog id we publish is
 // always the alias; the original /v1/models id rides on
-// `upstreamData.upstreamModelId` so the wire fetch in `fetch.ts` and the
-// pricing table key by the per-revision id.
+// `upstreamData.upstreamModelId` for the wire fetch in `fetch.ts`.
 
 import { ensureClaudeCodeAccessToken } from './access-token.ts';
 import { assertClaudeCodeUpstreamRecord } from './config.ts';
 import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
 import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from './headers.ts';
-import { pricingForClaudeCodeModelKey } from './pricing.ts';
+import { pricingForClaudeCodePublicModelId } from './pricing.ts';
 import { assertClaudeCodeUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
@@ -208,7 +207,7 @@ export const buildClaudeCodeCatalog = (
   enabledFlags: readonly FlagId[],
 ): UpstreamModel[] => apiModels.map(api => {
   const alias = aliasFromApiId(api.id);
-  const pricing = pricingForClaudeCodeModelKey(api.id);
+  const pricing = pricingForClaudeCodePublicModelId(alias);
   const upstreamData: ClaudeCodeUpstreamData = { upstreamModelId: api.id };
   const chat = chatFromCapabilities(api.capabilities);
   return {

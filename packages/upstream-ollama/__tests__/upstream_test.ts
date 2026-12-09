@@ -227,7 +227,6 @@ describe('ollamaUpstreamPlugin', () => {
         onResponse: async (result, host) => {
           expect(result.response.ok).toBe(true);
           if (!result.response.ok) return;
-          expect(result.model).toBeUndefined();
           for await (const item of host.open(result.response.value)) {
             if (!item.ok) errors.push(item.error.kind);
           }

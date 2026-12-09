@@ -24,7 +24,7 @@ const createDatabase = async (): Promise<string> => {
     );
     CREATE TABLE upstream_manual_models (
       upstream_id TEXT NOT NULL, position INTEGER NOT NULL,
-      upstream_model_id TEXT NOT NULL, public_model_id TEXT,
+      upstream_model_id TEXT NOT NULL, public_model_id TEXT NOT NULL,
       kind TEXT NOT NULL, config_json TEXT NOT NULL,
       PRIMARY KEY (upstream_id, position)
     );
@@ -35,23 +35,23 @@ const createDatabase = async (): Promise<string> => {
       PRIMARY KEY (upstream_id, model_id, kind)
     );
     CREATE TABLE usage (
-      key_id TEXT NOT NULL, model TEXT NOT NULL, upstream TEXT, model_key TEXT NOT NULL,
+      key_id TEXT NOT NULL, model TEXT NOT NULL, upstream TEXT,
       hour TEXT NOT NULL, pricing_selector TEXT NOT NULL, metric TEXT NOT NULL,
       quantity TEXT NOT NULL, unit_price TEXT
     );
     CREATE UNIQUE INDEX idx_usage_metric_identity
-      ON usage (key_id, model, COALESCE(upstream, ''), model_key, hour, pricing_selector, metric);
+      ON usage (key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric);
   `);
   const pricing = { entries: [{ rates: { input_tokens: '0.01' } }] };
-  const manualModel = { kind: 'chat', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', pricing };
+  const manualModel = { kind: 'chat', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public', pricing };
   db.prepare('INSERT INTO upstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run('azure-1', 'azure', 'Azure', 1, 0, '2026-01-01T00:00:00.000Z', JSON.stringify({}), 1, null, null);
   db.prepare('INSERT INTO upstream_manual_models VALUES (?, ?, ?, ?, ?, ?)')
-    .run('azure-1', 0, 'wire', null, 'chat', JSON.stringify(manualModel));
-  db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run('key-1', 'public', 'azure-1', 'wire', '2026-01-01T00', '{}', 'input_tokens', '10', null);
-  db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run('key-1', 'public', 'azure-1', 'wire', '2026-01-01T00', '{}', 'output_tokens', '5', null);
+    .run('azure-1', 0, 'wire', 'public', 'chat', JSON.stringify(manualModel));
+  db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run('key-1', 'public', 'azure-1', '2026-01-01T00', '{}', 'input_tokens', '10', null);
+  db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run('key-1', 'public', 'azure-1', '2026-01-01T00', '{}', 'output_tokens', '5', null);
   db.close();
   return path;
 };
@@ -59,7 +59,6 @@ const createDatabase = async (): Promise<string> => {
 const intent = {
   upstream: 'azure-1',
   model: 'public',
-  modelKey: 'wire',
   startHour: '2026-01-01T00',
   endHour: '2026-01-02T00',
   timezone: 'UTC',
@@ -138,7 +137,7 @@ test('an unguarded plan keeps the stored catalog out of its apply statement', as
     );
     CREATE TABLE upstream_manual_models (
       upstream_id TEXT NOT NULL, position INTEGER NOT NULL,
-      upstream_model_id TEXT NOT NULL, public_model_id TEXT,
+      upstream_model_id TEXT NOT NULL, public_model_id TEXT NOT NULL,
       kind TEXT NOT NULL, config_json TEXT NOT NULL,
       PRIMARY KEY (upstream_id, position)
     );
@@ -149,28 +148,28 @@ test('an unguarded plan keeps the stored catalog out of its apply statement', as
       PRIMARY KEY (upstream_id, model_id, kind)
     );
     CREATE TABLE usage (
-      key_id TEXT NOT NULL, model TEXT NOT NULL, upstream TEXT, model_key TEXT NOT NULL,
+      key_id TEXT NOT NULL, model TEXT NOT NULL, upstream TEXT,
       hour TEXT NOT NULL, pricing_selector TEXT NOT NULL, metric TEXT NOT NULL,
       quantity TEXT NOT NULL, unit_price TEXT
     );
     CREATE UNIQUE INDEX idx_usage_metric_identity
-      ON usage (key_id, model, COALESCE(upstream, ''), model_key, hour, pricing_selector, metric);
+      ON usage (key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric);
   `);
   const pricing = { entries: [{ rates: { input_tokens: '0.01' } }] };
-  const manualModel = { kind: 'chat', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', pricing };
+  const manualModel = { kind: 'chat', endpoints: { openaiResponses: {} }, upstreamModelId: 'wire', publicModelId: 'public', pricing };
   db.prepare('INSERT INTO upstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run('azure-1', 'azure', 'Azure', 1, 0, '2026-01-01T00:00:00.000Z', JSON.stringify({}), 1, 1, Date.now());
   db.prepare('INSERT INTO upstream_manual_models VALUES (?, ?, ?, ?, ?, ?)')
-    .run('azure-1', 0, 'wire', null, 'chat', JSON.stringify(manualModel));
+    .run('azure-1', 0, 'wire', 'public', 'chat', JSON.stringify(manualModel));
   db.prepare('INSERT INTO upstream_models VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run('azure-1', 'public', 'wire', 'chat', 'manual', 0, filler);
-  db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run('key-1', 'public', 'azure-1', 'wire', '2026-01-01T00', '{}', 'input_tokens', '10', null);
+  db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run('key-1', 'public', 'azure-1', '2026-01-01T00', '{}', 'input_tokens', '10', null);
   db.close();
 
   const read = await openNodeDatabase(path, 'read');
   const built = await buildPlan(read, {
-    upstream: 'azure-1', model: 'public', modelKey: 'wire',
+    upstream: 'azure-1', model: 'public',
     startHour: '2026-01-01T00', endHour: '2026-01-02T00', timezone: 'UTC',
     mode: 'fill', metrics: ['input_tokens'],
   }, { createdAt: '2026-01-02T00:00:00.000Z' });
@@ -198,4 +197,27 @@ test('an unguarded plan keeps the stored catalog out of its apply statement', as
   // The catalog row never reaches the statement, so its size cannot bound a backfill.
   assertEquals(applyStatement.includes(Buffer.from(filler, 'utf8').toString('hex')), false);
   assertEquals(applyStatement.length < filler.length, true);
+});
+
+test('validateUsageSchema rejects an unmigrated usage table that still carries model_key', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'floway-tools-legacy-schema-'));
+  const path = join(directory, 'floway.db');
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE usage (
+      key_id TEXT NOT NULL, model TEXT NOT NULL, upstream TEXT, model_key TEXT NOT NULL,
+      hour TEXT NOT NULL, pricing_selector TEXT NOT NULL, metric TEXT NOT NULL,
+      quantity TEXT NOT NULL, unit_price TEXT
+    );
+    CREATE UNIQUE INDEX idx_usage_metric_identity
+      ON usage (key_id, model, COALESCE(upstream, ''), model_key, hour, pricing_selector, metric);
+  `);
+  db.close();
+
+  const read = await openNodeDatabase(path, 'read');
+  try {
+    await assertRejects(() => buildPlan(read, { ...intent, metrics: ['input_tokens'] }));
+  } finally {
+    await read.close();
+  }
 });

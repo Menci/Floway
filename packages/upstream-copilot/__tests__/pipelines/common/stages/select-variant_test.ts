@@ -15,7 +15,7 @@ import {
 } from '@floway-dev/upstream';
 
 describe('createCopilotSelectVariantStage', () => {
-  test('resolves endpoint raw variant and emits response.model strictly when upstreamModelId changes', async () => {
+  test('resolves endpoint raw variant and updates downstream req.model when upstreamModelId changes', async () => {
     const stage = createCopilotSelectVariantStage('openaiEmbeddings');
     expect(stage.name).toBe('copilot:openai-embeddings:select-variant');
 
@@ -24,7 +24,8 @@ describe('createCopilotSelectVariantStage', () => {
       upstreamModelId: 'emb-mini',
       upstreamData: { rawModels: [{ id: 'emb-mini', supported_endpoints: ['/embeddings'] }] },
     });
-    const sameRes = await runStepStageContract({
+    let sameObservedModelId: string | undefined;
+    await runStepStageContract({
       space: upstreamOpSpaces.openaiEmbeddings,
       stage,
       requestSpec: UPSTREAM_REQUEST,
@@ -37,12 +38,15 @@ describe('createCopilotSelectVariantStage', () => {
         payload: { input: 'hi' },
       },
       services: stubUpstreamServices(),
-      next: async () => ({
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: ok({ data: [] }),
-      }),
+      next: async req => {
+        sameObservedModelId = req.model.upstreamModelId;
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: ok({ data: [] }),
+        };
+      },
     });
-    expect(sameRes.response.model).toBeUndefined();
+    expect(sameObservedModelId).toBe('emb-mini');
 
     const remappedModel = stubUpstreamModel({
       id: 'emb-v2',
@@ -50,7 +54,7 @@ describe('createCopilotSelectVariantStage', () => {
       upstreamData: { rawModels: [{ id: 'emb-v2-raw', supported_endpoints: ['/embeddings'] }] },
     });
     let observedModelId: string | undefined;
-    const remappedRes = await runStepStageContract({
+    await runStepStageContract({
       space: upstreamOpSpaces.openaiEmbeddings,
       stage,
       requestSpec: UPSTREAM_REQUEST,
@@ -72,6 +76,5 @@ describe('createCopilotSelectVariantStage', () => {
       },
     });
     expect(observedModelId).toBe('emb-v2-raw');
-    expect(remappedRes.response.model).toEqual({ ...remappedModel, upstreamModelId: 'emb-v2-raw' });
   });
 });

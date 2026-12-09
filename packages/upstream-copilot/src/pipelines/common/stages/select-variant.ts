@@ -1,6 +1,5 @@
 import { rawModelFor } from '../../../models.ts';
 import {
-  optional,
   required,
   type Step,
 } from '@floway-dev/pipeline';
@@ -19,8 +18,8 @@ export type CopilotStandardOp =
   | 'decision';
 
 // Resolves the endpoint-capable raw Copilot variant for standard ops, updating
-// downstream `req.model` and emitting `res.model` when the raw variant differs
-// from the incoming `upstreamModelId`.
+// downstream `req.model` when the raw variant differs from the incoming
+// `upstreamModelId`.
 export const createCopilotSelectVariantStage = (
   op: CopilotStandardOp,
 ): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =>
@@ -34,11 +33,6 @@ export const createCopilotSelectVariantStage = (
         model: required,
       },
     },
-    response: {
-      provides: {
-        model: optional,
-      },
-    },
     execute: async (req, scope) => {
       const originalModelId = req.model.upstreamModelId;
       const rawModel = rawModelFor(req.model, op);
@@ -46,10 +40,9 @@ export const createCopilotSelectVariantStage = (
         ? req.model
         : { ...req.model, upstreamModelId: rawModel.id };
 
-      const res = await scope.next({
+      return await scope.next({
         ...req,
         model: resolvedModel,
       });
-      return rawModel.id === originalModelId ? res : { ...res, model: resolvedModel };
     },
   });

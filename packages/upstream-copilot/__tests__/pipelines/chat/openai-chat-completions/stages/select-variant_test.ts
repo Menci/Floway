@@ -31,7 +31,7 @@ describe('copilotOpenAIChatCompletionsSelectVariantStage', () => {
     });
 
     let downstreamModelId: string | undefined;
-    const highRes = await runStepStageContract({
+    await runStepStageContract({
       space: upstreamOpSpaces.openaiChatCompletions,
       stage: copilotOpenAIChatCompletionsSelectVariantStage,
       requestSpec: UPSTREAM_REQUEST,
@@ -54,6 +54,5 @@ describe('copilotOpenAIChatCompletionsSelectVariantStage', () => {
     });
 
     expect(downstreamModelId).toBe('gpt-test-high');
-    expect(highRes.response.model).toEqual({ ...model, upstreamModelId: 'gpt-test-high' });
   });
 });

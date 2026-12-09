@@ -21,7 +21,7 @@ import {
 } from '@floway-dev/upstream';
 
 describe('Kimi Code select-model stages', () => {
-  test('OpenAI select-model stages update model for downstream and response, and short-circuit 400 on fast-only mismatch', async () => {
+  test('OpenAI select-model stages update model for downstream and short-circuit 400 on fast-only mismatch', async () => {
     expect(kimiCodeSelectOpenAIChatCompletionsModelStage.name).toBe('kimi-code:openai-chat-completions:select-model');
     expect(kimiCodeSelectOpenAIResponsesModelStage.name).toBe('kimi-code:openai-responses:select-model');
 
@@ -31,7 +31,7 @@ describe('Kimi Code select-model stages', () => {
       upstreamData: { standardModelId: 'k3.1-pro', fastModelId: 'k3.1-pro-highspeed' },
     });
     let downstreamModelId: string | undefined;
-    const okRes = await runStepStageContract({
+    await runStepStageContract({
       space: upstreamOpSpaces.openaiChatCompletions,
       stage: kimiCodeSelectOpenAIChatCompletionsModelStage,
       requestSpec: UPSTREAM_REQUEST,
@@ -55,7 +55,6 @@ describe('Kimi Code select-model stages', () => {
     });
 
     expect(downstreamModelId).toBe('k3.1-pro-highspeed');
-    expect(okRes.response.model).toEqual({ ...dualModel, upstreamModelId: 'k3.1-pro-highspeed' });
 
     const fastOnlyModel = stubUpstreamModel({
       id: 'kimi-k2.7-code',
@@ -88,7 +87,6 @@ describe('Kimi Code select-model stages', () => {
 
     expect(calledNext).toBe(false);
     expect(shortRes.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(shortRes.response.model).toBeUndefined();
     expect(shortRes.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     expect(shortRes.response.response.ok).toBe(false);
     if (!shortRes.response.response.ok) {
@@ -106,7 +104,7 @@ describe('Kimi Code select-model stages', () => {
       upstreamData: { standardModelId: 'k3.1-pro', fastModelId: 'k3.1-pro-highspeed' },
     });
     let downstreamModelId: string | undefined;
-    const countRes = await runStepStageContract({
+    await runStepStageContract({
       space: upstreamOpSpaces.anthropicMessagesCountTokens,
       stage: kimiCodeSelectAnthropicMessagesCountTokensModelStage,
       requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
@@ -131,7 +129,6 @@ describe('Kimi Code select-model stages', () => {
     });
 
     expect(downstreamModelId).toBe('k3.1-pro-highspeed');
-    expect(countRes.response.model).toEqual({ ...dualModel, upstreamModelId: 'k3.1-pro-highspeed' });
 
     const standardOnlyModel = stubUpstreamModel({
       id: 'kimi-k3',
@@ -164,7 +161,6 @@ describe('Kimi Code select-model stages', () => {
     });
 
     expect(calledNext).toBe(false);
-    expect(rejectedRes.response.model).toBeUndefined();
     expect(rejectedRes.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     expect(rejectedRes.response.response).toMatchObject({
       ok: false,

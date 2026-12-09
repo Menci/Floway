@@ -246,7 +246,6 @@ describe('azureUpstreamPlugin', () => {
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        expect(res.model).toBeUndefined();
         for await (const item of host.open(res.response.value)) {
           expect(item.ok).toBe(true);
         }
@@ -464,7 +463,6 @@ describe('azureUpstreamPlugin', () => {
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        expect(res.model).toBeUndefined();
         for await (const item of host.open(res.response.value)) {
           expect(item.ok).toBe(true);
         }
@@ -484,7 +482,6 @@ describe('azureUpstreamPlugin', () => {
     expect(countRes.response.ok).toBe(true);
     if (countRes.response.ok) {
       expect(countRes.response.value).toEqual({ input_tokens: 10 });
-      expect(countRes.model).toBeUndefined();
     }
 
     expect(seen).toEqual([

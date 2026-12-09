@@ -48,7 +48,6 @@ test('recordUsage prices audio duration and token metrics together', async () =>
     {
       model: 'composite-audio-model',
       upstream: 'upstream-a',
-      modelKey: 'composite-audio-model',
       pricing: basePricing({ input_audio_seconds: '0.0001', input_audio_tokens: '0.000005' }),
     },
     { input_audio_seconds: '90.5', input_audio_tokens: '2400' },

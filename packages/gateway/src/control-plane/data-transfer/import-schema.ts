@@ -352,7 +352,6 @@ const usageFieldsSchema = z.object({
   keyId: nonEmptyStringWithError(invalidUsageField),
   model: nonEmptyStringWithError(invalidUsageField),
   upstream: z.union([z.string(), z.null()], { error: invalidUsageField }),
-  modelKey: nonEmptyStringWithError(invalidUsageField),
   hour: z.string({ error: invalidUsageField }).regex(SEARCH_USAGE_HOUR_PATTERN, { error: invalidUsageField }),
   requests: nonNegativeSafeIntegerSchema(invalidUsageField),
 });

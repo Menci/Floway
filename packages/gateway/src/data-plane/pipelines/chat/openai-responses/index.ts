@@ -32,6 +32,7 @@ import { serializeStreamItemsStage } from './stages/serialize-stream-items.ts';
 import { agentMessageShimStage } from './stages/shim-agent-message.ts';
 import { collaborationShimStage } from './stages/shim-collaboration.ts';
 import { compactTriggerShimStage } from './stages/shim-compact-trigger.ts';
+import { customToolShimStage } from './stages/shim-custom-tool.ts';
 import { standaloneToolOutputShimStage } from './stages/shim-standalone-tool-output.ts';
 import { stripPromptCacheKeyStage } from './stages/strip-prompt-cache-key.ts';
 import {
@@ -168,6 +169,7 @@ export const createOpenAIResponsesBody = (
       standaloneToolOutputShimStage,
       compactTriggerShimStage,
       collaborationShimStage,
+      customToolShimStage,
       createOpenAIResponsesHostedToolsStage({ subRequests: deps.subRequests }),
       disableReasoningOnForcedToolChoiceStage,
       normalizeEmptyToolsToolChoiceStage,

@@ -291,7 +291,6 @@ describe('pipelines/search/alpha-search', () => {
           kind: 'json',
           value: { encrypted_output: 'opaque', output: 'passthrough result' },
         }),
-        model: makeTestUpstreamModel({ id: 'gpt-search', upstreamModelId: 'should-not-bill' }),
       };
     });
 

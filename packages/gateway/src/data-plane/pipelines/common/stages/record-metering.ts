@@ -74,19 +74,15 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
         response: required,
         'outbound.http.head': required,
         'outbound.http.dialStartedAt': optional,
-        model: optional,
       },
-      consumes: ['model'],
       provides: {
         response: required,
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { model: resolvedModel, ...rest } = res;
       const response = res.response;
       const dialStartedAt = res['outbound.http.dialStartedAt'];
-      const effectiveModel = resolvedModel ?? req.model;
       const head = res['outbound.http.head'].ok ? res['outbound.http.head'].value : null;
 
       const telemetry = performanceTelemetry(
@@ -97,8 +93,8 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
       );
       const context: MeteringUsageContext<Op> = {
         upstream: req.upstream,
-        model: effectiveModel,
-        identity: telemetryIdentity(req.upstream, effectiveModel),
+        model: req.model,
+        identity: telemetryIdentity(req.upstream, req.model),
         payload: req.payload,
         head,
       };
@@ -114,7 +110,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
           entries,
           finishedAt: performance.now(),
         });
-        return rest;
+        return res;
       }
 
       const value = response.value;
@@ -134,7 +130,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
           entries,
           finishedAt: performance.now(),
         });
-        return rest;
+        return res;
       }
 
       const stream = value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
@@ -259,7 +255,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
       })());
 
       return {
-        ...rest,
+        ...res,
         response: carryResources(ok(wrappedStream as UpstreamProtocolResponse<Op>), wrappedStream),
       };
     },

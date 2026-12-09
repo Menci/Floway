@@ -32,7 +32,7 @@ import { openaiErrorBody } from '@floway-dev/protocols/common';
 import type { UpstreamStreamError, UpstreamStreamEvent } from '@floway-dev/upstream';
 
 describe('egress metering stage', () => {
-  it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], consumes response model, leaves dialStartedAt for failover, and feeds dump', async () => {
+  it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], leaves dialStartedAt for failover, and feeds dump', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
@@ -91,9 +91,8 @@ describe('egress metering stage', () => {
             response: required,
             'outbound.http.head': required,
             'outbound.http.dialStartedAt': required,
-            model: required,
           },
-          execute: async (req, scope) => {
+          execute: async (_req, scope) => {
             const dialStartedAt = performance.now() - 42;
             const stream = createStream(scope, () => (async function* () {
               yield ok({
@@ -116,7 +115,6 @@ describe('egress metering stage', () => {
               response: carryResources(ok(stream), stream),
               'outbound.http.head': ok({ status: 200, headers: [] }),
               'outbound.http.dialStartedAt': dialStartedAt,
-              model: { ...req.model, upstreamModelId: 'gpt-test-fast' },
             };
           },
         }),
@@ -134,7 +132,6 @@ describe('egress metering stage', () => {
     }, env.services);
     const res = await call;
 
-    expect('model' in res).toBe(false);
     expect(typeof res['outbound.http.dialStartedAt']).toBe('number');
     expect(res.response.ok).toBe(true);
     if (res.response.ok && isStream(res.response.value)) {
@@ -158,7 +155,7 @@ describe('egress metering stage', () => {
     const usageRows = await env.repo.usage.listAll();
     expect(usageRows).toHaveLength(1);
     expect(usageRows[0]!.requests).toBe(1);
-    expect(usageRows[0]!.modelKey).toBe('gpt-test-fast');
+    expect(usageRows[0]!.model).toBe('gpt-test');
     expect(usageRows[0]!.metrics).toContainEqual(expect.objectContaining({ metric: 'input_tokens', quantity: '10' }));
     expect(usageRows[0]!.metrics).toContainEqual(expect.objectContaining({ metric: 'output_tokens', quantity: '5' }));
 

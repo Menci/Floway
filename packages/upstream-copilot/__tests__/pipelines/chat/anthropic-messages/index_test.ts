@@ -184,7 +184,6 @@ test('fused stream transform restores omitted thinking display and stamps usage.
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
-          assertEquals(res.model?.upstreamModelId, 'claude-opus-4.7-fast');
           for await (const item of host.open(res.response.value)) {
             if (item.ok) observedEvents.push(item.value);
           }

@@ -264,7 +264,6 @@ describe('Ollama usage probe', () => {
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
       expect(run.response.response.value).toEqual({ input_tokens: 5 });
-      expect(run.response.model).toBeUndefined();
     }
     expect(seenPaths).toEqual(['/v1/messages/count_tokens']);
     expect(run.background).toHaveLength(0);

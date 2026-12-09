@@ -47,7 +47,8 @@
 //      since synthesized catalog entries keep `experimental_supported_tools: []`.
 //      Code-mode instructions (`functions.exec`, `Promise.allSettled`,
 //      `ALL_TOOLS`) stay intact because `BASELINE` in `synthesize.ts` enables
-//      `tool_mode: 'code_mode_only'` and `supports_search_tool: true`.
+//      `tool_mode: 'code_mode_only'`, where Codex always exposes `ALL_TOOLS`
+//      inside `exec` with `supports_search_tool: false`.
 //
 // Refresh: whenever `catalog/bundled.json` is refreshed (see `catalog.ts`),
 // update `UPSTREAM_BASE_SLUG` and the permalink above if a newer flagship leads

@@ -10,7 +10,7 @@ import {
   CHATGPT_USER_AGENT,
 } from './constants.ts';
 import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
-import { GPT_IMAGE_2_PRICING, pricingForChatGPTModelKey } from './pricing.ts';
+import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
 import {
   assertChatGPTUpstreamState,
   persistChatGPTRefreshTokenRotation,
@@ -252,7 +252,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: re
   if (raw.use_responses_lite !== undefined && typeof raw.use_responses_lite !== 'boolean') {
     throw new TypeError(`ChatGPT model entry ${raw.id} use_responses_lite not a boolean`);
   }
-  const pricing = pricingForChatGPTModelKey(raw.id);
+  const pricing = pricingForChatGPTPublicModelId(raw.id);
   const chat: UpstreamChatModelConfig = {};
   const input = raw.input_modalities?.filter(modality => modality === 'text' || modality === 'image' || modality === 'audio');
   if (input !== undefined) {

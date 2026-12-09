@@ -8,7 +8,7 @@ import {
   ProhibitedRegular,
   WarningRegular,
 } from '@fluentui/react-icons';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -18,7 +18,7 @@ import { useDashboardOutletContext } from './dashboard';
 import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { abortOptions, api, callApi } from '../api/client';
-import type { ControlPlaneModel, ListedUpstreamRecord } from '../api/types';
+import type { ListedUpstreamRecord } from '../api/types';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { OutcomeMessageBar } from '../components/ui/outcome-message-bar';
@@ -130,9 +130,7 @@ const useStyles = makeStyles({
 interface LoaderData {
   /** `null` when the fetch failed, not the same as none configured. */
   upstreams: ListedUpstreamRecord[] | null;
-  models: ControlPlaneModel[] | null;
   loadError: string | null;
-  modelsError: string | null;
 }
 
 type Mutation =
@@ -173,18 +171,10 @@ const upstreamEditorPath = (record: ListedUpstreamRecord) => `/dashboard/provide
 const upstreamCopyPath = (record: ListedUpstreamRecord) => `/dashboard/providers/upstreams/${encodeURIComponent(record.id)}/copy`;
 
 const loadPageData = async (signal?: AbortSignal): Promise<LoaderData> => {
-  const [upstreamsResult, modelsResult] = await Promise.all([
-    callApi(() => api.api.upstreams.$get(undefined, abortOptions(signal))),
-    callApi(() => api.api.models.$get(
-      { query: { aliases: 'false', include_unlisted: 'true' } },
-      abortOptions(signal),
-    )),
-  ]);
+  const upstreamsResult = await callApi(() => api.api.upstreams.$get(undefined, abortOptions(signal)));
   return {
     upstreams: upstreamsResult.data?.sort(compareUpstreams) ?? null,
-    models: modelsResult.data?.data ?? null,
     loadError: upstreamsResult.error?.message ?? null,
-    modelsError: modelsResult.error?.message ?? null,
   };
 };
 
@@ -219,11 +209,9 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
   // the slot silently takes the other one with it.
   const [pageError, setPageError] = useState<string | null>(null);
   const [mutation, setMutation] = useState<Mutation | null>(null);
-  // The switch answers the pointer at once; the models column does not follow
-  // it. That column reads the catalog listing, which still describes the
-  // upstream as it was, so moving the flag into the record would have the
-  // column derive a live count for an upstream the listing has not been told
-  // about yet -- a warning beside a zero, for as long as the round trip takes.
+  // The switch answers the pointer at once while `record.enabled` stays on the
+  // last server-confirmed state until the toggle round trip finishes, so the
+  // status icon does not flip before the mutation settles.
   const [pendingEnabled, setPendingEnabled] = useState<{ id: string; enabled: boolean } | null>(null);
   const deleteDialog = useDialogInvocation<ListedUpstreamRecord>();
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -271,9 +259,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     if (signal.aborted) return;
     setData(current => ({
       upstreams: pendingReorder.current === null ? next.upstreams ?? current.upstreams : current.upstreams,
-      models: next.models ?? current.models,
       loadError: next.loadError,
-      modelsError: next.modelsError,
     }));
     lastLoadError.current = next.loadError;
     if (next.loadError !== null) { queryRef.current = loadedQueryRef.current; return; }
@@ -480,12 +466,6 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
         </OutcomeMessageBar>
       )}
 
-      {data.modelsError && (
-        <OutcomeMessageBar intent="warning" onDismiss={() => setData(current => ({ ...current, modelsError: null }))}>
-          {t('upstreams.errors.models', { message: data.modelsError })}
-        </OutcomeMessageBar>
-      )}
-
       <ResourceListPanel inert={surfaceBusy} rowHeight="56px">
         <UpstreamsTable
           administrator={user.isAdmin}
@@ -590,7 +570,6 @@ function UpstreamsTable({
   const { t } = useTranslation();
   const styles = useStyles();
   const upstreams = data.upstreams;
-  const modelCounts = useMemo(() => buildModelCounts(upstreams ?? [], data.models), [data.models, upstreams]);
 
   // A failed fetch is not an empty list: the message bar carries the reason.
   if (upstreams === null) return null;
@@ -619,7 +598,6 @@ function UpstreamsTable({
           expandedId={expandedId}
           immediateCollapse={immediateCollapse}
           key={segment.key}
-          modelCounts={modelCounts}
           mutation={mutation}
           onDelete={onDelete}
           onDragStart={onDragStart}
@@ -657,7 +635,7 @@ const upstreamSegments = (upstreams: readonly ListedUpstreamRecord[]): UpstreamS
 };
 
 function UpstreamSegment({
-  administrator, busy, currentUserId, expandedId, immediateCollapse, modelCounts, mutation, onDelete, onDragStart, onDrop, onDropError, onMove,
+  administrator, busy, currentUserId, expandedId, immediateCollapse, mutation, onDelete, onDragStart, onDrop, onDropError, onMove,
   onRangeEditingChange, onTelemetry, onTelemetryQueryChange, onToggle, pendingEnabled, reorderBusy, segment, telemetry,
 }: {
   administrator: boolean;
@@ -665,7 +643,6 @@ function UpstreamSegment({
   currentUserId: string;
   expandedId: string | null;
   immediateCollapse: boolean;
-  modelCounts: ReadonlyMap<string, number | null>;
   mutation: Mutation | null;
   onDelete: (record: ListedUpstreamRecord) => void;
   onDragStart: () => void;
@@ -722,7 +699,7 @@ function UpstreamSegment({
           <UpstreamBadge label={record.name} to={canAudit || canEdit ? upstreamEditorPath(record) : undefined} upstream={record} />
         </TableCell>
         <TableCell className="overflow-hidden"><UpstreamDetailsCell record={record} /></TableCell>
-        <TableCell><ModelStatus count={modelCounts.get(record.id)!} record={record} /></TableCell>
+        <TableCell><ModelStatus count={record.modelsCache.modelCount} record={record} /></TableCell>
         <TableCentredCell>
           <Switch aria-label={t('upstreams.actions.toggle', { name: record.name })} checked={pendingEnabled?.id === record.id ? pendingEnabled.enabled : record.enabled}
             disabled={busy || !canFullEdit} onChange={(_, detail) => onToggle(record, detail.checked)} />
@@ -821,34 +798,6 @@ export const planReorder = (snapshot: readonly ListedUpstreamRecord[], from: num
     ids: reordered.map(record => record.id),
     next,
   };
-};
-
-const buildModelCounts = (
-  upstreams: ListedUpstreamRecord[],
-  models: ControlPlaneModel[] | null,
-): Map<string, number | null> => {
-  const byId = new Map(upstreams.map(record => [record.id, record]));
-  const listed = new Map(upstreams.map(record => [record.id, 0]));
-  for (const model of models ?? []) {
-    for (const binding of model.upstreams) {
-      const record = byId.get(binding.id);
-      if (record) listed.set(record.id, listed.get(record.id)! + 1);
-    }
-  }
-  const countFor = (record: ListedUpstreamRecord): number | null => {
-    // The live catalog is filtered by Model.Use. Auditors still see the size
-    // of the catalog the upstream stored while it was on, without gaining the
-    // catalog rows themselves.
-    if (!record.modelUse) return record.modelsCache.modelCount;
-    // The model registry builds providers from enabled upstreams only, so the
-    // listing has nothing to say about a disabled upstream: the size of the
-    // catalog it stored while it was on is the count instead, and null when it
-    // never cached one.
-    if (!record.enabled) return record.modelsCache.modelCount;
-    // Null is a count nobody knows — here, because the listing failed.
-    return models === null ? null : listed.get(record.id)!;
-  };
-  return new Map(upstreams.map(record => [record.id, countFor(record)]));
 };
 
 // Who the upstream connects as. A subscription names an account; an endpoint

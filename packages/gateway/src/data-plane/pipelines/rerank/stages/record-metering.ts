@@ -22,19 +22,17 @@ export const recordRerankMeteringStage = rerankCoreSpace.stage.step({
       response: required,
       'outbound.http.head': required,
       'outbound.http.dialStartedAt': optional,
-      model: optional,
       rerankUsage: optional,
     },
-    consumes: ['model', 'rerankUsage'],
+    consumes: ['rerankUsage'],
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { model: resModel, rerankUsage, ...rest } = res;
-    const effectiveModel = resModel ?? req.model;
+    const { rerankUsage, ...rest } = res;
 
     const entries: UsageEntry[] = [];
     if (rerankUsage !== undefined) {
-      const identity = telemetryIdentity(req.upstream, effectiveModel);
+      const identity = telemetryIdentity(req.upstream, req.model);
       const quantities: UsageQuantities = {};
       if (rerankUsage.searchUnits !== undefined) {
         quantities.rerank_searches = parseDecimalString(String(rerankUsage.searchUnits));

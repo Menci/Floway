@@ -1,6 +1,5 @@
 import { rawModelFor } from '../../../../models.ts';
 import {
-  optional,
   required,
   type Step,
 } from '@floway-dev/pipeline';
@@ -35,11 +34,6 @@ export const copilotOpenAIResponsesSelectVariantStage: Step<
       model: required,
     },
   },
-  response: {
-    provides: {
-      model: optional,
-    },
-  },
   execute: async (req, scope) => {
     const originalModelId = req.model.upstreamModelId;
     const rawModel = rawModelFor(req.model, 'openaiResponses', {
@@ -50,11 +44,10 @@ export const copilotOpenAIResponsesSelectVariantStage: Step<
       ? req.model
       : { ...req.model, upstreamModelId: rawModel.id };
 
-    const res = await scope.next({
+    return await scope.next({
       ...req,
       model: resolvedModel,
     });
-    return rawModel.id === originalModelId ? res : { ...res, model: resolvedModel };
   },
 });
 
@@ -73,11 +66,6 @@ export const copilotOpenAIResponsesCompactSelectVariantStage: Step<
       model: required,
     },
   },
-  response: {
-    provides: {
-      model: optional,
-    },
-  },
   execute: async (req, scope) => {
     const originalModelId = req.model.upstreamModelId;
     const rawModel = rawModelFor(req.model, 'openaiResponses', {
@@ -87,10 +75,9 @@ export const copilotOpenAIResponsesCompactSelectVariantStage: Step<
       ? req.model
       : { ...req.model, upstreamModelId: rawModel.id };
 
-    const res = await scope.next({
+    return await scope.next({
       ...req,
       model: resolvedModel,
     });
-    return rawModel.id === originalModelId ? res : { ...res, model: resolvedModel };
   },
 });

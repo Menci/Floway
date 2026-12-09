@@ -231,7 +231,6 @@ const zhHansCN = {
       },
       errors: {
         missing: '该上游已不存在。',
-        models: '模型数量不可用：{{message}}',
         toggle: '无法更新可用状态：{{message}}',
         reorder: '无法更新路由优先级：{{message}} {{sync}}',
         delete: '无法删除上游：{{message}}',
@@ -392,6 +391,10 @@ const zhHansCN = {
             'openai-responses-collaboration-shim': {
               label: 'OpenAI Responses 协作兼容',
               description: '通过普通工具命名空间使用明文 Codex 协作消息。所有上游默认启用；如果某个上游或模型需要使用原生协作协议，可单独关闭。',
+            },
+            'openai-responses-custom-tool-shim': {
+              label: 'OpenAI Responses 自定义工具兼容层',
+              description: '部分兼容 OpenAI Responses 的上游会直接拒绝 `custom` 工具，或仅允许特定工具名与语法格式。\n开启此开关后，Floway 会在转发前将所有 `custom` 工具声明、工具选择与历史记录改写为单字符串参数 `{ input: string }` 的 `function` 工具，并在返回时还原为原生 `custom_tool_call` 输出与回显。\n当上游不提供 OpenAI Responses API 时，此开关被视为开启。',
             },
             'openai-responses-agent-message-shim': {
               label: 'OpenAI Responses 智能体消息兼容层',

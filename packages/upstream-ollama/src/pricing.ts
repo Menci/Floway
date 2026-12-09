@@ -100,4 +100,4 @@ const PRICING_BY_MODEL = new Map<string, ModelPricing>([...STANDARD_PRICING, ...
   return keys.map(key => [key, pricing] as const);
 }));
 
-export const pricingForOllamaModelKey = (modelKey: string): ModelPricing | null => PRICING_BY_MODEL.get(modelKey) ?? null;
+export const pricingForOllamaModelId = (modelId: string): ModelPricing | null => PRICING_BY_MODEL.get(modelId) ?? null;

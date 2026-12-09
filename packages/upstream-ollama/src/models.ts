@@ -2,7 +2,7 @@ import { chatFromOllamaRaw } from './chat-from-raw.ts';
 import { assertOllamaUpstreamRecord } from './config.ts';
 import { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchOllamaCatalog, type OllamaCatalog } from './fetch-models.ts';
-import { pricingForOllamaModelKey } from './pricing.ts';
+import { pricingForOllamaModelId } from './pricing.ts';
 import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
@@ -52,7 +52,7 @@ const finalizeOllamaModels = (
       ...(endpoints.decision ? { decisionTarget: { protocol: 'typesafe-systemone' as const } } : {}),
     };
     if (raw.modifiedAt !== undefined) model.created = raw.modifiedAt;
-    const pricing = pricingForOllamaModelKey(raw.id);
+    const pricing = pricingForOllamaModelId(raw.id);
     if (pricing) model.pricing = pricing;
     if (model.kind === 'chat') {
       const chat = chatFromOllamaRaw(raw);
@@ -86,7 +86,7 @@ export const projectOllamaManualModels = (
       ...(kind === 'decision' ? { decisionTarget: { protocol: 'typesafe-systemone' as const } } : {}),
     };
     if (model.display_name !== undefined) internal.display_name = model.display_name;
-    const pricing = model.pricing ?? pricingForOllamaModelKey(model.upstreamModelId);
+    const pricing = model.pricing ?? pricingForOllamaModelId(model.upstreamModelId);
     if (pricing) internal.pricing = pricing;
     if (kind === 'chat' && model.chat) internal.chat = model.chat;
     return internal;

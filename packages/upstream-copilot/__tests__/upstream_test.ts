@@ -563,7 +563,7 @@ const betaModelCatalog = () => copilotModels([
 
 const betaIntent = ['context-1m-2025-08-07', 'advanced-tool-use-2025-11-20', 'unknown-beta'];
 
-test('Copilot consumes Anthropic Messages beta intent before serializing its supported wire subset and emits resolved model on both messages and count_tokens', async () => {
+test('Copilot consumes Anthropic Messages beta intent before serializing its supported wire subset on both messages and count_tokens', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest();
   let upstreamMessagesModel: unknown;
   let upstreamCountTokensModel: unknown;
@@ -594,14 +594,12 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
         anthropicBeta: betaIntent,
       });
       if (!msgRun.response.response.ok) throw new Error('expected ok');
-      assertEquals(msgRun.response.model?.upstreamModelId, 'claude-opus-4.6-1m');
 
       const countRun = await runCopilotPipeline('anthropicMessagesCountTokens', copilotUpstream, repo, upstreamModel, {
         payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
         anthropicBeta: betaIntent,
       });
       if (!countRun.response.response.ok) throw new Error('expected ok');
-      assertEquals(countRun.response.model?.upstreamModelId, 'claude-opus-4.6-1m');
       assertEquals(countRun.response.response.value, { input_tokens: 42 });
     },
   );
@@ -611,7 +609,7 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
   assertEquals(upstreamBeta, 'advanced-tool-use-2025-11-20');
 });
 
-test('Copilot plugin routes speed=fast to the -fast raw variant, emits resolved model, and stamps usage.speed on the way out', async () => {
+test('Copilot plugin routes speed=fast to the -fast raw variant and stamps usage.speed on the way out', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest();
   let upstreamBody: Record<string, unknown> | undefined;
 
@@ -639,7 +637,6 @@ test('Copilot plugin routes speed=fast to the -fast raw variant, emits resolved 
 
       if (!response.response.ok) throw new Error('expected ok');
       assertEquals(isStream(response.response.value), true);
-      assertEquals(response.model?.upstreamModelId, 'claude-opus-4.6-fast');
 
       const okVals = events.flatMap(item => (item.ok ? [item.value] : []));
       const messageStart = okVals.find(e => e.type === 'message_start');
@@ -898,10 +895,9 @@ test('Copilot plugin returns the upstream response when passive quota headers ar
   assertEquals(readCopilotUpstreamState(harness.getCurrentState()).quotaSnapshot, null);
 });
 
-test('Copilot plugin merges the -fast raw variant and reaches it through service_tier with resolved model', async () => {
+test('Copilot plugin merges the -fast raw variant and reaches it through service_tier', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest();
   const sent: Record<string, unknown>[] = [];
-  const resolvedModels: (string | undefined)[] = [];
   let listed: string[] = [];
 
   await withMockedFetch(
@@ -936,7 +932,7 @@ test('Copilot plugin merges the -fast raw variant and reaches it through service
             ...(tier !== undefined ? { service_tier: tier } : {}),
           },
         });
-        resolvedModels.push(response.model?.upstreamModelId);
+        assertEquals(response.response.ok, true);
       }
     },
   );
@@ -944,7 +940,6 @@ test('Copilot plugin merges the -fast raw variant and reaches it through service
   assertEquals(listed, ['gpt-5.6-sol', 'grok-code-fast']);
   assertEquals(sent.map(body => body.model), ['gpt-5.6-sol', 'gpt-5.6-sol-fast', 'gpt-5.6-sol-fast', 'gpt-5.6-sol']);
   assertEquals(sent.every(body => !('service_tier' in body)), true);
-  assertEquals(resolvedModels, [undefined, 'gpt-5.6-sol-fast', 'gpt-5.6-sol-fast', undefined]);
 });
 
 test('Copilot plugin derives decision endpoints and returns parsed buffered bodies for System One and OpenAI Decisions', async () => {

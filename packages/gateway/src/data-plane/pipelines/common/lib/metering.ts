@@ -43,7 +43,6 @@ export const telemetryIdentity = (
 ): TelemetryModelIdentity => ({
   model: model.id,
   upstream: upstream.id,
-  modelKey: model.upstreamModelId,
   pricing: model.pricing ?? null,
 });
 

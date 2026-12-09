@@ -21,7 +21,7 @@ scalar rates.
    pnpm --silent tools:backfill-usage-pricing inspect --database d1 --remote --binding DB
    ```
 
-3. Establish the exact upstream ID, public model, wire model key, half-open UTC
+3. Establish the exact upstream ID, public model, half-open UTC
    hour range, human timezone, metrics, and write mode. Use `fill` to change only
    NULL prices and `overwrite` to replace prices throughout the selected slice.
 4. Create a plan inside the repository:
@@ -29,7 +29,7 @@ scalar rates.
    ```bash
    pnpm --silent tools:backfill-usage-pricing plan \
      --database d1 --remote --binding DB \
-     --upstream <id> --model <public-id> --model-key <wire-id> \
+     --upstream <id> --model <public-id> \
      --start-hour <YYYY-MM-DDTHH> --end-hour <YYYY-MM-DDTHH> \
      --timezone <IANA-timezone> --mode <fill-or-overwrite> \
      --metric <metric> --output .tmp/backfill-usage-pricing/<name>.json

@@ -14,7 +14,7 @@ import {
   searchModelNotFoundError,
 } from '../lib/passthrough.ts';
 import type { AlphaSearchSubRequestOutput } from '../lib/schema.ts';
-import { filterHeaders, ok, optional, required } from '@floway-dev/pipeline';
+import { filterHeaders, ok, required } from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 
 const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): WebSearchFilters => {
@@ -56,12 +56,6 @@ export const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.ste
       payload: required,
     },
   },
-  response: {
-    needs: {
-      model: optional,
-    },
-    consumes: ['model'],
-  },
   shortCircuit: {
     'outbound.http.head': required,
     response: required,
@@ -84,13 +78,12 @@ export const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.ste
         name => name.toLowerCase() === 'x-codex-turn-metadata',
       );
       const { model: _callerModel, ...request } = req.payload;
-      const { model: _resolvedModel, ...res } = await scope.next({
+      return await scope.next({
         ...req,
         'inbound.http.headers': forwardedHeaders,
         candidates,
         payload: request,
       });
-      return res;
     }
 
     const body = req.payload;

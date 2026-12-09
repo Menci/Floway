@@ -28,7 +28,6 @@ const renderKeyDialog = (onOpenChange: (open: boolean) => void) => renderInApp(
     <KeyDialog
       mode="edit"
       apiKey={apiKey}
-      models={[]}
       onOpenChange={onOpenChange}
       onSaved={vi.fn()}
       open

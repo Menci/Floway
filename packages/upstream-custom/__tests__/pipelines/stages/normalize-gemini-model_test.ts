@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customNormalizeGeminiModelStage } from '../../../src/pipelines/stages/normalize-gemini-model.ts';
-import { carryResources, createStream, err, ok, optional, required } from '@floway-dev/pipeline';
+import { carryResources, createStream, err, ok, required } from '@floway-dev/pipeline';
 import {
   runStepStageContract,
   stubUpstreamModel,
@@ -13,7 +13,7 @@ import {
 } from '@floway-dev/upstream';
 
 describe('customNormalizeGeminiModelStage', () => {
-  test('strips models/ prefix for downstream stages and emits normalized response.model on both 2xx and error responses', async () => {
+  test('strips models/ prefix for downstream stages on both 2xx and error responses', async () => {
     expect(customNormalizeGeminiModelStage.name).toBe('custom:normalize-gemini-model');
 
     const prefixedModel = stubUpstreamModel({ upstreamModelId: 'models/gemini-3-flash' });
@@ -40,8 +40,8 @@ describe('customNormalizeGeminiModelStage', () => {
 
     expect(downstreamModelId).toBe('gemini-3-flash');
     expect(okResult.response.response.ok).toBe(true);
-    expect(okResult.response.model).toEqual({ ...prefixedModel, upstreamModelId: 'gemini-3-flash' });
 
+    let errDownstreamModelId = '';
     const errResult = await runStepStageContract({
       space: upstreamOpSpaces.geminiGenerateContent,
       stage: customNormalizeGeminiModelStage,
@@ -51,27 +51,30 @@ describe('customNormalizeGeminiModelStage', () => {
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: { model: prefixedModel },
       services: stubUpstreamServices(),
-      next: async () => ({
-        'outbound.http.head': ok({ status: 429, headers: [] }),
-        response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-      }),
+      next: async req => {
+        errDownstreamModelId = req.model.upstreamModelId;
+        return {
+          'outbound.http.head': ok({ status: 429, headers: [] }),
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+        };
+      },
     });
 
+    expect(errDownstreamModelId).toBe('gemini-3-flash');
     expect(errResult.response.response.ok).toBe(false);
-    expect(errResult.response.model).toEqual({ ...prefixedModel, upstreamModelId: 'gemini-3-flash' });
   });
 
-  test('leaves bare model ids unchanged, omits response.model, and throws when stripping leaves an empty id', async () => {
+  test('leaves bare model ids unchanged and throws when stripping leaves an empty id', async () => {
     const bareModel = stubUpstreamModel({ upstreamModelId: 'gemini-3-flash' });
     let downstreamModelId = '';
 
-    const bareResult = await runStepStageContract({
+    await runStepStageContract({
       space: upstreamOpSpaces.geminiGenerateContent,
       stage: customNormalizeGeminiModelStage,
       requestSpec: { model: required },
-      responseSpec: { model: optional },
+      responseSpec: {},
       childRequestSpec: { model: required },
-      childResponseSpec: { model: optional },
+      childResponseSpec: {},
       request: { model: bareModel },
       services: stubUpstreamServices(),
       next: async req => {
@@ -81,15 +84,14 @@ describe('customNormalizeGeminiModelStage', () => {
     });
 
     expect(downstreamModelId).toBe('gemini-3-flash');
-    expect(bareResult.response.model).toBeUndefined();
 
     await expect(runStepStageContract({
       space: upstreamOpSpaces.geminiGenerateContent,
       stage: customNormalizeGeminiModelStage,
       requestSpec: { model: required },
-      responseSpec: { model: optional },
+      responseSpec: {},
       childRequestSpec: { model: required },
-      childResponseSpec: { model: optional },
+      childResponseSpec: {},
       request: { model: stubUpstreamModel({ upstreamModelId: 'models/' }) },
       services: stubUpstreamServices(),
       next: async () => ({}),

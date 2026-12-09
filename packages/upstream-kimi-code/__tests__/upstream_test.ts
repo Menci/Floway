@@ -221,7 +221,6 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
 
       expect(run.response.response.ok).toBe(true);
       if (!run.response.response.ok) throw new Error('Expected ok response');
-      expect(run.response.model).toEqual({ ...model, upstreamModelId: 'kimi-for-coding' });
       expect(run.response['outbound.http.head'].ok).toBe(true);
       if (!run.response['outbound.http.head'].ok) throw new Error('Expected http head');
       expect(getHeader(run.response['outbound.http.head'].value.headers, 'x-upstream')).toBe('kept');
@@ -323,7 +322,6 @@ for (const protocol of ['chat', 'responses'] as const) {
 
       expect(run.response.response.ok).toBe(true);
       if (!run.response.response.ok) throw new Error('Expected ok response');
-      expect(run.response.model).toEqual({ ...model, upstreamModelId: rawId });
       expect(run.response['outbound.http.head'].ok).toBe(true);
       if (!run.response['outbound.http.head'].ok) throw new Error('Expected http head');
       expect(getHeader(run.response['outbound.http.head'].value.headers, 'x-upstream')).toBe('kept');
@@ -367,7 +365,6 @@ test.each([
     });
     expect(run.response.response.ok).toBe(true);
     if (!run.response.response.ok) throw new Error('Expected ok response');
-    expect(run.response.model).toEqual({ ...model, upstreamModelId: rawId });
     const events = run.events.map(item => {
       if (!item.ok) throw new Error('Unexpected stream error');
       return item.value;
@@ -398,7 +395,6 @@ test('Anthropic refuses fast on a standard-only model before issuing any inferen
       messages: [],
     });
     expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(run.response.model).toBeUndefined();
     expect(run.response['outbound.http.head']).toEqual({ ok: true, value: { status: 400, headers: [] } });
     expect(run.backgroundCount).toBe(0);
     expect(run.response.response.ok).toBe(false);
@@ -414,7 +410,7 @@ test('Anthropic refuses fast on a standard-only model before issuing any inferen
 });
 
 for (const protocol of ['chat', 'responses', 'messages'] as const) {
-  test(`${protocol} sends the catalog fast id for a matching opaque family and emits the resolved model`, async () => {
+  test(`${protocol} sends the catalog fast id for a matching opaque family`, async () => {
     const rec = record();
     await withMockedFetch(async request => {
       if (request.url.endsWith('/models')) {
@@ -437,7 +433,6 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
           : await runMessages(rec, model, { speed: 'fast', max_tokens: 64, messages: [] });
       expect(run.response.response.ok).toBe(true);
       if (!run.response.response.ok) throw new Error('Expected ok response');
-      expect(run.response.model).toEqual({ ...model, upstreamModelId: 'kimi-for-coding-highspeed' });
       expect(run.events.every(item => item.ok)).toBe(true);
     });
   });
@@ -459,7 +454,6 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
           ? await runResponses(rec, model, { service_tier: 'standard', input: [] })
           : await runMessages(rec, model, { speed: 'standard', max_tokens: 64, messages: [] });
       expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
-      expect(run.response.model).toBeUndefined();
       expect(run.response['outbound.http.head']).toEqual({ ok: true, value: { status: 400, headers: [] } });
       expect(run.backgroundCount).toBe(0);
       expect(run.response.response.ok).toBe(false);
@@ -476,7 +470,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
 }
 
 for (const speed of ['standard', 'fast'] as const) {
-  test(`count_tokens selects the fast-only lane only for explicit fast (${speed}), emits resolved model, and never arms probes`, async () => {
+  test(`count_tokens selects the fast-only lane only for explicit fast (${speed}) and never arms probes`, async () => {
     const rec = record();
     const stateRepo = createStatefulRepo(null);
     let counts = 0;
@@ -509,10 +503,8 @@ for (const speed of ['standard', 'fast'] as const) {
         if (run.response.response.ok) {
           expect(run.response.response.value).toEqual({ input_tokens: 7 });
         }
-        expect(run.response.model).toEqual({ ...model, upstreamModelId: 'kimi-for-coding-highspeed' });
       } else {
         expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
-        expect(run.response.model).toBeUndefined();
         expect(run.response['outbound.http.head']).toEqual({ ok: true, value: { status: 400, headers: [] } });
         expect(run.response.response.ok).toBe(false);
         if (!run.response.response.ok) {
@@ -524,7 +516,7 @@ for (const speed of ['standard', 'fast'] as const) {
   });
 }
 
-test('count_tokens emits the selected fast variant on Space response model', async () => {
+test('count_tokens sends the selected fast variant on the wire', async () => {
   const rec = record();
   await withMockedFetch(async request => {
     if (request.url.endsWith('/models')) return Response.json({ data: speedCatalog() });
@@ -538,7 +530,6 @@ test('count_tokens emits the selected fast variant on Space response model', asy
       speed: 'fast',
     });
     expect(run.response.response.ok).toBe(true);
-    expect(run.response.model).toEqual({ ...model, upstreamModelId: 'k3.1-pro-highspeed' });
   });
 });
 

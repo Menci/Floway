@@ -124,7 +124,6 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
       stubUpstreamServices(),
     );
     expect(rejected.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
-    expect(rejected.response.model).toBeUndefined();
     expect(rejected.response.response).toEqual({
       ok: false,
       error: {
