@@ -5,7 +5,7 @@ import type { api } from '../../api/client';
 
 // Annotated with the gateway's own literal so a bump there fails this
 // assignment instead of silently rejecting every backup the deployment writes.
-export const BACKUP_FILE_VERSION: InferResponseType<typeof api.api.export.$get, 200>['version'] = 27;
+export const BACKUP_FILE_VERSION: InferResponseType<typeof api.api.export.$get, 200>['version'] = 28;
 
 const backupFileSchema = z.object({
   version: z.literal(BACKUP_FILE_VERSION),

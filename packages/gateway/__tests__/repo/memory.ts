@@ -621,7 +621,6 @@ interface UsageBucketIdentity {
   keyId: string;
   model: string;
   upstream: string | null;
-  modelKey: string;
   hour: string;
   pricingSelector: PricingSelector;
 }
@@ -690,11 +689,11 @@ class MemoryUsageRepo implements UsageRepo {
   constructor(private readonly apiKeys: ApiKeyRepo) {}
 
   private key(r: UsageBucketIdentity): string {
-    return [r.keyId, r.model, r.upstream ?? '', r.modelKey, r.hour, canonicalPricingSelectorKey(r.pricingSelector)].join('\0');
+    return [r.keyId, r.model, r.upstream ?? '', r.hour, canonicalPricingSelectorKey(r.pricingSelector)].join('\0');
   }
 
   private toRecord(state: UsageBucketState): UsageRecord {
-    return { keyId: state.keyId, model: state.model, upstream: state.upstream ?? null, modelKey: state.modelKey, hour: state.hour, pricingSelector: state.pricingSelector, requests: state.requests, metrics: [...state.metrics.values()].map(row => ({ ...row })) };
+    return { keyId: state.keyId, model: state.model, upstream: state.upstream ?? null, hour: state.hour, pricingSelector: state.pricingSelector, requests: state.requests, metrics: [...state.metrics.values()].map(row => ({ ...row })) };
   }
 
   private bucket(record: UsageRecord): UsageBucketState {
@@ -702,7 +701,7 @@ class MemoryUsageRepo implements UsageRepo {
     const k = this.key({ ...record, pricingSelector });
     let state = this.store.get(k);
     if (!state) {
-      state = { keyId: record.keyId, model: record.model, upstream: record.upstream ?? null, modelKey: record.modelKey, hour: record.hour, pricingSelector, metrics: new Map(), requests: 0 };
+      state = { keyId: record.keyId, model: record.model, upstream: record.upstream ?? null, hour: record.hour, pricingSelector, metrics: new Map(), requests: 0 };
       this.store.set(k, state);
     }
     return state;
@@ -805,7 +804,6 @@ class MemoryUsageRepo implements UsageRepo {
       keyId: record.keyId,
       model: record.model,
       upstream: record.upstream ?? null,
-      modelKey: record.modelKey,
       hour: record.hour,
       pricingSelector,
       metrics: new Map(),

@@ -10,7 +10,6 @@ import type { TelemetryModelIdentity } from '@floway-dev/upstream';
 const testTelemetryModelIdentity: TelemetryModelIdentity = {
   model: 'claude-test',
   upstream: 'copilot:1',
-  modelKey: 'claude-test-raw',
   pricing: null,
 };
 

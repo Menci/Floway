@@ -20,7 +20,7 @@ export interface PassthroughAttemptArgs {
 
 export const passthroughAttempt = async (args: PassthroughAttemptArgs): Promise<RawAttemptResult> => {
   const { c, ctx, candidate, operation, call } = args;
-  const { http: response, modelKey } = await call(
+  const { http: response } = await call(
     candidate.upstream,
     candidate.model,
     buildUpstreamCallOptions(candidate, ctx, inboundHeaders(c)),
@@ -29,6 +29,6 @@ export const passthroughAttempt = async (args: PassthroughAttemptArgs): Promise<
     type: 'response',
     http: response,
     performance: upstreamPerformanceContext(ctx, candidate, operation),
-    identity: telemetryModelIdentity(candidate, modelKey),
+    identity: telemetryModelIdentity(candidate),
   };
 };

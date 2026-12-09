@@ -86,7 +86,6 @@ const iter = <T>(items: readonly T[]): AsyncIterable<T> => ({
 const okStreamResult = <T>(events: AsyncIterable<ProtocolFrame<T>>): UpstreamStreamResult<T> => ({
   ok: true,
   events,
-  modelKey: 'test-model-key',
 });
 
 test('an abandoned stream still settles its metadata instead of hanging the caller', async () => {

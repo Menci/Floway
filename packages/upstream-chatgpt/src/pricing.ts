@@ -227,9 +227,9 @@ const CHATGPT_MODEL_PRICING: readonly (readonly [key: string | RegExp, pricing: 
   ['codex-auto-review', GPT_5_4_PRICING],
 ];
 
-export const pricingForChatGPTModelKey = (modelKey: string): ModelPricing | null => {
+export const pricingForChatGPTPublicModelId = (modelId: string): ModelPricing | null => {
   for (const [key, pricing] of CHATGPT_MODEL_PRICING) {
-    if (typeof key === 'string' ? modelKey === key : key.test(modelKey)) return pricing;
+    if (typeof key === 'string' ? modelId === key : key.test(modelId)) return pricing;
   }
   return null;
 };

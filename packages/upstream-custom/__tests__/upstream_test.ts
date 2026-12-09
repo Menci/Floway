@@ -156,7 +156,6 @@ test('callRerank uses the model target protocol, raw model id, and canonical pat
         noopUpstreamCallOptions(),
       );
       assertEquals(result.target, { protocol: 'cohere-v2' });
-      assertEquals(result.modelKey, 'raw-reranker');
     },
   );
   assertEquals(requestUrl, 'https://custom.example.com/v2/rerank');

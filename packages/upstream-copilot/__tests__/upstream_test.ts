@@ -629,7 +629,7 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
         undefined,
         noopAnthropicMessagesUpstreamCallOptions({ repo, anthropicBeta: betaIntent }),
       );
-      assertEquals(result.modelKey, 'claude-opus-4.6-1m');
+      assertEquals(result.ok, true);
     },
   );
 
@@ -684,8 +684,6 @@ test('Copilot provider routes speed=fast to the -fast raw variant and stamps usa
         throw new Error('expected message_delta frame');
       }
       assertEquals('speed' in messageDelta.event.usage!, false);
-
-      assertEquals(result.modelKey, 'claude-opus-4.6-fast');
     },
   );
 
@@ -772,7 +770,6 @@ test('Copilot provider returns HTTP 400 invalid_request_error when speed=fast hi
       assertEquals(body.type, 'error');
       assertEquals(body.error.type, 'invalid_request_error');
       assertEquals(body.error.message, "'claude-haiku-4-5' does not support the `speed` parameter.");
-      assertEquals(result.modelKey, upstreamModel.id);
     },
   );
 

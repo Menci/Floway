@@ -138,7 +138,6 @@ test.each(['generateContent', 'streamGenerateContent'])('POST %s maps a native G
   const callGeminiGenerateContent = vi.fn(async (): Promise<UpstreamStreamResult<GeminiGenerateContentStreamEvent>> => ({
     ok: false,
     http: Response.json(body, { status: 400, headers: { 'request-id': 'req-google-rpc' } }),
-    modelKey: 'k',
   }));
   queueCandidates([makeCandidate({ endpoints: { geminiGenerateContent: {} }, callGeminiGenerateContent })]);
 
@@ -157,7 +156,6 @@ test('POST /v1beta/models/:model:countTokens preserves an upstream 204 without a
   installRepo();
   const callAnthropicMessagesCountTokens = vi.fn(async (): Promise<UpstreamCallResult> => ({
     http: new Response(null, { status: 204, headers: { 'request-id': 'req-no-count' } }),
-    modelKey: 'k',
   }));
   queueCandidates([makeCandidate({ targetApi: 'anthropicMessages', callAnthropicMessagesCountTokens })]);
 
@@ -178,7 +176,6 @@ test('POST /v1beta/models/:model:countTokens accepts the generateContentRequest 
     http: new Response(JSON.stringify({ total_tokens: 7 }), {
       status: 200, headers: new Headers({ 'content-type': 'application/json' }),
     }),
-    modelKey: 'k',
   }));
   queueCandidates([makeCandidate({ targetApi: 'anthropicMessages', callAnthropicMessagesCountTokens })]);
 
@@ -228,7 +225,7 @@ test('generateContent retries a translation input failure and records the succes
     throw new Error('Unsupported input must fail before the upstream call');
   });
   const callOpenAIChatCompletions = vi.fn(async (): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => ({
-    ok: true, events: makeProtocolFrames(makeOpenAIChatCompletionsEvents()), modelKey: 'k', http: { status: 200, headers: new Headers() },
+    ok: true, events: makeProtocolFrames(makeOpenAIChatCompletionsEvents()), http: { status: 200, headers: new Headers() },
   }));
   queueCandidates([
     makeCandidate({ upstream: 'up_messages', targetApi: 'anthropicMessages', callAnthropicMessages }),
@@ -258,7 +255,7 @@ test('POST /v1beta/models/models/:model:generateContent accepts the models/ pref
   let resolvedModel: string | undefined;
   const callOpenAIChatCompletions = vi.fn(async (model): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => {
     resolvedModel = (model as { id: string }).id;
-    return { ok: true, events: makeProtocolFrames(makeOpenAIChatCompletionsEvents()), modelKey: 'k', http: { status: 200, headers: new Headers() } };
+    return { ok: true, events: makeProtocolFrames(makeOpenAIChatCompletionsEvents()), http: { status: 200, headers: new Headers() } };
   });
   queueCandidates([makeCandidate({ callOpenAIChatCompletions })]);
 
@@ -285,7 +282,7 @@ const makeNativeGeminiEvents = (): readonly GeminiGenerateContentStreamEvent[] =
 test('a native Gemini upstream is reached without translation and streams its own frames', async () => {
   installRepo();
   const callGeminiGenerateContent = vi.fn(async (): Promise<UpstreamStreamResult<GeminiGenerateContentStreamEvent>> => ({
-    ok: true, events: makeProtocolFrames(makeNativeGeminiEvents()), modelKey: 'gemini-3-flash', http: { status: 200, headers: new Headers({ 'x-goog-request-id': 'r1' }) },
+    ok: true, events: makeProtocolFrames(makeNativeGeminiEvents()), http: { status: 200, headers: new Headers({ 'x-goog-request-id': 'r1' }) },
   }));
   queueCandidates([makeCandidate({ endpoints: { geminiGenerateContent: {} }, callGeminiGenerateContent })]);
 

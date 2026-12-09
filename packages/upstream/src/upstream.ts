@@ -44,7 +44,6 @@ export interface Upstream {
 
 export interface UpstreamCallResult {
   http: Response;
-  modelKey: string;
 }
 
 export interface UpstreamRerankCallResult extends UpstreamCallResult {
@@ -64,7 +63,7 @@ export interface UpstreamDecisionCallResult extends UpstreamCallResult {
 // A locally synthesized stream can omit it. A failed call retains the raw
 // response so the gateway can consume and relay its body.
 export type UpstreamStreamResult<TEvent> =
-  | { ok: true; events: AsyncIterable<ProtocolFrame<TEvent>>; modelKey: string; http?: HttpHead }
+  | { ok: true; events: AsyncIterable<ProtocolFrame<TEvent>>; http?: HttpHead }
   | ({ ok: false } & UpstreamCallResult);
 
 // `action: 'generate'` is a normal streaming /responses turn — its frames
@@ -79,7 +78,7 @@ export type UpstreamStreamResult<TEvent> =
 // post-chain caller intent), not the result tag.
 // The `ok: false` contract is identical to UpstreamStreamResult above.
 export type UpstreamCompactionResult =
-  | { ok: true; result: OpenAIResponsesCompactionResultEx; modelKey: string; http: HttpHead }
+  | { ok: true; result: OpenAIResponsesCompactionResultEx; http: HttpHead }
   | ({ ok: false } & UpstreamCallResult);
 
 export type UpstreamOpenAIResponsesResult =

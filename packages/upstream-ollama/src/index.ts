@@ -9,7 +9,7 @@ export const ollamaUpstreamModule: UpstreamModule = {
 
 export { createOllamaUpstream, projectOllamaManualModels } from './upstream.ts';
 export { assertOllamaUpstreamRecord, parseOllamaUpstreamConfig, validateOllamaManualModels, type OllamaUpstreamConfig, type OllamaUpstreamRecord } from './config.ts';
-export { pricingForOllamaModelKey } from './pricing.ts';
+export { pricingForOllamaModelId } from './pricing.ts';
 export { readOllamaUpstreamState, type OllamaAccountEntry, type OllamaUpstreamState } from './state.ts';
 export { isOllamaUsageEnabled, refreshOllamaUsageProbe } from './usage-probe.ts';
 export { fetchOllamaAccount, refreshOllamaAccount } from './account-probe.ts';

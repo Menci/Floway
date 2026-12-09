@@ -32,7 +32,7 @@ import { fetchOllamaCatalog, type OllamaCatalog } from './fetch-models.ts';
 import { ollamaFetchDecision, ollamaFetchOpenAIAudioTranscriptions, ollamaFetchOpenAIChatCompletions, ollamaFetchOpenAICompletions, ollamaFetchOpenAIEmbeddings, ollamaFetchAnthropicMessages, ollamaFetchAnthropicMessagesCountTokens, ollamaFetchOpenAIResponses, ollamaFetchOpenAIResponsesCompact } from './fetch.ts';
 import { OLLAMA_OPENAI_CHAT_COMPLETIONS_BOUNDARY } from './interceptors/openai-chat-completions/index.ts';
 import type { OpenAIChatCompletionsBoundaryCtx } from './interceptors/openai-chat-completions/types.ts';
-import { pricingForOllamaModelKey } from './pricing.ts';
+import { pricingForOllamaModelId } from './pricing.ts';
 import { readOllamaUpstreamState } from './state.ts';
 import { scheduleOllamaUsageProbe, runOllamaScheduledTask } from './usage-probe.ts';
 import { runInterceptors } from '@floway-dev/interceptor';
@@ -80,7 +80,7 @@ const finalizeOllamaModels = (
       ...(endpoints.decision ? { decisionTarget: { protocol: 'typesafe-systemone' as const } } : {}),
     };
     if (raw.modifiedAt !== undefined) model.created = raw.modifiedAt;
-    const pricing = pricingForOllamaModelKey(raw.id);
+    const pricing = pricingForOllamaModelId(raw.id);
     if (pricing) model.pricing = pricing;
     const chat = chatFromOllamaRaw(raw);
     if (chat) model.chat = chat;
@@ -112,7 +112,7 @@ export const projectOllamaManualModels = (
       ...(kind === 'decision' ? { decisionTarget: { protocol: 'typesafe-systemone' as const } } : {}),
     };
     if (model.display_name !== undefined) internal.display_name = model.display_name;
-    const pricing = model.pricing ?? pricingForOllamaModelKey(model.upstreamModelId);
+    const pricing = model.pricing ?? pricingForOllamaModelId(model.upstreamModelId);
     if (pricing) internal.pricing = pricing;
     if (kind === 'chat' && model.chat) internal.chat = model.chat;
     return internal;
@@ -151,7 +151,7 @@ export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
       config,
       { method: 'POST', body: jsonRequestBody({ ...body, model: rawModelId }), signal },
       { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
-    ).then(response => ({ http: response, modelKey: rawModelId }));
+    ).then(response => ({ http: response }));
   };
 
   const callStreaming = <TEvent>(
@@ -171,7 +171,6 @@ export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
         { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
       ),
       parser,
-      rawModelId,
       signal,
     );
   };
@@ -216,8 +215,8 @@ export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
           { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
         ));
         return response.ok
-          ? { action: 'compact', ok: true, result: (await response.json()) as OpenAIResponsesCompactionResultEx, modelKey: rawModelId, http: { status: response.status, headers: response.headers } }
-          : { action: 'compact', ok: false, http: response, modelKey: rawModelId };
+          ? { action: 'compact', ok: true, result: (await response.json()) as OpenAIResponsesCompactionResultEx, http: { status: response.status, headers: response.headers } }
+          : { action: 'compact', ok: false, http: response };
       }
       default:
         action satisfies never;
@@ -235,7 +234,7 @@ export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
       const rawModelId = rawModelIdOf(model);
       const body = serializeModelFieldOpenAIAudioTranscriptionRequest(request, rawModelId);
       const response = await withProbes(opts, ollamaFetchOpenAIAudioTranscriptions(config, { method: 'POST', body, signal }, { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall }));
-      return { http: response, modelKey: rawModelId };
+      return { http: response };
     },
     callRerank: rejectUnsupported('callRerank'),
     callDecision: async (model: UpstreamModel, request: CanonicalDecisionRequest, signal: AbortSignal | undefined, opts: UpstreamCallOptions) => {
@@ -249,7 +248,7 @@ export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
         { method: 'POST', body: jsonRequestBody(body), signal },
         { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
       );
-      return { http: response, modelKey: rawModelId, target };
+      return { http: response, target };
     },
   };
 

@@ -14,7 +14,6 @@ const boundary = (limits: { max_tokens?: number | null; max_completion_tokens?: 
 const stream = (): UpstreamStreamResult<OpenAIChatCompletionsStreamEvent> => ({
   ok: true,
   events: (async function* () {})(),
-  modelKey: 'gpt-oss:120b',
 });
 
 // Ollama's shim has no `max_completion_tokens` field, so a cap expressed that

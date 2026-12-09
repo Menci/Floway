@@ -29,7 +29,7 @@ test('non-interactive CLI writes a private plan and applies only that artifact',
     );
     CREATE TABLE upstream_manual_models (
       upstream_id TEXT NOT NULL, position INTEGER NOT NULL,
-      upstream_model_id TEXT NOT NULL, public_model_id TEXT,
+      upstream_model_id TEXT NOT NULL, public_model_id TEXT NOT NULL,
       kind TEXT NOT NULL, config_json TEXT NOT NULL,
       PRIMARY KEY (upstream_id, position)
     );
@@ -40,31 +40,32 @@ test('non-interactive CLI writes a private plan and applies only that artifact',
       PRIMARY KEY (upstream_id, model_id, kind)
     );
     CREATE TABLE usage (
-      key_id TEXT NOT NULL, model TEXT NOT NULL, upstream TEXT, model_key TEXT NOT NULL,
+      key_id TEXT NOT NULL, model TEXT NOT NULL, upstream TEXT,
       hour TEXT NOT NULL, pricing_selector TEXT NOT NULL, metric TEXT NOT NULL,
       quantity TEXT NOT NULL, unit_price TEXT
     );
     CREATE UNIQUE INDEX idx_usage_metric_identity
-      ON usage (key_id, model, COALESCE(upstream, ''), model_key, hour, pricing_selector, metric);
+      ON usage (key_id, model, COALESCE(upstream, ''), hour, pricing_selector, metric);
   `);
   const manualModel = {
     kind: 'chat',
     endpoints: { openaiResponses: {} },
     upstreamModelId: 'wire',
+    publicModelId: 'public',
     pricing: { entries: [{ rates: { input_tokens: '0.01' } }] },
   };
   db.prepare('INSERT INTO upstreams VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run('azure-1', 'azure', 'Azure', 1, 0, '2026-01-01T00:00:00.000Z', JSON.stringify({}), 1, null, null);
   db.prepare('INSERT INTO upstream_manual_models VALUES (?, ?, ?, ?, ?, ?)')
-    .run('azure-1', 0, 'wire', null, 'chat', JSON.stringify(manualModel));
-  db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run('key-1', 'public', 'azure-1', 'wire', '2026-01-01T00', '{}', 'input_tokens', '10', null);
+    .run('azure-1', 0, 'wire', 'public', 'chat', JSON.stringify(manualModel));
+  db.prepare('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run('key-1', 'public', 'azure-1', '2026-01-01T00', '{}', 'input_tokens', '10', null);
   db.close();
 
   const planned = spawnSync(process.execPath, [
     '--import', TSX_LOADER, CLI, 'plan',
     '--database', 'node', '--database-path', 'floway.db',
-    '--upstream', 'azure-1', '--model', 'public', '--model-key', 'wire',
+    '--upstream', 'azure-1', '--model', 'public',
     '--start-hour', '2026-01-01T00', '--end-hour', '2026-01-02T00',
     '--timezone', 'UTC', '--mode', 'fill', '--metric', 'input_tokens',
     '--output', 'plan.json',

@@ -117,7 +117,7 @@ const probeFrames = async function* (model: string): AsyncGenerator<ProtocolFram
 // upstream has no latency to report. The usage row still lands, at zero, so
 // the request itself stays visible in the dashboard.
 const probeResult = (candidate: ModelCandidate, model: string): ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>> =>
-  eventResult(probeFrames(model), telemetryModelIdentity(candidate, candidate.model.id));
+  eventResult(probeFrames(model), telemetryModelIdentity(candidate));
 
 export const answerClaudeCodeProbe: AnthropicMessagesInterceptor = async (ctx, _gatewayCtx, run) =>
   isClaudeCodeProbe(ctx.payload, ctx.headers)

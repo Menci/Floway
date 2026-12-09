@@ -57,7 +57,6 @@ const runStream = async (
     action: 'generate',
     ok: true,
     events: iterable,
-    modelKey: 'test-model',
   }));
   return { result, ctx };
 };
@@ -298,7 +297,6 @@ test('restores owned blob ids for Copilot input and leaves foreign items unchang
       action: 'generate',
       ok: true,
       events: (async function* () { yield doneFrame(); })(),
-      modelKey: 'test-model',
     });
   });
 
@@ -348,7 +346,7 @@ test('normalizes a generated compaction without touching retained compact messag
     action: 'compact',
     ok: true,
     result: compactResult,
-    modelKey: 'test-model', http: { status: 200, headers: new Headers() },
+    http: { status: 200, headers: new Headers() },
   }));
   if (result.action !== 'compact' || !result.ok) throw new Error('expected compact/ok result');
 

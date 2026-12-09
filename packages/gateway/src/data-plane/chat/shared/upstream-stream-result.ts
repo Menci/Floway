@@ -14,7 +14,7 @@ export const upstreamStreamResultToExecuteResult = async <TEvent>(
   if (!upstreamResult.ok) {
     return { ...(await readUpstreamApiError(upstreamResult.http, candidate.upstream.upstreamId)), performance: context };
   }
-  const identity = telemetryModelIdentity(candidate, upstreamResult.modelKey);
+  const identity = telemetryModelIdentity(candidate);
   let resolveFinal!: (metadata: EventResultMetadata) => void;
   const finalMetadata = new Promise<EventResultMetadata>(resolve => { resolveFinal = resolve; });
   const settleMetadata = (): void => {
@@ -43,7 +43,6 @@ export const upstreamStreamResultToExecuteResult = async <TEvent>(
                 outputType: signal.outputType,
                 upstream: identity.upstream,
                 model: identity.model,
-                modelKey: identity.modelKey,
               });
             }
           }

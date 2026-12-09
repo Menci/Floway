@@ -31,6 +31,6 @@ export const rerankAttempt = async (
     http: result.http,
     target: result.target,
     performance: upstreamPerformanceContext(ctx, candidate, 'rerank'),
-    identity: telemetryModelIdentity(candidate, result.modelKey),
+    identity: telemetryModelIdentity(candidate),
   };
 };

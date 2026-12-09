@@ -126,7 +126,7 @@ const makeCandidate = (overrides: {
 test('POST /v1/messages returns a single JSON body when stream is omitted', async () => {
   installRepo();
   const callAnthropicMessages = vi.fn(async (): Promise<UpstreamStreamResult<AnthropicMessagesStreamEventEx>> => ({
-    ok: true, events: makeProtocolFrames(makeAnthropicMessagesEvents()), modelKey: 'k', http: { status: 200, headers: new Headers() },
+    ok: true, events: makeProtocolFrames(makeAnthropicMessagesEvents()), http: { status: 200, headers: new Headers() },
   }));
   queueCandidates([makeCandidate({ callAnthropicMessages })]);
 
@@ -207,7 +207,6 @@ test('POST /v1/messages/count_tokens forwards an upstream rate limit and retry h
       status: 429,
       headers: { 'content-type': 'application/json', 'retry-after': '17', 'request-id': 'req-count', 'set-cookie': 'private=1' },
     }),
-    modelKey: 'k',
   }));
   queueCandidates([makeCandidate({ callAnthropicMessagesCountTokens })]);
   const response = await makeApp().request('/v1/messages/count_tokens', {
@@ -231,11 +230,10 @@ test('POST /v1/messages does not switch upstreams after the response stream open
       yield eventFrame(makeAnthropicMessagesEvents()[0]!);
       throw new Error('connection reset after message_start');
     })(),
-    modelKey: 'k',
     http: { status: 200, headers: new Headers() },
   }));
   const secondCall = vi.fn(async (): Promise<UpstreamStreamResult<AnthropicMessagesStreamEventEx>> => ({
-    ok: true, events: makeProtocolFrames(makeAnthropicMessagesEvents()), modelKey: 'second', http: { status: 200, headers: new Headers() },
+    ok: true, events: makeProtocolFrames(makeAnthropicMessagesEvents()), http: { status: 200, headers: new Headers() },
   }));
   queueCandidates([
     makeCandidate({ upstream: 'first', callAnthropicMessages }),

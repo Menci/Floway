@@ -36,7 +36,6 @@ import { decodeResponseBody, plainResult } from '@floway-dev/upstream';
 const testTelemetryModelIdentity = {
   model: 'test-model',
   upstream: 'test-upstream',
-  modelKey: 'test-model-key',
   pricing: null,
 };
 

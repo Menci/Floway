@@ -9,7 +9,7 @@ import type { UpstreamStreamResult } from '@floway-dev/upstream';
 const stubRequest = {};
 
 const okEvents = (): Promise<UpstreamStreamResult<OpenAIResponsesStreamEventEx>> =>
-  Promise.resolve({ ok: true, events: (async function* () {})(), modelKey: 'test', http: { status: 200, headers: new Headers() } });
+  Promise.resolve({ ok: true, events: (async function* () {})(), http: { status: 200, headers: new Headers() } });
 
 const invocation = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesBoundaryCtx => ({
   payload,

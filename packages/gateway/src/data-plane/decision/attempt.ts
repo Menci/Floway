@@ -31,6 +31,6 @@ export const decisionAttempt = async (
     http: result.http,
     target: result.target,
     performance: upstreamPerformanceContext(ctx, candidate, 'decision'),
-    identity: telemetryModelIdentity(candidate, result.modelKey),
+    identity: telemetryModelIdentity(candidate),
   };
 };

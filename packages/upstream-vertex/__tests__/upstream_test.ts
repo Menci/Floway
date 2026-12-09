@@ -64,7 +64,6 @@ test('Gemini countTokens sends only the fields Vertex counts', async () => {
   const result = await upstream.callGeminiGenerateContentCountTokens(model('gemini-2.5-pro'), GEMINI_BODY, undefined, opts(fetcher));
 
   expect(result.http.status).toBe(200);
-  expect(result.modelKey).toBe('gemini-2.5-pro');
   expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-2.5-pro:countTokens');
   expect(JSON.parse(api[0]!.body)).toEqual({
     contents: GEMINI_BODY.contents,

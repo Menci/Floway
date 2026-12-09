@@ -17,7 +17,6 @@ const fastModeRequired = (model: UpstreamModel, field: 'service_tier' | 'speed')
     ...(field === 'speed' ? { type: 'error' } : {}),
     error: { type: 'invalid_request_error', message: `'${model.id}' is only available with fast mode selected; set \`${field}: "${field === 'speed' ? 'fast' : FAST_SERVICE_TIER}"\`.` },
   }, { status: 400 }),
-  modelKey: model.upstreamModelId,
 });
 
 const selectMessagesModel = (model: UpstreamModel, speed: unknown) => {
@@ -31,7 +30,6 @@ const selectMessagesModel = (model: UpstreamModel, speed: unknown) => {
     return {
       ok: false as const,
       http: Response.json({ type: 'error', error: { type: 'invalid_request_error', message: `'${model.id}' does not support fast mode; omit \`speed\` or set \`speed: "standard"\`.` } }, { status: 400 }),
-      modelKey: model.upstreamModelId,
     };
   }
   return selection ?? fastModeRequired(model, 'speed');
@@ -59,7 +57,7 @@ export const createKimiCodeUpstream = (record: UpstreamRecord): Upstream => {
   };
 
   const streaming = <T>(path: string, modelId: string, body: Record<string, unknown>, signal: AbortSignal | undefined, headers: HttpHeaderLines, parser: UpstreamStreamParser<T>, opts: UpstreamCallOptions) =>
-    streamingUpstreamCall(call(path, modelId, { ...body, stream: true }, signal, headers, opts, true), parser, modelId, signal);
+    streamingUpstreamCall(call(path, modelId, { ...body, stream: true }, signal, headers, opts, true), parser, signal);
 
   const unsupported = (method: string) => () => Promise.reject(new Error(`Kimi Code upstream does not implement ${method}`));
 
@@ -98,7 +96,6 @@ export const createKimiCodeUpstream = (record: UpstreamRecord): Upstream => {
       if ('http' in selection) return selection;
       return {
         http: await call('/messages/count_tokens', selection.modelId, kimiCodeMessagesWireBody(body), signal, headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta), opts, false),
-        modelKey: selection.modelId,
       };
     },
     callAlphaSearch: unsupported('callAlphaSearch'),

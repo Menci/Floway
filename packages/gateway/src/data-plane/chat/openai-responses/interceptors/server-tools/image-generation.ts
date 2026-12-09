@@ -912,13 +912,12 @@ interface ShimState {
   imageDispatchCount: number;
 }
 
-const recordImageUsage = (state: ShimState, upstream: Upstream, model: UpstreamModel, modelKey: string, responseBody: unknown): void => {
+const recordImageUsage = (state: ShimState, upstream: Upstream, model: UpstreamModel, responseBody: unknown): void => {
   const usage = tokenUsageFromOpenAIImagesBody(responseBody);
   if (usage === null) return;
   const promise = recordTokenUsage(state.apiKeyId, {
     model: model.id,
     upstream: upstream.upstreamId,
-    modelKey,
     pricing: model.pricing ?? null,
   }, usage).catch((error: unknown) => {
     console.error('Failed to record image generation usage:', error);
@@ -1116,7 +1115,6 @@ const issueImageCall = async (
 const consumeImageResponse = async (
   upstream: Upstream,
   model: UpstreamModel,
-  modelKey: string,
   response: Response,
   state: ShimState,
 ): Promise<ImageOutcome> => {
@@ -1141,7 +1139,7 @@ const consumeImageResponse = async (
   if (b64 === null) {
     return { ok: false, error: { type: 'image_generation_error', message: 'Image backend response did not contain image bytes.', code: 'server_error', retryable: true } };
   }
-  recordImageUsage(state, upstream, model, modelKey, parsed);
+  recordImageUsage(state, upstream, model, parsed);
   return { ok: true, b64, echo: extractEcho(parsed) };
 };
 
@@ -1271,14 +1269,13 @@ const streamImageGeneration = (
   };
 
   let response: Response;
-  let modelKey: string;
   try {
     let editRequest: OpenAIImagesEditsRequest | null = null;
     if (isEdit) {
       const prepared = await prepareEditRequest(sources, state.config);
       editRequest = buildEditsRequest(prompt, state.config, prepared.sources, prepared.mask, wantsPartials);
     }
-    ({ http: response, modelKey } = await issueImageCall(
+    ({ http: response } = await issueImageCall(
       upstream,
       model,
       fetcher,
@@ -1294,7 +1291,7 @@ const streamImageGeneration = (
   }
 
   if (!wantsPartials) {
-    return finish(await consumeImageResponse(upstream, model, modelKey, response, state));
+    return finish(await consumeImageResponse(upstream, model, response, state));
   }
 
   if (!response.ok) {
@@ -1324,7 +1321,7 @@ const streamImageGeneration = (
   if (finalB64 === undefined) {
     return finish({ ok: false, error: { type: 'image_generation_error', message: 'Image backend stream ended without a completed image.', code: 'server_error', retryable: true } });
   }
-  recordImageUsage(state, upstream, model, modelKey, { usage });
+  recordImageUsage(state, upstream, model, { usage });
   return finish({ ok: true, b64: finalB64, echo: finalEcho });
 };
 

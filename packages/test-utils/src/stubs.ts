@@ -58,7 +58,6 @@ export const stubInternalModel = (
 export const testTelemetryModelIdentity: TelemetryModelIdentity = {
   model: 'test-model',
   upstream: 'test-upstream',
-  modelKey: 'test-model-key',
   pricing: null,
 };
 

@@ -6,7 +6,7 @@ import {
   CHATGPT_ORIGINATOR,
   CHATGPT_USER_AGENT,
 } from './constants.ts';
-import { GPT_IMAGE_2_PRICING, pricingForChatGPTModelKey } from './pricing.ts';
+import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
 import { UpstreamModelsUnavailableError, type Fetcher, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
 
 interface ChatGPTUpstreamData {
@@ -234,7 +234,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: Re
   if (raw.use_responses_lite !== undefined && typeof raw.use_responses_lite !== 'boolean') {
     throw new TypeError(`ChatGPT model entry ${raw.id} use_responses_lite not a boolean`);
   }
-  const pricing = pricingForChatGPTModelKey(raw.id);
+  const pricing = pricingForChatGPTPublicModelId(raw.id);
   const chat: UpstreamChatModelConfig = {};
   const input = raw.input_modalities?.filter(modality => modality === 'text' || modality === 'image' || modality === 'audio');
   if (input !== undefined) {
