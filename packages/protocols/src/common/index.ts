@@ -52,5 +52,12 @@ export type {
   HttpRequestBody,
   UploadedFile,
 } from './request-body.ts';
+export {
+  isOpenAIErrorBody,
+  openaiErrorBody,
+  type OpenAIErrorBody,
+  type OpenAIErrorDetail,
+  type OpenAIErrorExtra,
+} from './error.ts';
 export { captureExtras } from './reassemble-extras.ts';
 export type { OpenWire } from './open-wire.ts';

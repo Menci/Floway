@@ -6,29 +6,29 @@ export const parseAnthropicMessagesCountTokensHttpStage = gatewayHttpSpaces.anth
   name: 'gateway:anthropic-messages-count-tokens:parse-http',
   request: {
     needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'inbound.http.url': required,
+      'inbound.http.method': required,
+      'inbound.http.headers': required,
+      'inbound.http.body': required,
     },
-    consumes: ['http.url', 'http.method', 'http.body'],
+    consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      'http.headers': required,
+      'inbound.http.headers': required,
       modelId: required,
       payload: required,
       anthropicBeta: required,
     },
   },
   shortCircuit: {
-    'http.head': required,
-    'http.body': required,
+    'inbound.http.head': required,
+    'inbound.http.body': required,
   },
   execute: async (req, scope) => {
     const {
-      'http.url': _url,
-      'http.method': _method,
-      'http.body': rawBody,
-      'http.headers': rawHeaders,
+      'inbound.http.url': _url,
+      'inbound.http.method': _method,
+      'inbound.http.body': rawBody,
+      'inbound.http.headers': rawHeaders,
       ...rest
     } = req;
 
@@ -36,17 +36,17 @@ export const parseAnthropicMessagesCountTokensHttpStage = gatewayHttpSpaces.anth
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       return {
-        'http.head': {
+        'inbound.http.head': {
           status: parsed.status,
           headers: [['content-type', 'application/json']],
         },
-        'http.body': { kind: 'json', value: parsed.body },
+        'inbound.http.body': { kind: 'json', value: parsed.body },
       };
     }
 
     return await scope.next({
       ...rest,
-      'http.headers': parsed.headers,
+      'inbound.http.headers': parsed.headers,
       modelId: parsed.modelId,
       payload: parsed.payload,
       anthropicBeta: parsed.anthropicBeta,

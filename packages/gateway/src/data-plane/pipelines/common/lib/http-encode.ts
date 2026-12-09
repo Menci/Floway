@@ -1,8 +1,7 @@
-import { filterResponseHeaders } from './errors.ts';
+import { filterResponseHeaders, protocolErrorResponse } from './errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
-import type { DownstreamHttpResponseBody, GatewayServices } from '../space.ts';
+import type { GatewayServices } from '../space.ts';
 import {
-  carryResources,
   err,
   getHeader,
   ok,
@@ -15,36 +14,43 @@ import {
   type Stream,
   type StreamScope,
 } from '@floway-dev/pipeline';
-import { isJsonMediaType, type SseWritableFrame } from '@floway-dev/protocols/common';
 import {
-  jsonUpstreamError,
+  isJsonMediaType,
+  openaiErrorBody,
+  type OpenAIErrorBody,
+  type OpenAIErrorExtra,
+  type SseWritableFrame,
+} from '@floway-dev/protocols/common';
+import {
+  sseHttpBody,
   type HttpResponseHead,
-  type StreamTransportError,
-  type UpstreamError,
+  type HttpTransportFailure,
+  type OperationErrorResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
-export const HTTP_PIPELINE_REQUEST = {
-  'http.url': required,
-  'http.method': required,
-  'http.headers': required,
-  'http.body': required,
+export { sseHttpBody };
+
+export const INBOUND_HTTP_REQUEST = {
+  'inbound.http.url': required,
+  'inbound.http.method': required,
+  'inbound.http.headers': required,
+  'inbound.http.body': required,
 } as const;
 
-export const HTTP_PIPELINE_RESPONSE = {
-  'http.head': required,
-  'http.body': required,
+export const INBOUND_HTTP_RESPONSE = {
+  'inbound.http.head': required,
+  'inbound.http.body': required,
 } as const;
 
-export const sseHttpBody = (
-  stream: Stream<SseWritableFrame, StreamTransportError>,
-): Extract<DownstreamHttpResponseBody, { readonly kind: 'sse' }> =>
-  carryResources({ kind: 'sse' as const, stream }, stream);
+export const localApiError = (
+  status: number,
+  message: string,
+  extra?: OpenAIErrorExtra,
+): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(status, openaiErrorBody(message, 'api_error', extra));
 
-export const localApiError = (status: number, message: string): UpstreamError =>
-  jsonUpstreamError('rejected', status, { error: { message, type: 'api_error' } });
-
-export const wrapNonJsonApiError = (text: string, status: number): Record<string, unknown> => ({
+export const wrapNonJsonApiError = (text: string, status: number): OpenAIErrorBody => ({
   error: {
     message: text.length > 0 ? text : `Upstream returned HTTP ${status}`,
     type: 'api_error',
@@ -75,9 +81,7 @@ export const upstreamStreamErrorToError = (error: UpstreamStreamError): Error =>
         ? error.error.reason
         : new DOMException('Stream aborted', 'AbortError');
     }
-    return error.error.cause instanceof Error
-      ? error.error.cause
-      : new Error(error.error.message);
+    return error.error.error;
   case 'parse':
     return error.cause instanceof Error
       ? new Error(error.message, { cause: error.cause })
@@ -195,8 +199,8 @@ export const wrapSseStream = <TEvent>(
   scope: StageScope<GatewayServices>,
   stream: Stream<TEvent, UpstreamStreamError>,
   createHandlers: (producer: StreamScope<GatewayServices>) => SseStreamHandlers<TEvent>,
-): Stream<SseWritableFrame, StreamTransportError> =>
-  transformStream<TEvent, UpstreamStreamError, Result<SseWritableFrame, StreamTransportError>, StageScope<GatewayServices>>(
+): Stream<SseWritableFrame, HttpTransportFailure> =>
+  transformStream<TEvent, UpstreamStreamError, Result<SseWritableFrame, HttpTransportFailure>, StageScope<GatewayServices>>(
     scope,
     stream,
     (reader, producer) =>

@@ -1,18 +1,16 @@
-import { renderUpstreamErrorResponse } from '../../../common/lib/errors.ts';
 import { gatewayHttpSpaces } from '../../../common/space.ts';
 import { parseOpenAIResponsesJsonBody } from '../lib/parse-http.ts';
-import { wrapNonJsonOpenAIResponsesError } from '../space.ts';
 import { required } from '@floway-dev/pipeline';
 
 export const parseOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.stage.step({
   name: 'gateway:openai-responses:parse-http',
   request: {
     needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.body': required,
+      'inbound.http.url': required,
+      'inbound.http.method': required,
+      'inbound.http.body': required,
     },
-    consumes: ['http.url', 'http.method', 'http.body'],
+    consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
       modelId: required,
       payload: required,
@@ -20,26 +18,29 @@ export const parseOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.s
     },
   },
   shortCircuit: {
-    'http.head': required,
-    'http.body': required,
+    'inbound.http.head': required,
+    'inbound.http.body': required,
   },
   execute: async (req, scope) => {
     const {
-      'http.url': _url,
-      'http.method': _method,
-      'http.body': body,
+      'inbound.http.url': _url,
+      'inbound.http.method': _method,
+      'inbound.http.body': body,
       ...rest
     } = req;
 
     const parsed = parseOpenAIResponsesJsonBody(body);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
-      const rendered = renderUpstreamErrorResponse(parsed.error, {
-        wrapNonJson: wrapNonJsonOpenAIResponsesError,
-      });
       return {
-        'http.head': rendered.head,
-        'http.body': rendered.body,
+        'inbound.http.head': {
+          status: 400,
+          headers: [['content-type', 'application/json']],
+        },
+        'inbound.http.body': {
+          kind: 'json',
+          value: parsed.error,
+        },
       };
     }
 

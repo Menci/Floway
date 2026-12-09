@@ -6,9 +6,10 @@ import {
   makeTestCandidate,
   makeTestUpstreamModel,
 } from './test-fixtures.ts';
+import { protocolErrorResponse } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import {
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   sseHttpBody,
   wrapSseStream,
 } from '../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
@@ -49,22 +50,18 @@ import {
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
+import { openaiErrorBody, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
 import { ProxyDialError } from '@floway-dev/proxy';
 import { runBranchStageContract, runStepStageContract } from '@floway-dev/test-utils';
 import {
-  jsonUpstreamError,
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UpstreamContractError,
-  upstreamOk,
   upstreamOpSpaces,
   type UpstreamPlugin,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
-
-const textDecoder = new TextDecoder();
 
 const customRecord = (id: string): UpstreamRecord => ({
   id,
@@ -115,8 +112,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const space = gatewayCoreSpaces.openaiChatCompletions;
     const stage = createResolveCandidatesStage('openaiChatCompletions', {
       kind: 'chat',
-      missingModelError: model => jsonUpstreamError('rejected', 404, { error: { message: `missing:${model}` } }),
-      unsupportedModelError: model => jsonUpstreamError('rejected', 400, { error: { message: `unsupported:${model}` } }),
+      missingModelError: model => protocolErrorResponse(404, openaiErrorBody(`missing:${model}`, 'invalid_request_error')),
+      unsupportedModelError: model => protocolErrorResponse(400, openaiErrorBody(`unsupported:${model}`, 'invalid_request_error')),
     });
 
     const missingResult = await runStepStageContract({
@@ -132,8 +129,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async () => { throw new Error('should not call next'); },
     });
     expect(missingResult.response.response.ok).toBe(false);
-    if (!missingResult.response.response.ok && missingResult.response.response.error.kind !== 'transport') {
-      expect(missingResult.response.response.error.head.status).toBe(404);
+    expect(missingResult.response['outbound.http.head']).toEqual(ok({ status: 404, headers: [] }));
+    if (!missingResult.response.response.ok && missingResult.response.response.error.kind === 'protocol') {
+      expect(missingResult.response.response.error.error.error.message).toBe('missing:unknown-model');
+    } else {
+      throw new Error('expected protocol error');
     }
 
     const unsupportedResult = await runStepStageContract({
@@ -149,8 +149,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async () => { throw new Error('should not call next'); },
     });
     expect(unsupportedResult.response.response.ok).toBe(false);
-    if (!unsupportedResult.response.response.ok && unsupportedResult.response.response.error.kind !== 'transport') {
-      expect(unsupportedResult.response.response.error.head.status).toBe(400);
+    expect(unsupportedResult.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
+    if (!unsupportedResult.response.response.ok && unsupportedResult.response.response.error.kind === 'protocol') {
+      expect(unsupportedResult.response.response.error.error.error.message).toBe('unsupported:embed-1');
+    } else {
+      throw new Error('expected protocol error');
     }
 
     let sawModelIdInChild = true;
@@ -168,7 +171,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         sawModelIdInChild = 'modelId' in childReq;
         expect(childReq.candidates).toHaveLength(1);
         expect(childReq.candidates[0]!.upstream.version).toBe(refreshed.version);
-        return { response: err(jsonUpstreamError('http', 503, {})) };
+        return {
+          'outbound.http.head': ok({ status: 503, headers: [] }),
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+        };
       },
     });
     expect(foundResult.response.response.ok).toBe(false);
@@ -184,7 +190,14 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const space = gatewayCoreSpaces.openaiChatCompletions;
     const failover = createRunFailoverStage('openaiChatCompletions');
 
-    // 1. All fail with http errors -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins with exact raw bytes & dump.error('upstream').
+    const failoverChildResponseSpec = {
+      response: required,
+      'outbound.http.head': required,
+      'outbound.http.dialStartedAt': optional,
+    } as const;
+
+    // 1. All fail with dialed errors -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins,
+    // consumes outbound.http.dialStartedAt, and stamps dump.error('upstream').
     const dumpTasks: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
@@ -206,61 +219,87 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      childResponseSpec: failoverChildResponseSpec,
       request: { candidates: [c1, c2, c3] },
       services: envWithDump.services,
+      allowShortCircuit: true,
       next: async childReq => {
         expect('candidate' in childReq).toBe(false);
         observedRules.push(childReq.aliasRules);
         if (childReq.upstream.id === 'up_1') {
           return {
-            response: err(jsonUpstreamError('http', 429, { id: 'c1' }, [['retry-after', '60']] satisfies HttpHeaders)),
+            'outbound.http.head': ok({ status: 429, headers: [['retry-after', '60']] satisfies HttpHeaders }),
+            'outbound.http.dialStartedAt': 100,
+            response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
           };
         }
         if (childReq.upstream.id === 'up_2') {
           return {
-            response: err(jsonUpstreamError('http', 429, { id: 'c2' }, [['retry-after', '5']] satisfies HttpHeaders)),
+            'outbound.http.head': ok({ status: 429, headers: [['retry-after', '5']] satisfies HttpHeaders }),
+            'outbound.http.dialStartedAt': 200,
+            response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c2' } } }),
           };
         }
         return {
-          response: err(jsonUpstreamError('http', 503, { id: 'c3' })),
+          'outbound.http.head': ok({ status: 503, headers: [] }),
+          'outbound.http.dialStartedAt': 300,
+          response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c3' } } }),
         };
       },
     });
     expect(observedRules).toEqual([{ reasoning: { effort: 'high' } }, undefined, undefined]);
+    expect('outbound.http.dialStartedAt' in allFail.response).toBe(false);
     expect(allFail.response.response.ok).toBe(false);
-    if (!allFail.response.response.ok && allFail.response.response.error.kind === 'http') {
-      expect(textDecoder.decode(allFail.response.response.error.body)).toBe('{"id":"c2"}');
+    if (!allFail.response.response.ok && allFail.response.response.error.kind === 'raw') {
+      expect(allFail.response.response.error.body).toEqual({ kind: 'json', value: { id: 'c2' } });
     } else {
-      throw new Error('expected http error winner');
+      throw new Error('expected raw error winner');
     }
     await dump.writeCaptured({ status: 429, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
     await Promise.allSettled(dumpTasks);
     expect(baseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'upstream' });
 
-    // 2. kind: 'rejected' fails over to ok, and stamps 'gateway' on exhaustion.
-    const env = createTestPipelineEnv();
+    // 2. Pre-dial rejections (no outbound.http.dialStartedAt) fail over and stamp 'gateway' on exhaustion.
+    const preDialDumpTasks: Promise<unknown>[] = [];
+    const preDialBaseEnv = createTestPipelineEnv();
+    const preDialDump = new DumpAccumulator(
+      makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
+      new Uint8Array([123, 125]),
+      Date.now(),
+      p => { preDialDumpTasks.push(p); },
+      false,
+      undefined,
+      { repo: preDialBaseEnv.repo, dumpStore: preDialBaseEnv.bindings.dumpStore, dumpBroker: preDialBaseEnv.bindings.dumpBroker },
+    );
+    const preDialEnv = createTestPipelineEnv({ repo: preDialBaseEnv.repo, dump: preDialDump });
     const rejectedExhausted = await runStepStageContract({
       space,
       stage: failover,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      childResponseSpec: failoverChildResponseSpec,
       request: { candidates: [c1, c2] },
-      services: env.services,
-      next: async childReq => ({
-        response: err(jsonUpstreamError('rejected', 400, { rejectedBy: childReq.upstream.id })),
-      }),
+      services: preDialEnv.services,
+      allowShortCircuit: true,
+      next: async childReq => protocolErrorResponse(
+        400,
+        openaiErrorBody(`rejectedBy:${childReq.upstream.id}`, 'invalid_request_error'),
+      ),
     });
     expect(rejectedExhausted.response.response.ok).toBe(false);
-    if (!rejectedExhausted.response.response.ok && rejectedExhausted.response.response.error.kind === 'rejected') {
-      expect(textDecoder.decode(rejectedExhausted.response.response.error.body)).toBe('{"rejectedBy":"up_2"}');
+    if (!rejectedExhausted.response.response.ok && rejectedExhausted.response.response.error.kind === 'protocol') {
+      expect(rejectedExhausted.response.response.error.error.error.message).toBe('rejectedBy:up_2');
     } else {
-      throw new Error('expected rejected winner');
+      throw new Error('expected protocol error winner');
     }
+    await preDialDump.writeCaptured({ status: 400, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
+    await Promise.allSettled(preDialDumpTasks);
+    expect(preDialBaseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'gateway' });
 
     // 3. Pre-head transport fails over; wins when no Retry-After HTTP winner and rethrows original error on exhaustion.
+    const env = createTestPipelineEnv();
     const transportErr = new Error('tcp connection refused');
     const preHeadTransportVsNoRetryHttp = runStepStageContract({
       space,
@@ -268,13 +307,22 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      childResponseSpec: failoverChildResponseSpec,
       request: { candidates: [c1, c2] },
       services: env.services,
+      allowShortCircuit: true,
       next: async childReq => (
         childReq.upstream.id === 'up_1'
-          ? { response: err(jsonUpstreamError('http', 503, { id: 'c1' })) }
-          : { response: err({ kind: 'transport' as const, error: transportErr }) }
+          ? {
+              'outbound.http.head': ok({ status: 503, headers: [] }),
+              'outbound.http.dialStartedAt': 100,
+              response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
+            }
+          : {
+              'outbound.http.head': err({ kind: 'transport' as const, error: transportErr }),
+              'outbound.http.dialStartedAt': 101,
+              response: err({ kind: 'transport' as const, error: transportErr }),
+            }
       ),
     });
     await expect(preHeadTransportVsNoRetryHttp).rejects.toBe(transportErr);
@@ -286,23 +334,31 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      childResponseSpec: failoverChildResponseSpec,
       request: { candidates: [c1, c2] },
       services: env.services,
+      allowShortCircuit: true,
       next: async childReq => (
         childReq.upstream.id === 'up_1'
-          ? { response: err(jsonUpstreamError('http', 429, { id: 'c1' }, [['retry-after', '10']])) }
-          : { response: err({ kind: 'transport' as const, error: transportErr }) }
+          ? {
+              'outbound.http.head': ok({ status: 429, headers: [['retry-after', '10']] }),
+              'outbound.http.dialStartedAt': 100,
+              response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
+            }
+          : {
+              'outbound.http.head': err({ kind: 'transport' as const, error: transportErr }),
+              'outbound.http.dialStartedAt': 101,
+              response: err({ kind: 'transport' as const, error: transportErr }),
+            }
       ),
     });
     expect(retryAfterBeatsTransport.response.response.ok).toBe(false);
-    if (!retryAfterBeatsTransport.response.response.ok && retryAfterBeatsTransport.response.response.error.kind === 'http') {
-      expect(retryAfterBeatsTransport.response.response.error.head.status).toBe(429);
-    } else {
-      throw new Error('expected 429 winner');
-    }
+    expect(retryAfterBeatsTransport.response['outbound.http.head']).toEqual(ok({
+      status: 429,
+      headers: [['retry-after', '10']],
+    }));
 
-    // 5. Post-2xx transport (head !== undefined) HALTS failover immediately and rethrows original error.
+    // 5. Post-2xx transport HALTS failover immediately and rethrows original error.
     const midBodyErr = new Error('mid-body socket reset');
     const post2xxAttempted: string[] = [];
     await expect(runStepStageContract({
@@ -311,16 +367,18 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      childResponseSpec: failoverChildResponseSpec,
       request: { candidates: [c1, c2] },
       services: env.services,
+      allowShortCircuit: true,
       next: async childReq => {
         post2xxAttempted.push(childReq.upstream.id);
         return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          'outbound.http.dialStartedAt': 100,
           response: err({
             kind: 'transport' as const,
             error: midBodyErr,
-            head: { status: 200, headers: [] },
           }),
         };
       },
@@ -339,9 +397,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         requestSpec: { candidates: required },
         responseSpec: GATEWAY_CORE_RESPONSE,
         childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-        childResponseSpec: GATEWAY_CORE_RESPONSE,
+        childResponseSpec: failoverChildResponseSpec,
         request: { candidates: [c1, c2] },
         services: env.services,
+        allowShortCircuit: true,
         next: async childReq => {
           fatalAttempted.push(childReq.upstream.id);
           throw fatalError;
@@ -350,27 +409,51 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       expect(fatalAttempted).toEqual(['up_1']);
     }
 
-    // 7. Caller abort stops immediately and throws abort reason (never returns stale error).
+    // 7. Caller abort stops immediately and returns value-based { kind: 'aborted' } without throwing.
     const abortController = new AbortController();
     const abortReason = new DOMException('client gone', 'AbortError');
     const abortAttempted: string[] = [];
-    await expect(runStepStageContract({
+    const midAbortResult = await runStepStageContract({
       space,
       stage: failover,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      childResponseSpec: failoverChildResponseSpec,
       request: { candidates: [c1, c2] },
       services: env.services,
       signal: abortController.signal,
+      allowShortCircuit: true,
       next: async childReq => {
         abortAttempted.push(childReq.upstream.id);
         abortController.abort(abortReason);
-        return { response: err(jsonUpstreamError('http', 503, {})) };
+        return {
+          'outbound.http.head': ok({ status: 503, headers: [] }),
+          'outbound.http.dialStartedAt': 100,
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+        };
       },
-    })).rejects.toBe(abortReason);
+    });
     expect(abortAttempted).toEqual(['up_1']);
+    expect(midAbortResult.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
+
+    const preAbortedController = new AbortController();
+    preAbortedController.abort(abortReason);
+    const preAbortResult = await runStepStageContract({
+      space,
+      stage: failover,
+      requestSpec: { candidates: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+      childResponseSpec: failoverChildResponseSpec,
+      request: { candidates: [c1, c2] },
+      services: env.services,
+      signal: preAbortedController.signal,
+      allowShortCircuit: true,
+      next: async () => { throw new Error('must not attempt after pre-abort'); },
+    });
+    expect(preAbortResult.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
+    expect(preAbortResult.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
 
     // 8. Chat failover stage unpacks AttemptTargets cleanly without attemptTarget or candidate keys.
     const chatFailover = createRunChatFailoverStage('openaiChatCompletions');
@@ -382,7 +465,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       requestSpec: { attemptTargets: required, payload: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional, payload: required },
-      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      childResponseSpec: failoverChildResponseSpec,
       request: {
         attemptTargets: [
           { candidate: c1, payload: { messages: [{ role: 'user', content: 't1' }] } },
@@ -392,24 +475,33 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         payload: { messages: [] },
       },
       services: env.services,
+      allowShortCircuit: true,
       next: async (childReq, childScope) => {
         expect('attemptTarget' in childReq).toBe(false);
         expect('candidate' in childReq).toBe(false);
         chatAttempted.push(childReq.upstream.id);
         if (childReq.upstream.id === 'up_1') {
           expect(childReq.payload.messages).toEqual([{ role: 'user', content: 't1' }]);
-          return { response: err(jsonUpstreamError('http', 502, {})) };
+          return {
+            'outbound.http.head': ok({ status: 502, headers: [] }),
+            'outbound.http.dialStartedAt': 100,
+            response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+          };
         }
         expect(childReq.payload.messages).toEqual([{ role: 'user', content: 't2' }]);
         const stream = createStream(childScope, () => (async function* () {
           yield ok({ id: '1', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
         })());
-        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          'outbound.http.dialStartedAt': 200,
+          response: ok(stream),
+        };
       },
       onResponse: async (res, host) => {
         expect(res.response.ok).toBe(true);
-        if (res.response.ok && isStream(res.response.value.value)) {
-          for await (const item of host.open(res.response.value.value)) {
+        if (res.response.ok && isStream(res.response.value)) {
+          for await (const item of host.open(res.response.value)) {
             if (item.ok) drainedEvents += 1;
           }
         }
@@ -441,8 +533,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             execute: async req => {
               receivedBeta = req.anthropicBeta;
               return {
-                response: upstreamOk({ status: 200, headers: [] }, { input_tokens: 42 }),
-                'http.dialStartedAt': 100,
+                'outbound.http.head': ok({ status: 200, headers: [] }),
+                response: ok({ input_tokens: 42 }),
+                'outbound.http.dialStartedAt': 100,
               };
             },
           })],
@@ -454,13 +547,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             name: 'mock:compact',
             request: UPSTREAM_OPEN_REQUEST,
             response: UPSTREAM_PIPELINE_RESPONSE,
-            execute: async () => ({
-              response: upstreamOk(
-                { status: 200, headers: [] },
-                { id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] },
-                'gpt-compact-key',
-              ),
-              'http.dialStartedAt': 200,
+            execute: async req => ({
+              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: ok({ id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] }),
+              'outbound.http.dialStartedAt': 200,
+              model: { ...req.model, upstreamModelId: 'gpt-compact-key' },
             }),
           })],
         }),
@@ -471,7 +562,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     // 1. Anthropic count-tokens with flat anthropicBeta + zero-rename enter-core.
     const anthropicCore = gatewayCoreSpaces.anthropicMessagesCountTokens.compose('test:anthropic-core', {
       request: GATEWAY_ANTHROPIC_CORE_REQUEST,
-      response: { response: required, 'http.dialStartedAt': optional },
+      response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         gatewayCoreSpaces.anthropicMessagesCountTokens.stage.step({
           name: 'test:inject-target',
@@ -493,7 +584,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call = host.run(compile(anthropicCore), {
-      'http.headers': [['x-client', 'yes']],
+      'inbound.http.headers': [['x-client', 'yes']],
       modelId: 'claude-3-7',
       payload: { max_tokens: 1, messages: [] },
       anthropicBeta: ['context-1m-2025-08-07'],
@@ -505,9 +596,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(receivedBeta).toEqual(['context-1m-2025-08-07']);
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
-      expect(res.response.value.value).toEqual({ input_tokens: 42 });
+      expect(res.response.value).toEqual({ input_tokens: 42 });
     }
-    expect(res['http.dialStartedAt']).toBe(100);
+    expect(res['outbound.http.dialStartedAt']).toBe(100);
 
     // 2. Split openaiResponsesCompact through enter-core + encode-scalar-http.
     const compactCore = gatewayCoreSpaces.openaiResponsesCompact.compose('test:compact-core', {
@@ -522,13 +613,13 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             provides: { upstream: required, model: required },
           },
           response: {
-            needs: { response: required, 'http.dialStartedAt': optional },
-            consumes: ['http.dialStartedAt'],
+            needs: { response: required, 'outbound.http.dialStartedAt': optional, model: optional },
+            consumes: ['outbound.http.dialStartedAt', 'model'],
           },
           execute: async (req, scope) => {
             const { modelId: _m, ...rest } = req;
             const out = await scope.next({ ...rest, upstream: candidate.upstream, model: candidate.model });
-            const { 'http.dialStartedAt': _d, ...clean } = out;
+            const { 'outbound.http.dialStartedAt': _d, model: _rm, ...clean } = out;
             return clean;
           },
         }),
@@ -539,18 +630,18 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     });
 
     const compactHttp = gatewayHttpSpaces.openaiResponsesCompact.compose('test:compact-http', {
-      request: HTTP_PIPELINE_REQUEST,
-      response: HTTP_PIPELINE_RESPONSE,
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [
         gatewayHttpSpaces.openaiResponsesCompact.stage.step({
           name: 'test:compact-parse',
           request: {
-            needs: { 'http.url': required, 'http.method': required, 'http.body': required },
-            consumes: ['http.url', 'http.method', 'http.body'],
+            needs: { 'inbound.http.url': required, 'inbound.http.method': required, 'inbound.http.body': required },
+            consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
             provides: { modelId: required, payload: required },
           },
           execute: async (req, scope) => {
-            const { 'http.url': _u, 'http.method': _m, 'http.body': _b, ...rest } = req;
+            const { 'inbound.http.url': _u, 'inbound.http.method': _m, 'inbound.http.body': _b, ...rest } = req;
             return await scope.next({ ...rest, modelId: 'gpt-5', payload: { input: [] } });
           },
         }),
@@ -561,22 +652,22 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     const compactHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const compactCall = compactHost.run(compile(compactHttp), {
-      'http.url': 'https://localhost/v1/responses/compact',
-      'http.method': 'POST',
-      'http.headers': [],
-      'http.body': { kind: 'none' },
+      'inbound.http.url': 'https://localhost/v1/responses/compact',
+      'inbound.http.method': 'POST',
+      'inbound.http.headers': [],
+      'inbound.http.body': { kind: 'none' },
     }, env.services);
     const compactRes = await compactCall;
     compactHost.cancel(compactCall);
     compactHost.close();
 
-    expect(compactRes['http.head'].status).toBe(200);
-    expect(compactRes['http.body']).toEqual({
+    expect(compactRes['inbound.http.head'].status).toBe(200);
+    expect(compactRes['inbound.http.body']).toEqual({
       kind: 'json',
       value: { id: 'cmp_1', object: 'response.compaction', created_at: 1, output: [] },
     });
 
-    // 3. Empty plugin map returns kind: 'rejected' 400 in-place.
+    // 3. Empty plugin map returns protocol 400 in-place.
     const emptyStage = createDispatchUpstreamStage('openaiEmbeddings');
     const emptyResult = await runBranchStageContract({
       space: defineSpace<
@@ -588,7 +679,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: candidate.upstream,
         model: candidate.model,
         payload: { input: 'hi' },
@@ -598,10 +689,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       allowShortCircuit: true,
     });
     expect(emptyResult.response.response.ok).toBe(false);
-    if (!emptyResult.response.response.ok && emptyResult.response.response.error.kind === 'rejected') {
-      expect(emptyResult.response.response.error.head.status).toBe(400);
-    } else {
-      throw new Error('expected rejected 400');
+    expect(emptyResult.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
+    if (!emptyResult.response.response.ok) {
+      expect(emptyResult.response.response.error.kind).toBe('protocol');
     }
   });
 
@@ -614,11 +704,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     const space = gatewayHttpSpaces.openaiChatCompletions;
     const pipeline = space.compose('test:sse-dispose', {
-      request: HTTP_PIPELINE_REQUEST,
-      response: HTTP_PIPELINE_RESPONSE,
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [space.stage.terminal({
         name: 'test:sse-stream',
-        response: HTTP_PIPELINE_RESPONSE,
+        response: INBOUND_HTTP_RESPONSE,
         execute: async (_req, scope) => {
           const upstreamStream = createStream<ReturnType<typeof ok<string>>, typeof scope>(scope, producer => (async function* () {
             yield ok('hello');
@@ -642,8 +732,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             },
           }));
           return {
-            'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
-            'http.body': sseHttpBody(wrapped),
+            'inbound.http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+            'inbound.http.body': sseHttpBody(wrapped),
           };
         },
       })],
@@ -651,14 +741,14 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call = host.run(compile(pipeline), {
-      'http.url': 'http://localhost/v1/chat/completions',
-      'http.method': 'POST',
-      'http.headers': [],
-      'http.body': { kind: 'none' },
+      'inbound.http.url': 'http://localhost/v1/chat/completions',
+      'inbound.http.method': 'POST',
+      'inbound.http.headers': [],
+      'inbound.http.body': { kind: 'none' },
     }, env.services);
     const res = await call;
-    if (res['http.body'].kind !== 'sse') throw new Error('expected sse body');
-    const reader = host.open(res['http.body'].stream);
+    if (res['inbound.http.body'].kind !== 'sse') throw new Error('expected sse body');
+    const reader = host.open(res['inbound.http.body'].stream);
 
     const first = await reader.next();
     expect(first.done).toBe(false);

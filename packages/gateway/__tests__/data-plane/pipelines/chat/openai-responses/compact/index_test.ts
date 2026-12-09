@@ -13,7 +13,6 @@ import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionResultEx,
 } from '@floway-dev/protocols/openai-responses';
-import { upstreamOk } from '@floway-dev/upstream';
 
 describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => {
   it('dispatches native /v1/responses/compact without a dummy stream flag, strips store/stream, meters usage, and replaces session snapshot', async () => {
@@ -55,7 +54,8 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
           usage: { input_tokens: 80, output_tokens: 15, total_tokens: 95 },
         };
         return {
-          response: upstreamOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+          response: ok(result),
         };
       },
     });
@@ -133,7 +133,8 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
         delete (result as { usage?: unknown }).usage;
         return {
-          response: upstreamOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+          response: ok(result),
         };
       },
     });
@@ -301,27 +302,25 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       onCompact: async req => {
         seenCompactPayloads.push(req.payload);
         return {
-          response: upstreamOk(
-            { status: 200, headers: [['content-type', 'application/json']] },
-            {
-              id: 'cmp_collab_1',
-              object: 'response.compaction',
-              created_at: 1_700_000_000,
-              output: [
-                {
-                  type: 'function_call',
-                  id: 'fc_1',
-                  call_id: 'call_1',
-                  namespace: 'collaboration-optimize',
-                  name: 'spawn_agent',
-                  arguments: '{"task":"verify"}',
-                  status: 'completed',
-                },
-                { type: 'compaction', id: 'cmp_item_1', encrypted_content: 'enc_blob' },
-              ],
-              usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
-            },
-          ),
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+          response: ok({
+            id: 'cmp_collab_1',
+            object: 'response.compaction',
+            created_at: 1_700_000_000,
+            output: [
+              {
+                type: 'function_call',
+                id: 'fc_1',
+                call_id: 'call_1',
+                namespace: 'collaboration-optimize',
+                name: 'spawn_agent',
+                arguments: '{"task":"verify"}',
+                status: 'completed',
+              },
+              { type: 'compaction', id: 'cmp_item_1', encrypted_content: 'enc_blob' },
+            ],
+            usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
+          }),
         };
       },
     });

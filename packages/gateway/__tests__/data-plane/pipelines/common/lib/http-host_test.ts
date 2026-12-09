@@ -1,7 +1,11 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { sseHttpBody } from '../../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
+import {
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
+  sseHttpBody,
+} from '../../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
 import {
   servePipelineHttp,
   stripFlowayAuthHeaders,
@@ -21,7 +25,12 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
-import { sseFrame, sseRawFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import {
+  parseJSONWithRawNumbers,
+  sseFrame,
+  sseRawFrame,
+  type HttpRequestBody,
+} from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 
@@ -47,7 +56,7 @@ afterEach(() => {
 });
 
 describe('servePipelineHttp & DumpAccumulator', () => {
-  it('strips Floway auth headers at ingress, serves buffered and raw bytes bodies, and omits record.response.upstream on native turns', async () => {
+  it('strips Floway auth headers at ingress, serves buffered JSON bodies preserving raw numbers, and omits record.response.upstream on native turns', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
@@ -55,36 +64,28 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     let observedBody: HttpRequestBody | null = null;
 
     const entry = compile(gatewayHttpBaseSpace.compose('test:echo', {
-      request: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-      },
-      response: {
-        'http.head': required,
-        'http.body': required,
-      },
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:echo',
         request: {
-          'http.headers': required,
-          'http.body': required,
+          'inbound.http.headers': required,
+          'inbound.http.body': required,
         },
-        response: {
-          'http.head': required,
-          'http.body': required,
-        },
+        response: INBOUND_HTTP_RESPONSE,
         execute: async (req, scope) => {
-          observedHeaders = req['http.headers'];
-          observedBody = req['http.body'];
+          observedHeaders = req['inbound.http.headers'];
+          observedBody = req['inbound.http.body'];
           scope.services.dump?.requestedModel('gpt-test');
           return {
-            'http.head': {
+            'inbound.http.head': {
               status: 200,
               headers: [['content-type', 'application/json'], ['x-upstream', 'yes']],
             },
-            'http.body': { kind: 'bytes', bytes: textEncoder.encode('{"ok": true, "id": 9007199254740993}') },
+            'inbound.http.body': {
+              kind: 'json',
+              value: parseJSONWithRawNumbers('{"ok":true,"id":9007199254740993}'),
+            },
           };
         },
       })],
@@ -109,7 +110,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe('{"ok": true, "id": 9007199254740993}');
+    expect(await res.text()).toBe('{"ok":true,"id":9007199254740993}');
     await Promise.allSettled(bg);
 
     for (const authHeader of ['authorization', 'x-api-key', 'x-goog-api-key', 'x-floway-session']) {
@@ -132,22 +133,11 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
     const entry = compile(gatewayHttpBaseSpace.compose('test:stream', {
-      request: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-      },
-      response: {
-        'http.head': required,
-        'http.body': required,
-      },
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:stream',
-        response: {
-          'http.head': required,
-          'http.body': required,
-        },
+        response: INBOUND_HTTP_RESPONSE,
         execute: async (_req, scope) => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(sseFrame('chunk-1'));
@@ -155,11 +145,11 @@ describe('servePipelineHttp & DumpAccumulator', () => {
             yield ok(sseFrame('chunk-2'));
           })());
           return {
-            'http.head': {
+            'inbound.http.head': {
               status: 200,
               headers: [['content-type', 'text/event-stream']],
             },
-            'http.body': sseHttpBody(stream),
+            'inbound.http.body': sseHttpBody(stream),
           };
         },
       })],
@@ -194,14 +184,14 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
     const noContentEntry = compile(gatewayHttpBaseSpace.compose('test:204', {
-      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.head': required, 'http.body': required },
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:204',
-        response: { 'http.head': required, 'http.body': required },
+        response: INBOUND_HTTP_RESPONSE,
         execute: async () => ({
-          'http.head': { status: 204, headers: [] },
-          'http.body': { kind: 'text', text: 'must-be-stripped' },
+          'inbound.http.head': { status: 204, headers: [] },
+          'inbound.http.body': { kind: 'text', text: 'must-be-stripped' },
         }),
       })],
     }));
@@ -215,11 +205,11 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(await res204.text()).toBe('');
 
     const panicEntry = compile(gatewayHttpBaseSpace.compose('test:panic', {
-      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.head': required, 'http.body': required },
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:panic',
-        response: { 'http.head': required, 'http.body': required },
+        response: INBOUND_HTTP_RESPONSE,
         execute: async () => {
           throw new Error('pre-header boom');
         },
@@ -252,11 +242,11 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const abortController = new AbortController();
 
     const entry = compile(gatewayHttpBaseSpace.compose('test:pre-header-abort', {
-      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.head': required, 'http.body': required },
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:pre-header-abort',
-        response: { 'http.head': required, 'http.body': required },
+        response: INBOUND_HTTP_RESPONSE,
         execute: async (_req, scope) => {
           abortController.abort(new DOMException('client disconnected', 'AbortError'));
           throw scope.signal.reason ?? new DOMException('client disconnected', 'AbortError');
@@ -293,14 +283,14 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     try {
       const entry = compile(gatewayHttpBaseSpace.compose('test:ok', {
-        request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-        response: { 'http.head': required, 'http.body': required },
+        request: INBOUND_HTTP_REQUEST,
+        response: INBOUND_HTTP_RESPONSE,
         stages: [gatewayHttpBaseSpace.stage.terminal({
           name: 'test:ok',
-          response: { 'http.head': required, 'http.body': required },
+          response: INBOUND_HTTP_RESPONSE,
           execute: async () => ({
-            'http.head': { status: 200, headers: [] },
-            'http.body': { kind: 'text', text: 'ok' },
+            'inbound.http.head': { status: 200, headers: [] },
+            'inbound.http.body': { kind: 'text', text: 'ok' },
           }),
         })],
       }));
@@ -335,16 +325,16 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
       );
       if (translated) dump.setUpstreamTargetApi('openaiResponses');
-      const exchange = dump.httpCapture({
+      const recorder = dump.httpCapture({
         upstreamId: 'up_1',
         url: 'https://upstream.test/v1/responses',
         method: 'POST',
         headers: [['content-type', 'application/json']],
         body: textEncoder.encode('{}'),
       });
-      exchange.recordResponse({ status: 500, headers: [['content-type', 'application/json']] });
-      exchange.recordChunk(textEncoder.encode('{"upstream":true}'));
-      exchange.finish();
+      recorder.recordResponse({ status: 500, headers: [['content-type', 'application/json']] });
+      recorder.recordChunk(textEncoder.encode('{"upstream":true}'));
+      recorder.finish();
       await dump.writeCaptured({
         status: 500,
         headers: [['content-type', 'application/json']],
@@ -375,19 +365,19 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
     const entry = compile(gatewayHttpBaseSpace.compose('test:stream-err', {
-      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.head': required, 'http.body': required },
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:stream-err',
-        response: { 'http.head': required, 'http.body': required },
+        response: INBOUND_HTTP_RESPONSE,
         execute: async (_req, scope) => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(sseRawFrame('part-1'));
-            yield err({ kind: 'transport' as const, message: 'broken pipe' });
+            yield err({ kind: 'transport' as const, error: new Error('broken pipe') });
           })());
           return {
-            'http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
-            'http.body': sseHttpBody(stream),
+            'inbound.http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
+            'inbound.http.body': sseHttpBody(stream),
           };
         },
       })],

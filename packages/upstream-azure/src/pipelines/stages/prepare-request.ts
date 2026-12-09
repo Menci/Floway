@@ -81,20 +81,20 @@ const buildPrepareRequestStage = <Op extends AzureOp>(
     request: {
       needs,
       provides: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
     },
     execute: async (req, scope) => {
       const prepared = build(req, configFromSnapshot(req.upstream));
       return await scope.next({
         ...req,
-        'http.url': prepared.url,
-        'http.method': prepared.method,
-        'http.headers': prepared.headers,
-        'http.body': prepared.body,
+        'outbound.http.url': prepared.url,
+        'outbound.http.method': prepared.method,
+        'outbound.http.headers': prepared.headers,
+        'outbound.http.body': prepared.body,
       });
     },
   });

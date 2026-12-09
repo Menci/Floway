@@ -22,7 +22,7 @@ const oneLineError = (error: unknown): string => {
 
 const formatStreamError = (error: UpstreamStreamError): string => {
   if (error.kind === 'transport') {
-    return oneLineError(error.error.kind === 'transport' ? error.error.message : 'aborted');
+    return error.error.kind === 'transport' ? oneLineError(error.error.error.message) : 'aborted';
   }
   if (error.kind === 'aborted') return 'aborted';
   return oneLineError(error.message);

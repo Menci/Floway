@@ -11,13 +11,13 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   localApiError,
   usageEntryFromTokenUsage,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import { createOpenAIImagesStreamUsageAccumulator } from '../lib/usage.ts';
 import { createEncodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
@@ -32,20 +32,25 @@ import {
   type OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
 import type {
-  UpstreamError,
-  UpstreamOk,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
   UpstreamPlugin,
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 export interface OpenAIImagesGenerationsSubRequestInput {
-  'http.headers': HttpHeaders;
+  'inbound.http.headers': HttpHeaders;
   modelId: string;
   payload: OpenAIImagesGenerationsPayload;
 }
 
 export interface OpenAIImagesGenerationsSubRequestOutput {
-  response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiImagesGenerations'>>, UpstreamError>;
+  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  response: Result<
+    UpstreamProtocolResponse<'openaiImagesGenerations'>,
+    UpstreamOperationError<'openaiImagesGenerations'>
+  >;
 }
 
 const encodeOpenAIImagesGenerationsHttpStage = createEncodeOpenAIImagesHttpStage('openaiImagesGenerations');
@@ -62,9 +67,9 @@ const createGenerationsCorePipeline = (
         kind: 'image',
         supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
         missingModelError: modelId =>
-          localApiError(404, `Model ${modelId} is not available on any configured upstream.`),
+          localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
         unsupportedModelError: modelId =>
-          localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`),
+          localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`, { code: 'model_not_supported' }),
       }),
       createRunFailoverStage('openaiImagesGenerations'),
       createRecordMeteringStage('openaiImagesGenerations', {
@@ -90,11 +95,11 @@ export const createOpenAIImagesGenerationsSubRequestEntry = (
 
 export const createOpenAIImagesGenerationsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = createGenerationsCorePipeline('gateway:openai-images-generations:core', plugins);
   return compile(gatewayHttpSpaces.openaiImagesGenerations.compose('gateway:openai-images-generations:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIImagesGenerationsHttpStage,
       encodeOpenAIImagesGenerationsHttpStage,

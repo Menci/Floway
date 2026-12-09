@@ -8,18 +8,19 @@ import { createResolveAffinityStage } from '../../../../../../src/data-plane/pip
 import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
+  protocolErrorResponse,
   type AttemptTarget,
-} from '../../../../../../src/data-plane/pipelines/common/space.ts';
+} from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { DumpAccumulator } from '../../../../../../src/dump/accumulator.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestCandidate,
 } from '../../../common/test-fixtures.ts';
-import { err, required } from '@floway-dev/pipeline';
+import { ok, required } from '@floway-dev/pipeline';
+import { openaiErrorBody } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { runStepStageContract } from '@floway-dev/test-utils';
-import { jsonUpstreamError } from '@floway-dev/upstream';
 
 describe('chat/common/stages/resolve-affinity', () => {
   it('analyzes once per request, orders candidates, consumes candidates, and emits shrunk AttemptTargets', async () => {
@@ -41,7 +42,7 @@ describe('chat/common/stages/resolve-affinity', () => {
           }),
         }));
       },
-      routingUnavailableError: message => jsonUpstreamError('rejected', 400, { error: { message } }),
+      routingUnavailableError: message => protocolErrorResponse(400, openaiErrorBody(message, 'invalid_request_error')),
     });
 
     let seenTargets: readonly AttemptTarget<OpenAIChatCompletionsPayloadEx>[] = [];
@@ -59,7 +60,7 @@ describe('chat/common/stages/resolve-affinity', () => {
       next: async childReq => {
         sawCandidatesInChild = 'candidates' in childReq;
         seenTargets = childReq.attemptTargets;
-        return { response: err(jsonUpstreamError('http', 500, {})) };
+        return protocolErrorResponse(500, openaiErrorBody('upstream failed', 'api_error'));
       },
     });
 
@@ -93,7 +94,10 @@ describe('chat/common/stages/resolve-affinity', () => {
 
     const stage = createResolveAffinityStage('anthropicMessages', {
       analyze: () => defineAffinityRequest([requiredIdentity], () => ({ kind: 'rejected' })),
-      routingUnavailableError: message => jsonUpstreamError('rejected', 400, { error: { message } }),
+      routingUnavailableError: message => protocolErrorResponse(400, {
+        type: 'error',
+        error: { type: 'invalid_request_error', message },
+      }),
     });
 
     const out = await runStepStageContract({
@@ -115,12 +119,12 @@ describe('chat/common/stages/resolve-affinity', () => {
       },
     });
 
+    expect(out.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     expect(out.response.response.ok).toBe(false);
-    if (!out.response.response.ok && out.response.response.error.kind === 'rejected') {
-      expect(out.response.response.error.head.status).toBe(400);
-      expect(new TextDecoder().decode(out.response.response.error.body)).toContain('up_missing/claude-2');
+    if (!out.response.response.ok && out.response.response.error.kind === 'protocol') {
+      expect(out.response.response.error.error.error.message).toContain('up_missing/claude-2');
     } else {
-      throw new Error('expected rejected 400 response');
+      throw new Error('expected protocol 400 response');
     }
 
     await dump.writeCaptured({

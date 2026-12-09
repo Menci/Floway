@@ -5,8 +5,8 @@ import { serveGeminiModelInfo } from './models/gemini.ts';
 import { serveModels } from './models/http.ts';
 import type {
   GatewayServices,
-  HttpPipelineRequest,
-  HttpPipelineResponse,
+  InboundHttpRequest,
+  InboundHttpResponse,
   PipelineRuntimeBindings,
 } from './pipelines/common/index.ts';
 import { servePipelineHttp } from './pipelines/common/index.ts';
@@ -30,7 +30,7 @@ export const mountDataPlane = (
   const resolveBindings = options.resolvePipelineBindings;
 
   const httpRoute = (
-    entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>,
+    entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
     panicResponse?: (error: unknown) => Response,
   ) => (c: AuthedContext) => servePipelineHttp(c, {
     entry,

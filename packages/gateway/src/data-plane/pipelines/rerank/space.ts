@@ -6,9 +6,7 @@ import type {
 import { defineSpace } from '@floway-dev/pipeline';
 import type { CanonicalRerankResponse } from '@floway-dev/protocols/rerank';
 
-export interface RerankUsage extends Pick<CanonicalRerankResponse, 'searchUnits' | 'totalTokens'> {
-  readonly usageModelKey?: string;
-}
+export type RerankUsage = Pick<CanonicalRerankResponse, 'searchUnits' | 'totalTokens'>;
 
 export interface RerankCoreResponse extends GatewayCoreOpResponse<'rerank'> {
   rerankUsage: RerankUsage;

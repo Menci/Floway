@@ -6,7 +6,7 @@ import {
   normalizeStreamEvent,
 } from '../lib/item-id-membrane.ts';
 import { deriveResponsesHeaders, prepareResponsesPayload } from '../lib/payload.ts';
-import { ok, required, transformStream } from '@floway-dev/pipeline';
+import { ok, optional, required, transformStream } from '@floway-dev/pipeline';
 import { isFastServiceTier } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -14,7 +14,6 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   UPSTREAM_CLOSED_REQUEST,
-  upstreamOk,
   upstreamOpSpace,
 } from '@floway-dev/upstream';
 
@@ -34,17 +33,25 @@ export const copilotOpenAIResponsesDispatchRequestStage = upstreamOpSpace('opena
   request: {
     needs: UPSTREAM_CLOSED_REQUEST,
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      'outbound.http.head': required,
+      response: required,
+    },
+    provides: {
+      response: required,
+      model: optional,
+    },
   },
   shortCircuit: {
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
     response: required,
   },
   execute: async (req, scope) => {
@@ -76,8 +83,7 @@ export const copilotOpenAIResponsesDispatchRequestStage = upstreamOpSpace('opena
 
     if (!res.response.ok) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
-    const transformed = transformStream(scope, value, (reader, producer) => (async function* () {
+    const transformed = transformStream(scope, res.response.value, (reader, producer) => (async function* () {
       const whitespaceByOutputIndex = new Map<number, number>();
       const itemIdState = createStreamItemIdState();
       try {
@@ -107,7 +113,7 @@ export const copilotOpenAIResponsesDispatchRequestStage = upstreamOpSpace('opena
 
     return {
       ...res,
-      response: upstreamOk(head, transformed, usageModelKey),
+      response: ok(transformed),
     };
   },
 });

@@ -17,6 +17,8 @@ import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/pr
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
@@ -51,7 +53,9 @@ const createStandardCopilotPipeline = <Op extends CopilotStandardOp>(
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createCopilotStandardDispatchRequestStage(op, buildRequest),
-      createSendHttpStage(op),
+      createDecodeProtocolResponseStage(op),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   });
 };

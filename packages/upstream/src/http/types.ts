@@ -1,13 +1,10 @@
 import {
   carryResources,
-  isStream,
-  ok,
-  setHeader,
   type HttpHeaders,
-  type Result,
+  type Resource,
+  type Stream,
 } from '@floway-dev/pipeline';
-
-const textEncoder = new TextEncoder();
+import type { BufferedHttpBody, SseReadableFrame } from '@floway-dev/protocols/common';
 
 export interface HttpResponseHead {
   readonly status: number;
@@ -22,7 +19,7 @@ export interface HttpCaptureRequest {
   readonly body: Uint8Array | undefined;
 }
 
-export interface HttpExchangeCapture {
+export interface HttpCaptureRecorder {
   readonly recordResponse: (head: HttpResponseHead) => void;
   readonly recordChunk: (chunk: Uint8Array) => void;
   readonly finish: () => void;
@@ -30,27 +27,45 @@ export interface HttpExchangeCapture {
   readonly fail: (error: unknown) => void;
 }
 
-export type HttpCapture = (request: HttpCaptureRequest) => HttpExchangeCapture;
+export type HttpCapture = (request: HttpCaptureRequest) => HttpCaptureRecorder;
 
-export type StreamTransportError =
+export type HttpTransportFailure =
   | { readonly kind: 'aborted'; readonly reason?: unknown }
-  | { readonly kind: 'transport'; readonly message: string; readonly cause?: unknown };
+  | { readonly kind: 'transport'; readonly error: Error };
 
-export const abortedStreamTransportError = (signal: AbortSignal): StreamTransportError =>
-  signal.reason === undefined
+export const abortedHttpTransportFailure = (
+  signal?: AbortSignal,
+  fallbackReason?: unknown,
+): Extract<HttpTransportFailure, { readonly kind: 'aborted' }> => {
+  const reason = signal?.aborted ? signal.reason : fallbackReason;
+  return reason === undefined
     ? { kind: 'aborted' }
-    : { kind: 'aborted', reason: signal.reason };
+    : { kind: 'aborted', reason };
+};
 
-export interface UpstreamOk<out T> {
-  readonly head: HttpResponseHead;
-  readonly value: T;
-  readonly usageModelKey?: string;
+export type HttpResponseBody<TFrame = SseReadableFrame> =
+  | { readonly kind: 'sse'; readonly stream: Stream<TFrame, HttpTransportFailure> }
+  | BufferedHttpBody;
+
+export const sseHttpBody = <TFrame = SseReadableFrame>(
+  stream: Stream<TFrame, HttpTransportFailure>,
+): Extract<HttpResponseBody<TFrame>, { readonly kind: 'sse' }> =>
+  carryResources({ kind: 'sse' as const, stream }, stream);
+
+export interface OutboundHttpRawResponseBody {
+  readonly body: ReadableStream<Uint8Array> | null;
+  readonly recorder: HttpCaptureRecorder | undefined;
 }
 
-export type UpstreamError =
-  | { readonly kind: 'http'; readonly head: HttpResponseHead; readonly body: Uint8Array }
-  | { readonly kind: 'rejected'; readonly head: HttpResponseHead; readonly body: Uint8Array }
-  | { readonly kind: 'transport'; readonly error: Error; readonly head?: HttpResponseHead };
+export interface OutboundHttpRawResponse {
+  readonly head: HttpResponseHead;
+  readonly body: Resource<OutboundHttpRawResponseBody>;
+}
+
+export const outboundHttpRawResponse = (
+  head: HttpResponseHead,
+  body: Resource<OutboundHttpRawResponseBody>,
+): OutboundHttpRawResponse => carryResources({ head, body }, body);
 
 export class UpstreamContractError extends Error {
   override readonly name = 'UpstreamContractError';
@@ -78,41 +93,3 @@ export class UpstreamContractError extends Error {
     }
   }
 }
-
-export const upstreamOk = <T>(
-  head: HttpResponseHead,
-  value: T,
-  usageModelKey?: string,
-): Result<UpstreamOk<T>, never> => {
-  const envelope: UpstreamOk<T> = usageModelKey === undefined
-    ? { head, value }
-    : { head, value, usageModelKey };
-  return ok(isStream(value) ? carryResources(envelope, value) : envelope);
-};
-
-export const withUsageModelKey = <T>(
-  result: Result<UpstreamOk<T>, UpstreamError>,
-  usageModelKey: string,
-): Result<UpstreamOk<T>, UpstreamError> =>
-  result.ok ? upstreamOk(result.value.head, result.value.value, usageModelKey) : result;
-
-export const jsonUpstreamError = (
-  kind: 'http' | 'rejected',
-  status: number,
-  value: unknown,
-  headers: HttpHeaders = [],
-): UpstreamError => ({
-  kind,
-  head: {
-    status,
-    headers: setHeader(headers, 'content-type', 'application/json'),
-  },
-  body: textEncoder.encode(JSON.stringify(value)),
-});
-
-export const responseHeadOf = <T>(
-  result: Result<UpstreamOk<T>, UpstreamError>,
-): HttpResponseHead | null => {
-  if (result.ok) return result.value.head;
-  return result.error.kind === 'transport' ? (result.error.head ?? null) : result.error.head;
-};

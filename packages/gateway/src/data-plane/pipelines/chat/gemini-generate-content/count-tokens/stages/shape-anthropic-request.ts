@@ -7,11 +7,8 @@ import {
   buildWebSearchInvalidRequestError,
   prepareAnthropicMessagesWebSearchShimRequest,
 } from '../../../anthropic-messages/lib/web-search-shim.ts';
-import {
-  applyRulesToAnthropicMessages,
-  CHAT_BODY_RESPONSE,
-} from '../../../common/index.ts';
-import { err, optional, required } from '@floway-dev/pipeline';
+import { applyRulesToAnthropicMessages } from '../../../common/index.ts';
+import { optional, required } from '@floway-dev/pipeline';
 import { hasFlag } from '@floway-dev/upstream';
 
 export const shapeGeminiGenerateContentCountTokensAnthropicRequestStage = gatewayCoreSpaces.anthropicMessagesCountTokens.stage.step({
@@ -28,15 +25,16 @@ export const shapeGeminiGenerateContentCountTokensAnthropicRequestStage = gatewa
       anthropicBeta: required,
     },
   },
-  shortCircuit: CHAT_BODY_RESPONSE,
+  shortCircuit: {
+    'outbound.http.head': required,
+    response: required,
+  },
   execute: async (req, scope) => {
     let payload = req.payload;
     if (hasFlag(req.model.enabledFlags, 'anthropic-messages-web-search-shim')) {
       const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload);
       if (prepared.type === 'invalid-request') {
-        return {
-          response: err(buildWebSearchInvalidRequestError(prepared.message)),
-        };
+        return buildWebSearchInvalidRequestError(prepared.message);
       }
       if (prepared.payload !== payload) {
         payload = prepared.payload;

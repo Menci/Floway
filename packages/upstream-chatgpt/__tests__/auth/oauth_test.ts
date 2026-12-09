@@ -5,8 +5,6 @@ import { directFetcher } from '@floway-dev/http';
 import { getHeader } from '@floway-dev/pipeline';
 import { isOAuthTokenRateLimitError, OAuthTokenRateLimitError } from '@floway-dev/upstream';
 
-const textDecoder = new TextDecoder();
-
 const errorResponse = (
   status: number,
   body: unknown,
@@ -24,7 +22,7 @@ describe('refreshChatGPTAccessToken', () => {
     await expect(refreshChatGPTAccessToken('rt_replayed', directFetcher)).rejects.toBeInstanceOf(ChatGPTOAuthSessionTerminatedError);
   });
 
-  test('429 → OAuthTokenRateLimitError preserving status, raw bytes, and Retry-After header', async () => {
+  test('429 → OAuthTokenRateLimitError preserving status, parsed body, dialStartedAt, and Retry-After header', async () => {
     const rawBody = { error: { code: 'rate_limit_exceeded', message: 'Too many token refreshes' } };
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(errorResponse(429, rawBody, { 'retry-after': '42' }));
 
@@ -40,14 +38,19 @@ describe('refreshChatGPTAccessToken', () => {
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.status).toBe(429);
     expect(rateLimit.retryAfter).toBe('42');
-    expect(JSON.parse(textDecoder.decode(rateLimit.body))).toEqual(rawBody);
+    expect(typeof rateLimit.dialStartedAt).toBe('number');
+    expect(rateLimit.body).toEqual({ kind: 'json', value: rawBody });
 
-    const upstreamError = rateLimit.toUpstreamError();
-    expect(upstreamError.kind).toBe('http');
-    if (upstreamError.kind === 'http') {
-      expect(upstreamError.head.status).toBe(429);
-      expect(getHeader(upstreamError.head.headers, 'retry-after')).toBe('42');
-      expect(JSON.parse(textDecoder.decode(upstreamError.body))).toEqual(rawBody);
+    const outcome = rateLimit.toErrorResponse();
+    expect(typeof outcome['outbound.http.dialStartedAt']).toBe('number');
+    expect(outcome['outbound.http.head'].ok).toBe(true);
+    if (outcome['outbound.http.head'].ok) {
+      expect(outcome['outbound.http.head'].value.status).toBe(429);
+      expect(getHeader(outcome['outbound.http.head'].value.headers, 'retry-after')).toBe('42');
+    }
+    expect(outcome.response.ok).toBe(false);
+    if (!outcome.response.ok) {
+      expect(outcome.response.error).toEqual({ kind: 'raw', body: { kind: 'json', value: rawBody } });
     }
   });
 });

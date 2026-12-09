@@ -14,7 +14,7 @@ import {
   type StreamCollector,
 } from '../../common/index.ts';
 import { renderOpenAIChatCompletionsError } from '../lib/encode-http.ts';
-import { required } from '@floway-dev/pipeline';
+import { ok, required } from '@floway-dev/pipeline';
 import {
   doneFrame,
   eventFrame,
@@ -30,7 +30,6 @@ import {
   type OpenAIChatCompletionsResultEx,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import { jsonUpstreamError } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME: SseWritableFrame = sseCommentFrame('keepalive');
 const DONE_FRAME: SseWritableFrame = sseFrame('[DONE]');
@@ -70,10 +69,9 @@ const createOpenAIChatCompletionsCollector = (
         dump?.failed(cause);
         return {
           kind: 'error',
-          error: jsonUpstreamError(
-            'http',
-            502,
-            openaiInternalErrorPayload(toInternalDebugError(cause)),
+          error: renderOpenAIChatCompletionsError(
+            ok({ status: 502, headers: [] }),
+            { kind: 'protocol', error: openaiInternalErrorPayload(toInternalDebugError(cause)) },
           ),
         };
       }
@@ -91,28 +89,34 @@ export const encodeOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChat
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
-    consumes: ['response'],
+    consumes: ['response', 'outbound.http.head'],
     provides: {
-      'http.head': required,
-      'http.body': required,
+      'inbound.http.head': required,
+      'inbound.http.body': required,
     },
   },
   execute: async (req, scope) => {
     const { delivery, ...nextReq } = req;
     const res = await scope.next(nextReq);
-    const { response, ...restRes } = res;
+    const { response, 'outbound.http.head': headResult, ...restRes } = res;
 
     if (!response.ok) {
-      const rendered = renderOpenAIChatCompletionsError(response.error);
+      const rendered = renderOpenAIChatCompletionsError(headResult, response.error);
       return {
         ...restRes,
-        'http.head': rendered.head,
-        'http.body': rendered.body,
+        'inbound.http.head': rendered.head,
+        'inbound.http.body': rendered.body,
       };
     }
 
-    const { head: upstreamHead, value: stream } = response.value;
+    if (!headResult.ok) {
+      throw new Error('gateway:openai-chat-completions:encode-http: successful response arrived without outbound.http.head');
+    }
+
+    const upstreamHead = headResult.value;
+    const stream = response.value;
 
     if (!delivery.stream) {
       const collected = await collectStream(
@@ -122,28 +126,26 @@ export const encodeOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChat
         streamError => {
           const cause = upstreamStreamErrorToError(streamError);
           scope.services.dump?.failed(cause);
-          return jsonUpstreamError(
-            'http',
-            502,
-            openaiInternalErrorPayload(toInternalDebugError(cause)),
+          return renderOpenAIChatCompletionsError(
+            ok({ status: 502, headers: [] }),
+            { kind: 'protocol', error: openaiInternalErrorPayload(toInternalDebugError(cause)) },
           );
         },
       );
       if (!collected.ok) {
-        const rendered = renderOpenAIChatCompletionsError(collected.error);
         return {
           ...restRes,
-          'http.head': rendered.head,
-          'http.body': rendered.body,
+          'inbound.http.head': collected.error.head,
+          'inbound.http.body': collected.error.body,
         };
       }
       return {
         ...restRes,
-        'http.head': {
+        'inbound.http.head': {
           status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'http.body': { kind: 'json', value: collected.value },
+        'inbound.http.body': { kind: 'json', value: collected.value },
       };
     }
 
@@ -176,11 +178,11 @@ export const encodeOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChat
 
     return {
       ...restRes,
-      'http.head': {
+      'inbound.http.head': {
         status: upstreamHead.status,
         headers: sseResponseHeaders(upstreamHead),
       },
-      'http.body': sseHttpBody(sseStream),
+      'inbound.http.body': sseHttpBody(sseStream),
     };
   },
 });

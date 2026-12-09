@@ -109,7 +109,7 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHead
   await runCustomPipeline(
     'openaiChatCompletions',
     {
-      'http.headers': inbound,
+      'inbound.http.headers': inbound,
       upstream: toUpstreamSnapshot(record),
       model: model!,
       payload: { messages: [] },
@@ -120,7 +120,7 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHead
     },
     async (res, host) => {
       if (res.response.ok) {
-        for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+        for await (const _item of host.open(res.response.value)) { /* drain */ }
       }
     },
   );
@@ -192,25 +192,25 @@ describe('custom ingress header rules', () => {
 
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
     const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value.value)) {
-        for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+      if (res.response.ok && isStream(res.response.value)) {
+        for await (const _item of host.open(res.response.value)) { /* drain */ }
       }
     };
     const anthropicPayload = { max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] };
 
-    await runCustomPipeline('alphaSearch', { 'http.headers': inbound, upstream: snapshot, model, payload: { query: 'hi' } }, fetcher);
-    await runCustomPipeline('openaiChatCompletions', { 'http.headers': inbound, upstream: snapshot, model, payload: { messages: [] } }, fetcher, drain);
-    await runCustomPipeline('openaiCompletions', { 'http.headers': inbound, upstream: snapshot, model, payload: { prompt: 'hi' } }, fetcher);
-    await runCustomPipeline('openaiResponses', { 'http.headers': inbound, upstream: snapshot, model, payload: { input: [] } }, fetcher, drain);
-    await runCustomPipeline('openaiResponsesCompact', { 'http.headers': inbound, upstream: snapshot, model, payload: { input: [] } }, fetcher);
-    await runCustomPipeline('anthropicMessages', { 'http.headers': inbound, upstream: snapshot, model, payload: anthropicPayload, anthropicBeta: [] }, fetcher, drain);
-    await runCustomPipeline('anthropicMessagesCountTokens', { 'http.headers': inbound, upstream: snapshot, model, payload: anthropicPayload, anthropicBeta: [] }, fetcher);
-    await runCustomPipeline('geminiGenerateContent', { 'http.headers': inbound, upstream: snapshot, model, payload: { contents: [] } }, fetcher, drain);
-    await runCustomPipeline('geminiGenerateContentCountTokens', { 'http.headers': inbound, upstream: snapshot, model, payload: { contents: [] } }, fetcher);
-    await runCustomPipeline('openaiEmbeddings', { 'http.headers': inbound, upstream: snapshot, model, payload: { input: 'hi' } }, fetcher);
-    await runCustomPipeline('openaiImagesGenerations', { 'http.headers': inbound, upstream: snapshot, model, payload: { prompt: 'hi' } }, fetcher);
+    await runCustomPipeline('alphaSearch', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { query: 'hi' } }, fetcher);
+    await runCustomPipeline('openaiChatCompletions', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { messages: [] } }, fetcher, drain);
+    await runCustomPipeline('openaiCompletions', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { prompt: 'hi' } }, fetcher);
+    await runCustomPipeline('openaiResponses', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { input: [] } }, fetcher, drain);
+    await runCustomPipeline('openaiResponsesCompact', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { input: [] } }, fetcher);
+    await runCustomPipeline('anthropicMessages', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: anthropicPayload, anthropicBeta: [] }, fetcher, drain);
+    await runCustomPipeline('anthropicMessagesCountTokens', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: anthropicPayload, anthropicBeta: [] }, fetcher);
+    await runCustomPipeline('geminiGenerateContent', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { contents: [] } }, fetcher, drain);
+    await runCustomPipeline('geminiGenerateContentCountTokens', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { contents: [] } }, fetcher);
+    await runCustomPipeline('openaiEmbeddings', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { input: 'hi' } }, fetcher);
+    await runCustomPipeline('openaiImagesGenerations', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { prompt: 'hi' } }, fetcher);
     await runCustomPipeline('openaiImagesEdits', {
-      'http.headers': inbound,
+      'inbound.http.headers': inbound,
       upstream: snapshot,
       model,
       payload: {
@@ -219,7 +219,7 @@ describe('custom ingress header rules', () => {
       },
     }, fetcher);
     await runCustomPipeline('openaiAudioTranscriptions', {
-      'http.headers': inbound,
+      'inbound.http.headers': inbound,
       upstream: snapshot,
       model,
       payload: {
@@ -227,13 +227,13 @@ describe('custom ingress header rules', () => {
       },
     }, fetcher);
     await runCustomPipeline('rerank', {
-      'http.headers': inbound,
+      'inbound.http.headers': inbound,
       upstream: snapshot,
       model: rerankModel,
       payload: parseRerankRequest('cohere-v1', { model: 'reranker', query: 'query', documents: ['one'] }).request,
     }, fetcher);
     await runCustomPipeline('decision', {
-      'http.headers': inbound,
+      'inbound.http.headers': inbound,
       upstream: snapshot,
       model: decisionModel,
       payload: parseDecisionRequest('typesafe-systemone', {

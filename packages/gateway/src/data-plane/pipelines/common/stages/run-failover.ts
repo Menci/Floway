@@ -9,9 +9,9 @@ import type {
   GatewayCoreOpResponse,
   GatewayServices,
 } from '../space.ts';
-import { signalAbortReason } from '@floway-dev/http';
 import {
   defineSpace,
+  err,
   getHeader,
   optional,
   required,
@@ -23,10 +23,13 @@ import {
   type Step,
 } from '@floway-dev/pipeline';
 import {
+  abortedHttpTransportFailure,
+  abortedOperationError,
   UPSTREAM_OP_SLUG,
-  type UpstreamError,
-  type UpstreamOk,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type UpstreamOp,
+  type UpstreamOperationError,
   type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
@@ -35,14 +38,16 @@ export interface RunFailoverStageOptions {
 }
 
 interface FailoverResponse<Op extends UpstreamOp> {
-  readonly response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
+  readonly response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
+  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  readonly 'outbound.http.dialStartedAt'?: number;
 }
 
 // RFC 9110 §10.2.3 Retry-After parsing: delta-seconds or HTTP-date.
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3
-const retryTimeForError = (error: UpstreamError): number | null => {
-  if (error.kind === 'transport') return null;
-  const raw = getHeader(error.head.headers, 'retry-after');
+const retryTimeForHead = (headResult: Result<HttpResponseHead, HttpTransportFailure>): number | null => {
+  if (!headResult.ok) return null;
+  const raw = getHeader(headResult.value.headers, 'retry-after');
   if (raw === undefined) return null;
   const value = raw.trim();
   if (value.length === 0) return null;
@@ -60,6 +65,13 @@ const retryTimeForError = (error: UpstreamError): number | null => {
   }
 };
 
+const stripDialStartedAt = <TRes extends { readonly 'outbound.http.dialStartedAt'?: number }>(
+  res: TRes,
+): Omit<TRes, 'outbound.http.dialStartedAt'> => {
+  const { 'outbound.http.dialStartedAt': _consumed, ...rest } = res;
+  return rest;
+};
+
 const runFailoverLoop = async <
   Op extends UpstreamOp,
   TItem,
@@ -71,7 +83,13 @@ const runFailoverLoop = async <
   scope: Pick<Scope, 'signal' | 'cancel'> & { readonly services: GatewayServices },
   next: (req: TNextReq) => Promise<TRes>,
   project: (item: TItem) => { readonly candidate: GatewayModelCandidate; readonly req: TNextReq },
-): Promise<TRes> => {
+): Promise<
+  | Omit<TRes, 'outbound.http.dialStartedAt'>
+  | {
+    readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+    readonly response: Result<never, UpstreamOperationError<Op>>;
+  }
+> => {
   let selected: {
     readonly call: Promise<TRes>;
     readonly res: TRes;
@@ -83,7 +101,14 @@ const runFailoverLoop = async <
   try {
     for (const item of items) {
       if (scope.signal.aborted) {
-        throw signalAbortReason(scope.signal);
+        if (selected !== null) {
+          scope.cancel(selected.call);
+          selected = null;
+        }
+        return {
+          'outbound.http.head': err(abortedHttpTransportFailure(scope.signal)),
+          response: err(abortedOperationError(scope.signal)),
+        };
       }
 
       const { candidate, req: attemptReq } = project(item);
@@ -98,24 +123,39 @@ const runFailoverLoop = async <
           selected = null;
         }
         scope.services.dump?.setUpstream(candidate.upstream.id);
-        return res;
+        return stripDialStartedAt(res);
       }
 
       const error = res.response.error;
+      const headResult = res['outbound.http.head'];
+
+      if (error.kind === 'aborted' || scope.signal.aborted) {
+        if (selected !== null) {
+          scope.cancel(selected.call);
+          selected = null;
+        }
+        scope.cancel(call);
+        return {
+          'outbound.http.head': headResult.ok
+            ? headResult
+            : err(abortedHttpTransportFailure(scope.signal, error.kind === 'aborted' ? error.reason : undefined)),
+          response: err(error.kind === 'aborted' ? error : abortedOperationError(scope.signal)),
+        };
+      }
 
       // Post-2xx mid-body transport failure: partial metering already ran inside
       // the attempt; halt failover immediately and rethrow the underlying error.
-      if (error.kind === 'transport' && error.head !== undefined) {
+      if (
+        error.kind === 'transport'
+        && headResult.ok
+        && headResult.value.status >= 200
+        && headResult.value.status < 300
+      ) {
         scope.cancel(call);
         throw error.error;
       }
 
-      if (scope.signal.aborted) {
-        scope.cancel(call);
-        throw signalAbortReason(scope.signal);
-      }
-
-      const time = retryTimeForError(error);
+      const time = error.kind === 'transport' ? null : retryTimeForHead(headResult);
       if (selected !== null && earliestRetryTime !== null && (time === null || time >= earliestRetryTime)) {
         scope.cancel(call);
         continue;
@@ -149,10 +189,10 @@ const runFailoverLoop = async <
       scope.services.dump?.restoreUpstreamTranslation(winner.translationSnapshot);
     }
     if (!winner.res.response.ok) {
-      const errorKind = winner.res.response.error.kind === 'http' ? 'upstream' : 'gateway';
+      const errorKind = winner.res['outbound.http.dialStartedAt'] !== undefined ? 'upstream' : 'gateway';
       scope.services.dump?.error(errorKind, winner.candidate.upstream.id);
     }
-    return winner.res;
+    return stripDialStartedAt(winner.res);
   } catch (error) {
     if (selected !== null) {
       scope.cancel(selected.call);
@@ -236,7 +276,14 @@ const defineFailoverStepFor = <
     response: {
       needs: {
         response: required,
+        'outbound.http.head': required,
+        'outbound.http.dialStartedAt': optional,
       },
+      consumes: ['outbound.http.dialStartedAt'],
+    },
+    shortCircuit: {
+      'outbound.http.head': required,
+      response: required,
     },
     execute: async (req, scope) =>
       await runFailoverLoop(

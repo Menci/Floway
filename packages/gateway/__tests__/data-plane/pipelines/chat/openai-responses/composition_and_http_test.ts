@@ -18,14 +18,18 @@ import {
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/usage.ts';
 import { encodeOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/encode-http.ts';
 import { parseOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/parse-http.ts';
-import { gatewayHttpSpaces } from '../../../../../src/data-plane/pipelines/common/space.ts';
+import {
+  GATEWAY_CORE_RESPONSE,
+  gatewayHttpSpaces,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
+} from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/shared/sse.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { compile, createStream, ok, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { jsonUpstreamError, upstreamOk } from '@floway-dev/upstream';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -190,15 +194,15 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const gate = new Promise<void>(resolve => { releaseStream = resolve; });
 
     const miniEntry = compile(gatewayHttpSpaces.openaiResponses.compose('test:slow-stream', {
-      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      response: { 'http.head': required, 'http.body': required },
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
       stages: [
         parseOpenAIResponsesHttpStage,
         encodeOpenAIResponsesHttpStage,
         gatewayHttpSpaces.openaiResponses.stage.terminal({
           name: 'test:slow-stream',
           request: { payload: required },
-          response: { response: required },
+          response: GATEWAY_CORE_RESPONSE,
           execute: async (_req, scope) => {
             const stream = createStream(scope, () => (async function* () {
               await gate;
@@ -207,7 +211,8 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
               }
             })());
             return {
-              response: upstreamOk({ status: 200, headers: [] }, stream),
+              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: ok(stream),
             };
           },
         }),
@@ -248,12 +253,12 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
 
     const plugin = createStubResponsesPlugin({
       onGenerate: async () => ({
+        head: { status: 429, headers: [['content-type', 'text/plain'], ['retry-after', '3']] },
         response: {
           kind: 'error',
           error: {
-            kind: 'http',
-            head: { status: 429, headers: [['content-type', 'text/plain'], ['retry-after', '3']] },
-            body: new TextEncoder().encode('rate limited upstream'),
+            kind: 'raw',
+            body: { kind: 'text', text: 'rate limited upstream' },
           },
         },
       }),
@@ -436,9 +441,10 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const upstreamErrBody = { error: { message: 'bad param', type: 'invalid_request_error', param: 'tools', code: 'bad_tools' } };
     const plugin = createStubResponsesPlugin({
       onGenerate: async () => ({
+        head: { status: 400, headers: [['content-type', 'application/json']] },
         response: {
           kind: 'error',
-          error: jsonUpstreamError('http', 400, upstreamErrBody),
+          error: { kind: 'protocol', error: upstreamErrBody },
         },
       }),
     });

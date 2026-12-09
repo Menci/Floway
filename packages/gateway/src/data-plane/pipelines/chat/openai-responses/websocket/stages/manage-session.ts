@@ -4,18 +4,17 @@ import {
   wrapOpenAIResponsesSessionOutputStream,
 } from '../../lib/session.ts';
 import { openaiResponsesWebSocketEdgeSpace } from '../space.ts';
-import { err, optional, required } from '@floway-dev/pipeline';
-import { upstreamOk } from '@floway-dev/upstream';
+import { ok, optional, required } from '@floway-dev/pipeline';
 
 export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdgeSpace.stage.step({
   name: 'gateway:openai-responses-websocket:manage-session',
   request: {
     needs: {
       payload: required,
-      'ws.responseId': optional,
-      'ws.sessionId': optional,
+      'inbound.ws.responseId': optional,
+      'inbound.ws.sessionId': optional,
     },
-    consumes: ['ws.responseId', 'ws.sessionId'],
+    consumes: ['inbound.ws.responseId', 'inbound.ws.sessionId'],
     provides: {
       payload: required,
     },
@@ -29,20 +28,19 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdge
     },
   },
   shortCircuit: {
+    'outbound.http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
     const {
-      'ws.responseId': wsResponseId,
-      'ws.sessionId': wsSessionId,
+      'inbound.ws.responseId': wsResponseId,
+      'inbound.ws.sessionId': wsSessionId,
       ...rest
     } = req;
     const originalPayload = req.payload;
     const prepared = await prepareSessionInput(originalPayload, scope.services, wsSessionId);
     if (!prepared.ok) {
-      return {
-        response: err(prepared.error),
-      };
+      return prepared.outcome;
     }
 
     const res = await scope.next({
@@ -51,19 +49,16 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdge
     });
     if (!res.response.ok) return res;
 
-    const { head, value: stream, usageModelKey } = res.response.value;
     return {
       ...res,
-      response: upstreamOk(
-        head,
-        wrapOpenAIResponsesSessionOutputStream(scope, stream, {
+      response: ok(
+        wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
           store: prepared.prepared.store,
           wsSession: prepared.prepared.wsSession,
           responseId: wsResponseId ?? createOpenAIResponsesResponseId(),
           originalRequest: originalPayload,
           createdAt: Math.floor(scope.services.startedAt / 1000),
         }),
-        usageModelKey,
       ),
     };
   },

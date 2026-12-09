@@ -24,7 +24,6 @@ import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';
-const UTF8_DECODER = new TextDecoder();
 
 const defaultAuth = (overrides: Partial<CopilotAuth> = {}): CopilotAuth => ({
   id: UPSTREAM_ID,
@@ -297,7 +296,7 @@ test('getCopilotToken persists a minted token even when sibling state changed du
   assertEquals(persisted.quotaSnapshot?.fetchedAt, 1);
 });
 
-test('resolveCopilotToken maps 429 + Retry-After to http UpstreamError and transport failures to transport UpstreamError', async () => {
+test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller aborts to OperationErrorResponse values', async () => {
   const { repo } = createRepoAndClearCache();
   let attempts = 0;
   const httpResult = await resolveCopilotToken(
@@ -315,10 +314,16 @@ test('resolveCopilotToken maps 429 + Retry-After to http UpstreamError and trans
 
   expect(attempts).toBe(1);
   expect(httpResult.ok).toBe(false);
-  if (httpResult.ok || httpResult.error.kind !== 'http') throw new Error('expected http UpstreamError');
-  expect(httpResult.error.head.status).toBe(429);
-  expect(getHeader(httpResult.error.head.headers, 'retry-after')).toBe('42');
-  expect(UTF8_DECODER.decode(httpResult.error.body)).toBe('rate limited');
+  if (httpResult.ok) throw new Error('expected 429 OperationErrorResponse');
+  expect(typeof httpResult.error['outbound.http.dialStartedAt']).toBe('number');
+  const httpHead = httpResult.error['outbound.http.head'];
+  if (!httpHead.ok) throw new Error('expected ok outbound.http.head');
+  expect(httpHead.value.status).toBe(429);
+  expect(getHeader(httpHead.value.headers, 'retry-after')).toBe('42');
+  expect(httpResult.error.response).toEqual({
+    ok: false,
+    error: { kind: 'raw', body: { kind: 'text', text: 'rate limited' } },
+  });
 
   vi.useFakeTimers();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -335,10 +340,67 @@ test('resolveCopilotToken maps 429 + Retry-After to http UpstreamError and trans
   vi.restoreAllMocks();
 
   expect(transportResult.ok).toBe(false);
-  if (transportResult.ok || transportResult.error.kind !== 'transport') {
-    throw new Error('expected transport UpstreamError');
-  }
-  expect(transportResult.error.error).toBe(transportErr);
+  if (transportResult.ok) throw new Error('expected transport OperationErrorResponse');
+  expect(typeof transportResult.error['outbound.http.dialStartedAt']).toBe('number');
+  expect(transportResult.error['outbound.http.head']).toEqual({
+    ok: false,
+    error: { kind: 'transport', error: transportErr },
+  });
+  expect(transportResult.error.response).toEqual({
+    ok: false,
+    error: { kind: 'transport', error: transportErr },
+  });
+
+  // Pre-aborted caller returns value-based aborted outcome without throwing or dialing.
+  const preAbortController = new AbortController();
+  const preAbortReason = new DOMException('caller cancelled', 'AbortError');
+  preAbortController.abort(preAbortReason);
+  let dialedOnPreAbort = false;
+  const preAbortedResult = await resolveCopilotToken(
+    defaultAuth(),
+    async () => {
+      dialedOnPreAbort = true;
+      return tokenResponse();
+    },
+    repo,
+    preAbortController.signal,
+  );
+  expect(dialedOnPreAbort).toBe(false);
+  expect(preAbortedResult.ok).toBe(false);
+  if (preAbortedResult.ok) throw new Error('expected aborted OperationErrorResponse');
+  expect(preAbortedResult.error['outbound.http.dialStartedAt']).toBeUndefined();
+  expect(preAbortedResult.error['outbound.http.head']).toEqual({
+    ok: false,
+    error: { kind: 'aborted', reason: preAbortReason },
+  });
+  expect(preAbortedResult.error.response).toEqual({
+    ok: false,
+    error: { kind: 'aborted', reason: preAbortReason },
+  });
+
+  // Mid-flight caller abort returns value-based aborted outcome with dialStartedAt and never throws.
+  const midAbortController = new AbortController();
+  const midAbortReason = new DOMException('aborted mid-dial', 'AbortError');
+  const midAbortedResult = await resolveCopilotToken(
+    defaultAuth(),
+    async () => {
+      midAbortController.abort(midAbortReason);
+      throw midAbortReason;
+    },
+    repo,
+    midAbortController.signal,
+  );
+  expect(midAbortedResult.ok).toBe(false);
+  if (midAbortedResult.ok) throw new Error('expected mid-dial aborted OperationErrorResponse');
+  expect(typeof midAbortedResult.error['outbound.http.dialStartedAt']).toBe('number');
+  expect(midAbortedResult.error['outbound.http.head']).toEqual({
+    ok: false,
+    error: { kind: 'aborted', reason: midAbortReason },
+  });
+  expect(midAbortedResult.error.response).toEqual({
+    ok: false,
+    error: { kind: 'aborted', reason: midAbortReason },
+  });
 });
 
 test('buildCopilotHeaders wraps Bearer token in Secret and builds exact identity headers without delete sentinels', () => {

@@ -7,19 +7,16 @@ import type {
   HostedToolProducerContext,
   HostedToolRegistration,
   HostedToolSlotResult,
+  HostedToolSlotReturn,
 } from './index.ts';
 import { sleep } from '../../../../../../shared/sleep.ts';
-import {
-  isAbortedUpstreamStreamError,
-  upstreamStreamErrorToError,
-} from '../../../../common/lib/http-encode.ts';
+import { isAbortedUpstreamStreamError } from '../../../../common/lib/http-encode.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
 } from '../../lib/external-image-fetcher.ts';
 import {
-  decodeUpstreamErrorBody,
   openaiResponsesTarget,
   upstreamStreamErrorMessage,
 } from '../../space.ts';
@@ -36,6 +33,7 @@ import {
   isImageMediaType,
   isJsonObject,
   mediaTypeEssence,
+  type OpenAIErrorBody,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIImagesCompletedEvent,
@@ -58,7 +56,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type UpstreamError,
+  type OperationError,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -799,7 +797,7 @@ const resolveImageOperation = (
 
 interface ImageError {
   readonly type: string;
-  readonly code: string;
+  readonly code: string | null;
   readonly message: string;
   readonly retryable: boolean;
 }
@@ -814,6 +812,10 @@ interface EchoFields {
 type ImageOutcome =
   | { readonly ok: true; readonly b64: string; readonly echo: EchoFields }
   | { readonly ok: false; readonly error: ImageError };
+
+type ImageStreamOutcome =
+  | ImageOutcome
+  | { readonly ok: false; readonly aborted: true; readonly reason?: unknown };
 
 const extractEcho = (source: unknown): EchoFields => {
   if (source === null || typeof source !== 'object') return {};
@@ -833,31 +835,28 @@ const RETRYABLE_IMAGE_ERROR_CODES = new Set([
   'image_generation_failed',
 ]);
 
-const isRetryableImageError = (code: string, type?: string): boolean =>
-  RETRYABLE_IMAGE_ERROR_CODES.has(code) || (type !== undefined && RETRYABLE_IMAGE_ERROR_CODES.has(type));
+const isRetryableImageError = (code: string | null, type?: string): boolean =>
+  (code !== null && RETRYABLE_IMAGE_ERROR_CODES.has(code))
+  || (type !== undefined && RETRYABLE_IMAGE_ERROR_CODES.has(type));
 
-const imageOutcomeFromUpstreamError = (
-  error: Exclude<UpstreamError, { readonly kind: 'transport' }>,
+const imageOutcomeFromOperationError = (
+  error: Extract<OperationError<OpenAIErrorBody>, { readonly kind: 'protocol' | 'raw' }>,
   status: number,
 ): ImageOutcome => {
   let parsedType: string | undefined;
-  let parsedCode: string | undefined;
+  let parsedCode: string | null | undefined;
   let parsedMessage: string | undefined;
-  const decoded = decodeUpstreamErrorBody(error.body);
-  if (decoded.kind === 'json' && isJsonObject(decoded.value)) {
-    const errObj = decoded.value.error;
-    if (isJsonObject(errObj)) {
-      if (typeof errObj.type === 'string') parsedType = errObj.type;
-      if (typeof errObj.code === 'string') parsedCode = errObj.code;
-      if (typeof errObj.message === 'string') parsedMessage = errObj.message;
-    }
+  const errObj = error.kind === 'protocol'
+    ? error.error.error
+    : error.body.kind === 'json' && isJsonObject(error.body.value) && isJsonObject(error.body.value.error)
+      ? error.body.value.error
+      : undefined;
+  if (errObj !== undefined) {
+    if (typeof errObj.type === 'string') parsedType = errObj.type;
+    if (typeof errObj.code === 'string' || errObj.code === null) parsedCode = errObj.code;
+    if (typeof errObj.message === 'string') parsedMessage = errObj.message;
   }
-  const fallbackCode = error.kind === 'rejected' && status === 404
-    ? 'model_not_found'
-    : error.kind === 'rejected' && status === 400
-      ? 'model_not_supported'
-      : `upstream_${status}`;
-  const code = parsedCode ?? fallbackCode;
+  const code: string | null = parsedCode ?? (status >= 500 ? 'server_error' : null);
   const type = parsedType ?? 'image_generation_error';
   const message = parsedMessage ?? `Image backend returned HTTP ${status}`;
   return {
@@ -1029,7 +1028,7 @@ const consumeImageStream = async function* (
   reader: StreamReader<OpenAIImagesStreamItem, UpstreamStreamError>,
   signal: AbortSignal,
   disposeSignal: AbortSignal,
-): AsyncGenerator<HostedToolLifecycleEvent, ImageOutcome> {
+): AsyncGenerator<HostedToolLifecycleEvent, ImageStreamOutcome> {
   let finalB64: string | undefined;
   let finalEcho: EchoFields = {};
   let terminalError: ImageError | null = null;
@@ -1044,7 +1043,12 @@ const consumeImageStream = async function* (
           // Drain stream to native EOF so sub-request usage/perf settle before release.
         }
         if (isAbortedUpstreamStreamError(item.error) || signal.aborted) {
-          throw upstreamStreamErrorToError(item.error);
+          const reason = item.error.kind === 'aborted'
+            ? item.error.reason
+            : item.error.kind === 'transport' && item.error.error.kind === 'aborted'
+              ? item.error.error.reason
+              : signal.aborted ? signal.reason : undefined;
+          return { ok: false, aborted: true, ...(reason === undefined ? {} : { reason }) };
         }
         return {
           ok: false,
@@ -1076,6 +1080,13 @@ const consumeImageStream = async function* (
     reader.discard();
   }
 
+  if (disposeSignal.aborted || signal.aborted) {
+    return {
+      ok: false,
+      aborted: true,
+      ...(signal.aborted && signal.reason !== undefined ? { reason: signal.reason } : {}),
+    };
+  }
   if (terminalError !== null) {
     return { ok: false, error: terminalError };
   }
@@ -1100,7 +1111,7 @@ const runImageSubRequestWithRetries = async function* (args: {
   readonly sources: readonly ImageSource[];
   readonly config: MaterializedImageGenerationConfig;
   readonly producerCtx: HostedToolProducerContext;
-}): AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotResult> {
+}): AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotReturn> {
   const { prompt, action, isEdit, sources, config, producerCtx } = args;
   const wantsPartials = (config.partial_images ?? 0) > 0;
   let editRequest: OpenAIImagesEditsRequest | undefined;
@@ -1116,12 +1127,12 @@ const runImageSubRequestWithRetries = async function* (args: {
   for (let retry = 0; ; retry += 1) {
     const sub = isEdit
       ? await producerCtx.openSubRequest(producerCtx.subRequests.imageEdits, {
-          'http.headers': [],
+          'inbound.http.headers': [],
           modelId: config.model,
           payload: editRequest!,
         })
       : await producerCtx.openSubRequest(producerCtx.subRequests.imageGenerations, {
-          'http.headers': [],
+          'inbound.http.headers': [],
           modelId: config.model,
           payload: generationsPayload!,
         });
@@ -1130,13 +1141,16 @@ const runImageSubRequestWithRetries = async function* (args: {
     try {
       const { response: res } = sub;
       if (res.response.ok) {
-        const { value } = res.response.value;
+        const value = res.response.value;
         if (isStream(value)) {
           const outcome = yield* consumeImageStream(
             producerCtx.producer.open(value),
             producerCtx.producer.signal,
             producerCtx.producer.disposeSignal,
           );
+          if ('aborted' in outcome) {
+            return { aborted: true, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) };
+          }
           return imageTerminal(prompt, action, outcome);
         }
         return imageTerminal(prompt, action, extractImageOutcomeFromResult(value));
@@ -1146,9 +1160,16 @@ const runImageSubRequestWithRetries = async function* (args: {
       if (error.kind === 'transport') {
         throw error.error;
       }
-      const { status, headers } = error.head;
+      if (error.kind === 'aborted') {
+        return { aborted: true, ...(error.reason === undefined ? {} : { reason: error.reason }) };
+      }
+      const headResult = res['outbound.http.head'];
+      if (!headResult.ok) {
+        throw new Error(`Invariant broken: ${error.kind} image error arrived without outbound.http.head`);
+      }
+      const { status, headers } = headResult.value;
       if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
-        return imageTerminal(prompt, action, imageOutcomeFromUpstreamError(error, status));
+        return imageTerminal(prompt, action, imageOutcomeFromOperationError(error, status));
       }
 
       const base = 1000 * 2 ** retry;
@@ -1158,7 +1179,19 @@ const runImageSubRequestWithRetries = async function* (args: {
       sub.release();
     }
 
-    await sleep(retryDelayMs, producerCtx.producer.signal);
+    try {
+      await sleep(retryDelayMs, producerCtx.producer.signal);
+    } catch (error) {
+      if (producerCtx.producer.signal.aborted) {
+        return {
+          aborted: true,
+          ...(producerCtx.producer.signal.reason === undefined
+            ? {}
+            : { reason: producerCtx.producer.signal.reason }),
+        };
+      }
+      throw error;
+    }
   }
 };
 
@@ -1175,9 +1208,9 @@ const expandImageGenerationCall = (
         ok: false,
         error: {
           type: item.error?.type ?? 'image_generation_error',
-          code: item.error?.code ?? 'server_error',
+          code: item.error?.code !== undefined ? item.error.code : 'server_error',
           message: item.error?.message ?? 'Image generation failed.',
-          retryable: isRetryableImageError(item.error?.code ?? '', item.error?.type),
+          retryable: isRetryableImageError(item.error?.code ?? null, item.error?.type),
         },
       })
     : JSON.stringify({ ok: true, status: 'completed', id });
@@ -1333,7 +1366,7 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
             { type: 'response.image_generation_call.in_progress' },
             { type: 'response.image_generation_call.generating' },
           ],
-          async *run(): AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotResult> {
+          async *run(): AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotReturn> {
             if (budgetExhausted) {
               return imageTerminal(promptArg, 'generate', {
                 ok: false,

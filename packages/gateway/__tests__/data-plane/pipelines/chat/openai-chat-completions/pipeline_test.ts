@@ -20,8 +20,8 @@ import {
 import {
   gatewayCoreSpaces,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
@@ -56,15 +56,12 @@ import {
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOk,
   upstreamOpSpace,
   type FlagDefaults,
-  type UpstreamError,
-  type UpstreamOk,
   type UpstreamOp,
   type UpstreamPipelineMap,
+  type UpstreamPipelineResponse,
   type UpstreamPlugin,
-  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamStreamError,
@@ -176,17 +173,14 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
   op: Op,
   handler: (
     req: {
-      readonly 'http.headers': HttpHeaders;
+      readonly 'inbound.http.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: unknown;
       readonly anthropicBeta?: readonly string[];
     },
     scope: StageScope<UpstreamServices>,
-  ) => Promise<{
-    readonly response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
-    readonly 'http.dialStartedAt'?: number;
-  }>,
+  ) => Promise<UpstreamPipelineResponse<Op>>,
 ) => {
   const space = upstreamOpSpace(op);
   const requestSpec = op === 'anthropicMessages' || op === 'anthropicMessagesCountTokens'
@@ -207,7 +201,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 };
 
 const runHttpEntry = async (
-  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>,
+  entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
   services: GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
@@ -222,15 +216,15 @@ const runHttpEntry = async (
     ...(options.logs !== undefined ? { onLog: logEntry => { options.logs!.push(logEntry); } } : {}),
   });
   const call = host.run(entry, {
-    'http.url': 'http://localhost/v1/chat/completions',
-    'http.method': 'POST',
-    'http.headers': request.headers ?? [['content-type', 'application/json']],
-    'http.body': request.body,
+    'inbound.http.url': 'http://localhost/v1/chat/completions',
+    'inbound.http.method': 'POST',
+    'inbound.http.headers': request.headers ?? [['content-type', 'application/json']],
+    'inbound.http.body': request.body,
   }, services);
 
   const res = await call;
   let bodyText: string;
-  const body = res['http.body'];
+  const body = res['inbound.http.body'];
   if (body.kind === 'sse') {
     const parts: string[] = [];
     for await (const item of host.open(body.stream)) {
@@ -244,8 +238,8 @@ const runHttpEntry = async (
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['http.head'].status,
-    headers: res['http.head'].headers,
+    status: res['inbound.http.head'].status,
+    headers: res['inbound.http.head'].headers,
     bodyText,
   };
 };
@@ -279,7 +273,10 @@ describe('chat/openai-chat-completions pipeline', () => {
             usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, prompt_cache_hit_tokens: 8, reasoning_tokens: 2 } as never,
           });
         })());
-        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: ok(stream),
+        };
       }),
     });
 
@@ -362,7 +359,10 @@ describe('chat/openai-chat-completions pipeline', () => {
             usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } },
           });
         })());
-        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: ok(stream),
+        };
       }),
     });
 
@@ -461,7 +461,10 @@ describe('chat/openai-chat-completions pipeline', () => {
             }],
           });
         })());
-        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: ok(stream),
+        };
       }),
     });
 
@@ -542,7 +545,10 @@ describe('chat/openai-chat-completions pipeline', () => {
           });
           yield ok({ type: 'message_stop' });
         })());
-        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: ok(stream),
+        };
       }),
     });
 

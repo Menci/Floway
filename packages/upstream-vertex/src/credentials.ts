@@ -1,12 +1,14 @@
 import { readVertexUpstreamState, type VertexAccessTokenEntry, type VertexUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { headersFromWebHeaders } from '@floway-dev/pipeline';
-import { base64ToBytes, bytesToBase64 } from '@floway-dev/protocols/common';
+import { err, headersFromWebHeaders, ok } from '@floway-dev/pipeline';
+import { base64ToBytes, bytesToBase64, type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   createOAuthFlightRegistry,
+  formatBufferedBodySnippet,
   isRecord,
+  parseBufferedHttpBody,
   type OAuthDetach,
-  type UpstreamError,
+  type OperationErrorResponse,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 
@@ -199,26 +201,34 @@ const tokenRequestBody = async (credentials: VertexCredentials, nowSeconds: numb
 
 export class VertexTokenExchangeError extends Error {
   override readonly name = 'VertexTokenExchangeError';
-  readonly bodyBytes: Uint8Array;
+  readonly status: number;
+  readonly body: BufferedHttpBody;
+  readonly headers: Headers;
+  readonly dialStartedAt?: number;
 
   constructor(
-    readonly status: number,
-    readonly body: string,
-    readonly headers: Headers,
-    bodyBytes?: Uint8Array,
+    status: number,
+    body: BufferedHttpBody,
+    headers: Headers,
+    dialStartedAt?: number,
   ) {
-    super(`Google OAuth token exchange failed with HTTP ${status}: ${body}`);
-    this.bodyBytes = bodyBytes ?? textEncoder.encode(body);
+    super(`Google OAuth token exchange failed with HTTP ${status}: ${formatBufferedBodySnippet(body)}`);
+    this.status = status;
+    this.body = body;
+    this.headers = headers;
+    if (dialStartedAt !== undefined) {
+      this.dialStartedAt = dialStartedAt;
+    }
   }
 
-  toUpstreamError(): UpstreamError {
+  toErrorResponse(): OperationErrorResponse<never> {
     return {
-      kind: 'http',
-      head: {
+      'outbound.http.head': ok({
         status: this.status,
         headers: headersFromWebHeaders(this.headers),
-      },
-      body: this.bodyBytes,
+      }),
+      ...(this.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': this.dialStartedAt }),
+      response: err({ kind: 'raw', body: this.body }),
     };
   }
 }
@@ -254,6 +264,7 @@ const mintAccessToken = async (
 ): Promise<VertexAccessTokenEntry> => {
   const now = Date.now();
   const body = (await tokenRequestBody(credentials, Math.floor(now / 1000))).toString();
+  const dialStartedAt = performance.now();
   const response = await fetcher(credentials.tokenUri, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
@@ -261,10 +272,11 @@ const mintAccessToken = async (
     ...(signal === undefined ? {} : { signal }),
   });
   const rawBytes = new Uint8Array(await response.arrayBuffer());
-  const text = textDecoder.decode(rawBytes);
   if (!response.ok) {
-    throw new VertexTokenExchangeError(response.status, text, new Headers(response.headers), rawBytes);
+    const parsedBody = parseBufferedHttpBody(rawBytes, response.headers.get('content-type'));
+    throw new VertexTokenExchangeError(response.status, parsedBody, new Headers(response.headers), dialStartedAt);
   }
+  const text = textDecoder.decode(rawBytes);
   let payload: unknown;
   try {
     payload = JSON.parse(text);

@@ -19,6 +19,7 @@ import type {
 import {
   defineSpace,
   isStream,
+  ok,
   optional,
   required,
   transformStream,
@@ -26,9 +27,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
-  responseHeadOf,
   UPSTREAM_OP_SLUG,
-  upstreamOk,
   type UpstreamOp,
   type UpstreamProtocolResponse,
   type UpstreamResult,
@@ -72,18 +71,22 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
     response: {
       needs: {
         response: required,
-        'http.dialStartedAt': optional,
+        'outbound.http.head': required,
+        'outbound.http.dialStartedAt': optional,
+        model: optional,
       },
-      consumes: ['http.dialStartedAt'],
+      consumes: ['model'],
       provides: {
         response: required,
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { 'http.dialStartedAt': dialStartedAt, ...rest } = res;
+      const { model: resolvedModel, ...rest } = res;
       const response = res.response;
-      const usageModelKey = response.ok ? response.value.usageModelKey : undefined;
+      const dialStartedAt = res['outbound.http.dialStartedAt'];
+      const effectiveModel = resolvedModel ?? req.model;
+      const head = res['outbound.http.head'].ok ? res['outbound.http.head'].value : null;
 
       const telemetry = performanceTelemetry(
         req.upstream,
@@ -93,10 +96,10 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
       );
       const context: MeteringUsageContext<Op> = {
         upstream: req.upstream,
-        model: req.model,
-        identity: telemetryIdentity(req.upstream, req.model, usageModelKey),
+        model: effectiveModel,
+        identity: telemetryIdentity(req.upstream, effectiveModel),
         payload: req.payload,
-        head: responseHeadOf(response),
+        head,
       };
 
       if (!response.ok) {
@@ -106,13 +109,14 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
         recordScalarMetering(scope, {
           telemetry,
           response,
+          dialStartedAt,
           entries,
           finishedAt: performance.now(),
         });
         return rest;
       }
 
-      const { head, value } = response.value;
+      const value = response.value;
       if (!isStream(value)) {
         // Runs synchronously so fail-loud validation errors (such as
         // `foldsExclusiveCacheTokens` RangeError) propagate as stage panics.
@@ -125,6 +129,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
         recordScalarMetering(scope, {
           telemetry,
           response,
+          dialStartedAt,
           entries,
           finishedAt: performance.now(),
         });
@@ -266,7 +271,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
 
       return {
         ...rest,
-        response: upstreamOk(head, wrappedStream as UpstreamProtocolResponse<Op>, usageModelKey),
+        response: ok(wrappedStream as UpstreamProtocolResponse<Op>),
       };
     },
   });

@@ -99,7 +99,7 @@ const runMessages = async (args: {
   await runPipeline(
     claudeCodeUpstreamPlugin.pipelines.anthropicMessages!,
     {
-      'http.headers': args.headers,
+      'inbound.http.headers': args.headers,
       upstream: toUpstreamSnapshot(currentRecord),
       model: sonnetUpstreamModel,
       payload: args.body,
@@ -109,7 +109,7 @@ const runMessages = async (args: {
     {
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) {
+          for await (const _item of host.open(res.response.value)) {
             // Drain stream to completion.
           }
         }

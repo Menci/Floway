@@ -20,7 +20,6 @@ import {
   createStream,
   err,
   ok,
-  required,
   type Result,
   type StageScope,
   type Stream,
@@ -35,13 +34,10 @@ import {
   OPTIONAL_FLAG_IDS,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOk,
   upstreamOpSpaces,
   type FlagDefaults,
-  type UpstreamError,
-  type UpstreamOk,
+  type UpstreamPipelineResponse,
   type UpstreamPlugin,
-  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamStreamError,
@@ -113,9 +109,7 @@ const createMockAudioPlugin = (
   handler: (
     payload: OpenAIAudioTranscriptionRequest,
     scope: StageScope<UpstreamServices>,
-  ) => {
-    response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiAudioTranscriptions'>>, UpstreamError>;
-  },
+  ) => UpstreamPipelineResponse<'openaiAudioTranscriptions'>,
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.openaiAudioTranscriptions;
   const pipeline = space.compose('mock:openaiAudioTranscriptions', {
@@ -124,8 +118,11 @@ const createMockAudioPlugin = (
     stages: [space.stage.terminal({
       name: 'mock:openaiAudioTranscriptions',
       request: UPSTREAM_OPEN_REQUEST,
-      response: { response: required },
-      execute: async (req, scope) => handler(req.payload, scope),
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      execute: async (req, scope) => ({
+        'outbound.http.dialStartedAt': performance.now(),
+        ...handler(req.payload, scope),
+      }),
     })],
   });
   return {
@@ -175,28 +172,26 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const jsonPlugin = createMockAudioPlugin(payload => {
       seenRequest = payload;
       return {
-        response: upstreamOk(
-          {
-            status: 200,
-            headers: [
-              ['content-type', 'Application/Vnd.OpenAI+JSON; charset=utf-8'],
-              ['x-provider-trace', 'trace-a'],
-            ],
-          },
-          {
-            kind: 'json',
-            value: {
-              text: 'hello world',
-              usage: {
-                type: 'tokens',
-                input_tokens: 14,
-                input_token_details: { text_tokens: 4, audio_tokens: 10 },
-                output_tokens: 45,
-                total_tokens: 59,
-              },
+        'outbound.http.head': ok({
+          status: 200,
+          headers: [
+            ['content-type', 'Application/Vnd.OpenAI+JSON; charset=utf-8'],
+            ['x-provider-trace', 'trace-a'],
+          ],
+        }),
+        response: ok({
+          kind: 'json',
+          value: {
+            text: 'hello world',
+            usage: {
+              type: 'tokens',
+              input_tokens: 14,
+              input_token_details: { text_tokens: 4, audio_tokens: 10 },
+              output_tokens: 45,
+              total_tokens: 59,
             },
           },
-        ),
+        }),
       };
     });
 
@@ -244,10 +239,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const bgMalformed: Promise<unknown>[] = [];
     await seedAudioModel(envMalformed);
     const malformedApp = mountAudioApp(envMalformed, [createMockAudioPlugin(() => ({
-      response: upstreamOk(
-        { status: 200, headers: [['content-type', 'application/json']] },
-        { kind: 'text', text: 'not valid json' },
-      ),
+      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+      response: ok({ kind: 'text', text: 'not valid json' }),
     }))], bgMalformed);
     const malformedRes = await malformedApp.request('http://localhost/v1/audio/transcriptions', {
       method: 'POST',
@@ -260,10 +253,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
 
     // Non-JSON response (text/vtt) forwards exact bytes & content-type verbatim.
     const vttApp = mountAudioApp(envMalformed, [createMockAudioPlugin(() => ({
-      response: upstreamOk(
-        { status: 200, headers: [['content-type', 'text/vtt']] },
-        { kind: 'text', text: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' },
-      ),
+      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/vtt']] }),
+      response: ok({ kind: 'text', text: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' }),
     }))], bgMalformed);
     const vttRes = await vttApp.request('http://localhost/v1/audio/transcriptions', {
       method: 'POST',
@@ -318,10 +309,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield ok({ frame: sseFrame(JSON.stringify(done)), event: done });
       })());
       return {
-        response: upstreamOk(
-          { status: 201, headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] },
-          stream,
-        ),
+        'outbound.http.head': ok({ status: 201, headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] }),
+        response: ok(stream),
       };
     });
 
@@ -380,10 +369,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield ok({ frame: sseFrame(JSON.stringify(errorEvent)), event: errorEvent });
       })());
       return {
-        response: upstreamOk(
-          { status: 200, headers: [['content-type', 'text/event-stream']] },
-          stream,
-        ),
+        'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
+        response: ok(stream),
       };
     })], bgWireErr);
 
@@ -410,10 +397,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield err({ kind: 'incomplete', message: 'stream truncated' });
       })());
       return {
-        response: upstreamOk(
-          { status: 200, headers: [['content-type', 'text/event-stream']] },
-          stream,
-        ),
+        'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
+        response: ok(stream),
       };
     })], bgErr);
 
@@ -440,10 +425,8 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
           throw new Error('decoder exploded mid-stream');
         })());
         return {
-          response: upstreamOk(
-            { status: 200, headers: [['content-type', 'text/event-stream']] },
-            stream,
-          ),
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
+          response: ok(stream),
         };
       })], bgPanic);
 

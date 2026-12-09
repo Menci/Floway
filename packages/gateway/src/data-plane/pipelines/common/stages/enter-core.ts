@@ -31,7 +31,7 @@ export const createEnterCoreStage = <Op extends ModelRoutedUpstreamOp>(
   return httpSpace.stage.branch({
     name: options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:enter-core`,
     request: {
-      'http.headers': required,
+      'inbound.http.headers': required,
       modelId: required,
       payload: required,
     },

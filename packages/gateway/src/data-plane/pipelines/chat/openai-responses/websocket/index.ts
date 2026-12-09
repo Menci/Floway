@@ -20,6 +20,7 @@ import {
   createResolveCandidatesStage,
   createRunChatFailoverStage,
   GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   resolveDefaultPipelineBindings,
   stripFlowayAuthHeaders,
@@ -28,7 +29,6 @@ import {
   type PipelineRuntimeBindings,
 } from '../../../common/index.ts';
 import {
-  CHAT_BODY_RESPONSE,
   createResolveAffinityStage,
   type ChatBodyPipeline,
 } from '../../common/index.ts';
@@ -46,14 +46,12 @@ import {
   type OpenAIResponsesWsSession,
 } from '../lib/session-store.ts';
 import {
-  decodeUpstreamErrorBody,
   isAbortedUpstreamStreamError,
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesTarget,
   openaiResponsesUnsupportedModelError,
   upstreamStreamErrorToError,
-  type DecodedUpstreamErrorBody,
 } from '../space.ts';
 import { openaiResponsesAffinityEgressStage } from '../stages/apply-affinity-egress.ts';
 import { serializeStreamItemsStage } from '../stages/serialize-stream-items.ts';
@@ -69,19 +67,20 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { eventFrame } from '@floway-dev/protocols/common';
+import { eventFrame, type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   canonicalizeOpenAIResponsesPayload,
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
   type CanonicalOpenAIResponsesPayload,
   type ClientOpenAIResponsesStreamEvent,
+  type OpenAIResponsesErrorBody,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesRequestPayloadEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type { OperationError, UpstreamStreamError } from '@floway-dev/upstream';
 
 interface WorkerWebSocket extends WebSocket {
   accept(): void;
@@ -127,11 +126,11 @@ declare const WebSocketPair: {
 };
 
 export interface OpenAIResponsesWebSocketRequest {
-  'http.headers': HttpHeaders;
+  'inbound.http.headers': HttpHeaders;
   modelId: string;
   payload: CanonicalOpenAIResponsesPayload;
-  'ws.responseId'?: string;
-  'ws.sessionId'?: string;
+  'inbound.ws.responseId'?: string;
+  'inbound.ws.sessionId'?: string;
 }
 
 export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
@@ -145,7 +144,7 @@ export const createOpenAIResponsesWebSocketEntry = (
 ): OpenAIResponsesWebSocketEntry => {
   const wsCore = gatewayCoreSpaces.openaiResponses.compose('gateway:openai-responses-websocket:core', {
     request: GATEWAY_CORE_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       createResolveCandidatesStage('openaiResponses', {
         name: 'gateway:openai-responses-websocket:resolve-candidates',
@@ -172,13 +171,13 @@ export const createOpenAIResponsesWebSocketEntry = (
 
   const wsEdge = openaiResponsesWebSocketEdgeSpace.compose('gateway:openai-responses:websocket', {
     request: {
-      'http.headers': required,
+      'inbound.http.headers': required,
       modelId: required,
       payload: required,
-      'ws.responseId': optional,
-      'ws.sessionId': optional,
+      'inbound.ws.responseId': optional,
+      'inbound.ws.sessionId': optional,
     },
-    response: CHAT_BODY_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       openaiResponsesWebSocketSessionStage,
       enterWebSocketCoreStage.to({ core: wsCore }),
@@ -257,7 +256,7 @@ const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
   return pairs;
 };
 
-const errorPayloadFromBody = (body: DecodedUpstreamErrorBody): unknown => {
+const errorPayloadFromBufferedBody = (body: BufferedHttpBody): unknown => {
   switch (body.kind) {
   case 'json':
     return body.value;
@@ -267,6 +266,11 @@ const errorPayloadFromBody = (body: DecodedUpstreamErrorBody): unknown => {
     return {};
   }
 };
+
+const errorPayloadFromOperationError = (
+  error: Extract<OperationError<OpenAIResponsesErrorBody>, { readonly kind: 'protocol' | 'raw' }>,
+): unknown =>
+  error.kind === 'protocol' ? error.error : errorPayloadFromBufferedBody(error.body);
 
 const serverErrorEnvelope = (error: unknown): Record<string, unknown> => {
   const debug = toInternalDebugError(error);
@@ -279,8 +283,11 @@ const serverErrorEnvelope = (error: unknown): Record<string, unknown> => {
 };
 
 const normalizeErrorBody = (body: unknown, status: number): Record<string, unknown> => {
-  const source = body && typeof body === 'object' && 'error' in body && typeof (body as { error?: unknown }).error === 'object'
-    ? (body as { error: Record<string, unknown> }).error
+  const nestedError = body && typeof body === 'object' && 'error' in body
+    ? (body as { error?: unknown }).error
+    : undefined;
+  const source = nestedError && typeof nestedError === 'object'
+    ? (nestedError as Record<string, unknown>)
     : body && typeof body === 'object'
       ? (body as Record<string, unknown>)
       : {};
@@ -588,11 +595,11 @@ export const createOpenAIResponsesWebSocketHandler = (
       const call = host.run(
         deps.entry,
         {
-          'http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
+          'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
           modelId: requestedModelId,
           payload,
-          'ws.responseId': turn.responseId,
-          'ws.sessionId': wsSessionId,
+          'inbound.ws.responseId': turn.responseId,
+          'inbound.ws.sessionId': wsSessionId,
         },
         services,
       );
@@ -615,18 +622,25 @@ export const createOpenAIResponsesWebSocketHandler = (
         host.cancel(call);
         host.close();
         const error = res.response.error;
+        if (error.kind === 'aborted') {
+          return;
+        }
         if (error.kind === 'transport') {
           throw error.error;
         }
-        const { status, headers } = error.head;
+        const headResult = res['outbound.http.head'];
+        if (!headResult.ok) {
+          throw new Error(`Invariant broken: ${error.kind} WebSocket operation error arrived without outbound.http.head`);
+        }
+        const { status, headers } = headResult.value;
         const retryAfter = getHeader(headers, 'retry-after');
-        const errorBody = normalizeErrorBody(errorPayloadFromBody(decodeUpstreamErrorBody(error.body)), status);
+        const errorBody = normalizeErrorBody(errorPayloadFromOperationError(error), status);
         failTurn(status, errorBody, retryAfter);
         dump?.finalize(status, []);
         return;
       }
 
-      const reader = host.open(res.response.value.value);
+      const reader = host.open(res.response.value);
       let pendingNext = pendingWsFrameResult(reader.next());
       let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
       let lastResponse: OpenAIResponsesResultEx | undefined;

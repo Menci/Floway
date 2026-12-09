@@ -15,7 +15,7 @@ import { toRequestInit } from '@floway-dev/http';
 import { secret } from '@floway-dev/pipeline';
 import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
 import { withMockedFetch } from '@floway-dev/test-utils';
-import { readResponseBytes, sendRawHttp, type UpstreamRecord } from '@floway-dev/upstream';
+import { readResponseBytes, sendHttp, type UpstreamRecord } from '@floway-dev/upstream';
 
 const customRecord = (id: string): UpstreamRecord => ({
   id,
@@ -170,8 +170,8 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         await (await services.http.fetcher(upstream)('https://auth.example.com/token', { method: 'POST' })).text();
         expect(dump.exchanges).toHaveLength(0);
 
-        // Inference call via sendRawHttp records exchange and redacts Secret headers at rest.
-        const sent = await sendRawHttp({
+        // Inference call via sendHttp records exchange and redacts Secret headers at rest.
+        const sent = await sendHttp({
           upstream,
           url: 'https://api.example.com/infer',
           method: 'POST',
@@ -180,7 +180,7 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         }, { services, signal: new AbortController().signal });
         expect(sent.ok).toBe(true);
         if (!sent.ok) throw new Error('expected ok');
-        await readResponseBytes(sent.body, new AbortController().signal, sent.capture);
+        await readResponseBytes(sent.body, new AbortController().signal, sent.recorder);
         expect(dump.exchanges).toHaveLength(1);
         expect(dump.exchanges[0]?.request.headers).toEqual([['authorization', '[redacted]']]);
 
@@ -194,7 +194,7 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         expect(sub.externalResourceFetcher).toBe(services.externalResourceFetcher);
         expect(sub.localWebSearch).toBe(services.localWebSearch);
 
-        const subSent = await sendRawHttp({
+        const subSent = await sendHttp({
           upstream,
           url: 'https://api.example.com/sub',
           method: 'POST',
@@ -203,7 +203,7 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         }, { services: sub, signal: new AbortController().signal });
         expect(subSent.ok).toBe(true);
         if (!subSent.ok) throw new Error('expected ok');
-        await readResponseBytes(subSent.body, new AbortController().signal, subSent.capture);
+        await readResponseBytes(subSent.body, new AbortController().signal, subSent.recorder);
       },
     );
 

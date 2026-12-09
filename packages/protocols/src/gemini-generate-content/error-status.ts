@@ -16,3 +16,6 @@ const HTTP_ERROR_STATUSES = new Map<number, string>([
 ]);
 
 export const geminiGenerateContentStatusForHttpStatus = (status: number): string | undefined => HTTP_ERROR_STATUSES.get(status);
+
+export const googleRpcHttpStatusCode = (status: number): number =>
+  Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;

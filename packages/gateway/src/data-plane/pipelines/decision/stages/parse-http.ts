@@ -1,9 +1,9 @@
-import {
-  gatewayHttpSpaces,
-  openaiApiErrorPayload,
-} from '../../common/index.ts';
+import { gatewayHttpSpaces } from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
-import type { DecisionProtocol } from '@floway-dev/protocols/common';
+import {
+  openaiErrorBody,
+  type DecisionProtocol,
+} from '@floway-dev/protocols/common';
 import {
   parseDecisionRequest,
   type ParsedDecisionRequest,
@@ -14,22 +14,22 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
     name: `gateway:decision:${sourceProtocol}:parse-http`,
     request: {
       needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
+        'inbound.http.url': required,
+        'inbound.http.method': required,
+        'inbound.http.body': required,
       },
-      consumes: ['http.url', 'http.method', 'http.body'],
+      consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
       provides: {
         modelId: required,
         payload: required,
       },
     },
     shortCircuit: {
-      'http.head': required,
-      'http.body': required,
+      'inbound.http.head': required,
+      'inbound.http.body': required,
     },
     execute: async (req, scope) => {
-      const { 'http.url': _url, 'http.method': _method, 'http.body': body, ...rest } = req;
+      const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': body, ...rest } = req;
       let parsedRequest: ParsedDecisionRequest;
       try {
         if (body.kind !== 'json') {
@@ -40,11 +40,11 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
         scope.services.dump?.error('gateway');
         const message = error instanceof Error ? error.message : String(error);
         return {
-          'http.head': {
+          'inbound.http.head': {
             status: 400,
             headers: [['content-type', 'application/json']] as [string, string][],
           },
-          'http.body': { kind: 'json' as const, value: openaiApiErrorPayload(message, 'api_error') },
+          'inbound.http.body': { kind: 'json' as const, value: openaiErrorBody(message, 'api_error') },
         };
       }
 

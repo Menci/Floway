@@ -36,8 +36,6 @@ import {
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
-const UTF8_DECODER = new TextDecoder();
-
 const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
   const { config: overrideConfig, ...rest } = overrides;
   return {
@@ -147,8 +145,8 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
     services,
     {
       onResponse: async (res, host) => {
-        if (res.response.ok && isStream(res.response.value.value)) {
-          const stream = res.response.value.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+        if (res.response.ok && isStream(res.response.value)) {
+          const stream = res.response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
           for await (const item of host.open(stream)) events.push(item);
         }
       },
@@ -397,7 +395,7 @@ test('Copilot plugin runs OpenAI Responses prep on compact and sends x-initiator
       });
 
       if (!response.response.ok) throw new Error(`expected compaction result, got error: ${JSON.stringify(response.response.error)}`);
-      assertEquals(response.response.value.value.object, 'response.compaction');
+      assertEquals(response.response.value.object, 'response.compaction');
     },
   );
 
@@ -570,7 +568,7 @@ const betaModelCatalog = () => copilotModels([
 
 const betaIntent = ['context-1m-2025-08-07', 'advanced-tool-use-2025-11-20', 'unknown-beta'];
 
-test('Copilot consumes Anthropic Messages beta intent before serializing its supported wire subset, emits usageModelKey on messages, and omits it on count_tokens', async () => {
+test('Copilot consumes Anthropic Messages beta intent before serializing its supported wire subset and emits resolved model on both messages and count_tokens', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest();
   let upstreamMessagesModel: unknown;
   let upstreamCountTokensModel: unknown;
@@ -601,16 +599,15 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
         anthropicBeta: betaIntent,
       });
       if (!msgRun.response.response.ok) throw new Error('expected ok');
-      assertEquals(msgRun.response.response.value.usageModelKey, 'claude-opus-4.6-1m');
+      assertEquals(msgRun.response.model?.upstreamModelId, 'claude-opus-4.6-1m');
 
       const countRun = await runCopilotPipeline('anthropicMessagesCountTokens', copilotUpstream, repo, upstreamModel, {
         payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
         anthropicBeta: betaIntent,
       });
       if (!countRun.response.response.ok) throw new Error('expected ok');
-      // Non-billable count_tokens MUST omit usageModelKey even when a variant id was dispatched.
-      assertEquals(countRun.response.response.value.usageModelKey, undefined);
-      assertEquals(countRun.response.response.value.value, { input_tokens: 42 });
+      assertEquals(countRun.response.model?.upstreamModelId, 'claude-opus-4.6-1m');
+      assertEquals(countRun.response.response.value, { input_tokens: 42 });
     },
   );
 
@@ -619,7 +616,7 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
   assertEquals(upstreamBeta, 'advanced-tool-use-2025-11-20');
 });
 
-test('Copilot plugin routes speed=fast to the -fast raw variant, emits usageModelKey, and stamps usage.speed on the way out', async () => {
+test('Copilot plugin routes speed=fast to the -fast raw variant, emits resolved model, and stamps usage.speed on the way out', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest();
   let upstreamBody: Record<string, unknown> | undefined;
 
@@ -646,8 +643,8 @@ test('Copilot plugin routes speed=fast to the -fast raw variant, emits usageMode
       });
 
       if (!response.response.ok) throw new Error('expected ok');
-      assertEquals(isStream(response.response.value.value), true);
-      assertEquals(response.response.value.usageModelKey, 'claude-opus-4.6-fast');
+      assertEquals(isStream(response.response.value), true);
+      assertEquals(response.model?.upstreamModelId, 'claude-opus-4.6-fast');
 
       const okVals = events.flatMap(item => (item.ok ? [item.value] : []));
       const messageStart = okVals.find(e => e.type === 'message_start');
@@ -665,7 +662,7 @@ test('Copilot plugin routes speed=fast to the -fast raw variant, emits usageMode
   assertEquals('speed' in upstreamBody, false);
 });
 
-test('Copilot plugin rewrites context-window errors to 400 while preserving safe upstream trace headers', async () => {
+test('Copilot plugin rewrites context-window errors to 400 protocol errors while preserving upstream response headers', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest();
   let callCount = 0;
 
@@ -702,30 +699,38 @@ test('Copilot plugin rewrites context-window errors to 400 while preserving safe
     async () => {
       const [model] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!model) throw new Error('expected model');
-      for (const expectedTraceId of ['req_trace_413', 'req_trace_400']) {
+      for (const expected of [
+        { traceId: 'req_trace_413', contentLength: '50', contentEncoding: 'gzip' },
+        { traceId: 'req_trace_400', contentLength: undefined, contentEncoding: undefined },
+      ]) {
         const { response } = await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, model, {
           payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
           anthropicBeta: [],
         });
 
-        if (response.response.ok || response.response.error.kind !== 'http') {
-          throw new Error('expected rewritten http context-window error');
-        }
-        assertEquals(response.response.error.head.status, 400);
-        assertEquals(getHeader(response.response.error.head.headers, 'content-type'), 'application/json');
-        assertEquals(getHeader(response.response.error.head.headers, 'x-request-id'), expectedTraceId);
-        assertEquals(getHeader(response.response.error.head.headers, 'content-length'), undefined);
-        assertEquals(getHeader(response.response.error.head.headers, 'content-encoding'), undefined);
-        assertEquals(JSON.parse(UTF8_DECODER.decode(response.response.error.body)), {
-          type: 'error',
-          error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
+        const head = response['outbound.http.head'];
+        if (!head.ok) throw new Error('expected ok outbound.http.head');
+        assertEquals(head.value.status, 400);
+        assertEquals(getHeader(head.value.headers, 'x-request-id'), expected.traceId);
+        // Framing headers pass through untouched; gateway encode-http owns them.
+        assertEquals(getHeader(head.value.headers, 'content-length'), expected.contentLength);
+        assertEquals(getHeader(head.value.headers, 'content-encoding'), expected.contentEncoding);
+        assertEquals(response.response, {
+          ok: false,
+          error: {
+            kind: 'protocol',
+            error: {
+              type: 'error',
+              error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
+            },
+          },
         });
       }
     },
   );
 });
 
-test('Copilot plugin returns rejected HTTP 400 without token fetch or dial when speed=fast hits a model without an anthropicMessages -fast variant', async () => {
+test('Copilot plugin returns pre-dial 400 protocol error without token fetch or dial when speed=fast hits a model without an anthropicMessages -fast variant', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest();
   let tokenEndpointHit = false;
   let anthropicMessagesHit = false;
@@ -757,16 +762,19 @@ test('Copilot plugin returns rejected HTTP 400 without token fetch or dial when 
         anthropicBeta: [],
       });
 
-      assertEquals(response['http.dialStartedAt'], undefined);
-      if (response.response.ok || response.response.error.kind !== 'rejected') {
-        throw new Error('expected rejected 400 error');
-      }
-      assertEquals(response.response.error.head.status, 400);
-      assertEquals(JSON.parse(UTF8_DECODER.decode(response.response.error.body)), {
-        type: 'error',
+      assertEquals(response['outbound.http.dialStartedAt'], undefined);
+      assertEquals(response['outbound.http.head'], { ok: true, value: { status: 400, headers: [] } });
+      assertEquals(response.response, {
+        ok: false,
         error: {
-          type: 'invalid_request_error',
-          message: "'claude-haiku-4-5' does not support the `speed` parameter.",
+          kind: 'protocol',
+          error: {
+            type: 'error',
+            error: {
+              type: 'invalid_request_error',
+              message: "'claude-haiku-4-5' does not support the `speed` parameter.",
+            },
+          },
         },
       });
     },
@@ -817,8 +825,10 @@ test('Copilot image edits keeps multipart uploads with pure Uint8Array serializa
         },
       });
       if (!response.response.ok) throw new Error('expected ok');
-      assertEquals(response.response.value.head.status, 200);
-      assertEquals(response.response.value.value, { created: 1, data: [{ b64_json: 'AAAA' }] });
+      const head = response['outbound.http.head'];
+      if (!head.ok) throw new Error('expected ok outbound.http.head');
+      assertEquals(head.value.status, 200);
+      assertEquals(response.response.value, { created: 1, data: [{ b64_json: 'AAAA' }] });
     },
   );
 
@@ -886,17 +896,17 @@ test('Copilot plugin returns the upstream response when passive quota headers ar
       const { response } = await runCopilotPipeline('openaiChatCompletions', harness.copilotUpstream, harness.repo, model, {
         payload: { messages: [{ role: 'user', content: 'hi' }] },
       });
-      assertEquals(response.response.ok && isStream(response.response.value.value), true);
+      assertEquals(response.response.ok && isStream(response.response.value), true);
     },
   );
 
   assertEquals(readCopilotUpstreamState(harness.getCurrentState()).quotaSnapshot, null);
 });
 
-test('Copilot plugin merges the -fast raw variant and reaches it through service_tier with usageModelKey', async () => {
+test('Copilot plugin merges the -fast raw variant and reaches it through service_tier with resolved model', async () => {
   const { copilotUpstream, repo } = await setupCopilotTest();
   const sent: Record<string, unknown>[] = [];
-  const usageKeys: (string | undefined)[] = [];
+  const resolvedModels: (string | undefined)[] = [];
   let listed: string[] = [];
 
   await withMockedFetch(
@@ -931,7 +941,7 @@ test('Copilot plugin merges the -fast raw variant and reaches it through service
             ...(tier !== undefined ? { service_tier: tier } : {}),
           },
         });
-        usageKeys.push(response.response.ok ? response.response.value.usageModelKey : undefined);
+        resolvedModels.push(response.model?.upstreamModelId);
       }
     },
   );
@@ -939,7 +949,7 @@ test('Copilot plugin merges the -fast raw variant and reaches it through service
   assertEquals(listed, ['gpt-5.6-sol', 'grok-code-fast']);
   assertEquals(sent.map(body => body.model), ['gpt-5.6-sol', 'gpt-5.6-sol-fast', 'gpt-5.6-sol-fast', 'gpt-5.6-sol']);
   assertEquals(sent.every(body => !('service_tier' in body)), true);
-  assertEquals(usageKeys, [undefined, 'gpt-5.6-sol-fast', 'gpt-5.6-sol-fast', undefined]);
+  assertEquals(resolvedModels, [undefined, 'gpt-5.6-sol-fast', 'gpt-5.6-sol-fast', undefined]);
 });
 
 test('Copilot plugin derives decision endpoints and returns parsed buffered bodies for System One and OpenAI Decisions', async () => {
@@ -994,8 +1004,10 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
         payload: parsedSysOne.request,
       });
       if (!sysOneRun.response.response.ok) throw new Error('expected buffered result');
-      assertEquals(sysOneRun.response.response.value.head.status, 200);
-      expect(sysOneRun.response.response.value.value).toMatchObject({
+      const sysOneHead = sysOneRun.response['outbound.http.head'];
+      if (!sysOneHead.ok) throw new Error('expected ok outbound.http.head');
+      assertEquals(sysOneHead.value.status, 200);
+      expect(sysOneRun.response.response.value).toMatchObject({
         kind: 'json',
         value: { model: 'microsoft-decision-1' },
       });
@@ -1012,8 +1024,10 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
         payload: parsedOpenAI.request,
       });
       if (!openaiRun.response.response.ok) throw new Error('expected buffered result');
-      assertEquals(openaiRun.response.response.value.head.status, 200);
-      expect(openaiRun.response.response.value.value).toMatchObject({
+      const openaiHead = openaiRun.response['outbound.http.head'];
+      if (!openaiHead.ok) throw new Error('expected ok outbound.http.head');
+      assertEquals(openaiHead.value.status, 200);
+      expect(openaiRun.response.response.value).toMatchObject({
         kind: 'json',
         value: { model: 'gpt-6-luna' },
       });
@@ -1055,7 +1069,7 @@ test('Copilot Chat Completions honors payload.n expectedChoices stream completen
   );
 });
 
-test('Copilot token endpoint 429 + Retry-After surfaces as http UpstreamError without http.dialStartedAt or quota capture', async () => {
+test('Copilot token endpoint 429 + Retry-After surfaces as raw OperationError with dialStartedAt and without quota capture or http.capture', async () => {
   const harness = await setupCopilotTest();
   const model: UpstreamModel = {
     id: 'gpt-chat',
@@ -1094,13 +1108,15 @@ test('Copilot token endpoint 429 + Retry-After surfaces as http UpstreamError wi
         { payload: { messages: [{ role: 'user', content: 'hi' }] } },
         { capturedRequests },
       );
-      assertEquals(response['http.dialStartedAt'], undefined);
-      if (response.response.ok || response.response.error.kind !== 'http') {
-        throw new Error('expected 429 http UpstreamError');
-      }
-      assertEquals(response.response.error.head.status, 429);
-      assertEquals(getHeader(response.response.error.head.headers, 'retry-after'), '17');
-      assertEquals(UTF8_DECODER.decode(response.response.error.body), 'rate limit exceeded');
+      expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
+      const head = response['outbound.http.head'];
+      if (!head.ok) throw new Error('expected ok outbound.http.head');
+      assertEquals(head.value.status, 429);
+      assertEquals(getHeader(head.value.headers, 'retry-after'), '17');
+      assertEquals(response.response, {
+        ok: false,
+        error: { kind: 'raw', body: { kind: 'text', text: 'rate limit exceeded' } },
+      });
     },
   );
 

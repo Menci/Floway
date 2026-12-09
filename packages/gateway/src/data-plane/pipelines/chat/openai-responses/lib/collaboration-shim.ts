@@ -1,4 +1,5 @@
 import { openaiResponsesInputError } from '../space.ts';
+import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -12,7 +13,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type UpstreamError,
+  type OperationErrorResponse,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -360,7 +361,7 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
 
 export type CollaborationShimPayloadRewrite =
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'error'; readonly error: UpstreamError }
+  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
   | {
     readonly kind: 'rewritten';
     readonly payload: CanonicalOpenAIResponsesPayload;
@@ -404,7 +405,7 @@ export const rewriteCollaborationShimPayload = (
     if (!projected.ok) {
       return {
         kind: 'error',
-        error: openaiResponsesInputError({
+        outcome: openaiResponsesInputError({
           message: projected.message,
           param: 'input',
           code: 'encrypted_collaboration_history_unsupported',

@@ -20,7 +20,6 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
-  upstreamOk,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -54,8 +53,7 @@ export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiCha
     const res = await scope.next(payload === req.payload ? req : { ...req, payload });
     if (!isDeepSeek || !res.response.ok) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
-    const wrapped = transformStream(scope, value, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.response.value, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
           if (producer.disposeSignal.aborted) return;
@@ -77,7 +75,7 @@ export const shapeOpenAIChatCompletionsEgressStage = gatewayCoreSpaces.openaiCha
 
     return {
       ...res,
-      response: upstreamOk(head, wrapped, usageModelKey),
+      response: ok(wrapped),
     };
   },
 });

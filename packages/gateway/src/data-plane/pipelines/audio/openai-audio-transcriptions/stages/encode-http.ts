@@ -3,7 +3,7 @@ import { isOpenAIErrorPayload, openaiInternalErrorPayload } from '../../../../sh
 import {
   filterResponseHeaders,
   gatewayHttpSpaces,
-  renderUpstreamErrorResponse,
+  renderOperationErrorResponse,
   sseHttpBody,
   sseResponseHeaders,
   wrapNonJsonApiError,
@@ -25,37 +25,43 @@ export const encodeOpenAIAudioTranscriptionsHttpStage = gatewayHttpSpaces.openai
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
-    consumes: ['response'],
+    consumes: ['response', 'outbound.http.head'],
     provides: {
-      'http.head': required,
-      'http.body': required,
+      'inbound.http.head': required,
+      'inbound.http.body': required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { response, ...rest } = res;
+    const { response, 'outbound.http.head': headResult, ...rest } = res;
 
     if (!response.ok) {
-      const rendered = renderUpstreamErrorResponse(response.error, {
+      const rendered = renderOperationErrorResponse(headResult, response.error, {
         wrapNonJson: wrapNonJsonApiError,
       });
       return {
         ...rest,
-        'http.head': rendered.head,
-        'http.body': rendered.body,
+        'inbound.http.head': rendered.head,
+        'inbound.http.body': rendered.body,
       };
     }
 
-    const { head: upstreamHead, value } = response.value;
+    if (!headResult.ok) {
+      throw new Error('gateway:openai-audio-transcriptions:encode-http: successful response arrived without outbound.http.head');
+    }
+
+    const upstreamHead = headResult.value;
+    const value = response.value;
     if (!isStream(value)) {
       return {
         ...rest,
-        'http.head': {
+        'inbound.http.head': {
           status: upstreamHead.status,
           headers: filterResponseHeaders(upstreamHead.headers),
         },
-        'http.body': value,
+        'inbound.http.body': value,
       };
     }
 
@@ -84,11 +90,11 @@ export const encodeOpenAIAudioTranscriptionsHttpStage = gatewayHttpSpaces.openai
 
     return {
       ...rest,
-      'http.head': {
+      'inbound.http.head': {
         status: 200,
         headers: sseResponseHeaders(upstreamHead),
       },
-      'http.body': sseHttpBody(sseStream),
+      'inbound.http.body': sseHttpBody(sseStream),
     };
   },
 });

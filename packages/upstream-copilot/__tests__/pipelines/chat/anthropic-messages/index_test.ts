@@ -97,7 +97,7 @@ test('Claude Code SDK compact request preserves x-initiator: agent, overrides x-
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const _item of host.open(res.response.value.value)) {
+          for await (const _item of host.open(res.response.value)) {
             // drain
           }
         },
@@ -184,8 +184,8 @@ test('fused stream transform restores omitted thinking display and stamps usage.
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
-          assertEquals(res.response.value.usageModelKey, 'claude-opus-4.7-fast');
-          for await (const item of host.open(res.response.value.value)) {
+          assertEquals(res.model?.upstreamModelId, 'claude-opus-4.7-fast');
+          for await (const item of host.open(res.response.value)) {
             if (item.ok) observedEvents.push(item.value);
           }
         },
@@ -242,8 +242,19 @@ test('Fast Mode pre-check scopes strictly to anthropicMessages-capable variants'
     }),
   );
 
-  if (response.response.ok || response.response.error.kind !== 'rejected') {
-    throw new Error('expected rejected 400 error');
-  }
-  assertEquals(response.response.error.head.status, 400);
+  assertEquals(response['outbound.http.dialStartedAt'], undefined);
+  assertEquals(response['outbound.http.head'], { ok: true, value: { status: 400, headers: [] } });
+  assertEquals(response.response, {
+    ok: false,
+    error: {
+      kind: 'protocol',
+      error: {
+        type: 'error',
+        error: {
+          type: 'invalid_request_error',
+          message: "'custom-anthropic-model' does not support the `speed` parameter.",
+        },
+      },
+    },
+  });
 });

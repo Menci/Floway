@@ -6,14 +6,14 @@ export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessag
   name: 'gateway:anthropic-messages:parse-http',
   request: {
     needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'inbound.http.url': required,
+      'inbound.http.method': required,
+      'inbound.http.headers': required,
+      'inbound.http.body': required,
     },
-    consumes: ['http.url', 'http.method', 'http.body'],
+    consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      'http.headers': required,
+      'inbound.http.headers': required,
       delivery: required,
       modelId: required,
       payload: required,
@@ -21,15 +21,15 @@ export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessag
     },
   },
   shortCircuit: {
-    'http.head': required,
-    'http.body': required,
+    'inbound.http.head': required,
+    'inbound.http.body': required,
   },
   execute: async (req, scope) => {
     const {
-      'http.url': _url,
-      'http.method': _method,
-      'http.body': rawBody,
-      'http.headers': rawHeaders,
+      'inbound.http.url': _url,
+      'inbound.http.method': _method,
+      'inbound.http.body': rawBody,
+      'inbound.http.headers': rawHeaders,
       ...rest
     } = req;
 
@@ -37,17 +37,17 @@ export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessag
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       return {
-        'http.head': {
+        'inbound.http.head': {
           status: parsed.status,
           headers: [['content-type', 'application/json']],
         },
-        'http.body': { kind: 'json', value: parsed.body },
+        'inbound.http.body': { kind: 'json', value: parsed.body },
       };
     }
 
     return await scope.next({
       ...rest,
-      'http.headers': parsed.headers,
+      'inbound.http.headers': parsed.headers,
       delivery: { stream: parsed.stream },
       modelId: parsed.modelId,
       payload: parsed.payload,

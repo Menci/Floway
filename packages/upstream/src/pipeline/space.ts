@@ -1,13 +1,16 @@
 import type {
   UpstreamOp,
+  UpstreamOperationError,
   UpstreamOpRequestFields,
   UpstreamProtocolResponse,
   UpstreamRequestPayload,
 } from './ops.ts';
 import type {
   HttpCapture,
-  UpstreamError,
-  UpstreamOk,
+  HttpResponseBody,
+  HttpResponseHead,
+  HttpTransportFailure,
+  OutboundHttpRawResponse,
 } from '../http/types.ts';
 import type { UpstreamModel } from '../model.ts';
 import type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord } from '../record.ts';
@@ -24,7 +27,7 @@ import {
   type Space,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import type { HttpRequestBody, SseReadableFrame } from '@floway-dev/protocols/common';
 
 // Data-plane projection of an upstream record carrying only the fields read
 // during request execution, dial selection, and version-fenced CAS/L1 caches.
@@ -58,16 +61,21 @@ export interface UpstreamServices {
 }
 
 export interface UpstreamBaseRequest {
-  'http.url': string;
-  'http.method': string;
-  'http.headers': HttpHeaders;
-  'http.body': HttpRequestBody;
+  'inbound.http.headers': HttpHeaders;
+  'outbound.http.url': string;
+  'outbound.http.method': string;
+  'outbound.http.headers': HttpHeaders;
+  'outbound.http.body': HttpRequestBody;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
 }
 
 export interface UpstreamBaseResponse {
-  'http.dialStartedAt': number;
+  'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
+  'outbound.http.dialStartedAt': number;
+  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  'outbound.http.body': Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
+  model: UpstreamModel;
 }
 
 export const upstreamBaseSpace = defineSpace<
@@ -84,7 +92,7 @@ export type UpstreamRequest<Op extends UpstreamOp> =
   UpstreamOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
 
 export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
-  response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
+  response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
 
 export const UPSTREAM_CLOSED_REQUEST = {
@@ -95,7 +103,7 @@ export const UPSTREAM_CLOSED_REQUEST = {
 
 export const UPSTREAM_OPEN_REQUEST = {
   ...UPSTREAM_CLOSED_REQUEST,
-  'http.headers': required,
+  'inbound.http.headers': required,
 } as const;
 
 export const UPSTREAM_ANTHROPIC_CLOSED_REQUEST = {
@@ -110,7 +118,9 @@ export const UPSTREAM_ANTHROPIC_OPEN_REQUEST = {
 
 export const UPSTREAM_PIPELINE_RESPONSE = {
   response: required,
-  'http.dialStartedAt': optional,
+  'outbound.http.head': required,
+  'outbound.http.dialStartedAt': optional,
+  model: optional,
 } as const;
 
 export type UpstreamPipelineRequest<Op extends UpstreamOp> =
@@ -130,13 +140,14 @@ export type UpstreamPipelineMap = {
   readonly [Op in UpstreamOp]?: UpstreamPipeline<Op, UpstreamServices>;
 };
 
-export type UpstreamOpSpace<
-  Op extends UpstreamOp,
-  S extends UpstreamServices = UpstreamServices,
-> = Space<UpstreamRequest<Op>, UpstreamResponse<Op>, S>;
+export type UpstreamOpSpace<Op extends UpstreamOp> = Space<
+  UpstreamRequest<Op>,
+  UpstreamResponse<Op>,
+  UpstreamServices
+>;
 
 export type UpstreamOpSpaceMap = {
-  readonly [Op in UpstreamOp]: UpstreamOpSpace<Op, UpstreamServices>;
+  readonly [Op in UpstreamOp]: UpstreamOpSpace<Op>;
 };
 
 export const upstreamOpSpaces: UpstreamOpSpaceMap = Object.freeze({

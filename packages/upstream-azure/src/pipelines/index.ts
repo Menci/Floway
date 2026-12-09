@@ -21,6 +21,8 @@ import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/p
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   joinBaseAndPath,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
@@ -51,7 +53,9 @@ const composeAzurePipeline = <Op extends AzureStandardOp>(
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createAzurePrepareRequestStage(op, build),
-      createSendHttpStage(op),
+      createDecodeProtocolResponseStage(op),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   });
 
@@ -67,7 +71,9 @@ const composeAzureAnthropicPipeline = <Op extends AzureAnthropicOp>(
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createAzureAnthropicPrepareRequestStage(op, build),
-      createSendHttpStage(op),
+      createDecodeProtocolResponseStage(op),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   });
 

@@ -1,6 +1,7 @@
 import { parseCustomUpstreamConfig, type CustomUpstreamConfig } from '../../config.ts';
 import {
   defineSpace,
+  optional,
   required,
   type HttpHeaders,
   type PickSpec,
@@ -11,8 +12,8 @@ import {
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_OP_SLUG,
-  withUsageModelKey,
   type UpstreamBaseRequest,
+  type UpstreamModel,
   type UpstreamOpBaseRequest,
   type UpstreamRequestPayload,
   type UpstreamResponse,
@@ -49,7 +50,7 @@ export interface PreparedCustomHttpRequest {
   readonly method: string;
   readonly headers: HttpHeaders;
   readonly body: HttpRequestBody;
-  readonly usageModelKey?: string;
+  readonly model?: UpstreamModel;
 }
 
 interface CustomPrepareStepRequest<Op extends CustomOp> extends UpstreamBaseRequest {
@@ -86,30 +87,31 @@ const buildPrepareRequestStage = <Op extends CustomOp>(
     name: `custom:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
     request: {
       needs,
+      consumes: ['inbound.http.headers'],
       provides: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
     },
     response: {
-      needs: { response: required },
-      provides: { response: required },
+      provides: { model: optional },
     },
     execute: async (req, scope) => {
-      const prepared = build(req, configFromCustomSnapshot(req.upstream));
+      const { url, method, headers, body, model } = build(req, configFromCustomSnapshot(req.upstream));
+      const { 'inbound.http.headers': _inboundHeaders, ...restReq } = req;
       const res = await scope.next({
-        ...req,
-        'http.url': prepared.url,
-        'http.method': prepared.method,
-        'http.headers': prepared.headers,
-        'http.body': prepared.body,
+        ...restReq,
+        'outbound.http.url': url,
+        'outbound.http.method': method,
+        'outbound.http.headers': headers,
+        'outbound.http.body': body,
       });
-      if (prepared.usageModelKey === undefined) return res;
+      if (model === undefined) return res;
       return {
         ...res,
-        response: withUsageModelKey(res.response, prepared.usageModelKey),
+        model,
       };
     },
   });

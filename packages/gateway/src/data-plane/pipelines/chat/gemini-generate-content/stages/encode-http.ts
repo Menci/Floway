@@ -14,10 +14,9 @@ import {
 } from '../../common/index.ts';
 import {
   geminiGenerateContentInternalErrorPayload,
-  googleRpcHttpStatusCode,
   renderGeminiGenerateContentError,
 } from '../lib/encode-http.ts';
-import { required } from '@floway-dev/pipeline';
+import { ok, required } from '@floway-dev/pipeline';
 import {
   eventFrame,
   sseRawFrame,
@@ -26,15 +25,13 @@ import {
 import {
   createGeminiGenerateContentEventAccumulator,
   geminiGenerateContentProtocolFrameToSSEFrame,
+  googleRpcHttpStatusCode,
   isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentErrorResponse,
   type GeminiGenerateContentResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import {
-  jsonUpstreamError,
-  type HttpResponseHead,
-} from '@floway-dev/upstream';
+import type { HttpResponseHead } from '@floway-dev/upstream';
 
 // GenerateContent defines no keep-alive event, and Google's Go SDK rejects
 // SSE comments: every `\n\n`-delimited block must start with `data:`, except
@@ -77,11 +74,9 @@ const createGeminiCollector = (
         dump?.failed(cause);
         return {
           kind: 'error',
-          error: jsonUpstreamError(
-            'http',
-            googleRpcHttpStatusCode(errorEvent.error.code),
-            errorEvent,
-            head.headers,
+          error: renderGeminiGenerateContentError(
+            ok({ status: googleRpcHttpStatusCode(errorEvent.error.code), headers: head.headers }),
+            { kind: 'protocol', error: errorEvent },
           ),
         };
       }
@@ -99,28 +94,34 @@ export const encodeGeminiGenerateContentHttpStage = gatewayHttpSpaces.geminiGene
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
-    consumes: ['response'],
+    consumes: ['response', 'outbound.http.head'],
     provides: {
-      'http.head': required,
-      'http.body': required,
+      'inbound.http.head': required,
+      'inbound.http.body': required,
     },
   },
   execute: async (req, scope) => {
     const { delivery, ...nextReq } = req;
     const res = await scope.next(nextReq);
-    const { response, ...restRes } = res;
+    const { response, 'outbound.http.head': headResult, ...restRes } = res;
 
     if (!response.ok) {
-      const rendered = renderGeminiGenerateContentError(response.error);
+      const rendered = renderGeminiGenerateContentError(headResult, response.error);
       return {
         ...restRes,
-        'http.head': rendered.head,
-        'http.body': rendered.body,
+        'inbound.http.head': rendered.head,
+        'inbound.http.body': rendered.body,
       };
     }
 
-    const { head: upstreamHead, value: stream } = response.value;
+    if (!headResult.ok) {
+      throw new Error('gateway:gemini-generate-content:encode-http: successful response arrived without outbound.http.head');
+    }
+
+    const upstreamHead = headResult.value;
+    const stream = response.value;
 
     if (!delivery.stream) {
       const collected = await collectStream(
@@ -130,28 +131,26 @@ export const encodeGeminiGenerateContentHttpStage = gatewayHttpSpaces.geminiGene
         streamError => {
           const cause = upstreamStreamErrorToError(streamError);
           scope.services.dump?.failed(cause);
-          return jsonUpstreamError(
-            'rejected',
-            502,
-            geminiGenerateContentInternalErrorPayload(502, toInternalDebugError(cause)),
+          return renderGeminiGenerateContentError(
+            ok({ status: 502, headers: [] }),
+            { kind: 'protocol', error: geminiGenerateContentInternalErrorPayload(502, toInternalDebugError(cause)) },
           );
         },
       );
       if (!collected.ok) {
-        const rendered = renderGeminiGenerateContentError(collected.error);
         return {
           ...restRes,
-          'http.head': rendered.head,
-          'http.body': rendered.body,
+          'inbound.http.head': collected.error.head,
+          'inbound.http.body': collected.error.body,
         };
       }
       return {
         ...restRes,
-        'http.head': {
+        'inbound.http.head': {
           status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'http.body': { kind: 'json', value: collected.value },
+        'inbound.http.body': { kind: 'json', value: collected.value },
       };
     }
 
@@ -173,11 +172,11 @@ export const encodeGeminiGenerateContentHttpStage = gatewayHttpSpaces.geminiGene
 
     return {
       ...restRes,
-      'http.head': {
+      'inbound.http.head': {
         status: upstreamHead.status,
         headers: sseResponseHeaders(upstreamHead),
       },
-      'http.body': sseHttpBody(sseStream),
+      'inbound.http.body': sseHttpBody(sseStream),
     };
   },
 });

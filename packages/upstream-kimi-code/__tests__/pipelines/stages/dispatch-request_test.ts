@@ -14,7 +14,6 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  jsonUpstreamError,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -27,46 +26,49 @@ const kimiCodeConfig = {
 };
 
 describe('Kimi Code dispatch-request stage', () => {
-  test('populates http fields for standard ops and short-circuits on selection error', async () => {
-    const stage = createKimiCodeDispatchRequestStage('openaiChatCompletions', ({ model, payload }, config) => ok({
+  test('populates outbound http fields, emits resolved model, and short-circuits on selection error', async () => {
+    const stage = createKimiCodeDispatchRequestStage('openaiChatCompletions', ({ payload }, config) => ok({
       url: kimiCodeUrl(config, '/chat/completions'),
       method: 'POST',
       headers: kimiCodeJsonHeaders(config),
-      body: { kind: 'json', value: { ...payload, model: model.upstreamModelId, stream: true } },
+      body: { kind: 'json', value: { ...payload, model: 'kimi-for-coding-highspeed', stream: true } },
+      resolvedModelId: 'kimi-for-coding-highspeed',
       armProbes: false,
     }));
     expect(stage.name).toBe('kimi-code:openai-chat-completions:dispatch-request');
 
+    const inputModel = stubUpstreamModel({ upstreamModelId: 'kimi-for-coding' });
     let observed: { url: string; method: string; headers: HttpHeaders; body: HttpRequestBody } | undefined;
-    await runStepStageContract({
+    const okRes = await runStepStageContract({
       space: upstreamOpSpaces.openaiChatCompletions,
       stage,
       requestSpec: UPSTREAM_CLOSED_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       allowShortCircuit: true,
       request: {
         upstream: stubUpstreamSnapshot({ kind: 'kimi-code', config: kimiCodeConfig }),
-        model: stubUpstreamModel({ upstreamModelId: 'kimi-for-coding' }),
+        model: inputModel,
         payload: { messages: [{ role: 'user', content: 'hi' }] },
       },
       services: stubUpstreamServices(),
       next: async req => {
         observed = {
-          url: req['http.url'],
-          method: req['http.method'],
-          headers: req['http.headers'],
-          body: req['http.body'],
+          url: req['outbound.http.url'],
+          method: req['outbound.http.method'],
+          headers: req['outbound.http.headers'],
+          body: req['outbound.http.body'],
         };
         return {
-          response: err({ kind: 'http' as const, head: { status: 400, headers: [] }, body: new Uint8Array() }),
+          'outbound.http.head': ok({ status: 400, headers: [] }),
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
         };
       },
     });
@@ -76,11 +78,17 @@ describe('Kimi Code dispatch-request stage', () => {
     expect(getHeader(observed!.headers, 'content-type')).toBe('application/json');
     expect(observed?.body).toEqual({
       kind: 'json',
-      value: { messages: [{ role: 'user', content: 'hi' }], model: 'kimi-for-coding', stream: true },
+      value: { messages: [{ role: 'user', content: 'hi' }], model: 'kimi-for-coding-highspeed', stream: true },
     });
+    expect(okRes.response.model).toEqual({ ...inputModel, upstreamModelId: 'kimi-for-coding-highspeed' });
 
-    const shortCircuitStage = createKimiCodeDispatchRequestStage('openaiResponses', () =>
-      err(jsonUpstreamError('rejected', 400, { error: 'unsupported' })));
+    const shortCircuitStage = createKimiCodeDispatchRequestStage('openaiResponses', () => err({
+      'outbound.http.head': ok({ status: 400, headers: [] }),
+      response: err({
+        kind: 'protocol',
+        error: { error: { type: 'invalid_request_error', message: 'unsupported' } },
+      }),
+    }));
     expect(shortCircuitStage.name).toBe('kimi-code:openai-responses:dispatch-request');
 
     let calledNext = false;
@@ -91,10 +99,10 @@ describe('Kimi Code dispatch-request stage', () => {
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       allowShortCircuit: true,
@@ -107,14 +115,18 @@ describe('Kimi Code dispatch-request stage', () => {
       next: async () => {
         calledNext = true;
         return {
-          response: err({ kind: 'http' as const, head: { status: 500, headers: [] }, body: new Uint8Array() }),
+          'outbound.http.head': ok({ status: 500, headers: [] }),
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
         };
       },
     });
     expect(calledNext).toBe(false);
+    expect(shortRes.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(shortRes.response.model).toBeUndefined();
+    expect(shortRes.response['outbound.http.head']).toEqual({ ok: true, value: { status: 400, headers: [] } });
     expect(shortRes.response.response.ok).toBe(false);
     if (!shortRes.response.response.ok) {
-      expect(shortRes.response.response.error.kind).toBe('rejected');
+      expect(shortRes.response.response.error.kind).toBe('protocol');
     }
   });
 
@@ -126,41 +138,45 @@ describe('Kimi Code dispatch-request stage', () => {
         method: 'POST',
         headers: kimiCodeJsonHeaders(config, anthropicBeta),
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+        resolvedModelId: model.upstreamModelId,
         armProbes: false,
       }),
     );
     expect(stage.name).toBe('kimi-code:anthropic-messages-count-tokens:dispatch-request');
 
+    const inputModel = stubUpstreamModel({ upstreamModelId: 'kimi-for-coding' });
     let observedHeaders: HttpHeaders = [];
-    await runStepStageContract({
+    const countRes = await runStepStageContract({
       space: upstreamOpSpaces.anthropicMessagesCountTokens,
       stage,
       requestSpec: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       allowShortCircuit: true,
       request: {
         upstream: stubUpstreamSnapshot({ kind: 'kimi-code', config: kimiCodeConfig }),
-        model: stubUpstreamModel({ upstreamModelId: 'kimi-for-coding' }),
+        model: inputModel,
         payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
         anthropicBeta: ['context-1m'],
       },
       services: stubUpstreamServices(),
       next: async req => {
-        observedHeaders = req['http.headers'];
+        observedHeaders = req['outbound.http.headers'];
         return {
-          response: err({ kind: 'http' as const, head: { status: 400, headers: [] }, body: new Uint8Array() }),
+          'outbound.http.head': ok({ status: 400, headers: [] }),
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
         };
       },
     });
     expect(getHeader(observedHeaders, 'anthropic-beta')).toBe('context-1m');
+    expect(countRes.response.model).toEqual(inputModel);
 
     await expect(runStepStageContract({
       space: upstreamOpSpaces.anthropicMessagesCountTokens,
@@ -169,10 +185,10 @@ describe('Kimi Code dispatch-request stage', () => {
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       allowShortCircuit: true,
@@ -184,7 +200,8 @@ describe('Kimi Code dispatch-request stage', () => {
       },
       services: stubUpstreamServices(),
       next: async () => ({
-        response: err({ kind: 'http' as const, head: { status: 400, headers: [] }, body: new Uint8Array() }),
+        'outbound.http.head': ok({ status: 400, headers: [] }),
+        response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
       }),
     })).rejects.toThrow('Expected kimi-code upstream snapshot, got custom');
   });

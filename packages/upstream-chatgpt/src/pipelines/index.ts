@@ -1,10 +1,12 @@
 import { chatgptOpenAIResponsesCompactDispatchRequestStage } from './chat/openai-responses/compact/stages/dispatch-request.ts';
-import { ensureChatGPTSseContentType } from './chat/openai-responses/lib/prepare.ts';
 import { chatgptOpenAIResponsesDispatchRequestStage } from './chat/openai-responses/stages/dispatch-request.ts';
+import { createChatGPTEnsureSseContentTypeStage } from './chat/openai-responses/stages/ensure-sse-content-type.ts';
 import { chatgptOpenAIImagesEditsDispatchRequestStage } from './image/openai-images/edits/stages/dispatch-request.ts';
 import { chatgptOpenAIImagesGenerationsDispatchRequestStage } from './image/openai-images/generations/stages/dispatch-request.ts';
 import { chatgptAlphaSearchDispatchRequestStage } from './search/alpha-search/stages/dispatch-request.ts';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -18,10 +20,10 @@ export const chatgptPipelines = {
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       chatgptOpenAIResponsesDispatchRequestStage,
-      createSendHttpStage('openaiResponses', {
-        name: 'chatgpt:openai-responses:send-http',
-        normalizeHead: ensureChatGPTSseContentType,
-      }),
+      createDecodeProtocolResponseStage('openaiResponses'),
+      createReadHttpResponseStage(),
+      createChatGPTEnsureSseContentTypeStage(),
+      createSendHttpStage(),
     ],
   }),
   openaiResponsesCompact: upstreamOpSpaces.openaiResponsesCompact.compose('chatgpt:openai-responses-compact', {
@@ -29,7 +31,9 @@ export const chatgptPipelines = {
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       chatgptOpenAIResponsesCompactDispatchRequestStage,
-      createSendHttpStage('openaiResponsesCompact'),
+      createDecodeProtocolResponseStage('openaiResponsesCompact'),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   }),
   alphaSearch: upstreamOpSpaces.alphaSearch.compose('chatgpt:alpha-search', {
@@ -37,7 +41,9 @@ export const chatgptPipelines = {
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       chatgptAlphaSearchDispatchRequestStage,
-      createSendHttpStage('alphaSearch'),
+      createDecodeProtocolResponseStage('alphaSearch'),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   }),
   openaiImagesGenerations: upstreamOpSpaces.openaiImagesGenerations.compose('chatgpt:openai-images-generations', {
@@ -45,7 +51,9 @@ export const chatgptPipelines = {
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       chatgptOpenAIImagesGenerationsDispatchRequestStage,
-      createSendHttpStage('openaiImagesGenerations'),
+      createDecodeProtocolResponseStage('openaiImagesGenerations'),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   }),
   openaiImagesEdits: upstreamOpSpaces.openaiImagesEdits.compose('chatgpt:openai-images-edits', {
@@ -53,7 +61,9 @@ export const chatgptPipelines = {
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       chatgptOpenAIImagesEditsDispatchRequestStage,
-      createSendHttpStage('openaiImagesEdits'),
+      createDecodeProtocolResponseStage('openaiImagesEdits'),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   }),
 } satisfies UpstreamPipelineMap;

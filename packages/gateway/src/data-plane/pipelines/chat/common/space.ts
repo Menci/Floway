@@ -15,7 +15,7 @@ import type { UpstreamOpRequestFields } from '@floway-dev/upstream';
 export type { ChatTargetApi };
 
 export const CHAT_BODY_REQUEST = {
-  'http.headers': required,
+  'inbound.http.headers': required,
   upstream: required,
   model: required,
   aliasRules: optional,
@@ -29,6 +29,8 @@ export const CHAT_ANTHROPIC_BODY_REQUEST = {
 
 export const CHAT_BODY_RESPONSE = {
   response: required,
+  'outbound.http.head': required,
+  'outbound.http.dialStartedAt': optional,
 } as const;
 
 export type ChatBodyRequest<Op extends ChatTargetApi> =

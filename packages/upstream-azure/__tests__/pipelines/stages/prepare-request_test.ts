@@ -5,7 +5,7 @@ import {
   createAzureAnthropicPrepareRequestStage,
   createAzurePrepareRequestStage,
 } from '../../../src/pipelines/stages/prepare-request.ts';
-import { err, getHeader, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { err, getHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   runStepStageContract,
@@ -39,10 +39,10 @@ describe('Azure prepare-request stage', () => {
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
@@ -56,13 +56,14 @@ describe('Azure prepare-request stage', () => {
       services: stubUpstreamServices(),
       next: async req => {
         observed = {
-          url: req['http.url'],
-          method: req['http.method'],
-          headers: req['http.headers'],
-          body: req['http.body'],
+          url: req['outbound.http.url'],
+          method: req['outbound.http.method'],
+          headers: req['outbound.http.headers'],
+          body: req['outbound.http.body'],
         };
         return {
-          response: err({ kind: 'http', head: { status: 400, headers: [] }, body: new Uint8Array() }),
+          'outbound.http.head': ok({ status: 400, headers: [] }),
+          response: err({ kind: 'raw', body: { kind: 'none' } }),
         };
       },
     });
@@ -73,7 +74,7 @@ describe('Azure prepare-request stage', () => {
     expect(observed?.body).toEqual({ kind: 'json', value: { input: 'hello', model: 'emb-deploy' } });
   });
 
-  test('reads flat anthropicBeta without http.headers for Anthropic ops', async () => {
+  test('reads flat anthropicBeta without inbound.http.headers for Anthropic ops', async () => {
     const stage = createAzureAnthropicPrepareRequestStage('anthropicMessages', ({ model, payload, anthropicBeta }, config) => ({
       url: 'https://example.services.ai.azure.com/anthropic/v1/messages',
       method: 'POST',
@@ -90,10 +91,10 @@ describe('Azure prepare-request stage', () => {
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
@@ -107,9 +108,10 @@ describe('Azure prepare-request stage', () => {
       },
       services: stubUpstreamServices(),
       next: async req => {
-        observedHeaders = req['http.headers'];
+        observedHeaders = req['outbound.http.headers'];
         return {
-          response: err({ kind: 'http', head: { status: 400, headers: [] }, body: new Uint8Array() }),
+          'outbound.http.head': ok({ status: 400, headers: [] }),
+          response: err({ kind: 'raw', body: { kind: 'none' } }),
         };
       },
     });
@@ -132,10 +134,10 @@ describe('Azure prepare-request stage', () => {
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
@@ -145,7 +147,8 @@ describe('Azure prepare-request stage', () => {
       },
       services: stubUpstreamServices(),
       next: async () => ({
-        response: err({ kind: 'http' as const, head: { status: 400, headers: [] }, body: new Uint8Array() }),
+        'outbound.http.head': ok({ status: 400, headers: [] }),
+        response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
       }),
     })).rejects.toThrow('Expected azure upstream record, got custom');
   });

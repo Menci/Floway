@@ -12,7 +12,6 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
-  upstreamOk,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -37,8 +36,7 @@ export const normalizeOpenAIChatCompletionsUsageStage = gatewayCoreSpaces.openai
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
-    const wrapped = transformStream(scope, value, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.response.value, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
           if (producer.disposeSignal.aborted) return;
@@ -77,7 +75,7 @@ export const normalizeOpenAIChatCompletionsUsageStage = gatewayCoreSpaces.openai
 
     return {
       ...res,
-      response: upstreamOk(head, wrapped, usageModelKey),
+      response: ok(wrapped),
     };
   },
 });

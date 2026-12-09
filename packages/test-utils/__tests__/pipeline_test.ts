@@ -8,7 +8,7 @@ import {
 } from '../src/pipeline.ts';
 import { stubUpstreamServices, stubUpstreamSnapshot } from '../src/stubs.ts';
 import { createStream, defineSpace, ok, required, type Result, type Stream } from '@floway-dev/pipeline';
-import { upstreamOk, type UpstreamError, type UpstreamOk } from '@floway-dev/upstream';
+import type { OperationError } from '@floway-dev/upstream';
 
 describe('Floway stage contract test helpers', () => {
   it('verifies stage continuation handoffs with the @floway-dev/test-utils canary utility even when open remainder is empty', async () => {
@@ -99,7 +99,7 @@ describe('Floway stage contract test helpers', () => {
     expect(terminalRes.response).toEqual({ result: 15 });
   });
 
-  it('runs pipelines with UpstreamSnapshot version, UpstreamOk streams, and StreamScope.disposeSignal', async () => {
+  it('runs pipelines with UpstreamSnapshot version, Stream results, and StreamScope.disposeSignal', async () => {
     const snapshot = stubUpstreamSnapshot({ id: 'up-test', version: 4 });
     expect(snapshot.version).toBe(4);
     const services = stubUpstreamServices();
@@ -107,11 +107,11 @@ describe('Floway stage contract test helpers', () => {
     let disposedSynchronously = false;
     const space = defineSpace<
       { readonly label: string },
-      { readonly response: Result<UpstreamOk<Stream<string, never>>, UpstreamError> },
+      { readonly response: Result<Stream<string, never>, OperationError> },
       typeof services
     >();
 
-    const pipeline = space.compose('test:upstream-ok-stream', {
+    const pipeline = space.compose('test:stream-result', {
       request: { label: required },
       response: { response: required },
       stages: [
@@ -129,7 +129,7 @@ describe('Floway stage contract test helpers', () => {
               })();
             });
             return {
-              response: upstreamOk({ status: 200, headers: [] }, stream),
+              response: ok(stream),
             };
           },
         }),
@@ -140,7 +140,7 @@ describe('Floway stage contract test helpers', () => {
       onResponse: (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        host.discard(res.response.value.value);
+        host.discard(res.response.value);
         expect(disposedSynchronously).toBe(true);
       },
     });

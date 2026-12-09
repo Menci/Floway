@@ -10,34 +10,40 @@ export const encodeAnthropicMessagesCountTokensHttpStage = gatewayHttpSpaces.ant
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
-    consumes: ['response'],
+    consumes: ['response', 'outbound.http.head'],
     provides: {
-      'http.head': required,
-      'http.body': required,
+      'inbound.http.head': required,
+      'inbound.http.body': required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { response, ...restRes } = res;
+    const { response, 'outbound.http.head': headResult, ...restRes } = res;
 
     if (!response.ok) {
-      const rendered = renderAnthropicMessagesError(response.error);
+      const rendered = renderAnthropicMessagesError(headResult, response.error);
       return {
         ...restRes,
-        'http.head': rendered.head,
-        'http.body': rendered.body,
+        'inbound.http.head': rendered.head,
+        'inbound.http.body': rendered.body,
       };
     }
 
-    const { head: upstreamHead, value } = response.value;
+    if (!headResult.ok) {
+      throw new Error('gateway:anthropic-messages-count-tokens:encode-http: successful response arrived without outbound.http.head');
+    }
+
+    const upstreamHead = headResult.value;
+    const value = response.value;
     return {
       ...restRes,
-      'http.head': {
+      'inbound.http.head': {
         status: upstreamHead.status,
         headers: jsonResponseHeaders(upstreamHead),
       },
-      'http.body': { kind: 'json', value },
+      'inbound.http.body': { kind: 'json', value },
     };
   },
 });

@@ -22,6 +22,7 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
+import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
@@ -30,7 +31,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamError, UpstreamStreamError } from '@floway-dev/upstream';
+import type { OperationErrorResponse, UpstreamStreamError } from '@floway-dev/upstream';
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -69,7 +70,7 @@ export const prepareSessionInput = async <
   wsSessionId: string | undefined,
 ): Promise<
   | { readonly ok: true; readonly prepared: PreparedSessionInput<TPayload> }
-  | { readonly ok: false; readonly error: UpstreamError }
+  | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
 > => {
   const wsSession = wsSessionId === undefined ? undefined : getOpenAIResponsesWsSession(wsSessionId);
   const store = wsSession !== undefined
@@ -89,14 +90,14 @@ export const prepareSessionInput = async <
   const expanded = await expandPreviousResponseId(originalPayload, store);
   if (!expanded.ok) {
     services.dump?.error('gateway');
-    return { ok: false, error: previousResponseNotFoundError(expanded.previousResponseId) };
+    return { ok: false, outcome: previousResponseNotFoundError(expanded.previousResponseId) };
   }
 
   await store.loadInputItems(expanded.payload.input, originalPayload.input);
   const hydrated = hydrateOpenAIResponsesPayload(expanded.payload, store);
   if (!hydrated.ok) {
     services.dump?.error('gateway');
-    return { ok: false, error: itemNotFoundError(hydrated.itemId) };
+    return { ok: false, outcome: itemNotFoundError(hydrated.itemId) };
   }
 
   // Stage user-supplied items from the original payload (not the expanded

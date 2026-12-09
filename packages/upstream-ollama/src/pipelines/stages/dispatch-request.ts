@@ -13,13 +13,12 @@ import {
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
-  responseHeadOf,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type UpstreamBaseRequest,
-  type UpstreamError,
-  type UpstreamOk,
   type UpstreamOpBaseRequest,
   type UpstreamRequestPayload,
   type UpstreamResponse,
@@ -75,12 +74,9 @@ const readAnthropicBeta = (req: object): readonly string[] => {
 };
 
 const shouldArmOllamaProbes = (
-  result: Result<UpstreamOk<unknown>, UpstreamError>,
-): boolean => {
-  if (!result.ok && result.error.kind === 'transport') return false;
-  const head = responseHeadOf(result);
-  return head !== null && ((head.status >= 200 && head.status < 300) || head.status === 429);
-};
+  head: Result<HttpResponseHead, HttpTransportFailure>,
+): boolean =>
+  head.ok && ((head.value.status >= 200 && head.value.status < 300) || head.value.status === 429);
 
 // Billable cloud inference arms a paired usage/balance refresh (1m debounce)
 // and account identity probe (24h debounce + 60s in-memory failure cooldown)
@@ -136,26 +132,26 @@ const buildDispatchRequestStage = <Op extends OllamaOp>(
     request: {
       needs,
       provides: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
     },
     response: {
-      needs: { response: required },
+      needs: { 'outbound.http.head': required },
     },
     execute: async (req, scope) => {
       const config = parseOllamaConfigFromSnapshot(req.upstream);
       const built = build(req, config);
       const res = await scope.next({
         ...req,
-        'http.url': built.url,
-        'http.method': built.method,
-        'http.headers': built.headers,
-        'http.body': built.body,
+        'outbound.http.url': built.url,
+        'outbound.http.method': built.method,
+        'outbound.http.headers': built.headers,
+        'outbound.http.body': built.body,
       });
-      if (billable && shouldArmOllamaProbes(res.response)) {
+      if (billable && shouldArmOllamaProbes(res['outbound.http.head'])) {
         armOllamaProbes(req.upstream, config, scope);
       }
       return res;

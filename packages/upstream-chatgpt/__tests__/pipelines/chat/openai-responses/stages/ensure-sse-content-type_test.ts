@@ -1,0 +1,121 @@
+import { describe, expect, test } from 'vitest';
+
+import {
+  createChatGPTEnsureSseContentTypeStage,
+} from '../../../../../src/pipelines/chat/openai-responses/stages/ensure-sse-content-type.ts';
+import { err, getHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
+import {
+  outboundHttpRawResponse,
+  upstreamBaseSpace,
+  type HttpTransportFailure,
+  type OutboundHttpRawResponseBody,
+} from '@floway-dev/upstream';
+
+const runStage = async (args: {
+  readonly status?: number;
+  readonly headers?: HttpHeaders;
+  readonly transportFailure?: HttpTransportFailure;
+}) => {
+  let disposed = false;
+  let observedBody: OutboundHttpRawResponseBody | null = null;
+  let observedHeaders: HttpHeaders | null = null;
+  let observedStatus: number | null = null;
+
+  const result = await runStepStageContract({
+    space: upstreamBaseSpace,
+    stage: createChatGPTEnsureSseContentTypeStage(),
+    requestSpec: {},
+    responseSpec: { 'outbound.http.raw': required },
+    childRequestSpec: {},
+    childResponseSpec: { 'outbound.http.raw': required },
+    request: {},
+    services: stubUpstreamServices(),
+    next: async (_childReq, childScope) => {
+      if (args.transportFailure !== undefined) {
+        return { 'outbound.http.raw': err(args.transportFailure) };
+      }
+      const resource = childScope.createResource<OutboundHttpRawResponseBody>({
+        setup: ({ control }) => ({
+          open: () => {
+            control.finish();
+            return { body: null, recorder: undefined };
+          },
+          dispose: () => {
+            disposed = true;
+          },
+        }),
+      });
+      return {
+        'outbound.http.raw': ok(outboundHttpRawResponse(
+          { status: args.status ?? 200, headers: args.headers ?? [] },
+          resource,
+        )),
+      };
+    },
+    onResponse: (res, host) => {
+      const raw = res['outbound.http.raw'];
+      if (raw.ok) {
+        observedStatus = raw.value.head.status;
+        observedHeaders = raw.value.head.headers;
+        observedBody = host.open(raw.value.body);
+      }
+    },
+  });
+
+  return {
+    result,
+    disposed,
+    observedBody,
+    observedHeaders,
+    observedStatus,
+  };
+};
+
+describe('createChatGPTEnsureSseContentTypeStage', () => {
+  test('synthesizes text/event-stream on 2xx responses when content-type is absent or blank and preserves body resource', async () => {
+    const absent = await runStage({
+      status: 200,
+      headers: [['x-codex-plan-type', 'plus']],
+    });
+    expect(absent.observedStatus).toBe(200);
+    expect(getHeader(absent.observedHeaders!, 'content-type')).toBe('text/event-stream');
+    expect(getHeader(absent.observedHeaders!, 'x-codex-plan-type')).toBe('plus');
+    expect(absent.observedBody).toEqual({ body: null, recorder: undefined });
+    expect(absent.disposed).toBe(false);
+
+    const blank = await runStage({
+      status: 201,
+      headers: [['content-type', '   ']],
+    });
+    expect(blank.observedStatus).toBe(201);
+    expect(getHeader(blank.observedHeaders!, 'content-type')).toBe('text/event-stream');
+  });
+
+  test('preserves present non-SSE content-type on 2xx responses verbatim', async () => {
+    const html = await runStage({
+      status: 200,
+      headers: [['content-type', 'text/html; charset=utf-8']],
+    });
+    expect(getHeader(html.observedHeaders!, 'content-type')).toBe('text/html; charset=utf-8');
+
+    const json = await runStage({
+      status: 200,
+      headers: [['content-type', 'application/json']],
+    });
+    expect(getHeader(json.observedHeaders!, 'content-type')).toBe('application/json');
+  });
+
+  test('leaves non-2xx responses and transport failures untouched', async () => {
+    const non2xx = await runStage({
+      status: 500,
+      headers: [['x-upstream', 'err']],
+    });
+    expect(non2xx.observedStatus).toBe(500);
+    expect(getHeader(non2xx.observedHeaders!, 'content-type')).toBeUndefined();
+
+    const failure: HttpTransportFailure = { kind: 'transport', error: new Error('reset') };
+    const failed = await runStage({ transportFailure: failure });
+    expect(failed.result.response['outbound.http.raw']).toEqual(err(failure));
+  });
+});

@@ -11,13 +11,13 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   localApiError,
   usageEntryFromTokenUsage,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import { createOpenAIImagesStreamUsageAccumulator } from '../lib/usage.ts';
 import { createEncodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
@@ -32,20 +32,25 @@ import {
   type OpenAIImagesEditsRequest,
 } from '@floway-dev/protocols/openai-images';
 import type {
-  UpstreamError,
-  UpstreamOk,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
   UpstreamPlugin,
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 export interface OpenAIImagesEditsSubRequestInput {
-  'http.headers': HttpHeaders;
+  'inbound.http.headers': HttpHeaders;
   modelId: string;
   payload: OpenAIImagesEditsRequest;
 }
 
 export interface OpenAIImagesEditsSubRequestOutput {
-  response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiImagesEdits'>>, UpstreamError>;
+  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  response: Result<
+    UpstreamProtocolResponse<'openaiImagesEdits'>,
+    UpstreamOperationError<'openaiImagesEdits'>
+  >;
 }
 
 const encodeOpenAIImagesEditsHttpStage = createEncodeOpenAIImagesHttpStage('openaiImagesEdits');
@@ -62,9 +67,9 @@ const createEditsCorePipeline = (
         kind: 'image',
         supports: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
         missingModelError: modelId =>
-          localApiError(404, `Model ${modelId} is not available on any configured upstream.`),
+          localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
         unsupportedModelError: modelId =>
-          localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`),
+          localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`, { code: 'model_not_supported' }),
       }),
       createRunFailoverStage('openaiImagesEdits'),
       createRecordMeteringStage('openaiImagesEdits', {
@@ -90,11 +95,11 @@ export const createOpenAIImagesEditsSubRequestEntry = (
 
 export const createOpenAIImagesEditsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = createEditsCorePipeline('gateway:openai-images-edits:core', plugins);
   return compile(gatewayHttpSpaces.openaiImagesEdits.compose('gateway:openai-images-edits:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIImagesEditsHttpStage,
       encodeOpenAIImagesEditsHttpStage,

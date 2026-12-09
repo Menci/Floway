@@ -1,18 +1,22 @@
-import type { BufferedDownstreamHttpBody } from '../space.ts';
 import {
+  err,
   filterHeaders,
   getHeader,
+  ok,
   setHeader,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
-import { isJsonMediaType } from '@floway-dev/protocols/common';
+import {
+  isJsonMediaType,
+  type BufferedHttpBody,
+} from '@floway-dev/protocols/common';
 import type {
   HttpResponseHead,
-  UpstreamError,
+  HttpTransportFailure,
+  OperationError,
+  OperationErrorResponse,
 } from '@floway-dev/upstream';
-
-const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
-const forgivingUtf8Decoder = new TextDecoder();
 
 // Headers that intermediaries must strip, that describe transport framing we
 // re-encode, or that would bind an upstream session cookie to a gateway client.
@@ -46,96 +50,75 @@ export const filterResponseHeaders = (
     return true;
   });
 
-export interface RenderUpstreamErrorOptions {
+export interface RenderOperationErrorOptions {
   readonly wrapNonJson: (text: string, status: number) => unknown;
 }
 
 export interface RenderedHttpError {
   readonly head: HttpResponseHead;
-  readonly body: BufferedDownstreamHttpBody;
+  readonly body: BufferedHttpBody;
 }
 
-const classifyJsonErrorBytes = (
-  bytes: Uint8Array,
-  contentType: string | null,
-): { readonly isJson: true } | { readonly isJson: false; readonly text: string } => {
-  if (bytes.byteLength === 0) return { isJson: false, text: '' };
+export const protocolErrorResponse = <TProtocolError>(
+  status: number,
+  error: TProtocolError,
+  headers: HttpHeaders = [],
+): OperationErrorResponse<TProtocolError> => ({
+  'outbound.http.head': ok({ status, headers }),
+  response: err({ kind: 'protocol', error }),
+});
 
-  let text: string;
-  try {
-    text = fatalUtf8Decoder.decode(bytes);
-  } catch {
-    return { isJson: false, text: forgivingUtf8Decoder.decode(bytes) };
-  }
-
-  const trimmed = text.trim();
-  if (trimmed.length > 0) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (
-        (contentType !== null && contentType !== '' && isJsonMediaType(contentType))
-        || (typeof parsed === 'object' && parsed !== null)
-      ) {
-        return { isJson: true };
-      }
-    } catch {
-      // Non-JSON payload falls through to protocol error wrapping.
-    }
-  }
-
-  return { isJson: false, text };
-};
-
-// Preserves upstream status and safe headers, relaying valid JSON error bytes
-// verbatim without parse/re-serialization and wrapping non-JSON bodies in the
-// client protocol's JSON error envelope.
-export const renderUpstreamErrorResponse = (
-  error: UpstreamError,
-  options: RenderUpstreamErrorOptions,
+// Renders a protocol or raw operation error using outbound.http.head as the
+// single source of truth for HTTP status and safe response headers.
+export const renderOperationErrorResponse = (
+  headResult: Result<HttpResponseHead, HttpTransportFailure>,
+  error: OperationError<unknown>,
+  options: RenderOperationErrorOptions,
 ): RenderedHttpError => {
   if (error.kind === 'transport') {
     throw error.error;
   }
+  if (error.kind === 'aborted') {
+    return {
+      head: { status: 499, headers: [] },
+      body: { kind: 'none' },
+    };
+  }
+  if (!headResult.ok) {
+    throw new Error(`Invariant broken: ${error.kind} operation error arrived without outbound.http.head`);
+  }
 
-  const { status, headers: rawHeaders } = error.head;
+  const { status, headers: rawHeaders } = headResult.value;
   const contentType = getHeader(rawHeaders, 'content-type') ?? null;
-  const filtered = filterResponseHeaders(rawHeaders);
-  const classified = classifyJsonErrorBytes(error.body, contentType);
 
-  if (classified.isJson) {
+  if (error.kind === 'protocol') {
+    const filtered = filterResponseHeaders(rawHeaders, { stripContentType: true });
+    return {
+      head: {
+        status,
+        headers: setHeader(filtered, 'content-type', 'application/json'),
+      },
+      body: { kind: 'json', value: error.error },
+    };
+  }
+
+  const filtered = filterResponseHeaders(rawHeaders);
+  if (error.body.kind === 'json') {
     const headers = contentType !== null && isJsonMediaType(contentType)
       ? filtered
       : setHeader(filtered, 'content-type', 'application/json');
     return {
       head: { status, headers },
-      body: { kind: 'bytes', bytes: error.body },
+      body: error.body,
     };
   }
 
-  const wrapped = options.wrapNonJson(classified.text, status);
+  const text = error.body.kind === 'text' ? error.body.text : '';
   return {
     head: {
       status,
-      headers: setHeader(filtered, 'content-type', 'application/json'),
+      headers: setHeader(filterResponseHeaders(rawHeaders, { stripContentType: true }), 'content-type', 'application/json'),
     },
-    body: { kind: 'json', value: wrapped },
+    body: { kind: 'json', value: options.wrapNonJson(text, status) },
   };
 };
-
-export interface OpenAIApiErrorExtra {
-  readonly param?: string;
-  readonly code?: string | null;
-}
-
-export const openaiApiErrorPayload = (
-  message: string,
-  type = 'invalid_request_error',
-  extra?: OpenAIApiErrorExtra,
-): Record<string, unknown> => ({
-  error: {
-    message,
-    type,
-    ...(extra?.param !== undefined ? { param: extra.param } : {}),
-    ...(extra?.code !== undefined ? { code: extra.code } : {}),
-  },
-});

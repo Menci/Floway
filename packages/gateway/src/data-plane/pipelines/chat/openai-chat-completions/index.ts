@@ -26,11 +26,11 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -96,7 +96,7 @@ export interface CreateOpenAIChatCompletionsEntriesDeps extends CreateOpenAIChat
 }
 
 export interface OpenAIChatCompletionsEntries {
-  readonly generate: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
+  readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
@@ -126,8 +126,8 @@ export const createOpenAIChatCompletionsEntries = (
   });
 
   const generatePipeline = gatewayHttpSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIChatCompletionsHttpStage,
       encodeOpenAIChatCompletionsHttpStage,

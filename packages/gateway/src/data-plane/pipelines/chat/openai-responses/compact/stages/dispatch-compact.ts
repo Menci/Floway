@@ -8,6 +8,7 @@ import {
   lowerCompactInputShims,
   runDecryptCompactionOutput,
   runSimulatedCompaction,
+  toCompactErrorOutcome,
 } from '../../lib/compact.ts';
 import {
   applyDisableReasoningOnForcedToolChoice,
@@ -16,9 +17,13 @@ import {
 } from '../../lib/shape.ts';
 import { openaiResponsesTarget } from '../../space.ts';
 import { prepareHostedToolsRequest } from '../../stages/run-hosted-tools/index.ts';
-import { err, required } from '@floway-dev/pipeline';
+import { ok, required, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesCompactionResultEx } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, upstreamOk, type HttpResponseHead } from '@floway-dev/upstream';
+import {
+  hasFlag,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+} from '@floway-dev/upstream';
 
 export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.stage.branch({
   name: 'gateway:openai-responses-compact:dispatch-compact',
@@ -31,7 +36,7 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
       },
       response: {
         needs: CHAT_BODY_RESPONSE,
-        provides: { response: required },
+        provides: CHAT_BODY_RESPONSE,
       },
     },
     generate: {
@@ -41,14 +46,14 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
       },
       response: {
         needs: CHAT_BODY_RESPONSE,
-        provides: { response: required },
+        provides: CHAT_BODY_RESPONSE,
       },
     },
   },
   execute: async (req, scope) => {
     const prepared = lowerCompactInputShims(req.payload, req.model);
     if (!prepared.ok) {
-      return { response: err(prepared.error) };
+      return prepared.outcome;
     }
 
     const normalizedPayload = prepared.payload;
@@ -64,22 +69,26 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
         runGenerate: payload => scope.to.generate({ ...req, payload }),
       });
       if (simulated.kind === 'error') {
-        return { response: err(simulated.error) };
+        return toCompactErrorOutcome(simulated.outcome);
       }
       return {
-        response: upstreamOk(simulated.head, simulated.result, simulated.usageModelKey),
+        'outbound.http.head': simulated.head,
+        ...(simulated.dialStartedAt !== undefined
+          ? { 'outbound.http.dialStartedAt': simulated.dialStartedAt }
+          : {}),
+        response: ok(simulated.result),
       };
     }
 
     const collaboration = rewriteCollaborationShimPayload(normalizedPayload, req.model);
     if (collaboration.kind === 'error') {
-      return { response: err(collaboration.error) };
+      return collaboration.outcome;
     }
     let nativePayload = collaboration.kind === 'rewritten' ? collaboration.payload : normalizedPayload;
 
     const hosted = await prepareHostedToolsRequest(nativePayload, req.model, scope);
     if (hosted.kind === 'error') {
-      return { response: err(hosted.error) };
+      return hosted.outcome;
     }
     if (hosted.kind === 'active') nativePayload = hosted.payload;
 
@@ -99,28 +108,34 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
         payload: nativePayload,
       });
       if (!res.response.ok) return res;
-      const { head, value, usageModelKey } = res.response.value;
+      const value = res.response.value;
       const restored = restoreNativeResult(value);
       return restored === value
         ? res
-        : { ...res, response: upstreamOk(head, restored, usageModelKey) };
+        : { ...res, response: ok(restored) };
     }
 
     const nativeCall = scope.to.native({
       ...req,
       payload: nativePayload,
     });
-    let nativeHead: HttpResponseHead;
-    let nativeUsageModelKey: string | undefined;
+    let nativeHead: Result<HttpResponseHead, HttpTransportFailure>;
+    let nativeDialStartedAt: number | undefined;
     let nativeResult: OpenAIResponsesCompactionResultEx;
     try {
       const nativeRes = await nativeCall;
       if (!nativeRes.response.ok) {
-        return { response: nativeRes.response };
+        return {
+          'outbound.http.head': nativeRes['outbound.http.head'],
+          ...(nativeRes['outbound.http.dialStartedAt'] !== undefined
+            ? { 'outbound.http.dialStartedAt': nativeRes['outbound.http.dialStartedAt'] }
+            : {}),
+          response: nativeRes.response,
+        };
       }
-      nativeHead = nativeRes.response.value.head;
-      nativeUsageModelKey = nativeRes.response.value.usageModelKey;
-      nativeResult = restoreNativeResult(nativeRes.response.value.value);
+      nativeHead = nativeRes['outbound.http.head'];
+      nativeDialStartedAt = nativeRes['outbound.http.dialStartedAt'];
+      nativeResult = restoreNativeResult(nativeRes.response.value);
     } finally {
       scope.cancel(nativeCall);
     }
@@ -131,10 +146,14 @@ export const dispatchCompactStage = gatewayCoreSpaces.openaiResponsesCompact.sta
       runReplay: payload => scope.to.generate({ ...req, payload }),
     });
     if (decrypted.kind === 'error') {
-      return { response: err(decrypted.error) };
+      return toCompactErrorOutcome(decrypted.outcome);
     }
     return {
-      response: upstreamOk(nativeHead, decrypted.result, nativeUsageModelKey),
+      'outbound.http.head': nativeHead,
+      ...(nativeDialStartedAt !== undefined
+        ? { 'outbound.http.dialStartedAt': nativeDialStartedAt }
+        : {}),
+      response: ok(decrypted.result),
     };
   },
 });

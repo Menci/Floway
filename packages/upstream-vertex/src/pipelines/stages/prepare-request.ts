@@ -67,10 +67,10 @@ const buildPrepareRequestStage = <Op extends VertexOp>(
     request: {
       needs,
       provides: {
-        'http.method': required,
-        'http.url': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.method': required,
+        'outbound.http.url': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
     },
     execute: async (req, scope) => {
@@ -78,10 +78,10 @@ const buildPrepareRequestStage = <Op extends VertexOp>(
       const prepared = build(req, config);
       return await scope.next({
         ...req,
-        'http.method': prepared.method,
-        'http.url': prepared.url,
-        'http.headers': prepared.headers,
-        'http.body': prepared.body,
+        'outbound.http.method': prepared.method,
+        'outbound.http.url': prepared.url,
+        'outbound.http.headers': prepared.headers,
+        'outbound.http.body': prepared.body,
       });
     },
   });

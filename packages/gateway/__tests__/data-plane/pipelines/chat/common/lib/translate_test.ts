@@ -9,7 +9,7 @@ import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
 } from '../../../../../../src/data-plane/pipelines/chat/common/space.ts';
-import { gatewayCoreSpaces } from '../../../../../../src/data-plane/pipelines/common/space.ts';
+import { gatewayCoreSpaces, protocolErrorResponse } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { DumpAccumulator } from '../../../../../../src/dump/accumulator.ts';
 import {
   createTestPipelineEnv,
@@ -24,12 +24,11 @@ import {
   ok,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { eventFrame, openaiErrorBody, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
-import { jsonUpstreamError, upstreamOk } from '@floway-dev/upstream';
 
 describe('chat/common/translate (pairwise cross-space branch)', () => {
   it('translates streams across spaces, captures upstream frames + targetApi, and propagates upstream Err without synthetic completion', async () => {
@@ -62,7 +61,12 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           execute: async (_req, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
-                response: err(jsonUpstreamError('http', 429, { error: { message: 'target rate limit' } })),
+                'outbound.http.head': ok({ status: 429, headers: [['content-type', 'application/json']] }),
+                'outbound.http.dialStartedAt': 100,
+                response: err({
+                  kind: 'protocol' as const,
+                  error: openaiErrorBody('target rate limit', 'rate_limit_error'),
+                }),
               };
             }
             const stream = createStream(scope, () => (async function* () {
@@ -80,7 +84,9 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
               }
             })());
             return {
-              response: upstreamOk({ status: 200, headers: [['x-target', 'responses']] }, stream, 'responses-usage-key'),
+              'outbound.http.head': ok({ status: 200, headers: [['x-target', 'responses']] }),
+              'outbound.http.dialStartedAt': 100,
+              response: ok(stream),
             };
           },
         })],
@@ -132,14 +138,16 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
                     choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
                   } as OpenAIChatCompletionsStreamEventEx);
                 },
-                error: status => ({
-                  status,
-                  headers: new Headers({ 'content-type': 'application/json' }),
-                  body: { error: { message: 'rewritten for chat' } },
-                }),
+                error: (status, body) => {
+                  expect(body).toEqual(openaiErrorBody('target rate limit', 'rate_limit_error'));
+                  return {
+                    status,
+                    body: openaiErrorBody('rewritten for chat', 'rate_limit_error'),
+                  };
+                },
               };
             },
-            renderInputError: inputErr => jsonUpstreamError('rejected', 400, { error: { message: inputErr.message } }),
+            renderInputError: inputErr => protocolErrorResponse(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
             callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
           }),
         }).to({ openaiResponses: targetBody })],
@@ -147,7 +155,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
       const call = host.run(compile(sourceBody), {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: candidate.upstream,
         model: candidate.model,
         payload: { messages: [] },
@@ -155,7 +163,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       const res = await call;
       const items: Array<{ ok: boolean; value?: unknown; error?: unknown }> = [];
       if (res.response.ok) {
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value)) {
           items.push(item);
         }
       }
@@ -165,19 +173,16 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     };
 
     const inputErrRes = await runScenario('input-error');
-    expect(inputErrRes.response.response.ok).toBe(false);
-    if (!inputErrRes.response.response.ok && inputErrRes.response.response.error.kind === 'rejected') {
-      expect(inputErrRes.response.response.error.head.status).toBe(400);
-    } else {
-      throw new Error('expected rejected 400');
-    }
+    expect(inputErrRes.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
+    expect(inputErrRes.response.response).toEqual(err({
+      kind: 'protocol',
+      error: openaiErrorBody('bad input', 'invalid_request_error'),
+    }));
 
     const okRes = await runScenario('ok');
     expect(okRes.response.response.ok).toBe(true);
-    if (okRes.response.response.ok) {
-      expect(okRes.response.response.value.head).toEqual({ status: 200, headers: [['x-target', 'responses']] });
-      expect(okRes.response.response.value.usageModelKey).toBe('responses-usage-key');
-    }
+    expect(okRes.response['outbound.http.head']).toEqual(ok({ status: 200, headers: [['x-target', 'responses']] }));
+    expect(okRes.response['outbound.http.dialStartedAt']).toBe(100);
     expect(okRes.items.every(i => i.ok)).toBe(true);
     expect(okRes.items).toHaveLength(2);
 
@@ -187,14 +192,11 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(errRes.items[1]).toEqual({ ok: false, error: { kind: 'incomplete', message: 'truncated upstream' } });
 
     const apiErrRes = await runScenario('upstream-api-error');
-    expect(apiErrRes.response.response.ok).toBe(false);
-    if (!apiErrRes.response.response.ok && apiErrRes.response.response.error.kind === 'http') {
-      expect(JSON.parse(new TextDecoder().decode(apiErrRes.response.response.error.body))).toEqual({
-        error: { message: 'rewritten for chat' },
-      });
-    } else {
-      throw new Error('expected rewritten http error');
-    }
+    expect(apiErrRes.response['outbound.http.head']).toEqual(ok({ status: 429, headers: [['content-type', 'application/json']] }));
+    expect(apiErrRes.response.response).toEqual(err({
+      kind: 'protocol',
+      error: openaiErrorBody('rewritten for chat', 'rate_limit_error'),
+    }));
 
     await dump.writeCaptured({
       status: 429,
@@ -212,9 +214,9 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(stored.response.upstream?.status).toBe(429);
     expect(stored.response.upstream?.body.type).toBe('bytes');
     if (stored.response.upstream?.body.type === 'bytes') {
-      expect(JSON.parse(new TextDecoder().decode(stored.response.upstream.body.body))).toEqual({
-        error: { message: 'target rate limit' },
-      });
+      expect(JSON.parse(new TextDecoder().decode(stored.response.upstream.body.body))).toEqual(
+        openaiErrorBody('target rate limit', 'rate_limit_error'),
+      );
     }
   });
 
@@ -263,7 +265,10 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
               producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
             });
           })());
-          return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+          return {
+            'outbound.http.head': ok({ status: 200, headers: [] }),
+            response: ok(stream),
+          };
         },
       })],
     });
@@ -310,7 +315,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             },
             error: () => undefined,
           }),
-          renderInputError: inputErr => jsonUpstreamError('rejected', 400, { error: { message: inputErr.message } }),
+          renderInputError: inputErr => protocolErrorResponse(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
           callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
         }),
       }).to({ openaiResponses: targetBody })],
@@ -318,7 +323,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
     const call = host.run(compile(sourceBody), {
-      'http.headers': [],
+      'inbound.http.headers': [],
       upstream: candidate.upstream,
       model: candidate.model,
       payload: { messages: [] },
@@ -327,7 +332,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(res.response.ok).toBe(true);
     if (!res.response.ok) throw new Error('expected stream');
 
-    const reader = host.open(res.response.value.value);
+    const reader = host.open(res.response.value);
     const first = await reader.next();
     expect(first.done).toBe(false);
 
@@ -385,7 +390,10 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
               }],
             } as GeminiGenerateContentStreamEvent);
           })());
-          return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+          return {
+            'outbound.http.head': ok({ status: 200, headers: [] }),
+            response: ok(stream),
+          };
         },
       })],
     });
@@ -409,7 +417,10 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             { ...payload, stream: true },
             options,
           ),
-          renderInputError: inputErr => jsonUpstreamError('rejected', 400, { error: { message: inputErr.message } }),
+          renderInputError: inputErr => protocolErrorResponse(400, {
+            type: 'error',
+            error: { type: 'invalid_request_error', message: inputErr.message },
+          }),
           callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
         }),
       }).to({ geminiGenerateContent: geminiTarget })],
@@ -417,7 +428,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call1 = host1.run(compile(anthropicSource), {
-      'http.headers': [],
+      'inbound.http.headers': [],
       upstream: candidate.upstream,
       model: candidate.model,
       payload: { max_tokens: 64, messages: [{ role: 'user', content: 'hello' }] },
@@ -426,7 +437,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const res1 = await call1;
     const anthEvents: AnthropicMessagesStreamEventEx[] = [];
     if (res1.response.ok) {
-      for await (const item of host1.open(res1.response.value.value)) {
+      for await (const item of host1.open(res1.response.value)) {
         if (item.ok) anthEvents.push(item.value);
       }
     }
@@ -452,7 +463,10 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           const stream = createStream(scope, () => (async function* () {
             yield ok({ type: 'message_stop' as const } as AnthropicMessagesStreamEventEx);
           })());
-          return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+          return {
+            'outbound.http.head': ok({ status: 200, headers: [] }),
+            response: ok(stream),
+          };
         },
       })],
     });
@@ -482,7 +496,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             },
             error: () => undefined,
           }),
-          renderInputError: inputErr => jsonUpstreamError('rejected', 400, { error: { message: inputErr.message } }),
+          renderInputError: inputErr => protocolErrorResponse(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
           callTarget: targetPayload => scope.to.anthropicMessages({
             ...req,
             payload: targetPayload,
@@ -494,14 +508,14 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call2 = host2.run(compile(chatToAnthropic), {
-      'http.headers': [],
+      'inbound.http.headers': [],
       upstream: candidate.upstream,
       model: candidate.model,
       payload: { messages: [] },
     }, env.services);
     const res2 = await call2;
     if (res2.response.ok) {
-      for await (const _item of host2.open(res2.response.value.value)) { /* drain */ }
+      for await (const _item of host2.open(res2.response.value)) { /* drain */ }
     }
     host2.cancel(call2);
     host2.close();

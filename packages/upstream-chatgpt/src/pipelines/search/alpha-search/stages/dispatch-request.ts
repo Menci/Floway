@@ -10,7 +10,7 @@ import {
   type ChatGPTRequestIdentity,
 } from '../../../common/lib/codex-request.ts';
 import { executeWithChatGPTAuth } from '../../../common/lib/execute-with-auth.ts';
-import { required } from '@floway-dev/pipeline';
+import { optional, required } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPEN_REQUEST,
   upstreamOpSpaces,
@@ -20,57 +20,64 @@ export const chatgptAlphaSearchDispatchRequestStage = upstreamOpSpaces.alphaSear
   name: 'chatgpt:alpha-search:dispatch-request',
   request: {
     needs: UPSTREAM_OPEN_REQUEST,
+    consumes: ['inbound.http.headers'],
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
   },
   shortCircuit: {
     response: required,
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
   },
-  execute: async (req, scope) => await executeWithChatGPTAuth({
-    upstream: req.upstream,
-    scope,
-    buildRequest: ({ account }) => {
-      const requestId = stringField(req.payload, 'id') ?? uuidV7();
-      const identity: ChatGPTRequestIdentity = {
-        installationId: account.openaiDeviceId,
-        sessionId: requestId,
-        threadId: requestId,
-        clientRequestId: requestId,
-        turnId: uuidV7(),
-        windowId: `${requestId}:0`,
-      };
-      const turnMetadataJson = trimHeader(req['http.headers'], 'x-codex-turn-metadata');
-      return {
-        url: `${CHATGPT_BACKEND_BASE}${CHATGPT_ALPHA_SEARCH_PATH}`,
-        method: 'POST',
-        headers: buildCodexWireHeaders({
-          accept: 'application/json',
-          identity,
-          turnMetadataJson,
-          responsesLite: false,
-        }),
-        body: {
-          kind: 'json',
-          value: { ...req.payload, id: requestId, model: req.model.id },
-        },
-      };
-    },
-    dispatch: wire => scope.next({
-      ...req,
-      'http.url': wire.url,
-      'http.method': wire.method,
-      'http.headers': wire.headers,
-      'http.body': wire.body,
-    }),
-    cancel: call => { scope.cancel(call); },
-  }),
+  execute: async (req, scope) => {
+    const { 'inbound.http.headers': inboundHeaders, ...nextReq } = req;
+    return await executeWithChatGPTAuth({
+      upstream: req.upstream,
+      scope,
+      buildRequest: ({ account }) => {
+        const requestId = stringField(req.payload, 'id') ?? uuidV7();
+        const identity: ChatGPTRequestIdentity = {
+          installationId: account.openaiDeviceId,
+          sessionId: requestId,
+          threadId: requestId,
+          clientRequestId: requestId,
+          turnId: uuidV7(),
+          windowId: `${requestId}:0`,
+        };
+        const turnMetadataJson = trimHeader(inboundHeaders, 'x-codex-turn-metadata');
+        return {
+          url: `${CHATGPT_BACKEND_BASE}${CHATGPT_ALPHA_SEARCH_PATH}`,
+          method: 'POST',
+          headers: buildCodexWireHeaders({
+            accept: 'application/json',
+            identity,
+            turnMetadataJson,
+            responsesLite: false,
+          }),
+          body: {
+            kind: 'json',
+            value: { ...req.payload, id: requestId, model: req.model.id },
+          },
+        };
+      },
+      dispatch: wire => scope.next({
+        ...nextReq,
+        'outbound.http.url': wire.url,
+        'outbound.http.method': wire.method,
+        'outbound.http.headers': wire.headers,
+        'outbound.http.body': wire.body,
+      }),
+      cancel: call => { scope.cancel(call); },
+    });
+  },
 });

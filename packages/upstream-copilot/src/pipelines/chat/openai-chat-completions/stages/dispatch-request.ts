@@ -7,7 +7,7 @@ import {
   deriveChatCompletionsHeaders,
   splitGeminiToolCallContent,
 } from '../lib/payload.ts';
-import { err, required, transformStream } from '@floway-dev/pipeline';
+import { err, ok, optional, required, transformStream } from '@floway-dev/pipeline';
 import {
   isOpenAIChatCompletionsErrorEvent,
   type OpenAIChatCompletionsPayloadEx,
@@ -15,7 +15,6 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   UPSTREAM_CLOSED_REQUEST,
-  upstreamOk,
   upstreamOpSpace,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
@@ -53,17 +52,25 @@ export const copilotOpenAIChatCompletionsDispatchRequestStage = upstreamOpSpace(
   request: {
     needs: UPSTREAM_CLOSED_REQUEST,
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      'outbound.http.head': required,
+      response: required,
+    },
+    provides: {
+      response: required,
+      model: optional,
+    },
   },
   shortCircuit: {
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
     response: required,
   },
   execute: async (req, scope) => {
@@ -96,8 +103,7 @@ export const copilotOpenAIChatCompletionsDispatchRequestStage = upstreamOpSpace(
 
     if (!res.response.ok) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
-    const guarded = transformStream(scope, value, reader => (async function* () {
+    const guarded = transformStream(scope, res.response.value, reader => (async function* () {
       const whitespaceByToolCall = new Map<string, number>();
       try {
         for await (const item of reader) {
@@ -122,7 +128,7 @@ export const copilotOpenAIChatCompletionsDispatchRequestStage = upstreamOpSpace(
 
     return {
       ...res,
-      response: upstreamOk(head, guarded, usageModelKey),
+      response: ok(guarded),
     };
   },
 });

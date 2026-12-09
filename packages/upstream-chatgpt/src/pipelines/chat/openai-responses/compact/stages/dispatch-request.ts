@@ -1,6 +1,6 @@
 import { executeWithChatGPTAuth } from '../../../../common/lib/execute-with-auth.ts';
 import { prepareChatGPTResponsesRequest } from '../../lib/prepare.ts';
-import { required } from '@floway-dev/pipeline';
+import { optional, required } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPEN_REQUEST,
   upstreamOpSpaces,
@@ -11,46 +11,53 @@ export const chatgptOpenAIResponsesCompactDispatchRequestStage = upstreamOpSpace
   name: 'chatgpt:openai-responses-compact:dispatch-request',
   request: {
     needs: UPSTREAM_OPEN_REQUEST,
+    consumes: ['inbound.http.headers'],
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
   },
   shortCircuit: {
     response: required,
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
   },
-  execute: async (req, scope) => await executeWithChatGPTAuth({
-    upstream: req.upstream,
-    scope,
-    buildRequest: ({ account }) => {
-      const prepared = prepareChatGPTResponsesRequest({
-        op: 'openaiResponsesCompact',
-        payload: req.payload,
-        inboundHeaders: req['http.headers'],
-        model: req.model,
-        openaiDeviceId: account.openaiDeviceId,
-      });
-      return {
-        url: prepared.url,
-        method: 'POST',
-        headers: prepared.headers,
-        body: prepared.body,
-      };
-    },
-    dispatch: wire => scope.next({
-      ...req,
-      'http.url': wire.url,
-      'http.method': wire.method,
-      'http.headers': wire.headers,
-      'http.body': wire.body,
-    }),
-    cancel: call => { scope.cancel(call); },
-  }),
+  execute: async (req, scope) => {
+    const { 'inbound.http.headers': inboundHeaders, ...nextReq } = req;
+    return await executeWithChatGPTAuth({
+      upstream: req.upstream,
+      scope,
+      buildRequest: ({ account }) => {
+        const prepared = prepareChatGPTResponsesRequest({
+          op: 'openaiResponsesCompact',
+          payload: req.payload,
+          inboundHeaders,
+          model: req.model,
+          openaiDeviceId: account.openaiDeviceId,
+        });
+        return {
+          url: prepared.url,
+          method: 'POST',
+          headers: prepared.headers,
+          body: prepared.body,
+        };
+      },
+      dispatch: wire => scope.next({
+        ...nextReq,
+        'outbound.http.url': wire.url,
+        'outbound.http.method': wire.method,
+        'outbound.http.headers': wire.headers,
+        'outbound.http.body': wire.body,
+      }),
+      cancel: call => { scope.cancel(call); },
+    });
+  },
 });

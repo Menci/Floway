@@ -16,8 +16,11 @@ import {
   err,
   getHeader,
   isSecret,
+  ok,
+  optional,
   required,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
@@ -26,6 +29,7 @@ import {
   runPipeline,
   runStepStageContract,
   sseResponse,
+  stubUpstreamRuntimeRepo,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
@@ -34,9 +38,11 @@ import {
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpace,
-  upstreamOk,
   type HttpCapture,
   type HttpCaptureRequest,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type OperationError,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamServices,
@@ -134,9 +140,10 @@ describe('vertexUpstreamPlugin', () => {
       services(fetcher),
       {
         onResponse: async (res, host) => {
+          expect(res['outbound.http.head'].ok).toBe(true);
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value)) {
             expect(item.ok).toBe(true);
             if (item.ok && 'candidates' in item.value) {
               const part = item.value.candidates?.[0]?.content?.parts?.[0];
@@ -147,7 +154,7 @@ describe('vertexUpstreamPlugin', () => {
       },
     );
 
-    expect(typeof response['http.dialStartedAt']).toBe('number');
+    expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
     expect(texts).toEqual(['hello']);
     expect(token).toHaveLength(1);
     expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse');
@@ -173,7 +180,7 @@ describe('vertexUpstreamPlugin', () => {
         services(fetcher),
         {
           onResponse: async (res, scope) => {
-            if (res.response.ok) scope.discard(res.response.value.value);
+            if (res.response.ok) scope.discard(res.response.value);
           },
         },
       );
@@ -191,10 +198,13 @@ describe('vertexUpstreamPlugin', () => {
       services(fetcher),
     );
 
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(200);
+    }
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
-      expect(response.response.value.head.status).toBe(200);
-      expect(response.response.value.value).toEqual({ totalTokens: 7 });
+      expect(response.response.value).toEqual({ totalTokens: 7 });
     }
     expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-2.5-pro:countTokens');
     expect(JSON.parse(api[0]!.body)).toEqual({
@@ -231,7 +241,7 @@ describe('vertexUpstreamPlugin', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value)) {
             expect(item.ok).toBe(true);
             if (item.ok) eventTypes.push(item.value.type);
           }
@@ -265,10 +275,13 @@ describe('vertexUpstreamPlugin', () => {
       services(fetcher),
     );
 
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(200);
+    }
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
-      expect(response.response.value.head.status).toBe(200);
-      expect(response.response.value.value).toEqual({ input_tokens: 3 });
+      expect(response.response.value).toEqual({ input_tokens: 3 });
     }
     expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/anthropic/models/count-tokens:rawPredict');
     expect(api[0]!.headers.get('anthropic-beta')).toBe('context-1m-2025-08-07,interleaved-thinking-2025-05-14');
@@ -332,7 +345,7 @@ describe('vertexUpstreamPlugin', () => {
           onResponse: async (res, host) => {
             expect(res.response.ok).toBe(true);
             if (!res.response.ok) return;
-            for await (const item of host.open(res.response.value.value)) {
+            for await (const item of host.open(res.response.value)) {
               expect(item.ok).toBe(true);
               if (item.ok && 'choices' in item.value && item.value.choices[0]?.delta.content) {
                 deltas.push(item.value.choices[0].delta.content);
@@ -385,7 +398,7 @@ describe('vertexUpstreamPlugin', () => {
         upstream: snapshot(),
         model: model('gemini-2.5-pro'),
         payload: GEMINI_BODY,
-        'http.headers': inboundHeaders,
+        'inbound.http.headers': inboundHeaders,
       },
       services(fetcher),
     );
@@ -474,10 +487,13 @@ describe('vertexUpstreamPlugin', () => {
       services(fetcher),
     );
 
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(200);
+    }
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
-      expect(response.response.value.head.status).toBe(200);
-      expect(response.response.value.value).toEqual({ totalTokens: 7 });
+      expect(response.response.value).toEqual({ totalTokens: 7 });
     }
     expect(token).toHaveLength(1);
     expect(api.map(request => request.headers.get('authorization'))).toEqual([
@@ -497,49 +513,55 @@ describe('vertexUpstreamPlugin', () => {
     const childSignals: AbortSignal[] = [];
 
     const space = defineSpace<
-      { upstream: ReturnType<typeof snapshot>; 'http.headers': HttpHeaders },
-      { response: ReturnType<typeof upstreamOk<Record<string, unknown>>> | ReturnType<typeof err<{ readonly kind: 'http'; readonly head: { readonly status: number; readonly headers: HttpHeaders }; readonly body: Uint8Array }>>; 'http.dialStartedAt': number },
+      { upstream: ReturnType<typeof snapshot>; 'outbound.http.headers': HttpHeaders },
+      {
+        'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+        'outbound.http.dialStartedAt': number;
+        response: Result<Record<string, unknown>, OperationError>;
+      },
       UpstreamServices
     >();
 
     const { response } = await runStepStageContract({
       space,
       stage: vertexAuthenticateRequestStage,
-      requestSpec: { upstream: required, 'http.headers': required },
-      responseSpec: { response: required, 'http.dialStartedAt': required },
-      childRequestSpec: { upstream: required, 'http.headers': required },
-      childResponseSpec: { response: required, 'http.dialStartedAt': required },
+      requestSpec: { upstream: required, 'outbound.http.headers': required },
+      responseSpec: { 'outbound.http.head': required, 'outbound.http.dialStartedAt': optional, response: required },
+      childRequestSpec: { upstream: required, 'outbound.http.headers': required },
+      childResponseSpec: { 'outbound.http.head': required, 'outbound.http.dialStartedAt': optional, response: required },
       allowShortCircuit: true,
       request: {
         upstream: snapshot(),
-        'http.headers': [['content-type', 'application/json']],
+        'outbound.http.headers': [['content-type', 'application/json']],
       },
       services: services(fetcher),
       next: async (_childReq, childScope) => {
         childSignals.push(childScope.signal);
         if (childSignals.length === 1) {
           return {
+            'outbound.http.head': ok({ status: 401, headers: [] }),
+            'outbound.http.dialStartedAt': 10,
             response: err({
-              kind: 'http',
-              head: { status: 401, headers: [] },
-              body: new TextEncoder().encode('unauthorized'),
+              kind: 'raw',
+              body: { kind: 'text', text: 'unauthorized' },
             }),
-            'http.dialStartedAt': 10,
           };
         }
         // Attempt 1's child scope must already be cancelled via scope.cancel(firstCall).
         expect(childSignals[0]!.aborted).toBe(true);
         return {
-          response: upstreamOk({ status: 200, headers: [] }, { ok: true }),
-          'http.dialStartedAt': 20,
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          'outbound.http.dialStartedAt': 20,
+          response: ok({ ok: true }),
         };
       },
     });
 
     expect(childSignals).toHaveLength(2);
     expect(token).toHaveLength(1);
+    expect(response['outbound.http.head'].ok).toBe(true);
     expect(response.response.ok).toBe(true);
-    expect(response['http.dialStartedAt']).toBe(20);
+    expect(response['outbound.http.dialStartedAt']).toBe(20);
   });
 
   test('401 on a freshly minted token invalidates without retrying, and a 2nd 401 on retry does not retry again', async () => {
@@ -551,10 +573,11 @@ describe('vertexUpstreamPlugin', () => {
       { upstream: snapshot(), model: model('gemini-2.5-pro'), payload: GEMINI_BODY },
       services(fetcher),
     );
-    expect(first.response.response.ok).toBe(false);
-    if (!first.response.response.ok && first.response.response.error.kind === 'http') {
-      expect(first.response.response.error.head.status).toBe(401);
+    expect(first.response['outbound.http.head'].ok).toBe(true);
+    if (first.response['outbound.http.head'].ok) {
+      expect(first.response['outbound.http.head'].value.status).toBe(401);
     }
+    expect(first.response.response.ok).toBe(false);
     expect(token).toHaveLength(1);
     expect(api).toHaveLength(1);
     expect((runtimeRepo.getState() as VertexUpstreamState).accessToken).toBeNull();
@@ -580,22 +603,29 @@ describe('vertexUpstreamPlugin', () => {
       { upstream: doubleReject.snapshot(), model: doubleReject.model('gemini-2.5-pro'), payload: GEMINI_BODY },
       doubleReject.services(doubleNet.fetcher),
     );
+    expect(res.response['outbound.http.head'].ok).toBe(true);
+    if (res.response['outbound.http.head'].ok) {
+      expect(res.response['outbound.http.head'].value.status).toBe(401);
+    }
     expect(res.response.response.ok).toBe(false);
-    if (!res.response.response.ok && res.response.response.error.kind === 'http') {
-      expect(res.response.response.error.head.status).toBe(401);
-      expect(new TextDecoder().decode(res.response.response.error.body)).toBe('{"error":"still-401"}');
+    if (!res.response.response.ok) {
+      expect(res.response.response.error).toEqual({
+        kind: 'raw',
+        body: { kind: 'json', value: { error: 'still-401' } },
+      });
     }
     expect(doubleNet.token).toHaveLength(1);
     expect(doubleNet.api).toHaveLength(2);
     expect((doubleReject.runtimeRepo.getState() as VertexUpstreamState).accessToken).toBeNull();
   });
 
-  test('OAuth HTTP non-2xx error returns failover-eligible http UpstreamError with raw bytes and never enters capture', async () => {
+  test('OAuth HTTP non-2xx error returns raw OperationError with parsed body and outbound head and never enters capture', async () => {
     const { model, snapshot, services } = setup();
-    const rawOAuthError = JSON.stringify({
+    const oauthErrorBody = {
       error: 'invalid_grant',
       error_description: 'Token has been expired or revoked.',
-    });
+    };
+    const rawOAuthError = JSON.stringify(oauthErrorBody);
     const captured: HttpCaptureRequest[] = [];
     const capture: HttpCapture = req => {
       captured.push(req);
@@ -625,19 +655,22 @@ describe('vertexUpstreamPlugin', () => {
     expect(token).toHaveLength(1);
     expect(api).toHaveLength(0);
     expect(captured).toHaveLength(0);
-    expect(typeof response['http.dialStartedAt']).toBe('number');
+    expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(403);
+      expect(getHeader(response['outbound.http.head'].value.headers, 'x-google-trace')).toBe('sts-trace-42');
+    }
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
-      expect(response.response.error.kind).toBe('http');
-      if (response.response.error.kind === 'http') {
-        expect(response.response.error.head.status).toBe(403);
-        expect(getHeader(response.response.error.head.headers, 'x-google-trace')).toBe('sts-trace-42');
-        expect(new TextDecoder().decode(response.response.error.body)).toBe(rawOAuthError);
-      }
+      expect(response.response.error).toEqual({
+        kind: 'raw',
+        body: { kind: 'json', value: oauthErrorBody },
+      });
     }
   });
 
-  test('OAuth failover transport errors return transport UpstreamError while abort, config error, and bad JSON rethrow', async () => {
+  test('OAuth failover transport and caller abort return value outcomes while config error and bad JSON rethrow', async () => {
     const transportErr = new HttpTransportError(new Error('tcp dial refused'));
     const transportSetup = setup();
     const transportRes = await runPipeline(
@@ -645,11 +678,9 @@ describe('vertexUpstreamPlugin', () => {
       { upstream: transportSetup.snapshot(), model: transportSetup.model('gemini-2.5-pro'), payload: GEMINI_BODY },
       transportSetup.services(async () => { throw transportErr; }),
     );
-    expect(typeof transportRes.response['http.dialStartedAt']).toBe('number');
-    expect(transportRes.response.response.ok).toBe(false);
-    if (!transportRes.response.response.ok) {
-      expect(transportRes.response.response.error).toEqual({ kind: 'transport', error: transportErr });
-    }
+    expect(typeof transportRes.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(transportRes.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: transportErr }));
+    expect(transportRes.response.response).toEqual(err({ kind: 'transport', error: transportErr }));
 
     const configSetup = setup();
     const configErr = new NonFailoverConfigError('invalid proxy config');
@@ -663,12 +694,15 @@ describe('vertexUpstreamPlugin', () => {
     const controller = new AbortController();
     const abortReason = new DOMException('client cancelled', 'AbortError');
     controller.abort(abortReason);
-    await expect(runPipeline(
+    const abortRes = await runPipeline(
       vertexPipelines.geminiGenerateContentCountTokens,
       { upstream: abortSetup.snapshot(), model: abortSetup.model('gemini-2.5-pro'), payload: GEMINI_BODY },
       abortSetup.services(async () => jsonResponse({ totalTokens: 1 })),
       { signal: controller.signal },
-    )).rejects.toBe(abortReason);
+    );
+    expect(abortRes.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(abortRes.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
+    expect(abortRes.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
 
     const badJsonSetup = setup();
     const { fetcher: badJsonFetcher } = recordingFetcher(
@@ -724,7 +758,7 @@ describe('vertexUpstreamPlugin', () => {
     expect(api[0]!.headers.get('authorization')).toBe('Bearer ya29.token-1');
   });
 
-  test('mid-flight caller abort rejects immediately without aborting a concurrent caller sharing the OAuth flight', async () => {
+  test('mid-flight caller abort returns aborted outcome immediately without aborting a concurrent caller sharing the OAuth flight', async () => {
     const { model, snapshot, services } = setup();
     let releaseOAuth!: () => void;
     const oauthGate = new Promise<void>(resolve => { releaseOAuth = resolve; });
@@ -761,7 +795,10 @@ describe('vertexUpstreamPlugin', () => {
     controllerA.abort(abortReason);
     releaseOAuth();
 
-    await expect(callA).rejects.toBe(abortReason);
+    const resultA = await callA;
+    expect(resultA.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(resultA.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
+    expect(resultA.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
     const resultB = await callB;
     expect(resultB.response.response.ok).toBe(true);
     expect(token).toHaveLength(1);
@@ -769,15 +806,51 @@ describe('vertexUpstreamPlugin', () => {
     expect(api[0]!.headers.get('authorization')).toBe('Bearer ya29.shared-1');
   });
 
+  test('caller abort during 401 invalidation returns aborted outcome without starting a retry', async () => {
+    const staleState: VertexUpstreamState = {
+      accessToken: { token: 'ya29.stale-abort-invalidate', expiresAt: Date.now() + 3_600_000 },
+    };
+    const { model, snapshot, runtimeRepo } = setup({ initialState: staleState });
+    const controller = new AbortController();
+    const abortReason = new DOMException('aborted during invalidate', 'AbortError');
+    const { fetcher, api, token } = recordingFetcher(() => new Response('{"error":"expired"}', { status: 401 }));
+
+    const services = stubUpstreamServices({
+      http: { fetcher: () => fetcher },
+      repo: stubUpstreamRuntimeRepo({
+        upstreams: {
+          ...runtimeRepo.repo.upstreams,
+          saveState: async (id, mutate) => {
+            controller.abort(abortReason);
+            await runtimeRepo.repo.upstreams.saveState(id, mutate);
+          },
+        },
+      }),
+    });
+
+    const { response } = await runPipeline(
+      vertexPipelines.geminiGenerateContentCountTokens,
+      { upstream: snapshot(), model: model('gemini-2.5-pro'), payload: GEMINI_BODY },
+      services,
+      { signal: controller.signal },
+    );
+
+    expect(api).toHaveLength(1);
+    expect(token).toHaveLength(0);
+    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
+    expect(response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
+  });
+
   test('OAuth failure during a cached-token 401 retry cleanly short-circuits with the Google error', async () => {
     const staleState: VertexUpstreamState = {
       accessToken: { token: 'ya29.stale-retry-fail', expiresAt: Date.now() + 3_600_000 },
     };
     const { model, snapshot, services, runtimeRepo } = setup({ initialState: staleState });
-    const oauthOutageBody = JSON.stringify({ error: 'temporarily_unavailable' });
+    const oauthOutageBody = { error: 'temporarily_unavailable' };
     const { fetcher, api, token } = recordingFetcher(
       () => new Response('{"error":"expired"}', { status: 401 }),
-      () => new Response(oauthOutageBody, {
+      () => new Response(JSON.stringify(oauthOutageBody), {
         status: 503,
         headers: { 'content-type': 'application/json', 'retry-after': '15' },
       }),
@@ -792,11 +865,18 @@ describe('vertexUpstreamPlugin', () => {
     expect(api).toHaveLength(1);
     expect(token).toHaveLength(1);
     expect((runtimeRepo.getState() as VertexUpstreamState).accessToken).toBeNull();
+    expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(503);
+      expect(getHeader(response['outbound.http.head'].value.headers, 'retry-after')).toBe('15');
+    }
     expect(response.response.ok).toBe(false);
-    if (!response.response.ok && response.response.error.kind === 'http') {
-      expect(response.response.error.head.status).toBe(503);
-      expect(getHeader(response.response.error.head.headers, 'retry-after')).toBe('15');
-      expect(new TextDecoder().decode(response.response.error.body)).toBe(oauthOutageBody);
+    if (!response.response.ok) {
+      expect(response.response.error).toEqual({
+        kind: 'raw',
+        body: { kind: 'json', value: oauthOutageBody },
+      });
     }
   });
 
@@ -828,14 +908,16 @@ describe('vertexUpstreamPlugin', () => {
     expect(token).toHaveLength(0);
     expect(api).toHaveLength(2);
     expect((runtimeRepo.getState() as VertexUpstreamState).accessToken?.token).toBe('ya29.valid-cached');
+    expect(first.response['outbound.http.head'].ok).toBe(true);
+    if (first.response['outbound.http.head'].ok) {
+      expect(first.response['outbound.http.head'].value.status).toBe(403);
+    }
     expect(first.response.response.ok).toBe(false);
-    if (!first.response.response.ok && first.response.response.error.kind === 'http') {
-      expect(first.response.response.error.head.status).toBe(403);
+    expect(second.response['outbound.http.head'].ok).toBe(true);
+    if (second.response['outbound.http.head'].ok) {
+      expect(second.response['outbound.http.head'].value.status).toBe(429);
+      expect(getHeader(second.response['outbound.http.head'].value.headers, 'retry-after')).toBe('30');
     }
     expect(second.response.response.ok).toBe(false);
-    if (!second.response.response.ok && second.response.response.error.kind === 'http') {
-      expect(second.response.response.error.head.status).toBe(429);
-      expect(getHeader(second.response.response.error.head.headers, 'retry-after')).toBe('30');
-    }
   });
 });

@@ -1,6 +1,10 @@
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
-import { renderUpstreamErrorResponse } from '../../../common/lib/errors.ts';
 import {
+  renderOperationErrorResponse,
+  type RenderedHttpError,
+} from '../../../common/lib/errors.ts';
+import {
+  isAbortedUpstreamStreamError,
   jsonResponseHeaders,
   sseHttpBody,
   sseResponseHeaders,
@@ -8,7 +12,10 @@ import {
   wrapSseStream,
 } from '../../../common/lib/http-encode.ts';
 import { gatewayHttpSpaces, type GatewayServices } from '../../../common/space.ts';
-import { collectStream, type StreamCollector } from '../../common/lib/collect.ts';
+import {
+  collectStream,
+  type StreamCollector,
+} from '../../common/index.ts';
 import {
   internalOpenAIResponsesErrorPayload,
   openAIResponsesErrorHttpStatus,
@@ -38,10 +45,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  jsonUpstreamError,
-  type HttpResponseHead,
-} from '@floway-dev/upstream';
+import type { HttpResponseHead } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
@@ -66,9 +70,11 @@ const errorEventWithoutSequence = (
   return body;
 };
 
-// Always returns `continue` from `push` so `collectStream` drains through
-// native `{ done: true }` and egress metering/performance settle cleanly
-// before host teardown abort.
+const renderedJsonError = (status: number, value: unknown): RenderedHttpError => ({
+  head: { status, headers: [['content-type', 'application/json']] },
+  body: { kind: 'json', value },
+});
+
 const createOpenAIResponsesCollector = (
   dump: GatewayServices['dump'],
 ): StreamCollector<OpenAIResponsesStreamEventEx, OpenAIResponsesResultEx> => {
@@ -97,8 +103,7 @@ const createOpenAIResponsesCollector = (
           dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
           return {
             kind: 'error',
-            error: jsonUpstreamError(
-              'http',
+            error: renderedJsonError(
               openAIResponsesErrorHttpStatus(errorEvent),
               errorEventWithoutSequence(errorEvent),
             ),
@@ -114,8 +119,7 @@ const createOpenAIResponsesCollector = (
         dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
         return {
           kind: 'error',
-          error: jsonUpstreamError(
-            'http',
+          error: renderedJsonError(
             openAIResponsesErrorHttpStatus(errorEvent),
             errorEventWithoutSequence(errorEvent),
           ),
@@ -126,7 +130,7 @@ const createOpenAIResponsesCollector = (
       dump?.failed(missingError);
       return {
         kind: 'error',
-        error: jsonUpstreamError('http', 502, internalOpenAIResponsesErrorPayload(missingError)),
+        error: renderedJsonError(502, internalOpenAIResponsesErrorPayload(missingError)),
       };
     },
   };
@@ -143,59 +147,65 @@ export const encodeOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
-    consumes: ['response'],
+    consumes: ['response', 'outbound.http.head'],
     provides: {
-      'http.head': required,
-      'http.body': required,
+      'inbound.http.head': required,
+      'inbound.http.body': required,
     },
   },
   execute: async (req, scope) => {
     const { delivery, ...nextReq } = req;
     const res = await scope.next(nextReq);
-    const { response, ...rest } = res;
+    const { response, 'outbound.http.head': headResult, ...rest } = res;
 
     if (!response.ok) {
-      const rendered = renderUpstreamErrorResponse(response.error, {
+      const rendered = renderOperationErrorResponse(headResult, response.error, {
         wrapNonJson: wrapNonJsonOpenAIResponsesError,
       });
       return {
         ...rest,
-        'http.head': rendered.head,
-        'http.body': rendered.body,
+        'inbound.http.head': rendered.head,
+        'inbound.http.body': rendered.body,
       };
     }
 
-    const { head: upstreamHead, value: stream } = response.value;
+    if (!headResult.ok) {
+      throw new Error('gateway:openai-responses:encode-http: successful response arrived without outbound.http.head');
+    }
+
+    const upstreamHead = headResult.value;
+    const stream = response.value;
 
     if (!delivery.stream) {
       const collected = await collectStream(
         scope,
         stream,
         createOpenAIResponsesCollector(scope.services.dump),
-        streamErr => {
-          const error = upstreamStreamErrorToError(streamErr);
-          scope.services.dump?.failed(error);
-          return jsonUpstreamError('http', 502, internalOpenAIResponsesErrorPayload(error));
+        (streamError): RenderedHttpError => {
+          if (isAbortedUpstreamStreamError(streamError) || scope.signal.aborted) {
+            return { head: { status: 499, headers: [] }, body: { kind: 'none' } };
+          }
+          const cause = upstreamStreamErrorToError(streamError);
+          scope.services.dump?.failed(cause);
+          return renderedJsonError(502, internalOpenAIResponsesErrorPayload(cause));
         },
       );
       if (!collected.ok) {
-        const rendered = renderUpstreamErrorResponse(collected.error, {
-          wrapNonJson: wrapNonJsonOpenAIResponsesError,
-        });
         return {
           ...rest,
-          'http.head': rendered.head,
-          'http.body': rendered.body,
+          'inbound.http.head': collected.error.head,
+          'inbound.http.body': collected.error.body,
         };
       }
       return {
         ...rest,
-        'http.head': {
+        'inbound.http.head': {
           status: upstreamHead.status,
           headers: buildJsonHeaders(upstreamHead),
         },
-        'http.body': { kind: 'json', value: collected.value },
+        'inbound.http.body': { kind: 'json', value: collected.value },
       };
     }
 
@@ -321,11 +331,11 @@ export const encodeOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.
 
     return {
       ...rest,
-      'http.head': {
+      'inbound.http.head': {
         status: upstreamHead.status,
         headers: buildSseHeaders(upstreamHead),
       },
-      'http.body': sseHttpBody(sseStream),
+      'inbound.http.body': sseHttpBody(sseStream),
     };
   },
 });

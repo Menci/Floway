@@ -1,9 +1,9 @@
 import { SidecarDomain } from './sidecar-codec.ts';
+import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body.ts';
 import { gatewayCoreSpaces, type GatewayServices } from '../../../common/space.ts';
 import { CHAT_BODY_RESPONSE, type ChatTargetApi } from '../space.ts';
 import {
   err,
-  headersFromWebHeaders,
   headersToPlainEntries,
   ok,
   required,
@@ -12,18 +12,25 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
 import {
-  jsonUpstreamError,
-  upstreamOk,
-  type UpstreamError,
-  type UpstreamModel,
-  type UpstreamOk,
-  type UpstreamRequestPayload,
-  type UpstreamSnapshot,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
+  doneFrame,
+  encodeJsonBody,
+  eventFrame,
+  type ProtocolFrame,
+} from '@floway-dev/protocols/common';
+import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  OperationError,
+  OperationErrorResponse,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolError,
+  UpstreamRequestPayload,
+  UpstreamSnapshot,
+  UpstreamStreamError,
+  UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 const translateEdges = Object.freeze({
@@ -83,9 +90,11 @@ export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
 ): (typeof translateEdges)[TargetOp] => translateEdges[targetOp];
 
 export interface TranslationTargetResponse<TargetOp extends ChatTargetApi> {
+  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  readonly 'outbound.http.dialStartedAt'?: number;
   readonly response: Result<
-    UpstreamOk<Stream<UpstreamStreamEvent<TargetOp>, UpstreamStreamError>>,
-    UpstreamError
+    Stream<UpstreamStreamEvent<TargetOp>, UpstreamStreamError>,
+    UpstreamOperationError<TargetOp>
   >;
 }
 
@@ -111,7 +120,7 @@ export interface PairwiseTranslationOptions<
     >
     | TranslateInputError
   >;
-  readonly renderInputError: (error: TranslateInputError) => UpstreamError;
+  readonly renderInputError: (error: TranslateInputError) => OperationErrorResponse<UpstreamProtocolError<SourceOp>>;
   readonly callTarget: (targetPayload: UpstreamRequestPayload<TargetOp>) => Promise<TargetRes>;
 }
 
@@ -119,18 +128,19 @@ export type PairwiseTranslationResponse<
   SourceOp extends ChatTargetApi,
   TargetRes,
 > =
-  | {
+  | OperationErrorResponse<UpstreamProtocolError<SourceOp>>
+  | (Omit<TargetRes, 'response' | 'outbound.http.head'> & {
+    readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
     readonly response: Result<
-      UpstreamOk<Stream<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>>,
-      UpstreamError
-    >;
-  }
-  | (Omit<TargetRes, 'response'> & {
-    readonly response: Result<
-      UpstreamOk<Stream<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>>,
-      UpstreamError
+      Stream<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>,
+      UpstreamOperationError<SourceOp>
     >;
   });
+
+const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly kind: 'protocol' | 'raw' }>): Uint8Array | null =>
+  error.kind === 'protocol'
+    ? encodeJsonBody(error.error)
+    : serializeBufferedHttpResponseBody(error.body);
 
 // Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip directly across
 // a cross-space branch boundary, capturing target-protocol upstream frames and
@@ -154,16 +164,14 @@ export const executePairwiseTranslation = async <
   const trip = await options.translate(options.payload, translateOptions);
   if (trip.type === 'input-error') {
     scope.services.dump?.error('gateway', upstream.id);
-    return {
-      response: err(options.renderInputError(trip)),
-    };
+    return options.renderInputError(trip);
   }
 
   scope.services.dump?.setUpstreamTargetApi(targetApi);
   const targetRes = await options.callTarget(trip.target);
 
   if (targetRes.response.ok) {
-    const { head, value: targetStream, usageModelKey } = targetRes.response.value;
+    const targetStream = targetRes.response.value;
     const translatedStream = transformStream(scope, targetStream, (reader, producer) =>
       (async function* (): AsyncGenerator<Result<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>> {
         let sourceErr: UpstreamStreamError | null = null;
@@ -224,34 +232,57 @@ export const executePairwiseTranslation = async <
 
     return {
       ...targetRes,
-      response: upstreamOk(head, translatedStream, usageModelKey),
+      response: ok(translatedStream),
     };
   }
 
   const upstreamError = targetRes.response.error;
-  if (upstreamError.kind === 'http') {
-    const { status, headers: rawHeaders } = upstreamError.head;
-    const wireLines = headersToPlainEntries(rawHeaders);
+  if (upstreamError.kind === 'transport' || upstreamError.kind === 'aborted') {
+    return {
+      ...targetRes,
+      response: err(upstreamError),
+    };
+  }
+
+  const headResult = targetRes['outbound.http.head'];
+  if (!headResult.ok) {
+    throw new Error(`Invariant broken: ${upstreamError.kind} error arrived without outbound.http.head`);
+  }
+
+  const { status, headers: rawHeaders } = headResult.value;
+  if (targetRes['outbound.http.dialStartedAt'] !== undefined) {
     scope.services.dump?.upstreamApiError({
       status,
-      headers: wireLines,
-      body: upstreamError.body,
+      headers: headersToPlainEntries(rawHeaders),
+      body: dumpBytesForError(upstreamError),
     });
-    const rewritten = trip.error(status, new Headers(wireLines), upstreamError.body);
-    if (rewritten !== undefined) {
-      return {
-        ...targetRes,
-        response: err(jsonUpstreamError(
-          'http',
-          rewritten.status,
-          rewritten.body,
-          headersFromWebHeaders(rewritten.headers),
-        )),
-      };
+
+    const jsonBody = upstreamError.kind === 'protocol'
+      ? upstreamError.error
+      : upstreamError.body.kind === 'json'
+        ? upstreamError.body.value
+        : undefined;
+    if (jsonBody !== undefined) {
+      const rewritten = trip.error(status, jsonBody);
+      if (rewritten !== undefined) {
+        return {
+          ...targetRes,
+          'outbound.http.head': rewritten.status === status
+            ? headResult
+            : ok({ status: rewritten.status, headers: rawHeaders }),
+          response: err({
+            kind: 'protocol',
+            error: rewritten.body as UpstreamProtocolError<SourceOp>,
+          }),
+        };
+      }
     }
   }
+
   return {
     ...targetRes,
-    response: err(upstreamError),
+    response: err(upstreamError.kind === 'raw'
+      ? upstreamError
+      : { kind: 'raw', body: { kind: 'json', value: upstreamError.error } }),
   };
 };

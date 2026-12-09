@@ -8,21 +8,25 @@ import type {
   GatewayServices,
   ModelRoutedUpstreamOp,
 } from '../space.ts';
-import { defineSpace, err, required, type Step } from '@floway-dev/pipeline';
+import { defineSpace, required, type Step } from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
-import { UPSTREAM_OP_SLUG, type UpstreamError } from '@floway-dev/upstream';
+import {
+  UPSTREAM_OP_SLUG,
+  type OperationErrorResponse,
+  type UpstreamProtocolError,
+} from '@floway-dev/upstream';
 
-export interface ResolveCandidatesStageOptions {
+export interface ResolveCandidatesStageOptions<Op extends ModelRoutedUpstreamOp = ModelRoutedUpstreamOp> {
   readonly name?: string;
   readonly kind: ModelKind;
   readonly supports?: (candidate: GatewayModelCandidate) => boolean;
-  readonly missingModelError: (modelId: string) => UpstreamError;
-  readonly unsupportedModelError: (modelId: string) => UpstreamError;
+  readonly missingModelError: (modelId: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
+  readonly unsupportedModelError: (modelId: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
 }
 
 export const createResolveCandidatesStage = <Op extends ModelRoutedUpstreamOp>(
   op: Op,
-  options: ResolveCandidatesStageOptions,
+  options: ResolveCandidatesStageOptions<Op>,
 ): Step<GatewayCoreModelRoutedBaseRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
   const space = defineSpace<
     GatewayCoreModelRoutedBaseRequest<Op>,
@@ -39,6 +43,7 @@ export const createResolveCandidatesStage = <Op extends ModelRoutedUpstreamOp>(
       provides: { candidates: required },
     },
     shortCircuit: {
+      'outbound.http.head': required,
       response: required,
     },
     execute: async (req, scope) => {
@@ -60,12 +65,9 @@ export const createResolveCandidatesStage = <Op extends ModelRoutedUpstreamOp>(
 
       if (viable.length === 0) {
         scope.services.dump?.error('gateway');
-        const error = sawModel
+        return sawModel
           ? options.unsupportedModelError(modelId)
           : options.missingModelError(modelId);
-        return {
-          response: err(error),
-        };
       }
 
       return await scope.next({

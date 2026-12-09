@@ -2,21 +2,23 @@ import type { GatewayServices } from '../../../common/index.ts';
 import { defineSpace, type HttpHeaders, type Result } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type {
-  UpstreamError,
-  UpstreamOk,
+  HttpResponseHead,
+  HttpTransportFailure,
+  UpstreamOperationError,
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 export interface OpenAIResponsesWebSocketEdgeRequest {
-  'http.headers': HttpHeaders;
+  'inbound.http.headers': HttpHeaders;
   modelId: string;
   payload: CanonicalOpenAIResponsesPayload;
-  'ws.responseId': string;
-  'ws.sessionId': string;
+  'inbound.ws.responseId': string;
+  'inbound.ws.sessionId': string;
 }
 
 export interface OpenAIResponsesWebSocketEdgeResponse {
-  response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiResponses'>>, UpstreamError>;
+  response: Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>;
+  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
 }
 
 export const openaiResponsesWebSocketEdgeSpace = defineSpace<

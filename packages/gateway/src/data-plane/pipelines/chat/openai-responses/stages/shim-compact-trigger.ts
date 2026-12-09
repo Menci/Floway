@@ -1,4 +1,5 @@
 import { gatewayCoreSpaces } from '../../../common/space.ts';
+import { CHAT_BODY_RESPONSE } from '../../common/space.ts';
 import {
   collectSummaryTurnFromStream,
   containsCompactionTrigger,
@@ -8,9 +9,13 @@ import {
   syntheticStreamFromResult,
 } from '../lib/compact.ts';
 import { openaiResponsesTarget } from '../space.ts';
-import { err, required } from '@floway-dev/pipeline';
+import { ok, required, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesResultEx } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, upstreamOk, type HttpResponseHead } from '@floway-dev/upstream';
+import {
+  hasFlag,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+} from '@floway-dev/upstream';
 
 // Mounted inside `openaiResponsesBody`: unconditionally expands portable
 // gateway-owned compaction containers, and handles `compaction_trigger`
@@ -27,16 +32,10 @@ export const compactTriggerShimStage = gatewayCoreSpaces.openaiResponses.stage.s
     },
   },
   response: {
-    needs: {
-      response: required,
-    },
-    provides: {
-      response: required,
-    },
+    needs: CHAT_BODY_RESPONSE,
+    provides: CHAT_BODY_RESPONSE,
   },
-  shortCircuit: {
-    response: required,
-  },
+  shortCircuit: CHAT_BODY_RESPONSE,
   execute: async (req, scope) => {
     const expanded = expandShimCompactionItems(req.payload);
     const expandedReq = expanded === req.payload ? req : { ...req, payload: expanded };
@@ -57,16 +56,14 @@ export const compactTriggerShimStage = gatewayCoreSpaces.openaiResponses.stage.s
         runGenerate: payload => scope.next({ ...expandedReq, payload }),
       });
       if (simulated.kind === 'error') {
-        return {
-          response: err(simulated.error),
-        };
+        return simulated.outcome;
       }
       return {
-        response: upstreamOk(
-          simulated.head,
-          syntheticStreamFromResult(scope, simulated.result),
-          simulated.usageModelKey,
-        ),
+        'outbound.http.head': simulated.head,
+        ...(simulated.dialStartedAt !== undefined
+          ? { 'outbound.http.dialStartedAt': simulated.dialStartedAt }
+          : {}),
+        response: ok(syntheticStreamFromResult(scope, simulated.result)),
       };
     }
 
@@ -75,17 +72,23 @@ export const compactTriggerShimStage = gatewayCoreSpaces.openaiResponses.stage.s
     }
 
     const nativeCall = scope.next(expandedReq);
-    let nativeHead: HttpResponseHead;
-    let nativeUsageModelKey: string | undefined;
+    let nativeHead: Result<HttpResponseHead, HttpTransportFailure>;
+    let nativeDialStartedAt: number | undefined;
     let nativeResponse: OpenAIResponsesResultEx;
     try {
       const nativeRes = await nativeCall;
       if (!nativeRes.response.ok) {
-        return { response: nativeRes.response };
+        return {
+          'outbound.http.head': nativeRes['outbound.http.head'],
+          ...(nativeRes['outbound.http.dialStartedAt'] !== undefined
+            ? { 'outbound.http.dialStartedAt': nativeRes['outbound.http.dialStartedAt'] }
+            : {}),
+          response: nativeRes.response,
+        };
       }
-      nativeHead = nativeRes.response.value.head;
-      nativeUsageModelKey = nativeRes.response.value.usageModelKey;
-      nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.response.value.value).then(t => t.response);
+      nativeHead = nativeRes['outbound.http.head'];
+      nativeDialStartedAt = nativeRes['outbound.http.dialStartedAt'];
+      nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.response.value).then(t => t.response);
     } finally {
       scope.cancel(nativeCall);
     }
@@ -96,14 +99,14 @@ export const compactTriggerShimStage = gatewayCoreSpaces.openaiResponses.stage.s
       runReplay: payload => scope.next({ ...expandedReq, payload }),
     });
     if (decrypted.kind === 'error') {
-      return { response: err(decrypted.error) };
+      return decrypted.outcome;
     }
     return {
-      response: upstreamOk(
-        nativeHead,
-        syntheticStreamFromResult(scope, decrypted.result),
-        nativeUsageModelKey,
-      ),
+      'outbound.http.head': nativeHead,
+      ...(nativeDialStartedAt !== undefined
+        ? { 'outbound.http.dialStartedAt': nativeDialStartedAt }
+        : {}),
+      response: ok(syntheticStreamFromResult(scope, decrypted.result)),
     };
   },
 });

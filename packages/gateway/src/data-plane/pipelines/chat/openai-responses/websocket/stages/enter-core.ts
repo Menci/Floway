@@ -8,7 +8,7 @@ import { required } from '@floway-dev/pipeline';
 export const enterWebSocketCoreStage = openaiResponsesWebSocketEdgeSpace.stage.branch({
   name: 'gateway:openai-responses-websocket:enter-core',
   request: {
-    'http.headers': required,
+    'inbound.http.headers': required,
     modelId: required,
     payload: required,
   },

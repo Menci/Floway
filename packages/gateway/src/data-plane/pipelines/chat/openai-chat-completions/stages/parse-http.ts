@@ -1,23 +1,23 @@
-import {
-  gatewayHttpSpaces,
-  openaiApiErrorPayload,
-  type OpenAIApiErrorExtra,
-} from '../../../common/index.ts';
+import { gatewayHttpSpaces } from '../../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import {
+  isJsonObject,
+  openaiErrorBody,
+  type OpenAIErrorExtra,
+} from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
 const badRequestResponse = (
   message: string,
-  extra?: OpenAIApiErrorExtra,
+  extra?: OpenAIErrorExtra,
 ) => ({
-  'http.head': {
+  'inbound.http.head': {
     status: 400,
     headers: [['content-type', 'application/json']] as const,
   },
-  'http.body': {
+  'inbound.http.body': {
     kind: 'json' as const,
-    value: openaiApiErrorPayload(message, 'invalid_request_error', extra),
+    value: openaiErrorBody(message, 'invalid_request_error', extra),
   },
 });
 
@@ -25,11 +25,11 @@ export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatC
   name: 'gateway:openai-chat-completions:parse-http',
   request: {
     needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.body': required,
+      'inbound.http.url': required,
+      'inbound.http.method': required,
+      'inbound.http.body': required,
     },
-    consumes: ['http.url', 'http.method', 'http.body'],
+    consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
       delivery: required,
       modelId: required,
@@ -37,14 +37,14 @@ export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatC
     },
   },
   shortCircuit: {
-    'http.head': required,
-    'http.body': required,
+    'inbound.http.head': required,
+    'inbound.http.body': required,
   },
   execute: async (req, scope) => {
     const {
-      'http.url': _url,
-      'http.method': _method,
-      'http.body': rawBody,
+      'inbound.http.url': _url,
+      'inbound.http.method': _method,
+      'inbound.http.body': rawBody,
       ...rest
     } = req;
 

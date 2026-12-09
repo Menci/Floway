@@ -12,13 +12,23 @@ import {
   readChatGPTUpstreamState,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
-import { getHeader, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import {
-  jsonUpstreamError,
-  type UpstreamError,
-  type UpstreamSnapshot,
-  type UpstreamStateRepo,
+  err,
+  getHeader,
+  ok,
+  type Err,
+  type HttpHeaderEntry,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
+import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
+import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  OperationError,
+  UpstreamSnapshot,
+  UpstreamStateRepo,
 } from '@floway-dev/upstream';
 
 export interface ChatGPTActiveAccount {
@@ -291,22 +301,16 @@ export const buildCodexWireHeaders = (args: {
   return headers;
 };
 
-const textDecoder = new TextDecoder();
+export interface ChatGPTShortCircuitOutcome {
+  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  readonly 'outbound.http.dialStartedAt'?: number;
+  readonly response: Err<OperationError<OpenAIErrorBody>>;
+}
 
-// Parses both `{ error: "<code-string>" }` and `{ error: { code, message } }`
-// shapes (plus top-level `.detail` and raw-text fallback) from raw 401 bytes.
-export const parseChatGPTUpstreamError = (
-  body: Uint8Array,
+const extractChatGPTErrorFromJson = (
+  value: unknown,
 ): { readonly code: string | null; readonly message: string } => {
-  if (body.byteLength === 0) return { code: null, message: '' };
-  const rawText = textDecoder.decode(body);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return { code: null, message: rawText.slice(0, 256) };
-  }
-  const root = isObject(parsed) ? parsed : null;
+  const root = isObject(value) ? value : null;
   let code: string | null = null;
   let nestedMessage: string | null = null;
   if (typeof root?.error === 'string') {
@@ -314,19 +318,53 @@ export const parseChatGPTUpstreamError = (
   } else if (isObject(root?.error)) {
     if (typeof root.error.code === 'string') code = root.error.code;
     if (typeof root.error.message === 'string') nestedMessage = root.error.message;
+  } else if (root?.type === 'error') {
+    if (typeof root.code === 'string') code = root.code;
+    if (typeof root.message === 'string') nestedMessage = root.message;
   }
   const detail = typeof root?.detail === 'string' ? root.detail : null;
-  const message = nestedMessage ?? detail ?? code ?? rawText.slice(0, 256);
+  const fallback = JSON.stringify(value) ?? '';
+  const message = nestedMessage ?? detail ?? code ?? fallback.slice(0, 256);
   return { code, message };
 };
 
-export const chatgptSynthetic503 = (message: string): UpstreamError =>
-  jsonUpstreamError('http', 503, { error: { type: 'chatgpt_upstream_unavailable', message } });
+// Parses both `{ error: "<code-string>" }` and `{ error: { code, message } }`
+// shapes (plus flat error objects, top-level `.detail`, and raw-text fallback)
+// from a decoded OperationError.
+export const parseChatGPTUpstreamError = (
+  error: OperationError<unknown>,
+): { readonly code: string | null; readonly message: string } => {
+  switch (error.kind) {
+  case 'protocol':
+    return extractChatGPTErrorFromJson(error.error);
+  case 'raw':
+    if (error.body.kind === 'none') return { code: null, message: '' };
+    if (error.body.kind === 'text') return { code: null, message: error.body.text.slice(0, 256) };
+    return extractChatGPTErrorFromJson(error.body.value);
+  case 'transport':
+    return { code: null, message: error.error.message };
+  case 'aborted':
+    return { code: null, message: '' };
+  }
+};
 
-export const chatgptImageUnavailableError = (): UpstreamError =>
-  jsonUpstreamError('http', 403, {
+export const chatgptSynthetic503 = (message: string): ChatGPTShortCircuitOutcome => ({
+  'outbound.http.head': ok({ status: 503, headers: [] }),
+  response: err({
+    kind: 'protocol',
+    error: { error: { type: 'chatgpt_upstream_unavailable', message } },
+  }),
+});
+
+export const chatgptImageUnavailableError = (): ChatGPTShortCircuitOutcome => ({
+  'outbound.http.head': ok({ status: 403, headers: [] }),
+  response: err({
+    kind: 'protocol',
     error: {
-      type: 'image_tools_unavailable',
-      message: 'ChatGPT Free accounts do not provide Codex image tools.',
+      error: {
+        type: 'image_tools_unavailable',
+        message: 'ChatGPT Free accounts do not provide Codex image tools.',
+      },
     },
-  });
+  }),
+});

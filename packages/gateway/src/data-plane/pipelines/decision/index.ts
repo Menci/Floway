@@ -12,12 +12,12 @@ import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   localApiError,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../common/index.ts';
 import {
   compile,
@@ -33,7 +33,7 @@ const encodeDecisionHttpStage = createEncodeScalarHttpStage('decision', {
 export const createDecisionEntry = (
   sourceProtocol: DecisionProtocol,
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = decisionCoreSpace.compose(`gateway:decision:${sourceProtocol}:core`, {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
@@ -56,8 +56,8 @@ export const createDecisionEntry = (
   });
 
   return compile(gatewayHttpSpaces.decision.compose(`gateway:decision:${sourceProtocol}:http`, {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       createParseDecisionHttpStage(sourceProtocol),
       encodeDecisionHttpStage,

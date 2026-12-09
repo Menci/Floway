@@ -1,6 +1,7 @@
 import { err, ok, type Result } from '@floway-dev/pipeline';
-import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
-import { jsonUpstreamError, type UpstreamError, type UpstreamModel } from '@floway-dev/upstream';
+import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
+import { FAST_SERVICE_TIER, isFastServiceTier, type OpenAIErrorBody } from '@floway-dev/protocols/common';
+import type { HttpResponseHead, OperationError, UpstreamModel } from '@floway-dev/upstream';
 
 export interface KimiCodeUpstreamData {
   standardModelId?: string;
@@ -14,6 +15,11 @@ export interface KimiCodeModelSelection {
   readonly lane: KimiCodeLane;
 }
 
+export interface KimiCodeSelectionRejection<TProtocolError> {
+  readonly 'outbound.http.head': Result<HttpResponseHead, never>;
+  readonly response: Result<never, OperationError<TProtocolError>>;
+}
+
 export const selectKimiCodeModel = (
   model: UpstreamModel,
   fast: boolean,
@@ -23,28 +29,34 @@ export const selectKimiCodeModel = (
   return lanes.standardModelId === undefined ? undefined : { modelId: lanes.standardModelId, lane: 'standard' };
 };
 
-const fastModeRequiredError = (model: UpstreamModel, field: 'service_tier' | 'speed'): UpstreamError =>
-  jsonUpstreamError('rejected', 400, {
-    ...(field === 'speed' ? { type: 'error' } : {}),
-    error: {
-      type: 'invalid_request_error',
-      message: `'${model.id}' is only available with fast mode selected; set \`${field}: "${field === 'speed' ? 'fast' : FAST_SERVICE_TIER}"\`.`,
-    },
-  });
+const badRequest = <TProtocolError>(error: TProtocolError): KimiCodeSelectionRejection<TProtocolError> => ({
+  'outbound.http.head': ok({ status: 400, headers: [] }),
+  response: err({ kind: 'protocol', error }),
+});
+
+const fastModeRequiredMessage = (model: UpstreamModel, field: 'service_tier' | 'speed'): string =>
+  `'${model.id}' is only available with fast mode selected; set \`${field}: "${field === 'speed' ? 'fast' : FAST_SERVICE_TIER}"\`.`;
 
 export const selectKimiCodeOpenAIModel = (
   model: UpstreamModel,
   serviceTier: string | null | undefined,
-): Result<KimiCodeModelSelection, UpstreamError> => {
+): Result<KimiCodeModelSelection, KimiCodeSelectionRejection<OpenAIErrorBody>> => {
   const selection = selectKimiCodeModel(model, isFastServiceTier(serviceTier));
-  if (selection === undefined) return err(fastModeRequiredError(model, 'service_tier'));
+  if (selection === undefined) {
+    return err(badRequest<OpenAIErrorBody>({
+      error: {
+        type: 'invalid_request_error',
+        message: fastModeRequiredMessage(model, 'service_tier'),
+      },
+    }));
+  }
   return ok(selection);
 };
 
 export const selectKimiCodeMessagesModel = (
   model: UpstreamModel,
   speed: unknown,
-): Result<KimiCodeModelSelection, UpstreamError> => {
+): Result<KimiCodeModelSelection, KimiCodeSelectionRejection<AnthropicErrorBody>> => {
   // Anthropic generally rejects fast requests on unsupported models, with a
   // documented exception. We reject them here; OpenAI permits a standard-speed
   // response carrying the selected tier.
@@ -52,7 +64,7 @@ export const selectKimiCodeMessagesModel = (
   // https://developers.openai.com/api/docs/guides/priority-processing
   const selection = selectKimiCodeModel(model, speed === 'fast');
   if (speed === 'fast' && selection?.lane !== 'fast') {
-    return err(jsonUpstreamError('rejected', 400, {
+    return err(badRequest<AnthropicErrorBody>({
       type: 'error',
       error: {
         type: 'invalid_request_error',
@@ -60,6 +72,14 @@ export const selectKimiCodeMessagesModel = (
       },
     }));
   }
-  if (selection === undefined) return err(fastModeRequiredError(model, 'speed'));
+  if (selection === undefined) {
+    return err(badRequest<AnthropicErrorBody>({
+      type: 'error',
+      error: {
+        type: 'invalid_request_error',
+        message: fastModeRequiredMessage(model, 'speed'),
+      },
+    }));
+  }
   return ok(selection);
 };

@@ -31,11 +31,11 @@ import {
   gatewayCoreSpaces,
   gatewayHttpBaseSpace,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -105,9 +105,9 @@ export interface CreateGeminiGenerateContentEntriesDeps extends CreateGeminiGene
 }
 
 export interface GeminiGenerateContentEntries {
-  readonly action: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
-  readonly generate: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
-  readonly countTokens: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
+  readonly action: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
+  readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
+  readonly countTokens: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
@@ -137,8 +137,8 @@ export const createGeminiGenerateContentEntries = (
   });
 
   const generatePipeline = gatewayHttpSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseGeminiGenerateContentHttpStage,
       encodeGeminiGenerateContentHttpStage,
@@ -149,8 +149,8 @@ export const createGeminiGenerateContentEntries = (
   const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline({ plugins: deps.plugins });
 
   const actionRouterPipeline = gatewayHttpBaseSpace.compose('gateway:gemini-generate-content:action', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       routeGeminiGenerateContentActionStage.to({
         generate: generatePipeline,

@@ -1,5 +1,5 @@
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 const ERROR_HTTP_STATUS = new Map<string, number>([
@@ -40,7 +40,7 @@ export const openAIResponsesErrorHttpStatus = (
   return 502;
 };
 
-export const internalOpenAIResponsesErrorPayload = (error: unknown): Record<string, unknown> => {
+export const internalOpenAIResponsesErrorPayload = (error: unknown): OpenAIErrorBody => {
   const debug = toInternalDebugError(error);
   return {
     error: {

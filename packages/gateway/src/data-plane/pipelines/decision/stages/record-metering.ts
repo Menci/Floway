@@ -23,20 +23,21 @@ export const recordDecisionMeteringStage = decisionCoreSpace.stage.step({
   response: {
     needs: {
       response: required,
-      'http.dialStartedAt': optional,
+      'outbound.http.head': required,
+      'outbound.http.dialStartedAt': optional,
+      model: optional,
       decisionUsage: optional,
     },
-    consumes: ['http.dialStartedAt', 'decisionUsage'],
+    consumes: ['model', 'decisionUsage'],
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { 'http.dialStartedAt': _dialStartedAt, decisionUsage, ...rest } = res;
+    const { model: resModel, decisionUsage, ...rest } = res;
+    const effectiveModel = resModel ?? req.model;
 
     const entries: UsageEntry[] = [];
     if (decisionUsage !== undefined) {
-      const usageModelKey = decisionUsage.usageModelKey
-        ?? (res.response.ok ? res.response.value.usageModelKey : undefined);
-      const identity = telemetryIdentity(req.upstream, req.model, usageModelKey);
+      const identity = telemetryIdentity(req.upstream, effectiveModel);
       entries.push(
         decisionUsage.tokens === null
           ? requestOnlyUsageEntry(identity)
@@ -47,6 +48,7 @@ export const recordDecisionMeteringStage = decisionCoreSpace.stage.step({
     recordScalarMetering(scope, {
       telemetry: performanceTelemetry(req.upstream, req.model, 'decision', scope.services),
       response: res.response,
+      dialStartedAt: res['outbound.http.dialStartedAt'],
       entries,
       finishedAt: performance.now(),
     });

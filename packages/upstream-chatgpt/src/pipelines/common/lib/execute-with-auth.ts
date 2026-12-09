@@ -4,6 +4,7 @@ import {
   parseChatGPTUpstreamError,
   readChatGPTActiveAccount,
   type ChatGPTActiveAccount,
+  type ChatGPTShortCircuitOutcome,
 } from './codex-request.ts';
 import {
   acquireChatGPTAccessTokenLease,
@@ -27,14 +28,13 @@ import {
   type ChatGPTAccessTokenEntry,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
-import { isFailoverTransportError } from '@floway-dev/http';
+import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
   err,
   headersToPlainEntries,
   ok,
   secret,
   setHeader,
-  type Err,
   type HttpHeaders,
   type Result,
   type Secret,
@@ -42,12 +42,13 @@ import {
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
+  abortedHttpTransportFailure,
+  abortedOperationError,
   isOAuthTokenRateLimitError,
-  responseHeadOf,
   type HttpResponseHead,
+  type HttpTransportFailure,
   type OAuthDetach,
-  type UpstreamError,
-  type UpstreamOk,
+  type OperationError,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -59,9 +60,12 @@ export interface ChatGPTPreparedHttpRequest {
   readonly body: HttpRequestBody;
 }
 
-export interface ExecuteWithChatGPTAuthOptions<
-  TChildRes extends { readonly response: Result<UpstreamOk<unknown>, UpstreamError> },
-> {
+export interface ChatGPTChildResponse {
+  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  readonly response: Result<unknown, OperationError<unknown>>;
+}
+
+export interface ExecuteWithChatGPTAuthOptions<TChildRes extends ChatGPTChildResponse> {
   readonly upstream: UpstreamSnapshot;
   readonly checkImagePlan?: boolean;
   readonly buildRequest: (activeAccount: ChatGPTActiveAccount) => ChatGPTPreparedHttpRequest;
@@ -99,13 +103,20 @@ const unusableAccessOnlyReason = (account: ChatGPTAccountCredential): string | n
 // 3. Proxy-routed OAuth token lease via `resolveOAuthAccessToken` (no dump/TTFT leakage).
 // 4. 3-way 401 handling (access-only verbatim, `token_invalidated` -> 503, 1x refresh retry).
 // 5. Uniform `when-present` detached `x-codex-*` quota observation on 2xx/429.
-export const executeWithChatGPTAuth = async <
-  TChildRes extends { readonly response: Result<UpstreamOk<unknown>, UpstreamError> },
->(
+export const executeWithChatGPTAuth = async <TChildRes extends ChatGPTChildResponse>(
   options: ExecuteWithChatGPTAuthOptions<TChildRes>,
-): Promise<TChildRes | { readonly response: Err<UpstreamError> }> => {
+): Promise<TChildRes | ChatGPTShortCircuitOutcome> => {
   const { upstream, scope } = options;
   const upstreamsRepo = scope.services.repo.upstreams;
+
+  const abortedOutcome = (reason?: unknown): ChatGPTShortCircuitOutcome => ({
+    'outbound.http.head': err(abortedHttpTransportFailure(scope.signal, reason)),
+    response: err(abortedOperationError(scope.signal, reason)),
+  });
+
+  if (scope.signal.aborted) {
+    return abortedOutcome();
+  }
 
   const activeAccount = await readChatGPTActiveAccount(upstreamsRepo, upstream);
   const { identity, account } = activeAccount;
@@ -113,12 +124,12 @@ export const executeWithChatGPTAuth = async <
   const fallbackPlanType = identity.planType ?? undefined;
 
   if (account.state !== 'active') {
-    return { response: err(chatgptSynthetic503(`ChatGPT upstream is ${account.state}`)) };
+    return chatgptSynthetic503(`ChatGPT upstream is ${account.state}`);
   }
 
   const accessOnlyFailure = unusableAccessOnlyReason(account);
   if (accessOnlyFailure !== null) {
-    return { response: err(chatgptSynthetic503(accessOnlyFailure)) };
+    return chatgptSynthetic503(accessOnlyFailure);
   }
 
   const prepared = options.buildRequest(activeAccount);
@@ -135,10 +146,24 @@ export const executeWithChatGPTAuth = async <
     });
   };
 
-  const classifyAuthError = async (error: unknown): Promise<UpstreamError | null> => {
-    if (scope.signal.aborted) throw error;
+  const classifyAuthError = async (
+    error: unknown,
+    authStartedAt: number,
+  ): Promise<ChatGPTShortCircuitOutcome | null> => {
+    if (scope.signal.aborted) {
+      return abortedOutcome(error);
+    }
     if (isOAuthTokenRateLimitError(error)) {
-      return error.toUpstreamError();
+      const outcome = error.toErrorResponse();
+      if (!outcome.response.ok) {
+        return {
+          'outbound.http.head': outcome['outbound.http.head'],
+          ...(outcome['outbound.http.dialStartedAt'] === undefined
+            ? {}
+            : { 'outbound.http.dialStartedAt': outcome['outbound.http.dialStartedAt'] }),
+          response: outcome.response,
+        };
+      }
     }
     if (error instanceof ChatGPTOAuthSessionTerminatedError) {
       await persistTerminal('refresh_failed', error.upstreamMessage);
@@ -148,12 +173,20 @@ export const executeWithChatGPTAuth = async <
       return chatgptSynthetic503(error.message);
     }
     if (isFailoverTransportError(error)) {
-      return { kind: 'transport', error };
+      return {
+        'outbound.http.head': err({ kind: 'transport', error }),
+        'outbound.http.dialStartedAt': authStartedAt,
+        response: err({ kind: 'transport', error }),
+      };
+    }
+    if (isAbortError(error)) {
+      return abortedOutcome(error);
     }
     return null;
   };
 
   let initialLease: ChatGPTAccessTokenLease;
+  const initialAuthStartedAt = performance.now();
   try {
     initialLease = await acquireChatGPTAccessTokenLease(
       upstreamsRepo,
@@ -164,8 +197,8 @@ export const executeWithChatGPTAuth = async <
       { signal: scope.signal, detach, initialAccount: account },
     );
   } catch (error) {
-    const authError = await classifyAuthError(error);
-    if (authError !== null) return { response: err(authError) };
+    const authOutcome = await classifyAuthError(error, initialAuthStartedAt);
+    if (authOutcome !== null) return authOutcome;
     throw error;
   }
 
@@ -175,7 +208,7 @@ export const executeWithChatGPTAuth = async <
     ?? (fallbackPlanType === undefined ? { planType: '' } : { planType: fallbackPlanType });
 
   if (options.checkImagePlan === true && !chatgptPlanSupportsImages(effectivePlan.planType)) {
-    return { response: err(chatgptImageUnavailableError()) };
+    return chatgptImageUnavailableError();
   }
 
   const withAuthHeaders = (headers: HttpHeaders, authorizationHeader: Secret<string>): HttpHeaders => {
@@ -188,8 +221,9 @@ export const executeWithChatGPTAuth = async <
     return next;
   };
 
-  const observeQuota = (head: HttpResponseHead | null): void => {
-    if (head === null) return;
+  const observeQuota = (headResult: Result<HttpResponseHead, HttpTransportFailure>): void => {
+    if (!headResult.ok) return;
+    const head = headResult.value;
     const isOk = head.status >= 200 && head.status < 300;
     const isRateLimited = head.status === 429;
     if (!isOk && !isRateLimited) return;
@@ -219,14 +253,16 @@ export const executeWithChatGPTAuth = async <
 
   if (
     firstRes.response.ok
-    || firstRes.response.error.kind !== 'http'
-    || firstRes.response.error.head.status !== 401
+    || !firstRes['outbound.http.head'].ok
+    || firstRes['outbound.http.head'].value.status !== 401
+    || firstRes.response.error.kind === 'transport'
+    || firstRes.response.error.kind === 'aborted'
   ) {
-    observeQuota(responseHeadOf(firstRes.response));
+    observeQuota(firstRes['outbound.http.head']);
     return firstRes;
   }
 
-  const firstErr = parseChatGPTUpstreamError(firstRes.response.error.body);
+  const firstErr = parseChatGPTUpstreamError(firstRes.response.error);
   if (account.refresh_token === null) {
     // An access-only credential cannot recover from a rejected bearer, so
     // the row is marked best-effort — a storage failure must never replace
@@ -242,20 +278,25 @@ export const executeWithChatGPTAuth = async <
   if (firstErr.code === 'token_invalidated') {
     options.cancel(firstCall);
     await persistTerminal('session_terminated', firstErr.message);
-    return { response: err(chatgptSynthetic503(`ChatGPT session terminated: ${firstErr.message}`)) };
+    return chatgptSynthetic503(`ChatGPT session terminated: ${firstErr.message}`);
   }
 
   // Cancel the prior 401 child call before rotating credentials and retrying once.
   options.cancel(firstCall);
-  scope.signal.throwIfAborted();
+  if (scope.signal.aborted) {
+    return abortedOutcome();
+  }
 
   const resolveRetryToken = async (): Promise<Result<{
     readonly entry: ChatGPTAccessTokenEntry;
     readonly authorizationHeader: Secret<string>;
-  }, UpstreamError>> => {
+  }, ChatGPTShortCircuitOutcome>> => {
+    const retryAuthStartedAt = performance.now();
     try {
       const sibling = await initialLease.invalidateAndCheckSibling();
-      scope.signal.throwIfAborted();
+      if (scope.signal.aborted) {
+        return err(abortedOutcome());
+      }
       if (sibling !== null) {
         return ok({ entry: sibling, authorizationHeader: secret(`Bearer ${sibling.token}`) });
       }
@@ -273,23 +314,26 @@ export const executeWithChatGPTAuth = async <
         true,
         { signal: scope.signal, detach },
       );
+      if (scope.signal.aborted) {
+        return err(abortedOutcome());
+      }
       return ok({ entry: retryLease.entry, authorizationHeader: retryLease.authorizationHeader });
     } catch (error) {
-      const authError = await classifyAuthError(error);
-      if (authError !== null) return err(authError);
+      const authOutcome = await classifyAuthError(error, retryAuthStartedAt);
+      if (authOutcome !== null) return err(authOutcome);
       throw error;
     }
   };
 
   const retryToken = await resolveRetryToken();
   if (!retryToken.ok) {
-    return { response: err(retryToken.error) };
+    return retryToken.error;
   }
 
   if (options.checkImagePlan === true) {
     const refreshedPlan = chatgptPlanObservation(retryToken.value.entry) ?? effectivePlan;
     if (!chatgptPlanSupportsImages(refreshedPlan.planType)) {
-      return { response: err(chatgptImageUnavailableError()) };
+      return chatgptImageUnavailableError();
     }
   }
 
@@ -301,17 +345,18 @@ export const executeWithChatGPTAuth = async <
 
   if (
     !retryRes.response.ok
-    && retryRes.response.error.kind === 'http'
-    && retryRes.response.error.head.status === 401
+    && retryRes['outbound.http.head'].ok
+    && retryRes['outbound.http.head'].value.status === 401
+    && (retryRes.response.error.kind === 'protocol' || retryRes.response.error.kind === 'raw')
   ) {
-    const retryErr = parseChatGPTUpstreamError(retryRes.response.error.body);
+    const retryErr = parseChatGPTUpstreamError(retryRes.response.error);
     if (retryErr.code === 'token_invalidated') {
       options.cancel(retryCall);
       await persistTerminal('session_terminated', retryErr.message);
-      return { response: err(chatgptSynthetic503(`ChatGPT session terminated: ${retryErr.message}`)) };
+      return chatgptSynthetic503(`ChatGPT session terminated: ${retryErr.message}`);
     }
   }
 
-  observeQuota(responseHeadOf(retryRes.response));
+  observeQuota(retryRes['outbound.http.head']);
   return retryRes;
 };

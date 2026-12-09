@@ -9,7 +9,7 @@ import type { HttpMultipartPart } from '@floway-dev/protocols/common';
 const textEncoder = new TextEncoder();
 const CRLF = textEncoder.encode('\r\n');
 
-export interface SerializedHttpBody {
+export interface EncodedMultipartBody {
   readonly body: Uint8Array;
   readonly contentType: string;
 }
@@ -63,7 +63,7 @@ const pickSafeBoundary = (payloads: readonly Uint8Array[]): string => {
 
 export const encodeMultipartBody = (
   entries: readonly HttpMultipartPart[],
-): SerializedHttpBody => {
+): EncodedMultipartBody => {
   const encodedParts: { readonly header: Uint8Array; readonly payload: Uint8Array }[] = [];
   const payloads: Uint8Array[] = [];
 

@@ -1,9 +1,8 @@
 import type { TokenUsage } from '../../../../repo/types.ts';
 import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import { tokenUsage } from '../../../shared/telemetry/usage.ts';
-import { filterResponseHeaders } from '../../common/index.ts';
 import { decisionCoreSpace, type DecisionMeasuredUsage } from '../space.ts';
-import { err, optional, required } from '@floway-dev/pipeline';
+import { err, ok, optional, required } from '@floway-dev/pipeline';
 import {
   isJsonObject,
   splitInclusiveInputTokens,
@@ -15,7 +14,6 @@ import {
   renderDecisionResponse,
   type DecisionUsage,
 } from '@floway-dev/protocols/decision';
-import { jsonUpstreamError, upstreamOk } from '@floway-dev/upstream';
 
 // Decision models bill disjoint input and prompt-caching tokens; output tokens
 // carry no charge and are omitted from the settled TokenUsage.
@@ -50,8 +48,10 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
     response: {
       needs: {
         response: required,
+        'outbound.http.head': required,
       },
       provides: {
+        'outbound.http.head': required,
         response: required,
         decisionUsage: optional,
       },
@@ -60,17 +60,22 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
       const res = await scope.next(req);
       if (!res.response.ok) return res;
 
+      const headResult = res['outbound.http.head'];
+      if (!headResult.ok) {
+        throw new Error(`gateway:decision:${sourceProtocol}:decode-response: successful response arrived without outbound.http.head`);
+      }
+
       const target = req.model.decisionTarget;
       if (target === undefined) {
         throw new Error(`Decision model ${req.model.id} has no outbound target`);
       }
 
-      const { head, value: body, usageModelKey } = res.response.value;
+      const head = headResult.value;
+      const body = res.response.value;
       const sameProtocol = sourceProtocol === target.protocol;
-      const safeHeaders = filterResponseHeaders(head.headers, { stripContentType: true });
-      const withUsage = (tokens: TokenUsage | null): DecisionMeasuredUsage => ({
-        tokens,
-        ...(usageModelKey !== undefined ? { usageModelKey } : {}),
+      const rejectAsBadGateway = (error: unknown) => ({
+        'outbound.http.head': ok({ status: 502, headers: head.headers }),
+        response: err({ kind: 'protocol' as const, error: { error: { ...toInternalDebugError(error) } } }),
       });
 
       if (body.kind !== 'json' || !isJsonObject(body.value)) {
@@ -85,7 +90,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
               `decision: non-object 2xx upstream body for ${req.model.id}; usage row will be request-only`,
             );
           }
-          return { ...res, decisionUsage: withUsage(null) };
+          return { ...res, decisionUsage: { tokens: null } };
         }
 
         const error = new Error(
@@ -95,13 +100,8 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         );
         return {
           ...res,
-          response: err(jsonUpstreamError(
-            'http',
-            502,
-            { error: toInternalDebugError(error) },
-            safeHeaders,
-          )),
-          decisionUsage: withUsage(null),
+          ...rejectAsBadGateway(error),
+          decisionUsage: { tokens: null },
         };
       }
 
@@ -111,16 +111,11 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
       } catch (error) {
         return {
           ...res,
-          response: err(jsonUpstreamError(
-            'http',
-            502,
-            { error: toInternalDebugError(error) },
-            safeHeaders,
-          )),
+          ...rejectAsBadGateway(error),
         };
       }
 
-      const decisionUsage = withUsage(measuredTokens);
+      const decisionUsage: DecisionMeasuredUsage = { tokens: measuredTokens };
       if (sameProtocol) {
         return { ...res, decisionUsage };
       }
@@ -130,18 +125,13 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         const rendered = renderDecisionResponse(sourceProtocol, canonical);
         return {
           ...res,
-          response: upstreamOk(head, { kind: 'json', value: rendered }, usageModelKey),
+          response: ok({ kind: 'json', value: rendered }),
           decisionUsage,
         };
       } catch (error) {
         return {
           ...res,
-          response: err(jsonUpstreamError(
-            'http',
-            502,
-            { error: toInternalDebugError(error) },
-            safeHeaders,
-          )),
+          ...rejectAsBadGateway(error),
           decisionUsage,
         };
       }

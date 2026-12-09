@@ -1,37 +1,16 @@
-import { openaiApiErrorPayload } from '../../common/lib/errors.ts';
+import { protocolErrorResponse } from '../../common/lib/errors.ts';
 import {
   isAbortedUpstreamStreamError,
   upstreamStreamErrorToError,
 } from '../../common/lib/http-encode.ts';
 import { chatTargetPicker } from '../common/lib/target-picker.ts';
-import {
-  jsonUpstreamError,
-  type UpstreamError,
-  type UpstreamStreamError,
+import { openaiErrorBody, type OpenAIErrorBody } from '@floway-dev/protocols/common';
+import type {
+  OperationErrorResponse,
+  UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 export { isAbortedUpstreamStreamError, upstreamStreamErrorToError };
-
-const utf8Decoder = new TextDecoder();
-
-export type DecodedUpstreamErrorBody =
-  | { readonly kind: 'json'; readonly value: unknown }
-  | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'none' };
-
-export const decodeUpstreamErrorBody = (body: Uint8Array): DecodedUpstreamErrorBody => {
-  if (body.byteLength === 0) return { kind: 'none' };
-  const text = utf8Decoder.decode(body);
-  const trimmed = text.trim();
-  if (trimmed.length > 0) {
-    try {
-      return { kind: 'json', value: JSON.parse(trimmed) as unknown };
-    } catch {
-      // Non-JSON payload falls through to raw text.
-    }
-  }
-  return { kind: 'text', text };
-};
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.
@@ -49,46 +28,44 @@ export interface OpenAIResponsesInputErrorDetails {
   readonly errorType?: string;
 }
 
+export const openaiResponsesInputErrorBody = (
+  details: OpenAIResponsesInputErrorDetails,
+): OpenAIErrorBody => ({
+  error: {
+    message: details.message,
+    type: details.errorType ?? 'invalid_request_error',
+    param: details.param === undefined ? 'input' : details.param,
+    code: details.code === undefined ? null : details.code,
+  },
+});
+
 export const openaiResponsesInputError = (
   details: OpenAIResponsesInputErrorDetails,
-): UpstreamError => jsonUpstreamError(
-  'rejected',
-  400,
-  {
-    error: {
-      message: details.message,
-      type: details.errorType ?? 'invalid_request_error',
-      param: details.param === undefined ? 'input' : details.param,
-      code: details.code === undefined ? null : details.code,
-    },
-  },
-);
+): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(400, openaiResponsesInputErrorBody(details));
 
-export const openaiResponsesMissingModelError = (modelId: string): UpstreamError =>
-  jsonUpstreamError(
-    'rejected',
+export const openaiResponsesMissingModelError = (modelId: string): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(
     404,
-    openaiApiErrorPayload(`Model ${modelId} is not available on any configured upstream.`),
+    openaiErrorBody(`Model ${modelId} is not available on any configured upstream.`),
   );
 
-export const openaiResponsesUnsupportedModelError = (modelId: string): UpstreamError =>
-  jsonUpstreamError(
-    'rejected',
+export const openaiResponsesUnsupportedModelError = (modelId: string): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(
     400,
-    openaiApiErrorPayload(`Model ${modelId} does not support the /responses endpoint.`),
+    openaiErrorBody(`Model ${modelId} does not support the /responses endpoint.`),
   );
 
-export const openaiResponsesRoutingUnavailableError = (message: string): UpstreamError =>
-  jsonUpstreamError(
-    'rejected',
+export const openaiResponsesRoutingUnavailableError = (message: string): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(
     400,
-    openaiApiErrorPayload(message, 'invalid_request_error', {
+    openaiErrorBody(message, 'invalid_request_error', {
       param: 'input',
       code: 'responses_item_routing_unavailable',
     }),
   );
 
-export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): Record<string, unknown> => {
+export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): OpenAIErrorBody => {
   const type = status >= 500 ? 'server_error' : 'invalid_request_error';
   return {
     error: {
@@ -107,7 +84,7 @@ export const upstreamStreamErrorMessage = (error: UpstreamStreamError): string =
   case 'transport':
     return error.error.kind === 'aborted'
       ? (error.error.reason instanceof Error ? error.error.reason.message : 'OpenAI Responses stream aborted')
-      : error.error.message;
+      : error.error.error.message;
   case 'parse':
   case 'incomplete':
     return error.message;

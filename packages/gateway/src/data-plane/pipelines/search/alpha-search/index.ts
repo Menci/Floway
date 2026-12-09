@@ -15,11 +15,11 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   compile,
@@ -50,7 +50,7 @@ export const createAlphaSearchSubRequestEntry = (
 
 export const createAlphaSearchEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = gatewayCoreSpaces.alphaSearch.compose('gateway:alpha-search:core', {
     request: ALPHA_SEARCH_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
@@ -64,8 +64,8 @@ export const createAlphaSearchEntry = (
   });
 
   return compile(gatewayHttpSpaces.alphaSearch.compose('gateway:alpha-search:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseAlphaSearchHttpStage,
       encodeAlphaSearchHttpStage,

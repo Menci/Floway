@@ -21,7 +21,7 @@ import {
 } from '../../../../state.ts';
 import { claudeCodeQuotaMetrics } from '../../../../upstream-metrics.ts';
 import { applyClaudeCodeMimicry } from '../lib/mimicry.ts';
-import { isFailoverTransportError } from '@floway-dev/http';
+import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
   deleteHeader,
   err,
@@ -29,21 +29,25 @@ import {
   hasHeader,
   headersToPlainEntries,
   ok,
+  optional,
   required,
   setHeader,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
+import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
+  abortedHttpTransportFailure,
+  abortedOperationError,
+  formatBufferedBodySnippet,
   isOAuthTokenRateLimitError,
-  jsonUpstreamError,
   recordUpstreamMetrics,
-  responseHeadOf,
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   upstreamOpSpaces,
   type OAuthDetach,
-  type UpstreamError,
+  type OperationError,
+  type OperationErrorResponse,
   type UpstreamRuntimeRepo,
   type UpstreamStateRepo,
 } from '@floway-dev/upstream';
@@ -72,19 +76,44 @@ const isAllowedPassthroughHeader = (name: string): boolean => {
   return ALLOWED_PASSTHROUGH_HEADER_NAMES.has(lower) || ALLOWED_STAINLESS_HEADER_RE.test(lower);
 };
 
-const textDecoder = new TextDecoder();
+type ClaudeCodeShortCircuitOutcome = OperationErrorResponse<AnthropicErrorBody>;
 
-const claudeCodeSynthetic503 = (message: string): UpstreamError =>
-  jsonUpstreamError('http', 503, { error: { type: 'claude_code_upstream_unavailable', message } });
+const claudeCodeSynthetic503 = (message: string): ClaudeCodeShortCircuitOutcome => ({
+  'outbound.http.head': ok({ status: 503, headers: [] }),
+  response: err({
+    kind: 'protocol',
+    error: {
+      type: 'error',
+      error: { type: 'claude_code_upstream_unavailable', message },
+    },
+  }),
+});
 
-const claudeCodeSynthetic429 = (message: string, retryAtIso: string, now: Date): UpstreamError => {
+const claudeCodeSynthetic429 = (
+  message: string,
+  retryAtIso: string,
+  now: Date,
+): ClaudeCodeShortCircuitOutcome => {
   const retryAfterSeconds = Math.max(0, Math.ceil((new Date(retryAtIso).getTime() - now.getTime()) / 1000));
-  return jsonUpstreamError(
-    'http',
-    429,
-    { error: { type: 'claude_code_rate_limited', message, retry_at: retryAtIso } },
-    [['retry-after', String(retryAfterSeconds)]],
-  );
+  return {
+    'outbound.http.head': ok({ status: 429, headers: [['retry-after', String(retryAfterSeconds)]] }),
+    response: err({
+      kind: 'protocol',
+      error: {
+        type: 'error',
+        error: { type: 'rate_limit_error', message },
+      },
+    }),
+  };
+};
+
+const extractErrorBodyText = (error: OperationError<AnthropicErrorBody>): string | null => {
+  if (error.kind === 'protocol') return JSON.stringify(error.error);
+  if (error.kind === 'raw') {
+    if (error.body.kind === 'json') return JSON.stringify(error.body.value);
+    return formatBufferedBodySnippet(error.body);
+  }
+  return null;
 };
 
 const persistClaudeCodeQuotaSnapshot = async (
@@ -165,22 +194,37 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
   name: 'claude-code:anthropic-messages:dispatch-request',
   request: {
     needs: UPSTREAM_ANTHROPIC_OPEN_REQUEST,
+    consumes: ['inbound.http.headers'],
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
   },
   shortCircuit: {
     response: required,
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
   },
   execute: async (req, scope) => {
+    const { 'inbound.http.headers': inboundHeaders, ...nextReq } = req;
+
+    const abortedOutcome = (reason?: unknown): ClaudeCodeShortCircuitOutcome => ({
+      'outbound.http.head': err(abortedHttpTransportFailure(scope.signal, reason)),
+      response: err(abortedOperationError(scope.signal, reason)),
+    });
+
+    if (scope.signal.aborted) {
+      return abortedOutcome();
+    }
+
     const upstreamModelId = req.model.upstreamModelId;
     const upstreamsRepo = scope.services.repo.upstreams;
 
@@ -189,28 +233,24 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
     const account = readClaudeCodeUpstreamState(fresh.state).accounts[0];
 
     if (account.state !== 'active') {
-      return {
-        response: err(claudeCodeSynthetic503(
-          `Claude Code account is ${account.state}: ${account.stateMessage}`,
-        )),
-      };
+      return claudeCodeSynthetic503(
+        `Claude Code account is ${account.state}: ${account.stateMessage}`,
+      );
     }
 
     // A cached quota deadline avoids mimicry work and credential refreshes for deferred requests.
     const now = new Date();
     const resetIso = claudeCodeRateLimitedUntil(account.quotaSnapshot, now.getTime(), upstreamModelId);
     if (resetIso !== null) {
-      return {
-        response: err(claudeCodeSynthetic429(
-          `Claude Code upstream rate-limited until ${resetIso}`,
-          resetIso,
-          now,
-        )),
-      };
+      return claudeCodeSynthetic429(
+        `Claude Code upstream rate-limited until ${resetIso}`,
+        resetIso,
+        now,
+      );
     }
 
     // Prepare wire headers and JSON body ONCE so a 401 retry reuses identical bytes.
-    const filteredInbound = filterHeaders(req['http.headers'], name => isAllowedPassthroughHeader(name));
+    const filteredInbound = filterHeaders(inboundHeaders, name => isAllowedPassthroughHeader(name));
     const passthroughHeaders: HttpHeaders = req.anthropicBeta.length > 0
       ? setHeader(filteredInbound, 'anthropic-beta', req.anthropicBeta.join(','))
       : deleteHeader(filteredInbound, 'anthropic-beta');
@@ -251,7 +291,8 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
 
     const acquireLease = async (
       initialAccount?: ClaudeCodeAccountCredential,
-    ): Promise<Result<ClaudeCodeAccessTokenLease, UpstreamError>> => {
+    ): Promise<Result<ClaudeCodeAccessTokenLease, ClaudeCodeShortCircuitOutcome>> => {
+      const authStartedAt = performance.now();
       try {
         const lease = await acquireClaudeCodeAccessTokenLease({
           upstreamId: req.upstream.id,
@@ -263,15 +304,24 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
         });
         return ok(lease);
       } catch (error) {
-        if (scope.signal.aborted) throw error;
+        if (scope.signal.aborted) {
+          return err(abortedOutcome(error));
+        }
         if (isOAuthTokenRateLimitError(error)) {
-          return err(error.toUpstreamError());
+          return err(error.toErrorResponse());
         }
         if (error instanceof ClaudeCodeOAuthSessionTerminatedError) {
           return err(claudeCodeSynthetic503(`Claude Code refresh failed: ${error.upstreamMessage}`));
         }
         if (isFailoverTransportError(error)) {
-          return err({ kind: 'transport', error });
+          return err({
+            'outbound.http.head': err({ kind: 'transport', error }),
+            'outbound.http.dialStartedAt': authStartedAt,
+            response: err({ kind: 'transport', error }),
+          });
+        }
+        if (isAbortError(error)) {
+          return err(abortedOutcome(error));
         }
         throw error;
       }
@@ -279,24 +329,25 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
 
     const initialLeaseResult = await acquireLease(account);
     if (!initialLeaseResult.ok) {
-      return { response: err(initialLeaseResult.error) };
+      return initialLeaseResult.error;
     }
     const lease = initialLeaseResult.value;
 
     const firstCall = scope.next({
-      ...req,
-      'http.url': ANTHROPIC_MESSAGES_ENDPOINT,
-      'http.method': 'POST',
-      'http.headers': setHeader(baseHeaders, 'authorization', lease.authorizationHeader),
-      'http.body': wireBody,
+      ...nextReq,
+      'outbound.http.url': ANTHROPIC_MESSAGES_ENDPOINT,
+      'outbound.http.method': 'POST',
+      'outbound.http.headers': setHeader(baseHeaders, 'authorization', lease.authorizationHeader),
+      'outbound.http.body': wireBody,
     });
     const firstRes = await firstCall;
 
     let finalRes = firstRes;
     if (
       !firstRes.response.ok
-      && firstRes.response.error.kind === 'http'
-      && firstRes.response.error.head.status === 401
+      && firstRes['outbound.http.head'].ok
+      && firstRes['outbound.http.head'].value.status === 401
+      && (firstRes.response.error.kind === 'protocol' || firstRes.response.error.kind === 'raw')
       && lease.tokenKind === 'oauth'
       && !lease.freshlyMinted
     ) {
@@ -304,55 +355,64 @@ export const claudeCodeAnthropicMessagesDispatchRequestStage = upstreamOpSpaces.
       // cached access token, mint a fresh one, and retry once with identical
       // prepared body/headers. Setup tokens never invalidate or retry on 401.
       scope.cancel(firstCall);
-      scope.signal.throwIfAborted();
+      if (scope.signal.aborted) {
+        return abortedOutcome();
+      }
       await lease.invalidate();
-      scope.signal.throwIfAborted();
+      if (scope.signal.aborted) {
+        return abortedOutcome();
+      }
 
       const retryLeaseResult = await acquireLease();
       if (!retryLeaseResult.ok) {
-        return { response: err(retryLeaseResult.error) };
+        return retryLeaseResult.error;
+      }
+      if (scope.signal.aborted) {
+        return abortedOutcome();
       }
 
       finalRes = await scope.next({
-        ...req,
-        'http.url': ANTHROPIC_MESSAGES_ENDPOINT,
-        'http.method': 'POST',
-        'http.headers': setHeader(baseHeaders, 'authorization', retryLeaseResult.value.authorizationHeader),
-        'http.body': wireBody,
+        ...nextReq,
+        'outbound.http.url': ANTHROPIC_MESSAGES_ENDPOINT,
+        'outbound.http.method': 'POST',
+        'outbound.http.headers': setHeader(baseHeaders, 'authorization', retryLeaseResult.value.authorizationHeader),
+        'outbound.http.body': wireBody,
       });
     }
 
-    const head = responseHeadOf(finalRes.response);
-    if (head !== null && ((head.status >= 200 && head.status < 300) || head.status === 429)) {
-      const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToPlainEntries(head.headers)));
-      if (Object.keys(snapshot.raw).length > 0) {
-        scope.detach(async (services, log) => {
-          try {
-            await persistClaudeCodeQuotaSnapshot(
-              services.repo,
-              req.upstream.id,
-              upstreamModelId,
-              snapshot,
-            );
-          } catch (error) {
-            log.warn('Claude Code quota snapshot persistence failed', {
-              upstreamId: req.upstream.id,
-              model: upstreamModelId,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        });
+    if (finalRes['outbound.http.head'].ok) {
+      const head = finalRes['outbound.http.head'].value;
+      if ((head.status >= 200 && head.status < 300) || head.status === 429) {
+        const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToPlainEntries(head.headers)));
+        if (Object.keys(snapshot.raw).length > 0) {
+          scope.detach(async (services, log) => {
+            try {
+              await persistClaudeCodeQuotaSnapshot(
+                services.repo,
+                req.upstream.id,
+                upstreamModelId,
+                snapshot,
+              );
+            } catch (error) {
+              log.warn('Claude Code quota snapshot persistence failed', {
+                upstreamId: req.upstream.id,
+                model: upstreamModelId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            }
+          });
+        }
       }
     }
 
     if (
       !finalRes.response.ok
-      && finalRes.response.error.kind === 'http'
-      && (finalRes.response.error.head.status === 400 || finalRes.response.error.head.status === 403)
+      && finalRes['outbound.http.head'].ok
+      && (finalRes['outbound.http.head'].value.status === 400 || finalRes['outbound.http.head'].value.status === 403)
     ) {
-      const status = finalRes.response.error.head.status;
-      const bodyText = textDecoder.decode(finalRes.response.error.body);
-      const sentinel = detectClaudeCodeTerminalSentinel(status, bodyText);
+      const status = finalRes['outbound.http.head'].value.status;
+      const bodyText = extractErrorBodyText(finalRes.response.error);
+      const sentinel = bodyText === null ? null : detectClaudeCodeTerminalSentinel(status, bodyText);
       if (sentinel !== null) {
         logWarn('claude_code_terminal_sentinel_detected', {
           upstream_id: req.upstream.id,

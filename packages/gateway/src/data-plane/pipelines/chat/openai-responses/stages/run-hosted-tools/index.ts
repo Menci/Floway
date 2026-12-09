@@ -7,7 +7,6 @@ import { gatewayCoreSpaces, type GatewayServices } from '../../../../common/spac
 import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
-  decodeUpstreamErrorBody,
   isAbortedUpstreamStreamError,
   openaiResponsesInputError,
   upstreamStreamErrorMessage,
@@ -25,7 +24,7 @@ import {
   type StreamReader,
   type StreamScope,
 } from '@floway-dev/pipeline';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type {
   OpenAIImagesEditsRequest,
   OpenAIImagesGenerationsPayload,
@@ -36,6 +35,7 @@ import {
   isOpenAIResponsesTerminalEvent,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesErrorBody,
   type OpenAIResponsesErrorEx,
   type OpenAIResponsesErrorPayload,
   type OpenAIResponsesFunctionCallOutputItem,
@@ -49,29 +49,49 @@ import {
   type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
 import type { SidecarCodec } from '@floway-dev/translate';
-import {
-  upstreamOk,
-  type UpstreamError,
-  type UpstreamModel,
-  type UpstreamOk,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+import type {
+  HttpResponseHead,
+  HttpTransportFailure,
+  OperationError,
+  OperationErrorResponse,
+  UpstreamModel,
+  UpstreamOperationError,
+  UpstreamProtocolResponse,
+  UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 export interface HostedToolsSubRequestEntries {
   readonly imageGenerations: CompiledPipeline<
-    { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
-    { response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiImagesGenerations'>>, UpstreamError> },
+    { 'inbound.http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
+    {
+      'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+      response: Result<
+        UpstreamProtocolResponse<'openaiImagesGenerations'>,
+        UpstreamOperationError<'openaiImagesGenerations'>
+      >;
+    },
     GatewayServices
   >;
   readonly imageEdits: CompiledPipeline<
-    { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
-    { response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiImagesEdits'>>, UpstreamError> },
+    { 'inbound.http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
+    {
+      'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+      response: Result<
+        UpstreamProtocolResponse<'openaiImagesEdits'>,
+        UpstreamOperationError<'openaiImagesEdits'>
+      >;
+    },
     GatewayServices
   >;
   readonly alphaSearch: CompiledPipeline<
-    { 'http.headers': HttpHeaders; payload: Record<string, unknown> },
-    { response: Result<UpstreamOk<UpstreamProtocolResponse<'alphaSearch'>>, UpstreamError> },
+    { 'inbound.http.headers': HttpHeaders; payload: Record<string, unknown> },
+    {
+      'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+      response: Result<
+        UpstreamProtocolResponse<'alphaSearch'>,
+        UpstreamOperationError<'alphaSearch'>
+      >;
+    },
     GatewayServices
   >;
 }
@@ -120,6 +140,10 @@ export interface HostedToolSlotResult {
   readonly replayData?: unknown;
 }
 
+export type HostedToolSlotReturn =
+  | HostedToolSlotResult
+  | { readonly aborted: true; readonly reason?: unknown };
+
 interface OpenAIResponsesHostedToolCallPayload {
   readonly v: 1;
   readonly type: string;
@@ -141,7 +165,7 @@ interface HostedToolResultSlot {
   readonly id: string;
   readonly startItem: HostedToolOutputItem;
   readonly startEvents: readonly HostedToolLifecycleEvent[];
-  readonly run: () => AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotResult>;
+  readonly run: () => AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotReturn>;
 }
 
 export interface HostedToolLoopState {
@@ -1052,36 +1076,42 @@ const consumeTurnStreaming = async function* (args: {
   return { dispatchedSlots, sawServerToolCall, sawClientToolCall, turnUsage, terminalStatus };
 };
 
-const errorEventFromUpstreamError = (
-  error: UpstreamError,
+const errorEventFromOperationError = (
+  headResult: Result<HttpResponseHead, HttpTransportFailure>,
+  error: Exclude<OperationError<OpenAIResponsesErrorBody>, { readonly kind: 'aborted' }>,
 ): Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> => {
   if (error.kind === 'transport') {
     throw error.error;
   }
-  const decoded = decodeUpstreamErrorBody(error.body);
-  if (decoded.kind === 'json') {
-    if (isJsonObject(decoded.value)) {
-      return { ...decoded.value, type: 'error' } as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
+  if (error.kind === 'protocol') {
+    return { ...error.error, type: 'error' } as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
+  }
+  if (error.body.kind === 'json') {
+    if (isJsonObject(error.body.value)) {
+      return { ...error.body.value, type: 'error' } as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
     }
     return {
       type: 'error',
       code: 'server_error',
-      message: JSON.stringify(decoded.value),
+      message: JSON.stringify(error.body.value),
       param: null,
     };
   }
-  if (decoded.kind === 'text' && decoded.text.length > 0) {
+  if (error.body.kind === 'text' && error.body.text.length > 0) {
     return {
       type: 'error',
       code: 'server_error',
-      message: decoded.text,
+      message: error.body.text,
       param: null,
     };
+  }
+  if (!headResult.ok) {
+    throw new Error('Invariant broken: raw operation error arrived without outbound.http.head');
   }
   return {
     type: 'error',
     code: 'server_error',
-    message: `Upstream returned HTTP ${error.head.status}`,
+    message: `Upstream returned HTTP ${headResult.value.status}`,
     param: null,
   };
 };
@@ -1153,7 +1183,7 @@ async function* materializeServerToolItems(
   dispatchedSlots: readonly DispatchedHostedToolSlot[],
   merge: MergeState,
   codec: SidecarCodec,
-): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>, void> {
+): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>, boolean> {
   for (const { intercepted, slot, outputIndex, carrierIndex, carrierId } of dispatchedSlots) {
     const lifecycle = slot.run();
     let step = await lifecycle.next();
@@ -1161,15 +1191,23 @@ async function* materializeServerToolItems(
       yield stampServerToolEvent(merge, outputIndex, slot.id, step.value);
       step = await lifecycle.next();
     }
+    if ('aborted' in step.value) {
+      const abortedErr: UpstreamStreamError = step.value.reason === undefined
+        ? { kind: 'aborted' }
+        : { kind: 'aborted', reason: step.value.reason };
+      yield err(abortedErr);
+      return true;
+    }
+    const slotResult = step.value;
     const replayItem: OpenAIResponsesOutputItemEx = {
       type: 'reasoning',
       id: carrierId,
       summary: [],
       encrypted_content: await codec.encode({
         v: SERVER_TOOL_REPLAY_VERSION,
-        type: step.value.item.type,
+        type: slotResult.item.type,
         functionCall: intercepted.functionCall,
-        ...(step.value.replayData === undefined ? {} : { data: step.value.replayData }),
+        ...(slotResult.replayData === undefined ? {} : { data: slotResult.replayData }),
       }),
     };
     merge.accumulatedOutput.set(carrierIndex, replayItem);
@@ -1179,8 +1217,9 @@ async function* materializeServerToolItems(
       item: replayItem,
       sequence_number: merge.sequenceNumber++,
     });
-    yield* serverToolEndFrames(merge, outputIndex, slot, step.value);
+    yield* serverToolEndFrames(merge, outputIndex, slot, slotResult);
   }
+  return false;
 }
 
 interface CreateHostedToolsStageOptions {
@@ -1190,7 +1229,7 @@ interface CreateHostedToolsStageOptions {
 
 type PreparedHostedToolsRequest =
   | { readonly kind: 'inactive' }
-  | { readonly kind: 'error'; readonly error: UpstreamError }
+  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
   | {
     readonly kind: 'active';
     readonly active: readonly ActiveHostedTool[];
@@ -1221,7 +1260,7 @@ export const prepareHostedToolsRequest = async (
     if (prepared.type === 'invalid-request') {
       return {
         kind: 'error',
-        error: openaiResponsesInputError({
+        outcome: openaiResponsesInputError({
           message: prepared.message,
           param: prepared.param,
           code: prepared.code === undefined ? 'invalid_request_error' : prepared.code,
@@ -1320,7 +1359,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
     name: 'gateway:openai-responses:run-hosted-tools',
     request: {
       needs: {
-        'http.headers': required,
+        'inbound.http.headers': required,
         upstream: required,
         model: required,
         payload: required,
@@ -1332,21 +1371,21 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
     response: {
       needs: {
         response: required,
+        'outbound.http.head': required,
       },
       provides: {
         response: required,
       },
     },
     shortCircuit: {
+      'outbound.http.head': required,
       response: required,
     },
     execute: async (req, scope) => {
       const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope, registrations);
       if (prepared.kind === 'inactive') return await scope.next(req);
       if (prepared.kind === 'error') {
-        return {
-          response: err(prepared.error),
-        };
+        return prepared.outcome;
       }
 
       const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
@@ -1364,7 +1403,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
       const firstRes = await scope.next(turn1Req);
       if (!firstRes.response.ok) return firstRes;
 
-      const { head: firstHead, value: firstStream, usageModelKey: firstUsageModelKey } = firstRes.response.value;
+      const firstStream = firstRes.response.value;
       const demoteForcedServerToolChoiceAfterFirstTurn = isForcedServerToolChoice(
         turn1Payload.tool_choice,
         dispatchers,
@@ -1485,7 +1524,9 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               }
 
               if (turn.terminalStatus.kind === 'failed') {
-                if (turn.sawServerToolCall) yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec);
+                if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) {
+                  return;
+                }
                 yield synthesizeTerminalEnvelope(merge, {
                   kind: 'failed',
                   error: turn.terminalStatus.response.error,
@@ -1494,7 +1535,9 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               }
 
               if (turn.terminalStatus.kind === 'incomplete') {
-                if (turn.sawServerToolCall) yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec);
+                if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) {
+                  return;
+                }
                 yield synthesizeTerminalEnvelope(merge, {
                   kind: 'incomplete',
                   incompleteDetails: turn.terminalStatus.response.incomplete_details,
@@ -1520,7 +1563,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 return;
               }
 
-              yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec);
+              if (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec)) return;
               if (turn.sawClientToolCall) {
                 yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
                 return;
@@ -1581,8 +1624,16 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               if (!nextRes.response.ok) {
                 releaseCall(nextCall);
                 currentNextCall = null;
+                const opError = nextRes.response.error;
+                if (opError.kind === 'aborted') {
+                  const abortedErr: UpstreamStreamError = opError.reason === undefined
+                    ? { kind: 'aborted' }
+                    : { kind: 'aborted', reason: opError.reason };
+                  yield err(abortedErr);
+                  return;
+                }
                 const event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
-                  ...errorEventFromUpstreamError(nextRes.response.error),
+                  ...errorEventFromOperationError(nextRes['outbound.http.head'], opError),
                   sequence_number: merge.sequenceNumber++,
                 };
                 yield ok(event);
@@ -1593,7 +1644,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 return;
               }
 
-              const nextReader = producer.open(nextRes.response.value.value);
+              const nextReader = producer.open(nextRes.response.value);
               activeReaders.add(nextReader);
               currentReader = nextReader;
             }
@@ -1609,7 +1660,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
 
       return {
         ...firstRes,
-        response: upstreamOk(firstHead, wrappedStream, firstUsageModelKey),
+        response: ok(wrappedStream),
       };
     },
   });

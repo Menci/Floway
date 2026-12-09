@@ -4,8 +4,7 @@ import {
   persistCompactionOutput,
   prepareSessionInput,
 } from '../../lib/session.ts';
-import { err, required } from '@floway-dev/pipeline';
-import { upstreamOk } from '@floway-dev/upstream';
+import { ok, required } from '@floway-dev/pipeline';
 
 export const openaiResponsesCompactSessionStage = gatewayHttpSpaces.openaiResponsesCompact.stage.step({
   name: 'gateway:openai-responses-compact:manage-session',
@@ -26,15 +25,14 @@ export const openaiResponsesCompactSessionStage = gatewayHttpSpaces.openaiRespon
     },
   },
   shortCircuit: {
+    'outbound.http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
     const originalPayload = req.payload;
     const prepared = await prepareSessionInput(originalPayload, scope.services, undefined);
     if (!prepared.ok) {
-      return {
-        response: err(prepared.error),
-      };
+      return prepared.outcome;
     }
 
     const res = await scope.next({
@@ -43,15 +41,14 @@ export const openaiResponsesCompactSessionStage = gatewayHttpSpaces.openaiRespon
     });
     if (!res.response.ok) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
     const persisted = await persistCompactionOutput(
       prepared.prepared.store,
-      value,
+      res.response.value,
       createOpenAIResponsesResponseId(),
     );
     return {
       ...res,
-      response: upstreamOk(head, persisted, usageModelKey),
+      response: ok(persisted),
     };
   },
 });

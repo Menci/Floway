@@ -21,13 +21,13 @@ import {
   type ChatGPTRequestIdentity,
   type ChatGPTTurnMetadataOptions,
 } from '../../../common/lib/codex-request.ts';
-import { getHeader, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import type { HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   toCompactPayloadShape,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import type { HttpResponseHead, UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 export type ChatGPTResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
@@ -88,20 +88,6 @@ export const stripChatGPTUnsupportedFields = (
     ...rest
   } = payload;
   return rest;
-};
-
-// Codex backend serves SSE without setting `content-type: text/event-stream`
-// on some 2xx responses (only `x-codex-*` and CDN headers arrive). Synthesize
-// the SSE media type ONLY when `content-type` is absent or blank so a present
-// non-SSE media type (e.g. `text/html` or `application/json`) still fails
-// loudly with `UpstreamContractError`.
-export const ensureChatGPTSseContentType = (head: HttpResponseHead): HttpResponseHead => {
-  const existing = getHeader(head.headers, 'content-type');
-  if (existing !== undefined && existing.trim() !== '') return head;
-  return {
-    ...head,
-    headers: setHeader(head.headers, 'content-type', 'text/event-stream'),
-  };
 };
 
 const buildChatGPTOpenAIResponsesBody = (

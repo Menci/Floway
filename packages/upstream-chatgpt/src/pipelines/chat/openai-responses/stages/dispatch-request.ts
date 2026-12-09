@@ -5,10 +5,9 @@ import {
 import { restoreChatGPTResponsesOutput } from '../../../../responses-output.ts';
 import { executeWithChatGPTAuth } from '../../../common/lib/execute-with-auth.ts';
 import { prepareChatGPTResponsesRequest } from '../lib/prepare.ts';
-import { required, transformStream } from '@floway-dev/pipeline';
+import { ok, optional, required, transformStream } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OPEN_REQUEST,
-  upstreamOk,
   upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
@@ -19,16 +18,18 @@ export const chatgptOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.opena
   name: 'chatgpt:openai-responses:dispatch-request',
   request: {
     needs: UPSTREAM_OPEN_REQUEST,
+    consumes: ['inbound.http.headers'],
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
     provides: {
       response: required,
@@ -36,8 +37,11 @@ export const chatgptOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.opena
   },
   shortCircuit: {
     response: required,
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
   },
   execute: async (req, scope) => {
+    const { 'inbound.http.headers': inboundHeaders, ...nextReq } = req;
     let movedFields: ChatGPTResponsesLiteRequest['movedFields'] = {};
 
     const res = await executeWithChatGPTAuth({
@@ -47,7 +51,7 @@ export const chatgptOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.opena
         const prepared = prepareChatGPTResponsesRequest({
           op: 'openaiResponses',
           payload: req.payload,
-          inboundHeaders: req['http.headers'],
+          inboundHeaders,
           model: req.model,
           openaiDeviceId: account.openaiDeviceId,
         });
@@ -60,11 +64,11 @@ export const chatgptOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.opena
         };
       },
       dispatch: wire => scope.next({
-        ...req,
-        'http.url': wire.url,
-        'http.method': wire.method,
-        'http.headers': wire.headers,
-        'http.body': wire.body,
+        ...nextReq,
+        'outbound.http.url': wire.url,
+        'outbound.http.method': wire.method,
+        'outbound.http.headers': wire.headers,
+        'outbound.http.body': wire.body,
       }),
       cancel: call => { scope.cancel(call); },
     });
@@ -72,12 +76,13 @@ export const chatgptOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.opena
     if (!res.response.ok) return res;
 
     const hasMovedFields = Object.keys(movedFields).length > 0;
-    const restored = transformStream(scope, res.response.value.value, reader => (async function* () {
+    const restored = transformStream(scope, res.response.value, (reader, producer) => (async function* () {
       try {
         const projected = hasMovedFields
           ? projectMovedChatGPTResponsesFields(reader, movedFields)
           : reader;
         for await (const item of restoreChatGPTResponsesOutput(projected)) {
+          if (producer.disposeSignal.aborted) return;
           yield item;
           if (!item.ok) return;
         }
@@ -88,7 +93,7 @@ export const chatgptOpenAIResponsesDispatchRequestStage = upstreamOpSpaces.opena
 
     return {
       ...res,
-      response: upstreamOk(res.response.value.head, restored),
+      response: ok(restored),
     };
   },
 });

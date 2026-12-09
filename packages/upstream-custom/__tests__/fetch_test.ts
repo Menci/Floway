@@ -128,7 +128,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model,
         payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
@@ -137,14 +137,14 @@ describe('custom transport URLs and auth styles', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );
     await runCustomPipeline(
       'anthropicMessagesCountTokens',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model,
         payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
@@ -155,7 +155,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'openaiResponsesCompact',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model,
         payload: { input: [] },
@@ -165,7 +165,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'alphaSearch',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model,
         payload: { query: 'hi' },
@@ -175,7 +175,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'openaiChatCompletions',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model,
         payload: { messages: [{ role: 'user', content: 'hi' }] },
@@ -183,7 +183,7 @@ describe('custom transport URLs and auth styles', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );
@@ -227,7 +227,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: stubUpstreamModel({ upstreamModelId: 'claude' }),
         payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
@@ -244,7 +244,7 @@ describe('custom transport URLs and auth styles', () => {
       },
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );
@@ -282,18 +282,18 @@ describe('custom transport URLs and auth styles', () => {
 
     await runCustomPipeline(
       'openaiChatCompletions',
-      { 'http.headers': [], upstream: snapshot, model, payload: { messages: [{ role: 'user', content: 'hi' }] } },
+      { 'inbound.http.headers': [], upstream: snapshot, model, payload: { messages: [{ role: 'user', content: 'hi' }] } },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model,
         payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
@@ -302,7 +302,7 @@ describe('custom transport URLs and auth styles', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value)) { /* drain */ }
         }
       },
     );

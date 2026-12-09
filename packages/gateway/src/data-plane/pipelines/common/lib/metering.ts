@@ -17,10 +17,10 @@ import type {
 import type { Result, StageScope } from '@floway-dev/pipeline';
 import type {
   HttpResponseHead,
-  UpstreamError,
+  OperationError,
   UpstreamModel,
-  UpstreamOk,
   UpstreamOp,
+  UpstreamOperationError,
   UpstreamRequestPayload,
   UpstreamResult,
   UpstreamSnapshot,
@@ -40,11 +40,10 @@ const NUMERIC_TOKEN_KEYS = [
 export const telemetryIdentity = (
   upstream: UpstreamSnapshot,
   model: UpstreamModel,
-  usageModelKey?: string,
 ): TelemetryModelIdentity => ({
   model: model.id,
   upstream: upstream.id,
-  modelKey: usageModelKey ?? model.upstreamModelId,
+  modelKey: model.upstreamModelId,
   pricing: model.pricing ?? null,
 });
 
@@ -111,14 +110,15 @@ export interface MeteringUsageOptions<Op extends UpstreamOp> {
     ? never
     : (result: UpstreamResult<Op>, context: MeteringUsageContext<Op>) => readonly UsageEntry[];
   readonly extractFromError?: (
-    error: UpstreamError,
+    error: UpstreamOperationError<Op>,
     context: MeteringUsageContext<Op>,
   ) => readonly UsageEntry[];
 }
 
 export interface ScalarMeteringRecord {
   readonly telemetry: PerformanceTelemetryContext;
-  readonly response: Result<UpstreamOk<unknown>, UpstreamError>;
+  readonly response: Result<unknown, OperationError<unknown>>;
+  readonly dialStartedAt: number | undefined;
   readonly entries: readonly UsageEntry[];
   readonly finishedAt: number;
 }
@@ -180,12 +180,13 @@ export const recordScalarMetering = (
   scope: Pick<StageScope<GatewayServices>, 'services' | 'signal' | 'detach'>,
   record: ScalarMeteringRecord,
 ): void => {
-  const { telemetry, response, entries, finishedAt } = record;
+  const { telemetry, response, dialStartedAt, entries, finishedAt } = record;
   emitUsageEntries(scope, entries);
 
   if (!response.ok) {
-    // Pre-dial rejections and aborted calls are excluded from remote performance telemetry.
-    if (response.error.kind === 'rejected' || scope.signal.aborted) return;
+    // Only dialed remote attempts record performance failure samples; pre-dial
+    // rejections and aborted calls are excluded.
+    if (dialStartedAt === undefined || response.error.kind === 'aborted' || scope.signal.aborted) return;
     scope.services.dump?.setTtftMs(null);
     scope.detach(async services => {
       await persistPerformanceSample(services.gatewayRepo, {

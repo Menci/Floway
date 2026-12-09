@@ -7,7 +7,7 @@ import {
   createVertexPrepareRequestStage,
 } from '../../../src/pipelines/stages/prepare-request.ts';
 import { userCredentials, vertexRecord } from '../../fixtures.ts';
-import { err, getHeader, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { err, getHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   runStepStageContract,
@@ -47,10 +47,10 @@ describe('Vertex prepare-request stage', () => {
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
@@ -61,13 +61,14 @@ describe('Vertex prepare-request stage', () => {
       services: stubUpstreamServices(),
       next: async req => {
         observed = {
-          url: req['http.url'],
-          method: req['http.method'],
-          headers: req['http.headers'],
-          body: req['http.body'],
+          url: req['outbound.http.url'],
+          method: req['outbound.http.method'],
+          headers: req['outbound.http.headers'],
+          body: req['outbound.http.body'],
         };
         return {
-          response: err({ kind: 'http' as const, head: { status: 400, headers: [] }, body: new Uint8Array() }),
+          'outbound.http.head': ok({ status: 400, headers: [] }),
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
         };
       },
     });
@@ -101,10 +102,10 @@ describe('Vertex prepare-request stage', () => {
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
@@ -115,9 +116,10 @@ describe('Vertex prepare-request stage', () => {
       },
       services: stubUpstreamServices(),
       next: async req => {
-        observedHeaders = req['http.headers'];
+        observedHeaders = req['outbound.http.headers'];
         return {
-          response: err({ kind: 'http' as const, head: { status: 400, headers: [] }, body: new Uint8Array() }),
+          'outbound.http.head': ok({ status: 400, headers: [] }),
+          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
         };
       },
     });
@@ -131,10 +133,10 @@ describe('Vertex prepare-request stage', () => {
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: {
         ...UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
       childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
       request: {
@@ -145,7 +147,8 @@ describe('Vertex prepare-request stage', () => {
       },
       services: stubUpstreamServices(),
       next: async () => ({
-        response: err({ kind: 'http' as const, head: { status: 400, headers: [] }, body: new Uint8Array() }),
+        'outbound.http.head': ok({ status: 400, headers: [] }),
+        response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
       }),
     })).rejects.toThrow('Expected vertex upstream');
   });

@@ -7,6 +7,7 @@ import {
 } from '../../common/index.ts';
 import { anthropicMessagesInputError } from '../lib/encode-http.ts';
 import { anthropicMessagesGenerateTarget } from '../lib/shape.ts';
+import { required } from '@floway-dev/pipeline';
 import {
   routeAnthropicMessagesViaGeminiGenerateContent,
   routeAnthropicMessagesViaOpenAIChatCompletions,
@@ -16,7 +17,10 @@ import {
 export const routeAnthropicMessagesBodyStage = gatewayCoreSpaces.anthropicMessages.stage.branch({
   name: 'gateway:anthropic-messages:route-body',
   request: CHAT_ANTHROPIC_BODY_REQUEST,
-  shortCircuit: CHAT_BODY_RESPONSE,
+  shortCircuit: {
+    'outbound.http.head': required,
+    response: required,
+  },
   to: {
     self: {
       response: { needs: CHAT_BODY_RESPONSE },

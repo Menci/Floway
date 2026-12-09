@@ -1,10 +1,14 @@
 import { serializeHttpRequestBody } from './body.ts';
-import type { HttpExchangeCapture, HttpResponseHead } from './types.ts';
+import {
+  abortedHttpTransportFailure,
+  type HttpCaptureRecorder,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+} from './types.ts';
 import type { UpstreamServices, UpstreamSnapshot } from '../pipeline/space.ts';
 import {
   isAbortError,
   isFailoverTransportError,
-  signalAbortReason,
   type FetchInit,
 } from '@floway-dev/http';
 import {
@@ -18,7 +22,7 @@ import type { HttpRequestBody } from '@floway-dev/protocols/common';
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
   headers.map(([name, value]): [string, string] => [name, unwrapSecret(value)]);
 
-export interface SendRawHttpRequest {
+export interface SendHttpRequest {
   readonly upstream: UpstreamSnapshot;
   readonly url: string;
   readonly method: string;
@@ -26,30 +30,30 @@ export interface SendRawHttpRequest {
   readonly body: HttpRequestBody;
 }
 
-export type SendRawHttpResult =
+export type SendHttpResult =
   | {
     readonly ok: true;
     readonly head: HttpResponseHead;
     readonly body: ReadableStream<Uint8Array> | null;
-    readonly capture: HttpExchangeCapture | undefined;
+    readonly recorder: HttpCaptureRecorder | undefined;
     readonly dialStartedAt: number;
   }
   | {
     readonly ok: false;
-    readonly error: Error;
-    readonly dialStartedAt: number;
+    readonly error: HttpTransportFailure;
+    readonly dialStartedAt?: number;
   };
 
-export const sendRawHttp = async (
-  req: SendRawHttpRequest,
+export const sendHttp = async (
+  req: SendHttpRequest,
   scope: Pick<StageScope<UpstreamServices>, 'services' | 'signal'>,
-): Promise<SendRawHttpResult> => {
+): Promise<SendHttpResult> => {
   if (scope.signal.aborted) {
-    throw signalAbortReason(scope.signal);
+    return { ok: false, error: abortedHttpTransportFailure(scope.signal) };
   }
 
   const serialized = serializeHttpRequestBody(req.body, req.headers);
-  const capture = scope.services.http.capture?.({
+  const recorder = scope.services.http.capture?.({
     upstreamId: req.upstream.id,
     url: req.url,
     method: req.method,
@@ -70,12 +74,16 @@ export const sendRawHttp = async (
     response = await scope.services.http.fetcher(req.upstream)(req.url, init);
   } catch (error) {
     if (scope.signal.aborted || isAbortError(error)) {
-      capture?.cancel(scope.signal.aborted ? scope.signal.reason : error);
-      throw error;
+      recorder?.cancel(scope.signal.aborted ? scope.signal.reason : error);
+      return {
+        ok: false,
+        error: abortedHttpTransportFailure(scope.signal, error),
+        dialStartedAt,
+      };
     }
-    capture?.fail(error);
+    recorder?.fail(error);
     if (isFailoverTransportError(error)) {
-      return { ok: false, error, dialStartedAt };
+      return { ok: false, error: { kind: 'transport', error }, dialStartedAt };
     }
     throw error;
   }
@@ -84,13 +92,13 @@ export const sendRawHttp = async (
     status: response.status,
     headers: headersFromWebHeaders(response.headers),
   };
-  capture?.recordResponse(head);
+  recorder?.recordResponse(head);
 
   return {
     ok: true,
     head,
     body: response.body,
-    capture,
+    recorder,
     dialStartedAt,
   };
 };

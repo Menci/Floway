@@ -17,11 +17,11 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   compile,
@@ -35,7 +35,7 @@ export interface CreateOpenAICompletionsEntriesDeps {
 }
 
 export interface OpenAICompletionsEntries {
-  readonly generate: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
+  readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
@@ -67,8 +67,8 @@ export const createOpenAICompletionsEntries = (
   });
 
   const pipeline = gatewayHttpSpaces.openaiCompletions.compose('gateway:openai-completions:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAICompletionsHttpStage,
       encodeOpenAICompletionsHttpStage,

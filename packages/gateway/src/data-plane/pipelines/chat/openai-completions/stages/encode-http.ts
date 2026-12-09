@@ -3,7 +3,8 @@ import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts'
 import {
   gatewayHttpSpaces,
   jsonResponseHeaders,
-  renderUpstreamErrorResponse,
+  protocolErrorResponse,
+  renderOperationErrorResponse,
   sseHttpBody,
   sseResponseHeaders,
   wrapSseStream,
@@ -19,24 +20,25 @@ import {
   isOpenAIUsageOnlyEventShape,
   sseCommentFrame,
   sseFrame,
+  type OpenAIErrorBody,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
-import {
-  jsonUpstreamError,
-  type UpstreamError,
-} from '@floway-dev/upstream';
+import type { OperationErrorResponse } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 const DONE_FRAME = sseFrame('[DONE]');
 
-const openaiCompletionsGatewayError = (status: number, message: string): UpstreamError =>
-  jsonUpstreamError('rejected', status, { error: { message, type: 'invalid_request_error' } });
+const openaiCompletionsGatewayError = (
+  status: number,
+  message: string,
+): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(status, { error: { message, type: 'invalid_request_error' } });
 
-export const openaiCompletionsMissingModelError = (modelId: string): UpstreamError =>
+export const openaiCompletionsMissingModelError = (modelId: string): OperationErrorResponse<OpenAIErrorBody> =>
   openaiCompletionsGatewayError(404, `Model ${modelId} is not available on any configured upstream.`);
 
-export const openaiCompletionsUnsupportedModelError = (modelId: string): UpstreamError =>
+export const openaiCompletionsUnsupportedModelError = (modelId: string): OperationErrorResponse<OpenAIErrorBody> =>
   openaiCompletionsGatewayError(400, `Model ${modelId} does not support the /completions endpoint.`);
 
 export const openaiCompletionsPanicResponse = (error: unknown): Response =>
@@ -60,20 +62,21 @@ export const encodeOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompleti
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
-    consumes: ['response'],
+    consumes: ['response', 'outbound.http.head'],
     provides: {
-      'http.head': required,
-      'http.body': required,
+      'inbound.http.head': required,
+      'inbound.http.body': required,
     },
   },
   execute: async (req, scope) => {
     const { delivery, ...nextReq } = req;
     const res = await scope.next(nextReq);
-    const { response, ...restRes } = res;
+    const { response, 'outbound.http.head': headResult, ...restRes } = res;
 
     if (!response.ok) {
-      const rendered = renderUpstreamErrorResponse(response.error, {
+      const rendered = renderOperationErrorResponse(headResult, response.error, {
         wrapNonJson: (text, status) => ({
           error: {
             message: text.trim() || `Upstream returned HTTP ${status}.`,
@@ -83,20 +86,25 @@ export const encodeOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompleti
       });
       return {
         ...restRes,
-        'http.head': rendered.head,
-        'http.body': rendered.body,
+        'inbound.http.head': rendered.head,
+        'inbound.http.body': rendered.body,
       };
     }
 
-    const { head: upstreamHead, value } = response.value;
+    if (!headResult.ok) {
+      throw new Error('gateway:openai-completions:encode-http: successful response arrived without outbound.http.head');
+    }
+
+    const upstreamHead = headResult.value;
+    const value = response.value;
     if (!isStream(value)) {
       return {
         ...restRes,
-        'http.head': {
+        'inbound.http.head': {
           status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'http.body': { kind: 'json', value },
+        'inbound.http.body': { kind: 'json', value },
       };
     }
 
@@ -129,11 +137,11 @@ export const encodeOpenAICompletionsHttpStage = gatewayHttpSpaces.openaiCompleti
 
     return {
       ...restRes,
-      'http.head': {
+      'inbound.http.head': {
         status: upstreamHead.status,
         headers: sseResponseHeaders(upstreamHead),
       },
-      'http.body': sseHttpBody(sseStream),
+      'inbound.http.body': sseHttpBody(sseStream),
     };
   },
 });

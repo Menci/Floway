@@ -3,21 +3,20 @@ import { describe, expect, it } from 'vitest';
 import { collectStream } from '../../../../../src/data-plane/pipelines/chat/common/lib/collect.ts';
 import { createEnforceStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/enforce-stream-completeness.ts';
 import {
+  GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
+  renderOperationErrorResponse,
   type GatewayCoreOpRequest,
   type GatewayCoreOpResponse,
   type GatewayServices,
-} from '../../../../../src/data-plane/pipelines/common/space.ts';
+  type RenderedHttpError,
+} from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { createStream, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
+import { createStream, defineSpace, err, ok, required, type HttpHeaders, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import { openaiErrorBody } from '@floway-dev/protocols/common';
 import { runStepStageContract } from '@floway-dev/test-utils';
-import {
-  jsonUpstreamError,
-  upstreamOk,
-  type UpstreamError,
-  type UpstreamStreamError,
-} from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
@@ -25,7 +24,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const collectSpace = defineSpace<
       GatewayCoreOpRequest<'anthropicMessages'>,
       GatewayCoreOpResponse<'anthropicMessages'> & {
-        collected: Result<AnthropicMessagesResult, UpstreamError>;
+        collected: Result<AnthropicMessagesResult, RenderedHttpError>;
       },
       GatewayServices
     >();
@@ -34,20 +33,25 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const collectStage = collectSpace.stage.step({
       name: 'test:collect',
       response: {
-        needs: { response: required },
-        consumes: ['response'],
+        needs: GATEWAY_CORE_RESPONSE,
+        consumes: ['response', 'outbound.http.head'],
         provides: { collected: required },
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
-        const { response, ...rest } = res;
+        const { response, 'outbound.http.head': headResult, ...rest } = res;
         if (!response.ok) {
-          return { ...rest, collected: response };
+          return {
+            ...rest,
+            collected: err(renderOperationErrorResponse(headResult, response.error, {
+              wrapNonJson: (text, status) => openaiErrorBody(text || String(status), 'api_error'),
+            })),
+          };
         }
         let text = '';
         const collected = await collectStream(
           scope,
-          response.value.value,
+          response.value,
           {
             push: event => {
               if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -70,9 +74,18 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
               }
               return { kind: 'continue' };
             },
-            finish: () => ({ kind: 'error', error: jsonUpstreamError('http', 502, { error: { message: 'incomplete' } }) }),
+            finish: (): { readonly kind: 'error'; readonly error: RenderedHttpError } => ({
+              kind: 'error',
+              error: {
+                head: { status: 502, headers: [] },
+                body: { kind: 'json', value: openaiErrorBody('incomplete', 'api_error') },
+              },
+            }),
           },
-          streamErr => jsonUpstreamError('http', 502, { error: { message: streamErr.kind } }),
+          (streamErr): RenderedHttpError => ({
+            head: { status: 502, headers: [] },
+            body: { kind: 'json', value: openaiErrorBody(streamErr.kind, 'api_error') },
+          }),
         );
         return { ...rest, collected };
       },
@@ -84,7 +97,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       requestSpec: {},
       responseSpec: { collected: required },
       childRequestSpec: {},
-      childResponseSpec: { response: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: {},
       services: env.services,
       next: async (_req, scope) => {
@@ -98,7 +111,10 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
             drainedRemainder = true;
           }
         })());
-        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: ok(stream),
+        };
       },
     });
 
@@ -115,7 +131,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       requestSpec: {},
       responseSpec: { collected: required },
       childRequestSpec: {},
-      childResponseSpec: { response: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: {},
       services: env.services,
       next: async (_req, scope) => {
@@ -123,7 +139,10 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           yield ok({ type: 'ping' as const });
           throw new Error('live stream boom');
         })());
-        return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: ok(stream),
+        };
       },
     })).rejects.toThrow('live stream boom');
   });
@@ -144,38 +163,37 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
     });
 
-    // 1. Truncated stream (not aborted) -> Err({ kind: 'incomplete' }) while preserving head & usageModelKey.
+    // 1. Truncated stream (not aborted) -> Err({ kind: 'incomplete' }) while preserving outbound.http.head.
     const truncatedItems: unknown[] = [];
-    let observedUsageModelKey: string | undefined;
     let observedStatus: number | undefined;
+    let observedHeaders: HttpHeaders | undefined;
     await runStepStageContract({
       space,
       stage: completeness,
       requestSpec: {},
-      responseSpec: { response: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: {},
-      childResponseSpec: { response: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: {},
       services: env.services,
       next: async (_req, scope) => ({
-        response: upstreamOk(
-          { status: 200, headers: [['x-upstream', 'ok']] },
-          createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
-            yield ok({ type: 'ping' as const });
-          })()),
-          'claude-usage-key',
-        ),
+        'outbound.http.head': ok({ status: 200, headers: [['x-upstream', 'ok']] }),
+        response: ok(createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+          yield ok({ type: 'ping' as const });
+        })())),
       }),
       onResponse: async (res, host) => {
+        if (res['outbound.http.head'].ok) {
+          observedStatus = res['outbound.http.head'].value.status;
+          observedHeaders = res['outbound.http.head'].value.headers;
+        }
         if (res.response.ok) {
-          observedUsageModelKey = res.response.value.usageModelKey;
-          observedStatus = res.response.value.head.status;
-          for await (const item of host.open(res.response.value.value)) truncatedItems.push(item);
+          for await (const item of host.open(res.response.value)) truncatedItems.push(item);
         }
       },
     });
     expect(observedStatus).toBe(200);
-    expect(observedUsageModelKey).toBe('claude-usage-key');
+    expect(observedHeaders).toEqual([['x-upstream', 'ok']]);
     expect(truncatedItems).toEqual([
       { ok: true, value: { type: 'ping' } },
       { ok: false, error: { kind: 'incomplete', message: 'Missing message_stop' } },
@@ -195,17 +213,14 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       services: env.services,
       signal: controller.signal,
       next: async (_req, scope) => ({
-        response: upstreamOk(
-          { status: 200, headers: [] },
-          createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
-            yield ok({ type: 'ping' as const });
-            controller.abort('client-gone');
-          })()),
-        ),
+        response: ok(createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+          yield ok({ type: 'ping' as const });
+          controller.abort('client-gone');
+        })())),
       }),
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value.value)) abortedItems.push(item);
+          for await (const item of host.open(res.response.value)) abortedItems.push(item);
         }
       },
     });
@@ -238,20 +253,17 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       next: async (_req, scope) => ({
-        response: upstreamOk(
-          { status: 200, headers: [] },
-          createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
-            yield ok({ type: 'ping' as const });
-            await new Promise<void>(resolve => {
-              releasePull.fn = resolve;
-              producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
-            });
-          })()),
-        ),
+        response: ok(createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
+          yield ok({ type: 'ping' as const });
+          await new Promise<void>(resolve => {
+            releasePull.fn = resolve;
+            producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        })())),
       }),
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          const reader = host.open(res.response.value.value);
+          const reader = host.open(res.response.value);
           const first = await reader.next();
           if (!first.done) disposedItems.push(first.value);
           const secondPull = reader.next();

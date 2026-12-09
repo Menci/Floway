@@ -14,11 +14,11 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import {
   CHAT_ANTHROPIC_BODY_REQUEST,
@@ -38,7 +38,7 @@ import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createGeminiGenerateContentCountTokensPipeline = (deps: {
   readonly plugins: readonly UpstreamPlugin[];
-}): Pipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+}): Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const nativeEgress = gatewayCoreSpaces.geminiGenerateContentCountTokens.compose('gateway:gemini-generate-content-count-tokens:native-egress', {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
@@ -90,8 +90,8 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
   });
 
   return gatewayHttpSpaces.geminiGenerateContentCountTokens.compose('gateway:gemini-generate-content-count-tokens:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseGeminiGenerateContentCountTokensHttpStage,
       encodeGeminiGenerateContentCountTokensHttpStage,

@@ -12,11 +12,11 @@ import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../common/index.ts';
 import {
   compile,
@@ -32,7 +32,7 @@ const encodeRerankHttpStage = createEncodeScalarHttpStage('rerank', {
 export const createRerankEntry = (
   sourceProtocol: RerankSourceProtocol,
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = rerankCoreSpace.compose(`gateway:rerank:${sourceProtocol}:core`, {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
@@ -46,8 +46,8 @@ export const createRerankEntry = (
   });
 
   return compile(gatewayHttpSpaces.rerank.compose(`gateway:rerank:${sourceProtocol}:http`, {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       createParseRerankHttpStage(sourceProtocol),
       encodeRerankHttpStage,

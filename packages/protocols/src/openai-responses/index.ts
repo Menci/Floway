@@ -1006,3 +1006,8 @@ export { openaiResponsesProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './canonicalize-payload.ts';
 export { toOpenAIResponsesInputItem, toOpenAIResponsesInputItems } from './history.ts';
+export {
+  isOpenAIResponsesErrorBody,
+  type OpenAIResponsesErrorBody,
+  type OpenAIResponsesFlatErrorBody,
+} from './error.ts';

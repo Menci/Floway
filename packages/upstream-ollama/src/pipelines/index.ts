@@ -14,6 +14,8 @@ import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/pr
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   joinBaseAndPath,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
@@ -40,7 +42,9 @@ const composeOllamaPipeline = <Op extends OllamaStandardOp>(
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createOllamaDispatchRequestStage(op, build, billable),
-      createSendHttpStage(op),
+      createDecodeProtocolResponseStage(op),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   });
 
@@ -59,7 +63,9 @@ const composeOllamaAnthropicPipeline = <Op extends OllamaAnthropicOp>(
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
         createOllamaAnthropicDispatchRequestStage(op, build, billable),
-        createSendHttpStage(op),
+        createDecodeProtocolResponseStage(op),
+        createReadHttpResponseStage(),
+        createSendHttpStage(),
       ],
     },
   );

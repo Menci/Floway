@@ -7,6 +7,7 @@ import {
   defineSpace,
   err,
   isStream,
+  ok,
   required,
   transformStream,
   type Step,
@@ -14,7 +15,6 @@ import {
 } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OP_SLUG,
-  upstreamOk,
   type UpstreamOp,
   type UpstreamProtocolResponse,
   type UpstreamStreamError,
@@ -54,10 +54,9 @@ export const createEnforceStreamCompletenessStage = <Op extends UpstreamOp>(
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      if (!res.response.ok || !isStream(res.response.value.value)) return res;
+      if (!res.response.ok || !isStream(res.response.value)) return res;
 
-      const { head, value, usageModelKey } = res.response.value;
-      const stream = value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+      const stream = res.response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
       const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
         const tracker = options.createTracker();
         for await (const item of reader) {
@@ -88,7 +87,7 @@ export const createEnforceStreamCompletenessStage = <Op extends UpstreamOp>(
 
       return {
         ...res,
-        response: upstreamOk(head, wrappedStream as UpstreamProtocolResponse<Op>, usageModelKey),
+        response: ok(wrappedStream as UpstreamProtocolResponse<Op>),
       };
     },
   });

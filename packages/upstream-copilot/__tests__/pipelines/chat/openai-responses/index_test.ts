@@ -150,7 +150,7 @@ test('openaiResponses fuses whitespace-overflow guard and Item-ID Membrane (incl
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value)) {
             if (item.ok) events1.push(item.value);
           }
         },
@@ -176,7 +176,7 @@ test('openaiResponses fuses whitespace-overflow guard and Item-ID Membrane (incl
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
-          for await (const item of host.open(res.response.value.value)) events2.push(item);
+          for await (const item of host.open(res.response.value)) events2.push(item);
         },
       },
     );
@@ -242,7 +242,7 @@ test('openaiResponsesCompact decodes scalar compaction result, wraps compaction 
       stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
     );
     if (!response.response.ok) throw new Error('expected compaction ok');
-    const result = response.response.value.value;
+    const result = response.response.value;
     assertEquals(result.object, 'response.compaction');
     assertEquals(result.output.length, 2);
     const compaction = result.output[1]!;

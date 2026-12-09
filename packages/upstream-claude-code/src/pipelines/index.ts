@@ -1,6 +1,8 @@
 import { decodeClaudeCodeAnthropicMessagesStream } from './chat/anthropic-messages/lib/decode-stream.ts';
 import { claudeCodeAnthropicMessagesDispatchRequestStage } from './chat/anthropic-messages/stages/dispatch-request.ts';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   UPSTREAM_ANTHROPIC_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -15,10 +17,12 @@ export const claudeCodePipelines = {
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       claudeCodeAnthropicMessagesDispatchRequestStage,
-      createSendHttpStage('anthropicMessages', {
-        name: 'claude-code:anthropic-messages:send-http',
+      createDecodeProtocolResponseStage('anthropicMessages', {
+        name: 'claude-code:anthropic-messages:decode-protocol-response',
         stream: decodeClaudeCodeAnthropicMessagesStream,
       }),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   }),
 } satisfies UpstreamPipelineMap;

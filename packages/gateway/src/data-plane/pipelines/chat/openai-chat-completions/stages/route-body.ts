@@ -7,6 +7,7 @@ import {
 } from '../../common/index.ts';
 import { openaiChatCompletionsInputError } from '../lib/encode-http.ts';
 import { openaiChatCompletionsTarget } from '../lib/shape.ts';
+import { required } from '@floway-dev/pipeline';
 import {
   routeOpenAIChatCompletionsViaAnthropicMessages,
   routeOpenAIChatCompletionsViaGeminiGenerateContent,
@@ -16,7 +17,10 @@ import {
 export const routeOpenAIChatCompletionsBodyStage = gatewayCoreSpaces.openaiChatCompletions.stage.branch({
   name: 'gateway:openai-chat-completions:route-body',
   request: CHAT_BODY_REQUEST,
-  shortCircuit: CHAT_BODY_RESPONSE,
+  shortCircuit: {
+    'outbound.http.head': required,
+    response: required,
+  },
   to: {
     self: {
       response: { needs: CHAT_BODY_RESPONSE },

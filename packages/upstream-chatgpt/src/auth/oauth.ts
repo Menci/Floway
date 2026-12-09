@@ -9,7 +9,7 @@ import {
 } from '../constants.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { headersFromWebHeaders } from '@floway-dev/pipeline';
-import { OAuthTokenRateLimitError } from '@floway-dev/upstream';
+import { OAuthTokenRateLimitError, parseBufferedHttpBody } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
 
@@ -107,6 +107,7 @@ const chatgptTokenRequest = async (
   fetcher: Fetcher,
   signal?: AbortSignal,
 ): Promise<ChatGPTOAuthRefreshTokens> => {
+  const dialStartedAt = performance.now();
   const response = await fetcher(CHATGPT_OAUTH_TOKEN_URL, {
     method: 'POST',
     headers: {
@@ -147,9 +148,10 @@ const chatgptTokenRequest = async (
       throw new OAuthTokenRateLimitError({
         status: 429,
         message: `ChatGPT OAuth /token returned 429: ${message}`,
-        body: rawBytes,
+        body: parseBufferedHttpBody(rawBytes, response.headers.get('content-type')),
         retryAfter: response.headers.get('retry-after'),
         headers: headersFromWebHeaders(response.headers),
+        dialStartedAt,
       });
     }
     if (code && terminalCodes.has(code)) {

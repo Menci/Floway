@@ -125,7 +125,7 @@ test('splits Gemini assistant content before attaching copilot_cache_control mar
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const _item of host.open(res.response.value.value)) {
+          for await (const _item of host.open(res.response.value)) {
             // drain
           }
         },
@@ -199,7 +199,7 @@ test('aborts with terminal incomplete stream Err on >20 consecutive whitespace a
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
-          for await (const item of host.open(res.response.value.value)) okEvents.push(item);
+          for await (const item of host.open(res.response.value)) okEvents.push(item);
         },
       },
     );
@@ -215,7 +215,7 @@ test('aborts with terminal incomplete stream Err on >20 consecutive whitespace a
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
-          for await (const item of host.open(res.response.value.value)) errEvents.push(item);
+          for await (const item of host.open(res.response.value)) errEvents.push(item);
         },
       },
     );

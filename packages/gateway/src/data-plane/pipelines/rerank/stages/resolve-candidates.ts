@@ -3,7 +3,7 @@ import {
   gatewayCoreSpaces,
   localApiError,
 } from '../../common/index.ts';
-import { err, required } from '@floway-dev/pipeline';
+import { required } from '@floway-dev/pipeline';
 import { rerankRequestIncompatibility } from '@floway-dev/protocols/rerank';
 
 export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step({
@@ -19,6 +19,7 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
     },
   },
   shortCircuit: {
+    'outbound.http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -36,10 +37,9 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
 
     if (candidates.length === 0) {
       scope.services.dump?.error('gateway');
-      const error = sawModel
+      return sawModel
         ? localApiError(400, `Model ${model} does not support rerank.`)
         : localApiError(404, `Model ${model} is not available on any configured upstream.`);
-      return { response: err(error) };
     }
 
     const routable = candidates.flatMap(candidate =>
@@ -49,9 +49,7 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
 
     if (routable.length === 0) {
       scope.services.dump?.error('gateway');
-      return {
-        response: err(localApiError(400, `Model ${model} does not support rerank.`)),
-      };
+      return localApiError(400, `Model ${model} does not support rerank.`);
     }
 
     const viable = routable.filter(({ target }) => rerankRequestIncompatibility(target.protocol, req.payload) === null);
@@ -61,11 +59,7 @@ export const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step(
         return reason === null ? [] : [reason];
       }))];
       scope.services.dump?.error('gateway');
-      return {
-        response: err(
-          localApiError(400, `Model ${model} does not support this rerank request: ${reasons.join('; ')}.`),
-        ),
-      };
+      return localApiError(400, `Model ${model} does not support this rerank request: ${reasons.join('; ')}.`);
     }
 
     return await scope.next({

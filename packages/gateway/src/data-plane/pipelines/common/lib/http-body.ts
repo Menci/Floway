@@ -1,8 +1,8 @@
-import type { BufferedDownstreamHttpBody } from '../space.ts';
 import {
   encodeJsonBody,
   isMultipartFormDataMediaType,
   parseJSONWithRawNumbers,
+  type BufferedHttpBody,
   type HttpMultipartPart,
   type HttpRequestBody,
   type UploadedFile,
@@ -71,7 +71,7 @@ export const parseHttpRequestBody = async (
 };
 
 export const serializeBufferedHttpResponseBody = (
-  body: BufferedDownstreamHttpBody,
+  body: BufferedHttpBody,
 ): Uint8Array<ArrayBuffer> | null => {
   switch (body.kind) {
   case 'none':
@@ -80,7 +80,5 @@ export const serializeBufferedHttpResponseBody = (
     return toOwnedBytes(encodeJsonBody(body.value));
   case 'text':
     return toOwnedBytes(textEncoder.encode(body.text));
-  case 'bytes':
-    return toOwnedBytes(body.bytes);
   }
 };

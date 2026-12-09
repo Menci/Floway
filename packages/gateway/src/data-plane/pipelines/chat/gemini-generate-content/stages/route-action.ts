@@ -1,30 +1,30 @@
 import {
   gatewayHttpBaseSpace,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
 } from '../../../common/index.ts';
 import { geminiGenerateContentRpcErrorPayload } from '../lib/encode-http.ts';
 import { parseGeminiGenerateContentUrl } from '../lib/parse-http.ts';
 
 export const routeGeminiGenerateContentActionStage = gatewayHttpBaseSpace.stage.branch({
   name: 'gateway:gemini-generate-content:route-action',
-  request: HTTP_PIPELINE_REQUEST,
-  shortCircuit: HTTP_PIPELINE_RESPONSE,
+  request: INBOUND_HTTP_REQUEST,
+  shortCircuit: INBOUND_HTTP_RESPONSE,
   to: {
-    generate: { response: { needs: HTTP_PIPELINE_RESPONSE } },
-    countTokens: { response: { needs: HTTP_PIPELINE_RESPONSE } },
+    generate: { response: { needs: INBOUND_HTTP_RESPONSE } },
+    countTokens: { response: { needs: INBOUND_HTTP_RESPONSE } },
   },
   execute: async (req, scope) => {
-    const parsed = parseGeminiGenerateContentUrl(req['http.url']);
+    const parsed = parseGeminiGenerateContentUrl(req['inbound.http.url']);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       const payload = geminiGenerateContentRpcErrorPayload(parsed.status, parsed.message);
       return {
-        'http.head': {
+        'inbound.http.head': {
           status: payload.error.code,
           headers: [['content-type', 'application/json']],
         },
-        'http.body': { kind: 'json', value: payload },
+        'inbound.http.body': { kind: 'json', value: payload },
       };
     }
     if (parsed.value.action === 'countTokens') {
@@ -36,11 +36,11 @@ export const routeGeminiGenerateContentActionStage = gatewayHttpBaseSpace.stage.
     scope.services.dump?.error('gateway');
     const payload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${parsed.value.action}`);
     return {
-      'http.head': {
+      'inbound.http.head': {
         status: payload.error.code,
         headers: [['content-type', 'application/json']],
       },
-      'http.body': { kind: 'json', value: payload },
+      'inbound.http.body': { kind: 'json', value: payload },
     };
   },
 });

@@ -1,4 +1,4 @@
-import { filterResponseHeaders, renderUpstreamErrorResponse } from '../lib/errors.ts';
+import { filterResponseHeaders, renderOperationErrorResponse } from '../lib/errors.ts';
 import { jsonResponseHeaders, wrapNonJsonApiError } from '../lib/http-encode.ts';
 import type {
   GatewayHttpEdgeResponse,
@@ -15,7 +15,7 @@ import {
 export interface EncodeScalarHttpStageOptions {
   readonly name?: string;
   readonly bodyEncoding: 'json' | 'buffered';
-  readonly wrapNonJson?: (text: string, status: number) => Record<string, unknown>;
+  readonly wrapNonJson?: (text: string, status: number) => unknown;
 }
 
 export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
@@ -35,27 +35,33 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
     response: {
       needs: {
         response: required,
+        'outbound.http.head': required,
       },
-      consumes: ['response'],
+      consumes: ['response', 'outbound.http.head'],
       provides: {
-        'http.head': required,
-        'http.body': required,
+        'inbound.http.head': required,
+        'inbound.http.body': required,
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { response, ...rest } = res;
+      const { response, 'outbound.http.head': headResult, ...rest } = res;
 
       if (!response.ok) {
-        const rendered = renderUpstreamErrorResponse(response.error, { wrapNonJson });
+        const rendered = renderOperationErrorResponse(headResult, response.error, { wrapNonJson });
         return {
           ...rest,
-          'http.head': rendered.head,
-          'http.body': rendered.body,
+          'inbound.http.head': rendered.head,
+          'inbound.http.body': rendered.body,
         };
       }
 
-      const { head: upstreamHead, value } = response.value;
+      if (!headResult.ok) {
+        throw new Error(`${stageName}: successful response arrived without outbound.http.head`);
+      }
+
+      const upstreamHead = headResult.value;
+      const value = response.value;
       if (isStream(value)) {
         throw new Error(`${stageName}: expected scalar response`);
       }
@@ -64,23 +70,23 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
         const body = value as BufferedHttpBody;
         return {
           ...rest,
-          'http.head': {
+          'inbound.http.head': {
             status: upstreamHead.status,
             headers: body.kind === 'json'
               ? jsonResponseHeaders(upstreamHead)
               : filterResponseHeaders(upstreamHead.headers),
           },
-          'http.body': body,
+          'inbound.http.body': body,
         };
       }
 
       return {
         ...rest,
-        'http.head': {
+        'inbound.http.head': {
           status: upstreamHead.status,
           headers: jsonResponseHeaders(upstreamHead),
         },
-        'http.body': { kind: 'json', value },
+        'inbound.http.body': { kind: 'json', value },
       };
     },
   });

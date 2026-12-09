@@ -12,7 +12,7 @@ import {
   parseSseEvents,
   seedUpstreamModel,
 } from '../../fixtures.ts';
-import { createStream, ok, type Result } from '@floway-dev/pipeline';
+import { createStream, err, ok, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
@@ -26,7 +26,6 @@ import {
   OPTIONAL_FLAG_IDS,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOk,
   upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamPlugin,
@@ -184,10 +183,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         onAlphaSearch: async () => {
           alphaCalls += 1;
           return {
-            response: upstreamOk(
-              { status: 200, headers: [['content-type', 'application/json']] },
-              { kind: 'json', value: { output: '' } },
-            ),
+            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+            response: ok({ kind: 'json', value: { output: '' } }),
           };
         },
       }),
@@ -274,10 +271,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         onAlphaSearch: async (_req, services) => {
           observedSubRequestDumps.push(services.dump);
           return {
-            response: upstreamOk(
-              { status: 200, headers: [['content-type', 'application/json']] },
-              { kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } },
-            ),
+            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+            response: ok({ kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
           };
         },
       }),
@@ -345,13 +340,11 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
             dump: services.dump,
           });
           return {
-            response: upstreamOk(
-              { status: 200, headers: [['content-type', 'application/json']] },
-              {
-                created: 1_700_000_000,
-                data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
-              },
-            ),
+            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+            response: ok({
+              created: 1_700_000_000,
+              data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+            }),
           };
         },
       }),
@@ -422,10 +415,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
                   yield ok({ frame: sseFrame(JSON.stringify(done), 'image_generation.completed'), event: done });
                 })());
                 return {
-                  response: upstreamOk(
-                    { status: 200, headers: [['content-type', 'text/event-stream']] },
-                    stream,
-                  ),
+                  'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
+                  response: ok(stream),
                 };
               },
             }),
@@ -569,5 +560,109 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(errFrame!.data).not.toContain('uncancelled');
     expect(frames.some(f => f.event === 'response.failed')).toBe(true);
     expect(frames.at(-1)?.data).toBe('[DONE]');
+  });
+
+  it.each([
+    {
+      label: 'local 404 missing image model -> model_not_found',
+      imageModel: 'missing-image-model',
+      useRealSubRequest: true,
+      expectedCode: 'model_not_found' as string | null,
+    },
+    {
+      label: 'local 400 unsupported image model -> model_not_supported',
+      imageModel: 'edits-only-image-model',
+      useRealSubRequest: true,
+      expectedCode: 'model_not_supported' as string | null,
+    },
+    {
+      label: 'upstream 400 without error code -> null',
+      imageModel: 'gpt-image-err',
+      useRealSubRequest: false,
+      upstreamStatus: 400,
+      expectedCode: null as string | null,
+    },
+    {
+      label: 'upstream 503 without error code -> server_error',
+      imageModel: 'gpt-image-err',
+      useRealSubRequest: false,
+      upstreamStatus: 503,
+      expectedCode: 'server_error' as string | null,
+    },
+  ])('maps image_generation sub-request failures without synthesizing upstream_status ($label)', async scenario => {
+    const env = createTestPipelineEnv();
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-img-err-host',
+        enabledFlags: ['openai-responses-image-generation-shim'],
+      },
+      extraModels: [
+        {
+          id: 'edits-only-image-model',
+          kind: 'image',
+          endpoints: { openaiImagesEdits: {} },
+        },
+      ],
+    });
+
+    let round = 0;
+    const plugin = createStubResponsesPlugin({
+      onGenerate: async () => {
+        round += 1;
+        if (round === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-err-host',
+                callId: 'call_img_err',
+                itemId: 'fc_img_err',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'test image failure' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({ model: 'gpt-img-err-host', text: 'Handled error.' }).map(e => ok(e)),
+          },
+        };
+      },
+    });
+
+    const entries = buildTestResponsesEntries({
+      plugins: [plugin],
+      subRequests: scenario.useRealSubRequest
+        ? {
+            ...createStubSubRequests(),
+            imageGenerations: createOpenAIImagesGenerationsSubRequestEntry([]),
+          }
+        : createStubSubRequests({
+            onImageGenerations: async () => ({
+              'outbound.http.head': ok({ status: scenario.upstreamStatus!, headers: [['content-type', 'text/plain']] }),
+              response: err({ kind: 'raw', body: { kind: 'text', text: 'backend failed' } }),
+            }),
+          }),
+    });
+
+    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+      body: {
+        model: 'gpt-img-err-host',
+        stream: false,
+        tools: [{ type: 'image_generation', model: scenario.imageModel }],
+        input: 'Generate an image',
+      },
+    });
+
+    expect(response.status, bodyText).toBe(200);
+    const parsed = JSON.parse(bodyText) as {
+      output: { type: string; status?: string; error?: { code: string | null; message: string } }[];
+    };
+    const imageItem = parsed.output.find(item => item.type === 'image_generation_call');
+    expect(imageItem).toBeDefined();
+    expect(imageItem!.status).toBe('failed');
+    expect(imageItem!.error?.code).toBe(scenario.expectedCode);
   });
 });

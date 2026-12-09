@@ -2,6 +2,8 @@ import { copilotOpenAIResponsesCompactDispatchRequestStage } from './compact/sta
 import { decodeCopilotCompactionResult } from './lib/compact.ts';
 import { copilotOpenAIResponsesDispatchRequestStage } from './stages/dispatch-request.ts';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -13,7 +15,9 @@ export const copilotOpenAIResponsesPipeline = upstreamOpSpace('openaiResponses')
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotOpenAIResponsesDispatchRequestStage,
-    createSendHttpStage('openaiResponses'),
+    createDecodeProtocolResponseStage('openaiResponses'),
+    createReadHttpResponseStage(),
+    createSendHttpStage(),
   ],
 });
 
@@ -22,9 +26,11 @@ export const copilotOpenAIResponsesCompactPipeline = upstreamOpSpace('openaiResp
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotOpenAIResponsesCompactDispatchRequestStage,
-    createSendHttpStage('openaiResponsesCompact', {
-      name: 'copilot:openai-responses-compact:send-http',
+    createDecodeProtocolResponseStage('openaiResponsesCompact', {
+      name: 'copilot:openai-responses-compact:decode-protocol-response',
       scalar: decodeCopilotCompactionResult,
     }),
+    createReadHttpResponseStage(),
+    createSendHttpStage(),
   ],
 });

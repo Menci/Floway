@@ -52,13 +52,13 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -91,8 +91,8 @@ export interface OpenAIResponsesEntriesDeps extends OpenAIResponsesPipelineDeps 
 }
 
 export interface OpenAIResponsesEntries {
-  readonly httpEntry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
-  readonly compactEntry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
+  readonly httpEntry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
+  readonly compactEntry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly webSocketEntry: OpenAIResponsesWebSocketEntry;
   readonly createWebSocketHandler: (
     options?: Omit<OpenAIResponsesWebSocketHandlerDeps, 'entry'>,
@@ -212,8 +212,8 @@ export const createOpenAIResponsesEntries = (
   });
 
   const httpPipeline = gatewayHttpSpaces.openaiResponses.compose('gateway:openai-responses:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIResponsesHttpStage,
       encodeOpenAIResponsesHttpStage,

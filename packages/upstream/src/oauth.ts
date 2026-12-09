@@ -1,6 +1,7 @@
-import type { UpstreamError } from './http/types.ts';
+import type { OperationErrorResponse } from './pipeline/error.ts';
 import { HTTP_TRANSPORT_FAILURE } from '@floway-dev/http';
-import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { err, ok, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 
 // Bounded well below workerd's 30-second waitUntil ceiling so a hung refresh
 // cannot outlive isolate teardown or keep an in-isolate registry entry alive.
@@ -22,16 +23,18 @@ export class OAuthRefreshTimeoutError extends Error {
 export class OAuthTokenRateLimitError extends Error {
   override readonly name = 'OAuthTokenRateLimitError';
   readonly status: number;
-  readonly body: Uint8Array;
+  readonly body: BufferedHttpBody;
   readonly retryAfter: string | null;
   readonly headers: HttpHeaders;
+  readonly dialStartedAt?: number;
 
   constructor(args: {
     readonly status?: number;
     readonly message: string;
-    readonly body?: Uint8Array;
+    readonly body?: BufferedHttpBody;
     readonly retryAfter?: string | null;
     readonly headers?: HttpHeaders;
+    readonly dialStartedAt?: number;
   }) {
     super(args.message);
     this.status = args.status ?? 429;
@@ -44,14 +47,17 @@ export class OAuthTokenRateLimitError extends Error {
       headers = setHeader(headers, 'retry-after', retryAfter);
     }
     this.headers = headers;
-    this.body = args.body ?? new Uint8Array(0);
+    this.body = args.body ?? { kind: 'none' };
+    if (args.dialStartedAt !== undefined) {
+      this.dialStartedAt = args.dialStartedAt;
+    }
   }
 
-  toUpstreamError(): UpstreamError {
+  toErrorResponse(): OperationErrorResponse<never> {
     return {
-      kind: 'http',
-      head: { status: this.status, headers: this.headers },
-      body: this.body,
+      'outbound.http.head': ok({ status: this.status, headers: this.headers }),
+      ...(this.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': this.dialStartedAt }),
+      response: err({ kind: 'raw', body: this.body }),
     };
   }
 }

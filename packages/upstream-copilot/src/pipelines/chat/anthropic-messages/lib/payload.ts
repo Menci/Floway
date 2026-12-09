@@ -1,6 +1,6 @@
 import { stripClaudeDateSuffix } from '../../../../model-name.ts';
 import { memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
-import { deleteHeader } from '@floway-dev/pipeline';
+import { ok, type Result } from '@floway-dev/pipeline';
 import { fitWithin, type ImageProcessor, type ImageSizeCalculator, type SizeCaps } from '@floway-dev/platform';
 import {
   PROMPT_TOO_LONG_MESSAGE,
@@ -14,7 +14,12 @@ import {
   type AnthropicMessagesThinkingDisplay,
   type AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
-import { jsonUpstreamError, type UpstreamError } from '@floway-dev/upstream';
+import {
+  formatBufferedBodySnippet,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+} from '@floway-dev/upstream';
 
 // Per-model image caps for Claude on Copilot, matching Anthropic's vision
 // sampling limits: Opus >= 4.7 samples up to ~3.59 MP within a 2576px long
@@ -387,31 +392,42 @@ export const stripEagerInputStreaming = (body: AnthropicMessagesPayload): Anthro
   return { ...body, tools: strippedTools };
 };
 
-const utf8Decoder = new TextDecoder();
-
 const isContextWindowErrorText = (text: string): boolean =>
   text.includes('Request body is too large for model context window') || text.includes('context_length_exceeded');
 
+const isAnthropicContextWindowError = (
+  error: UpstreamOperationError<'anthropicMessages'>,
+): boolean => {
+  if (error.kind === 'protocol') {
+    return isContextWindowErrorText(error.error.error.message)
+      || isContextWindowErrorText(error.error.error.type);
+  }
+  if (error.kind === 'raw') {
+    return isContextWindowErrorText(formatBufferedBodySnippet(error.body));
+  }
+  return false;
+};
+
 // Rewrite Copilot's context-window error bodies to Anthropic's canonical 400
 // `prompt is too long` envelope so Claude Code triggers auto-compaction, while
-// preserving safe upstream trace/quota headers and stripping only stale body
-// framing headers (`content-length`, `content-encoding`).
-export const rewriteAnthropicContextWindowError = (error: UpstreamError): UpstreamError => {
-  if (error.kind !== 'http') return error;
-  const bodyText = utf8Decoder.decode(error.body);
-  if (!isContextWindowErrorText(bodyText)) return error;
+// preserving upstream response headers verbatim (`encode-http` owns framing headers).
+export const rewriteAnthropicContextWindowError = (
+  head: Result<HttpResponseHead, HttpTransportFailure>,
+  error: UpstreamOperationError<'anthropicMessages'>,
+): {
+  readonly head: Result<HttpResponseHead, HttpTransportFailure>;
+  readonly error: UpstreamOperationError<'anthropicMessages'>;
+} | null => {
+  if (!head.ok || !isAnthropicContextWindowError(error)) return null;
 
-  const preservedHeaders = deleteHeader(
-    deleteHeader(error.head.headers, 'content-length'),
-    'content-encoding',
-  );
-  return jsonUpstreamError(
-    'http',
-    400,
-    {
-      type: 'error',
-      error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
+  return {
+    head: ok({ status: 400, headers: head.value.headers }),
+    error: {
+      kind: 'protocol',
+      error: {
+        type: 'error',
+        error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
+      },
     },
-    preservedHeaders,
-  );
+  };
 };

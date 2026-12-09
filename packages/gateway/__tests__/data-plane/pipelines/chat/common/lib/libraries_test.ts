@@ -34,7 +34,7 @@ import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesPayloadEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { jsonUpstreamError, upstreamOk, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 describe('chat/common domain libraries', () => {
   it('affinity codec wraps/unwraps blobs and selectAffinityCandidates orders preferred -> compatible -> degrading', async () => {
@@ -236,63 +236,91 @@ describe('chat/common domain libraries', () => {
     expect(picker.canServe({ openaiEmbeddings: {} })).toBe(false);
 
     const okCount = reshapeTranslatedCountTokens(
-      upstreamOk({ status: 200, headers: [['x-req', '1']] }, { totalTokens: 123 }, 'gemini-key'),
+      {
+        'outbound.http.head': ok({ status: 200, headers: [['x-req', '1']] }),
+        'outbound.http.dialStartedAt': 42,
+        response: ok({ totalTokens: 123 }),
+      },
       {
         translateError: () => undefined,
+        invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
         extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(okCount).toEqual(upstreamOk({ status: 200, headers: [['x-req', '1']] }, { input_tokens: 123 }, 'gemini-key'));
+    expect(okCount).toEqual({
+      'outbound.http.head': ok({ status: 200, headers: [['x-req', '1']] }),
+      'outbound.http.dialStartedAt': 42,
+      response: ok({ input_tokens: 123 }),
+    });
 
     const badCount = reshapeTranslatedCountTokens(
-      upstreamOk({ status: 200, headers: [] }, { totalTokens: 'oops' }),
+      {
+        'outbound.http.head': ok({ status: 200, headers: [] }),
+        response: ok({ totalTokens: 'oops' }),
+      },
       {
         translateError: () => undefined,
+        invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
         extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(badCount.ok).toBe(false);
-    if (!badCount.ok && badCount.error.kind === 'http') {
-      expect(badCount.error.head.status).toBe(502);
+    expect(badCount['outbound.http.head']).toEqual(ok({ status: 502, headers: [] }));
+    expect(badCount.response.ok).toBe(false);
+    if (!badCount.response.ok && badCount.response.error.kind === 'protocol') {
+      expect(badCount.response.error.error).toEqual({
+        type: 'error',
+        error: { type: 'api_error', message: 'Invalid upstream token counting response.' },
+      });
     } else {
-      throw new Error('expected 502 http error');
+      throw new Error('expected 502 protocol error');
     }
 
     const translatedErr = reshapeTranslatedCountTokens(
-      err(jsonUpstreamError('http', 400, { error: { message: 'bad' } })),
       {
-        translateError: status => ({
-          status,
-          headers: new Headers({ 'content-type': 'application/json' }),
-          body: { type: 'error', error: { message: 'translated-bad' } },
-        }),
+        'outbound.http.head': ok({ status: 400, headers: [['x-err', '1']] }),
+        'outbound.http.dialStartedAt': 10,
+        response: err({ kind: 'protocol', error: { error: { message: 'bad' } } }),
+      },
+      {
+        translateError: (status, body) => {
+          expect(body).toEqual({ error: { message: 'bad' } });
+          return {
+            status,
+            body: { type: 'error', error: { message: 'translated-bad' } },
+          };
+        },
+        invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
         extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(translatedErr.ok).toBe(false);
-    if (!translatedErr.ok && translatedErr.error.kind === 'http') {
-      expect(JSON.parse(new TextDecoder().decode(translatedErr.error.body))).toEqual({
-        type: 'error',
-        error: { message: 'translated-bad' },
-      });
-    } else {
-      throw new Error('expected translated http error');
-    }
+    expect(translatedErr['outbound.http.head']).toEqual(ok({ status: 400, headers: [['x-err', '1']] }));
+    expect(translatedErr['outbound.http.dialStartedAt']).toBe(10);
+    expect(translatedErr.response).toEqual(err({
+      kind: 'protocol',
+      error: { type: 'error', error: { message: 'translated-bad' } },
+    }));
 
     const transportCause = new Error('socket hangup');
     const transportPassthrough = reshapeTranslatedCountTokens(
-      err({ kind: 'transport', error: transportCause }),
+      {
+        'outbound.http.head': err({ kind: 'transport', error: transportCause }),
+        response: err({ kind: 'transport', error: transportCause }),
+      },
       {
         translateError: () => {
           throw new Error('translateError must not run on transport errors');
         },
+        invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
         extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(transportPassthrough).toEqual(err({ kind: 'transport', error: transportCause }));
+    expect(transportPassthrough).toEqual({
+      'outbound.http.head': err({ kind: 'transport', error: transportCause }),
+      response: err({ kind: 'transport', error: transportCause }),
+    });
   });
 });

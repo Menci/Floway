@@ -25,22 +25,18 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   createHostScope,
-  required,
+  ok,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   OPTIONAL_FLAG_IDS,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOk,
   upstreamOpSpaces,
   type FlagDefaults,
-  type UpstreamError,
-  type UpstreamOk,
+  type UpstreamPipelineResponse,
   type UpstreamPlugin,
-  type UpstreamProtocolResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -135,9 +131,7 @@ const createMockAlphaSearchPlugin = (
   handler: (input: {
     headers: HttpHeaders;
     payload: Record<string, unknown>;
-  }) => {
-    response: Result<UpstreamOk<UpstreamProtocolResponse<'alphaSearch'>>, UpstreamError>;
-  },
+  }) => UpstreamPipelineResponse<'alphaSearch'>,
 ): UpstreamPlugin => {
   const space = upstreamOpSpaces.alphaSearch;
   const pipeline = space.compose('mock:alphaSearch', {
@@ -146,10 +140,13 @@ const createMockAlphaSearchPlugin = (
     stages: [space.stage.terminal({
       name: 'mock:alphaSearch',
       request: UPSTREAM_OPEN_REQUEST,
-      response: { response: required },
-      execute: async req => handler({
-        headers: req['http.headers'],
-        payload: req.payload,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      execute: async req => ({
+        'outbound.http.dialStartedAt': performance.now(),
+        ...handler({
+          headers: req['inbound.http.headers'],
+          payload: req.payload,
+        }),
       }),
     })],
   });
@@ -280,22 +277,20 @@ describe('pipelines/search/alpha-search', () => {
       capturedHeaders = headers;
       capturedPayload = payload;
       return {
-        response: upstreamOk(
-          {
-            status: 200,
-            headers: [
-              ['content-type', 'application/json'],
-              ['x-codex-trace', 'alpha-1'],
-              ['content-encoding', 'gzip'],
-              ['set-cookie', 'session=drop-me'],
-            ],
-          },
-          {
-            kind: 'json',
-            value: { encrypted_output: 'opaque', output: 'passthrough result' },
-          },
-          'should-not-bill',
-        ),
+        'outbound.http.head': ok({
+          status: 200,
+          headers: [
+            ['content-type', 'application/json'],
+            ['x-codex-trace', 'alpha-1'],
+            ['content-encoding', 'gzip'],
+            ['set-cookie', 'session=drop-me'],
+          ],
+        }),
+        response: ok({
+          kind: 'json',
+          value: { encrypted_output: 'opaque', output: 'passthrough result' },
+        }),
+        model: makeTestUpstreamModel({ id: 'gpt-search', upstreamModelId: 'should-not-bill' }),
       };
     });
 
@@ -345,7 +340,7 @@ describe('pipelines/search/alpha-search', () => {
     const subBg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
     const call = host.run(subEntry, {
-      'http.headers': [],
+      'inbound.http.headers': [],
       payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
     }, env.services.subRequestServices());
     const subRes = await call;

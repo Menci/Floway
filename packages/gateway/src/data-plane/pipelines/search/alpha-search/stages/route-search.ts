@@ -17,8 +17,7 @@ import type {
   AlphaSearchRequest,
   AlphaSearchSubRequestOutput,
 } from '../lib/schema.ts';
-import { err, filterHeaders, optional, required } from '@floway-dev/pipeline';
-import { upstreamOk } from '@floway-dev/upstream';
+import { filterHeaders, ok, optional, required } from '@floway-dev/pipeline';
 
 const filtersFromSettings = (settings: AlphaSearchRequest['settings']): WebSearchFilters => {
   const filters: WebSearchFilters = {
@@ -42,32 +41,31 @@ const filtersFromSettings = (settings: AlphaSearchRequest['settings']): WebSearc
 };
 
 const jsonOkResponse = (body: Record<string, unknown>): AlphaSearchSubRequestOutput => ({
-  response: upstreamOk(
-    { status: 200, headers: [['content-type', 'application/json']] },
-    { kind: 'json', value: body },
-  ),
+  'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+  response: ok({ kind: 'json', value: body }),
 });
 
 export const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.step({
   name: 'gateway:alpha-search:route-search',
   request: {
     needs: {
-      'http.headers': required,
+      'inbound.http.headers': required,
       payload: required,
     },
     provides: {
-      'http.headers': required,
+      'inbound.http.headers': required,
       candidates: required,
       payload: required,
     },
   },
   response: {
     needs: {
-      'http.dialStartedAt': optional,
+      model: optional,
     },
-    consumes: ['http.dialStartedAt'],
+    consumes: ['model'],
   },
   shortCircuit: {
+    'outbound.http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -80,19 +78,17 @@ export const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.ste
       );
       if (candidates.length === 0) {
         scope.services.dump?.error('gateway');
-        return {
-          response: err(searchModelNotFoundError()),
-        };
+        return searchModelNotFoundError();
       }
 
       const forwardedHeaders = filterHeaders(
-        req['http.headers'],
+        req['inbound.http.headers'],
         name => name.toLowerCase() === 'x-codex-turn-metadata',
       );
       const { model: _callerModel, ...request } = req.payload;
-      const { 'http.dialStartedAt': _dialStartedAt, ...res } = await scope.next({
+      const { model: _resolvedModel, ...res } = await scope.next({
         ...req,
-        'http.headers': forwardedHeaders,
+        'inbound.http.headers': forwardedHeaders,
         candidates,
         payload: request,
       });

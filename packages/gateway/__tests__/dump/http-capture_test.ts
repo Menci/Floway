@@ -5,7 +5,7 @@ import type { DumpCapture } from '../../src/dump/types.ts';
 import { secret } from '@floway-dev/pipeline';
 import { encodeJsonBody } from '@floway-dev/protocols/common';
 import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
-import { readResponseBytes, sendRawHttp } from '@floway-dev/upstream';
+import { readResponseBytes, sendHttp } from '@floway-dev/upstream';
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -13,7 +13,7 @@ test('redacts sealed Secret headers at rest while preserving repeated header lin
   const exchanges: DumpCapture['exchanges'] = [];
   const capture = createHttpCapture(exchanges);
 
-  const handle = capture({
+  const recorder = capture({
     upstreamId: 'upstream-1',
     url: 'https://upstream.test/v1/messages',
     method: 'POST',
@@ -26,7 +26,7 @@ test('redacts sealed Secret headers at rest while preserving repeated header lin
     body: encodeJsonBody({ model: 'claude' }),
   });
 
-  handle.recordResponse({
+  recorder.recordResponse({
     status: 200,
     headers: [
       ['content-type', 'text/event-stream'],
@@ -34,8 +34,8 @@ test('redacts sealed Secret headers at rest while preserving repeated header lin
       ['x-token', secret('secret-response-token')],
     ],
   });
-  handle.recordChunk(utf8('data: hello\n\n'));
-  handle.finish();
+  recorder.recordChunk(utf8('data: hello\n\n'));
+  recorder.finish();
 
   expect(exchanges).toHaveLength(1);
   expect(exchanges[0]?.request.headers).toEqual([
@@ -58,7 +58,7 @@ test('defensively copies request and response body buffers so caller mutations c
   const capture = createHttpCapture(exchanges);
 
   const reqBuf = utf8('{"hello":"world"}');
-  const handle = capture({
+  const recorder = capture({
     upstreamId: 'u',
     url: 'https://upstream.test/chat',
     method: 'POST',
@@ -67,20 +67,20 @@ test('defensively copies request and response body buffers so caller mutations c
   });
   reqBuf.fill(0x78);
 
-  handle.recordResponse({
+  recorder.recordResponse({
     status: 200,
     headers: [['content-type', 'text/plain']],
   });
   const chunk = utf8('immutable-chunk');
-  handle.recordChunk(chunk);
+  recorder.recordChunk(chunk);
   chunk.fill(0x21);
-  handle.finish();
+  recorder.finish();
 
   expect(exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: '{"hello":"world"}' });
   expect(exchanges[0]?.response?.body).toEqual({ encoding: 'utf8', data: 'immutable-chunk' });
 });
 
-test('integrates with sendRawHttp and readResponseBytes across success, streaming errors, dial failures, and binary bytes', async () => {
+test('integrates with sendHttp and readResponseBytes across success, streaming errors, dial failures, and binary bytes', async () => {
   const exchanges: DumpCapture['exchanges'] = [];
   const capture = createHttpCapture(exchanges);
   const upstream = stubUpstreamSnapshot({ id: 'up_capture' });
@@ -93,7 +93,7 @@ test('integrates with sendRawHttp and readResponseBytes across success, streamin
       capture,
     },
   });
-  await expect(sendRawHttp({
+  await expect(sendHttp({
     upstream,
     url: 'https://a.test/v1/chat',
     method: 'POST',
@@ -122,7 +122,7 @@ test('integrates with sendRawHttp and readResponseBytes across success, streamin
       capture,
     },
   });
-  const sentPartial = await sendRawHttp({
+  const sentPartial = await sendHttp({
     upstream,
     url: 'https://b.test/v1/chat',
     method: 'POST',
@@ -131,7 +131,7 @@ test('integrates with sendRawHttp and readResponseBytes across success, streamin
   }, { services: partialServices, signal: new AbortController().signal });
   expect(sentPartial.ok).toBe(true);
   if (!sentPartial.ok) throw new Error('expected ok');
-  const readPartial = await readResponseBytes(sentPartial.body, new AbortController().signal, sentPartial.capture);
+  const readPartial = await readResponseBytes(sentPartial.body, new AbortController().signal, sentPartial.recorder);
   expect(readPartial.ok).toBe(false);
   expect(exchanges[1]?.response).toMatchObject({
     status: 200,
@@ -150,7 +150,7 @@ test('integrates with sendRawHttp and readResponseBytes across success, streamin
       capture,
     },
   });
-  const sentBin = await sendRawHttp({
+  const sentBin = await sendHttp({
     upstream,
     url: 'https://c.test/bin',
     method: 'GET',
@@ -159,7 +159,7 @@ test('integrates with sendRawHttp and readResponseBytes across success, streamin
   }, { services: binaryServices, signal: new AbortController().signal });
   expect(sentBin.ok).toBe(true);
   if (!sentBin.ok) throw new Error('expected ok');
-  const readBin = await readResponseBytes(sentBin.body, new AbortController().signal, sentBin.capture);
+  const readBin = await readResponseBytes(sentBin.body, new AbortController().signal, sentBin.recorder);
   expect(readBin.ok).toBe(true);
   expect(exchanges[2]?.response).toMatchObject({
     status: 200,

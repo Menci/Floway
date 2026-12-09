@@ -11,9 +11,8 @@ export interface TranslateOptions {
   readonly fallbackModel?: string | undefined;
 }
 
-export type ApiErrorTranslator = (status: number, headers: Headers, body: Uint8Array) => {
+export type ApiErrorTranslator = (status: number, body: unknown) => {
   readonly status: number;
-  readonly headers: Headers;
   readonly body: unknown;
 } | undefined;
 

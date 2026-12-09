@@ -34,25 +34,25 @@ export const parseGeminiGenerateContentCountTokensHttpStage = gatewayHttpSpaces.
   name: 'gateway:gemini-generate-content-count-tokens:parse-http',
   request: {
     needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.body': required,
+      'inbound.http.url': required,
+      'inbound.http.method': required,
+      'inbound.http.body': required,
     },
-    consumes: ['http.url', 'http.method', 'http.body'],
+    consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
       modelId: required,
       payload: required,
     },
   },
   shortCircuit: {
-    'http.head': required,
-    'http.body': required,
+    'inbound.http.head': required,
+    'inbound.http.body': required,
   },
   execute: async (req, scope) => {
     const {
-      'http.url': url,
-      'http.method': _method,
-      'http.body': rawBody,
+      'inbound.http.url': url,
+      'inbound.http.method': _method,
+      'inbound.http.body': rawBody,
       ...rest
     } = req;
 
@@ -61,11 +61,11 @@ export const parseGeminiGenerateContentCountTokensHttpStage = gatewayHttpSpaces.
       scope.services.dump?.error('gateway');
       const errorPayload = geminiGenerateContentRpcErrorPayload(actionParsed.status, actionParsed.message);
       return {
-        'http.head': {
+        'inbound.http.head': {
           status: errorPayload.error.code,
           headers: [['content-type', 'application/json']],
         },
-        'http.body': { kind: 'json', value: errorPayload },
+        'inbound.http.body': { kind: 'json', value: errorPayload },
       };
     }
 
@@ -74,11 +74,11 @@ export const parseGeminiGenerateContentCountTokensHttpStage = gatewayHttpSpaces.
       scope.services.dump?.error('gateway');
       const errorPayload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${action}`);
       return {
-        'http.head': {
+        'inbound.http.head': {
           status: errorPayload.error.code,
           headers: [['content-type', 'application/json']],
         },
-        'http.body': { kind: 'json', value: errorPayload },
+        'inbound.http.body': { kind: 'json', value: errorPayload },
       };
     }
 
@@ -87,11 +87,11 @@ export const parseGeminiGenerateContentCountTokensHttpStage = gatewayHttpSpaces.
       scope.services.dump?.error('gateway');
       const errorPayload = geminiGenerateContentRpcErrorPayload(400, bodyParsed.message);
       return {
-        'http.head': {
+        'inbound.http.head': {
           status: errorPayload.error.code,
           headers: [['content-type', 'application/json']],
         },
-        'http.body': { kind: 'json', value: errorPayload },
+        'inbound.http.body': { kind: 'json', value: errorPayload },
       };
     }
 

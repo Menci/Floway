@@ -186,7 +186,7 @@ describe('ollamaUpstreamPlugin', () => {
 
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
-      expect(run.response.response.value.value).toEqual({ kind: 'json', value: { text: 'hello' } });
+      expect(run.response.response.value).toEqual({ kind: 'json', value: { text: 'hello' } });
     }
     expect(observedForm?.get('model')).toBe('qwen-audio:latest');
     expect(observedHeaders?.get('authorization')).toBe('Bearer ollama_test');
@@ -227,8 +227,8 @@ describe('ollamaUpstreamPlugin', () => {
         onResponse: async (result, host) => {
           expect(result.response.ok).toBe(true);
           if (!result.response.ok) return;
-          expect(result.response.value.usageModelKey).toBeUndefined();
-          for await (const item of host.open(result.response.value.value)) {
+          expect(result.model).toBeUndefined();
+          for await (const item of host.open(result.response.value)) {
             if (!item.ok) errors.push(item.error.kind);
           }
         },
@@ -288,7 +288,7 @@ describe('ollamaUpstreamPlugin', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+            for await (const _item of host.open(res.response.value)) { /* drain */ }
           }
         },
       },
@@ -339,9 +339,9 @@ describe('ollamaUpstreamPlugin', () => {
     expect(run.background).toHaveLength(0);
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
-      expect(run.response.response.value.value.kind).toBe('json');
-      if (run.response.response.value.value.kind === 'json') {
-        expect(JSON.stringify(run.response.response.value.value.value)).toBe(rawBody);
+      expect(run.response.response.value.kind).toBe('json');
+      if (run.response.response.value.kind === 'json') {
+        expect(JSON.stringify(run.response.response.value.value)).toBe(rawBody);
       }
     }
   });
@@ -372,8 +372,8 @@ describe('ollamaUpstreamPlugin', () => {
 
     const services = stubUpstreamServices({ http: { fetcher: () => fetcher } });
     const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value.value)) {
-        for await (const item of host.open(res.response.value.value)) expect(item.ok).toBe(true);
+      if (res.response.ok && isStream(res.response.value)) {
+        for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
       }
     };
 

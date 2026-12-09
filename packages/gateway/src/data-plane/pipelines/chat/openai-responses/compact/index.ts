@@ -17,13 +17,13 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -72,7 +72,7 @@ export interface CreateOpenAIResponsesCompactEntryDeps {
 
 export const createOpenAIResponsesCompactEntry = (
   deps: CreateOpenAIResponsesCompactEntryDeps,
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const nativeEgress = createCompactNativeEgress(deps.plugins);
 
   const compactCore = gatewayCoreSpaces.openaiResponsesCompact.compose('gateway:openai-responses-compact:core', {
@@ -100,8 +100,8 @@ export const createOpenAIResponsesCompactEntry = (
   });
 
   const compactHttpPipeline = gatewayHttpSpaces.openaiResponsesCompact.compose('gateway:openai-responses-compact:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseCompactHttpStage,
       encodeCompactHttpStage,

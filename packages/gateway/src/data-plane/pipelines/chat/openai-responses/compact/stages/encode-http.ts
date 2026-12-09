@@ -1,4 +1,4 @@
-import { renderUpstreamErrorResponse } from '../../../../common/lib/errors.ts';
+import { renderOperationErrorResponse } from '../../../../common/lib/errors.ts';
 import { jsonResponseHeaders } from '../../../../common/lib/http-encode.ts';
 import { gatewayHttpSpaces } from '../../../../common/space.ts';
 import { completeOpenAIResponsesCompaction } from '../../lib/compact.ts';
@@ -10,29 +10,35 @@ export const encodeCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.s
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
-    consumes: ['response'],
+    consumes: ['response', 'outbound.http.head'],
     provides: {
-      'http.head': required,
-      'http.body': required,
+      'inbound.http.head': required,
+      'inbound.http.body': required,
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { response, ...rest } = res;
+    const { response, 'outbound.http.head': headResult, ...rest } = res;
 
     if (!response.ok) {
-      const rendered = renderUpstreamErrorResponse(response.error, {
+      const rendered = renderOperationErrorResponse(headResult, response.error, {
         wrapNonJson: wrapNonJsonOpenAIResponsesError,
       });
       return {
         ...rest,
-        'http.head': rendered.head,
-        'http.body': rendered.body,
+        'inbound.http.head': rendered.head,
+        'inbound.http.body': rendered.body,
       };
     }
 
-    const { head: upstreamHead, value } = response.value;
+    if (!headResult.ok) {
+      throw new Error('gateway:openai-responses-compact:encode-http: successful response arrived without outbound.http.head');
+    }
+
+    const upstreamHead = headResult.value;
+    const value = response.value;
     if ('status' in value && value.status === 'failed') {
       scope.services.dump?.failed('compact envelope status=failed');
     }
@@ -43,11 +49,11 @@ export const encodeCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.s
     );
     return {
       ...rest,
-      'http.head': {
+      'inbound.http.head': {
         status: upstreamHead.status,
         headers: jsonResponseHeaders(upstreamHead),
       },
-      'http.body': { kind: 'json', value: completed },
+      'inbound.http.body': { kind: 'json', value: completed },
     };
   },
 });

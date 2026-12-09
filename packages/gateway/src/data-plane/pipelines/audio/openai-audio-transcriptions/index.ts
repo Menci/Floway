@@ -14,13 +14,13 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   localApiError,
   requestOnlyUsageEntry,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
   type UsageEntry,
 } from '../../common/index.ts';
 import {
@@ -46,7 +46,7 @@ const usageEntryFromMeasurement = (
 
 export const createOpenAIAudioTranscriptionsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = gatewayCoreSpaces.openaiAudioTranscriptions.compose('gateway:openai-audio-transcriptions:core', {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
@@ -64,8 +64,8 @@ export const createOpenAIAudioTranscriptionsEntry = (
         operation: 'audio_transcription',
         isInBandError: item => isOpenAIErrorPayload(item.event),
         usage: {
-          extractFromError: (_error, ctx) => (
-            ctx.head !== null && ctx.head.status >= 200 && ctx.head.status < 300
+          extractFromError: (error, ctx) => (
+            error.kind === 'transport' && ctx.head !== null && ctx.head.status >= 200 && ctx.head.status < 300
               ? [requestOnlyUsageEntry(ctx.identity)]
               : []
           ),
@@ -111,8 +111,8 @@ export const createOpenAIAudioTranscriptionsEntry = (
   });
 
   return compile(gatewayHttpSpaces.openaiAudioTranscriptions.compose('gateway:openai-audio-transcriptions:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIAudioTranscriptionsHttpStage,
       encodeOpenAIAudioTranscriptionsHttpStage,

@@ -7,6 +7,7 @@ import {
 } from '../../common/index.ts';
 import { geminiGenerateContentInputError } from '../lib/encode-http.ts';
 import { geminiGenerateContentGenerateTarget } from '../lib/shape.ts';
+import { required } from '@floway-dev/pipeline';
 import {
   routeGeminiGenerateContentViaAnthropicMessages,
   routeGeminiGenerateContentViaOpenAIChatCompletions,
@@ -16,7 +17,10 @@ import {
 export const routeGeminiGenerateContentBodyStage = gatewayCoreSpaces.geminiGenerateContent.stage.branch({
   name: 'gateway:gemini-generate-content:route-body',
   request: CHAT_BODY_REQUEST,
-  shortCircuit: CHAT_BODY_RESPONSE,
+  shortCircuit: {
+    'outbound.http.head': required,
+    response: required,
+  },
   to: {
     self: {
       response: { needs: CHAT_BODY_RESPONSE },

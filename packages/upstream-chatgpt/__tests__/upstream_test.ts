@@ -154,7 +154,7 @@ describe('chatgptUpstreamPlugin', () => {
     const { response } = await runPipeline(
       chatgptUpstreamPlugin.pipelines.openaiResponses!,
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(baseRecord),
         model: stubUpstreamModel({ id: 'gpt-5.4', upstreamModelId: 'gpt-5.4', display_name: 'gpt-5.4', endpoints: { openaiResponses: {} } }),
         payload: {
@@ -170,7 +170,7 @@ describe('chatgptUpstreamPlugin', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const _item of host.open(res.response.value.value)) {
+            for await (const _item of host.open(res.response.value)) {
               // Drain stream to completion.
             }
           }
@@ -199,7 +199,7 @@ describe('chatgptUpstreamPlugin', () => {
     const { response } = await runPipeline(
       chatgptUpstreamPlugin.pipelines.openaiImagesEdits!,
       {
-        'http.headers': [['originator', 'chatgpt_cca']],
+        'inbound.http.headers': [['originator', 'chatgpt_cca']],
         upstream: toUpstreamSnapshot(baseRecord),
         model: stubUpstreamModel({
           id: 'gpt-image-2',
@@ -224,9 +224,12 @@ describe('chatgptUpstreamPlugin', () => {
     );
 
     expect(response.response.ok).toBe(true);
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(200);
+    }
     if (response.response.ok) {
-      expect(response.response.value.head.status).toBe(200);
-      expect(isStream(response.response.value.value)).toBe(false);
+      expect(isStream(response.response.value)).toBe(false);
     }
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe('https://chatgpt.com/backend-api/codex/images/edits');

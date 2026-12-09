@@ -16,10 +16,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import {
-  upstreamOk,
-  type UpstreamStreamError,
-} from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 interface OpenBlock {
   readonly type: string;
@@ -207,7 +204,7 @@ export const applyAnthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthr
   name: 'gateway:anthropic-messages:apply-affinity-egress',
   request: {
     needs: {
-      'http.headers': required,
+      'inbound.http.headers': required,
       upstream: required,
       model: required,
       aliasRules: optional,
@@ -221,21 +218,20 @@ export const applyAnthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthr
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
-    const userAgent = getHeader(req['http.headers'], 'user-agent') ?? null;
+    const userAgent = getHeader(req['inbound.http.headers'], 'user-agent') ?? null;
     const serializeEnabled = shouldSerializeStreamItems(
       req.model.enabledFlags,
       'anthropicMessages',
       userAgent,
     );
-    const serialized = serializeAnthropicMessagesStream(scope, value, serializeEnabled);
+    const serialized = serializeAnthropicMessagesStream(scope, res.response.value, serializeEnabled);
     const wrapped = wrapAnthropicMessagesAffinityEgress(scope, serialized, {
       codec: scope.services.affinityCodec,
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {
       ...res,
-      response: upstreamOk(head, wrapped, usageModelKey),
+      response: ok(wrapped),
     };
   },
 });

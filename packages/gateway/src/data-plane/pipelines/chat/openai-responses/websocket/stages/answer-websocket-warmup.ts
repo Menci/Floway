@@ -10,7 +10,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { upstreamOk, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 // Codex opens every WebSocket session with a `generate: false` prewarm. Answer
 // locally on the WebSocket pipeline only so HTTP `generate: false` is never
@@ -27,6 +27,7 @@ export const answerWebSocketWarmupStage = gatewayCoreSpaces.openaiResponses.stag
     },
   },
   shortCircuit: {
+    'outbound.http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -55,7 +56,8 @@ export const answerWebSocketWarmupStage = gatewayCoreSpaces.openaiResponses.stag
       })());
 
     return {
-      response: upstreamOk({ status: 200, headers: [] }, stream),
+      'outbound.http.head': ok({ status: 200, headers: [] }),
+      response: ok(stream),
     };
   },
 });

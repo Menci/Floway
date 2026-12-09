@@ -20,10 +20,7 @@ import {
   type OpenAIChatCompletionsStreamEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  upstreamOk,
-  type UpstreamStreamError,
-} from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 interface ChoiceState {
   opaque?: string;
@@ -199,14 +196,13 @@ export const applyOpenAIChatCompletionsAffinityEgressStage = gatewayCoreSpaces.o
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
-    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, value, {
+    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, res.response.value, {
       codec: scope.services.affinityCodec,
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {
       ...res,
-      response: upstreamOk(head, wrapped, usageModelKey),
+      response: ok(wrapped),
     };
   },
 });

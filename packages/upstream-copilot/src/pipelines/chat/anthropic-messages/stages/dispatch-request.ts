@@ -12,12 +12,11 @@ import {
   stripEagerInputStreaming,
   stripKnownSpeed,
 } from '../lib/payload.ts';
-import { err, ok, required, transformStream } from '@floway-dev/pipeline';
+import { err, ok, optional, required, transformStream } from '@floway-dev/pipeline';
 import {
-  jsonUpstreamError,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
-  upstreamOk,
   upstreamOpSpace,
+  type UpstreamOperationError,
 } from '@floway-dev/upstream';
 
 export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpace('anthropicMessages').stage.step({
@@ -25,17 +24,26 @@ export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpace('ant
   request: {
     needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      'outbound.http.head': required,
+      response: required,
+    },
+    provides: {
+      'outbound.http.head': required,
+      response: required,
+      model: optional,
+    },
   },
   shortCircuit: {
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
     response: required,
   },
   execute: async (req, scope) => {
@@ -50,13 +58,17 @@ export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpace('ant
     // https://docs.claude.com/en/build-with-claude/fast-mode
     if (req.payload.speed === 'fast' && !copilotModelSupportsFastVariant(candidates)) {
       return {
-        response: err(jsonUpstreamError('rejected', 400, {
-          type: 'error',
+        'outbound.http.head': ok({ status: 400, headers: [] }),
+        response: err<UpstreamOperationError<'anthropicMessages'>>({
+          kind: 'protocol',
           error: {
-            type: 'invalid_request_error',
-            message: `'${req.model.id}' does not support the \`speed\` parameter.`,
+            type: 'error',
+            error: {
+              type: 'invalid_request_error',
+              message: `'${req.model.id}' does not support the \`speed\` parameter.`,
+            },
           },
-        })),
+        }),
       };
     }
 
@@ -100,14 +112,18 @@ export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpace('ant
     });
 
     if (!res.response.ok) {
-      const rewritten = rewriteAnthropicContextWindowError(res.response.error);
-      return rewritten === res.response.error ? res : { ...res, response: err(rewritten) };
+      const rewritten = rewriteAnthropicContextWindowError(res['outbound.http.head'], res.response.error);
+      if (rewritten === null) return res;
+      return {
+        ...res,
+        'outbound.http.head': rewritten.head,
+        response: err(rewritten.error),
+      };
     }
 
     if (!shouldExposeOmitted && !stampFast) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
-    const transformed = transformStream(scope, value, reader => (async function* () {
+    const transformed = transformStream(scope, res.response.value, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -138,7 +154,7 @@ export const copilotAnthropicMessagesDispatchRequestStage = upstreamOpSpace('ant
 
     return {
       ...res,
-      response: upstreamOk(head, transformed, usageModelKey),
+      response: ok(transformed),
     };
   },
 });

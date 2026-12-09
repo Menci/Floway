@@ -9,10 +9,11 @@ import {
   selectAffinityCandidates,
   type AffinityRequestAnalysis,
 } from '../lib/affinity.ts';
-import { defineSpace, err, required, type Scope, type Step } from '@floway-dev/pipeline';
+import { defineSpace, required, type Scope, type Step } from '@floway-dev/pipeline';
 import {
   UPSTREAM_OP_SLUG,
-  type UpstreamError,
+  type OperationErrorResponse,
+  type UpstreamProtocolError,
   type UpstreamRequestPayload,
 } from '@floway-dev/upstream';
 
@@ -24,7 +25,7 @@ export interface ResolveAffinityStageOptions<Op extends GatewayChatCoreOp> {
     payload: UpstreamRequestPayload<Op>,
     scope: AffinityResolveScope,
   ) => Promise<AffinityRequestAnalysis<UpstreamRequestPayload<Op>>> | AffinityRequestAnalysis<UpstreamRequestPayload<Op>>;
-  readonly routingUnavailableError: (message: string) => UpstreamError;
+  readonly routingUnavailableError: (message: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
 }
 
 // Resolves client-carried affinity once per request and projects each viable
@@ -54,6 +55,7 @@ export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
       consumes: ['candidates'],
     },
     shortCircuit: {
+      'outbound.http.head': required,
       response: required,
     },
     execute: async (req, scope) => {
@@ -61,9 +63,7 @@ export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
       const selection = selectAffinityCandidates(req.candidates, analysis);
       if ('kind' in selection) {
         scope.services.dump?.error('gateway');
-        return {
-          response: err(options.routingUnavailableError(selection.message)),
-        };
+        return options.routingUnavailableError(selection.message);
       }
       const attemptTargets: AttemptTarget<UpstreamRequestPayload<Op>>[] = selection.candidates.map(candidate => ({
         candidate,

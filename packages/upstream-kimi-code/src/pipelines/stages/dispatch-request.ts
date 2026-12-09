@@ -1,8 +1,8 @@
 import { parseKimiCodeUpstreamConfig, type KimiCodeUpstreamConfig } from '../../config.ts';
+import type { KimiCodeSelectionRejection } from '../../model-selection.ts';
 import { detachKimiCodeProbes } from '../../probe.ts';
 import {
   defineSpace,
-  err,
   required,
   type HttpHeaders,
   type PickSpec,
@@ -12,14 +12,14 @@ import {
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
-  responseHeadOf,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_OP_SLUG,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type UpstreamBaseRequest,
-  type UpstreamError,
-  type UpstreamOk,
   type UpstreamOpBaseRequest,
+  type UpstreamProtocolError,
   type UpstreamRequestPayload,
   type UpstreamResponse,
   type UpstreamServices,
@@ -44,6 +44,7 @@ export interface PreparedKimiCodeDispatch<Op extends KimiCodeOp> {
   readonly method: string;
   readonly headers: HttpHeaders;
   readonly body: HttpRequestBody;
+  readonly resolvedModelId: string;
   readonly armProbes: boolean;
   readonly transformResponse?: (
     response: UpstreamResponse<Op>['response'],
@@ -77,17 +78,16 @@ const readAnthropicBeta = (req: object): readonly string[] => {
 // plan/quota refusals (forcing /usages on 403/429); skip unrelated 4xx/5xx and
 // transport errors.
 // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
-const armKimiCodeProbesForResult = (
+const armKimiCodeProbesForHead = (
   upstream: UpstreamSnapshot,
   config: KimiCodeUpstreamConfig,
-  result: Result<UpstreamOk<unknown>, UpstreamError>,
+  head: Result<HttpResponseHead, HttpTransportFailure>,
   scope: Pick<StageScope<UpstreamServices>, 'detach'>,
 ): void => {
-  if (!result.ok && result.error.kind === 'transport') return;
-  const head = responseHeadOf(result);
-  if (head === null) return;
-  if ((head.status >= 200 && head.status < 300) || head.status === 403 || head.status === 429) {
-    detachKimiCodeProbes(upstream, config, scope, head.status === 403 || head.status === 429);
+  if (!head.ok) return;
+  const { status } = head.value;
+  if ((status >= 200 && status < 300) || status === 403 || status === 429) {
+    detachKimiCodeProbes(upstream, config, scope, status === 403 || status === 429);
   }
 };
 
@@ -97,46 +97,54 @@ const buildDispatchRequestStage = <Op extends KimiCodeOp>(
   prepare: (
     req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, UpstreamError>,
+  ) => Result<PreparedKimiCodeDispatch<Op>, KimiCodeSelectionRejection<UpstreamProtocolError<Op>>>,
 ): Step<KimiCodeDispatchStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
   defineSpace<KimiCodeDispatchStepRequest<Op>, UpstreamResponse<Op>, UpstreamServices>().stage.step({
     name: `kimi-code:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
     request: {
       needs,
       provides: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
     },
     response: {
-      needs: { response: required },
-      provides: { response: required },
+      needs: {
+        'outbound.http.head': required,
+        response: required,
+      },
+      provides: {
+        response: required,
+        model: required,
+      },
     },
     shortCircuit: {
+      'outbound.http.head': required,
       response: required,
     },
     execute: async (req, scope) => {
       const config = parseKimiCodeConfigFromSnapshot(req.upstream);
       const prepared = prepare(req, config);
-      if (!prepared.ok) return { response: err(prepared.error) };
+      if (!prepared.ok) return prepared.error;
 
-      const { url, method, headers, body, armProbes, transformResponse } = prepared.value;
+      const { url, method, headers, body, resolvedModelId, armProbes, transformResponse } = prepared.value;
       const res = await scope.next({
         ...req,
-        'http.url': url,
-        'http.method': method,
-        'http.headers': headers,
-        'http.body': body,
+        'outbound.http.url': url,
+        'outbound.http.method': method,
+        'outbound.http.headers': headers,
+        'outbound.http.body': body,
       });
       if (armProbes) {
-        armKimiCodeProbesForResult(req.upstream, config, res.response, scope);
+        armKimiCodeProbesForHead(req.upstream, config, res['outbound.http.head'], scope);
       }
-      if (transformResponse === undefined) return res;
+      const response = transformResponse === undefined ? res.response : transformResponse(res.response, scope);
       return {
         ...res,
-        response: transformResponse(res.response, scope),
+        response,
+        model: { ...req.model, upstreamModelId: resolvedModelId },
       };
     },
   });
@@ -146,7 +154,7 @@ export const createKimiCodeDispatchRequestStage = <Op extends KimiCodeStandardOp
   prepare: (
     req: PickSpec<UpstreamOpBaseRequest<Op>, typeof UPSTREAM_CLOSED_REQUEST>,
     config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, UpstreamError>,
+  ) => Result<PreparedKimiCodeDispatch<Op>, KimiCodeSelectionRejection<UpstreamProtocolError<Op>>>,
 ): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
   buildDispatchRequestStage(op, UPSTREAM_CLOSED_REQUEST, prepare);
 
@@ -155,7 +163,7 @@ export const createKimiCodeAnthropicDispatchRequestStage = <Op extends KimiCodeA
   prepare: (
     req: PickSpec<KimiCodeAnthropicRequest<Op>, typeof UPSTREAM_ANTHROPIC_CLOSED_REQUEST>,
     config: KimiCodeUpstreamConfig,
-  ) => Result<PreparedKimiCodeDispatch<Op>, UpstreamError>,
+  ) => Result<PreparedKimiCodeDispatch<Op>, KimiCodeSelectionRejection<UpstreamProtocolError<Op>>>,
 ): Step<KimiCodeAnthropicRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
   buildDispatchRequestStage(
     op,

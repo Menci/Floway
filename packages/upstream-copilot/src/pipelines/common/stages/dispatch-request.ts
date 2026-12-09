@@ -1,6 +1,6 @@
 import { rawModelFor } from '../../../models.ts';
 import { dispatchCopilotHttp } from '../lib/dispatch.ts';
-import { defineSpace, required } from '@floway-dev/pipeline';
+import { defineSpace, optional, required } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_CLOSED_REQUEST,
@@ -35,17 +35,23 @@ export const createCopilotStandardDispatchRequestStage = <Op extends CopilotStan
     request: {
       needs: UPSTREAM_CLOSED_REQUEST,
       provides: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
+        'outbound.http.url': required,
+        'outbound.http.method': required,
+        'outbound.http.headers': required,
+        'outbound.http.body': required,
       },
     },
     response: {
-      needs: { response: required },
-      provides: { response: required },
+      needs: {
+        'outbound.http.head': required,
+      },
+      provides: {
+        model: optional,
+      },
     },
     shortCircuit: {
+      'outbound.http.head': required,
+      'outbound.http.dialStartedAt': optional,
       response: required,
     },
     execute: async (req, scope) => {

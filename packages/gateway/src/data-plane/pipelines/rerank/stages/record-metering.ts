@@ -20,20 +20,21 @@ export const recordRerankMeteringStage = rerankCoreSpace.stage.step({
   response: {
     needs: {
       response: required,
-      'http.dialStartedAt': optional,
+      'outbound.http.head': required,
+      'outbound.http.dialStartedAt': optional,
+      model: optional,
       rerankUsage: optional,
     },
-    consumes: ['http.dialStartedAt', 'rerankUsage'],
+    consumes: ['model', 'rerankUsage'],
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { 'http.dialStartedAt': _dialStartedAt, rerankUsage, ...rest } = res;
+    const { model: resModel, rerankUsage, ...rest } = res;
+    const effectiveModel = resModel ?? req.model;
 
     const entries: UsageEntry[] = [];
     if (rerankUsage !== undefined) {
-      const usageModelKey = rerankUsage.usageModelKey
-        ?? (res.response.ok ? res.response.value.usageModelKey : undefined);
-      const identity = telemetryIdentity(req.upstream, req.model, usageModelKey);
+      const identity = telemetryIdentity(req.upstream, effectiveModel);
       const quantities: UsageQuantities = {};
       if (rerankUsage.searchUnits !== undefined) {
         quantities.rerank_searches = parseDecimalString(String(rerankUsage.searchUnits));
@@ -53,6 +54,7 @@ export const recordRerankMeteringStage = rerankCoreSpace.stage.step({
     recordScalarMetering(scope, {
       telemetry: performanceTelemetry(req.upstream, req.model, 'rerank', scope.services),
       response: res.response,
+      dialStartedAt: res['outbound.http.dialStartedAt'],
       entries,
       finishedAt: performance.now(),
     });

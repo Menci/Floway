@@ -31,7 +31,6 @@ import {
   testFetcher,
 } from '@floway-dev/test-utils';
 import {
-  responseHeadOf,
   toUpstreamSnapshot,
   UpstreamContractError,
   type HttpCaptureRequest,
@@ -137,7 +136,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const runOp = async <Op extends ChatGPTOp>(
   op: Op,
-  args: Omit<UpstreamPipelineRequest<Op>, 'upstream' | 'http.headers'> & {
+  args: Omit<UpstreamPipelineRequest<Op>, 'upstream' | 'inbound.http.headers'> & {
     readonly headers?: HttpHeaders;
     readonly capturedRequests?: HttpCaptureRequest[];
   },
@@ -166,7 +165,7 @@ const runOp = async <Op extends ChatGPTOp>(
   const { headers, capturedRequests: _capturedRequests, ...rest } = args;
   const request = {
     ...rest,
-    'http.headers': headers ?? [],
+    'inbound.http.headers': headers ?? [],
     upstream: toUpstreamSnapshot(currentRecord),
   } as UpstreamPipelineRequest<Op>;
 
@@ -182,8 +181,8 @@ const runOp = async <Op extends ChatGPTOp>(
     }),
     {
       onResponse: async (res, host) => {
-        if (res.response.ok && isStream(res.response.value.value)) {
-          for await (const item of host.open(res.response.value.value)) {
+        if (res.response.ok && isStream(res.response.value)) {
+          for await (const item of host.open(res.response.value)) {
             if (!item.ok) throw new Error(`Stream failed: ${JSON.stringify(item.error)}`);
             events.push(item.value as OpenAIResponsesStreamEventEx);
           }
@@ -250,10 +249,14 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       model,
       payload: { input: [], stream: true },
     });
-    expect(response['http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(503);
+    }
     expect(response.response.ok).toBe(false);
-    if (!response.response.ok && response.response.error.kind === 'http') {
-      expect(response.response.error.head.status).toBe(503);
+    if (!response.response.ok) {
+      expect(response.response.error.kind).toBe('protocol');
     }
   });
 
@@ -353,7 +356,10 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     });
 
     expect(response.response.ok).toBe(true);
-    expect(getHeader(responseHeadOf(response.response)?.headers ?? [], CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(getHeader(response['outbound.http.head'].value.headers, CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
+    }
     expect(events[2]).toMatchObject({
       type: 'response.completed',
       response: { ...wireResponse, tools: [tool], instructions: 'Base' },
@@ -519,7 +525,10 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       model,
       payload: { input: [], stream: true },
     });
-    expect(responseHeadOf(response.response)?.status).toBe(429);
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(429);
+    }
     expect(response.response.ok).toBe(false);
     const stored = readQuotaEntry();
     expect(stored?.premium.data.ratelimited_until).toBe(
@@ -529,7 +538,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
 });
 
 describe('ChatGPT composed pipelines — alphaSearch & images', () => {
-  test('alphaSearch posts to /codex/alpha/search, returns buffered JSON, and omits usageModelKey', async () => {
+  test('alphaSearch posts to /codex/alpha/search, returns buffered JSON, and leaves model override unset', async () => {
     const rawResponse = JSON.stringify({ encrypted_output: null, output: 'Search result', results: [] });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(rawResponse, { status: 200, headers: { 'content-type': 'application/json' } }),
@@ -542,10 +551,13 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     });
 
     expect(response.response.ok).toBe(true);
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(200);
+    }
+    expect(response.model).toBeUndefined();
     if (response.response.ok) {
-      expect(response.response.value.head.status).toBe(200);
-      expect(response.response.value.usageModelKey).toBeUndefined();
-      expect(response.response.value.value).toEqual({
+      expect(response.response.value).toEqual({
         kind: 'json',
         value: { encrypted_output: null, output: 'Search result', results: [] },
       });
@@ -578,10 +590,14 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
       payload: { prompt: 'an orange circle' },
     });
 
-    expect(response['http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(response['outbound.http.head'].ok).toBe(true);
+    if (response['outbound.http.head'].ok) {
+      expect(response['outbound.http.head'].value.status).toBe(403);
+    }
     expect(response.response.ok).toBe(false);
-    if (!response.response.ok && response.response.error.kind === 'http') {
-      expect(response.response.error.head.status).toBe(403);
+    if (!response.response.ok) {
+      expect(response.response.error.kind).toBe('protocol');
     }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]![0])).toContain('/oauth/token');

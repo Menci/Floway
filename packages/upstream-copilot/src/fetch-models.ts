@@ -7,7 +7,11 @@ import {
 import type { CopilotModelsResponse } from './types.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { headersToPlainEntries } from '@floway-dev/pipeline';
-import { fetchUpstreamModels, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import {
+  fetchUpstreamModels,
+  serializeHttpRequestBody,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 const isCopilotModelsResponse = (value: unknown): value is CopilotModelsResponse => {
   const response = value as CopilotModelsResponse;
@@ -37,9 +41,10 @@ const copilotFetchModels = async (
     });
   } catch (error) {
     if (!isCopilotTokenFetchError(error)) throw error;
-    return new Response(error.body, {
+    const serialized = serializeHttpRequestBody(error.body, error.head.headers);
+    return new Response(serialized.body ?? null, {
       status: error.head.status,
-      headers: new Headers(headersToPlainEntries(error.head.headers)),
+      headers: new Headers(headersToPlainEntries(serialized.headers)),
     });
   }
 };

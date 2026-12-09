@@ -1,12 +1,19 @@
-import type { StreamTransportError } from '../http/types.ts';
+import type { OperationError } from './error.ts';
+import type { HttpTransportFailure } from '../http/types.ts';
 import type { Stream } from '@floway-dev/pipeline';
 import type {
+  AnthropicErrorBody,
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { BufferedHttpBody, ProtocolStreamError } from '@floway-dev/protocols/common';
+import type {
+  BufferedHttpBody,
+  OpenAIErrorBody,
+  ProtocolStreamError,
+} from '@floway-dev/protocols/common';
 import type { CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
 import type {
+  GeminiGenerateContentErrorResponse,
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
@@ -32,6 +39,7 @@ import type {
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionResultEx,
+  OpenAIResponsesErrorBody,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
@@ -41,16 +49,19 @@ export interface UpstreamOpMap {
     readonly request: { payload: OpenAIChatCompletionsPayloadEx };
     readonly event: OpenAIChatCompletionsStreamEventEx;
     readonly result: never;
+    readonly error: OpenAIErrorBody;
   };
   readonly openaiResponses: {
     readonly request: { payload: CanonicalOpenAIResponsesPayload };
     readonly event: OpenAIResponsesStreamEventEx;
     readonly result: never;
+    readonly error: OpenAIResponsesErrorBody;
   };
   readonly openaiResponsesCompact: {
     readonly request: { payload: CanonicalOpenAIResponsesPayload };
     readonly event: never;
     readonly result: OpenAIResponsesCompactionResultEx;
+    readonly error: OpenAIErrorBody;
   };
   readonly anthropicMessages: {
     readonly request: {
@@ -59,6 +70,7 @@ export interface UpstreamOpMap {
     };
     readonly event: AnthropicMessagesStreamEventEx;
     readonly result: never;
+    readonly error: AnthropicErrorBody;
   };
   readonly anthropicMessagesCountTokens: {
     readonly request: {
@@ -67,56 +79,67 @@ export interface UpstreamOpMap {
     };
     readonly event: never;
     readonly result: Record<string, unknown>;
+    readonly error: AnthropicErrorBody;
   };
   readonly geminiGenerateContent: {
     readonly request: { payload: GeminiGenerateContentPayload };
     readonly event: GeminiGenerateContentStreamEvent;
     readonly result: never;
+    readonly error: GeminiGenerateContentErrorResponse;
   };
   readonly geminiGenerateContentCountTokens: {
     readonly request: { payload: GeminiGenerateContentPayload };
     readonly event: never;
     readonly result: Record<string, unknown>;
+    readonly error: GeminiGenerateContentErrorResponse;
   };
   readonly openaiCompletions: {
     readonly request: { payload: OpenAICompletionsPayload };
     readonly event: OpenAICompletionsStreamEventEx;
     readonly result: OpenAICompletionsResult;
+    readonly error: OpenAIErrorBody;
   };
   readonly openaiEmbeddings: {
     readonly request: { payload: OpenAIEmbeddingsPayload };
     readonly event: never;
     readonly result: Record<string, unknown>;
+    readonly error: OpenAIErrorBody;
   };
   readonly openaiImagesGenerations: {
     readonly request: { payload: OpenAIImagesGenerationsPayload };
     readonly event: OpenAIImagesStreamItem;
     readonly result: Record<string, unknown>;
+    readonly error: OpenAIErrorBody;
   };
   readonly openaiImagesEdits: {
     readonly request: { payload: OpenAIImagesEditsRequest };
     readonly event: OpenAIImagesStreamItem;
     readonly result: Record<string, unknown>;
+    readonly error: OpenAIErrorBody;
   };
   readonly openaiAudioTranscriptions: {
     readonly request: { payload: OpenAIAudioTranscriptionRequest };
     readonly event: OpenAIAudioTranscriptionStreamItem;
     readonly result: BufferedHttpBody;
+    readonly error: OpenAIErrorBody;
   };
   readonly rerank: {
     readonly request: { payload: CanonicalRerankRequest };
     readonly event: never;
     readonly result: BufferedHttpBody;
+    readonly error: OpenAIErrorBody;
   };
   readonly decision: {
     readonly request: { payload: CanonicalDecisionRequest };
     readonly event: never;
     readonly result: BufferedHttpBody;
+    readonly error: OpenAIErrorBody;
   };
   readonly alphaSearch: {
     readonly request: { payload: Record<string, unknown> };
     readonly event: never;
     readonly result: BufferedHttpBody;
+    readonly error: OpenAIErrorBody;
   };
 }
 
@@ -125,7 +148,9 @@ export type UpstreamOpRequestFields<Op extends UpstreamOp> = UpstreamOpMap[Op]['
 export type UpstreamRequestPayload<Op extends UpstreamOp> = UpstreamOpMap[Op]['request']['payload'];
 export type UpstreamStreamEvent<Op extends UpstreamOp> = UpstreamOpMap[Op]['event'];
 export type UpstreamResult<Op extends UpstreamOp> = UpstreamOpMap[Op]['result'];
-export type UpstreamStreamError = ProtocolStreamError<StreamTransportError>;
+export type UpstreamProtocolError<Op extends UpstreamOp> = UpstreamOpMap[Op]['error'];
+export type UpstreamOperationError<Op extends UpstreamOp> = OperationError<UpstreamProtocolError<Op>>;
+export type UpstreamStreamError = ProtocolStreamError<HttpTransportFailure>;
 
 export type UpstreamProtocolResponse<Op extends UpstreamOp> =
   | ([UpstreamStreamEvent<Op>] extends [never] ? never : Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>)

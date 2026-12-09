@@ -87,7 +87,7 @@ describe('Ollama auth headers', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+            for await (const _item of host.open(res.response.value)) { /* drain */ }
           }
         },
       },
@@ -114,7 +114,7 @@ describe('Ollama auth headers', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+            for await (const _item of host.open(res.response.value)) { /* drain */ }
           }
         },
       },

@@ -123,12 +123,13 @@ test('a service account signs an RS256 JWT bearer assertion with kid for the clo
   expect(verified).toBe(true);
 });
 
-test('a refused exchange preserves full Google status, headers, raw bytes, and body without caching', async () => {
+test('a refused exchange preserves full Google status, headers, parsed body, and dialStartedAt without caching', async () => {
   const raw = userCredentials({ refresh_token: 'rt-revoked' });
   const record = vertexRecord({ projectId: 'quota-project', location: 'global', credentials: raw });
   const { repo } = vertexRuntimeRepo(record);
   const credentials = parseVertexCredentials(raw);
-  const rawBody = JSON.stringify({ error: 'invalid_grant', error_description: 'Token has been expired or revoked.' });
+  const errorPayload = { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' };
+  const rawBody = JSON.stringify(errorPayload);
   let calls = 0;
   const fetcher = () => {
     calls += 1;
@@ -144,16 +145,34 @@ test('a refused exchange preserves full Google status, headers, raw bytes, and b
   const tokenError = failure as VertexTokenExchangeError;
   expect(tokenError.status).toBe(400);
   expect(tokenError.headers.get('x-google-trace')).toBe('trace-1');
-  expect(tokenError.body).toBe(rawBody);
+  expect(tokenError.body).toEqual({ kind: 'json', value: errorPayload });
+  expect(typeof tokenError.dialStartedAt).toBe('number');
   expect(tokenError.message).toContain('invalid_grant');
   expect(tokenError.message).toContain('Token has been expired or revoked.');
 
-  const upstreamError = tokenError.toUpstreamError();
-  expect(upstreamError.kind).toBe('http');
-  if (upstreamError.kind === 'http') {
-    expect(upstreamError.head.status).toBe(400);
-    expect(getHeader(upstreamError.head.headers, 'x-google-trace')).toBe('trace-1');
-    expect(new TextDecoder().decode(upstreamError.body)).toBe(rawBody);
+  const outcome = tokenError.toErrorResponse();
+  expect(outcome['outbound.http.head'].ok).toBe(true);
+  if (outcome['outbound.http.head'].ok) {
+    expect(outcome['outbound.http.head'].value.status).toBe(400);
+    expect(getHeader(outcome['outbound.http.head'].value.headers, 'x-google-trace')).toBe('trace-1');
+  }
+  expect(outcome['outbound.http.dialStartedAt']).toBe(tokenError.dialStartedAt);
+  expect(outcome.response.ok).toBe(false);
+  if (!outcome.response.ok) {
+    expect(outcome.response.error).toEqual({
+      kind: 'raw',
+      body: { kind: 'json', value: errorPayload },
+    });
+  }
+
+  const withoutDial = new VertexTokenExchangeError(502, { kind: 'text', text: 'bad gateway' }, new Headers()).toErrorResponse();
+  expect('outbound.http.dialStartedAt' in withoutDial).toBe(false);
+  expect(withoutDial.response.ok).toBe(false);
+  if (!withoutDial.response.ok) {
+    expect(withoutDial.response.error).toEqual({
+      kind: 'raw',
+      body: { kind: 'text', text: 'bad gateway' },
+    });
   }
 
   await expect(acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach }))

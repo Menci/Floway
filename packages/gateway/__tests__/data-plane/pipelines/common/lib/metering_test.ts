@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { protocolErrorResponse } from '../../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
@@ -21,12 +22,14 @@ import {
   err,
   isStream,
   ok,
+  optional,
   required,
+  type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { jsonUpstreamError, upstreamOk } from '@floway-dev/upstream';
+import { openaiErrorBody } from '@floway-dev/protocols/common';
 
 describe('egress metering stage', () => {
-  it('computes streaming usage, reads TTFT from res["http.dialStartedAt"], uses UpstreamOk.usageModelKey, and feeds dump', async () => {
+  it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], consumes response model, leaves dialStartedAt for failover, and feeds dump', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
@@ -47,7 +50,11 @@ describe('egress metering stage', () => {
     const space = gatewayCoreSpaces.openaiChatCompletions;
     const pipeline = space.compose('test:metering-stream', {
       request: { upstream: required, model: required, payload: required },
-      response: { response: required },
+      response: {
+        response: required,
+        'outbound.http.head': required,
+        'outbound.http.dialStartedAt': optional,
+      },
       stages: [
         createRecordMeteringStage('openaiChatCompletions', {
           operation: 'chat',
@@ -77,8 +84,13 @@ describe('egress metering stage', () => {
         space.stage.terminal({
           name: 'test:mock-upstream',
           request: { upstream: required, model: required },
-          response: { response: required, 'http.dialStartedAt': required },
-          execute: async (_req, scope) => {
+          response: {
+            response: required,
+            'outbound.http.head': required,
+            'outbound.http.dialStartedAt': required,
+            model: required,
+          },
+          execute: async (req, scope) => {
             const dialStartedAt = performance.now() - 42;
             const stream = createStream(scope, () => (async function* () {
               yield ok({
@@ -98,8 +110,10 @@ describe('egress metering stage', () => {
               });
             })());
             return {
-              response: upstreamOk({ status: 200, headers: [] }, stream, 'gpt-test-fast'),
-              'http.dialStartedAt': dialStartedAt,
+              response: ok(stream),
+              'outbound.http.head': ok({ status: 200, headers: [] }),
+              'outbound.http.dialStartedAt': dialStartedAt,
+              model: { ...req.model, upstreamModelId: 'gpt-test-fast' },
             };
           },
         }),
@@ -117,10 +131,11 @@ describe('egress metering stage', () => {
     }, env.services);
     const res = await call;
 
-    expect('http.dialStartedAt' in res).toBe(false);
+    expect('model' in res).toBe(false);
+    expect(typeof res['outbound.http.dialStartedAt']).toBe('number');
     expect(res.response.ok).toBe(true);
-    if (res.response.ok && isStream(res.response.value.value)) {
-      for await (const _item of host.open(res.response.value.value)) {
+    if (res.response.ok && isStream(res.response.value)) {
+      for await (const _item of host.open(res.response.value)) {
         // drain to native done
       }
     }
@@ -156,19 +171,23 @@ describe('egress metering stage', () => {
     expect(baseEnv.dumpStubs.stored[0]!.record.meta.ttftMs).toBeGreaterThanOrEqual(40);
   });
 
-  it('excludes rejected errors from perf, records http/transport errors, and preserves post-2xx extractFromError billing', async () => {
+  it('excludes pre-dial and aborted errors from perf, records dialed errors, and preserves post-2xx extractFromError billing', async () => {
     const env = createTestPipelineEnv();
     const space = gatewayCoreSpaces.openaiAudioTranscriptions;
     const upstream = makeTestUpstreamSnapshot({ id: 'up_audio' });
     const model = makeTestUpstreamModel({ id: 'whisper-1', kind: 'transcription', endpoints: { openaiAudioTranscriptions: {} } });
 
-    const runAudioError = async (mode: 'rejected' | 'http' | 'transport-pre' | 'transport-post-2xx') => {
+    const runAudioError = async (mode: 'pre-dial' | 'dialed-http' | 'aborted' | 'transport-pre' | 'transport-post-2xx') => {
       await env.repo.performance.deleteAll();
       await env.repo.usage.deleteAll();
       const bg: Promise<unknown>[] = [];
       const pipeline = space.compose(`test:audio-${mode}`, {
         request: { upstream: required, model: required, payload: required },
-        response: { response: required },
+        response: {
+          response: required,
+          'outbound.http.head': required,
+          'outbound.http.dialStartedAt': optional,
+        },
         stages: [
           createRecordMeteringStage('openaiAudioTranscriptions', {
             operation: 'audio_transcription',
@@ -182,22 +201,46 @@ describe('egress metering stage', () => {
           }),
           space.stage.terminal({
             name: `test:${mode}`,
-            response: { response: required },
+            response: {
+              response: required,
+              'outbound.http.head': required,
+              'outbound.http.dialStartedAt': optional,
+            },
             execute: async () => {
-              if (mode === 'rejected') {
-                return { response: err(jsonUpstreamError('rejected', 400, { error: { message: 'incompatible' } })) };
+              if (mode === 'pre-dial') {
+                return protocolErrorResponse(400, openaiErrorBody('incompatible', 'invalid_request_error'));
               }
-              if (mode === 'http') {
-                return { response: err(jsonUpstreamError('http', 503, { error: { message: 'busy' } })) };
+              if (mode === 'dialed-http') {
+                return {
+                  'outbound.http.head': ok({ status: 503, headers: [] }),
+                  'outbound.http.dialStartedAt': performance.now(),
+                  response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { error: { message: 'busy' } } } }),
+                };
+              }
+              if (mode === 'aborted') {
+                return {
+                  'outbound.http.head': err({ kind: 'aborted' as const }),
+                  'outbound.http.dialStartedAt': performance.now(),
+                  response: err({ kind: 'aborted' as const }),
+                };
               }
               if (mode === 'transport-pre') {
-                return { response: err({ kind: 'transport' as const, error: new Error('dial refused') }) };
+                const dialErr = new Error('dial refused');
+                return {
+                  'outbound.http.head': err({ kind: 'transport' as const, error: dialErr }),
+                  'outbound.http.dialStartedAt': performance.now(),
+                  response: err({ kind: 'transport' as const, error: dialErr }),
+                };
               }
               return {
+                'outbound.http.head': ok({
+                  status: 200,
+                  headers: [['content-type', 'application/json']] satisfies HttpHeaders,
+                }),
+                'outbound.http.dialStartedAt': performance.now(),
                 response: err({
                   kind: 'transport' as const,
                   error: new Error('mid-body reset'),
-                  head: { status: 200, headers: [['content-type', 'application/json']] },
                 }),
               };
             },
@@ -217,14 +260,18 @@ describe('egress metering stage', () => {
       };
     };
 
-    const rejected = await runAudioError('rejected');
-    expect(rejected.perf).toHaveLength(0);
-    expect(rejected.usage).toHaveLength(0);
+    const preDial = await runAudioError('pre-dial');
+    expect(preDial.perf).toHaveLength(0);
+    expect(preDial.usage).toHaveLength(0);
 
-    const httpErr = await runAudioError('http');
-    expect(httpErr.perf).toHaveLength(1);
-    expect(httpErr.perf[0]!.errorsNoOutput).toBe(1);
-    expect(httpErr.usage).toHaveLength(0);
+    const dialedHttp = await runAudioError('dialed-http');
+    expect(dialedHttp.perf).toHaveLength(1);
+    expect(dialedHttp.perf[0]!.errorsNoOutput).toBe(1);
+    expect(dialedHttp.usage).toHaveLength(0);
+
+    const abortedErr = await runAudioError('aborted');
+    expect(abortedErr.perf).toHaveLength(0);
+    expect(abortedErr.usage).toHaveLength(0);
 
     const transportPre = await runAudioError('transport-pre');
     expect(transportPre.perf).toHaveLength(1);
@@ -249,7 +296,7 @@ describe('egress metering stage', () => {
 
     const pipeline = space.compose('test:metering-dispose', {
       request: { upstream: required, model: required, payload: required },
-      response: { response: required },
+      response: { response: required, 'outbound.http.head': required },
       stages: [
         createRecordMeteringStage('openaiChatCompletions', {
           operation: 'chat',
@@ -265,7 +312,7 @@ describe('egress metering stage', () => {
         }),
         space.stage.terminal({
           name: 'test:stalled-stream',
-          response: { response: required },
+          response: { response: required, 'outbound.http.head': required },
           execute: async (_req, scope) => {
             const stream = createStream(scope, producer => (async function* () {
               yield ok({
@@ -280,7 +327,10 @@ describe('egress metering stage', () => {
                 producer.disposeSignal.addEventListener('abort', () => resolve(), { once: true });
               });
             })());
-            return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+            return {
+              response: ok(stream),
+              'outbound.http.head': ok({ status: 200, headers: [] }),
+            };
           },
         }),
       ],
@@ -291,9 +341,9 @@ describe('egress metering stage', () => {
     const call = host.run(compile(pipeline), { upstream, model, payload: { messages: [] } }, env.services);
     const res = await call;
     expect(res.response.ok).toBe(true);
-    if (!res.response.ok || !isStream(res.response.value.value)) throw new Error('expected stream');
+    if (!res.response.ok || !isStream(res.response.value)) throw new Error('expected stream');
 
-    const reader = host.open(res.response.value.value);
+    const reader = host.open(res.response.value);
     const first = await reader.next();
     expect(first.done).toBe(false);
 
@@ -330,8 +380,8 @@ describe('egress metering stage', () => {
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { dumpTasks.push(p); } });
     const call2 = host2.run(compile(pipeline), { upstream, model, payload: { messages: [] } }, envWithDump.services);
     const res2 = await call2;
-    if (res2.response.ok && isStream(res2.response.value.value)) {
-      host2.discard(res2.response.value.value);
+    if (res2.response.ok && isStream(res2.response.value)) {
+      host2.discard(res2.response.value);
     }
     host2.cancel(call2);
     host2.close();
@@ -354,7 +404,7 @@ describe('egress metering stage', () => {
 
     const makePipeline = (mode: 'aborted-err' | 'done-then-aborted' | 'inband-error') => space.compose(`test:metering-${mode}`, {
       request: { upstream: required, model: required, payload: required },
-      response: { response: required },
+      response: { response: required, 'outbound.http.head': required },
       stages: [
         createRecordMeteringStage('openaiChatCompletions', {
           operation: 'chat',
@@ -368,7 +418,7 @@ describe('egress metering stage', () => {
         }),
         space.stage.terminal({
           name: `test:${mode}`,
-          response: { response: required },
+          response: { response: required, 'outbound.http.head': required },
           execute: async (_req, scope) => {
             const stream = createStream(scope, () => (async function* () {
               if (mode === 'aborted-err') {
@@ -381,7 +431,10 @@ describe('egress metering stage', () => {
               }
               yield ok({ id: 'ok', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
             })());
-            return { response: upstreamOk({ status: 200, headers: [] }, stream) };
+            return {
+              response: ok(stream),
+              'outbound.http.head': ok({ status: 200, headers: [] }),
+            };
           },
         }),
       ],
@@ -400,8 +453,8 @@ describe('egress metering stage', () => {
       const call = host.run(compile(makePipeline(mode)), { upstream, model, payload: { messages: [] } }, env.services);
       const res = await call;
       if (abortTiming === 'before-read') controller.abort();
-      if (res.response.ok && isStream(res.response.value.value)) {
-        for await (const _item of host.open(res.response.value.value)) {
+      if (res.response.ok && isStream(res.response.value)) {
+        for await (const _item of host.open(res.response.value)) {
           // drain
         }
       }
@@ -436,7 +489,7 @@ describe('egress metering stage', () => {
     const space = gatewayCoreSpaces.openaiEmbeddings;
     const pipeline = space.compose('test:metering-scalar', {
       request: { upstream: required, model: required, payload: required },
-      response: { response: required },
+      response: { response: required, 'outbound.http.head': required },
       stages: [
         createRecordMeteringStage('openaiEmbeddings', {
           operation: 'embeddings',
@@ -453,9 +506,10 @@ describe('egress metering stage', () => {
         }),
         space.stage.terminal({
           name: 'test:scalar',
-          response: { response: required },
+          response: { response: required, 'outbound.http.head': required },
           execute: async () => ({
-            response: upstreamOk({ status: 200, headers: [] }, { data: [] }),
+            response: ok({ data: [] }),
+            'outbound.http.head': ok({ status: 200, headers: [] }),
           }),
         }),
       ],

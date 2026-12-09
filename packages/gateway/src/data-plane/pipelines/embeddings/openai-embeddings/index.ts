@@ -13,13 +13,13 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpaces,
   gatewayHttpSpaces,
-  HTTP_PIPELINE_REQUEST,
-  HTTP_PIPELINE_RESPONSE,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
   localApiError,
   usageEntryFromTokenUsage,
   type GatewayServices,
-  type HttpPipelineRequest,
-  type HttpPipelineResponse,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   compile,
@@ -41,7 +41,7 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeScalarHttpStage('openaiEmbed
 
 export const createOpenAIEmbeddingsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = gatewayCoreSpaces.openaiEmbeddings.compose('gateway:openai-embeddings:core', {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
@@ -70,8 +70,8 @@ export const createOpenAIEmbeddingsEntry = (
   });
 
   return compile(gatewayHttpSpaces.openaiEmbeddings.compose('gateway:openai-embeddings:http', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIEmbeddingsHttpStage,
       encodeOpenAIEmbeddingsHttpStage,

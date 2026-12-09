@@ -8,22 +8,20 @@ import {
   type HttpHeaders,
   type Result,
   type Space,
-  type Stream,
 } from '@floway-dev/pipeline';
 import type {
   AliasRules,
-  BufferedHttpBody,
   HttpRequestBody,
   PricingRuntimeFacts,
   SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
+  HttpResponseBody,
   HttpResponseHead,
-  StreamTransportError,
-  UpstreamError,
+  HttpTransportFailure,
   UpstreamModel,
-  UpstreamOk,
   UpstreamOp,
+  UpstreamOperationError,
   UpstreamOpRequestFields,
   UpstreamProtocolResponse,
   UpstreamRequestPayload,
@@ -31,14 +29,6 @@ import type {
 } from '@floway-dev/upstream';
 
 export type { GatewayAuth, GatewayServices, PipelineRuntimeBindings };
-
-export type BufferedDownstreamHttpBody =
-  | BufferedHttpBody
-  | { readonly kind: 'bytes'; readonly bytes: Uint8Array };
-
-export type DownstreamHttpResponseBody =
-  | BufferedDownstreamHttpBody
-  | { readonly kind: 'sse'; readonly stream: Stream<SseWritableFrame, StreamTransportError> };
 
 export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;
@@ -73,27 +63,27 @@ export interface GatewayHttpDeliveryMap {
   readonly openaiResponses: StreamDelivery;
 }
 
-export interface HttpPipelineRequest {
-  'http.url': string;
-  'http.method': string;
-  'http.headers': HttpHeaders;
-  'http.body': HttpRequestBody;
+export interface InboundHttpRequest {
+  'inbound.http.url': string;
+  'inbound.http.method': string;
+  'inbound.http.headers': HttpHeaders;
+  'inbound.http.body': HttpRequestBody;
 }
 
-export interface HttpPipelineResponse {
-  'http.head': HttpResponseHead;
-  'http.body': DownstreamHttpResponseBody;
+export interface InboundHttpResponse {
+  'inbound.http.head': HttpResponseHead;
+  'inbound.http.body': HttpResponseBody<SseWritableFrame>;
 }
 
 export const gatewayHttpBaseSpace: Space<
-  HttpPipelineRequest,
-  HttpPipelineResponse,
+  InboundHttpRequest,
+  InboundHttpResponse,
   GatewayServices
-> = defineSpace<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>();
+> = defineSpace<InboundHttpRequest, InboundHttpResponse, GatewayServices>();
 
 export type ModelRoutedUpstreamOp = Exclude<UpstreamOp, 'alphaSearch'>;
 
-export interface GatewayHttpOpBaseRequest<Op extends UpstreamOp> extends HttpPipelineRequest {
+export interface GatewayHttpOpBaseRequest<Op extends UpstreamOp> extends InboundHttpRequest {
   payload: UpstreamRequestPayload<Op>;
 }
 
@@ -115,8 +105,9 @@ export type GatewayHttpOpRequest<Op extends UpstreamOp> =
     ? GatewayHttpEdgeRequest<Op> & { delivery: GatewayHttpDeliveryMap[Op] }
     : GatewayHttpEdgeRequest<Op>;
 
-export interface GatewayHttpEdgeResponse<Op extends UpstreamOp> extends HttpPipelineResponse {
-  response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
+export interface GatewayHttpEdgeResponse<Op extends UpstreamOp> extends InboundHttpResponse {
+  response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
+  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
 }
 
 export type GatewayHttpOpSpace<Op extends UpstreamOp> = Space<
@@ -148,7 +139,7 @@ export const gatewayHttpSpaces: GatewayHttpSpaceMap = Object.freeze({
 });
 
 export interface GatewayCoreBaseRequest {
-  'http.headers': HttpHeaders;
+  'inbound.http.headers': HttpHeaders;
   candidates: readonly GatewayModelCandidate[];
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
@@ -156,7 +147,9 @@ export interface GatewayCoreBaseRequest {
 }
 
 export interface GatewayCoreBaseResponse {
-  'http.dialStartedAt': number;
+  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  'outbound.http.dialStartedAt': number;
+  model: UpstreamModel;
 }
 
 export interface GatewayCoreOpBaseRequest<Op extends UpstreamOp> extends GatewayCoreBaseRequest {
@@ -177,7 +170,7 @@ export type GatewayCoreOpRequest<Op extends UpstreamOp> =
     : GatewayCoreOpBaseRequest<Op> & UpstreamOpRequestFields<Op>;
 
 export interface GatewayCoreOpResponse<Op extends UpstreamOp> extends GatewayCoreBaseResponse {
-  response: Result<UpstreamOk<UpstreamProtocolResponse<Op>>, UpstreamError>;
+  response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
 
 export type GatewayChatCoreOp =
@@ -230,7 +223,7 @@ export const gatewayCoreSpaces: GatewayCoreSpaceMap = Object.freeze({
 });
 
 export const GATEWAY_CORE_REQUEST = {
-  'http.headers': required,
+  'inbound.http.headers': required,
   modelId: required,
   payload: required,
 } as const;
@@ -242,4 +235,5 @@ export const GATEWAY_ANTHROPIC_CORE_REQUEST = {
 
 export const GATEWAY_CORE_RESPONSE = {
   response: required,
+  'outbound.http.head': required,
 } as const;

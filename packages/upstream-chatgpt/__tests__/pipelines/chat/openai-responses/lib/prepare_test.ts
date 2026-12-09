@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 
 import { CHATGPT_ORIGINATOR } from '../../../../../src/constants.ts';
 import {
-  ensureChatGPTSseContentType,
   injectChatGPTDefaultInstructions,
   prepareChatGPTResponsesRequest,
   stripChatGPTUnsupportedFields,
@@ -137,19 +136,5 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
 
     expect(getHeader(prepared.headers, 'originator')).toBe(CHATGPT_ORIGINATOR);
     expect(getHeader(prepared.headers, 'x-codex-image-turn-id')).toBeUndefined();
-  });
-
-  test('ensureChatGPTSseContentType synthesizes text/event-stream ONLY when absent or empty (Q3)', () => {
-    const absent = ensureChatGPTSseContentType({ status: 200, headers: [['x-codex-plan-type', 'plus']] });
-    expect(getHeader(absent.headers, 'content-type')).toBe('text/event-stream');
-
-    const empty = ensureChatGPTSseContentType({ status: 200, headers: [['content-type', '   ']] });
-    expect(getHeader(empty.headers, 'content-type')).toBe('text/event-stream');
-
-    const html = ensureChatGPTSseContentType({ status: 200, headers: [['content-type', 'text/html; charset=utf-8']] });
-    expect(getHeader(html.headers, 'content-type')).toBe('text/html; charset=utf-8');
-
-    const json = ensureChatGPTSseContentType({ status: 200, headers: [['content-type', 'application/json']] });
-    expect(getHeader(json.headers, 'content-type')).toBe('application/json');
   });
 });

@@ -16,11 +16,13 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
 } from '../../../../../repo/types.ts';
+import { protocolErrorResponse } from '../../../common/lib/errors.ts';
+import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import { jsonUpstreamError, type UpstreamError } from '@floway-dev/upstream';
+import type { OperationErrorResponse } from '@floway-dev/upstream';
 
 interface OpenAIResponsesStatefulItemLookup {
   readonly apiKeyId: string;
@@ -444,7 +446,7 @@ export const createOpenAIResponsesWsSession = (): OpenAIResponsesWsSession => {
   };
 };
 
-// Connection-scoped registry keyed by scalar `ws.sessionId` so mutable
+// Connection-scoped registry keyed by scalar `inbound.ws.sessionId` so mutable
 // WebSocket connection caches never enter immutable fact dictionaries.
 const wsSessions = new Map<string, OpenAIResponsesWsSession>();
 
@@ -467,9 +469,8 @@ export const unregisterOpenAIResponsesWsSession = (sessionId: string): void => {
 // - https://github.com/microsoft/semantic-kernel/issues/13128
 // - https://github.com/router-for-me/CLIProxyAPI/issues/999
 // - https://github.com/openai/openai-agents-python/issues/2020
-export const previousResponseNotFoundError = (previousResponseId: string): UpstreamError =>
-  jsonUpstreamError(
-    'rejected',
+export const previousResponseNotFoundError = (previousResponseId: string): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(
     400,
     {
       error: {
@@ -481,9 +482,8 @@ export const previousResponseNotFoundError = (previousResponseId: string): Upstr
     },
   );
 
-export const itemNotFoundError = (itemId: string): UpstreamError =>
-  jsonUpstreamError(
-    'rejected',
+export const itemNotFoundError = (itemId: string): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(
     404,
     {
       error: {

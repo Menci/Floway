@@ -247,7 +247,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
   it('validates pipeline shape at compose time and checks consumption order, unavailable consumes, required needs, shortCircuit arms, and response keys at compile time', () => {
     const space = defineSpace<
       { raw: string; parsed: number; headers: string; optHint: string },
-      { http: number; outcome: string; usageModelKey: string; temp: number }
+      { http: number; outcome: string; model: string; temp: number }
     >();
 
     const consumeRaw = space.stage.step({
@@ -322,14 +322,14 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
 
     // Consuming an optional-needed response key across a shortCircuit arm that omits it -> accepted,
     // while double-consuming it still fails.
-    const consumeOptionalUsage = space.stage.step({
-      name: 'consume-optional-usage',
+    const consumeOptionalModel = space.stage.step({
+      name: 'consume-optional-model',
       response: {
-        needs: { http: required, outcome: required, usageModelKey: optional },
-        consumes: ['usageModelKey'],
+        needs: { http: required, outcome: required, model: optional },
+        consumes: ['model'],
       },
       execute: async (req, scope) => {
-        const { usageModelKey: _u, ...rest } = await scope.next(req);
+        const { model: _m, ...rest } = await scope.next(req);
         return rest;
       },
     });
@@ -338,20 +338,20 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       shortCircuit: { http: required, outcome: required },
       execute: async (req, scope) => await scope.next(req),
     });
-    const tailWithOptionalUsage = space.stage.terminal({
-      name: 'tail-with-usage',
-      response: { http: required, outcome: required, usageModelKey: optional },
+    const tailWithOptionalModel = space.stage.terminal({
+      name: 'tail-with-model',
+      response: { http: required, outcome: required, model: optional },
       execute: async () => ({ http: 200, outcome: 'ok' }),
     });
     expect(() => compile(space.compose('optional-res-consume-ok', {
       request: {},
       response: { http: required, outcome: required },
-      stages: [consumeOptionalUsage, innerShortCircuit, tailWithOptionalUsage],
+      stages: [consumeOptionalModel, innerShortCircuit, tailWithOptionalModel],
     }))).not.toThrow();
     expect(() => compile(space.compose('optional-res-double-consume', {
       request: {},
       response: { http: required, outcome: required },
-      stages: [consumeOptionalUsage, consumeOptionalUsage, tailWithOptionalUsage],
+      stages: [consumeOptionalModel, consumeOptionalModel, tailWithOptionalModel],
     }))).toThrow(/consumed and not re-provided/);
 
     // Re-provided before later need -> succeeds.
@@ -374,7 +374,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       stages: [needsParsed],
     }))).toThrow(/Pipeline "missing-parsed".*requires request key "parsed"/);
 
-    // Unified upstream pattern: request declares unused required headers, response declares optional usageModelKey omitted by terminal & shortCircuit.
+    // Unified upstream pattern: request declares unused required headers, response declares optional model omitted by terminal & shortCircuit.
     const authRetry = space.stage.step({
       name: 'auth-retry',
       request: { needs: { parsed: required, optHint: optional } },
@@ -383,7 +383,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     });
     expect(() => compile(space.compose('unified-upstream', {
       request: { headers: required, parsed: required },
-      response: { http: required, outcome: required, usageModelKey: optional },
+      response: { http: required, outcome: required, model: optional },
       stages: [authRetry, needsParsed],
     }))).not.toThrow();
 

@@ -1,5 +1,8 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
-import { gatewayCoreSpaces } from '../../../common/index.ts';
+import {
+  gatewayCoreSpaces,
+  protocolErrorResponse,
+} from '../../../common/index.ts';
 import { internalAnthropicMessagesErrorPayload } from '../lib/encode-http.ts';
 import { anthropicMessagesGenerateTarget } from '../lib/shape.ts';
 import {
@@ -9,8 +12,7 @@ import {
   shouldRunWebSearchShim,
   type ActiveAnthropicMessagesWebSearchBackend,
 } from '../lib/web-search-shim.ts';
-import { err, required } from '@floway-dev/pipeline';
-import { jsonUpstreamError, upstreamOk } from '@floway-dev/upstream';
+import { ok, required } from '@floway-dev/pipeline';
 
 // Rewrites native Anthropic `web_search_*` tools into ordinary client tool
 // calls when the selected target cannot execute Anthropic server tools (or
@@ -34,6 +36,7 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
     provides: { response: required },
   },
   shortCircuit: {
+    'outbound.http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
@@ -44,9 +47,7 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
 
     const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload);
     if (prepared.type === 'invalid-request') {
-      return {
-        response: err(buildWebSearchInvalidRequestError(prepared.message)),
-      };
+      return buildWebSearchInvalidRequestError(prepared.message);
     }
     if (prepared.state.mode === 'inactive') {
       return await scope.next(req);
@@ -59,13 +60,10 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
         const message = configured.type === 'disabled'
           ? 'Native Anthropic Messages web search requires an enabled search backend.'
           : `Native Anthropic Messages web search is missing the configured ${configured.backend} credential.`;
-        return {
-          response: err(jsonUpstreamError(
-            'rejected',
-            500,
-            internalAnthropicMessagesErrorPayload(toInternalDebugError(new Error(message))),
-          )),
-        };
+        return protocolErrorResponse(
+          500,
+          internalAnthropicMessagesErrorPayload(toInternalDebugError(new Error(message))),
+        );
       }
       activeBackend = {
         backendName: configured.backend,
@@ -81,16 +79,15 @@ export const shimAnthropicMessagesWebSearchStage = gatewayCoreSpaces.anthropicMe
     });
     if (!res.response.ok) return res;
 
-    const { head, value, usageModelKey } = res.response.value;
     const rewritten = rewriteAnthropicMessagesWebSearchStreamToNative(
       scope,
-      value,
+      res.response.value,
       prepared.state,
       activeBackend,
     );
     return {
       ...res,
-      response: upstreamOk(head, rewritten, usageModelKey),
+      response: ok(rewritten),
     };
   },
 });

@@ -34,12 +34,8 @@ import {
   type WebSearchFilters,
   type WebSearchOperation,
 } from '../../../../../tools/web-search/operations.ts';
-import {
-  decodeUpstreamErrorBody,
-  openaiResponsesTarget,
-  type DecodedUpstreamErrorBody,
-} from '../../space.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { openaiResponsesTarget } from '../../space.ts';
+import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,
@@ -52,7 +48,7 @@ import {
   type OpenAIResponsesWebSearchAction,
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
-import { hasFlag } from '@floway-dev/upstream';
+import { hasFlag, type OperationError } from '@floway-dev/upstream';
 
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_tool.py
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_preview_tool.py
@@ -446,11 +442,20 @@ interface UpstreamAlphaErrorDetails {
   readonly name?: string;
 }
 
-const parseAlphaUpstreamError = (body: DecodedUpstreamErrorBody): UpstreamAlphaErrorDetails | undefined => {
-  if (body.kind !== 'json' || !isJsonObject(body.value)) return undefined;
-  const error = body.value.error;
-  if (!isJsonObject(error)) return undefined;
-  const { message, name } = error;
+type WebSearchSlotResolution =
+  | { readonly kind: 'ok'; readonly ir: WebSearchCallIR }
+  | { readonly kind: 'aborted'; readonly reason?: unknown };
+
+const parseAlphaUpstreamError = (
+  error: Extract<OperationError<OpenAIErrorBody>, { readonly kind: 'protocol' | 'raw' }>,
+): UpstreamAlphaErrorDetails | undefined => {
+  const errObj = error.kind === 'protocol'
+    ? error.error.error
+    : error.body.kind === 'json' && isJsonObject(error.body.value) && isJsonObject(error.body.value.error)
+      ? error.body.value.error
+      : undefined;
+  if (errObj === undefined) return undefined;
+  const { message, name } = errObj;
   if (typeof message !== 'string') return undefined;
   return {
     message,
@@ -465,10 +470,10 @@ const executeAlphaSearchViaSubRequest = async (args: {
   readonly settings: Record<string, unknown>;
   readonly input: readonly CanonicalOpenAIResponsesInputItem[];
   readonly action: OpenAIResponsesWebSearchAction;
-}): Promise<WebSearchCallIR> => {
+}): Promise<WebSearchSlotResolution> => {
   const { producerCtx, sessionId, commands, settings, input, action } = args;
   const res = await producerCtx.runSubRequest(producerCtx.subRequests.alphaSearch, {
-    'http.headers': [],
+    'inbound.http.headers': [],
     payload: {
       id: sessionId,
       input,
@@ -482,21 +487,29 @@ const executeAlphaSearchViaSubRequest = async (args: {
     if (error.kind === 'transport') {
       throw error.error;
     }
-    const status = error.head.status;
-    const decoded = decodeUpstreamErrorBody(error.body);
-    const details = parseAlphaUpstreamError(decoded);
-    if (details?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
-      return unsupportedLocalWebSearchFeatureIr(action, details.message);
+    if (error.kind === 'aborted') {
+      return { kind: 'aborted', ...(error.reason === undefined ? {} : { reason: error.reason }) };
     }
-    const raw = decoded.kind === 'json'
-      ? JSON.stringify(decoded.value)
-      : decoded.kind === 'text'
-        ? decoded.text
-        : '';
+    const headResult = res['outbound.http.head'];
+    if (!headResult.ok) {
+      throw new Error(`Invariant broken: ${error.kind} alphaSearch error arrived without outbound.http.head`);
+    }
+    const status = headResult.value.status;
+    const details = parseAlphaUpstreamError(error);
+    if (details?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
+      return { kind: 'ok', ir: unsupportedLocalWebSearchFeatureIr(action, details.message) };
+    }
+    const raw = error.kind === 'protocol'
+      ? JSON.stringify(error.error)
+      : error.body.kind === 'json'
+        ? JSON.stringify(error.body.value)
+        : error.body.kind === 'text'
+          ? error.body.text
+          : '';
     throw new Error(details?.message ?? `OpenAI search upstream returned HTTP ${status}: ${raw}`);
   }
 
-  const bodyValue = res.response.value.value;
+  const bodyValue = res.response.value;
   if (bodyValue.kind !== 'json') {
     throw new Error('OpenAI search upstream returned a non-JSON success body');
   }
@@ -505,11 +518,14 @@ const executeAlphaSearchViaSubRequest = async (args: {
   }
   const output = bodyValue.value.output;
   return {
-    action,
-    results: output === ''
-      ? []
-      : [{ type: 'text_result', url: '', title: 'OpenAI search output', snippet: output }],
-    outputText: output,
+    kind: 'ok',
+    ir: {
+      action,
+      results: output === ''
+        ? []
+        : [{ type: 'text_result', url: '', title: 'OpenAI search output', snippet: output }],
+      outputText: output,
+    },
   };
 };
 
@@ -539,7 +555,7 @@ const planShimSlot = (args: {
   readonly settings: Record<string, unknown>;
   readonly currentInput: readonly CanonicalOpenAIResponsesInputItem[];
   readonly producerCtx: HostedToolProducerContext;
-}): { readonly id: string; readonly resolve: () => Promise<WebSearchCallIR> } => {
+}): { readonly id: string; readonly resolve: () => Promise<WebSearchSlotResolution> } => {
   const {
     parsed,
     commands,
@@ -561,22 +577,28 @@ const planShimSlot = (args: {
   if (loopState.iterationCount > ITERATION_CAP) {
     return {
       id: synthesizeWebSearchCallId(),
-      resolve: async () => schemaErrorIr(
-        'tool budget exhausted',
-        'Tool call budget exhausted',
-        `Web search iteration limit (${ITERATION_CAP}) reached. Further web_search calls in this response will return this same error. Summarize what you have already learned, and continue the task using other available tools (shell, file inspection, prior knowledge) or directly answer based on what you've gathered.`,
-      ),
+      resolve: async () => ({
+        kind: 'ok',
+        ir: schemaErrorIr(
+          'tool budget exhausted',
+          'Tool call budget exhausted',
+          `Web search iteration limit (${ITERATION_CAP}) reached. Further web_search calls in this response will return this same error. Summarize what you have already learned, and continue the task using other available tools (shell, file inspection, prior knowledge) or directly answer based on what you've gathered.`,
+        ),
+      }),
     };
   }
 
   if (parsed.kind === 'malformed' || parsed.ops.length === 0) {
     return {
       id: synthesizeWebSearchCallId(),
-      resolve: async () => schemaErrorIr(
-        'malformed shim call arguments',
-        'Malformed arguments',
-        'Error: arguments must be a JSON object with sub-property arrays (search_query[], open[], find[]).',
-      ),
+      resolve: async () => ({
+        kind: 'ok',
+        ir: schemaErrorIr(
+          'malformed shim call arguments',
+          'Malformed arguments',
+          'Error: arguments must be a JSON object with sub-property arrays (search_query[], open[], find[]).',
+        ),
+      }),
     };
   }
 
@@ -616,10 +638,13 @@ const planShimSlot = (args: {
     if (error instanceof UnsupportedLocalWebSearchFeatureError) {
       return {
         id: synthesizeWebSearchCallId(),
-        resolve: async () => unsupportedLocalWebSearchFeatureIr(
-          { type: 'search', query: Object.keys(commands).join(', ') },
-          error.message,
-        ),
+        resolve: async () => ({
+          kind: 'ok',
+          ir: unsupportedLocalWebSearchFeatureIr(
+            { type: 'search', query: Object.keys(commands).join(', ') },
+            error.message,
+          ),
+        }),
       };
     }
     return {
@@ -632,27 +657,34 @@ const planShimSlot = (args: {
     const searchOps = parsed.ops as Array<Extract<WebSearchOperation, { kind: 'search' }>>;
     return {
       id: synthesizeWebSearchCallId(),
-      resolve: eagerResolver(runBackendSearchMulti(searchOps, callSession)),
+      resolve: eagerResolver(
+        runBackendSearchMulti(searchOps, callSession).then(ir => ({ kind: 'ok' as const, ir })),
+      ),
     };
   }
 
   if (parsed.ops.length > 1) {
     return {
       id: synthesizeWebSearchCallId(),
-      resolve: async () => schemaErrorIr(
-        'ambiguous shim call',
-        'Ambiguous tool call',
-        `Error: ambiguous \`${toolName}\` tool call — each function_call maps to one web_search_call. `
-        + 'Multiple `search_query` entries are fine (they collapse into one search). '
-        + 'For `open`/`find`, or any mix of kinds, split into one call per `open[]` entry, `find[]` entry, or `search_query[]` batch.',
-      ),
+      resolve: async () => ({
+        kind: 'ok',
+        ir: schemaErrorIr(
+          'ambiguous shim call',
+          'Ambiguous tool call',
+          `Error: ambiguous \`${toolName}\` tool call — each function_call maps to one web_search_call. `
+          + 'Multiple `search_query` entries are fine (they collapse into one search). '
+          + 'For `open`/`find`, or any mix of kinds, split into one call per `open[]` entry, `find[]` entry, or `search_query[]` batch.',
+        ),
+      }),
     };
   }
 
   return {
     id: synthesizeWebSearchCallId(),
     resolve: eagerResolver(
-      startBatchFetch(parsed, callSession).then(async batch => await executeOperationToIr(parsed.ops[0]!, callSession, batch)),
+      startBatchFetch(parsed, callSession)
+        .then(async batch => await executeOperationToIr(parsed.ops[0]!, callSession, batch))
+        .then(ir => ({ kind: 'ok' as const, ir })),
     ),
   };
 };
@@ -734,7 +766,14 @@ export const webSearchHostedTool: HostedToolRegistration = async ({ payload, mod
                   { type: 'response.web_search_call.searching' },
                 ],
                 async *run() {
-                  const ir = await slot.resolve();
+                  const resolved = await slot.resolve();
+                  if (resolved.kind === 'aborted') {
+                    return {
+                      aborted: true as const,
+                      ...(resolved.reason === undefined ? {} : { reason: resolved.reason }),
+                    };
+                  }
+                  const ir = resolved.ir;
                   const item: HostedToolOutputItem & Omit<OpenAIResponsesOutputWebSearchCall, 'id'> = includeSearchResults
                     ? { type: 'web_search_call', status: 'completed', action: ir.action, results: ir.results }
                     : { type: 'web_search_call', status: 'completed', action: ir.action };

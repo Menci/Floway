@@ -1,6 +1,8 @@
 import { copilotAnthropicMessagesCountTokensDispatchRequestStage } from './count-tokens/stages/dispatch-request.ts';
 import { copilotAnthropicMessagesDispatchRequestStage } from './stages/dispatch-request.ts';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -12,7 +14,9 @@ export const copilotAnthropicMessagesPipeline = upstreamOpSpace('anthropicMessag
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotAnthropicMessagesDispatchRequestStage,
-    createSendHttpStage('anthropicMessages'),
+    createDecodeProtocolResponseStage('anthropicMessages'),
+    createReadHttpResponseStage(),
+    createSendHttpStage(),
   ],
 });
 
@@ -21,6 +25,8 @@ export const copilotAnthropicMessagesCountTokensPipeline = upstreamOpSpace('anth
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotAnthropicMessagesCountTokensDispatchRequestStage,
-    createSendHttpStage('anthropicMessagesCountTokens'),
+    createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
+    createReadHttpResponseStage(),
+    createSendHttpStage(),
   ],
 });

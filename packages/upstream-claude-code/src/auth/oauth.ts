@@ -10,7 +10,7 @@ import {
 } from '../constants.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { headersFromWebHeaders } from '@floway-dev/pipeline';
-import { OAuthTokenRateLimitError } from '@floway-dev/upstream';
+import { OAuthTokenRateLimitError, parseBufferedHttpBody } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
 
@@ -104,6 +104,7 @@ const claudeCodeTokenRequest = async (
   fetcher: Fetcher,
   signal?: AbortSignal,
 ): Promise<ClaudeCodeOAuthTokenResponse> => {
+  const dialStartedAt = performance.now();
   const response = await fetcher(CLAUDE_CODE_OAUTH_TOKEN_URL, {
     method: 'POST',
     headers: {
@@ -136,9 +137,10 @@ const claudeCodeTokenRequest = async (
     throw new OAuthTokenRateLimitError({
       status: 429,
       message: `Claude Code OAuth /token returned 429: ${message}`,
-      body: rawBytes,
+      body: parseBufferedHttpBody(rawBytes, response.headers.get('content-type')),
       retryAfter: response.headers.get('retry-after'),
       headers: headersFromWebHeaders(response.headers),
+      dialStartedAt,
     });
   }
 

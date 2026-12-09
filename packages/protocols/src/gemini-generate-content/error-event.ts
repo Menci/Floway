@@ -10,3 +10,23 @@ export const isGeminiGenerateContentErrorEvent = (
   event: GeminiGenerateContentStreamEvent,
 ): event is GeminiGenerateContentErrorResponse =>
   'error' in event && isJsonObject(event.error);
+
+export const isGeminiGenerateContentErrorResponse = (
+  value: unknown,
+): value is GeminiGenerateContentErrorResponse => {
+  if (!isJsonObject(value)) return false;
+  const error = value.error;
+  if (!isJsonObject(error)) return false;
+  return typeof error.code === 'number'
+    && typeof error.message === 'string'
+    && typeof error.status === 'string';
+};
+
+// `:streamGenerateContent` returns non-2xx errors wrapped in a single-element JSON array.
+// https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
+export const unwrapGeminiGenerateContentErrorResponse = (
+  value: unknown,
+): GeminiGenerateContentErrorResponse | undefined => {
+  const candidate = Array.isArray(value) && value.length === 1 ? value[0] : value;
+  return isGeminiGenerateContentErrorResponse(candidate) ? candidate : undefined;
+};

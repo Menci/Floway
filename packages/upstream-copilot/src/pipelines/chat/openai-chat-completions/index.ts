@@ -1,5 +1,7 @@
 import { copilotOpenAIChatCompletionsDispatchRequestStage } from './stages/dispatch-request.ts';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   UPSTREAM_CLOSED_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -11,6 +13,8 @@ export const copilotOpenAIChatCompletionsPipeline = upstreamOpSpace('openaiChatC
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotOpenAIChatCompletionsDispatchRequestStage,
-    createSendHttpStage('openaiChatCompletions'),
+    createDecodeProtocolResponseStage('openaiChatCompletions'),
+    createReadHttpResponseStage(),
+    createSendHttpStage(),
   ],
 });

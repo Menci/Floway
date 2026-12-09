@@ -8,7 +8,6 @@ import { defineSpace } from '@floway-dev/pipeline';
 
 export interface DecisionMeasuredUsage {
   readonly tokens: TokenUsage | null;
-  readonly usageModelKey?: string;
 }
 
 export interface DecisionCoreResponse extends GatewayCoreOpResponse<'decision'> {

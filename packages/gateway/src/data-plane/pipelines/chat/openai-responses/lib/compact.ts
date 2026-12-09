@@ -15,12 +15,14 @@ import {
 } from '../space.ts';
 import {
   createStream,
+  err,
   ok,
   type Result,
   type Scope,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
+import { isOpenAIErrorBody, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesCompactionItem,
@@ -31,6 +33,7 @@ import {
   type ClientOpenAIResponsesCompaction,
   type OpenAIResponsesCompactionItem,
   type OpenAIResponsesCompactionResultEx,
+  type OpenAIResponsesErrorBody,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStoredItem,
@@ -40,8 +43,9 @@ import {
   hasFlag,
   type FlagId,
   type HttpResponseHead,
-  type UpstreamError,
-  type UpstreamOk,
+  type HttpTransportFailure,
+  type OperationErrorResponse,
+  type UpstreamOperationError,
   type UpstreamProtocolResponse,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
@@ -244,7 +248,36 @@ export const collectSummaryTurnFromStream = async (
 };
 
 export type GenerateCallResult = {
-  readonly response: Result<UpstreamOk<UpstreamProtocolResponse<'openaiResponses'>>, UpstreamError>;
+  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  readonly 'outbound.http.dialStartedAt'?: number;
+  readonly response: Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>;
+};
+
+export const toCompactErrorOutcome = (
+  outcome: OperationErrorResponse<OpenAIResponsesErrorBody>,
+): OperationErrorResponse<OpenAIErrorBody> => {
+  if (outcome.response.ok) {
+    throw new Error('Invariant broken: OperationErrorResponse carried an ok Result');
+  }
+  const error = outcome.response.error;
+  if (error.kind !== 'protocol') {
+    return {
+      'outbound.http.head': outcome['outbound.http.head'],
+      ...(outcome['outbound.http.dialStartedAt'] !== undefined
+        ? { 'outbound.http.dialStartedAt': outcome['outbound.http.dialStartedAt'] }
+        : {}),
+      response: err(error),
+    };
+  }
+  return {
+    'outbound.http.head': outcome['outbound.http.head'],
+    ...(outcome['outbound.http.dialStartedAt'] !== undefined
+      ? { 'outbound.http.dialStartedAt': outcome['outbound.http.dialStartedAt'] }
+      : {}),
+    response: err(isOpenAIErrorBody(error.error)
+      ? { kind: 'protocol', error: error.error }
+      : { kind: 'raw', body: { kind: 'json', value: error.error } }),
+  };
 };
 
 export const syntheticStreamFromResult = (
@@ -273,11 +306,11 @@ export const runSimulatedCompaction = async (args: {
 }): Promise<
   | {
     readonly kind: 'ok';
-    readonly head: HttpResponseHead;
+    readonly head: Result<HttpResponseHead, HttpTransportFailure>;
+    readonly dialStartedAt?: number;
     readonly result: OpenAIResponsesResultEx;
-    readonly usageModelKey?: string;
   }
-  | { readonly kind: 'error'; readonly error: UpstreamError }
+  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }
 > => {
   const { originalPayload, scope, runGenerate } = args;
   const historyItems = originalPayload.input.filter(item => item.type !== 'compaction_trigger');
@@ -287,25 +320,35 @@ export const runSimulatedCompaction = async (args: {
   ): Promise<
     | {
       readonly kind: 'turn';
-      readonly head: HttpResponseHead;
-      readonly usageModelKey?: string;
+      readonly head: Result<HttpResponseHead, HttpTransportFailure>;
+      readonly dialStartedAt?: number;
       readonly response: OpenAIResponsesResultEx;
       readonly text: string;
     }
-    | { readonly kind: 'error'; readonly error: UpstreamError }
+    | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }
   > => {
     const call = runGenerate({ ...originalPayload, input, store: false });
     try {
       const res = await call;
       if (!res.response.ok) {
-        return { kind: 'error', error: res.response.error };
+        return {
+          kind: 'error',
+          outcome: {
+            'outbound.http.head': res['outbound.http.head'],
+            ...(res['outbound.http.dialStartedAt'] !== undefined
+              ? { 'outbound.http.dialStartedAt': res['outbound.http.dialStartedAt'] }
+              : {}),
+            response: res.response,
+          },
+        };
       }
-      const { head, value: stream, usageModelKey } = res.response.value;
-      const turn = await collectSummaryTurnFromStream(scope, stream);
+      const turn = await collectSummaryTurnFromStream(scope, res.response.value);
       return {
         kind: 'turn',
-        head,
-        ...(usageModelKey !== undefined ? { usageModelKey } : {}),
+        head: res['outbound.http.head'],
+        ...(res['outbound.http.dialStartedAt'] !== undefined
+          ? { dialStartedAt: res['outbound.http.dialStartedAt'] }
+          : {}),
         response: turn.response,
         text: turn.text,
       };
@@ -323,7 +366,7 @@ export const runSimulatedCompaction = async (args: {
     return {
       kind: 'ok',
       head: turn1.head,
-      ...(turn1.usageModelKey !== undefined ? { usageModelKey: turn1.usageModelKey } : {}),
+      ...(turn1.dialStartedAt !== undefined ? { dialStartedAt: turn1.dialStartedAt } : {}),
       result: buildCompactionEnvelope(
         createRandomOpenAIResponsesItemId('compaction'),
         turn1.text,
@@ -357,7 +400,7 @@ export const runSimulatedCompaction = async (args: {
   return {
     kind: 'ok',
     head: turn2.head,
-    ...(turn2.usageModelKey !== undefined ? { usageModelKey: turn2.usageModelKey } : {}),
+    ...(turn2.dialStartedAt !== undefined ? { dialStartedAt: turn2.dialStartedAt } : {}),
     result: buildCompactionEnvelope(
       createRandomOpenAIResponsesItemId('compaction'),
       turn2.text,
@@ -378,7 +421,7 @@ export const runDecryptCompactionOutput = async <
   readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallResult>;
 }): Promise<
   | { readonly kind: 'ok'; readonly result: Omit<TResult, 'output'> & { output: (TItem | OpenAIResponsesCompactionItem)[] } }
-  | { readonly kind: 'error'; readonly error: UpstreamError }
+  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }
 > => {
   const { nativeResult, scope, runReplay } = args;
   let usage = nativeResult.usage;
@@ -405,9 +448,18 @@ export const runDecryptCompactionOutput = async <
     try {
       const res = await call;
       if (!res.response.ok) {
-        return { kind: 'error', error: res.response.error };
+        return {
+          kind: 'error',
+          outcome: {
+            'outbound.http.head': res['outbound.http.head'],
+            ...(res['outbound.http.dialStartedAt'] !== undefined
+              ? { 'outbound.http.dialStartedAt': res['outbound.http.dialStartedAt'] }
+              : {}),
+            response: res.response,
+          },
+        };
       }
-      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value.value));
+      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value));
     } finally {
       scope.cancel(call);
     }
@@ -439,7 +491,7 @@ export const runDecryptCompactionOutput = async <
 export const lowerCompactInputShims = (
   payload: CanonicalOpenAIResponsesPayload,
   model: { readonly enabledFlags: readonly FlagId[]; readonly endpoints: Parameters<typeof openaiResponsesTarget.pick>[0] },
-): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: UpstreamError } => {
+): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> } => {
   const targetApi = openaiResponsesTarget.pick(model.endpoints);
   let input = normalizeAssistantInputText(payload.input);
 
@@ -455,7 +507,7 @@ export const lowerCompactInputShims = (
       }
       const result = lowerAgentMessageContent(item);
       if (!result.ok) {
-        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
+        return { ok: false, outcome: openaiResponsesInputError({ message: result.message, param: result.param }) };
       }
       lowered.push({ type: 'message', role: 'user', content: result.content });
     }
@@ -474,7 +526,7 @@ export const lowerCompactInputShims = (
       }
       const result = lowerStandaloneToolOutputContent(item, index);
       if (!result.ok) {
-        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
+        return { ok: false, outcome: openaiResponsesInputError({ message: result.message, param: result.param }) };
       }
       lowered.push({ type: 'message', role: 'user', content: result.content });
     }

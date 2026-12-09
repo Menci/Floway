@@ -19,11 +19,16 @@ import {
   type Logger,
   type Result,
 } from '@floway-dev/pipeline';
-import type {
-  HttpResponseHead,
-  UpstreamError,
-  UpstreamRuntimeRepo,
-  UpstreamSnapshot,
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
+import {
+  abortedHttpTransportFailure,
+  abortedOperationError,
+  formatBufferedBodySnippet,
+  parseBufferedHttpBody,
+  type HttpResponseHead,
+  type OperationErrorResponse,
+  type UpstreamRuntimeRepo,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Version constants pinned to a known-good fingerprint that mirrors what a
@@ -56,8 +61,6 @@ const TOKEN_MAX_RETRIES = 3;
 const TOKEN_MIN_TIMEOUT_MS = 1000;
 const TOKEN_BACKOFF_FACTOR = 2;
 
-const utf8Decoder = new TextDecoder();
-
 // Stable per-process device id, like real VSCode generates once per install.
 // Initialized lazily on first use because crypto APIs may be unavailable in
 // module-global scope on some runtimes.
@@ -87,16 +90,21 @@ const inProcessTokenCache = new Map<
 export class CopilotTokenFetchError extends Error {
   readonly status: number;
   readonly bodyText: string;
+  readonly dialStartedAt?: number;
 
   constructor(
     readonly head: HttpResponseHead,
-    readonly body: Uint8Array<ArrayBuffer>,
+    readonly body: BufferedHttpBody,
+    dialStartedAt?: number,
   ) {
-    const bodyText = utf8Decoder.decode(body);
+    const bodyText = formatBufferedBodySnippet(body);
     super(`Copilot token fetch failed: ${head.status} ${bodyText}`);
     this.name = 'CopilotTokenFetchError';
     this.status = head.status;
     this.bodyText = bodyText;
+    if (dialStartedAt !== undefined) {
+      this.dialStartedAt = dialStartedAt;
+    }
   }
 }
 
@@ -273,7 +281,7 @@ export async function getCopilotToken(
   // Routed through the upstream's raw Fetcher so deployments behind a network
   // egress restriction (e.g. GFW) keep refreshing tokens through the same
   // proxy chain that carries data-plane traffic, while keeping minted Bearer
-  // token bodies out of request dumps and TTFT timing.
+  // token bodies out of request dumps.
   const entry = await retryCopilotTokenFetch(
     () => exchangeCopilotToken(auth.githubHost, trimmedToken, fetcher, signal),
     signal,
@@ -284,27 +292,53 @@ export async function getCopilotToken(
   return entry;
 }
 
-// Pipeline-facing token resolver: keeps cache/DB/contract/abort failures loud
-// while converting token-exchange HTTP errors (including 401/403/429 + Retry-After)
-// and failover-eligible transport failures into UpstreamError outcomes.
+// Pipeline-facing token resolver: keeps cache/DB/contract failures loud while
+// converting caller aborts, token-exchange HTTP errors (including 401/403/429
+// + Retry-After), and failover-eligible transport failures into
+// OperationErrorResponse values.
 export async function resolveCopilotToken(
   auth: CopilotAuth,
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
   signal: AbortSignal,
   log?: Logger,
-): Promise<Result<CopilotTokenEntry, UpstreamError>> {
+): Promise<Result<CopilotTokenEntry, OperationErrorResponse<never>>> {
+  if (signal.aborted) {
+    return err({
+      'outbound.http.head': err(abortedHttpTransportFailure(signal)),
+      response: err(abortedOperationError(signal)),
+    });
+  }
+
+  let dialStartedAt: number | undefined;
+  const trackedFetcher: Fetcher = (url, init) => {
+    dialStartedAt = performance.now();
+    return fetcher(url, init);
+  };
+
   try {
-    return ok(await getCopilotToken(auth, fetcher, repo, signal, log));
+    return ok(await getCopilotToken(auth, trackedFetcher, repo, signal, log));
   } catch (error) {
     if (signal.aborted || isAbortError(error)) {
-      throw signal.aborted ? signalAbortReason(signal) : error;
+      return err({
+        'outbound.http.head': err(abortedHttpTransportFailure(signal, error)),
+        ...(dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt }),
+        response: err(abortedOperationError(signal, error)),
+      });
     }
     if (isCopilotTokenFetchError(error)) {
-      return err({ kind: 'http', head: error.head, body: error.body });
+      return err({
+        'outbound.http.head': ok(error.head),
+        ...(error.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': error.dialStartedAt }),
+        response: err({ kind: 'raw', body: error.body }),
+      });
     }
     if (isFailoverTransportError(error)) {
-      return err({ kind: 'transport', error });
+      return err({
+        'outbound.http.head': err({ kind: 'transport', error }),
+        ...(dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt }),
+        response: err({ kind: 'transport', error }),
+      });
     }
     throw error;
   }
@@ -330,6 +364,7 @@ export async function exchangeCopilotToken(
     throw new Error('Copilot githubToken must be a non-empty string');
   }
 
+  const dialStartedAt = performance.now();
   const resp = await fetcher(`${githubApiOrigin(githubHost)}/copilot_internal/v2/token`, {
     method: 'GET',
     headers: githubHeaders(trimmedToken),
@@ -337,10 +372,11 @@ export async function exchangeCopilotToken(
   });
 
   if (!resp.ok) {
-    const body = new Uint8Array(await resp.arrayBuffer());
+    const bytes = new Uint8Array(await resp.arrayBuffer());
     throw new CopilotTokenFetchError(
       { status: resp.status, headers: headersFromWebHeaders(resp.headers) },
-      body,
+      parseBufferedHttpBody(bytes, resp.headers.get('content-type')),
+      dialStartedAt,
     );
   }
 

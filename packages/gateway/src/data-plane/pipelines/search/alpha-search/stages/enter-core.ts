@@ -8,7 +8,7 @@ import { required } from '@floway-dev/pipeline';
 export const enterAlphaSearchCoreStage = gatewayHttpSpaces.alphaSearch.stage.branch({
   name: 'gateway:alpha-search:enter-core',
   request: {
-    'http.headers': required,
+    'inbound.http.headers': required,
     payload: required,
   },
   to: {

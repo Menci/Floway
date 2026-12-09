@@ -3,7 +3,7 @@ import { rawModelFor } from '../../../../../models.ts';
 import { dispatchCopilotHttp } from '../../../../common/lib/dispatch.ts';
 import { deriveAnthropicCountTokensHeaders } from '../../lib/headers.ts';
 import { compressAnthropicInlineImages } from '../../lib/payload.ts';
-import { required } from '@floway-dev/pipeline';
+import { optional, required } from '@floway-dev/pipeline';
 import {
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   upstreamOpSpace,
@@ -14,17 +14,23 @@ export const copilotAnthropicMessagesCountTokensDispatchRequestStage = upstreamO
   request: {
     needs: UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
-    needs: { response: required },
-    provides: { response: required },
+    needs: {
+      'outbound.http.head': required,
+    },
+    provides: {
+      model: optional,
+    },
   },
   shortCircuit: {
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
     response: required,
   },
   execute: async (req, scope) => {
@@ -45,7 +51,6 @@ export const copilotAnthropicMessagesCountTokensDispatchRequestStage = upstreamO
       path: '/v1/messages/count_tokens',
       body: { kind: 'json', value: { ...wireBody, model: rawModel.id } },
       wireModelId: rawModel.id,
-      emitUsageModelKey: false,
       extraHeaders,
       next: scope.next,
       scope,

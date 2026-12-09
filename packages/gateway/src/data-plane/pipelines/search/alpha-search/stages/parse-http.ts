@@ -6,29 +6,29 @@ export const parseAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.ste
   name: 'gateway:alpha-search:parse-http',
   request: {
     needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.body': required,
+      'inbound.http.url': required,
+      'inbound.http.method': required,
+      'inbound.http.body': required,
     },
-    consumes: ['http.url', 'http.method', 'http.body'],
+    consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
       payload: required,
     },
   },
   shortCircuit: {
-    'http.head': required,
-    'http.body': required,
+    'inbound.http.head': required,
+    'inbound.http.body': required,
   },
   execute: async (req, scope) => {
-    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
+    const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
-        'http.head': {
+        'inbound.http.head': {
           status: 400,
           headers: [['content-type', 'application/json']] as [string, string][],
         },
-        'http.body': { kind: 'json' as const, value: { error: message } },
+        'inbound.http.body': { kind: 'json' as const, value: { error: message } },
       };
     };
 

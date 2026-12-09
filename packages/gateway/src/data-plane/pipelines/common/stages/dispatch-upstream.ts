@@ -1,11 +1,14 @@
+import { protocolErrorResponse } from '../lib/errors.ts';
 import type {
   GatewayCoreOpBaseRequest,
   GatewayCoreOpResponse,
   GatewayServices,
 } from '../space.ts';
-import { defineSpace, dynamic, err, required } from '@floway-dev/pipeline';
+import { defineSpace, dynamic, required } from '@floway-dev/pipeline';
+import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
+import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
+import type { GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
 import {
-  jsonUpstreamError,
   UPSTREAM_OP_SLUG,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -13,6 +16,7 @@ import {
   type UpstreamOpBaseRequest,
   type UpstreamPipeline,
   type UpstreamPlugin,
+  type UpstreamProtocolError,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -29,6 +33,34 @@ export const buildUpstreamTargetsForOp = <Op extends UpstreamOp>(
     }
   }
   return targets;
+};
+
+const unsupportedOpProtocolError = <Op extends UpstreamOp>(
+  op: Op,
+  upstreamKind: string,
+): UpstreamProtocolError<Op> => {
+  const message = `Upstream kind '${upstreamKind}' does not support operation '${op}'.`;
+  if (op === 'anthropicMessages' || op === 'anthropicMessagesCountTokens') {
+    const body: AnthropicErrorBody = {
+      type: 'error',
+      error: { type: 'invalid_request_error', message },
+    };
+    return body as UpstreamProtocolError<Op>;
+  }
+  if (op === 'geminiGenerateContent' || op === 'geminiGenerateContentCountTokens') {
+    const body: GeminiGenerateContentErrorResponse = {
+      error: { code: 400, message, status: 'INVALID_ARGUMENT' },
+    };
+    return body as UpstreamProtocolError<Op>;
+  }
+  const body: OpenAIErrorBody = {
+    error: {
+      message,
+      type: 'invalid_request_error',
+      code: 'model_not_supported',
+    },
+  };
+  return body as UpstreamProtocolError<Op>;
 };
 
 export interface DispatchUpstreamStageOptions {
@@ -55,6 +87,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
     name: stageName,
     request: UPSTREAM_OPEN_REQUEST,
     shortCircuit: {
+      'outbound.http.head': required,
       response: required,
     },
     to: dynamic({
@@ -66,14 +99,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
     execute: async (req, scope) => {
       const target = scope.to[req.upstream.kind];
       if (target === undefined) {
-        return {
-          response: err(jsonUpstreamError('rejected', 400, {
-            error: {
-              message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
-              type: 'invalid_request_error',
-            },
-          })),
-        };
+        return protocolErrorResponse(400, unsupportedOpProtocolError(op, req.upstream.kind));
       }
       return await target(req);
     },

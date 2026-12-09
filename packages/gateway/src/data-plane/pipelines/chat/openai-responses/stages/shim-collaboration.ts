@@ -3,9 +3,9 @@ import {
   createClientEventRestorer,
   rewriteCollaborationShimPayload,
 } from '../lib/collaboration-shim.ts';
-import { err, ok, required, transformStream, type Result } from '@floway-dev/pipeline';
+import { ok, required, transformStream, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { upstreamOk, type UpstreamStreamError } from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 // Rewrites the reserved `collaboration` namespace to an ordinary upstream
 // namespace for plaintext execution and restores client identities on egress.
@@ -33,15 +33,14 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
     },
   },
   shortCircuit: {
+    'outbound.http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
     const rewritten = rewriteCollaborationShimPayload(req.payload, req.model);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
-      return {
-        response: err(rewritten.error),
-      };
+      return rewritten.outcome;
     }
 
     const res = await scope.next({
@@ -50,7 +49,7 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
     });
     if (!res.response.ok) return res;
 
-    const { head, value: stream, usageModelKey } = res.response.value;
+    const stream = res.response.value;
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
     const wrappedStream = transformStream(scope, stream, (reader, producer) =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
@@ -74,7 +73,7 @@ export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.st
 
     return {
       ...res,
-      response: upstreamOk(head, wrappedStream, usageModelKey),
+      response: ok(wrappedStream),
     };
   },
 });

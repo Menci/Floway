@@ -2,7 +2,7 @@ import { gatewayCoreSpaces } from '../../../common/space.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../lib/usage.ts';
 import { ok, required, transformStream, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, upstreamOk, type UpstreamStreamError } from '@floway-dev/upstream';
+import { hasFlag, type UpstreamStreamError } from '@floway-dev/upstream';
 
 export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'gateway:openai-responses:normalize-usage',
@@ -26,7 +26,7 @@ export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step(
 
     const declaredExclusive = hasFlag(req.model, 'usage-exclusive-cached-tokens');
     const identity = `${req.upstream.id}/${req.model.id}`;
-    const { head, value: stream, usageModelKey } = res.response.value;
+    const stream = res.response.value;
 
     const wrappedStream = transformStream(scope, stream, (reader, producer) =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
@@ -54,7 +54,7 @@ export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step(
 
     return {
       ...res,
-      response: upstreamOk(head, wrappedStream, usageModelKey),
+      response: ok(wrappedStream),
     };
   },
 });

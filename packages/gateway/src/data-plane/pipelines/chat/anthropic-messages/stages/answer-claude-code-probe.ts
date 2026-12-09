@@ -14,10 +14,7 @@ import {
   type AnthropicMessagesPayload,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import {
-  upstreamOk,
-  type UpstreamStreamError,
-} from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 // Claude Code issues one-token probes (`Hi` for `/model` validation, `test` for
 // credential checks) that fail on OpenAI Responses (`max_output_tokens >= 16`).
@@ -51,16 +48,17 @@ export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.st
   name: 'gateway:anthropic-messages:answer-claude-code-probe',
   request: {
     needs: {
-      'http.headers': required,
+      'inbound.http.headers': required,
       model: required,
       payload: required,
     },
   },
   shortCircuit: {
+    'outbound.http.head': required,
     response: required,
   },
   execute: async (req, scope) => {
-    if (!isClaudeCodeProbe(req.payload, req['http.headers'])) {
+    if (!isClaudeCodeProbe(req.payload, req['inbound.http.headers'])) {
       return await scope.next(req);
     }
     const model = req.model.id;
@@ -95,7 +93,8 @@ export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.st
     })());
 
     return {
-      response: upstreamOk({ status: 200, headers: [] }, stream),
+      'outbound.http.head': ok({ status: 200, headers: [] }),
+      response: ok(stream),
     };
   },
 });

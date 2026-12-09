@@ -1,13 +1,11 @@
-import {
-  gatewayHttpSpaces,
-  openaiApiErrorPayload,
-} from '../../../../common/index.ts';
+import { gatewayHttpSpaces } from '../../../../common/index.ts';
 import { getHeader, required } from '@floway-dev/pipeline';
 import {
   isBase64ImageDataUrl,
   isJsonMediaType,
   isJsonObject,
   isMultipartFormDataMediaType,
+  openaiErrorBody,
   type HttpRequestBody,
 } from '@floway-dev/protocols/common';
 import type {
@@ -124,35 +122,35 @@ export const parseOpenAIImagesEditsHttpStage = gatewayHttpSpaces.openaiImagesEdi
   name: 'gateway:openai-images-edits:parse-http',
   request: {
     needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'inbound.http.url': required,
+      'inbound.http.method': required,
+      'inbound.http.headers': required,
+      'inbound.http.body': required,
     },
-    consumes: ['http.url', 'http.method', 'http.body'],
+    consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
       modelId: required,
       payload: required,
     },
   },
   shortCircuit: {
-    'http.head': required,
-    'http.body': required,
+    'inbound.http.head': required,
+    'inbound.http.body': required,
   },
   execute: async (req, scope) => {
-    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
+    const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
-        'http.head': {
+        'inbound.http.head': {
           status: 400,
           headers: [['content-type', 'application/json']] as [string, string][],
         },
-        'http.body': { kind: 'json' as const, value: openaiApiErrorPayload(message, 'api_error') },
+        'inbound.http.body': { kind: 'json' as const, value: openaiErrorBody(message, 'api_error') },
       };
     };
 
-    const contentType = getHeader(req['http.headers'], 'content-type');
+    const contentType = getHeader(req['inbound.http.headers'], 'content-type');
     if (contentType === undefined) {
       return invalid('OpenAI Images Edits request body must use application/json or multipart/form-data.');
     }

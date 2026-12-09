@@ -6,7 +6,7 @@ import { uuidV7 } from '../../../../../ids.ts';
 import { trimHeader } from '../../../../common/lib/codex-request.ts';
 import { executeWithChatGPTAuth } from '../../../../common/lib/execute-with-auth.ts';
 import { buildImageWireHeaders } from '../../lib/headers.ts';
-import { required } from '@floway-dev/pipeline';
+import { optional, required } from '@floway-dev/pipeline';
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
 import {
   UPSTREAM_OPEN_REQUEST,
@@ -17,44 +17,51 @@ export const chatgptOpenAIImagesEditsDispatchRequestStage = upstreamOpSpaces.ope
   name: 'chatgpt:openai-images-edits:dispatch-request',
   request: {
     needs: UPSTREAM_OPEN_REQUEST,
+    consumes: ['inbound.http.headers'],
     provides: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
+      'outbound.http.url': required,
+      'outbound.http.method': required,
+      'outbound.http.headers': required,
+      'outbound.http.body': required,
     },
   },
   response: {
     needs: {
       response: required,
+      'outbound.http.head': required,
     },
   },
   shortCircuit: {
     response: required,
+    'outbound.http.head': required,
+    'outbound.http.dialStartedAt': optional,
   },
-  execute: async (req, scope) => await executeWithChatGPTAuth({
-    upstream: req.upstream,
-    checkImagePlan: true,
-    scope,
-    buildRequest: () => {
-      const turnId = trimHeader(req['http.headers'], 'x-codex-image-turn-id') ?? uuidV7();
-      return {
-        url: `${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_IMAGES_EDITS_PATH}`,
-        method: 'POST',
-        headers: buildImageWireHeaders(req['http.headers'], turnId),
-        body: {
-          kind: 'json',
-          value: serializeOpenAIImagesEditsJsonPayload(req.payload, req.model.id),
-        },
-      };
-    },
-    dispatch: wire => scope.next({
-      ...req,
-      'http.url': wire.url,
-      'http.method': wire.method,
-      'http.headers': wire.headers,
-      'http.body': wire.body,
-    }),
-    cancel: call => { scope.cancel(call); },
-  }),
+  execute: async (req, scope) => {
+    const { 'inbound.http.headers': inboundHeaders, ...nextReq } = req;
+    return await executeWithChatGPTAuth({
+      upstream: req.upstream,
+      checkImagePlan: true,
+      scope,
+      buildRequest: () => {
+        const turnId = trimHeader(inboundHeaders, 'x-codex-image-turn-id') ?? uuidV7();
+        return {
+          url: `${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_IMAGES_EDITS_PATH}`,
+          method: 'POST',
+          headers: buildImageWireHeaders(inboundHeaders, turnId),
+          body: {
+            kind: 'json',
+            value: serializeOpenAIImagesEditsJsonPayload(req.payload, req.model.id),
+          },
+        };
+      },
+      dispatch: wire => scope.next({
+        ...nextReq,
+        'outbound.http.url': wire.url,
+        'outbound.http.method': wire.method,
+        'outbound.http.headers': wire.headers,
+        'outbound.http.body': wire.body,
+      }),
+      cancel: call => { scope.cancel(call); },
+    });
+  },
 });

@@ -1,3 +1,4 @@
+import type { RenderedHttpError } from '../../../common/index.ts';
 import {
   err,
   ok,
@@ -5,34 +6,31 @@ import {
   type Scope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type {
-  UpstreamError,
-  UpstreamStreamError,
-} from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
-export type CollectStep<TResult> =
+export type CollectStep<TResult, TError = RenderedHttpError> =
   | { readonly kind: 'continue' }
   | { readonly kind: 'done'; readonly value: TResult }
-  | { readonly kind: 'error'; readonly error: UpstreamError };
+  | { readonly kind: 'error'; readonly error: TError };
 
-export interface StreamCollector<TEvent, TResult> {
-  push(event: TEvent): CollectStep<TResult>;
-  finish(): { readonly kind: 'done'; readonly value: TResult } | { readonly kind: 'error'; readonly error: UpstreamError };
+export interface StreamCollector<TEvent, TResult, TError = RenderedHttpError> {
+  push(event: TEvent): CollectStep<TResult, TError>;
+  finish(): { readonly kind: 'done'; readonly value: TResult } | { readonly kind: 'error'; readonly error: TError };
 }
 
 // Reads a Stream incrementally, drains remaining frames on error so
 // egress metering/performance settle before teardown abort, discards any
 // remaining source tail on early terminal completion via `reader.discard()`,
 // and lets live stream panics propagate directly as stage panics.
-export const collectStream = async <TEvent, TResult>(
+export const collectStream = async <TEvent, TResult, TError = RenderedHttpError>(
   scope: Pick<Scope, 'open'>,
   stream: Stream<TEvent, UpstreamStreamError>,
-  collector: StreamCollector<TEvent, TResult>,
-  onStreamError: (error: UpstreamStreamError) => UpstreamError,
-): Promise<Result<TResult, UpstreamError>> => {
+  collector: StreamCollector<TEvent, TResult, TError>,
+  onStreamError: (error: UpstreamStreamError) => TError,
+): Promise<Result<TResult, TError>> => {
   const reader = scope.open(stream);
   try {
-    let collectedError: UpstreamError | null = null;
+    let collectedError: TError | null = null;
     for await (const item of reader) {
       if (!item.ok) {
         while (!(await reader.next()).done) {

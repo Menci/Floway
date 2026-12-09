@@ -2,70 +2,91 @@ import { describe, expect, it } from 'vitest';
 
 import {
   filterResponseHeaders,
-  openaiApiErrorPayload,
-  renderUpstreamErrorResponse,
+  protocolErrorResponse,
+  renderOperationErrorResponse,
 } from '../../../../../src/data-plane/pipelines/common/lib/errors.ts';
+import { err, ok } from '@floway-dev/pipeline';
+import {
+  encodeJsonBody,
+  openaiErrorBody,
+  parseJSONWithRawNumbers,
+} from '@floway-dev/protocols/common';
 
-const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 describe('common/errors', () => {
-  it('relays valid JSON UpstreamError bytes verbatim without parse/re-serialize and normalizes headers', () => {
-    const rawJson = textEncoder.encode('{"id": 9007199254740993, "error": { "message": "slow down" }}');
-    const jsonRendered = renderUpstreamErrorResponse(
-      {
-        kind: 'http',
-        head: {
-          status: 429,
-          headers: [
-            ['content-type', 'application/json; charset=utf-8'],
-            ['retry-after', '30'],
-            ['set-cookie', 'session=secret'],
-            ['transfer-encoding', 'chunked'],
-          ],
-        },
-        body: rawJson,
-      },
+  it('renders raw JSON operation errors preserving raw numbers and normalizes headers', () => {
+    const parsedJson = parseJSONWithRawNumbers('{"id": 9007199254740993, "error": { "message": "slow down" }}');
+    const jsonRendered = renderOperationErrorResponse(
+      ok({
+        status: 429,
+        headers: [
+          ['content-type', 'application/json; charset=utf-8'],
+          ['retry-after', '30'],
+          ['set-cookie', 'session=secret'],
+          ['transfer-encoding', 'chunked'],
+        ],
+      }),
+      { kind: 'raw', body: { kind: 'json', value: parsedJson } },
       { wrapNonJson: text => ({ error: { message: text } }) },
     );
 
     expect(jsonRendered.head.status).toBe(429);
-    expect(jsonRendered.body.kind).toBe('bytes');
-    if (jsonRendered.body.kind !== 'bytes') throw new Error('expected raw bytes body');
-    expect(jsonRendered.body.bytes).toBe(rawJson);
-    expect(textDecoder.decode(jsonRendered.body.bytes)).toBe('{"id": 9007199254740993, "error": { "message": "slow down" }}');
+    expect(jsonRendered.body.kind).toBe('json');
+    if (jsonRendered.body.kind !== 'json') throw new Error('expected json body');
+    expect(textDecoder.decode(encodeJsonBody(jsonRendered.body.value))).toBe('{"id":9007199254740993,"error":{"message":"slow down"}}');
     expect(jsonRendered.head.headers).toContainEqual(['content-type', 'application/json; charset=utf-8']);
     expect(jsonRendered.head.headers).toContainEqual(['retry-after', '30']);
     expect(jsonRendered.head.headers.some(([name]) => name.toLowerCase() === 'set-cookie')).toBe(false);
     expect(jsonRendered.head.headers.some(([name]) => name.toLowerCase() === 'transfer-encoding')).toBe(false);
 
-    const normalizedRaw = textEncoder.encode('{"error":{"message":"bad"}}');
-    const normalizedJson = renderUpstreamErrorResponse(
-      {
-        kind: 'rejected',
-        head: {
-          status: 400,
-          headers: [['content-type', 'text/plain']],
-        },
-        body: normalizedRaw,
-      },
+    const normalizedJson = renderOperationErrorResponse(
+      ok({
+        status: 400,
+        headers: [['content-type', 'text/plain']],
+      }),
+      { kind: 'raw', body: { kind: 'json', value: { error: { message: 'bad' } } } },
       { wrapNonJson: text => ({ error: { message: text } }) },
     );
     expect(normalizedJson.head.status).toBe(400);
     expect(normalizedJson.head.headers).toContainEqual(['content-type', 'application/json']);
-    expect(normalizedJson.body).toEqual({ kind: 'bytes', bytes: normalizedRaw });
+    expect(normalizedJson.body).toEqual({ kind: 'json', value: { error: { message: 'bad' } } });
   });
 
-  it('wraps text and empty error bodies in the client JSON envelope and rethrows transport errors', () => {
-    const htmlRendered = renderUpstreamErrorResponse(
-      {
-        kind: 'http',
-        head: {
-          status: 503,
-          headers: [['content-type', 'text/html'], ['x-trace', 'abc']],
-        },
-        body: textEncoder.encode('<html>Service Unavailable</html>'),
+  it('renders protocol, raw text/empty, aborted, and transport operation errors', () => {
+    const protocol = protocolErrorResponse(
+      404,
+      openaiErrorBody('bad model', 'invalid_request_error', {
+        param: 'model',
+        code: 'model_not_found',
+      }),
+      [['content-type', 'text/plain'], ['x-trace', 'p1']],
+    );
+    expect(protocol.response.ok).toBe(false);
+    if (protocol.response.ok) throw new Error('expected error response');
+    const protocolRendered = renderOperationErrorResponse(
+      protocol['outbound.http.head'],
+      protocol.response.error,
+      { wrapNonJson: text => ({ error: { message: text } }) },
+    );
+    expect(protocolRendered.head.status).toBe(404);
+    expect(protocolRendered.head.headers).toEqual([
+      ['x-trace', 'p1'],
+      ['content-type', 'application/json'],
+    ]);
+    expect(protocolRendered.body).toEqual({
+      kind: 'json',
+      value: {
+        error: { message: 'bad model', type: 'invalid_request_error', param: 'model', code: 'model_not_found' },
       },
+    });
+
+    const htmlRendered = renderOperationErrorResponse(
+      ok({
+        status: 503,
+        headers: [['content-type', 'text/html'], ['x-trace', 'abc']],
+      }),
+      { kind: 'raw', body: { kind: 'text', text: '<html>Service Unavailable</html>' } },
       { wrapNonJson: (text, status) => ({ error: { type: 'upstream_error', status, message: text } }) },
     );
 
@@ -79,12 +100,9 @@ describe('common/errors', () => {
       },
     });
 
-    const emptyRendered = renderUpstreamErrorResponse(
-      {
-        kind: 'http',
-        head: { status: 504, headers: [['x-gateway-hop', 'edge-1']] },
-        body: new Uint8Array(0),
-      },
+    const emptyRendered = renderOperationErrorResponse(
+      ok({ status: 504, headers: [['x-gateway-hop', 'edge-1']] }),
+      { kind: 'raw', body: { kind: 'none' } },
       {
         wrapNonJson: (text, status) => ({ error: { type: 'upstream_error', status, message: text || `HTTP ${status}` } }),
       },
@@ -100,26 +118,34 @@ describe('common/errors', () => {
       },
     });
 
+    expect(renderOperationErrorResponse(
+      err({ kind: 'aborted' }),
+      { kind: 'aborted' },
+      { wrapNonJson: text => ({ error: { message: text } }) },
+    )).toEqual({
+      head: { status: 499, headers: [] },
+      body: { kind: 'none' },
+    });
+
     const transportFailure = new Error('tcp reset');
-    expect(() => renderUpstreamErrorResponse(
+    expect(() => renderOperationErrorResponse(
+      err({ kind: 'transport', error: transportFailure }),
       { kind: 'transport', error: transportFailure },
       { wrapNonJson: text => ({ error: { message: text } }) },
     )).toThrow(transportFailure);
+
+    expect(() => renderOperationErrorResponse(
+      err({ kind: 'transport', error: transportFailure }),
+      { kind: 'protocol', error: { error: { message: 'missing head' } } },
+      { wrapNonJson: text => ({ error: { message: text } }) },
+    )).toThrow('without outbound.http.head');
   });
 
-  it('filters blocked headers and constructs OpenAI API error payloads', () => {
+  it('filters blocked headers with optional content-type stripping', () => {
     const filtered = filterResponseHeaders(
       [['content-type', 'application/json'], ['content-length', '10'], ['x-request-id', 'req_1']],
       { stripContentType: true },
     );
     expect(filtered).toEqual([['x-request-id', 'req_1']]);
-
-    const payload = openaiApiErrorPayload('bad model', 'invalid_request_error', {
-      param: 'model',
-      code: 'model_not_found',
-    });
-    expect(payload).toEqual({
-      error: { message: 'bad model', type: 'invalid_request_error', param: 'model', code: 'model_not_found' },
-    });
   });
 });

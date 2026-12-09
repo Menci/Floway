@@ -210,7 +210,7 @@ describe('customUpstreamPlugin', () => {
     const res = await runCustomPipeline(
       'rerank',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: parseRerankRequest('cohere-v1', { model: 'public-reranker', query: 'query', documents: ['one'], top_n: 1 }).request,
@@ -226,7 +226,7 @@ describe('customUpstreamPlugin', () => {
     expect(requestBody).toEqual({ model: 'raw-reranker', query: 'query', documents: ['one'], top_n: 1 });
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
-      expect(res.response.value.value).toEqual({ kind: 'json', value: { results: [] } });
+      expect(res.response.value).toEqual({ kind: 'json', value: { results: [] } });
     }
   });
 
@@ -267,12 +267,12 @@ describe('customUpstreamPlugin', () => {
     const seenResponseEvents: string[] = [];
     await runCustomPipeline(
       'openaiResponses',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
       fetcher,
       async (res, host) => {
-        expect(res.response.ok && isStream(res.response.value.value)).toBe(true);
+        expect(res.response.ok && isStream(res.response.value)).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value)) {
           expect(item.ok).toBe(true);
           if (item.ok) seenResponseEvents.push(item.value.type);
         }
@@ -289,12 +289,12 @@ describe('customUpstreamPlugin', () => {
 
     const compactRes = await runCustomPipeline(
       'openaiResponsesCompact',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
       fetcher,
     );
-    expect(compactRes.response.ok && !isStream(compactRes.response.value.value)).toBe(true);
+    expect(compactRes.response.ok && !isStream(compactRes.response.value)).toBe(true);
     if (compactRes.response.ok) {
-      expect(compactRes.response.value.value).toEqual({
+      expect(compactRes.response.value).toEqual({
         id: 'cmp_1',
         object: 'response.compaction',
         output: [],
@@ -341,12 +341,12 @@ describe('customUpstreamPlugin', () => {
     const chatErrors: string[] = [];
     await runCustomPipeline(
       'openaiChatCompletions',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { messages: [{ role: 'user', content: 'hi' }], n: 2 } },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { messages: [{ role: 'user', content: 'hi' }], n: 2 } },
       fetcher,
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value)) {
           if (!item.ok) chatErrors.push(item.error.kind);
         }
       },
@@ -355,18 +355,18 @@ describe('customUpstreamPlugin', () => {
 
     await runCustomPipeline(
       'openaiResponses',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { input: [] } },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: [] } },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value.value)) expect(item.ok).toBe(true);
+          for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
         }
       },
     );
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model: model!,
         payload: { max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
@@ -375,14 +375,14 @@ describe('customUpstreamPlugin', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value.value)) expect(item.ok).toBe(true);
+          for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
         }
       },
     );
     const countRes = await runCustomPipeline(
       'anthropicMessagesCountTokens',
       {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: snapshot,
         model: model!,
         payload: { max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
@@ -391,12 +391,10 @@ describe('customUpstreamPlugin', () => {
       fetcher,
     );
     expect(countRes.response.ok).toBe(true);
-    if (countRes.response.ok) {
-      expect(countRes.response.value.usageModelKey).toBeUndefined();
-    }
+    expect(countRes.model).toBeUndefined();
     await runCustomPipeline(
       'openaiEmbeddings',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { input: 'hi' } },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: 'hi' } },
       fetcher,
     );
 

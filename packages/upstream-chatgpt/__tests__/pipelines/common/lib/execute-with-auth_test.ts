@@ -13,7 +13,7 @@ import type {
   ChatGPTUpstreamState,
 } from '../../../../src/state.ts';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
-import { err, getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { err, getHeader, isSecret, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import {
   runStepStageContract,
@@ -26,7 +26,6 @@ import {
   toUpstreamSnapshot,
   UPSTREAM_OPEN_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOk,
   upstreamOpSpaces,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
@@ -34,8 +33,6 @@ import {
 
 const upstreamId = 'up_chatgpt_auth';
 const farFutureMs = Date.now() + 24 * 60 * 60 * 1000;
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 const activeAccount: ChatGPTAccountCredential = {
   chatgptAccountId: 'acc',
@@ -93,13 +90,18 @@ const imageModel = stubUpstreamModel({
 });
 
 const childRequestSpec = {
-  'http.url': required,
-  'http.method': required,
-  'http.headers': required,
-  'http.body': required,
+  'outbound.http.url': required,
+  'outbound.http.method': required,
+  'outbound.http.headers': required,
+  'outbound.http.body': required,
   upstream: required,
   model: required,
   payload: required,
+} as const;
+
+const childResponseSpec = {
+  response: required,
+  'outbound.http.head': required,
 } as const;
 
 let currentRecord: UpstreamRecord & { version: number };
@@ -134,31 +136,29 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async childReq => {
-        seenHeaders = childReq['http.headers'];
+        seenHeaders = childReq['outbound.http.headers'];
         return {
-          response: upstreamOk(
-            {
-              status: 200,
-              headers: [
-                ['content-type', 'application/json'],
-                ['x-codex-active-limit', 'premium'],
-                ['x-codex-primary-used-percent', '42'],
-                ['x-codex-primary-window-minutes', '300'],
-                ['x-codex-primary-reset-after-seconds', '18000'],
-              ] as HttpHeaders,
-            },
-            { id: 'cmp_1', object: 'response.compaction', output: [] },
-          ),
+          'outbound.http.head': ok({
+            status: 200,
+            headers: [
+              ['content-type', 'application/json'],
+              ['x-codex-active-limit', 'premium'],
+              ['x-codex-primary-used-percent', '42'],
+              ['x-codex-primary-window-minutes', '300'],
+              ['x-codex-primary-reset-after-seconds', '18000'],
+            ] as HttpHeaders,
+          }),
+          response: ok({ id: 'cmp_1', object: 'response.compaction' as const, output: [] }),
         };
       },
     });
@@ -188,10 +188,10 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: brokenModel,
         payload: { input: [] },
@@ -199,10 +199,17 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: vi.fn(),
     });
-    expect(inactive.response.response.ok).toBe(false);
-    if (!inactive.response.response.ok && inactive.response.response.error.kind === 'http') {
-      expect(inactive.response.response.error.head.status).toBe(503);
-    }
+    expect(inactive.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(inactive.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
+    expect(inactive.response.response).toEqual(err({
+      kind: 'protocol',
+      error: {
+        error: {
+          type: 'chatgpt_upstream_unavailable',
+          message: 'ChatGPT upstream is session_terminated',
+        },
+      },
+    }));
 
     seedAccount({
       refresh_token: null,
@@ -214,10 +221,10 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: brokenModel,
         payload: { input: [] },
@@ -225,16 +232,17 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: vi.fn(),
     });
-    expect(expiredAccessOnly.response.response.ok).toBe(false);
-    if (!expiredAccessOnly.response.response.ok && expiredAccessOnly.response.response.error.kind === 'http') {
-      expect(expiredAccessOnly.response.response.error.head.status).toBe(503);
-      expect(JSON.parse(textDecoder.decode(expiredAccessOnly.response.response.error.body))).toEqual({
+    expect(expiredAccessOnly.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(expiredAccessOnly.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
+    expect(expiredAccessOnly.response.response).toEqual(err({
+      kind: 'protocol',
+      error: {
         error: {
           type: 'chatgpt_upstream_unavailable',
           message: 'ChatGPT access token has expired and cannot be refreshed; re-import the credential',
         },
-      });
-    }
+      },
+    }));
   });
 
   test('401 on cached token discards prior child call, refreshes token, and retries once', async () => {
@@ -254,37 +262,35 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
       },
       services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
       next: async (childReq, childScope) => {
-        const auth = childReq['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+        const auth = childReq['outbound.http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         expect(isSecret(auth)).toBe(true);
         observedBearers.push(unwrapSecret(auth!));
         childSignals.push(childScope.signal);
 
         if (observedBearers.length === 1) {
           return {
+            'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
             response: err({
-              kind: 'http' as const,
-              head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
-              body: textEncoder.encode(JSON.stringify({ error: { code: 'expired_token', message: 'expired' } })),
+              kind: 'protocol' as const,
+              error: { error: { code: 'expired_token', message: 'expired' } },
             }),
           };
         }
 
         expect(childSignals[0]!.aborted).toBe(true);
         return {
-          response: upstreamOk(
-            { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
-            { id: 'cmp_retry', object: 'response.compaction', output: [] },
-          ),
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
+          response: ok({ id: 'cmp_retry', object: 'response.compaction' as const, output: [] }),
         };
       },
     });
@@ -296,7 +302,7 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
     expect(currentState().accounts[0].accessToken?.token).toBe('at_refreshed');
   });
 
-  test('OAuth /token 429 + Retry-After converts to failover-eligible http UpstreamError', async () => {
+  test('OAuth /token 429 + Retry-After converts to failover-eligible raw OperationError with dialStartedAt', async () => {
     seedAccount({ accessToken: null });
     const raw429Body = { error: { code: 'rate_limit_exceeded', message: 'Slow down' } };
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify(raw429Body), {
@@ -311,10 +317,10 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
@@ -324,20 +330,25 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
     });
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response.response.ok).toBe(false);
-    if (!result.response.response.ok && result.response.response.error.kind === 'http') {
-      expect(result.response.response.error.head.status).toBe(429);
-      expect(getHeader(result.response.response.error.head.headers, 'retry-after')).toBe('75');
-      expect(JSON.parse(textDecoder.decode(result.response.response.error.body))).toEqual(raw429Body);
+    expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(result.response['outbound.http.head'].ok).toBe(true);
+    if (result.response['outbound.http.head'].ok) {
+      expect(result.response['outbound.http.head'].value.status).toBe(429);
+      expect(getHeader(result.response['outbound.http.head'].value.headers, 'retry-after')).toBe('75');
     }
+    expect(result.response.response).toEqual(err({
+      kind: 'raw',
+      body: { kind: 'json', value: raw429Body },
+    }));
     expect(currentState().accounts[0].state).toBe('active');
   });
 
-  test('caller abort during OAuth token refresh rethrows instead of returning synthetic 502', async () => {
+  test('caller abort during OAuth token refresh returns value-based aborted outcome instead of throwing', async () => {
     seedAccount({ accessToken: null });
     const controller = new AbortController();
     const abortReason = new DOMException('cancelled', 'AbortError');
-    let releaseFetch!: (response: Response) => void;
+    let releaseFetch: ((response: Response) => void) | undefined;
+    let resolvedWhileRefreshInFlight = false;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       controller.abort(abortReason);
@@ -346,38 +357,44 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       });
     });
 
-    try {
-      await expect(runStepStageContract({
-        space: compactSpace,
-        stage: chatgptOpenAIResponsesCompactDispatchRequestStage,
-        requestSpec: UPSTREAM_OPEN_REQUEST,
-        responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-        childRequestSpec,
-        childResponseSpec: { response: required },
-        allowShortCircuit: true,
-        signal: controller.signal,
-        request: {
-          'http.headers': [],
-          upstream: toUpstreamSnapshot(currentRecord),
-          model: compactModel,
-          payload: { input: [] },
-        },
-        services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-        next: vi.fn(),
-      })).rejects.toBe(abortReason);
-    } finally {
-      // Settle the detached OAuth flight so it clears the shared flight registry.
-      releaseFetch(new Response(JSON.stringify({
-        access_token: 'at_bg_completed',
-        refresh_token: 'rt_v2',
-        id_token: idToken(),
-        expires_in: 3600,
-      }), { status: 200, headers: { 'content-type': 'application/json' } }));
-      await new Promise(resolve => setTimeout(resolve, 0));
-    }
+    const result = await runStepStageContract({
+      space: compactSpace,
+      stage: chatgptOpenAIResponsesCompactDispatchRequestStage,
+      requestSpec: UPSTREAM_OPEN_REQUEST,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
+      childRequestSpec,
+      childResponseSpec,
+      allowShortCircuit: true,
+      signal: controller.signal,
+      request: {
+        'inbound.http.headers': [],
+        upstream: toUpstreamSnapshot(currentRecord),
+        model: compactModel,
+        payload: { input: [] },
+      },
+      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
+      next: vi.fn(),
+      onResponse: res => {
+        resolvedWhileRefreshInFlight = releaseFetch !== undefined;
+        expect(res['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
+        expect(res.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
+        // Release the detached OAuth flight so waitUntil drains and clears the shared registry.
+        releaseFetch?.(new Response(JSON.stringify({
+          access_token: 'at_bg_completed',
+          refresh_token: 'rt_v2',
+          id_token: idToken(),
+          expires_in: 3600,
+        }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      },
+    });
+
+    expect(resolvedWhileRefreshInFlight).toBe(true);
+    expect(result.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
+    expect(result.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
+    expect(result.background.every(entry => entry.status === 'fulfilled')).toBe(true);
   });
 
-  test('OAuth refresh timeout returns failover-eligible transport UpstreamError', async () => {
+  test('OAuth refresh timeout returns failover-eligible transport OperationError with dialStartedAt', async () => {
     seedAccount({ accessToken: null });
     const timeoutErr = new OAuthRefreshTimeoutError(15_000);
 
@@ -387,10 +404,10 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
@@ -404,16 +421,23 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       next: vi.fn(),
     });
 
-    expect(result.response.response.ok).toBe(false);
-    if (!result.response.response.ok) {
-      expect(result.response.response.error).toEqual({ kind: 'transport', error: timeoutErr });
-    }
+    expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(result.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: timeoutErr }));
+    expect(result.response.response).toEqual(err({ kind: 'transport', error: timeoutErr }));
   });
 
   test.each([
-    ['object error', { error: { code: 'token_invalidated', message: 'session ended' } }, /session ended/],
-    ['top-level string error (Q14)', { error: 'token_invalidated' }, /token_invalidated/],
-  ])('401 token_invalidated (%s) discards prior child call, persists session_terminated, and returns 503', async (_label, body, msgPattern) => {
+    [
+      'protocol object error',
+      { kind: 'protocol' as const, error: { error: { code: 'token_invalidated', message: 'session ended' } } },
+      /session ended/,
+    ],
+    [
+      'raw top-level string error (Q14)',
+      { kind: 'raw' as const, body: { kind: 'json' as const, value: { error: 'token_invalidated' } } },
+      /token_invalidated/,
+    ],
+  ])('401 token_invalidated (%s) discards prior child call, persists session_terminated, and returns 503', async (_label, errorBody, msgPattern) => {
     let childSignal!: AbortSignal;
     const result = await runStepStageContract({
       space: compactSpace,
@@ -421,10 +445,10 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
@@ -433,19 +457,18 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       next: async (_childReq, childScope) => {
         childSignal = childScope.signal;
         return {
-          response: err({
-            kind: 'http' as const,
-            head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
-            body: textEncoder.encode(JSON.stringify(body)),
-          }),
+          'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
+          response: err(errorBody),
         };
       },
     });
 
     expect(childSignal.aborted).toBe(true);
+    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(result.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
     expect(result.response.response.ok).toBe(false);
-    if (!result.response.response.ok && result.response.response.error.kind === 'http') {
-      expect(result.response.response.error.head.status).toBe(503);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.kind).toBe('protocol');
     }
     expect(currentState().accounts[0].state).toBe('session_terminated');
     expect(currentState().accounts[0].state_message).toMatch(msgPattern);
@@ -465,30 +488,27 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        response: err({
-          kind: 'http' as const,
-          head: { status: 401, headers: [['x-upstream-marker', 'kept']] as HttpHeaders },
-          body: textEncoder.encode(JSON.stringify(upstreamBody)),
-        }),
+        'outbound.http.head': ok({ status: 401, headers: [['x-upstream-marker', 'kept']] as HttpHeaders }),
+        response: err({ kind: 'protocol' as const, error: upstreamBody }),
       }),
     });
 
-    expect(result.response.response.ok).toBe(false);
-    if (!result.response.response.ok && result.response.response.error.kind === 'http') {
-      expect(result.response.response.error.head.status).toBe(401);
-      expect(getHeader(result.response.response.error.head.headers, 'x-upstream-marker')).toBe('kept');
-      expect(JSON.parse(textDecoder.decode(result.response.response.error.body))).toEqual(upstreamBody);
+    expect(result.response['outbound.http.head'].ok).toBe(true);
+    if (result.response['outbound.http.head'].ok) {
+      expect(result.response['outbound.http.head'].value.status).toBe(401);
+      expect(getHeader(result.response['outbound.http.head'].value.headers, 'x-upstream-marker')).toBe('kept');
     }
+    expect(result.response.response).toEqual(err({ kind: 'protocol', error: upstreamBody }));
     expect(repoStub.saveState).toHaveBeenCalledTimes(1);
   });
 
@@ -510,20 +530,18 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        response: upstreamOk(
-          { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
-          { id: 'cmp_no_quota', object: 'response.compaction', output: [] },
-        ),
+        'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
+        response: ok({ id: 'cmp_no_quota', object: 'response.compaction' as const, output: [] }),
       }),
     });
 
@@ -541,26 +559,24 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
-        response: upstreamOk(
-          {
-            status: 200,
-            headers: [
-              ['content-type', 'application/json'],
-              ['x-codex-primary-used-percent', '15'],
-            ] as HttpHeaders,
-          },
-          { id: 'cmp_err', object: 'response.compaction', output: [] },
-        ),
+        'outbound.http.head': ok({
+          status: 200,
+          headers: [
+            ['content-type', 'application/json'],
+            ['x-codex-primary-used-percent', '15'],
+          ] as HttpHeaders,
+        }),
+        response: ok({ id: 'cmp_err', object: 'response.compaction' as const, output: [] }),
       }),
     });
 
@@ -589,33 +605,31 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
       },
       services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
       next: async childReq => {
-        const auth = childReq['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+        const auth = childReq['outbound.http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         observedBearers.push(unwrapSecret(auth!));
         if (observedBearers.length === 1) {
           seedAccount({ refresh_token: 'rt_sibling', accessToken: nearExpirySibling });
           return {
+            'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
             response: err({
-              kind: 'http' as const,
-              head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
-              body: textEncoder.encode(JSON.stringify({ error: { code: 'expired_token', message: 'expired' } })),
+              kind: 'protocol' as const,
+              error: { error: { code: 'expired_token', message: 'expired' } },
             }),
           };
         }
         return {
-          response: upstreamOk(
-            { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
-            { id: 'cmp_forced', object: 'response.compaction', output: [] },
-          ),
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
+          response: ok({ id: 'cmp_forced', object: 'response.compaction' as const, output: [] }),
         };
       },
     });
@@ -640,10 +654,10 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
     const nextSpy = vi.fn(async () => {
       seedAccount({ refresh_token: 'rt_winner', accessToken: winner });
       return {
+        'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
         response: err({
-          kind: 'http' as const,
-          head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
-          body: textEncoder.encode(JSON.stringify({ error: { code: 'expired_token', message: 'expired' } })),
+          kind: 'protocol' as const,
+          error: { error: { code: 'expired_token', message: 'expired' } },
         }),
       };
     });
@@ -654,10 +668,10 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: imageModel,
         payload: { prompt: 'blue circle' },
@@ -667,10 +681,17 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
     });
 
     expect(nextSpy).toHaveBeenCalledTimes(1);
-    expect(result.response.response.ok).toBe(false);
-    if (!result.response.response.ok && result.response.response.error.kind === 'http') {
-      expect(result.response.response.error.head.status).toBe(403);
-    }
+    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(result.response['outbound.http.head']).toEqual(ok({ status: 403, headers: [] }));
+    expect(result.response.response).toEqual(err({
+      kind: 'protocol',
+      error: {
+        error: {
+          type: 'image_tools_unavailable',
+          message: 'ChatGPT Free accounts do not provide Codex image tools.',
+        },
+      },
+    }));
     expect(currentState().accounts[0].accessToken).toEqual(winner);
   });
 
@@ -696,33 +717,31 @@ describe('executeWithChatGPTAuth (via dispatch stages)', () => {
       requestSpec: UPSTREAM_OPEN_REQUEST,
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec,
-      childResponseSpec: { response: required },
+      childResponseSpec,
       allowShortCircuit: true,
       request: {
-        'http.headers': [],
+        'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: compactModel,
         payload: { input: [] },
       },
       services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
       next: async childReq => {
-        const auth = childReq['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+        const auth = childReq['outbound.http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         observedBearers.push(unwrapSecret(auth!));
         if (observedBearers.length === 1) {
           seedAccount({ refresh_token: 'rt_sibling', accessToken: siblingWinner });
           return {
+            'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
             response: err({
-              kind: 'http' as const,
-              head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
-              body: textEncoder.encode(JSON.stringify({ error: { code: 'expired_token', message: 'expired' } })),
+              kind: 'protocol' as const,
+              error: { error: { code: 'expired_token', message: 'expired' } },
             }),
           };
         }
         return {
-          response: upstreamOk(
-            { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
-            { id: 'cmp_recovered', object: 'response.compaction', output: [] },
-          ),
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
+          response: ok({ id: 'cmp_recovered', object: 'response.compaction' as const, output: [] }),
         };
       },
     });

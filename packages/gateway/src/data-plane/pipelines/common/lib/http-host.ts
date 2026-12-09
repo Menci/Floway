@@ -18,7 +18,7 @@ import {
   type GatewayServices,
   type PipelineRuntimeBindings,
 } from '../services.ts';
-import type { HttpPipelineRequest, HttpPipelineResponse } from '../space.ts';
+import type { InboundHttpRequest, InboundHttpResponse } from '../space.ts';
 import { isAbortError } from '@floway-dev/http';
 import {
   createHostScope,
@@ -52,7 +52,7 @@ const allowsBody = (status: number): boolean =>
   status !== 204 && status !== 205 && status !== 304 && (status < 100 || status >= 200);
 
 export interface ServePipelineHttpOptions {
-  readonly entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
+  readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly resolveBindings?: (c: AuthedContext) => PipelineRuntimeBindings;
   readonly panicResponse?: (error: unknown) => Response;
 }
@@ -151,16 +151,16 @@ export const servePipelineHttp = async (
   requestBody.bytes = new Uint8Array(0);
   const parsedBody = await parseHttpRequestBody(rawBytes, c.req.raw.headers.get('content-type'));
 
-  const initialRequest: HttpPipelineRequest = {
-    'http.url': c.req.url,
-    'http.method': c.req.method,
-    'http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
-    'http.body': parsedBody,
+  const initialRequest: InboundHttpRequest = {
+    'inbound.http.url': c.req.url,
+    'inbound.http.method': c.req.method,
+    'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
+    'inbound.http.body': parsedBody,
   };
 
   const call = host.run(options.entry, initialRequest, services);
 
-  let res: HttpPipelineResponse;
+  let res: InboundHttpResponse;
   try {
     res = await call;
   } catch (error) {
@@ -197,10 +197,16 @@ export const servePipelineHttp = async (
     return response;
   }
 
-  const { status, headers } = res['http.head'];
+  if (inboundSignal.aborted) {
+    host.cancel(call);
+    host.close();
+    return new Response(null, { status: 499 });
+  }
+
+  const { status, headers } = res['inbound.http.head'];
   const wireLines = headersToPlainEntries(headers);
   const responseHeaders = new Headers(wireLines);
-  const body = res['http.body'];
+  const body = res['inbound.http.body'];
 
   if (body.kind !== 'sse') {
     host.cancel(call);
@@ -284,11 +290,10 @@ export const servePipelineHttp = async (
               controller.close();
               return;
             }
-            streamError = item.error.message;
-            const errCause = item.error.cause ?? new Error(item.error.message);
-            dump?.failed(errCause);
+            streamError = item.error.error.message;
+            dump?.failed(item.error.error);
             teardown();
-            controller.error(errCause);
+            controller.error(item.error.error);
             return;
           }
           const chunk = textEncoder.encode(serializeSseFrame(item.value));

@@ -19,6 +19,8 @@ import {
 } from './stages/prepare-request.ts';
 import { defineSpace, type PickSpec } from '@floway-dev/pipeline';
 import {
+  createDecodeProtocolResponseStage,
+  createReadHttpResponseStage,
   createSendHttpStage,
   UPSTREAM_ANTHROPIC_CLOSED_REQUEST,
   UPSTREAM_CLOSED_REQUEST,
@@ -44,7 +46,9 @@ const composeVertexPipeline = <Op extends VertexStandardOp>(
     stages: [
       createVertexPrepareRequestStage(op, build),
       vertexAuthenticateRequestStage,
-      createSendHttpStage(op),
+      createDecodeProtocolResponseStage(op),
+      createReadHttpResponseStage(),
+      createSendHttpStage(),
     ],
   });
 
@@ -63,7 +67,9 @@ const composeVertexAnthropicPipeline = <Op extends VertexAnthropicOp>(
       stages: [
         createVertexAnthropicPrepareRequestStage(op, build),
         vertexAuthenticateRequestStage,
-        createSendHttpStage(op),
+        createDecodeProtocolResponseStage(op),
+        createReadHttpResponseStage(),
+        createSendHttpStage(),
       ],
     },
   );

@@ -3,8 +3,8 @@ import { encodeBodyForWire } from './wire.ts';
 import { isSecret, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   HttpCapture,
+  HttpCaptureRecorder,
   HttpCaptureRequest,
-  HttpExchangeCapture,
   HttpResponseHead,
 } from '@floway-dev/upstream';
 
@@ -32,7 +32,7 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
 };
 
 export const createHttpCapture = (exchanges: DumpCapture['exchanges']): HttpCapture =>
-  (request: HttpCaptureRequest): HttpExchangeCapture => {
+  (request: HttpCaptureRequest): HttpCaptureRecorder => {
     const requestHeaders = redactHeadersAtRest(request.headers);
     const requestBytes = request.body === undefined ? new Uint8Array(0) : request.body.slice();
     const exchange: DumpCapture['exchanges'][number] = {

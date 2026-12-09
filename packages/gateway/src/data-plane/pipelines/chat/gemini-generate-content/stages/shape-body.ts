@@ -15,10 +15,7 @@ import {
   isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import {
-  upstreamOk,
-  type UpstreamStreamError,
-} from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
   if (isGeminiGenerateContentErrorEvent(event)) return true;
@@ -94,10 +91,9 @@ export const shapeGeminiGenerateContentBodyStage = gatewayCoreSpaces.geminiGener
       return res;
     }
 
-    const { head, value, usageModelKey } = res.response.value;
     return {
       ...res,
-      response: upstreamOk(head, suppressThoughtPartsStream(scope, value), usageModelKey),
+      response: ok(suppressThoughtPartsStream(scope, res.response.value)),
     };
   },
 });
