@@ -5,9 +5,8 @@ import {
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamOpSpace,
   type UpstreamOp,
-  type UpstreamOpSpace,
   type UpstreamPipeline,
   type UpstreamPlugin,
   type UpstreamServices,
@@ -37,7 +36,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   options: DispatchUpstreamStageOptions,
 ) => {
   const space = gatewayCoreSpace(op);
-  const upstreamSpace = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  const upstreamSpace = upstreamOpSpace(op);
   const stageName = options.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:dispatch-upstream`;
 
   if (!options.billable) {

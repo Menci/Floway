@@ -1,3 +1,4 @@
+import { parseHttpRequestBody, serializeBufferedHttpResponseBody } from './http-body.ts';
 import {
   createGatewayServices,
   resolveDefaultPipelineBindings,
@@ -6,6 +7,7 @@ import {
   type GatewayServices,
   type PipelineRuntimeBindings,
 } from './services.ts';
+import type { DownstreamHttpResponseBody } from './space.ts';
 import { DumpAccumulator } from '../../../dump/accumulator.ts';
 import {
   apiKeyFromContext,
@@ -28,12 +30,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
-import {
-  parseHttpRequestBody,
-  serializeBufferedHttpResponseBody,
-  type DownstreamHttpResponseBody,
-  type HttpResponseHead,
-} from '@floway-dev/upstream';
+import type { HttpResponseHead } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
 

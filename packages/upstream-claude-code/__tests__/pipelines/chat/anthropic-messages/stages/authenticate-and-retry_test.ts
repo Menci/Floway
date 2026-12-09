@@ -7,8 +7,9 @@ import type {
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
 import { err, getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
-import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -16,6 +17,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_cc_auth';
 

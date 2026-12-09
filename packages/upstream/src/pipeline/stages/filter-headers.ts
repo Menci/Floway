@@ -6,10 +6,10 @@ import {
 } from '../space.ts';
 import { filterHeaders, required, type Step } from '@floway-dev/pipeline';
 
-export type InboundHeaderMatcher = string | RegExp;
+export type HeaderMatcher = string | RegExp;
 
 export const createFilterHeadersStage = (
-  allowlist: readonly InboundHeaderMatcher[],
+  allowlist: readonly HeaderMatcher[],
   name = 'upstream:filter-headers',
 ): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> => {
   const exactNames = new Set<string>();
@@ -22,11 +22,11 @@ export const createFilterHeadersStage = (
   return upstreamBaseSpace.stage.step({
     name,
     request: {
-      needs: { 'inbound.headers': required },
-      provides: { 'inbound.headers': required },
+      needs: { 'http.headers': required },
+      provides: { 'http.headers': required },
     },
     execute: async (req, scope) => {
-      const filtered = filterHeaders(req['inbound.headers'], headerName => {
+      const filtered = filterHeaders(req['http.headers'], headerName => {
         const lower = headerName.toLowerCase();
         if (exactNames.has(lower)) return true;
         for (const pattern of patterns) {
@@ -37,7 +37,7 @@ export const createFilterHeadersStage = (
       });
       return await scope.next({
         ...req,
-        'inbound.headers': filtered,
+        'http.headers': filtered,
       });
     },
   });

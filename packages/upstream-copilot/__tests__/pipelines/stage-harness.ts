@@ -10,7 +10,7 @@ import {
   type Step,
   type Stream,
 } from '@floway-dev/pipeline';
-import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import type {
   ProtocolError,
   UpstreamModel,
@@ -21,6 +21,7 @@ import type {
   UpstreamStreamError,
   UpstreamStreamEvent,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 export interface RunCopilotStageResult<Op extends CopilotOp> {
   readonly forwardedPayload: UpstreamRequestPayload<Op>;

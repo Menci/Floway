@@ -8,7 +8,7 @@ import { readOpenAIResponsesRequest } from '../../src/protocols/openai-responses
 
 test('joins parallel server results and the next user message into one client turn', async () => {
   const reading = readAnthropicMessagesRequest({
-    model: 'model', max_tokens: 32, messages: [
+    max_tokens: 32, messages: [
       { role: 'user', content: 'Q' },
       {
         role: 'assistant', content: [
@@ -49,7 +49,6 @@ test('attaches wire-ordered sourceCallIds on restored assistant turns across all
   };
 
   expect(await resolvedIds(readOpenAIChatCompletionsRequest({
-    model: 'model',
     stream: true,
     messages: [{
       role: 'assistant',
@@ -62,7 +61,6 @@ test('attaches wire-ordered sourceCallIds on restored assistant turns across all
   }))).toEqual([undefined, 'tc-1', 'tc-2']);
 
   expect(await resolvedIds(readAnthropicMessagesRequest({
-    model: 'model',
     max_tokens: 32,
     messages: [
       { role: 'assistant', content: 'plain' },
@@ -77,7 +75,6 @@ test('attaches wire-ordered sourceCallIds on restored assistant turns across all
   }))).toEqual(['tu-1', 'tu-2']);
 
   expect(await resolvedIds(readOpenAIResponsesRequest({
-    model: 'model',
     stream: true,
     input: [
       { type: 'message', role: 'assistant', content: 'hi' },
@@ -87,7 +84,6 @@ test('attaches wire-ordered sourceCallIds on restored assistant turns across all
   }))).toEqual(['ctc-1', 'fc-2']);
 
   expect(await resolvedIds(readGeminiGenerateContentRequest({
-    model: 'model',
     contents: [{
       role: 'model', parts: [
         { functionCall: { id: 'g-1', name: 'a', args: {} } },

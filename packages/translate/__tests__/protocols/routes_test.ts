@@ -17,7 +17,7 @@ import { collect, iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
 import { collectAnthropicMessagesProtocolEventsToResult, type AnthropicMessagesPayload, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { eventFrame } from '@floway-dev/protocols/common';
-import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentContent, type GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentContent, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { toOpenAIChatCompletionsInputAssistantMessage } from '@floway-dev/protocols/openai-chat-completions';
 import { collectOpenAIChatCompletionsProtocolEventsToResult, type OpenAIChatCompletionsAssistantMessageEx, type OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { toOpenAIResponsesInputItems } from '@floway-dev/protocols/openai-responses';
@@ -42,7 +42,6 @@ const schema = { type: 'object' as const, properties: { x: { type: 'string' } } 
 const formatSchema = { type: 'object', properties: { y: { type: 'string' } } };
 
 const responses: CanonicalOpenAIResponsesPayload = {
-  model: 'm',
   stream: true,
   input: [
     { type: 'reasoning', id: 'rs1', summary: [{ type: 'summary_text', text: 'thought' }] },
@@ -53,7 +52,6 @@ const responses: CanonicalOpenAIResponsesPayload = {
   metadata: { nested: 'x' },
 };
 const chat: OpenAIChatCompletionsPayloadEx = {
-  model: 'm',
   stream: true,
   messages: [
     { role: 'assistant', content: 'hello', reasoning_text: 'thought' } as OpenAIChatCompletionsAssistantMessageEx,
@@ -66,15 +64,14 @@ const chat: OpenAIChatCompletionsPayloadEx = {
   tool_choice: 'auto',
 };
 const anthropic: AnthropicMessagesPayload = {
-  model: 'm', max_tokens: 16, stream: true,
+  max_tokens: 16, stream: true,
   messages: [{ role: 'user', content: 'hi' }],
   tools: [{ name: 'f', input_schema: schema }],
   output_config: { format: { type: 'json_schema', schema: formatSchema } },
   stop_sequences: ['END'],
   metadata: { user_id: 'u', extension: 'retained' } as NonNullable<AnthropicMessagesPayload['metadata']>,
 };
-const gemini: GeminiGenerateContentRequest = {
-  model: 'model',
+const gemini: GeminiGenerateContentPayload = {
   contents: [
     { role: 'model', parts: [{ functionCall: { name: 'f', args: { nested: { value: 'x' } } } }] },
     { role: 'user', parts: [{ text: 'hi' }] },
@@ -252,7 +249,7 @@ type TargetPayload =
   | { protocol: 'openai-responses'; payload: CanonicalOpenAIResponsesPayload }
   | { protocol: 'openai-chat-completions'; payload: OpenAIChatCompletionsPayloadEx }
   | { protocol: 'anthropic-messages'; payload: AnthropicMessagesPayload }
-  | { protocol: 'gemini-generate-content'; payload: GeminiGenerateContentRequest };
+  | { protocol: 'gemini-generate-content'; payload: GeminiGenerateContentPayload };
 
 const replayAssistantTurn = async (assistant: AssistantTurn, target: Protocol): Promise<TargetPayload> => {
   if (assistant.protocol === 'openai-responses') {
@@ -350,7 +347,6 @@ test('a Responses client sees its own declarations echoed on the response object
   // its groups back, not the flattened names the request was written with.
   const declaration = { type: 'namespace' as const, name: 'public', description: '', tools: [{ type: 'function' as const, name: 'lookup', parameters: schema }] };
   const payload: CanonicalOpenAIResponsesPayload = {
-    model: 'm',
     stream: true,
     input: [{ type: 'message', role: 'user', content: 'hi' }],
     tools: [declaration],

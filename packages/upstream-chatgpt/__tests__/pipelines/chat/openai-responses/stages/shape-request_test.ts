@@ -2,9 +2,10 @@ import { describe, expect, test } from 'vitest';
 
 import { createShapeChatGPTResponsesRequestStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shape-request.ts';
 import { err, required } from '@floway-dev/pipeline';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 import { UPSTREAM_PIPELINE_REQUEST, UPSTREAM_PIPELINE_RESPONSE, upstreamOpSpaces } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 const stage = createShapeChatGPTResponsesRequestStage('openaiResponses');
 

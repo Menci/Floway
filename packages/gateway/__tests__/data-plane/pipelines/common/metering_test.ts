@@ -81,8 +81,8 @@ describe('egress metering stage', () => {
           request: { candidate: required },
           response: { 'http.head': required, response: required },
           execute: async (req, scope) => {
-            // Trigger capture fetch so inference dial hook stamps upstreamCallStartedAt.
-            await (await scope.services.fetcher(req.candidate.upstream, { capture: true })('https://upstream.test/chat', { method: 'POST' })).text();
+            // Trigger inference fetch so dial hook stamps upstreamCallStartedAt.
+            await (await scope.services.inferenceFetcher(req.candidate.upstream)('https://upstream.test/chat', { method: 'POST' })).text();
             const stream = createStream(scope, () => (async function* () {
               yield ok({
                 id: 'c1',

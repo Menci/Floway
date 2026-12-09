@@ -1,8 +1,7 @@
-import type { ModelEndpoints } from '@floway-dev/protocols/common';
+import type { ModelEndpoints, ModelPrefixConfig } from '@floway-dev/protocols/common';
 import type {
   FlagDefaults,
   FlagOverrides,
-  ModelPrefixConfig,
   ProxyFallbackEntry,
   UpstreamModelConfig,
 } from '@floway-dev/upstream';

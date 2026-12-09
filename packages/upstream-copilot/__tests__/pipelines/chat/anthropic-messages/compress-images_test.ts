@@ -8,7 +8,8 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesToolResultBlock,
 } from '@floway-dev/protocols/anthropic-messages';
-import { assert, assertEquals, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
+import { assert, assertEquals } from '@floway-dev/test-utils';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const compressImagesStage = createCompressImagesStage('anthropicMessages');
 

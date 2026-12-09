@@ -18,8 +18,5 @@
   },
   "dependencies": {
     "@floway-dev/pipeline-core": "workspace:*"
-  },
-  "devDependencies": {
-    "@floway-dev/test-utils": "workspace:*"
   }
 }

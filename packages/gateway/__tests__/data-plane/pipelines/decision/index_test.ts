@@ -15,6 +15,7 @@ import {
 import { ok, required, type Result } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
+  encodeJsonBody,
   parseJSONWithRawNumbers,
   type DecisionProtocol,
   type DecisionTarget,
@@ -25,7 +26,6 @@ import {
   type CanonicalDecisionRequest,
 } from '@floway-dev/protocols/decision';
 import {
-  encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -111,7 +111,6 @@ const createMockDecisionPlugin = (
     defaultFlags: EMPTY_FLAG_DEFAULTS,
     pipelines: { decision: pipeline },
     getModels: async () => [],
-    runScheduledTask: async () => {},
   };
 };
 

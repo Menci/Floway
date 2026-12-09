@@ -180,7 +180,6 @@ const createMockAlphaSearchPlugin = (
     defaultFlags: EMPTY_FLAG_DEFAULTS,
     pipelines: { alphaSearch: pipeline },
     getModels: async () => [],
-    runScheduledTask: async () => {},
   };
 };
 

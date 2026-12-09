@@ -1,6 +1,6 @@
 import type { UpstreamMetricsMetadata } from './data';
-import type { TFunction } from '../../i18n/translation';
-import { resolveUpstreamMetricDisplaySeries, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricLabelKey, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
+import type { TFunction, TranslationKey } from '../../i18n/translation';
+import { resolveUpstreamMetricDisplaySeries, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
 import { resolveUpstreamMetricDisplays as chatgptDisplays } from '@floway-dev/upstream-chatgpt/browser';
 import { resolveUpstreamMetricDisplays as claudeCodeDisplays } from '@floway-dev/upstream-claude-code/browser';
 import { resolveUpstreamMetricDisplays as copilotDisplays } from '@floway-dev/upstream-copilot/browser';
@@ -16,7 +16,7 @@ export interface ResolvedUpstreamMetricDisplaySeries extends Omit<UpstreamMetric
 // Every key a provider may name. Listing them here is what makes the orphan-key
 // suite see them, and the annotation is what proves each one exists in the
 // English catalogue.
-const upstreamLabelKeys: ReadonlyArray<UpstreamMetricLabelKey> = [
+const upstreamLabelKeys = [
   'monitoring.upstreams.series.copilot.chat.allowance',
   'monitoring.upstreams.series.copilot.chat.remaining',
   'monitoring.upstreams.series.copilot.chat.usage',
@@ -45,13 +45,15 @@ const upstreamLabelKeys: ReadonlyArray<UpstreamMetricLabelKey> = [
   'monitoring.upstreams.series.sessionRemaining',
   'monitoring.upstreams.series.sessionUsage',
   'monitoring.upstreams.series.usage',
-];
+] as const satisfies readonly TranslationKey[];
+
+const upstreamLabelKeySet: ReadonlySet<string> = new Set(upstreamLabelKeys);
 
 // The provider chooses the key; this boundary is where that open string enters
 // the dashboard's catalogue, so an unknown key fails loudly instead of render-
 // ing as itself.
-const translatedKey = (key: UpstreamMetricLabelKey): string => {
-  if (!upstreamLabelKeys.includes(key)) throw new TypeError(`Unknown upstream metric label key: ${key}`);
+const translatedKey = (key: string): string => {
+  if (!upstreamLabelKeySet.has(key)) throw new TypeError(`Unknown upstream metric label key: ${key}`);
   return key;
 };
 

@@ -15,7 +15,6 @@ export const customUpstreamPlugin: UpstreamPlugin = {
     const response = await fetchCustomModels(config, fetcher);
     return projectCustomModels(record, manualModels, response);
   },
-  runScheduledTask: async () => {},
 };
 
 export {

@@ -5,21 +5,21 @@ import {
 import { uuidV7 } from '../../../../ids.ts';
 import {
   buildCodexWireHeaders,
-  readChatGPTActiveAccount,
   stringField,
   trimHeader,
   type ChatGPTRequestIdentity,
 } from '../../../common/lib/codex-request.ts';
+import { chatgptOpSpaces } from '../../../space.ts';
 import { required } from '@floway-dev/pipeline';
-import {
-  UPSTREAM_PIPELINE_REQUEST,
-  upstreamOpSpaces,
-} from '@floway-dev/upstream';
+import { UPSTREAM_PIPELINE_REQUEST } from '@floway-dev/upstream';
 
-export const buildChatGPTAlphaSearchHttpRequestStage = upstreamOpSpaces.alphaSearch.stage.step({
+export const buildChatGPTAlphaSearchHttpRequestStage = chatgptOpSpaces.alphaSearch.stage.step({
   name: 'chatgpt:alpha-search:build-http-request',
   request: {
-    needs: UPSTREAM_PIPELINE_REQUEST,
+    needs: {
+      ...UPSTREAM_PIPELINE_REQUEST,
+      'chatgpt.account': required,
+    },
     provides: {
       'http.url': required,
       'http.method': required,
@@ -34,7 +34,7 @@ export const buildChatGPTAlphaSearchHttpRequestStage = upstreamOpSpaces.alphaSea
     },
   },
   execute: async (req, scope) => {
-    const { account } = await readChatGPTActiveAccount(scope.services.repo.upstreams, req.upstream);
+    const { account } = req['chatgpt.account'];
     const requestId = stringField(req.payload, 'id') ?? uuidV7();
     const identity: ChatGPTRequestIdentity = {
       installationId: account.openaiDeviceId,

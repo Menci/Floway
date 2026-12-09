@@ -121,7 +121,6 @@ const createMockImagesPlugin = (handlers: {
       ...(editPipeline !== undefined ? { openaiImagesEdits: editPipeline } : {}),
     },
     getModels: async () => [],
-    runScheduledTask: async () => {},
   };
 };
 

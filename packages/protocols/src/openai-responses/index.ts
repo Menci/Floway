@@ -19,7 +19,7 @@ export interface OpenAIResponsesPromptCacheOptions {
 
 export type OpenAIResponsesPromptCacheRetention = 'in_memory' | '24h' | (string & {});
 
-export type OpenAIResponsesPayload = Official.ResponseCreateParamsBase & {
+export type OpenAIResponsesPayload = Omit<Official.ResponseCreateParamsBase, 'model'> & {
   presence_penalty?: number | null;
   frequency_penalty?: number | null;
   // WebSocket response.create only: false warms request state without generation.
@@ -28,8 +28,7 @@ export type OpenAIResponsesPayload = Official.ResponseCreateParamsBase & {
 };
 
 // Floway accepts OpenResponses and documented provider request extensions at its boundary.
-export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, 'model' | 'input' | 'access_programs' | 'context_management' | 'conversation' | 'moderation' | 'prompt' | 'stream_options' | 'user' | 'previous_response_id' | 'instructions' | 'temperature' | 'top_p' | 'max_output_tokens' | 'max_tool_calls' | 'tools' | 'tool_choice' | 'metadata' | 'stream' | 'store' | 'parallel_tool_calls' | 'reasoning' | 'include' | 'text' | 'prompt_cache_key' | 'prompt_cache_options' | 'prompt_cache_retention' | 'safety_identifier' | 'service_tier' | 'truncation' | 'background' | 'top_logprobs' | 'presence_penalty' | 'frequency_penalty'> {
-  model: string;
+export interface OpenAIResponsesPayloadEx extends Omit<OpenAIResponsesPayload, 'input' | 'access_programs' | 'context_management' | 'conversation' | 'moderation' | 'prompt' | 'stream_options' | 'user' | 'previous_response_id' | 'instructions' | 'temperature' | 'top_p' | 'max_output_tokens' | 'max_tool_calls' | 'tools' | 'tool_choice' | 'metadata' | 'stream' | 'store' | 'parallel_tool_calls' | 'reasoning' | 'include' | 'text' | 'prompt_cache_key' | 'prompt_cache_options' | 'prompt_cache_retention' | 'safety_identifier' | 'service_tier' | 'truncation' | 'background' | 'top_logprobs' | 'presence_penalty' | 'frequency_penalty'> {
   input: string | CanonicalOpenAIResponsesInputItem[];
   access_programs?: { cyber?: string };
   context_management?: { type: string; compact_threshold?: number | null }[] | null;
@@ -176,7 +175,7 @@ export type OpenAIResponsesRequestInputItem =
   | OpenAIResponsesEasyInputMessage
   | CanonicalOpenAIResponsesInputItem;
 
-export type OpenAIResponsesRequestPayloadEx = Omit<OpenAIResponsesPayloadEx, 'model' | 'input'> & {
+export type OpenAIResponsesRequestPayloadEx = Omit<OpenAIResponsesPayloadEx, 'input'> & {
   model?: string;
   input?: string | OpenAIResponsesRequestInputItem[];
 };
@@ -969,6 +968,7 @@ type OpenAIResponsesStreamEventVariant =
     code?: string | null;
     param?: string | null;
     provider_specific_fields?: NonNullable<OpenAIResponsesErrorEx['provider_specific_fields']>;
+    error?: Partial<OpenAIResponsesErrorPayload> & { message: string; provider_specific_fields?: NonNullable<OpenAIResponsesErrorEx['provider_specific_fields']> };
   }
   | { type: 'error'; error: Partial<OpenAIResponsesErrorPayload> & { message: string; provider_specific_fields?: NonNullable<OpenAIResponsesErrorEx['provider_specific_fields']> } };
 
@@ -987,9 +987,7 @@ export { imageGenerationCallLifecycleEvents } from './image-generation-lifecycle
 export { webSearchCallLifecycleEvents } from './web-search-lifecycle.ts';
 export {
   decodeOpenAIResponsesStream,
-  parseOpenAIResponsesStream,
   type DecodeOpenAIResponsesStreamOptions,
-  type ParseOpenAIResponsesStreamOptions,
 } from './stream.ts';
 
 export type {

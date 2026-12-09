@@ -4,7 +4,8 @@ import { seedModelsCache } from '../../repo/models-cache-fixture.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
 import { buildCopilotUpstreamRecord, copilotModels, MOCKED_FETCH_EGRESS, requestApp, setupAppTest } from '../../test-utils/app.ts';
 import { flushBackground } from '../../test-utils/background-tracker.ts';
-import { assertEquals, assertStringIncludes, jsonResponse, stubUpstreamModel, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, assertStringIncludes, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const githubUser = {
   id: 777,

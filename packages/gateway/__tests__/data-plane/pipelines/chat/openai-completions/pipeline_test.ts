@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { createOpenAICompletionsEntries } from '../../../../../src/data-plane/pipelines/chat/openai-completions/index.ts';
-import type {
-  HttpPipelineRequest,
-  HttpPipelineResponse,
+import {
+  serializeBufferedHttpResponseBody,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
@@ -34,7 +35,6 @@ import type {
 } from '@floway-dev/protocols/openai-completions';
 import {
   OPTIONAL_FLAG_IDS,
-  serializeBufferedHttpResponseBody,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
@@ -121,7 +121,6 @@ const makeCompletionsPlugin = (
       }),
     },
     getModels: async () => [],
-    runScheduledTask: async () => {},
   };
 };
 

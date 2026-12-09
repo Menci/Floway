@@ -12,8 +12,9 @@ import { refreshModelsExplicit, upstreamRequiresNetworkForModels } from '../../s
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
 import { trackBackground } from '../test-utils/background-tracker.ts';
 import type { SqlDatabase } from '@floway-dev/platform';
-import { stubUpstreamModel, withMockedFetch } from '@floway-dev/test-utils';
+import { withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const baseUpstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 'id' | 'kind'>): UpstreamRecord => ({
   name: overrides.id,

@@ -108,7 +108,6 @@ const createMockRerankPlugin = (
     defaultFlags: EMPTY_FLAG_DEFAULTS,
     pipelines: { rerank: pipeline },
     getModels: async () => [],
-    runScheduledTask: async () => {},
   };
 };
 

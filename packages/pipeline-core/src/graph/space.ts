@@ -29,6 +29,9 @@ import type {
   Tail,
 } from '../spec.ts';
 
+const isDynamicTargetMarker = (value: object): value is DynamicTargetMarker<Record<string, unknown>> =>
+  DYNAMIC_TARGET_BRAND in value;
+
 const bindBranchTargets = (
   branch: BranchInternal,
   rawTargets: unknown,
@@ -155,10 +158,10 @@ const createSpace = <Req, Res, S>(): Space<Req, Res, S> => {
       }
 
       let edges: BranchEdgesInternal;
-      if (DYNAMIC_TARGET_BRAND in rawTo) {
+      if (isDynamicTargetMarker(rawTo)) {
         edges = {
           kind: 'dynamic',
-          edge: normalizeBranchEdge((rawTo as unknown as DynamicTargetMarker<Record<string, unknown>>).edge, `branch "${name}".to(dynamic)`),
+          edge: normalizeBranchEdge(rawTo.edge, `branch "${name}".to(dynamic)`),
         };
       } else {
         const edgeNames = Object.keys(rawTo);

@@ -2,9 +2,10 @@ import { describe, expect, test } from 'vitest';
 
 import { renameOutputCapStage } from '../../../../../src/pipelines/chat/openai-chat-completions/stages/rename-output-cap.ts';
 import { err, required } from '@floway-dev/pipeline';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
 import { upstreamOpSpaces } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 describe('Ollama rename-output-cap stage', () => {
   // Ollama's shim has no `max_completion_tokens` field, so a cap expressed that

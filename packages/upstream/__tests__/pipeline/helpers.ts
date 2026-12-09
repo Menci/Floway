@@ -1,0 +1,131 @@
+import type { UpstreamModel } from '../../src/model.ts';
+import type { UpstreamServices, UpstreamSnapshot } from '../../src/pipeline/space.ts';
+import type { UpstreamRuntimeRepo } from '../../src/repo.ts';
+import { directFetcher } from '@floway-dev/http';
+import {
+  compile,
+  createHostScope,
+  type HostScope,
+  type KeySpec,
+  type optional,
+  type PickSpec,
+  type Pipeline,
+  type required,
+  type Space,
+  type Tail,
+} from '@floway-dev/pipeline';
+
+export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> = {}): UpstreamRuntimeRepo => ({
+  recordUpstreamMetric: overrides.recordUpstreamMetric ?? (async () => {}),
+  upstreams: overrides.upstreams ?? {
+    getById: async () => null,
+    saveState: async () => {},
+  },
+});
+
+export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}): UpstreamSnapshot => ({
+  id: 'test-upstream',
+  kind: 'custom',
+  config: {},
+  proxyFallbackList: [],
+  ...overrides,
+});
+
+export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}): UpstreamServices => ({
+  http: overrides.http ?? { fetcher: () => directFetcher },
+  repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
+  ...(overrides.imageProcessor === undefined ? {} : { imageProcessor: overrides.imageProcessor }),
+});
+
+export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({
+  id: 'test-model',
+  upstreamModelId: 'test-model',
+  limits: {},
+  kind: 'chat',
+  endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
+  opaqueBlobCompatibilityScope: { bindToUpstream: true },
+  enabledFlags: [],
+  ...overrides,
+});
+
+export interface RunPipelineOptions<Res> {
+  readonly signal?: AbortSignal;
+  readonly onResponse?: (response: Res, host: HostScope) => void | Promise<void>;
+}
+
+export interface RunPipelineResult<Res> {
+  readonly response: Res;
+  readonly background: readonly PromiseSettledResult<unknown>[];
+}
+
+export const runPipeline = async <Req, Res, S>(
+  pipeline: Pipeline<Req, Res, S>,
+  request: Req,
+  services: S,
+  options: RunPipelineOptions<Res> = {},
+): Promise<RunPipelineResult<Res>> => {
+  const compiled = compile(pipeline);
+  const bgTasks: Promise<unknown>[] = [];
+  const controller = new AbortController();
+  const host = createHostScope({
+    signal: options.signal ?? controller.signal,
+    waitUntil: promise => {
+      bgTasks.push(promise);
+    },
+  });
+
+  let call: Promise<Res> | null = null;
+  let response!: Res;
+  let completed = false;
+  try {
+    call = host.run(compiled, request, services);
+    response = await call;
+    if (options.onResponse !== undefined) await options.onResponse(response, host);
+    completed = true;
+  } finally {
+    if (call !== null) host.cancel(call);
+    if (completed) {
+      host.close();
+    } else {
+      try {
+        host.close();
+      } catch {
+        // Preserve original error.
+      }
+    }
+  }
+
+  const background = await Promise.allSettled(bgTasks);
+  return { response, background };
+};
+
+type ExactSpec<T, Spec> = KeySpec<T> & {
+  readonly [K in keyof Spec]?: K extends keyof T ? typeof required | typeof optional : never;
+};
+
+export const runTerminalStage = async <
+  Req,
+  Res,
+  S,
+  const ReqSpec extends ExactSpec<Req, ReqSpec>,
+  const ResSpec extends ExactSpec<Res, ResSpec>,
+>(options: {
+  readonly space: Space<Req, Res, S>;
+  readonly stage: Tail<Req, Res, S>;
+  readonly requestSpec: ReqSpec;
+  readonly responseSpec: ResSpec;
+  readonly request: PickSpec<Req, ReqSpec>;
+  readonly services: S;
+  readonly signal?: AbortSignal;
+  readonly onResponse?: (response: PickSpec<Res, ResSpec>, host: HostScope) => void | Promise<void>;
+}): Promise<RunPipelineResult<PickSpec<Res, ResSpec>>> => {
+  const pipeline = options.space.compose(`test:${options.stage.name}`, {
+    request: options.requestSpec,
+    response: options.responseSpec,
+    stages: [options.stage],
+  });
+  return await runPipeline(pipeline, options.request, options.services, {
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.onResponse === undefined ? {} : { onResponse: options.onResponse }),
+  });
+};

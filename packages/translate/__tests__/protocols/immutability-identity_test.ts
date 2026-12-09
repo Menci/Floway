@@ -6,7 +6,7 @@ import { envelopeRootToolSchema } from '../../src/shared/tool-schema-envelope.ts
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { expectTrip } from '../trip.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPart, GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentPart, GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -106,7 +106,7 @@ const extractFromResponses = (target: CanonicalOpenAIResponsesPayload): Extracte
   return { toolSchema: tool.parameters, outputSchema: format.schema as Record<string, unknown> };
 };
 
-const extractFromGemini = (target: GeminiGenerateContentRequest): ExtractedTargetSchemas => {
+const extractFromGemini = (target: GeminiGenerateContentPayload): ExtractedTargetSchemas => {
   const declaration = target.tools?.[0]?.functionDeclarations?.[0];
   if (declaration?.parametersJsonSchema === undefined) throw new Error('expected parametersJsonSchema');
   const responseSchema = target.generationConfig?.responseJsonSchema;
@@ -119,7 +119,6 @@ const extractFromGemini = (target: GeminiGenerateContentRequest): ExtractedTarge
 
 describe('immutability and identity preservation across all 4 chat protocols', () => {
   const makeAnthropicSource = (f: SharedSchemaFixture): AnthropicMessagesPayload => deepFreeze({
-    model: 'claude-test',
     max_tokens: 64,
     stream: true,
     system: [{ type: 'text', text: 'be concise' }],
@@ -136,7 +135,6 @@ describe('immutability and identity preservation across all 4 chat protocols', (
   });
 
   const makeChatSource = (f: SharedSchemaFixture): OpenAIChatCompletionsPayloadEx => deepFreeze({
-    model: 'gpt-test',
     stream: true,
     messages: [
       { role: 'system', content: 'be concise' },
@@ -153,7 +151,6 @@ describe('immutability and identity preservation across all 4 chat protocols', (
   });
 
   const makeResponsesSource = (f: SharedSchemaFixture): CanonicalOpenAIResponsesPayload => deepFreeze({
-    model: 'gpt-test',
     stream: true,
     instructions: 'be concise',
     input: [
@@ -168,8 +165,7 @@ describe('immutability and identity preservation across all 4 chat protocols', (
     metadata: { trace: '1' },
   });
 
-  const makeGeminiJsonSchemaSource = (f: SharedSchemaFixture): GeminiGenerateContentRequest => deepFreeze({
-    model: 'gemini-test',
+  const makeGeminiJsonSchemaSource = (f: SharedSchemaFixture): GeminiGenerateContentPayload => deepFreeze({
     systemInstruction: { parts: [{ text: 'be concise' }] },
     contents: [
       { role: 'user', parts: [{ text: 'run lookup' }] },
@@ -295,7 +291,6 @@ describe('immutability and identity preservation across all 4 chat protocols', (
     const customExtension = orderedProxy<Record<string, unknown>>([['2', rawLimit], ['1', 'kept']]);
     const bareObjectSchema = deepFreeze({ type: 'object' as const, minimum: rawLimit, 'x-meta': customExtension });
     const source: AnthropicMessagesPayload = deepFreeze({
-      model: 'claude-test',
       max_tokens: 64,
       stream: true,
       messages: [{ role: 'user', content: 'hi' }],
@@ -331,8 +326,7 @@ describe('immutability and identity preservation across all 4 chat protocols', (
         2: { type: 'ARRAY', minItems: '9007199254740993', example: exampleProxy },
       },
     });
-    const source: GeminiGenerateContentRequest = deepFreeze({
-      model: 'gemini-test',
+    const source: GeminiGenerateContentPayload = deepFreeze({
       contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
       tools: [{ functionDeclarations: [{ name: 'lookup', parameters: googleSchema }] }],
       generationConfig: { responseSchema: googleSchema, maxOutputTokens: 64 },
@@ -373,7 +367,7 @@ describe('immutability and identity preservation across all 4 chat protocols', (
     });
 
     const payload = geminiGenerateContentPayloadFromIR(
-      deepFreeze({ settings: { model: 'gemini-test', stream: true } }),
+      deepFreeze({ settings: { stream: true } }),
       [restoredTurn],
       new Map(),
     );

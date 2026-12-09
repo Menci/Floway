@@ -4,7 +4,7 @@ import { ollamaUpstreamPlugin } from '../src/index.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { compile, createHostScope, isStream, ok, type HostScope } from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
-import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import { jsonResponse, sseResponse, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamOp,
@@ -12,6 +12,7 @@ import {
   type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_ollama',
@@ -81,7 +82,7 @@ const runOllamaPipeline = async <Op extends UpstreamOp>(
   let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    call = host.run(compiled, req, stubUpstreamServices({ inferenceFetcher: () => fetcher }));
     res = await call;
     if (onResponse !== undefined) await onResponse(res, host);
     completed = true;

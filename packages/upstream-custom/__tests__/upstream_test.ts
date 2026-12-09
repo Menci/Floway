@@ -5,7 +5,7 @@ import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { compile, createHostScope, ok, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
-import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
+import { jsonResponse, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,
@@ -14,6 +14,7 @@ import {
   type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 interface BuildOptions {
   ingressHeadersRules?: { key: string; value: string | null }[];
@@ -62,7 +63,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    call = host.run(compiled, req, stubUpstreamServices({ inferenceFetcher: () => fetcher }));
     res = await call;
     if (onResponse !== undefined) await onResponse(res, host);
     completed = true;

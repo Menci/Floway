@@ -8,9 +8,9 @@ export const runClaudeCodeScheduledTask = async (record: UpstreamRecord, options
   // Setup tokens carry only user:inference; usage requires user:profile.
   // https://github.com/Wei-Shaw/sub2api/blob/3a6fd1c9db07203ca308aaba69e502bc1f35b307/backend/internal/service/account_usage_service.go#L477-L491
   if (account.state !== 'active' || account.tokenKind !== 'oauth') return;
-  await runScheduledUsageRefresh(record, options, account.usageProbeSnapshot?.fetchedAt ?? null, async (fresh, fetcher, repo) => {
-    const access = await ensureClaudeCodeAccessToken({ upstreamId: fresh.id, repo: repo.upstreams, fetcher });
+  await runScheduledUsageRefresh(record, options, account.usageProbeSnapshot?.fetchedAt ?? null, async (fetcher, repo) => {
+    const access = await ensureClaudeCodeAccessToken({ upstreamId: record.id, repo: repo.upstreams, fetcher });
     const probe = await fetchClaudeCodeUsageProbe(access.entry.token, fetcher);
-    await persistClaudeCodeUsageProbe(fresh.id, probe, repo);
+    await persistClaudeCodeUsageProbe(record.id, probe, repo);
   });
 };

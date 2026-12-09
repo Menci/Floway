@@ -10,6 +10,10 @@ export {
   type RenderUpstreamErrorOptions,
 } from './errors.ts';
 export {
+  parseHttpRequestBody,
+  serializeBufferedHttpResponseBody,
+} from './http-body.ts';
+export {
   abortedUpstreamStreamReason,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
@@ -60,6 +64,7 @@ export {
   gatewayHttpSpaces,
   type AnthropicMessagesDelivery,
   type AttemptTarget,
+  type DownstreamHttpResponseBody,
   type GatewayAuth,
   type GatewayChatCoreOp,
   type GatewayChatCoreOpRequest,

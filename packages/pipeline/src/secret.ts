@@ -13,7 +13,8 @@ export interface Secret<out T> {
 let readSecretValue!: <T>(value: SecretImpl<T>) => T;
 let hasSecretField!: (value: object) => boolean;
 
-class SecretImpl<out T> {
+class SecretImpl<out T> implements Secret<T> {
+  declare readonly [SECRET_BRAND]: () => T;
   readonly #value: T;
 
   static {
@@ -43,13 +44,16 @@ class SecretImpl<out T> {
   }
 }
 
-export const secret = <T>(value: T): Secret<T> => new SecretImpl(value) as unknown as Secret<T>;
+const isSecretImpl = <T = unknown>(value: unknown): value is SecretImpl<T> =>
+  typeof value === 'object' && value !== null && hasSecretField(value);
+
+export const secret = <T>(value: T): Secret<T> => new SecretImpl(value);
 
 export const isSecret = (value: unknown): value is Secret<unknown> =>
-  typeof value === 'object' && value !== null && hasSecretField(value);
+  isSecretImpl(value);
 
 export function unwrapSecret<T>(value: Secret<T>): T;
 export function unwrapSecret<T>(value: T | Secret<T>): T;
-export function unwrapSecret<T>(value: T | Secret<T>): T {
-  return isSecret(value) ? readSecretValue(value as unknown as SecretImpl<T>) : value;
+export function unwrapSecret(value: unknown): unknown {
+  return isSecretImpl(value) ? readSecretValue(value) : value;
 }

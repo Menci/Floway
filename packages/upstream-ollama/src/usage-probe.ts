@@ -96,7 +96,7 @@ export const runOllamaScheduledTask = async (record: UpstreamRecord, options: Up
   const { config } = assertOllamaUpstreamRecord(record);
   if (!isOllamaUsageEnabled(config)) return;
   const state = readOllamaUpstreamState(record.state);
-  await runScheduledUsageRefresh(record, options, state.usageProbe?.observation?.fetchedAt ?? null, async (fresh, fetcher, repo) => {
-    await refreshOllamaUsageProbe(fresh.id, config, fetcher, repo);
+  await runScheduledUsageRefresh(record, options, state.usageProbe?.observation?.fetchedAt ?? null, async (fetcher, repo) => {
+    await refreshOllamaUsageProbe(record.id, config, fetcher, repo);
   });
 };

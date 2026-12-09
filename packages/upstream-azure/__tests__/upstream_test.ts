@@ -15,12 +15,7 @@ import {
 } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
-import {
-  jsonResponse,
-  sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { jsonResponse, sseResponse } from '@floway-dev/test-utils';
 import {
   hasFlag,
   toUpstreamSnapshot,
@@ -31,6 +26,7 @@ import {
   type UpstreamRecord,
   type UpstreamServices,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const defaultAzureModels: UpstreamModelConfig[] = [
   {
@@ -93,7 +89,7 @@ const runAzurePipeline = async <Op extends UpstreamOp>(
       bgTasks.push(promise);
     },
   });
-  const services: UpstreamServices = stubUpstreamServices({ fetcher: () => fetcher });
+  const services: UpstreamServices = stubUpstreamServices({ inferenceFetcher: () => fetcher });
 
   let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
   let res!: UpstreamPipelineResponse<Op>;

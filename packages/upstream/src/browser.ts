@@ -3,44 +3,34 @@
 // Never use `export *` here: new source exports would silently expand
 // the browser runtime API without an explicit review.
 
-export type * from './catalog/flags.ts';
+export type * from './flags.ts';
+export { OPTIONAL_FLAG_IDS } from './flags.ts';
 
-export {
-  OPTIONAL_FLAG_IDS,
-  hasFlag,
-  isKnownFlagId,
-  validateFlagOverridesRecord,
-  parseFlagOverridesWire,
-  resolveEffectiveFlags,
-} from './catalog/flags.ts';
+export { validateUpstreamPath } from './url.ts';
 
-export type * from './catalog/join.ts';
+export type * from './record.ts';
+export { ALL_UPSTREAM_KINDS } from './record.ts';
 
-export { validateUpstreamPath, joinBaseAndPath } from './catalog/join.ts';
+export type * from './model.ts';
 
-export type * from './catalog/model.ts';
+export type * from './model-config.ts';
+export { modelsField } from './model-config.ts';
 
-export { ALL_UPSTREAM_KINDS, assertUpstreamKind, UPSTREAM_HUE_DEGREES, normalizeUpstreamHue } from './catalog/model.ts';
-
-export type * from './catalog/model-config.ts';
-
-export {
-  publicModelId,
-  isRecord,
-  nonEmptyStringField,
-  optionalStringField,
-  endpointsField,
-  pricingField,
-  chatField,
-  opaqueBlobCompatibilityScopeField,
-  modelsField,
-} from './catalog/model-config.ts';
-
-export type * from './catalog/model-prefix.ts';
-
-export { MODEL_PREFIX_REGEX, MODEL_PREFIX_MAX_LENGTH, normalizeModelPrefix } from './catalog/model-prefix.ts';
-
-export { formatUpstreamMetricIdentity, groupUpstreamMetricSamples, quotaPercentDisplay, resolveUpstreamMetricDisplaySeries, upstreamMetricAxisPriority } from './metrics/series.ts';
-export type { GroupedUpstreamMetricSamples, UpstreamMetricDisplay, UpstreamMetricDisplayOptions, UpstreamMetricDisplaySeries, UpstreamMetricLabelKey, UpstreamMetricSample, UpstreamMetricUnit } from './metrics/series.ts';
+export type { UpstreamMetricIdentity, UpstreamMetricLabels } from './metrics/identity.ts';
 export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from './metrics/identity.ts';
-export type { UpstreamMetricIdentity, UpstreamMetricLabels, UpstreamMetricLabelValue } from './metrics/identity.ts';
+
+export type { UpstreamMetricObservation, UpstreamMetrics } from './metrics/record.ts';
+
+export type {
+  UpstreamMetricDisplay,
+  UpstreamMetricDisplayOptions,
+  UpstreamMetricDisplaySeries,
+  UpstreamMetricSample,
+  UpstreamMetricUnit,
+} from './metrics/display.ts';
+export {
+  groupUpstreamMetricSamples,
+  quotaPercentDisplay,
+  resolveUpstreamMetricDisplaySeries,
+  upstreamMetricAxisPriority,
+} from './metrics/display.ts';

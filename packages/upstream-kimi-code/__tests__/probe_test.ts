@@ -5,8 +5,9 @@ import { detachKimiCodeProbes, refreshKimiCodeAccountProbe, refreshKimiCodeUsage
 import { readKimiCodeUpstreamState } from '../src/state.ts';
 import type { Fetcher } from '@floway-dev/http';
 import type { Logger } from '@floway-dev/pipeline';
-import { stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const setupRepo = (initial: unknown = null) => {
   let state = initial;
@@ -90,14 +91,15 @@ test('request-time debounce, opt-out, forced usage refresh and scheduled interva
   const recentRepo = setupRepo(recentState());
   const emptyRepo = setupRepo(null);
   const calls: string[] = [];
-  const captureFlags: Array<boolean | undefined> = [];
+  let inferenceFetcherCalls = 0;
   const fetcher: Fetcher = async url => { calls.push(url); return Response.json(url.endsWith('/usages') ? usage() : profile); };
 
   const runDetached = async (repo: UpstreamRuntimeRepo, forceUsage: boolean): Promise<void> => {
     const tasks: Promise<unknown>[] = [];
     const services = stubUpstreamServices({
-      fetcher: (_upstream, options) => {
-        captureFlags.push(options?.capture);
+      fetcher: () => fetcher,
+      inferenceFetcher: () => {
+        inferenceFetcherCalls++;
         return fetcher;
       },
       repo,
@@ -120,7 +122,7 @@ test('request-time debounce, opt-out, forced usage refresh and scheduled interva
   calls.length = 0;
   await runDetached(emptyRepo.repo, false);
   expect(calls.map(url => new URL(url).pathname).sort()).toEqual(['/coding/v1/me', '/coding/v1/usages']);
-  expect(captureFlags.every(flag => flag !== true)).toBe(true);
+  expect(inferenceFetcherCalls).toBe(0);
 
   calls.length = 0;
   await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 0 }), { fetcher: async () => fetcher, repo: emptyRepo.repo });

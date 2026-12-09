@@ -8,11 +8,18 @@ import {
   type HttpHeaders,
   type Result,
   type Space,
+  type Stream,
 } from '@floway-dev/pipeline';
-import type { AliasRules, HttpRequestBody, PricingRuntimeFacts } from '@floway-dev/protocols/common';
 import type {
-  DownstreamHttpResponseBody,
+  AliasRules,
+  BufferedHttpBody,
+  HttpRequestBody,
+  PricingRuntimeFacts,
+  SseWritableFrame,
+} from '@floway-dev/protocols/common';
+import type {
   HttpResponseHead,
+  HttpTransportError,
   ProtocolError,
   UpstreamModel,
   UpstreamOp,
@@ -22,6 +29,10 @@ import type {
 } from '@floway-dev/upstream';
 
 export type { GatewayAuth, GatewayServices, PipelineRuntimeBindings };
+
+export type DownstreamHttpResponseBody =
+  | BufferedHttpBody
+  | { readonly kind: 'sse'; readonly stream: Stream<SseWritableFrame, HttpTransportError> };
 
 export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;

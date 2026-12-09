@@ -6,7 +6,8 @@ import {
 } from '../../../../src/pipelines/chat/anthropic-messages/stages/promote-thinking-display.ts';
 import { okEvents, runCopilotStage } from '../../stage-harness.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
+import { assertEquals } from '@floway-dev/test-utils';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const makeBody = (
   thinking: AnthropicMessagesPayload['thinking'],

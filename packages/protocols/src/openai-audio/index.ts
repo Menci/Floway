@@ -5,11 +5,13 @@
 
 import {
   decodeTargetStreamFrames,
-  openaiErrorPayloadMessage,
   type ProtocolStreamError,
+  type StreamResult,
+} from '../common/decode-stream.ts';
+import {
+  openaiErrorPayloadMessage,
   type SseFrame,
   type SseReadableFrame,
-  type StreamResult,
 } from '../common/index.ts';
 
 export {

@@ -7,7 +7,10 @@ import {
 } from '../../common/index.ts';
 import { openaiChatCompletionsInputError } from '../lib/encode-http.ts';
 import { openaiChatCompletionsTarget } from '../lib/shape.ts';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  AnthropicMessagesRequest,
+  AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -17,7 +20,6 @@ import {
   routeOpenAIChatCompletionsViaOpenAIResponses,
   type TranslateTrip,
 } from '@floway-dev/translate';
-import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
 
 export const routeOpenAIChatCompletionsBodyStage = gatewayCoreSpaces.openaiChatCompletions.stage.branch({
   name: 'gateway:openai-chat-completions:route-body',
@@ -52,10 +54,10 @@ export const routeOpenAIChatCompletionsBodyStage = gatewayCoreSpaces.openaiChatC
           if (trip.type === 'input-error') return trip;
           return {
             ...trip,
-            target: { body: trip.target, anthropicBeta: [] } satisfies AnthropicMessagesUpstreamPayload,
+            target: { body: trip.target, anthropicBeta: [] } satisfies AnthropicMessagesRequest,
             events: frames => trip.events(frames) as AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>>,
           } satisfies TranslateTrip<
-            AnthropicMessagesUpstreamPayload,
+            AnthropicMessagesRequest,
             OpenAIChatCompletionsStreamEventEx,
             AnthropicMessagesStreamEventEx
           >;

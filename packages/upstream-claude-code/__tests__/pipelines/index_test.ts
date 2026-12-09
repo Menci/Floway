@@ -9,7 +9,7 @@ import type {
 } from '../../src/state.ts';
 import { compile, createHostScope, getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { readJsonRequest, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamModel,
@@ -17,6 +17,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_cc_e2e';
 

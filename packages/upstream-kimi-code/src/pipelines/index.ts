@@ -1,66 +1,61 @@
-import { parseKimiCodeUpstreamConfig, type KimiCodeUpstreamConfig } from '../config.ts';
 import { kimiCodeJsonHeaders, kimiCodeUrl } from '../fetch.ts';
 import { kimiCodeMessagesWireBody } from '../speed.ts';
 import { stampKimiCodeMessagesSpeedStage } from './chat/anthropic-messages/stages/stamp-speed.ts';
 import { stampKimiCodeChatServiceTierStage } from './chat/openai-chat-completions/stages/stamp-service-tier.ts';
 import { stampKimiCodeResponsesServiceTierStage } from './chat/openai-responses/stages/stamp-service-tier.ts';
-import {
-  createBuildKimiCodeHttpRequestStage,
-  type BuildKimiCodeHttpRequestFn,
-} from './common/stages/build-http-request.ts';
+import { parseKimiCodeConfigStage } from './common/stages/parse-config.ts';
 import { createSelectKimiCodeModelStage } from './common/stages/select-model.ts';
 import { triggerKimiCodeActiveProbeStage } from './common/stages/trigger-active-probe.ts';
 import {
-  kimiCodeOpSpaces,
+  kimiCodeOpSpace,
+  type KimiCodeExtraRequest,
   type KimiCodeOp,
   type KimiCodeOpRequest,
-  type KimiCodeOpSpace,
 } from './space.ts';
-import type { Step } from '@floway-dev/pipeline';
+import { required, type Step } from '@floway-dev/pipeline';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import {
-  decodeProtocolResponseStages,
+  createBuildHttpRequestStage,
+  decodeProtocolResponseStage,
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  type BuiltUpstreamHttpRequest,
   type UpstreamPipeline,
   type UpstreamPipelineMap,
+  type UpstreamPipelineRequest,
   type UpstreamResponse,
   type UpstreamServices,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
-
-const parseSnapshotConfig = (upstream: UpstreamSnapshot): KimiCodeUpstreamConfig => {
-  if (upstream.kind !== 'kimi-code') {
-    throw new TypeError(`Expected kimi-code upstream snapshot, got ${upstream.kind}`);
-  }
-  return parseKimiCodeUpstreamConfig(upstream.config);
-};
 
 const composeKimiCodePipeline = <Op extends KimiCodeOp>(
   op: Op,
-  build: BuildKimiCodeHttpRequestFn<Op>,
+  build: (req: UpstreamPipelineRequest<Op> & KimiCodeExtraRequest) => BuiltUpstreamHttpRequest,
   stampStage?: Step<KimiCodeOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>,
 ): UpstreamPipeline<Op, UpstreamServices> => {
-  const space = kimiCodeOpSpaces[op] as KimiCodeOpSpace<Op>;
   const billable = op !== 'anthropicMessagesCountTokens';
-  const decodeProtocolResponseStage = decodeProtocolResponseStages[op] as unknown as Step<
-    KimiCodeOpRequest<Op>,
-    UpstreamResponse<Op>,
-    UpstreamServices
-  >;
 
-  return space.compose(`kimi-code:${UPSTREAM_OP_SLUG[op]}`, {
+  return kimiCodeOpSpace(op).compose(`kimi-code:${UPSTREAM_OP_SLUG[op]}`, {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
+      parseKimiCodeConfigStage,
       ...(billable ? [triggerKimiCodeActiveProbeStage] : []),
       createSelectKimiCodeModelStage(op),
       ...(stampStage !== undefined ? [stampStage] : []),
-      createBuildKimiCodeHttpRequestStage(op, build),
-      decodeProtocolResponseStage,
+      createBuildHttpRequestStage(op, build, {
+        name: `kimi-code:${UPSTREAM_OP_SLUG[op]}:build-http-request`,
+        space: kimiCodeOpSpace(op),
+        needs: {
+          'kimi.config': required,
+          'kimi.modelId': required,
+          'kimi.lane': required,
+        },
+        consumes: ['kimi.config', 'kimi.modelId', 'kimi.lane'],
+      }),
+      decodeProtocolResponseStage(op),
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -80,8 +75,7 @@ const composeKimiCodePipeline = <Op extends KimiCodeOp>(
 export const kimiCodePipelines: UpstreamPipelineMap = {
   openaiChatCompletions: composeKimiCodePipeline(
     'openaiChatCompletions',
-    ({ upstream, payload, modelId, lane }) => {
-      const config = parseSnapshotConfig(upstream);
+    ({ 'kimi.config': config, payload, 'kimi.modelId': modelId, 'kimi.lane': lane }) => {
       const fast = isFastServiceTier(payload.service_tier);
       const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
       const wireBody = {
@@ -101,8 +95,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
 
   openaiResponses: composeKimiCodePipeline(
     'openaiResponses',
-    ({ upstream, payload, modelId, lane }) => {
-      const config = parseSnapshotConfig(upstream);
+    ({ 'kimi.config': config, payload, 'kimi.modelId': modelId, 'kimi.lane': lane }) => {
       const fast = isFastServiceTier(payload.service_tier);
       const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
       const wireBody = {
@@ -122,8 +115,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
 
   anthropicMessages: composeKimiCodePipeline(
     'anthropicMessages',
-    ({ upstream, payload, modelId }) => {
-      const config = parseSnapshotConfig(upstream);
+    ({ 'kimi.config': config, payload, 'kimi.modelId': modelId }) => {
       const wireBody = {
         ...kimiCodeMessagesWireBody(payload.body),
         model: modelId,
@@ -141,8 +133,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
 
   anthropicMessagesCountTokens: composeKimiCodePipeline(
     'anthropicMessagesCountTokens',
-    ({ upstream, payload, modelId }) => {
-      const config = parseSnapshotConfig(upstream);
+    ({ 'kimi.config': config, payload, 'kimi.modelId': modelId }) => {
       const wireBody = {
         ...kimiCodeMessagesWireBody(payload.body),
         model: modelId,

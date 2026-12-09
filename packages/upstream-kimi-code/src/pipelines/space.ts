@@ -1,5 +1,8 @@
+import type { KimiCodeUpstreamConfig } from '../config.ts';
 import { defineSpace, type Space } from '@floway-dev/pipeline';
 import type {
+  UpstreamBaseRequest,
+  UpstreamBaseResponse,
   UpstreamRequest,
   UpstreamResponse,
   UpstreamServices,
@@ -14,9 +17,18 @@ export type KimiCodeOp =
 export type KimiCodeLane = 'fast' | 'standard';
 
 export interface KimiCodeExtraRequest {
+  'kimi.config': KimiCodeUpstreamConfig;
   'kimi.modelId': string;
   'kimi.lane': KimiCodeLane;
 }
+
+export type KimiCodeBaseRequest = UpstreamBaseRequest & KimiCodeExtraRequest;
+
+export const kimiCodeBaseSpace = defineSpace<
+  KimiCodeBaseRequest,
+  UpstreamBaseResponse,
+  UpstreamServices
+>();
 
 export type KimiCodeOpRequest<Op extends KimiCodeOp> = UpstreamRequest<Op> & KimiCodeExtraRequest;
 
@@ -36,3 +48,6 @@ export const kimiCodeOpSpaces: KimiCodeOpSpaceMap = Object.freeze({
   anthropicMessages: defineSpace<KimiCodeOpRequest<'anthropicMessages'>, UpstreamResponse<'anthropicMessages'>, UpstreamServices>(),
   anthropicMessagesCountTokens: defineSpace<KimiCodeOpRequest<'anthropicMessagesCountTokens'>, UpstreamResponse<'anthropicMessagesCountTokens'>, UpstreamServices>(),
 });
+
+export const kimiCodeOpSpace = <Op extends KimiCodeOp>(op: Op): KimiCodeOpSpace<Op> =>
+  kimiCodeOpSpaces[op] as KimiCodeOpSpace<Op>;

@@ -7,17 +7,10 @@ import {
   decodeOpenAIChatCompletionsStream,
   isOpenAIChatCompletionsErrorEvent,
   openaiChatCompletionsProtocolFrameToSSEFrame,
-  parseOpenAIChatCompletionsStream,
   type OpenAIChatCompletionsStreamEventEx,
 } from '../../src/openai-chat-completions/index.ts';
-import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrameBody, sseFrames } from '../common/test-utils.ts';
+import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrames } from '../common/test-utils.ts';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
-
-const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
-  const collected: T[] = [];
-  for await (const event of events) collected.push(event);
-  return collected;
-};
 
 const chatChunk = (choices: { index: number; delta: Record<string, unknown>; finish_reason?: string | null }[], extra: Record<string, unknown> = {}) => ({
   id: 'chatcmpl-1',
@@ -26,45 +19,6 @@ const chatChunk = (choices: { index: number; delta: Record<string, unknown>; fin
   model: 'gpt-test',
   choices,
   ...extra,
-});
-
-test('parseOpenAIChatCompletionsStream rejects upstream OpenAI Chat Completions SSE error payloads', async () => {
-  await assertRejects(
-    async () => {
-      await collect(parseOpenAIChatCompletionsStream(sseFrameBody(
-        sseFrame(
-          JSON.stringify({
-            error: {
-              type: 'server_error',
-              message: 'upstream chat failed',
-            },
-          }),
-        ),
-      )));
-    },
-    Error,
-    'upstream chat failed',
-  );
-});
-
-test('parseOpenAIChatCompletionsStream rejects string-valued SSE error payloads and ignores empty or null error fields', async () => {
-  await assertRejects(
-    async () => {
-      await collect(parseOpenAIChatCompletionsStream(sseFrameBody(
-        sseFrame(JSON.stringify({ error: 'rate limit' })),
-      )));
-    },
-    Error,
-    'rate limit',
-  );
-
-  const frames = await collect(parseOpenAIChatCompletionsStream(sseFrameBody(
-    sseFrame(JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: 'a' }, finish_reason: null }], error: null })),
-    sseFrame(JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: 'b' }, finish_reason: 'stop' }], error: '' })),
-    sseFrame('[DONE]'),
-  )));
-  assertEquals(frames.length, 3);
-  assertEquals(frames[2].type, 'done');
 });
 
 test('decodeOpenAIChatCompletionsStream completes immediately on [DONE] without waiting for transport EOF', async () => {
@@ -105,6 +59,13 @@ test('decodeOpenAIChatCompletionsStream emits object and string wire error paylo
   );
   await assertRejects(
     async () => await collectOpenAIChatCompletionsProtocolEventsToResult((async function* () {
+      yield eventFrame(objectError);
+    })()),
+    Error,
+    'upstream chat failed',
+  );
+  await assertRejects(
+    async () => await collectOpenAIChatCompletionsProtocolEventsToResult((async function* () {
       yield eventFrame(narrowedError);
     })()),
     Error,
@@ -117,6 +78,7 @@ test('decodeOpenAIChatCompletionsStream emits object and string wire error paylo
     formatSseFrames(
       sseFrame(JSON.stringify(nullErrorChunk)),
       sseFrame(JSON.stringify(emptyErrorChunk)),
+      sseFrame('[DONE]'),
     ),
   )));
   assertEquals(normalItems, [streamOk(nullErrorChunk), streamOk(emptyErrorChunk)]);

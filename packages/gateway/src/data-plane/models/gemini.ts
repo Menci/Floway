@@ -4,8 +4,8 @@ import { getRepo } from '../../repo/index.ts';
 import type { ModelAliasesRepo, User } from '../../repo/types.ts';
 import { gatewayErrorStatus } from '../pipelines/chat/gemini-generate-content/lib/encode-http.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
+import type { InternalModel } from '../upstreams/catalog.ts';
 import type { ModelPricing } from '@floway-dev/protocols/common';
-import type { InternalModel } from '@floway-dev/upstream';
 
 type GeminiGenerationMethod = 'generateContent' | 'streamGenerateContent' | 'countTokens';
 

@@ -1,0 +1,60 @@
+import type { FlagOverrides } from './flags.ts';
+import type { ModelPrefixConfig } from '@floway-dev/protocols/common';
+
+export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
+export type UpstreamKind = typeof ALL_UPSTREAM_KINDS[number];
+
+// Runtime narrow of an unvalidated string to `UpstreamKind`. The
+// DB CHECK constraint mirrors `ALL_UPSTREAM_KINDS`, but the type system
+// does not know that — narrow at every wire/DB boundary.
+export const assertUpstreamKind = (kind: string): UpstreamKind => {
+  if ((ALL_UPSTREAM_KINDS as readonly string[]).includes(kind)) return kind as UpstreamKind;
+  throw new TypeError(`Invalid upstream kind: ${kind}`);
+};
+
+// One entry in `UpstreamRecord.proxyFallbackList`. `id` is the proxy id from
+// the proxies catalog or a built-in transport (`direct_fetch`,
+// `direct_connect`). `colos` is an optional whitelist of location tags
+// (Cloudflare colos / the Node `RUNTIME_LOCATION` env var); when set, the dial
+// layer only attempts this entry from a request that landed in one of the
+// listed locations. Missing means "all locations". An empty array is never
+// persisted — the wire schema rejects it and the repo normalizer strips it.
+export interface ProxyFallbackEntry {
+  id: string;
+  colos?: string[];
+}
+
+// One upstream's persisted record. `config` is a per-upstream opaque payload;
+// `state` is gateway-managed runtime data.
+export interface UpstreamRecord {
+  id: string;
+  kind: UpstreamKind;
+  name: string;
+  enabled: boolean;
+  usageRefreshIntervalMinutes: number;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  config: unknown;
+  // Gateway-written state that can change without an operator editing config;
+  // null when an upstream has no runtime state.
+  state: unknown;
+  flagOverrides: FlagOverrides;
+  // Model ids the operator switched off for this upstream, matched against the
+  // upstream-emitted id before any model prefix is applied — so one entry hides
+  // both the bare and the prefixed surface. Orthogonal to every per-model
+  // metadata field and uniform across upstream kinds: a disabled id is hidden
+  // from the catalog and unroutable, but its row metadata stays editable.
+  // Entries may reference ids no longer present in the live model list.
+  disabledPublicModelIds: string[];
+  proxyFallbackList: ProxyFallbackEntry[];
+  // Per-upstream model name prefix policy. `null` keeps the bare-id behavior
+  // — the upstream's models are addressed and listed by bare upstream id only.
+  // When set, the registry honors `addressable` and `listed` to expose /
+  // accept either form (or both).
+  modelPrefix: ModelPrefixConfig | null;
+  // The operator-chosen badge hue, an OKLCH hue angle in degrees. Every
+  // upstream carries its own; the dashboard derives the whole badge from it.
+  // Wire validation lives in the control-plane Zod schema.
+  hue: number;
+}

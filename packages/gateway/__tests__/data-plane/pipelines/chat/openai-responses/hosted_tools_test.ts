@@ -461,7 +461,6 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         }),
       },
       getModels: async () => [],
-      runScheduledTask: async () => {},
     };
 
     let round = 0;

@@ -24,10 +24,10 @@ import {
 } from '@floway-dev/translate';
 
 const options = () => ({ sidecarCodec: createTestSidecarCodec('error-routes') });
-const chat = { stream: true, model: 'm', messages: [{ role: 'user' as const, content: 'hello' }] };
-const responses = { stream: true, model: 'm', input: 'hello' };
-const messages = { stream: true, model: 'm', max_tokens: 16, messages: [{ role: 'user' as const, content: 'hello' }] };
-const gemini = { model: 'm', contents: [{ role: 'user' as const, parts: [{ text: 'hello' }] }] };
+const chat = { stream: true, messages: [{ role: 'user' as const, content: 'hello' }] };
+const responses = { stream: true, input: [{ type: 'message' as const, role: 'user' as const, content: 'hello' }] };
+const messages = { stream: true, max_tokens: 16, messages: [{ role: 'user' as const, content: 'hello' }] };
+const gemini = { contents: [{ role: 'user' as const, parts: [{ text: 'hello' }] }] };
 
 const failure = {
   message: 'bad field', type: 'invalid_request_error', code: 'invalid_prompt', param: 'temperature',

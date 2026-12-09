@@ -103,7 +103,6 @@ const createMockEmbeddingsPlugin = (
     defaultFlags: EMPTY_FLAG_DEFAULTS,
     pipelines: { openaiEmbeddings: pipeline },
     getModels: async () => [],
-    runScheduledTask: async () => {},
   };
 };
 

@@ -10,8 +10,8 @@ import {
 } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { createStream, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { runStepStageContract } from '@floway-dev/test-utils';
 import { jsonProtocolError, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {

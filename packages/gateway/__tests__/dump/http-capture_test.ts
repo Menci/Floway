@@ -1,8 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { HttpCapture } from '../../src/dump/http-capture.ts';
-import { parseSSEStream } from '@floway-dev/protocols/common';
-import { encodeJsonBody } from '@floway-dev/upstream';
+import { encodeJsonBody, parseSSEStream } from '@floway-dev/protocols/common';
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
 

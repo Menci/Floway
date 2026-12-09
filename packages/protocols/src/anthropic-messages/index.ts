@@ -12,7 +12,6 @@ export type AnthropicMessagesThinkingConfig = OpenWire<Beta.BetaThinkingConfigPa
 export type AnthropicMessagesThinkingDisplay = NonNullable<OpenWire<Beta.BetaThinkingConfigEnabled['display']>>;
 
 export interface AnthropicMessagesPayload extends Omit<Native.MessageCreateParamsBase & Beta.MessageCreateParamsBase, 'model' | 'messages' | 'max_tokens' | 'system' | 'metadata' | 'stop_sequences' | 'stream' | 'temperature' | 'top_p' | 'top_k' | 'tools' | 'tool_choice' | 'thinking' | 'output_config' | 'service_tier' | 'speed'> {
-  model: string;
   messages: AnthropicMessagesMessage[];
   max_tokens: number;
   system?: string | AnthropicMessagesTextBlockParam[];
@@ -244,9 +243,7 @@ export interface AnthropicMessagesErrorEventEx {
 
 export {
   decodeAnthropicMessagesStream,
-  parseAnthropicMessagesStream,
   type DecodeAnthropicMessagesStreamOptions,
-  type ParseAnthropicMessagesStreamOptions,
 } from './stream.ts';
 
 // Parse an inbound `anthropic-beta` header into the comma-separated beta

@@ -24,11 +24,12 @@ const buildOpenAIAudioTranscriptionBody = (
 ): HttpRequestBody => {
   const parts: HttpMultipartPart[] = [];
   for (const entry of request.entries) {
-    if (entry.name === 'model') {
-      if (modelField.type === 'replace') parts.push({ name: entry.name, value: modelField.value });
-    } else {
+    if (entry.name !== 'model') {
       parts.push(entry);
     }
+  }
+  if (modelField.type === 'replace') {
+    parts.push({ name: 'model', value: modelField.value });
   }
   return { kind: 'multipart', parts };
 };

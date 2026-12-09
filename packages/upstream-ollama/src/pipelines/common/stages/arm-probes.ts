@@ -1,18 +1,10 @@
 import { isOllamaAccountProbeDue, refreshOllamaAccount } from '../../../account-probe.ts';
-import { parseOllamaUpstreamConfig, type OllamaUpstreamConfig } from '../../../config.ts';
+import type { OllamaUpstreamConfig } from '../../../config.ts';
 import { readOllamaUpstreamState } from '../../../state.ts';
 import { isOllamaUsageEnabled, isOllamaUsageProbeDue, refreshOllamaUsageProbe } from '../../../usage-probe.ts';
+import { ollamaBaseSpace } from '../../space.ts';
 import { required, type Logger } from '@floway-dev/pipeline';
-import {
-  upstreamBaseSpace,
-  type UpstreamServices,
-  type UpstreamSnapshot,
-} from '@floway-dev/upstream';
-
-const configFromSnapshot = (upstream: UpstreamSnapshot): OllamaUpstreamConfig => {
-  if (upstream.kind !== 'ollama') throw new Error(`Expected ollama upstream record, got ${upstream.kind}`);
-  return parseOllamaUpstreamConfig(upstream.config);
-};
+import type { UpstreamServices, UpstreamSnapshot } from '@floway-dev/upstream';
 
 const runOllamaActiveProbes = async (
   upstream: UpstreamSnapshot,
@@ -51,10 +43,13 @@ const runOllamaActiveProbes = async (
 // Cloud inference arms a paired usage/balance refresh (1m debounce) and account
 // identity probe (24h debounce) via detached work once an HTTP response lands —
 // including rate-limited responses so balances explaining the refusal surface.
-export const armOllamaProbesStage = upstreamBaseSpace.stage.step({
+export const armOllamaProbesStage = ollamaBaseSpace.stage.step({
   name: 'ollama:arm-probes',
   request: {
-    needs: { upstream: required },
+    needs: {
+      upstream: required,
+      'ollama.config': required,
+    },
   },
   response: {
     needs: { 'http.head': required },
@@ -62,7 +57,7 @@ export const armOllamaProbesStage = upstreamBaseSpace.stage.step({
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (res['http.head'] !== null) {
-      const config = configFromSnapshot(req.upstream);
+      const config = req['ollama.config'];
       if (isOllamaUsageEnabled(config)) {
         const upstream = req.upstream;
         scope.detach(async (services, log) => {

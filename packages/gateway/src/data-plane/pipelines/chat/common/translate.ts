@@ -2,6 +2,7 @@ import { SidecarDomain } from './sidecar-codec.ts';
 import type { ChatTargetApi } from './space.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
 import { protocolErrorHeaders, protocolErrorStatus } from '../../common/errors.ts';
+import { serializeBufferedHttpResponseBody } from '../../common/http-body.ts';
 import { gatewayCoreSpaces, type GatewayServices } from '../../common/space.ts';
 import {
   err,
@@ -15,14 +16,13 @@ import {
 } from '@floway-dev/pipeline';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
-import {
-  serializeBufferedHttpResponseBody,
-  type HttpResponseHead,
-  type ProtocolError,
-  type UpstreamProtocolResponse,
-  type UpstreamRequestPayload,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
+import type {
+  HttpResponseHead,
+  ProtocolError,
+  UpstreamProtocolResponse,
+  UpstreamRequestPayload,
+  UpstreamStreamError,
+  UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export const createTranslateEdge = <TargetOp extends ChatTargetApi>(

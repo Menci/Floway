@@ -2,12 +2,13 @@ import { describe, expect, test } from 'vitest';
 
 import { createFillEmptyNamespaceDescriptionsStage } from '../../../../../src/pipelines/chat/openai-responses/stages/fill-empty-namespace-descriptions.ts';
 import { err, required } from '@floway-dev/pipeline';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import type {
   CanonicalOpenAIResponsesCompactPayload,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
 import { upstreamOpSpaces } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 describe('Azure OpenAI Responses empty namespace description stage', () => {
   test('fills empty namespace descriptions in top-level tools and additional_tools input without mutating input request', async () => {

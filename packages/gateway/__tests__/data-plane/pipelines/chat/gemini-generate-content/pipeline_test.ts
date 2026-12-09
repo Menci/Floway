@@ -18,6 +18,7 @@ import {
 import { createOpenAIChatCompletionsBody } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import {
   gatewayCoreSpaces,
+  serializeBufferedHttpResponseBody,
   type GatewayChatCoreOpRequest,
   type GatewayCoreOpResponse,
   type GatewayServices,
@@ -53,15 +54,13 @@ import type {
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
   OPTIONAL_FLAG_IDS,
-  serializeBufferedHttpResponseBody,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamOpSpace,
   type FlagDefaults,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamOp,
-  type UpstreamOpSpace,
   type UpstreamPipelineMap,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,
@@ -144,7 +143,6 @@ const makePlugin = (kind: UpstreamPlugin['kind'], pipelines: UpstreamPipelineMap
   defaultFlags: EMPTY_DEFAULT_FLAGS,
   pipelines,
   getModels: async () => [],
-  runScheduledTask: async () => {},
 });
 
 const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
@@ -163,7 +161,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     readonly usageModelKey?: string;
   }>,
 ) => {
-  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  const space = upstreamOpSpace(op);
   return space.compose(`test:upstream:${op}`, {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,

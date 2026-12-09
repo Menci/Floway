@@ -17,7 +17,6 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  headersToWireLines,
   parseBufferedHttpBody,
   textProtocolError,
   type ProtocolError,
@@ -52,8 +51,6 @@ export const CLAUDE_AGENT_USER_AGENT = 'vscode_claude_code/2.1.112 (external, sd
 const TOKEN_MAX_RETRIES = 3;
 const TOKEN_MIN_TIMEOUT_MS = 1000;
 const TOKEN_BACKOFF_FACTOR = 2;
-
-const textEncoder = new TextEncoder();
 
 // Stable per-process device id, like real VSCode generates once per install.
 // Initialized lazily on first use because crypto APIs may be unavailable in
@@ -95,7 +92,7 @@ export const isCopilotTokenFetchError = (error: unknown): error is CopilotTokenF
 export const copilotTokenFetchProtocolError = (error: CopilotTokenFetchError): ProtocolError => ({
   status: error.status,
   headers: headersFromWebHeaders(error.headers),
-  body: parseBufferedHttpBody(textEncoder.encode(error.body), error.headers.get('content-type')),
+  body: parseBufferedHttpBody(error.body, error.headers.get('content-type')),
   source: 'upstream',
 });
 
@@ -308,6 +305,26 @@ export interface CopilotAuth {
   githubToken: string;
 }
 
+const buildCopilotBaseHeaders = (contentType: string | null): [string, string][] => {
+  // x-request-id and x-agent-task-id share a single per-call UUID, mirroring
+  // VSCode Copilot Chat's "one id ties the request to its background task" pattern.
+  const requestId = crypto.randomUUID();
+  return [
+    ...(contentType !== null ? [['Content-Type', contentType] as [string, string]] : []),
+    ['editor-version', EDITOR_VERSION],
+    ['editor-plugin-version', EDITOR_PLUGIN_VERSION],
+    ['editor-device-id', getEditorDeviceId()],
+    ['user-agent', USER_AGENT],
+    ['x-github-api-version', COPILOT_API_VERSION],
+    ['x-vscode-user-agent-library-version', 'electron-fetch'],
+    ['x-request-id', requestId],
+    ['x-agent-task-id', requestId],
+    ['copilot-integration-id', 'vscode-chat'],
+    ['openai-intent', 'conversation-agent'],
+    ['x-interaction-type', 'conversation-agent'],
+  ];
+};
+
 // Constructs fresh outbound headers for a Copilot data-plane call.
 //
 // Provider-attached invocation headers (vision, initiator, anthropic-beta,
@@ -322,23 +339,9 @@ export const buildCopilotHeaders = (
   contentType: string | null,
   overrides?: HttpHeaders,
 ): HttpHeaders => {
-  // x-request-id and x-agent-task-id share a single per-call UUID, mirroring
-  // VSCode Copilot Chat's "one id ties the request to its background task" pattern.
-  const requestId = crypto.randomUUID();
   let headers: HttpHeaders = [
     ['Authorization', secret(`Bearer ${token}`)],
-    ...(contentType !== null ? [['Content-Type', contentType] as [string, string]] : []),
-    ['editor-version', EDITOR_VERSION],
-    ['editor-plugin-version', EDITOR_PLUGIN_VERSION],
-    ['editor-device-id', getEditorDeviceId()],
-    ['user-agent', USER_AGENT],
-    ['x-github-api-version', COPILOT_API_VERSION],
-    ['x-vscode-user-agent-library-version', 'electron-fetch'],
-    ['x-request-id', requestId],
-    ['x-agent-task-id', requestId],
-    ['copilot-integration-id', 'vscode-chat'],
-    ['openai-intent', 'conversation-agent'],
-    ['x-interaction-type', 'conversation-agent'],
+    ...buildCopilotBaseHeaders(contentType),
   ];
 
   if (overrides !== undefined) {
@@ -363,16 +366,15 @@ export async function copilotAuthedFetch(path: string, init: FetchInit, auth: Co
   const contentType = ownedInit.body !== undefined && ownedInit.body !== null && !(ownedInit.body instanceof FormData)
     ? 'application/json'
     : null;
-  const baseHeaders = buildCopilotHeaders(entry.token, contentType, options.headers);
   const headers = new Headers(ownedInit.headers);
-  for (const [name, value] of headersToWireLines(baseHeaders)) {
+  headers.set('Authorization', `Bearer ${entry.token}`);
+  for (const [name, value] of buildCopilotBaseHeaders(contentType)) {
     headers.set(name, value);
   }
-  // Honor empty-string delete sentinels for headers that may also have come in
-  // via `ownedInit.headers`.
-  if (options.headers) {
+  if (options.headers !== undefined) {
     for (const [name, value] of options.headers) {
       if (value === '') headers.delete(name);
+      else headers.set(name, value);
     }
   }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { decodeSSEFrames, type StreamResult } from '../../src/common/index.ts';
+import { decodeSSEFrames, type StreamResult } from '../../src/common/decode-stream.ts';
 import { decodeOpenAIAudioTranscriptionsStream } from '../../src/openai-audio/index.ts';
 
 const encoder = new TextEncoder();

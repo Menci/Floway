@@ -19,10 +19,9 @@ import type { createUpstreamBody, reorderUpstreamsBody, updateUpstreamBody, upst
 import { isRecord } from '../shared/field-validators.ts';
 import { type ManualModelsUpstreamKind, validateManualModels } from '../shared/manual-models.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
+import { normalizeModelPrefix, type ModelPrefixConfig } from '@floway-dev/protocols/common';
 import {
-  normalizeModelPrefix,
   ALL_UPSTREAM_KINDS,
-  type ModelPrefixConfig,
   type ProxyFallbackEntry,
   type UpstreamModelConfig,
   type UpstreamKind,

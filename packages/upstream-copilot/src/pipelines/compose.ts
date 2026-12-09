@@ -11,7 +11,7 @@ import {
 } from './space.ts';
 import type { Step } from '@floway-dev/pipeline';
 import {
-  decodeProtocolResponseStages,
+  decodeProtocolResponseStage,
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_OP_SLUG,
@@ -43,11 +43,6 @@ export const composeCopilotPipeline = <Op extends CopilotOp>(
     options.op,
     options.buildRequest,
   );
-  const decodeProtocolResponseStage = decodeProtocolResponseStages[options.op] as unknown as Step<
-    CopilotOpRequest<Op>,
-    UpstreamResponse<Op>,
-    UpstreamServices
-  >;
 
   return space.compose(pipelineName, {
     request: UPSTREAM_PIPELINE_REQUEST,
@@ -57,7 +52,7 @@ export const composeCopilotPipeline = <Op extends CopilotOp>(
       captureQuotaStage,
       authenticateRequestStage,
       buildHttpRequestStage,
-      decodeProtocolResponseStage,
+      decodeProtocolResponseStage<Op, CopilotOpRequest<Op>>(options.op),
       readHttpResponseStage,
       sendHttpStage,
     ],

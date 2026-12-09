@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import type { ChatGPTUpstreamConfig } from '../../../../src/config.ts';
+import type { ChatGPTActiveAccount } from '../../../../src/pipelines/common/lib/codex-request.ts';
 import { createChatGPTAuthenticateAndRetryStage } from '../../../../src/pipelines/common/stages/authenticate-and-retry.ts';
+import { chatgptOpSpaces } from '../../../../src/pipelines/space.ts';
 import type {
   ChatGPTAccessTokenEntry,
   ChatGPTAccountCredential,
@@ -9,15 +12,16 @@ import type {
 } from '../../../../src/state.ts';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
 import { err, getHeader, isSecret, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
-import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_chatgpt_auth';
 const farFutureMs = Date.now() + 24 * 60 * 60 * 1000;
@@ -73,6 +77,11 @@ const seedAccount = (overrides: Partial<ChatGPTAccountCredential> = {}): void =>
 
 const currentState = (): ChatGPTUpstreamState => currentRecord.state as ChatGPTUpstreamState;
 
+const currentActiveAccount = (): ChatGPTActiveAccount => ({
+  identity: (currentRecord.config as ChatGPTUpstreamConfig).accounts[0],
+  account: currentState().accounts[0],
+});
+
 beforeEach(() => {
   seedAccount();
   repoStub = createUpstreamStateRepoStub(() => currentRecord, state => {
@@ -83,8 +92,8 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const compactSpace = upstreamOpSpaces.openaiResponsesCompact;
-const imageSpace = upstreamOpSpaces.openaiImagesGenerations;
+const compactSpace = chatgptOpSpaces.openaiResponsesCompact;
+const imageSpace = chatgptOpSpaces.openaiImagesGenerations;
 
 describe('createChatGPTAuthenticateAndRetryStage', () => {
   test('wraps Authorization in Secret, attaches chatgpt-account-id, and persists quota via detach', async () => {
@@ -92,7 +101,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
     const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthenticateAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      requestSpec: { 'http.headers': required, upstream: required },
+      requestSpec: { 'http.headers': required, upstream: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -100,6 +109,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
       request: {
         'http.headers': [['content-type', 'application/json']],
         upstream: toUpstreamSnapshot(currentRecord),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async childReq => {
@@ -145,7 +155,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
     const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthenticateAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      requestSpec: { 'http.headers': required, upstream: required },
+      requestSpec: { 'http.headers': required, upstream: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -153,6 +163,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
       next: async (childReq, childScope) => {
@@ -202,7 +213,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
     const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthenticateAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      requestSpec: { 'http.headers': required, upstream: required },
+      requestSpec: { 'http.headers': required, upstream: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -210,6 +221,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
       next: nextSpy,
@@ -239,7 +251,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
     const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthenticateAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      requestSpec: { 'http.headers': required, upstream: required },
+      requestSpec: { 'http.headers': required, upstream: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -247,6 +259,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
       next: async (_childReq, childScope) => {
@@ -276,7 +289,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
     const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthenticateAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      requestSpec: { 'http.headers': required, upstream: required },
+      requestSpec: { 'http.headers': required, upstream: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -284,6 +297,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async (_childReq, childScope) => {
@@ -320,7 +334,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
     const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthenticateAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      requestSpec: { 'http.headers': required, upstream: required },
+      requestSpec: { 'http.headers': required, upstream: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -328,6 +342,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
@@ -368,7 +383,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
         quotaPolicy: 'when-present',
         checkImagePlan: true,
       }),
-      requestSpec: { 'http.headers': required, upstream: required, model: required },
+      requestSpec: { 'http.headers': required, upstream: required, model: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -377,6 +392,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: stubUpstreamModel({ id: 'gpt-image-2', upstreamModelId: 'gpt-image-2', kind: 'image' }),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: async () => ({
@@ -423,7 +439,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
         quotaPolicy: 'when-present',
         checkImagePlan: true,
       }),
-      requestSpec: { 'http.headers': required, upstream: required },
+      requestSpec: { 'http.headers': required, upstream: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -431,6 +447,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
       next: nextSpy,
@@ -464,7 +481,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
     const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthenticateAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      requestSpec: { 'http.headers': required, upstream: required },
+      requestSpec: { 'http.headers': required, upstream: required, 'chatgpt.account': required },
       responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { 'http.head': required, response: required },
@@ -472,6 +489,7 @@ describe('createChatGPTAuthenticateAndRetryStage', () => {
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
+        'chatgpt.account': currentActiveAccount(),
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
       next: async childReq => {

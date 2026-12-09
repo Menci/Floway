@@ -7,8 +7,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   UPSTREAM_OP_SLUG,
-  upstreamOpSpaces,
-  type UpstreamOpSpace,
+  upstreamOpSpace,
   type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
@@ -45,9 +44,8 @@ const mapInputTools = (
 
 export const createFillEmptyNamespaceDescriptionsStage = <Op extends FillEmptyNamespaceDescriptionsOp>(
   op: Op,
-): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
-  return space.stage.step({
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
+  upstreamOpSpace(op).stage.step({
     name: `azure:${UPSTREAM_OP_SLUG[op]}:fill-empty-namespace-descriptions`,
     request: {
       needs: { payload: required },
@@ -66,4 +64,3 @@ export const createFillEmptyNamespaceDescriptionsStage = <Op extends FillEmptyNa
       });
     },
   });
-};

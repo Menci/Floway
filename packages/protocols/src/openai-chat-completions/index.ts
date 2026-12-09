@@ -5,7 +5,6 @@ import type { OpenWire } from '../common/open-wire.ts';
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/chat/completions/completions.ts
 
 export type OpenAIChatCompletionsPayload = Omit<OpenWire<Official.ChatCompletionCreateParamsBase>, 'model' | 'messages' | 'tools' | 'tool_choice' | 'functions' | 'prediction'> & {
-  model: string;
   messages: OpenAIChatCompletionsMessage[];
   tools?: OpenAIChatCompletionsTool[];
   tool_choice?: OpenAIChatCompletionsToolChoice;
@@ -148,9 +147,7 @@ export type OpenAIChatCompletionsStreamEventEx =
 export * from './errors.ts';
 export {
   decodeOpenAIChatCompletionsStream,
-  parseOpenAIChatCompletionsStream,
   type DecodeOpenAIChatCompletionsStreamOptions,
-  type ParseOpenAIChatCompletionsStreamOptions,
 } from './stream.ts';
 export { collectOpenAIChatCompletionsProtocolEventsToResult } from './to-result.ts';
 export { createOpenAIChatCompletionsEventAccumulator, isOpenAIChatCompletionsTerminalFinishReason, reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsEventAccumulator } from './reassemble.ts';

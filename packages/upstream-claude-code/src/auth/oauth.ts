@@ -15,8 +15,6 @@ import {
   parseBufferedHttpBody,
 } from '@floway-dev/upstream';
 
-const textEncoder = new TextEncoder();
-
 // Discriminates the two PKCE flows. `oauth` is the full Claude Code CLI
 // sign-in: three-scope grant that mints a short-lived access token + rotating
 // refresh token. `setup-token` is the inference-only long-lived bearer that
@@ -138,10 +136,7 @@ const claudeCodeTokenRequest = async (
     throw new OAuthTokenRateLimitError({
       status: 429,
       message: `Claude Code OAuth /token returned 429: ${message}`,
-      body: parseBufferedHttpBody(
-        rawText.length > 0 ? textEncoder.encode(rawText) : null,
-        response.headers.get('content-type'),
-      ),
+      body: parseBufferedHttpBody(rawText, response.headers.get('content-type')),
       retryAfter: response.headers.get('retry-after'),
       headers: headersFromWebHeaders(response.headers),
     });

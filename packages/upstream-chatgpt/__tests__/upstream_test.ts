@@ -5,12 +5,13 @@ import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state
 import { chatgptUpstreamPlugin } from '../src/upstream.ts';
 import { directFetcher } from '@floway-dev/http';
 import { compile, createHostScope, isStream } from '@floway-dev/pipeline';
-import { readJsonRequest, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
+import { readJsonRequest } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const farFutureMs = Date.now() + 24 * 60 * 60 * 1000;
 

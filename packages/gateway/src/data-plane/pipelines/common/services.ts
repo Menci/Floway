@@ -30,7 +30,6 @@ import {
   type ImageProcessor,
 } from '@floway-dev/platform';
 import type {
-  FetcherOptions,
   UpstreamRuntimeRepo,
   UpstreamServices,
   UpstreamSnapshot,
@@ -122,26 +121,26 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     createLegacyAffinityIdentityResolver(bindings.repo),
   );
 
-  // Per-run inference dial hook stack. Only `fetcher(upstream, { capture: true })`
-  // fires it so auxiliary token exchanges and probes never stamp TTFT or write
-  // to `HttpCapture.exchanges`.
+  // Per-run inference dial hook stack. Only `inferenceFetcher(upstream)` fires
+  // it so auxiliary token exchanges and probes never stamp TTFT or write to
+  // `HttpCapture.exchanges`.
   const dialHookStack: Array<() => void> = [];
   const fireDialHook = (): void => {
     const active = dialHookStack.at(-1);
     active?.();
   };
 
-  const capturedFetchersByUpstreamId = new Map<string, Fetcher>();
+  const inferenceFetchersByUpstreamId = new Map<string, Fetcher>();
 
-  const fetcher = (upstream: UpstreamSnapshot, fetchOptions?: FetcherOptions): Fetcher => {
-    const base = fetcherFactory.fetcher(upstream);
-    if (fetchOptions?.capture !== true) return base;
+  const fetcher = (upstream: UpstreamSnapshot): Fetcher => fetcherFactory.fetcher(upstream);
 
-    let captured = capturedFetchersByUpstreamId.get(upstream.id);
+  const inferenceFetcher = (upstream: UpstreamSnapshot): Fetcher => {
+    let captured = inferenceFetchersByUpstreamId.get(upstream.id);
     if (captured === undefined) {
+      const base = fetcherFactory.fetcher(upstream);
       const maybeRecorded = dump === null ? base : dump.http.wrapFetcher(base, upstream.id);
       captured = wrapWithDialHook(maybeRecorded, fireDialHook);
-      capturedFetchersByUpstreamId.set(upstream.id, captured);
+      inferenceFetchersByUpstreamId.set(upstream.id, captured);
     }
     return captured;
   };
@@ -178,6 +177,7 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     startedAt,
     runtimeLocation,
     fetcher,
+    inferenceFetcher,
     repo: runtimeRepo,
     gatewayRepo: bindings.repo,
     imageProcessor: bindings.imageProcessor,

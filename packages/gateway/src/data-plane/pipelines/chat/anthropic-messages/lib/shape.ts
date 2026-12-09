@@ -3,11 +3,11 @@ import type {
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
+  AnthropicMessagesRequest,
   AnthropicMessagesSystemMessage,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
   hasFlag,
-  type AnthropicMessagesUpstreamPayload,
   type FlagId,
 } from '@floway-dev/upstream';
 
@@ -27,9 +27,9 @@ const stripBillingText = (text: string): string =>
   text.replace(BILLING_HEADER_LINE_RE, '').replace(CCH_HASH_RE, '').trim();
 
 export const stripBillingAttributionFromPayload = (
-  upstreamPayload: AnthropicMessagesUpstreamPayload,
+  upstreamPayload: AnthropicMessagesRequest,
   flags: readonly FlagId[],
-): AnthropicMessagesUpstreamPayload => {
+): AnthropicMessagesRequest => {
   if (!hasFlag(flags, 'strip-billing-attribution')) return upstreamPayload;
   const anthropicBeta = upstreamPayload.anthropicBeta.filter(beta => beta !== CLAUDE_CODE_BETA);
   const { body } = upstreamPayload;
@@ -151,11 +151,11 @@ export const applyAnthropicRoleCompatibility = (
 };
 
 export const shapeAnthropicMessagesSharedPayload = (
-  upstreamPayload: AnthropicMessagesUpstreamPayload,
+  upstreamPayload: AnthropicMessagesRequest,
   modelId: string,
   flags: readonly FlagId[],
-): AnthropicMessagesUpstreamPayload => {
-  const withModel: AnthropicMessagesUpstreamPayload = upstreamPayload.body.model === modelId
+): AnthropicMessagesRequest => {
+  const withModel: AnthropicMessagesRequest = upstreamPayload.body.model === modelId
     ? upstreamPayload
     : { ...upstreamPayload, body: { ...upstreamPayload.body, model: modelId } };
   const stripped = stripBillingAttributionFromPayload(withModel, flags);

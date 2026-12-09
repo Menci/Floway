@@ -7,11 +7,10 @@ import type {
   UpstreamRecord,
   UpstreamRecordEnvelope,
 } from '../../api/types';
-import {
-  type UpstreamKind,
-  type UpstreamModelConfig,
-  MODEL_PREFIX_MAX_LENGTH,
-  MODEL_PREFIX_REGEX,
+import { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX } from '@floway-dev/protocols/browser';
+import type {
+  UpstreamKind,
+  UpstreamModelConfig,
 } from '@floway-dev/upstream/browser';
 
 type CreateUpstreamBody = InferRequestType<typeof api.api.upstreams.$post>['json'];

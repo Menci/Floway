@@ -14,8 +14,6 @@ import {
   assertRejects,
   jsonResponse,
   sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
@@ -30,6 +28,10 @@ import {
   type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
+import {
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+} from '@floway-dev/upstream/testing';
 
 const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
   const { config: overrideConfig, ...rest } = overrides;

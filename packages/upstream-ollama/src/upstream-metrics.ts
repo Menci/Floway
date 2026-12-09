@@ -1,6 +1,5 @@
 import { readOllamaAccountUsage } from './account-usage.ts';
-import type { UpstreamMetrics } from '@floway-dev/upstream';
-import { quotaPercentDisplay, resolveUpstreamMetricDisplaySeries as resolveDisplaySeries, upstreamMetricAxisPriority, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricIdentity, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
+import { quotaPercentDisplay, resolveUpstreamMetricDisplaySeries as resolveDisplaySeries, upstreamMetricAxisPriority, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricIdentity, type UpstreamMetrics, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
 
 export const ollamaMetrics = (body: unknown): UpstreamMetrics => {
   const { included, purchasedBalanceUsd, activity } = readOllamaAccountUsage(body);

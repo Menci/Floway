@@ -1,24 +1,33 @@
 export {
-  parseBufferedHttpBody,
-  parseHttpRequestBody,
-  serializeBufferedHttpResponseBody,
-  serializeHttpRequestBody,
-  toOwnedBytes,
-} from './body/http.ts';
-export type { SerializedRequestWire } from './body/http.ts';
-
-export { encodeJsonBody, sha256Json, sha256JsonHex } from './body/json.ts';
-
-export {
   hasFlag,
   OPTIONAL_FLAG_IDS,
   parseFlagOverridesWire,
   resolveEffectiveFlags,
-} from './catalog/flags.ts';
-export type { FlagDefaults, FlagId, FlagOverrides } from './catalog/flags.ts';
+} from './flags.ts';
+export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 
-export { joinBaseAndPath, validateUpstreamPath } from './catalog/join.ts';
-export type { ValidatePathErr, ValidatePathOk } from './catalog/join.ts';
+export { parseBufferedHttpBody } from './http/body.ts';
+
+export {
+  jsonProtocolError,
+  sseHttpBody,
+  textProtocolError,
+} from './http/types.ts';
+export type {
+  HttpCapture,
+  HttpCaptureRequest,
+  HttpExchangeCapture,
+  HttpResponseHead,
+  HttpTransportError,
+  ProtocolError,
+  RawHttpResponse,
+} from './http/types.ts';
+
+export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from './metrics/identity.ts';
+export type { UpstreamMetricIdentity, UpstreamMetricLabels } from './metrics/identity.ts';
+
+export { recordUpstreamMetrics } from './metrics/record.ts';
+export type { UpstreamMetrics } from './metrics/record.ts';
 
 export {
   chatField,
@@ -27,95 +36,34 @@ export {
   modelsField,
   nonEmptyStringField,
   opaqueBlobCompatibilityScopeField,
-  optionalStringField,
   pricingField,
   publicModelId,
-} from './catalog/model-config.ts';
-export type { UpstreamChatModelConfig, UpstreamModelConfig } from './catalog/model-config.ts';
+} from './model-config.ts';
+export type { UpstreamChatModelConfig, UpstreamModelConfig } from './model-config.ts';
 
-export { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, normalizeModelPrefix } from './catalog/model-prefix.ts';
-export type { AddressableForm, ModelPrefixConfig } from './catalog/model-prefix.ts';
+export type { ModelMetadata, UpstreamModel } from './model.ts';
 
-export { ALL_UPSTREAM_KINDS, assertUpstreamKind, normalizeUpstreamHue, UPSTREAM_HUE_DEGREES } from './catalog/model.ts';
-export type {
-  InternalAliasedFrom,
-  InternalModel,
-  ProxyFallbackEntry,
-  UpstreamKind,
-  UpstreamModel,
-  UpstreamModelSource,
-  UpstreamRecord,
-} from './catalog/model.ts';
-
-export { fetchUpstreamModels, UpstreamModelsUnavailableError } from './catalog/models-fetch.ts';
-export type { UpstreamModelsFailureResponse } from './catalog/models-fetch.ts';
-
-export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from './metrics/identity.ts';
-export type { UpstreamMetricIdentity, UpstreamMetricLabels, UpstreamMetricLabelValue } from './metrics/identity.ts';
-
-export {
-  formatUpstreamMetricIdentity,
-  groupUpstreamMetricSamples,
-  quotaPercentDisplay,
-  recordUpstreamMetric,
-  recordUpstreamMetrics,
-  resolveUpstreamMetricDisplaySeries,
-  upstreamMetricAxisPriority,
-} from './metrics/series.ts';
-export type {
-  GroupedUpstreamMetricSamples,
-  UpstreamMetricDisplay,
-  UpstreamMetricDisplayOptions,
-  UpstreamMetricDisplaySeries,
-  UpstreamMetricLabelKey,
-  UpstreamMetricObservation,
-  UpstreamMetrics,
-  UpstreamMetricSample,
-  UpstreamMetricUnit,
-} from './metrics/series.ts';
+export { fetchUpstreamModels, UpstreamModelsUnavailableError } from './models-fetch.ts';
+export type { UpstreamModelsFailureResponse } from './models-fetch.ts';
 
 export {
   createOAuthFlightRegistry,
-  DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
   isOAuthTokenRateLimitError,
   OAuthRefreshTimeoutError,
-  oauthRateLimitProtocolError,
   OAuthTokenRateLimitError,
   resolveOAuthAccessToken,
-} from './oauth-flight.ts';
+} from './oauth.ts';
 export type {
-  CreateOAuthFlightRegistryOptions,
   OAuthAccountState,
-  OAuthBufferedErrorBody,
   OAuthDetach,
-  OAuthFlightRegistry,
   OAuthTokenResolution,
-  ResolveOAuthAccessTokenOptions,
-  RunSingleFlightOptions,
-} from './oauth-flight.ts';
-
-export {
-  abortedTransportError,
-  jsonProtocolError,
-  sseHttpBody,
-  textProtocolError,
-  upstreamHttpProtocolError,
-} from './pipeline/http.ts';
-export type {
-  DownstreamHttpResponseBody,
-  HttpResponseHead,
-  HttpTransportError,
-  ProtocolError,
-  RawHttpResponse,
-  RawHttpResponseResult,
-  UpstreamHttpResponseBody,
-} from './pipeline/http.ts';
+} from './oauth.ts';
 
 export { UPSTREAM_OP_SLUG } from './pipeline/ops.ts';
 export type {
-  AnthropicMessagesUpstreamPayload,
+  OpenAIResponsesAction,
   UpstreamOp,
-  UpstreamOpMap,
+  UpstreamOpRequestFields,
   UpstreamProtocolResponse,
   UpstreamRequestPayload,
   UpstreamResult,
@@ -125,17 +73,20 @@ export type {
 
 export {
   toUpstreamSnapshot,
+  UPSTREAM_ANTHROPIC_MESSAGES_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
+  upstreamOpSpace,
   upstreamOpSpaces,
 } from './pipeline/space.ts';
 export type {
-  FetcherOptions,
   UpstreamBaseRequest,
   UpstreamBaseResponse,
+  UpstreamHttpService,
+  UpstreamOpBaseRequest,
   UpstreamOpSpace,
-  UpstreamOpSpaceMap,
   UpstreamPipeline,
   UpstreamPipelineMap,
   UpstreamPipelineRequest,
@@ -148,29 +99,24 @@ export type {
 
 export {
   createDecodeProtocolResponseStage,
-  decodeProtocolResponseStages,
-} from './pipeline/stages/decode-protocol-response.ts';
-export type {
-  DecodeProtocolResponseHandlers,
-  DecodeProtocolResponseStageMap,
-  DecodeProtocolScalarContext,
-  DecodeProtocolScalarFn,
-  DecodeProtocolStreamContext,
-  DecodeProtocolStreamFn,
-  UpstreamScalarHttpBody,
+  decodeProtocolResponseStage,
 } from './pipeline/stages/decode-protocol-response.ts';
 
 export { createFilterHeadersStage } from './pipeline/stages/filter-headers.ts';
-export type { InboundHeaderMatcher } from './pipeline/stages/filter-headers.ts';
 
 export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 
-export { headersToWireLines, sendHttpStage } from './pipeline/stages/send-http.ts';
+export { sendHttpStage } from './pipeline/stages/send-http.ts';
 
 export type { UpstreamGetModelsOptions, UpstreamPlugin } from './plugin.ts';
 
+export { ALL_UPSTREAM_KINDS, assertUpstreamKind } from './record.ts';
+export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord } from './record.ts';
+
 export { UpstreamGoneError } from './repo.ts';
-export type { UpstreamRuntimeRepo, UpstreamsRepoSlim } from './repo.ts';
+export type { UpstreamRuntimeRepo, UpstreamStateRepo } from './repo.ts';
 
 export { runScheduledUsageRefresh } from './scheduled.ts';
 export type { UpstreamScheduledOptions } from './scheduled.ts';
+
+export { joinBaseAndPath, validateUpstreamPath } from './url.ts';

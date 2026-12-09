@@ -6,6 +6,9 @@ export interface TranslateOptions {
   // The upstream's own output limit, when the operator knows it. A target that
   // requires a ceiling uses it when the source stated none.
   readonly fallbackMaxOutputTokens?: number | undefined;
+  // The target model ID, when the caller knows it. A Gemini GenerateContent
+  // target falls back to it when the first stream frame omits `modelVersion`.
+  readonly fallbackModel?: string | undefined;
 }
 
 export type ApiErrorTranslator = (status: number, headers: Headers, body: Uint8Array) => {

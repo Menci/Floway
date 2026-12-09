@@ -16,13 +16,13 @@ test.each([
   'data:image/svg+xml,%3Csvg%2F%3E',
 ])('image URL %s remains exact between OpenAI request protocols', async url => {
   const responses = await routeOpenAIChatCompletionsViaOpenAIResponses({
-    model: 'm', stream: true, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }],
+    stream: true, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }],
   }, options);
   if (responses.type !== 'trip') throw new Error(responses.message);
   expect(responses.target.input).toEqual([{ type: 'message', role: 'user', content: [{ type: 'input_image', image_url: url }] }]);
 
   const chat = await routeOpenAIResponsesViaOpenAIChatCompletions({
-    model: 'm', stream: true, input: [{ type: 'message', role: 'user', content: [{ type: 'input_image', image_url: url }] }],
+    stream: true, input: [{ type: 'message', role: 'user', content: [{ type: 'input_image', image_url: url }] }],
   }, options);
   if (chat.type !== 'trip') throw new Error(chat.message);
   expect(chat.target.messages).toEqual([{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }]);
@@ -33,7 +33,7 @@ test.each([
   ['data:text/plain;base64,SGk%3D', 'text/plain', 'SGk='],
 ] as const)('Messages decodes target-boundary data URL %s', async (url, mediaType, data) => {
   const result = await routeOpenAIChatCompletionsViaAnthropicMessages({
-    model: 'm', stream: true, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }],
+    stream: true, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }],
   }, options);
   if (result.type !== 'trip') throw new Error(result.message);
   expect(result.target.messages).toEqual([{
@@ -46,7 +46,7 @@ test.each([
 
 test('OpenAI targets treat uppercase DATA: scheme on data-sourced images as data URLs', () => {
   const dataUrl = 'DATA:image/png;base64,AAAA';
-  const header = { settings: { model: 'm', stream: true } };
+  const header = { settings: { stream: true } };
   const turns = [{
     kind: 'client' as const,
     items: [{

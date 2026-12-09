@@ -8,7 +8,6 @@ export const azureUpstreamPlugin: UpstreamPlugin = {
   defaultFlags: AZURE_DEFAULT_FLAGS,
   pipelines: azurePipelines,
   getModels: (record, { manualModels = [] }) => Promise.resolve(projectAzureModels(record, manualModels)),
-  runScheduledTask: async () => {},
 };
 
 export {

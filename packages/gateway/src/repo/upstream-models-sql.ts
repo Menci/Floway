@@ -15,6 +15,7 @@ import type {
   UpstreamCatalogFilter,
   UpstreamInsertInput,
   UpstreamModelEntry,
+  UpstreamModelSource,
   UpstreamModelsCacheAction,
   UpstreamModelsCacheState,
   UpstreamModelsRepo,
@@ -35,9 +36,14 @@ import {
 import { serializeStoredConfig, serializeStoredState } from './upstream-json.ts';
 import { parseUpstreamHue, parseUpstreamKind } from './upstream-parse.ts';
 import type { SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
-import type { ModelKind } from '@floway-dev/protocols/common';
-import type { AddressableForm, ModelPrefixConfig, UpstreamModel, UpstreamModelConfig, UpstreamModelSource, UpstreamRecord } from '@floway-dev/upstream';
-import { MODEL_PREFIX_MAX_LENGTH, normalizeModelPrefix, publicModelId, UpstreamGoneError } from '@floway-dev/upstream';
+import {
+  MODEL_PREFIX_MAX_LENGTH,
+  normalizeModelPrefix,
+  type AddressableForm,
+  type ModelKind,
+  type ModelPrefixConfig,
+} from '@floway-dev/protocols/common';
+import { publicModelId, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 // Losing once is ordinary on a row this contended, losing four times in a row
 // is not — and the attempts run back-to-back with no delay, so they observe

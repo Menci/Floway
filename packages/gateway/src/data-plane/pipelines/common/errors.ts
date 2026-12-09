@@ -4,9 +4,8 @@ import {
   setHeader,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { isJsonMediaType } from '@floway-dev/protocols/common';
+import { isJsonMediaType, type BufferedHttpBody } from '@floway-dev/protocols/common';
 import type {
-  DownstreamHttpResponseBody,
   HttpResponseHead,
   ProtocolError,
 } from '@floway-dev/upstream';
@@ -56,7 +55,7 @@ export interface RenderUpstreamErrorOptions {
 
 export interface RenderedHttpError {
   readonly head: HttpResponseHead;
-  readonly body: Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
+  readonly body: BufferedHttpBody;
 }
 
 // Preserves upstream status and headers by default, keeping JSON bodies as

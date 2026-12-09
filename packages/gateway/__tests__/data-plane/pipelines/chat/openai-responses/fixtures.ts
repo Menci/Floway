@@ -28,7 +28,6 @@ import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import {
   makeTestUpstreamModel,
-  makeTestUpstreamSnapshot,
   type TestPipelineEnv,
 } from '../../common/test-fixtures.ts';
 import {
@@ -82,17 +81,21 @@ export const seedUpstreamModel = async (
 ): Promise<{ readonly upstream: UpstreamRecord; readonly model: UpstreamModel }> => {
   const upstreamId = options.upstreamId ?? 'up_test_1';
   const kind = options.kind ?? 'custom';
-  const snapshot = makeTestUpstreamSnapshot({
-    id: upstreamId,
-    kind,
-    proxyFallbackList: [{ id: 'direct_fetch' }],
-  });
   const now = '2026-01-01T00:00:00.000Z';
   const upstream: UpstreamRecord = {
-    ...snapshot,
-    disabledPublicModelIds: [...snapshot.disabledPublicModelIds],
-    proxyFallbackList: [...snapshot.proxyFallbackList],
+    id: upstreamId,
+    kind,
+    name: 'Test Upstream',
+    enabled: true,
+    usageRefreshIntervalMinutes: 0,
+    sortOrder: 0,
+    config: {},
     state: {},
+    flagOverrides: {},
+    disabledPublicModelIds: [],
+    proxyFallbackList: [{ id: 'direct_fetch' }],
+    modelPrefix: null,
+    hue: 210,
     createdAt: now,
     updatedAt: now,
   };
@@ -251,8 +254,8 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
         },
         response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => {
-          // Trigger capture fetch so inference dial hook stamps TTFT start when configured.
-          await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses', { method: 'POST' })).text();
+          // Trigger inference fetch so dial hook stamps TTFT start when configured.
+          await (await scope.services.inferenceFetcher(req.upstream)('https://upstream.test/v1/responses', { method: 'POST' })).text();
           if (handlers.onGenerate === undefined) {
             const events = makeSimpleResponseEvents({ model: req.model.id });
             const stream = createStream(scope, () => (async function* () {
@@ -305,7 +308,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
         },
         response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => {
-          await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses/compact', { method: 'POST' })).text();
+          await (await scope.services.inferenceFetcher(req.upstream)('https://upstream.test/v1/responses/compact', { method: 'POST' })).text();
           if (handlers.onCompact !== undefined) {
             return await handlers.onCompact({
               upstreamId: req.upstream.id,
@@ -342,7 +345,6 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
       openaiResponsesCompact: compactPipeline,
     },
     getModels: async () => [],
-    runScheduledTask: async () => {},
   };
 };
 

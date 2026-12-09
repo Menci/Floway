@@ -1,10 +1,9 @@
 import { selectKimiCodeModel } from '../../../model-selection.ts';
 import {
-  kimiCodeOpSpaces,
+  kimiCodeOpSpace,
   type KimiCodeLane,
   type KimiCodeOp,
   type KimiCodeOpRequest,
-  type KimiCodeOpSpace,
 } from '../../space.ts';
 import { err, ok, optional, required, type Result, type Step } from '@floway-dev/pipeline';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
@@ -77,10 +76,9 @@ const selectOpenAIModel = (
 export const createSelectKimiCodeModelStage = <Op extends KimiCodeOp>(
   op: Op,
 ): Step<KimiCodeOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = kimiCodeOpSpaces[op] as KimiCodeOpSpace<Op>;
   const billable = op !== 'anthropicMessagesCountTokens';
 
-  return space.stage.step({
+  return kimiCodeOpSpace(op).stage.step({
     name: `kimi-code:${UPSTREAM_OP_SLUG[op]}:select-model`,
     request: {
       needs: {

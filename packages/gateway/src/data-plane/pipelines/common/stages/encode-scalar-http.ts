@@ -7,9 +7,9 @@ import {
   type GatewayServices,
 } from '../space.ts';
 import { isStream, required, type Step } from '@floway-dev/pipeline';
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   UPSTREAM_OP_SLUG,
-  type DownstreamHttpResponseBody,
   type UpstreamOp,
 } from '@floway-dev/upstream';
 
@@ -61,7 +61,7 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
       }
 
       if (options.bodyEncoding === 'buffered') {
-        const body = response.value as Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
+        const body = response.value as BufferedHttpBody;
         return {
           ...rest,
           'http.head': {

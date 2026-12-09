@@ -3,8 +3,9 @@ import { test } from 'vitest';
 import { fetchCopilotModels } from '../src/fetch-models.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
 import { directFetcher } from '@floway-dev/http';
-import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import { UpstreamModelsUnavailableError, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 const createRepoAndConfig = (): { config: { id: string; githubHost: string; githubToken: string }; repo: UpstreamRuntimeRepo } => {
   const id = 'up_copilot_fetch_models_test';

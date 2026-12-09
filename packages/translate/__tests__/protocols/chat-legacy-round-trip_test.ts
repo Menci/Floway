@@ -9,9 +9,9 @@ import { iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
 import { collectAnthropicMessagesProtocolEventsToResult, type AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { collectOpenAIResponsesProtocolEventsToResult, toOpenAIResponsesInputItems, type OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import { collectOpenAIResponsesProtocolEventsToResult, toOpenAIResponsesInputItems, type CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { routeAnthropicMessagesViaOpenAIChatCompletions, routeGeminiGenerateContentViaOpenAIChatCompletions, routeOpenAIResponsesViaOpenAIChatCompletions } from '@floway-dev/translate';
 
 const nativeFrames = (mode: 'legacy' | 'modern' | 'mixed', name: string, arguments_ = '{"x":1}'): ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] => {
@@ -59,8 +59,7 @@ const assertNativeHistory = (
 
 test('Gemini matches ID-less legacy responses by public name and explicit modern responses by ID', async () => {
   const context = { sidecarCodec: createTestSidecarCodec() };
-  const payload: GeminiGenerateContentRequest = {
-    model: 'model',
+  const payload: GeminiGenerateContentPayload = {
     contents: [{ role: 'user', parts: [{ text: 'Call lookup' }] }],
     tools: [{ functionDeclarations: [{ name: 'lookup', parameters: { type: 'OBJECT', properties: { x: { type: 'INTEGER' } } } }] }],
   };
@@ -78,7 +77,7 @@ test('Gemini matches ID-less legacy responses by public name and explicit modern
 });
 test('Gemini keeps modern IDs separate when a vendor stream includes both call formats', async () => {
   const context = { sidecarCodec: createTestSidecarCodec() };
-  const source: GeminiGenerateContentRequest = { model: 'model', contents: [{ role: 'user', parts: [{ text: 'Call lookup' }] }] };
+  const source: GeminiGenerateContentPayload = { contents: [{ role: 'user', parts: [{ text: 'Call lookup' }] }] };
   const trip = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(source, context));
   const result = await collectGeminiGenerateContentProtocolEventsToResult(trip.events(iterate(nativeFrames('mixed', 'lookup'))));
   const content = result.candidates?.[0]?.content;
@@ -86,7 +85,6 @@ test('Gemini keeps modern IDs separate when a vendor stream includes both call f
   const calls = content.parts?.flatMap(part => part.functionCall === undefined ? [] : [part.functionCall]);
   expect(calls).toHaveLength(2);
   const replay = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions({
-    model: 'model',
     contents: [
       ...source.contents ?? [], content,
       {
@@ -111,7 +109,7 @@ test('Gemini keeps modern IDs separate when a vendor stream includes both call f
 test('Anthropic Messages answers a restored legacy call via authenticated source call IDs', async () => {
   const context = { sidecarCodec: createTestSidecarCodec() };
   const payload: AnthropicMessagesPayload = {
-    model: 'public-model', max_tokens: 64, stream: true,
+    max_tokens: 64, stream: true,
     messages: [{ role: 'user', content: 'Call lookup' }],
     tools: [{ name: 'lookup', input_schema: { type: 'object', properties: { x: { type: 'integer' } } } }],
   };
@@ -134,7 +132,7 @@ test('Anthropic Messages separates modern and legacy results on a mixed restored
   const codec = createTestSidecarCodec();
   const context = { sidecarCodec: codec };
   const payload: AnthropicMessagesPayload = {
-    model: 'public-model', max_tokens: 64, stream: true,
+    max_tokens: 64, stream: true,
     messages: [{ role: 'user', content: 'Call lookup' }],
     tools: [{ name: 'lookup', input_schema: { type: 'object', properties: { x: { type: 'integer' } } } }],
   };
@@ -183,8 +181,8 @@ test('Anthropic Messages separates modern and legacy results on a mixed restored
 
 test('OpenAI Responses answers a restored legacy call via authenticated source call IDs', async () => {
   const context = { sidecarCodec: createTestSidecarCodec() };
-  const payload: OpenAIResponsesRequestPayloadEx = {
-    model: 'public-model', stream: true,
+  const payload: CanonicalOpenAIResponsesPayload = {
+    stream: true,
     input: [{ type: 'message', role: 'user', content: 'Call lookup' }],
     tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: { x: { type: 'integer' } } } }],
   };
@@ -206,7 +204,7 @@ test('OpenAI Responses answers a restored legacy call via authenticated source c
 
 test('Chat target separates cross-turn duplicate call IDs, order-independent mixed calls, and rejects mismatched sourceCallIds or extra results', () => {
   const codec = createTestSidecarCodec();
-  const header = { settings: { model: 'm', stream: true } };
+  const header = { settings: { stream: true } };
   const write = (turns: Parameters<typeof openaiChatCompletionsTargetProtocol.write>[1]) =>
     openaiChatCompletionsTargetProtocol.write(header, turns, { sidecarCodec: codec }).payload.messages;
 

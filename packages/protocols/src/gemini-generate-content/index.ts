@@ -14,10 +14,9 @@ export interface GeminiGenerateContentPayload {
   labels?: Record<string, string>;
   store?: boolean;
 }
-export interface GeminiGenerateContentRequest extends GeminiGenerateContentPayload { model: string }
 export interface GeminiCountTokensPayload {
   contents?: GeminiGenerateContentContent[];
-  generateContentRequest?: GeminiGenerateContentRequest;
+  generateContentRequest?: GeminiGenerateContentPayload & { model: string };
 }
 export interface GeminiGenerateContentContent { role?: 'user' | 'model' | (string & {}); parts?: GeminiGenerateContentPart[] }
 export interface GeminiGenerateContentPartMetadata {
@@ -142,9 +141,7 @@ export { appendGeminiGenerateContentPart, createGeminiGenerateContentEventAccumu
 export { geminiGenerateContentProtocolFrameToSSEFrame } from './to-sse.ts';
 export {
   decodeGeminiGenerateContentStream,
-  parseGeminiGenerateContentStream,
   type DecodeGeminiGenerateContentStreamOptions,
-  type ParseGeminiGenerateContentStreamOptions,
 } from './stream.ts';
 
 export { geminiGenerateContentPartKind, hasGeminiGenerateContentPartData, type GeminiGenerateContentPartKind } from './part.ts';

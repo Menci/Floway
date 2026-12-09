@@ -1,27 +1,10 @@
 import { test } from 'vitest';
 
-import { decodeAnthropicMessagesStream, parseAnthropicMessagesStream } from '../../src/anthropic-messages/stream.ts';
+import { decodeAnthropicMessagesStream } from '../../src/anthropic-messages/stream.ts';
 import { decodeSSEFrames, streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
 import type { SseFrame } from '../../src/common/sse.ts';
-import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrameBody, sseFrames } from '../common/test-utils.ts';
-import { assertEquals, assertRejects } from '@floway-dev/test-utils';
-
-const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
-  const collected: T[] = [];
-  for await (const event of events) collected.push(event);
-  return collected;
-};
-
-test('parseAnthropicMessagesStream rejects malformed Anthropic Messages SSE JSON', async () => {
-  await assertRejects(
-    async () => {
-      await collect(parseAnthropicMessagesStream(sseFrameBody(
-        sseFrame('not json', 'message_delta'),
-      )));
-    },
-    Error,
-  );
-});
+import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrames } from '../common/test-utils.ts';
+import { assertEquals } from '@floway-dev/test-utils';
 
 test('decodeAnthropicMessagesStream completes immediately on message_stop or [DONE] without waiting for EOF and calls onSseFrame', async () => {
   const ping = { type: 'ping' as const };
@@ -75,7 +58,7 @@ test('decodeAnthropicMessagesStream emits terminal Err on malformed JSON, transp
   )));
   assertEquals(malformed.length, 2);
   assertEquals(malformed[0], streamOk(ping));
-  assertEquals(malformed[1]?.ok === false && malformed[1].error.kind === 'parse', true);
+  assertEquals(malformed[1]?.ok === false && malformed[1].error.kind === 'parse' && malformed[1].error.message.includes('message_delta'), true);
 
   const transportError = new Error('reset');
   assertEquals(

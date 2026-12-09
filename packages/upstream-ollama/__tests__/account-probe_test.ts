@@ -7,8 +7,9 @@ import { ollamaUpstreamPlugin } from '../src/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { compile, createHostScope } from '@floway-dev/pipeline';
-import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
+import { withMockedFetch } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamPipelineResponse, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const UPSTREAM_ID = 'up_ollama_account';
 

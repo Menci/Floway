@@ -4,7 +4,8 @@ import { setClaudeAgentHeadersStage } from '../../../../src/pipelines/chat/anthr
 import { runCopilotStage } from '../../stage-harness.ts';
 import { hasHeader } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
+import { assertEquals } from '@floway-dev/test-utils';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const baseBody = (userId: string | undefined, model = 'claude-test'): AnthropicMessagesPayload => ({
   model,

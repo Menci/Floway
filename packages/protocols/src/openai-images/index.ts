@@ -1,10 +1,12 @@
 import {
   decodeTargetStreamFrames,
-  openaiErrorPayloadMessage,
   type ProtocolStreamError,
+  type StreamResult,
+} from '../common/decode-stream.ts';
+import {
+  openaiErrorPayloadMessage,
   type SseFrame,
   type SseReadableFrame,
-  type StreamResult,
 } from '../common/index.ts';
 
 // JSON payload accepted by POST /v1/images/generations. Field set follows
@@ -15,7 +17,6 @@ import {
 // types when accessed directly — the `T & Record<string, unknown>`
 // intersection form would widen every typed field to `unknown` on read.
 export interface OpenAIImagesGenerationsPayload {
-  model: string;
   prompt: string;
   n?: number;
   size?: string;

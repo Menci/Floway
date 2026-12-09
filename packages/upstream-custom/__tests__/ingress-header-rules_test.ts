@@ -4,6 +4,7 @@ import { parseCustomUpstreamConfig, type CustomIngressHeaderRule } from '../src/
 import { customUpstreamPlugin } from '../src/index.ts';
 import { filterCustomIngressHeadersStage } from '../src/pipelines/common/stages/filter-ingress-headers.ts';
 import { resolveCustomHeaders } from '../src/pipelines/index.ts';
+import { customBaseSpace } from '../src/pipelines/space.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import {
   compile,
@@ -15,25 +16,20 @@ import {
   type HostScope,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
-import {
-  jsonResponse,
-  runStepStageContract,
-  sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
+import { jsonResponse, sseResponse } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamBaseSpace,
   type UpstreamModelConfig,
   type UpstreamOp,
   type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const HEADER = 'x-route';
 
@@ -107,7 +103,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    call = host.run(compiled, req, stubUpstreamServices({ inferenceFetcher: () => fetcher }));
     res = await call;
     if (onResponse !== undefined) await onResponse(res, host);
     completed = true;
@@ -184,9 +180,9 @@ describe('custom ingress header rules', () => {
     let forwardedHeaders: HttpHeaders = [];
 
     await runStepStageContract({
-      space: upstreamBaseSpace,
+      space: customBaseSpace,
       stage: filterCustomIngressHeadersStage,
-      requestSpec: { 'inbound.headers': required, upstream: required },
+      requestSpec: { 'inbound.headers': required, 'custom.config': required },
       responseSpec: { 'http.head': required },
       childRequestSpec: { 'inbound.headers': required },
       childResponseSpec: { 'http.head': required },
@@ -196,7 +192,7 @@ describe('custom ingress header rules', () => {
           ['x-configured', 'client-spoof'],
           ['x-other', 'drop'],
         ],
-        upstream: toUpstreamSnapshot(record),
+        'custom.config': parseCustomUpstreamConfig(record.config),
       },
       services: stubUpstreamServices(),
       next: async req => {

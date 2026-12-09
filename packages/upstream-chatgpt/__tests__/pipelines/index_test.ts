@@ -23,7 +23,7 @@ import type {
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { readJsonRequest, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamOp,
@@ -33,6 +33,7 @@ import {
   type UpstreamRuntimeRepo,
   type UpstreamModel,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_chatgpt_e2e';
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -448,6 +449,21 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     expect(body.prompt_cache_key).toBe('body-session');
     const bodyMeta = JSON.parse((body.client_metadata as Record<string, string>)['x-codex-turn-metadata']) as Record<string, unknown>;
     expect(bodyMeta.tool_namespaces_info).toEqual(toolNamespacesInfo);
+  });
+
+  test('loads the active account once per request across build-http-request and authenticate-and-retry', async () => {
+    const getByIdSpy = vi.spyOn(runtimeRepo.upstreams, 'getById');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+
+    const { response } = await runOp('openaiResponses', {
+      model,
+      payload: { model: model.id, input: [], stream: true },
+    });
+
+    expect(response.response.ok).toBe(true);
+    // Once in load-active-account and once inside resolveChatGPTAccessToken
+    // (never a duplicate account load in build-http-request + authenticate-and-retry).
+    expect(getByIdSpy).toHaveBeenCalledTimes(2);
   });
 
   test('429 persists ratelimited_until via detach and returns upstream 429', async () => {

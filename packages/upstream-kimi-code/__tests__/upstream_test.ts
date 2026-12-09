@@ -5,7 +5,7 @@ import { kimiCodeUpstreamPlugin } from '../src/index.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
 import { compile, createHostScope, getHeader, isStream, ok, type HttpHeaders, type Result, type Stream } from '@floway-dev/pipeline';
 import { priceRequest } from '@floway-dev/protocols/common';
-import { stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamModel,
@@ -17,6 +17,7 @@ import {
   type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const frames = {
   chat: 'data: {"id":"turn","object":"chat.completion.chunk","created":1,"model":"kimi-for-coding","choices":[{"index":0,"delta":{"content":"PONG"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',

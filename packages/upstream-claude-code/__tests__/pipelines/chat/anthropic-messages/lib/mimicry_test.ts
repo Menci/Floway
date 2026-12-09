@@ -17,7 +17,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesTextBlockParam,
 } from '@floway-dev/protocols/anthropic-messages';
-import { stubUpstreamModel } from '@floway-dev/test-utils';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 describe('Claude Code mimicry transforms', () => {
   test('backfillRequiredFields prefers model.limits.max_output_tokens and fills temperature=1', () => {

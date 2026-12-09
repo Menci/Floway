@@ -4,7 +4,8 @@ import { compressImagesStage } from '../../../../src/pipelines/chat/openai-chat-
 import { runCopilotStage } from '../../stage-harness.ts';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { assert, assertEquals, stubUpstreamServices } from '@floway-dev/test-utils';
+import { assert, assertEquals } from '@floway-dev/test-utils';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const fixedProcessor: ImageProcessor = {
   compressToWebp: () => Promise.resolve(new Uint8Array([1, 2, 3])),

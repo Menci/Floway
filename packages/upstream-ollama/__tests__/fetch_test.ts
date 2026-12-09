@@ -7,8 +7,9 @@ import { ollamaHeaders } from '../src/pipelines/index.ts';
 import { directFetcher } from '@floway-dev/http';
 import { compile, createHostScope, isSecret } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
-import { sseResponse, stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
+import { sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_ollama_test',
@@ -69,7 +70,7 @@ describe('Ollama auth headers', () => {
         payload: { model: 'llama3', messages: [{ role: 'user', content: 'hi' }] },
       },
       stubUpstreamServices({
-        fetcher: () => async (_url, init) => {
+        inferenceFetcher: () => async (_url, init) => {
           chatAuth = new Headers(init.headers).get('Authorization');
           return sseResponse('data: [DONE]\n\n');
         },

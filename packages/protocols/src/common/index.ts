@@ -13,17 +13,9 @@ export * from './openai-stream.ts';
 export * from './opaque-value.ts';
 export * from './sse.ts';
 export * from './parse-sse.ts';
-export * from './parse-events.ts';
 export {
   decodeSSEFrames,
-  decodeTargetStreamFrames,
-  streamErr,
-  streamOk,
-  type DecodeTargetStreamFramesOptions,
   type ProtocolStreamError,
-  type StreamErr,
-  type StreamOk,
-  type StreamResult,
 } from './decode-stream.ts';
 export * from './preferences.ts';
 
@@ -43,7 +35,19 @@ export {
   isBase64ImageDataUrl,
   parseBase64ImageDataUrl,
 } from './image-data-url.ts';
+export {
+  encodeJsonBody,
+  jsonByteChunks,
+} from './json-encode.ts';
+export {
+  MODEL_PREFIX_MAX_LENGTH,
+  MODEL_PREFIX_REGEX,
+  normalizeModelPrefix,
+  type AddressableForm,
+  type ModelPrefixConfig,
+} from './model-prefix.ts';
 export type {
+  BufferedHttpBody,
   HttpMultipartPart,
   HttpRequestBody,
   UploadedFile,

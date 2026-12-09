@@ -7,6 +7,7 @@ import {
 } from '../../common/index.ts';
 import { geminiGenerateContentInputError } from '../lib/encode-http.ts';
 import { geminiGenerateContentGenerateTarget } from '../lib/shape.ts';
+import type { AnthropicMessagesRequest } from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import type {
@@ -19,7 +20,6 @@ import {
   routeGeminiGenerateContentViaOpenAIResponses,
   type TranslateTrip,
 } from '@floway-dev/translate';
-import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
 
 export const routeGeminiGenerateContentBodyStage = gatewayCoreSpaces.geminiGenerateContent.stage.branch({
   name: 'gateway:gemini-generate-content:route-body',
@@ -82,7 +82,7 @@ export const routeGeminiGenerateContentBodyStage = gatewayCoreSpaces.geminiGener
           if (trip.type === 'input-error') return trip;
           return {
             ...trip,
-            target: { body: trip.target, anthropicBeta: [] } satisfies AnthropicMessagesUpstreamPayload,
+            target: { body: trip.target, anthropicBeta: [] } satisfies AnthropicMessagesRequest,
           };
         },
         renderInputError: geminiGenerateContentInputError,

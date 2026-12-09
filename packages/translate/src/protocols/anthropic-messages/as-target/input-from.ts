@@ -321,7 +321,6 @@ export const anthropicMessagesHeaderFromIR = (
     : { ...(selected ?? { type: 'auto' as const }), disable_parallel_tool_use: !parallel };
   return {
     ...anthropicMessagesSettingsFromIR(request.settings),
-    model: request.settings.model,
     max_tokens: request.settings.max_output_tokens ?? request.settings.max_visible_output_tokens
       ?? options.fallbackMaxOutputTokens ?? ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
     // A trip guarantees a streaming request; a request that says otherwise
@@ -332,7 +331,7 @@ export const anthropicMessagesHeaderFromIR = (
   };
 };
 
-export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Omit<Partial<AnthropicMessagesPayload>, 'model'> => {
+export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Partial<AnthropicMessagesPayload> => {
   const ceiling = settings.max_output_tokens ?? settings.max_visible_output_tokens;
   const format = settings.output_format;
   const formatConfig = format?.type === 'json_schema' && format.schema !== undefined

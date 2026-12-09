@@ -26,7 +26,7 @@ import type {
   GeminiGenerateContentFunctionResponsePart,
   GeminiGenerateContentGenerationConfig,
   GeminiGenerateContentPart,
-  GeminiGenerateContentRequest,
+  GeminiGenerateContentPayload,
   GeminiGenerateContentThinkingConfig,
   GeminiGenerateContentToolConfig,
   GeminiGenerateContentToolGroup,
@@ -506,7 +506,7 @@ export const geminiGenerateContentPayloadFromIR = (
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
-): GeminiGenerateContentRequest => {
+): GeminiGenerateContentPayload => {
   requireStreaming(request.settings);
   const declaredTools = request.tools ?? [];
   const declarations = declaredTools.map(toolFromIR);
@@ -520,7 +520,6 @@ export const geminiGenerateContentPayloadFromIR = (
   const { systemParts, contents } = buildConversation(turns, matchedToolResults);
 
   return {
-    model: request.settings.model,
     ...(systemParts.length === 0 ? {} : { systemInstruction: { parts: systemParts } }),
     contents,
     ...(tools === undefined ? {} : { tools }),

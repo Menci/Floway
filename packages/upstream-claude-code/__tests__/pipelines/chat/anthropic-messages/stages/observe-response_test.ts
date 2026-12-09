@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { claudeCodeObserveResponseStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/observe-response.ts';
 import type { ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../../../../../src/state.ts';
 import { err, required, type HttpHeaders } from '@floway-dev/pipeline';
-import { runStepStageContract, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
+import { runStepStageContract } from '@floway-dev/pipeline/testing';
 import {
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
@@ -11,6 +11,7 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_cc_observe';
 

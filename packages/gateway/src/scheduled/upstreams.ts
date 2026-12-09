@@ -9,8 +9,10 @@ export const runUpstreamScheduledTasks = async (runtimeLocation: string | null):
   const upstreams = await repo.upstreams.list();
   const failures: Error[] = [];
   await Promise.all(upstreams.map(async record => {
+    const runScheduledTask = getUpstreamPlugin(record.kind).runScheduledTask;
+    if (runScheduledTask === undefined || !record.enabled || !record.usageRefreshIntervalMinutes) return;
     try {
-      await getUpstreamPlugin(record.kind).runScheduledTask(record, {
+      await runScheduledTask(record, {
         fetcher: async fresh => {
           if (runtimeLocation === null && !hasLocationIndependentEgress(fresh.proxyFallbackList)) return null;
           return (await createPerRequestFetcher(runtimeLocation, [fresh], repo))(fresh.id);

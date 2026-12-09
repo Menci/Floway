@@ -6,7 +6,7 @@ import type { IRInputRequestHeader, IRInputTool } from '../../../src/ir/input/ty
 import { TranslateInputException } from '../../../src/shared/input-error.ts';
 import { assertThrows, assertEquals } from '@floway-dev/test-utils';
 
-const request = (tools: readonly IRInputTool[]): IRInputRequestHeader => ({ settings: { model: 'm', stream: true }, tools });
+const request = (tools: readonly IRInputTool[]): IRInputRequestHeader => ({ settings: { stream: true }, tools });
 
 test('a grouped declaration keeps its pair when its namespace contains the flatten separator', () => {
   // Keep the full callable identity beside its allocated wire name; never reconstruct it by parsing that spelling.
@@ -20,7 +20,7 @@ test('a grouped declaration keeps its pair when its namespace contains the flatt
 test('a selector naming a group the request never declared is a caller error', () => {
   assertThrows(
     () => allocateToolNames({
-      settings: { model: 'm', stream: true },
+      settings: { stream: true },
       tools: [{ type: 'function', namespace: 'files', name: 'read', parameters: { type: 'object' } }],
       tool_choice: { type: 'function', namespace: 'ghost', name: 'run' },
     }, []),

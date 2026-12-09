@@ -6,13 +6,14 @@ import { claudeCodeUpstreamPlugin } from '../src/upstream.ts';
 import { directFetcher } from '@floway-dev/http';
 import { compile, createHostScope, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import { readJsonRequest, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { readJsonRequest, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type FlagId,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const upstreamId = 'up_cc_provider';
 

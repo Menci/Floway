@@ -7,9 +7,9 @@ import {
 import {
   parseAnthropicBetaHeader,
   type AnthropicMessagesPayload,
+  type AnthropicMessagesRequest,
 } from '@floway-dev/protocols/anthropic-messages';
 import { isJsonObject, type HttpRequestBody } from '@floway-dev/protocols/common';
-import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
 
 export type ParsedAnthropicHttpRequest =
   | {
@@ -17,7 +17,7 @@ export type ParsedAnthropicHttpRequest =
     readonly modelId: string;
     readonly stream: boolean;
     readonly headers: HttpHeaders;
-    readonly payload: AnthropicMessagesUpstreamPayload;
+    readonly payload: AnthropicMessagesRequest;
   }
   | {
     readonly ok: false;

@@ -7,8 +7,8 @@ import { MODEL_CATALOG_REVISION } from '../../src/repo/models-cache-contract.ts'
 import { modelsRefreshRetryAt } from '../../src/repo/models-refresh-backoff.ts';
 import { SqlRepo } from '../../src/repo/sql.ts';
 import type { Repo } from '../../src/repo/types.ts';
-import { stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const record: UpstreamRecord = {
   id: 'up_refresh',

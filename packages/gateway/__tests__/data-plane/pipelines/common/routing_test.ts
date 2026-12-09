@@ -27,7 +27,7 @@ import {
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { runBranchStageContract, runStepStageContract } from '@floway-dev/test-utils';
+import { runBranchStageContract, runStepStageContract } from '@floway-dev/pipeline/testing';
 import {
   jsonProtocolError,
   UPSTREAM_PIPELINE_REQUEST,
@@ -277,7 +277,6 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
         }),
       },
       getModels: async () => [],
-      runScheduledTask: async () => {},
     };
 
     const targets = buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens');

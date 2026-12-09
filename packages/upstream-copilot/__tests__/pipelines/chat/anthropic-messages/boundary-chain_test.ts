@@ -3,8 +3,9 @@ import { test } from 'vitest';
 import { CLAUDE_AGENT_USER_AGENT, clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
 import { copilotUpstreamPlugin } from '../../../../src/index.ts';
 import { compile, createHostScope } from '@floway-dev/pipeline';
-import { assertEquals, jsonResponse, sseResponse, stubUpstreamModel, stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, jsonResponse, sseResponse, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamRuntimeRepo, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const COMPACT_LAST_MESSAGE_TEXT =
   'Your task is to create a detailed summary of the conversation so far.\n\n' +

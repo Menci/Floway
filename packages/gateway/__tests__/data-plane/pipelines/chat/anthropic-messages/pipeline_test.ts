@@ -17,6 +17,7 @@ import {
 import { createOpenAIChatCompletionsBody } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import {
   gatewayCoreSpaces,
+  serializeBufferedHttpResponseBody,
   type GatewayChatCoreOpRequest,
   type GatewayCoreOpResponse,
   type GatewayServices,
@@ -46,22 +47,22 @@ import {
   type Space,
   type StageScope,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  AnthropicMessagesRequest,
+  AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
   jsonProtocolError,
   OPTIONAL_FLAG_IDS,
-  serializeBufferedHttpResponseBody,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
-  type AnthropicMessagesUpstreamPayload,
+  upstreamOpSpace,
   type FlagDefaults,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamOp,
-  type UpstreamOpSpace,
   type UpstreamPipelineMap,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,
@@ -208,7 +209,6 @@ const makePlugin = (
   defaultFlags: EMPTY_DEFAULT_FLAGS,
   pipelines,
   getModels: async () => [],
-  runScheduledTask: async () => {},
 });
 
 const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
@@ -227,7 +227,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     readonly usageModelKey?: string;
   }>,
 ) => {
-  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  const space = upstreamOpSpace(op);
   return space.compose(`test:upstream:${op}`, {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
@@ -299,7 +299,7 @@ describe('chat/anthropic-messages pipeline', () => {
     let observedHeaders: HttpHeaders | undefined;
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
-        const p = req.payload as AnthropicMessagesUpstreamPayload;
+        const p = req.payload as AnthropicMessagesRequest;
         observedBeta = p.anthropicBeta;
         observedHeaders = req['inbound.headers'];
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
@@ -383,7 +383,7 @@ describe('chat/anthropic-messages pipeline', () => {
     let mode: 'ok' | 'in-stream-error' = 'ok';
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
-        await (await scope.services.fetcher(req.upstream, { capture: true })('https://example.test/messages', { method: 'POST' })).text();
+        await (await scope.services.inferenceFetcher(req.upstream)('https://example.test/messages', { method: 'POST' })).text();
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           if (mode === 'in-stream-error') {
             yield ok({ type: 'error', error: { type: 'overloaded_error', message: 'busy' } });
@@ -542,10 +542,10 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     ]);
 
-    let observedUpstreamPayload: AnthropicMessagesUpstreamPayload | undefined;
+    let observedUpstreamPayload: AnthropicMessagesRequest | undefined;
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
-        observedUpstreamPayload = req.payload as AnthropicMessagesUpstreamPayload;
+        observedUpstreamPayload = req.payload as AnthropicMessagesRequest;
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok(makeAnthropicEvents()[0]!);
           yield ok({

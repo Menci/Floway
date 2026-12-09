@@ -23,9 +23,11 @@ import {
   sortByModelId,
   type CatalogAccumulator,
   type CatalogUpstreamMeta,
+  type InternalModel,
   type ModelContribution,
 } from '../../upstreams/catalog.ts';
-import type { AddressableForm, InternalModel, UpstreamModel } from '@floway-dev/upstream';
+import type { AddressableForm } from '@floway-dev/protocols/common';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 export interface AddressableIdEntry {
   // The inbound model id the data plane will accept verbatim.

@@ -1,10 +1,9 @@
 import {
   upstreamHttpProtocolError,
-  type DownstreamHttpResponseBody,
   type HttpResponseHead,
   type HttpTransportError,
   type ProtocolError,
-} from '../http.ts';
+} from '../../http/types.ts';
 import {
   UPSTREAM_OP_SLUG,
   type UpstreamOp,
@@ -12,26 +11,23 @@ import {
   type UpstreamStreamError,
   type UpstreamStreamEvent,
 } from '../ops.ts';
-import {
-  upstreamOpSpaces,
-  type UpstreamOpSpace,
-  type UpstreamPipelineRequest,
-  type UpstreamRequest,
-  type UpstreamResponse,
-  type UpstreamServices,
+import type {
+  UpstreamOpBaseRequest,
+  UpstreamResponse,
+  UpstreamServices,
 } from '../space.ts';
 import {
+  defineSpace,
   err,
   getHeader,
   ok,
-  optional,
   required,
   transformStream,
   type Result,
   type Step,
 } from '@floway-dev/pipeline';
 import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
-import type { SseReadableFrame } from '@floway-dev/protocols/common';
+import type { BufferedHttpBody, SseReadableFrame } from '@floway-dev/protocols/common';
 import { decodeGeminiGenerateContentStream } from '@floway-dev/protocols/gemini-generate-content';
 import { decodeOpenAIAudioTranscriptionsStream } from '@floway-dev/protocols/openai-audio';
 import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
@@ -47,16 +43,14 @@ import {
 
 const NON_SSE_SNIPPET_CHARS = 1024;
 
-export type UpstreamScalarHttpBody = Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
-
 export interface DecodeProtocolStreamContext<Op extends UpstreamOp> {
-  readonly req: Pick<UpstreamPipelineRequest<Op>, 'upstream' | 'model' | 'payload'>;
+  readonly req: Pick<UpstreamOpBaseRequest<Op>, 'upstream' | 'model' | 'payload'>;
   readonly head: HttpResponseHead;
   readonly signal: AbortSignal;
 }
 
 export interface DecodeProtocolScalarContext<Op extends UpstreamOp> {
-  readonly req: Pick<UpstreamPipelineRequest<Op>, 'upstream' | 'model' | 'payload'>;
+  readonly req: Pick<UpstreamOpBaseRequest<Op>, 'upstream' | 'model' | 'payload'>;
   readonly head: HttpResponseHead;
 }
 
@@ -66,7 +60,7 @@ export type DecodeProtocolStreamFn<Op extends UpstreamOp> = (
 ) => AsyncIterable<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>;
 
 export type DecodeProtocolScalarFn<Op extends UpstreamOp> = (
-  body: UpstreamScalarHttpBody,
+  body: BufferedHttpBody,
   context: DecodeProtocolScalarContext<Op>,
 ) => Result<UpstreamResult<Op>, ProtocolError>;
 
@@ -98,7 +92,7 @@ const transportFailureError = (error: HttpTransportError): ProtocolError => {
   return upstreamSynthesisError(error.message);
 };
 
-const formatNonSseSnippet = (body: UpstreamScalarHttpBody): string => {
+const formatNonSseSnippet = (body: BufferedHttpBody): string => {
   if (body.kind === 'none') return '<empty>';
   const text = body.kind === 'text' ? body.text : JSON.stringify(body.value);
   if (text.length === 0) return '<empty>';
@@ -110,7 +104,7 @@ const formatNonSseSnippet = (body: UpstreamScalarHttpBody): string => {
 
 const unexpectedNonSseError = (
   head: HttpResponseHead,
-  body: UpstreamScalarHttpBody,
+  body: BufferedHttpBody,
 ): ProtocolError => {
   const contentType = getHeader(head.headers, 'content-type') ?? '';
   return upstreamSynthesisError(
@@ -120,7 +114,7 @@ const unexpectedNonSseError = (
 
 const invalidJsonResponseError = (
   head: HttpResponseHead,
-  body: UpstreamScalarHttpBody,
+  body: BufferedHttpBody,
 ): ProtocolError => {
   if (body.kind === 'none') {
     return upstreamSynthesisError(`Upstream returned invalid JSON (${head.status}): empty body`);
@@ -131,7 +125,7 @@ const invalidJsonResponseError = (
 };
 
 const parseJsonScalar = <T>(
-  body: UpstreamScalarHttpBody,
+  body: BufferedHttpBody,
   { head }: { readonly head: HttpResponseHead },
 ): Result<T, ProtocolError> => {
   if (body.kind !== 'json') {
@@ -143,8 +137,8 @@ const parseJsonScalar = <T>(
 export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
   op: Op,
   handlers: DecodeProtocolResponseHandlers<Op>,
-): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineSpace<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices>();
   const stageName = handlers.name ?? `upstream:${UPSTREAM_OP_SLUG[op]}:decode-protocol-response`;
   const streamDecoder = handlers.stream as DecodeProtocolStreamFn<Op> | undefined;
   const scalarDecoder = handlers.scalar as DecodeProtocolScalarFn<Op> | undefined;
@@ -161,32 +155,24 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
     response: {
       needs: {
         'http.head': required,
-        'http.body': optional,
-        'http.error': optional,
+        'http.body': required,
       },
-      consumes: ['http.body', 'http.error'],
+      consumes: ['http.body'],
       provides: {
         response: required,
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { 'http.body': body, 'http.error': error, ...rest } = res;
+      const { 'http.body': body, ...rest } = res;
       const head = res['http.head'];
-
-      if (head === null) {
-        if (error === undefined) {
-          throw new Error('Invariant broken: http.head is null without http.error');
-        }
-        return { ...rest, response: err(transportFailureError(error)) };
-      }
-
-      if (body === undefined) {
-        throw new Error('Invariant broken: http.head is present without http.body');
-      }
 
       if (body.kind === 'error') {
         return { ...rest, response: err(transportFailureError(body.error)) };
+      }
+
+      if (head === null) {
+        throw new Error('Invariant broken: http.head is null with non-error http.body');
       }
 
       if (head.status < 200 || head.status >= 300) {
@@ -234,17 +220,17 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
 
       return {
         ...rest,
-        response: scalarDecoder(body, { req, head }) as UpstreamResponse<Op>['response'],
+        response: scalarDecoder(body, { req, head }),
       };
     },
   });
 };
 
-export type DecodeProtocolResponseStageMap = {
-  readonly [Op in UpstreamOp]: Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
+type DecodeProtocolResponseStageMap = {
+  readonly [Op in UpstreamOp]: Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
 };
 
-export const decodeProtocolResponseStages: DecodeProtocolResponseStageMap = Object.freeze({
+const decodeProtocolResponseStages: DecodeProtocolResponseStageMap = Object.freeze({
   openaiChatCompletions: createDecodeProtocolResponseStage('openaiChatCompletions', {
     stream: (frames, { req, signal }) => decodeOpenAIChatCompletionsStream(frames, {
       signal,
@@ -253,8 +239,6 @@ export const decodeProtocolResponseStages: DecodeProtocolResponseStageMap = Obje
   }),
   openaiResponses: createDecodeProtocolResponseStage('openaiResponses', {
     stream: (frames, { signal }) => decodeOpenAIResponsesStream(frames, { signal }),
-  }),
-  openaiResponsesCompact: createDecodeProtocolResponseStage('openaiResponsesCompact', {
     scalar: parseJsonScalar<OpenAIResponsesCompactionResultEx>,
   }),
   anthropicMessages: createDecodeProtocolResponseStage('anthropicMessages', {
@@ -298,3 +282,8 @@ export const decodeProtocolResponseStages: DecodeProtocolResponseStageMap = Obje
     scalar: body => ok(body),
   }),
 });
+
+export const decodeProtocolResponseStage = <Op extends UpstreamOp>(
+  op: Op,
+): Step<UpstreamOpBaseRequest<Op>, UpstreamResponse<Op>, UpstreamServices> =>
+  decodeProtocolResponseStages[op];

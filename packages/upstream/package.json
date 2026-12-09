@@ -11,14 +11,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@discoveryjs/json-ext": "1.1.0",
     "@floway-dev/http": "workspace:*",
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
-    "@floway-dev/protocols": "workspace:*",
-    "@noble/hashes": "^2.2.0"
-  },
-  "devDependencies": {
-    "@floway-dev/test-utils": "workspace:*"
+    "@floway-dev/protocols": "workspace:*"
   }
 }

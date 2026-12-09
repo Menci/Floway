@@ -13,16 +13,24 @@ export const WEB_SEARCH_HOSTED_TYPE_NAMES = [
 ] as const;
 
 export const collectOpenAIResponsesToolEntries = (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: {
+    readonly tools?: CanonicalOpenAIResponsesPayload['tools'];
+    readonly input?: CanonicalOpenAIResponsesPayload['input'];
+  },
 ): Array<{ tool: OpenAIResponsesTool; path: string }> => [
   ...(payload.tools ?? []).map((tool, index) => ({ tool, path: `tools[${index}]` })),
-  ...payload.input.flatMap((item, inputIndex) =>
+  ...(payload.input ?? []).flatMap((item, inputIndex) =>
     item.type === 'additional_tools' || item.type === 'tool_search_output'
       ? item.tools.map((tool, toolIndex) => ({ tool, path: `input[${inputIndex}].tools[${toolIndex}]` }))
       : []),
 ];
 
-export const collectOpenAIResponsesTools = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesTool[] =>
+export const collectOpenAIResponsesTools = (
+  payload: {
+    readonly tools?: CanonicalOpenAIResponsesPayload['tools'];
+    readonly input?: CanonicalOpenAIResponsesPayload['input'];
+  },
+): OpenAIResponsesTool[] =>
   collectOpenAIResponsesToolEntries(payload).map(entry => entry.tool);
 
 export const mapOpenAIResponsesTools = (

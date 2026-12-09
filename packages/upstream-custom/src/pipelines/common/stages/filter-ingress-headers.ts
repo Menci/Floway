@@ -1,31 +1,24 @@
-import { parseCustomUpstreamConfig, type CustomUpstreamConfig } from '../../../config.ts';
+import { customBaseSpace } from '../../space.ts';
 import { filterHeaders, required } from '@floway-dev/pipeline';
-import { upstreamBaseSpace, type UpstreamSnapshot } from '@floway-dev/upstream';
-
-const configFromSnapshot = (upstream: UpstreamSnapshot): CustomUpstreamConfig => {
-  if (upstream.kind !== 'custom') throw new Error(`Expected custom upstream record, got ${upstream.kind}`);
-  return parseCustomUpstreamConfig(upstream.config);
-};
 
 // Admission only carries inbound headers whose value comes from the client
 // (`value === null`). A configured rule supplies its own value when building
 // the outbound HTTP request, so the client's copy is neither admitted nor
 // forwarded.
-export const filterCustomIngressHeadersStage = upstreamBaseSpace.stage.step({
+export const filterCustomIngressHeadersStage = customBaseSpace.stage.step({
   name: 'custom:filter-ingress-headers',
   request: {
     needs: {
       'inbound.headers': required,
-      upstream: required,
+      'custom.config': required,
     },
     provides: {
       'inbound.headers': required,
     },
   },
   execute: async (req, scope) => {
-    const config = configFromSnapshot(req.upstream);
     const allowed = new Set<string>();
-    for (const rule of config.ingressHeadersRules) {
+    for (const rule of req['custom.config'].ingressHeadersRules) {
       if (rule.value === null) allowed.add(rule.key);
     }
     const filtered = allowed.size === 0

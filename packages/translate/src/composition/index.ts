@@ -66,7 +66,7 @@ export interface TargetProtocol<Name extends AssistantTurnProtocol, Payload, Eve
 
 export const composeTranslation = <
   SrcName extends AssistantTurnProtocol, SrcPayload, SrcEvent,
-  TgtName extends AssistantTurnProtocol, TgtPayload extends { model: string }, TgtEvent, Context,
+  TgtName extends AssistantTurnProtocol, TgtPayload, TgtEvent, Context,
 >(
   source: SourceProtocol<SrcName, SrcPayload, SrcEvent>,
   target: TargetProtocol<TgtName, TgtPayload, TgtEvent, Context>,

@@ -7,8 +7,7 @@ import { assertEquals } from '@floway-dev/test-utils';
 
 const buildWithTestSidecar = (
   payload: GeminiGenerateContentPayload,
-  model: string,
-) => buildTargetPayloadFor(pairs.geminiToChat[0], pairs.geminiToChat[1], { ...payload, model }, { sidecarCodec: createTestSidecarCodec() });
+) => buildTargetPayloadFor(pairs.geminiToChat[0], pairs.geminiToChat[1], payload, { sidecarCodec: createTestSidecarCodec() });
 
 test('buildTargetPayload maps Gemini inline audio to Chat Completions input audio', async () => {
   const request = await buildWithTestSidecar({
@@ -22,7 +21,7 @@ test('buildTargetPayload maps Gemini inline audio to Chat Completions input audi
         ],
       },
     ],
-  }, 'gpt-test');
+  });
 
   assertEquals(request.messages, [{
     role: 'user',
@@ -51,8 +50,7 @@ test('buildTargetPayload maps generation config and reasoning effort', async () 
     },
   };
 
-  assertEquals(await buildWithTestSidecar(payload, 'gpt-test'), {
-    model: 'gpt-test',
+  assertEquals(await buildWithTestSidecar(payload), {
     stream: true,
     stream_options: { include_usage: true, continuous_usage_stats: true },
     messages: [],
@@ -76,7 +74,7 @@ test('VALIDATED restricts calls without changing declarations while leaving the 
     contents: [],
     tools: [{ functionDeclarations: [{ name: 'allowed' }, { name: 'excluded' }] }],
     toolConfig: { functionCallingConfig: { mode: 'VALIDATED', allowedFunctionNames: ['allowed'] } },
-  }, 'gpt-test');
+  });
 
   assertEquals(result.tools?.map(tool => tool.type === 'function' ? tool.function.name : undefined), ['allowed', 'excluded']);
   assertEquals(result.tool_choice, { type: 'allowed_tools', allowed_tools: { mode: 'auto', tools: [{ type: 'function', function: { name: 'allowed' } }] } });

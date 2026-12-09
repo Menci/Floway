@@ -298,7 +298,6 @@ const openaiChatCompletionsSettingsToIR = (payload: OpenAIChatCompletionsPayload
       : { type: format.type };
 
   return {
-    model: payload.model,
     stream: payload.stream === true,
     ...(payload.temperature === undefined ? {} : { temperature: payload.temperature }),
     ...(payload.top_p === undefined ? {} : { top_p: payload.top_p }),

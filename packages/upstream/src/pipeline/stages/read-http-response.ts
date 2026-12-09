@@ -1,15 +1,14 @@
-import { parseBufferedHttpBody } from '../../body/http.ts';
+import { parseBufferedHttpBody } from '../../http/body.ts';
 import {
   abortedTransportError,
   sseHttpBody,
   type HttpTransportError,
-} from '../http.ts';
+} from '../../http/types.ts';
 import { upstreamBaseSpace, type UpstreamServices } from '../space.ts';
 import {
   err,
   getHeader,
   ok,
-  optional,
   required,
   transformStream,
   type Result,
@@ -70,8 +69,7 @@ export const readHttpResponseStage = upstreamBaseSpace.stage.step({
     consumes: ['http.raw'],
     provides: {
       'http.head': required,
-      'http.body': optional,
-      'http.error': optional,
+      'http.body': required,
     },
   },
   execute: async (req, scope) => {
@@ -82,7 +80,7 @@ export const readHttpResponseStage = upstreamBaseSpace.stage.step({
       return {
         ...rest,
         'http.head': null,
-        'http.error': raw.error,
+        'http.body': { kind: 'error', error: raw.error },
       };
     }
 

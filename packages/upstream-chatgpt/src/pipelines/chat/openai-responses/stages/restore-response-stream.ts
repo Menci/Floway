@@ -1,11 +1,11 @@
 import { projectMovedChatGPTResponsesFields } from '../../../../responses-lite.ts';
 import { restoreChatGPTResponsesOutput } from '../../../../responses-output.ts';
-import { chatgptResponsesOpSpaces } from '../space.ts';
+import { chatgptOpSpaces } from '../../../space.ts';
 import { ok, required, transformStream } from '@floway-dev/pipeline';
 
 // Wraps the decoded streaming Responses event sequence to restore Lite-moved
 // top-level fields and recover terminal `response.output` omissions.
-export const restoreChatGPTResponsesStreamStage = chatgptResponsesOpSpaces.openaiResponses.stage.step({
+export const restoreChatGPTResponsesStreamStage = chatgptOpSpaces.openaiResponses.stage.step({
   name: 'chatgpt:openai-responses:restore-response-stream',
   request: {
     needs: {

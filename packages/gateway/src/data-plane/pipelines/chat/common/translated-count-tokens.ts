@@ -4,6 +4,7 @@ import {
   protocolErrorHeaders,
   protocolErrorStatus,
 } from '../../common/errors.ts';
+import { serializeBufferedHttpResponseBody } from '../../common/http-body.ts';
 import {
   err,
   headersFromWebHeaders,
@@ -16,7 +17,6 @@ import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
 import type { TranslateTrip } from '@floway-dev/translate';
 import {
   jsonProtocolError,
-  serializeBufferedHttpResponseBody,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamProtocolResponse,

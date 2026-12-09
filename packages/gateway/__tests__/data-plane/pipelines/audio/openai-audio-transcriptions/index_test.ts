@@ -133,7 +133,6 @@ const createMockAudioPlugin = (
     defaultFlags: EMPTY_FLAG_DEFAULTS,
     pipelines: { openaiAudioTranscriptions: pipeline },
     getModels: async () => [],
-    runScheduledTask: async () => {},
   };
 };
 

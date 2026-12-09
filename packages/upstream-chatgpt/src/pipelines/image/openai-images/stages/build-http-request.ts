@@ -8,6 +8,7 @@ import {
 } from '../../../../constants.ts';
 import { uuidV7 } from '../../../../ids.ts';
 import { trimHeader } from '../../../common/lib/codex-request.ts';
+import type { ChatGPTImagesOp } from '../../../space.ts';
 import { optional, required, type HttpHeaders, type Step } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
@@ -17,14 +18,11 @@ import {
 import {
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_REQUEST,
-  upstreamOpSpaces,
-  type UpstreamOpSpace,
+  upstreamOpSpace,
   type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
-
-export type ChatGPTImagesOp = 'openaiImagesGenerations' | 'openaiImagesEdits';
 
 const buildImageWireHeaders = (inbound: HttpHeaders, turnId: string): HttpHeaders => [
   ['originator', trimHeader(inbound, 'originator') ?? CHATGPT_ORIGINATOR],
@@ -38,7 +36,7 @@ const buildImageWireHeaders = (inbound: HttpHeaders, turnId: string): HttpHeader
 export const createBuildChatGPTImagesHttpRequestStage = <Op extends ChatGPTImagesOp>(
   op: Op,
 ): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  const space = upstreamOpSpace(op);
   const path = op === 'openaiImagesEdits'
     ? CHATGPT_OPENAI_IMAGES_EDITS_PATH
     : CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH;

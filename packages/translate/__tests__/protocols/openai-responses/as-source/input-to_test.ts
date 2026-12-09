@@ -4,10 +4,10 @@ import { routeOpenAIResponsesViaAnthropicMessages, routeOpenAIResponsesViaOpenAI
 import { readOpenAIResponsesRequest } from '../../../../src/protocols/openai-responses/as-source/input-to.ts';
 import { openaiResponsesConversationFromIR } from '../../../../src/protocols/openai-responses/as-target/input-from.ts';
 import { createTestSidecarCodec } from '../../../round-trip/sidecar-codec.ts';
-import type { OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-const source: OpenAIResponsesRequestPayloadEx = {
-  model: 'm', stream: true, input: [{
+const source: CanonicalOpenAIResponsesPayload = {
+  stream: true, input: [{
     type: 'reasoning', summary: [{ type: 'summary_text', text: 'S' }],
     content: [{ type: 'reasoning_text', text: 'C' }], encrypted_content: 'opaque-vendor-data',
   }],
@@ -30,7 +30,7 @@ test.each([
   { summary: ['', 'summary', ''], content: [''], expected: [{ type: 'reasoning', summary: ['summary'] }] },
 ])('filters empty reasoning text before producing input IR: %j', ({ summary, content, expected }) => {
   const slot = readOpenAIResponsesRequest({
-    model: 'm', stream: true, input: [{
+    stream: true, input: [{
       type: 'reasoning',
       summary: summary.map(text => ({ type: 'summary_text', text })),
       content: content.map(text => ({ type: 'reasoning_text', text })),
@@ -42,7 +42,7 @@ test.each([
 
 test('a standalone function call output is rejected as untranslatable', async () => {
   const trip = await routeOpenAIResponsesViaAnthropicMessages({
-    model: 'm', stream: true, input: [
+    stream: true, input: [
       { type: 'message', role: 'user', content: 'hi' },
       { type: 'function_call_output', name: 'goal_objective', namespace: 'agent', output: 'objective' },
     ],
@@ -60,8 +60,8 @@ test('custom result status reaches the Responses wire from the IR failure marker
 test.each([
   { type: 'future_format', syntax: 'lark', definition: 'start: "ok"' },
 ])('preserves unrecognized custom format in IR and rejects it at target writing: %j', async format => {
-  const payload: OpenAIResponsesRequestPayloadEx = {
-    model: 'm', stream: true, input: [],
+  const payload: CanonicalOpenAIResponsesPayload = {
+    stream: true, input: [],
     tools: [{ type: 'custom', name: 'edit', format: format as never }],
   };
   const tool = readOpenAIResponsesRequest(payload).request.tools?.[0];
@@ -75,8 +75,8 @@ test.each([
 });
 
 test('an allowed-tools subset does not hide an unrecognized tool declaration', async () => {
-  const payload: OpenAIResponsesRequestPayloadEx = {
-    model: 'm', stream: true, input: [],
+  const payload: CanonicalOpenAIResponsesPayload = {
+    stream: true, input: [],
     tools: [
       { type: 'function', name: 'read', parameters: { type: 'object', properties: {} }, strict: false },
       { type: 'custom', name: 'edit', format: { type: 'future_format' } as never },

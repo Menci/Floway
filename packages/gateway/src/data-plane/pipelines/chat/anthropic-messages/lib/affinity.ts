@@ -10,8 +10,8 @@ import type {
   AnthropicMessagesAssistantContentBlock,
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
+  AnthropicMessagesRequest,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
 
 interface AnthropicMessagesBlobLocation {
   readonly messageIndex: number;
@@ -20,9 +20,9 @@ interface AnthropicMessagesBlobLocation {
 }
 
 export const analyzeAnthropicMessagesAffinity = async (
-  upstreamPayload: AnthropicMessagesUpstreamPayload,
+  upstreamPayload: AnthropicMessagesRequest,
   codec: AffinityCodec,
-): Promise<AffinityRequestAnalysis<AnthropicMessagesUpstreamPayload>> => {
+): Promise<AffinityRequestAnalysis<AnthropicMessagesRequest>> => {
   const payload = upstreamPayload.body;
   const locations: AnthropicMessagesBlobLocation[] = [];
   for (const [messageIndex, message] of payload.messages.entries()) {

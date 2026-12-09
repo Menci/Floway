@@ -3,8 +3,8 @@ import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '../access
 import type { PerformanceTelemetryContext } from '../data-plane/shared/telemetry/types.ts';
 import type { WebSearchConfig, WebSearchBackendName } from '../shared/web-search-backends.ts';
 import type { AgentSetupRepository } from '@floway-dev/agent-setup';
-import type { AliasSelection, AliasTarget, AnnouncedMetadata, BillingMetric, DecimalString, ModelKind, PricingSelector, UserPreferences } from '@floway-dev/protocols/common';
-import type { UpstreamModel, ProxyFallbackEntry, ModelPrefixConfig, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamModelSource, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
+import type { AliasSelection, AliasTarget, AnnouncedMetadata, BillingMetric, DecimalString, ModelKind, ModelPrefixConfig, PricingSelector, UserPreferences } from '@floway-dev/protocols/common';
+import type { UpstreamModel, ProxyFallbackEntry, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
 
 export interface UpstreamModelsCacheError {
   message: string;
@@ -470,6 +470,8 @@ export interface WebSearchConfigRepo {
   get(): Promise<unknown>;
   save(config: WebSearchConfig): Promise<void>;
 }
+
+export type UpstreamModelSource = 'manual' | 'auto';
 
 export interface UpstreamModelEntry {
   readonly source: UpstreamModelSource;

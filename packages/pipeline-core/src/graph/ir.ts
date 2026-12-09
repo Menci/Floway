@@ -4,13 +4,13 @@ import type { NormalizedSpec, Pipeline, Presence } from '../spec.ts';
 export const EMPTY_SPEC: NormalizedSpec = new Map();
 export const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
 
-export interface DirectionEdge {
+interface DirectionEdge {
   readonly needs: NormalizedSpec;
   readonly provides: NormalizedSpec;
   readonly consumes: readonly string[];
 }
 
-export interface OutgoingRequestEdge {
+interface OutgoingRequestEdge {
   readonly provides: NormalizedSpec;
   readonly consumes: readonly string[];
 }
@@ -31,7 +31,7 @@ export interface StepInternal {
   readonly execute: StageExecuteFn;
 }
 
-export interface TerminalInternal {
+interface TerminalInternal {
   readonly kind: 'terminal';
   readonly name: string;
   readonly request: NormalizedSpec;
@@ -101,7 +101,7 @@ export const normalizeSpec = (raw: Record<string, unknown> | undefined, context:
   return map;
 };
 
-export const normalizeConsumes = (raw: readonly string[] | undefined): readonly string[] =>
+const normalizeConsumes = (raw: readonly string[] | undefined): readonly string[] =>
   raw === undefined || raw.length === 0 ? EMPTY_CONSUMES : Object.freeze([...new Set(raw)]);
 
 export const normalizeDirectionEdge = (raw: Record<string, unknown> | undefined, context: string): DirectionEdge =>
@@ -113,7 +113,7 @@ export const normalizeDirectionEdge = (raw: Record<string, unknown> | undefined,
         consumes: normalizeConsumes(raw.consumes as readonly string[] | undefined),
       };
 
-export const normalizeBranchOutgoingRequest = (
+const normalizeBranchOutgoingRequest = (
   raw: Record<string, unknown> | undefined,
   context: string,
 ): OutgoingRequestEdge => {

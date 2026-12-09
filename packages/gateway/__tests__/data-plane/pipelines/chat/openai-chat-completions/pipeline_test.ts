@@ -18,6 +18,7 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import {
   gatewayCoreSpaces,
+  serializeBufferedHttpResponseBody,
   type GatewayChatCoreOpRequest,
   type GatewayCoreOpResponse,
   type GatewayServices,
@@ -44,7 +45,10 @@ import {
   type Space,
   type StageScope,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  AnthropicMessagesRequest,
+  AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsPayloadEx,
@@ -52,16 +56,13 @@ import type {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   OPTIONAL_FLAG_IDS,
-  serializeBufferedHttpResponseBody,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
-  type AnthropicMessagesUpstreamPayload,
+  upstreamOpSpace,
   type FlagDefaults,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamOp,
-  type UpstreamOpSpace,
   type UpstreamPipelineMap,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,
@@ -144,7 +145,6 @@ const makePlugin = (kind: UpstreamPlugin['kind'], pipelines: UpstreamPipelineMap
   defaultFlags: EMPTY_DEFAULT_FLAGS,
   pipelines,
   getModels: async () => [],
-  runScheduledTask: async () => {},
 });
 
 const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
@@ -163,7 +163,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     readonly usageModelKey?: string;
   }>,
 ) => {
-  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  const space = upstreamOpSpace(op);
   return space.compose(`test:upstream:${op}`, {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
@@ -478,7 +478,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     let observedBeta: readonly string[] | undefined;
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
-        observedBeta = (req.payload as AnthropicMessagesUpstreamPayload).anthropicBeta;
+        observedBeta = (req.payload as AnthropicMessagesRequest).anthropicBeta;
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             type: 'message_start',

@@ -12,7 +12,6 @@ const functionTool = {
 
 test('maps tools in every OpenAI Responses request container without mutating the source', () => {
   const payload: CanonicalOpenAIResponsesPayload = {
-    model: 'gpt-test',
     tools: [{ type: 'namespace', name: 'top', description: '', tools: [functionTool] }],
     input: [
       {
@@ -31,7 +30,6 @@ test('maps tools in every OpenAI Responses request container without mutating th
     : tool;
 
   assertEquals(mapOpenAIResponsesTools(payload, fillDescription), {
-    model: 'gpt-test',
     tools: [{ type: 'namespace', name: 'top', description: 'Tools in the top namespace.', tools: [functionTool] }],
     input: [
       {
@@ -50,7 +48,6 @@ test('maps tools in every OpenAI Responses request container without mutating th
 
 test('collects declarations in top-level and input carrier order', () => {
   const payload: CanonicalOpenAIResponsesPayload = {
-    model: 'gpt-test',
     tools: [{ type: 'web_search' }],
     input: [
       { type: 'additional_tools', role: 'developer', tools: [functionTool] },
@@ -62,4 +59,5 @@ test('collects declarations in top-level and input carrier order', () => {
   assertEquals(collectOpenAIResponsesToolEntries(payload).map(entry => entry.path), [
     'tools[0]', 'input[0].tools[0]', 'input[1].tools[0]',
   ]);
+  assertEquals(collectOpenAIResponsesTools({ tools: [{ type: 'web_search' }] }).map(tool => tool.type), ['web_search']);
 });

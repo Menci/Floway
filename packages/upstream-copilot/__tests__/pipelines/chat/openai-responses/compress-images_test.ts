@@ -11,7 +11,8 @@ import type {
   OpenAIResponsesInputImage,
   OpenAIResponsesToolOutputContent,
 } from '@floway-dev/protocols/openai-responses';
-import { assert, assertEquals, stubUpstreamServices } from '@floway-dev/test-utils';
+import { assert, assertEquals } from '@floway-dev/test-utils';
+import { stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const compressImagesStage = createCompressImagesStage('openaiResponses');
 

@@ -3,11 +3,10 @@ import { test } from 'vitest';
 import { TranslateInputException } from '../../../src/shared/input-error.ts';
 import { buildTargetPayloadFor, pairs } from '../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
-import type { OpenAIResponsesTool, OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 const minimalPayload = {
-  model: 'claude-test',
   input: [{ type: 'message' as const, role: 'user' as const, content: 'hi' }],
   instructions: null,
   temperature: null,
@@ -22,7 +21,7 @@ const minimalPayload = {
 };
 
 const buildWithTestSidecar = async (
-  payload: OpenAIResponsesRequestPayloadEx,
+  payload: CanonicalOpenAIResponsesPayload,
   options: { fallbackMaxOutputTokens?: number } = {},
 ) => {
   const streamed = { ...payload, stream: true };
@@ -94,7 +93,6 @@ test('buildTargetPayload passes file_id-only images through in function_call_out
 test('buildTargetPayload uses fallbackMaxOutputTokens over the gateway const when the source omitted max_output_tokens', async () => {
   const result = await buildWithTestSidecar(
     {
-      model: 'claude-test',
       input: [{ type: 'message', role: 'user', content: 'hi' }],
       instructions: null,
       temperature: null,
@@ -115,8 +113,7 @@ test('buildTargetPayload uses fallbackMaxOutputTokens over the gateway const whe
 
 test('buildTargetPayload wraps custom tools as single-string function tools and records their names', async () => {
   const result = await buildWithTestSidecar({
-    model: 'claude-test',
-    input: 'hi',
+    input: [{ type: 'message', role: 'user', content: 'hi' }],
     instructions: null,
     temperature: null,
     top_p: null,
@@ -165,7 +162,6 @@ test.each([
   { name: 'empty array', output: [], expected: '' },
 ])('buildTargetPayload projects custom_tool_call history with $name output into wrapped tool_use shape', async ({ output, expected }) => {
   const result = await buildWithTestSidecar({
-    model: 'claude-test',
     input: [
       { type: 'message', role: 'user', content: 'apply this patch' },
       {
@@ -231,7 +227,7 @@ test('buildTargetPayload flattens namespace functions collision-safely and maps 
       strict: false,
     }],
   };
-  const payload: OpenAIResponsesRequestPayloadEx = {
+  const payload: CanonicalOpenAIResponsesPayload = {
     ...minimalPayload,
     input: [
       { type: 'message', role: 'user', content: 'search' },
@@ -344,7 +340,6 @@ test('keeps an empty assistant message as the turn that separates two client run
   // Dropping it would leave two adjacent user messages, which this wire merges
   // into one turn, losing the boundary the client stated.
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     input: [
       { type: 'message', role: 'user', content: 'one' },
       { type: 'message', role: 'assistant', content: [] },

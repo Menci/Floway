@@ -1,8 +1,7 @@
 import { copilotCreditsToUsd, isCopilotCreditQuota } from './quota-credits.ts';
 import { assertCanonicalCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import type { CopilotQuotaSnapshot } from './quota.ts';
-import type { UpstreamMetrics } from '@floway-dev/upstream';
-import { groupUpstreamMetricSamples, resolveUpstreamMetricDisplaySeries as resolveDisplaySeries, upstreamMetricAxisPriority, upstreamMetricIdentityKey, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricIdentity, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
+import { groupUpstreamMetricSamples, resolveUpstreamMetricDisplaySeries as resolveDisplaySeries, upstreamMetricAxisPriority, upstreamMetricIdentityKey, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricIdentity, type UpstreamMetrics, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
 
 // https://github.com/github/copilot-sdk/blob/6be623b01b194a61466385e3f708639ec98ce8ac/nodejs/src/generated/rpc.ts#L6572
 export const copilotMetrics = (snapshot: CopilotQuotaSnapshot): UpstreamMetrics => {

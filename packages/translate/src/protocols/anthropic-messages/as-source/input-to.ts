@@ -354,7 +354,6 @@ const anthropicMessagesSettingsToIR = (payload: AnthropicMessagesPayload): IRInp
   const serviceTier = serviceTierToIR(payload);
   const metadata = metadataToIR(payload.metadata);
   return {
-    model: payload.model,
     stream: payload.stream === true,
     ...(payload.temperature == null ? {} : { temperature: payload.temperature }),
     ...(payload.top_p == null ? {} : { top_p: payload.top_p }),

@@ -246,7 +246,6 @@ export const openaiResponsesHeaderFromIR = (request: IRInputRequestHeader): Omit
   const choice = tools === undefined || tools.length === 0 ? undefined : request.tool_choice;
   return {
     ...openaiResponsesSettingsFromIR(settings),
-    model: settings.model,
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(settings),

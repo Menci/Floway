@@ -6,8 +6,9 @@ import type { CopilotUpstreamState } from '../src/state.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { getHeader, isSecret } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
-import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';
@@ -346,4 +347,35 @@ test('buildCopilotHeaders wraps the bearer token in Secret and honors empty-stri
   expect(unwrapSecret(auth!)).toBe('Bearer secret-copilot-token');
   expect(getHeader(headers, 'copilot-integration-id')).toBeUndefined();
   expect(getHeader(headers, 'x-initiator')).toBe('user');
+});
+
+test('copilotAuthedFetch applies header overrides and empty-string delete sentinels against base and init headers', async () => {
+  const repo = createRepoAndClearCache();
+  let observed: Headers | undefined;
+  const fetcher: Fetcher = async (url, init) => {
+    if (new URL(url).pathname === '/copilot_internal/v2/token') return tokenResponse();
+    observed = new Headers(init?.headers);
+    return jsonResponse({});
+  };
+
+  await copilotAuthedFetch(
+    '/v1/messages',
+    { method: 'POST', body: '{}', headers: { 'x-init-remove': 'drop-me', 'x-init-keep': 'kept' } },
+    { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_test' },
+    {
+      fetcher,
+      repo,
+      headers: [
+        ['openai-intent', 'custom-intent'],
+        ['copilot-integration-id', ''],
+        ['x-init-remove', ''],
+      ],
+    },
+  );
+
+  expect(observed?.get('authorization')).toBe('Bearer tok-test');
+  expect(observed?.get('openai-intent')).toBe('custom-intent');
+  expect(observed?.get('copilot-integration-id')).toBeNull();
+  expect(observed?.get('x-init-remove')).toBeNull();
+  expect(observed?.get('x-init-keep')).toBe('kept');
 });

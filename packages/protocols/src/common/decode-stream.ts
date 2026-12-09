@@ -1,8 +1,15 @@
 import { createParser } from 'eventsource-parser';
 
 import { isJsonObject } from './json.ts';
-import type { ParsedTargetStreamFrame } from './parse-events.ts';
-import { type SseFrame, type SseReadableFrame, sseFrame, sseRawFrame } from './sse.ts';
+import { type SseFrame, type SseRawFrame, type SseReadableFrame, sseFrame, sseRawFrame } from './sse.ts';
+
+export type ParsedTargetStreamFrame<TEvent> =
+  | { type: 'done' }
+  | { type: 'sse-json'; data: TEvent; frame: SseFrame }
+  // A payload the upstream wrote without SSE framing. Only a protocol that
+  // expects one opts in via `onRawFrame`; the rest skip it, as they always
+  // dropped such lines.
+  | { type: 'sse-raw'; data: TEvent; frame: SseRawFrame };
 
 export interface StreamOk<out T> {
   readonly ok: true;

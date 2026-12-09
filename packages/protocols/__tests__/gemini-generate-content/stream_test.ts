@@ -1,25 +1,10 @@
 import { test } from 'vitest';
 
 import { decodeSSEFrames, streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
-import { eventFrame } from '../../src/common/index.ts';
 import { isGeminiGenerateContentErrorEvent } from '../../src/gemini-generate-content/error-event.ts';
-import { decodeGeminiGenerateContentStream, parseGeminiGenerateContentStream } from '../../src/gemini-generate-content/stream.ts';
+import { decodeGeminiGenerateContentStream } from '../../src/gemini-generate-content/stream.ts';
 import { collectAsync, formatSseFrames, hangingSseFrames, sseFrame, sseFrames } from '../common/test-utils.ts';
 import { assertEquals } from '@floway-dev/test-utils';
-
-const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
-  const collected: T[] = [];
-  for await (const event of events) collected.push(event);
-  return collected;
-};
-
-test('parseGeminiGenerateContentStream yields a pretty-printed bare error body as one error event', async () => {
-  const chunk = { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hel' }] } }] };
-  const error = { error: { code: 500, message: 'Internal error encountered.', status: 'INTERNAL' } };
-  const body = new Response(`data: ${JSON.stringify(chunk)}\n\n${JSON.stringify(error, null, 2)}\n`).body!;
-
-  assertEquals(await collect(parseGeminiGenerateContentStream(body)), [eventFrame(chunk), eventFrame(error)]);
-});
 
 test('decodeGeminiGenerateContentStream decodes bare trailing errors, framed errors, and preserves error: null chunks', async () => {
   const chunk = { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hel' }] } }] };

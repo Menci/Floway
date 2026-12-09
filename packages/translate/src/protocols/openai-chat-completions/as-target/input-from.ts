@@ -257,7 +257,6 @@ export const openaiChatCompletionsHeaderFromIR = (request: IRInputRequestHeader)
   const choice = tools === undefined || tools.length === 0 ? request.tool_choice === 'required' ? 'required' : undefined : request.tool_choice;
   return {
     ...openaiChatCompletionsSettingsFromIR(request.settings),
-    model: request.settings.model,
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(request.settings),

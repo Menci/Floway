@@ -1,4 +1,4 @@
-import { testFetcher } from './mock-fetch.ts';
+import { directFetcher } from '@floway-dev/http';
 import type {
   UpstreamModel,
   UpstreamRuntimeRepo,
@@ -17,21 +17,13 @@ export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> 
 export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}): UpstreamSnapshot => ({
   id: 'test-upstream',
   kind: 'custom',
-  name: 'Test Upstream',
-  enabled: true,
-  usageRefreshIntervalMinutes: 0,
-  sortOrder: 0,
   config: {},
-  flagOverrides: {},
-  disabledPublicModelIds: [],
   proxyFallbackList: [],
-  modelPrefix: null,
-  hue: 0,
   ...overrides,
 });
 
 export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}): UpstreamServices => ({
-  fetcher: overrides.fetcher ?? (() => testFetcher),
+  http: overrides.http ?? { fetcher: () => directFetcher },
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
   ...(overrides.imageProcessor === undefined ? {} : { imageProcessor: overrides.imageProcessor }),
 });

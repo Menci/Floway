@@ -48,16 +48,8 @@ export const makeTestAuth = (overrides: Partial<GatewayAuth> = {}): GatewayAuth 
 export const makeTestUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}): UpstreamSnapshot => ({
   id: 'up_test_1',
   kind: 'custom',
-  name: 'Test Upstream',
-  enabled: true,
-  usageRefreshIntervalMinutes: 0,
-  sortOrder: 0,
   config: {},
-  flagOverrides: {},
-  disabledPublicModelIds: [],
   proxyFallbackList: [],
-  modelPrefix: null,
-  hue: 210,
   ...overrides,
 });
 

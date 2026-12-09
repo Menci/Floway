@@ -123,13 +123,13 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
     await services.withInferenceDialHook(
       () => { dialHookCalls += 1; },
       async () => {
-        // Auxiliary fetch (no capture flag): neither fires dial hook nor records exchange.
+        // Auxiliary fetch: neither fires dial hook nor records exchange.
         await (await services.fetcher(upstream)('https://auth.example.com/token', { method: 'POST' })).text();
         expect(dialHookCalls).toBe(0);
         expect(dump.http.exchanges).toHaveLength(0);
 
-        // Inference fetch (`capture: true`): fires dial hook AND records exchange.
-        await (await services.fetcher(upstream, { capture: true })('https://api.example.com/infer', { method: 'POST' })).text();
+        // Inference fetch: fires dial hook AND records exchange.
+        await (await services.inferenceFetcher(upstream)('https://api.example.com/infer', { method: 'POST' })).text();
         expect(dialHookCalls).toBe(1);
         expect(dump.http.exchanges).toHaveLength(1);
       },
@@ -143,8 +143,8 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
     expect(sub.externalResourceFetcher).toBe(services.externalResourceFetcher);
     expect(sub.localWebSearch).toBe(services.localWebSearch);
 
-    // Sub-request capture fetch does NOT touch parent dump AND reuses cached proxy catalog.
-    await (await sub.fetcher(upstream, { capture: true })('https://api.example.com/sub', { method: 'POST' })).text();
+    // Sub-request inference fetch does NOT touch parent dump AND reuses cached proxy catalog.
+    await (await sub.inferenceFetcher(upstream)('https://api.example.com/sub', { method: 'POST' })).text();
     expect(dump.http.exchanges).toHaveLength(1);
     expect(listProxiesSpy).toHaveBeenCalledTimes(1);
   });

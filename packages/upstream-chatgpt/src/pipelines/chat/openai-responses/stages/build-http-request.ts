@@ -19,15 +19,14 @@ import {
   CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA,
   clientChatGPTClientMetadata,
   IDENTITY_MIRRORED_CLIENT_METADATA_KEYS,
-  readChatGPTActiveAccount,
   type ChatGPTRequestIdentity,
   type ChatGPTTurnMetadataOptions,
 } from '../../../common/lib/codex-request.ts';
 import {
-  chatgptResponsesOpSpaces,
+  chatgptOpSpace,
+  type ChatGPTOpRequest,
   type ChatGPTResponsesOp,
-  type ChatGPTResponsesRequest,
-} from '../space.ts';
+} from '../../../space.ts';
 import { optional, required, type HttpHeaders, type Step } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
@@ -144,13 +143,16 @@ const buildChatGPTResponsesWire = (args: {
 // request identity.
 export const createBuildChatGPTResponsesHttpRequestStage = <Op extends ChatGPTResponsesOp>(
   op: Op,
-): Step<ChatGPTResponsesRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = chatgptResponsesOpSpaces[op];
+): Step<ChatGPTOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = chatgptOpSpace(op);
 
   return space.stage.step({
     name: `chatgpt:${UPSTREAM_OP_SLUG[op]}:build-http-request`,
     request: {
-      needs: UPSTREAM_PIPELINE_REQUEST,
+      needs: {
+        ...UPSTREAM_PIPELINE_REQUEST,
+        'chatgpt.account': required,
+      },
       provides: {
         'http.url': required,
         'http.method': required,
@@ -169,7 +171,7 @@ export const createBuildChatGPTResponsesHttpRequestStage = <Op extends ChatGPTRe
       },
     },
     execute: async (req, scope) => {
-      const { account } = await readChatGPTActiveAccount(scope.services.repo.upstreams, req.upstream);
+      const { account } = req['chatgpt.account'];
       const { model: _ignored, ...payloadBody } = req.payload as unknown as ChatGPTResponsesBody & { model?: unknown };
       const built = buildChatGPTResponsesWire({
         op,

@@ -215,15 +215,15 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
       serviceTier = chunk.service_tier;
     }
     if (chunk.usage) lastUsage = chunk.usage;
-    captureExtras(chunk as unknown as Record<string, unknown>, KNOWN_CHUNK_KEYS, chunkExtras);
+    captureExtras(chunk, KNOWN_CHUNK_KEYS, chunkExtras);
 
     for (const streamed of chunk.choices) {
       const choice = choices.get(streamed.index) ?? createChoiceAccumulator(streamed.index);
       choices.set(streamed.index, choice);
-      captureExtras(streamed as unknown as Record<string, unknown>, KNOWN_CHOICE_KEYS, choice.choiceExtras);
+      captureExtras(streamed, KNOWN_CHOICE_KEYS, choice.choiceExtras);
 
       const delta = streamed.delta as OpenAIChatCompletionsAssistantDeltaEx;
-      captureExtras(delta as unknown as Record<string, unknown>, KNOWN_DELTA_KEYS, choice.messageExtras);
+      captureExtras(delta, KNOWN_DELTA_KEYS, choice.messageExtras);
       if (typeof delta.content === 'string') choice.content += delta.content;
       if (typeof delta.reasoning_text === 'string') choice.reasoningText += delta.reasoning_text;
       if (typeof delta.reasoning_opaque === 'string') choice.reasoningOpaque = delta.reasoning_opaque;

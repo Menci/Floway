@@ -5,7 +5,7 @@ import { customFetchModels } from '../src/fetch.ts';
 import { customUpstreamPlugin } from '../src/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
-import { jsonResponse, sseResponse, stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
+import { jsonResponse, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
   type UpstreamOp,
@@ -13,6 +13,7 @@ import {
   type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { stubUpstreamModel, stubUpstreamServices } from '@floway-dev/upstream/testing';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_test',
@@ -55,7 +56,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    call = host.run(compiled, req, stubUpstreamServices({ inferenceFetcher: () => fetcher }));
     res = await call;
     if (onResponse !== undefined) await onResponse(res, host);
     completed = true;

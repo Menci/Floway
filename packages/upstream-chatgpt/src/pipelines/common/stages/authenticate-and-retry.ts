@@ -19,10 +19,14 @@ import {
   type ChatGPTAccessTokenEntry,
 } from '../../../state.ts';
 import {
+  chatgptOpSpace,
+  type ChatGPTOp,
+  type ChatGPTOpRequest,
+} from '../../space.ts';
+import {
   chatgptImageUnavailableError,
   chatgptSynthetic503,
   parseChatGPTUpstreamError,
-  readChatGPTActiveAccount,
 } from '../lib/codex-request.ts';
 import {
   err,
@@ -40,13 +44,10 @@ import {
   OAuthRefreshTimeoutError,
   textProtocolError,
   UPSTREAM_OP_SLUG,
-  upstreamOpSpaces,
   type HttpResponseHead,
   type OAuthDetach,
   type OAuthTokenResolution,
   type ProtocolError,
-  type UpstreamOp,
-  type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -80,11 +81,11 @@ const abortedProtocolError = (signal: AbortSignal): ProtocolError => {
 // publishes refresh flights via `scope.detach`, cancels prior child calls
 // before retrying or returning in-place on 401, and persists quota observations
 // via `scope.detach`.
-export const createChatGPTAuthenticateAndRetryStage = <Op extends UpstreamOp>(
+export const createChatGPTAuthenticateAndRetryStage = <Op extends ChatGPTOp>(
   op: Op,
   options: ChatGPTAuthenticateAndRetryOptions,
-): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = upstreamOpSpaces[op];
+): Step<ChatGPTOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = chatgptOpSpace(op);
 
   return space.stage.step({
     name: `chatgpt:${UPSTREAM_OP_SLUG[op]}:authenticate-and-retry`,
@@ -92,7 +93,9 @@ export const createChatGPTAuthenticateAndRetryStage = <Op extends UpstreamOp>(
       needs: {
         'http.headers': required,
         upstream: required,
+        'chatgpt.account': required,
       },
+      consumes: ['chatgpt.account'],
       provides: {
         'http.headers': required,
       },
@@ -108,10 +111,7 @@ export const createChatGPTAuthenticateAndRetryStage = <Op extends UpstreamOp>(
       response: required,
     },
     execute: async (req, scope) => {
-      const { identity, account } = await readChatGPTActiveAccount(
-        scope.services.repo.upstreams,
-        req.upstream,
-      );
+      const { 'chatgpt.account': { identity, account }, ...rest } = req;
       const accountId = identity.chatgptAccountId;
       const fallbackPlanType = identity.planType ?? undefined;
 
@@ -207,8 +207,8 @@ export const createChatGPTAuthenticateAndRetryStage = <Op extends UpstreamOp>(
       };
 
       const firstCall = scope.next({
-        ...req,
-        'http.headers': withAuthHeaders(req['http.headers'], initialResolution.entry.token),
+        ...rest,
+        'http.headers': withAuthHeaders(rest['http.headers'], initialResolution.entry.token),
       });
       const firstRes = await firstCall;
 
@@ -284,8 +284,8 @@ export const createChatGPTAuthenticateAndRetryStage = <Op extends UpstreamOp>(
       }
 
       const retryCall = scope.next({
-        ...req,
-        'http.headers': withAuthHeaders(req['http.headers'], refreshed.value.token),
+        ...rest,
+        'http.headers': withAuthHeaders(rest['http.headers'], refreshed.value.token),
       });
       const retryRes = await retryCall;
 
