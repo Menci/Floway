@@ -52,6 +52,22 @@ export interface GatewayServices extends UpstreamServices {
   readonly subRequestServices: (overrides?: SubRequestServicesOverrides) => GatewayServices;
 }
 
+export interface GatewayWebSocketServices {
+  readonly bindings: GatewayRuntimeBindings;
+  readonly runtimeLocation: string;
+  readonly reauthenticate: () => Promise<GatewayAuth | null>;
+  readonly createTurnDump: (
+    auth: GatewayAuth,
+    requestBytes: Uint8Array,
+    startedAt: number,
+  ) => DumpAccumulator | null;
+  readonly createTurnServices: (options: {
+    readonly auth: GatewayAuth;
+    readonly startedAt: number;
+    readonly dump: DumpAccumulator | null;
+  }) => GatewayServices;
+}
+
 export interface CreateGatewayServicesOptions {
   readonly auth: GatewayAuth;
   readonly startedAt: number;

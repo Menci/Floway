@@ -5,7 +5,9 @@ import {
 } from '../../../../shared/internal-error.ts';
 import {
   filterResponseHeaders,
+  jsonErrorHttpResponse,
   protocolErrorResponse,
+  type InboundHttpResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
 import { setHeader, type Result } from '@floway-dev/pipeline';
@@ -84,9 +86,9 @@ export const internalGeminiGenerateContentErrorPayload = (
   };
 };
 
-export const geminiGenerateContentPanicResponse = (error: unknown): Response => {
+export const geminiGenerateContentPanicResponse = (error: unknown): InboundHttpResponse => {
   const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error));
-  return Response.json(payload, { status: payload.error.code });
+  return jsonErrorHttpResponse(payload.error.code, payload);
 };
 
 export const geminiGenerateContentGatewayError = (

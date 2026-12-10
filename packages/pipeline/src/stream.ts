@@ -1,7 +1,7 @@
 import { isResult } from './result.ts';
 import type { Result } from './result.ts';
 import { isResource } from '@floway-dev/pipeline-core';
-import type { Resource, StageScope } from '@floway-dev/pipeline-core';
+import type { Resource, Scope } from '@floway-dev/pipeline-core';
 
 declare const STREAM_BRAND: unique symbol;
 
@@ -38,6 +38,8 @@ export interface Stream<out T, out E = never> extends Resource<StreamReader<T, E
 
 type ResultOk<Item> = Item extends { readonly ok: true; readonly value: infer T } ? T : never;
 type ResultErr<Item> = Item extends { readonly ok: false; readonly error: infer E } ? E : never;
+type StreamProducerScope<TScope extends Scope> =
+  TScope extends { readonly close: () => void } ? Scope : TScope;
 
 const streamHandles = new WeakSet<object>();
 
@@ -46,11 +48,11 @@ export const isStream = (value: unknown): value is Stream<unknown, unknown> =>
 
 const buildStream = <
   Item extends Result<any, any>,
-  TScope extends StageScope<any>,
+  TScope extends Scope,
 >(
   scope: TScope,
   movedSource: Resource<unknown> | null,
-  makeIterable: (producer: TScope) => AsyncIterable<Item>,
+  makeIterable: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> => {
   type T = ResultOk<Item>;
   type E = ResultErr<Item>;
@@ -68,7 +70,7 @@ const buildStream = <
       let drainStarted = false;
 
       const ensureIterator = (): AsyncIterator<Item> => {
-        iterator ??= makeIterable(childScope as TScope)[Symbol.asyncIterator]();
+        iterator ??= makeIterable(childScope as StreamProducerScope<TScope>)[Symbol.asyncIterator]();
         return iterator;
       };
 
@@ -150,10 +152,10 @@ const buildStream = <
 
 export const createStream = <
   Item extends Result<any, any> = never,
-  TScope extends StageScope<any> = StageScope<any>,
+  TScope extends Scope = Scope,
 >(
   scope: TScope,
-  factory: (producer: TScope) => AsyncIterable<Item>,
+  factory: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> =>
   buildStream(scope, null, factory);
 
@@ -161,10 +163,10 @@ export const transformStream = <
   TIn,
   EIn,
   Item extends Result<any, any> = never,
-  TScope extends StageScope<any> = StageScope<any>,
+  TScope extends Scope = Scope,
 >(
   scope: TScope,
   source: Stream<TIn, EIn>,
-  factory: (reader: StreamReader<TIn, EIn>, producer: TScope) => AsyncIterable<Item>,
+  factory: (reader: StreamReader<TIn, EIn>, producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> =>
   buildStream(scope, source, producer => factory(producer.open(source), producer));

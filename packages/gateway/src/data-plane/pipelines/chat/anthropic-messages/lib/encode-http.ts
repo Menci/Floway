@@ -4,8 +4,10 @@ import {
   type InternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
+  jsonErrorHttpResponse,
   protocolErrorResponse,
   renderOperationErrorResponse,
+  type InboundHttpResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
 import type { Result } from '@floway-dev/pipeline';
@@ -112,8 +114,8 @@ export const internalAnthropicMessagesErrorPayload = (error: InternalDebugError)
   },
 });
 
-export const anthropicMessagesPanicResponse = (error: unknown): Response =>
-  Response.json(internalAnthropicMessagesErrorPayload(toInternalDebugError(error)), { status: 502 });
+export const anthropicMessagesPanicResponse = (error: unknown): InboundHttpResponse =>
+  jsonErrorHttpResponse(502, internalAnthropicMessagesErrorPayload(toInternalDebugError(error)));
 
 export const wrapNonJsonAnthropicMessagesError = (
   text: string,

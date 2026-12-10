@@ -410,15 +410,11 @@ export interface OpenAIResponsesWebSocketSession {
     store: boolean | undefined,
   ): OpenAIResponsesStatefulStore;
   evictSnapshot(apiKeyId: string, id: string): void;
-  registerTurnCommit(responseId: string, commit: () => Promise<void>): void;
-  clearTurnCommit(responseId: string): void;
-  commitInterruptedTurn(responseId: string): Promise<void>;
 }
 
 export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocketSession => {
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L125
   const local = new MemoryOpenAIResponsesStatefulBacking();
-  const activeCommits = new Map<string, () => Promise<void>>();
   return {
     createStore(repo, apiKey, requestStartedAt, store) {
       const durable = createDurableBacking(repo, apiKey, requestStartedAt);
@@ -432,35 +428,7 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
     evictSnapshot(apiKeyId, id) {
       local.evictSnapshot(apiKeyId, id);
     },
-    registerTurnCommit(responseId, commit) {
-      activeCommits.set(responseId, commit);
-    },
-    clearTurnCommit(responseId) {
-      activeCommits.delete(responseId);
-    },
-    async commitInterruptedTurn(responseId) {
-      const commit = activeCommits.get(responseId);
-      activeCommits.delete(responseId);
-      if (commit !== undefined) await commit();
-    },
   };
-};
-
-// Connection-scoped registry keyed by scalar `openaiResponses.sessionId` so
-// mutable WebSocket connection caches never enter immutable pipeline inputs.
-const wsSessions = new Map<string, OpenAIResponsesWebSocketSession>();
-
-export const registerOpenAIResponsesWebSocketSession = (session: OpenAIResponsesWebSocketSession): string => {
-  const sessionId = crypto.randomUUID();
-  wsSessions.set(sessionId, session);
-  return sessionId;
-};
-
-export const getOpenAIResponsesWebSocketSession = (sessionId: string): OpenAIResponsesWebSocketSession | undefined =>
-  wsSessions.get(sessionId);
-
-export const unregisterOpenAIResponsesWebSocketSession = (sessionId: string): void => {
-  wsSessions.delete(sessionId);
 };
 
 // OpenAI's verbatim previous_response_not_found envelope. Codex compares this

@@ -1,23 +1,24 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { sseHttpBody } from '../../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
 import {
   servePipelineHttp,
   stripFlowayAuthHeaders,
-} from '../../../../../src/data-plane/pipelines/common/lib/http-host.ts';
+} from '../../../src/data-plane/hosts/http.ts';
 import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  jsonErrorHttpResponse,
+  sseHttpBody,
   type GatewayServices,
   type InboundHttpResponse,
-} from '../../../../../src/data-plane/pipelines/common/space.ts';
-import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
-import type { AuthVars } from '../../../../../src/middleware/auth.ts';
-import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
-import { trackBackground } from '../../../../test-utils/background-tracker.ts';
-import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../test-fixtures.ts';
+} from '../../../src/data-plane/pipelines/common/index.ts';
+import { DumpAccumulator } from '../../../src/dump/accumulator.ts';
+import type { AuthVars } from '../../../src/middleware/auth.ts';
+import { initBackgroundSchedulerResolver } from '../../../src/runtime/background.ts';
+import { trackBackground } from '../../test-utils/background-tracker.ts';
+import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from './../pipelines/common/test-fixtures.ts';
 import {
   compile,
   compose,
@@ -234,7 +235,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const geminiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: panicEntry,
-      panicResponse: error => Response.json({ error: { code: 500, message: String(error) } }, { status: 500 }),
+      panicResponse: error => jsonErrorHttpResponse(500, { error: { code: 500, message: String(error) } }),
     }));
     const geminiRes = await geminiPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     expect(geminiRes.status).toBe(500);
@@ -262,7 +263,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const panicSpy = vi.fn(() => Response.json({ error: 'unexpected panic' }, { status: 502 }));
+    const panicSpy = vi.fn(() => jsonErrorHttpResponse(502, { error: 'unexpected panic' }));
     const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry,
       panicResponse: panicSpy,

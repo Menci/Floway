@@ -1,17 +1,17 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  createOpenAIResponsesWebSocketHandler,
-  initOpenAIResponsesWebSocketUpgradeResolver,
-  KEEP_ALIVE_EVENT_TYPE,
-  type OpenAIResponsesWebSocketHandlers,
-  type OpenAIResponsesWebSocketSocket,
-} from '../../../../../../src/data-plane/pipelines/chat/openai-responses/websocket/index.ts';
+import { servePipelineWebSocket } from '../../../../../../src/data-plane/hosts/websocket.ts';
+import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/websocket/index.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../../src/data-plane/shared/sse.ts';
 import type { AuthVars } from '../../../../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../../src/runtime/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../../../../../src/runtime/bindings.ts';
+import {
+  initWebSocketUpgradeResolver,
+  type WebSocketHandlers,
+  type WebSocketSocket,
+} from '../../../../../../src/runtime/websocket.ts';
 import { trackBackground } from '../../../../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../../../common/test-fixtures.ts';
 import {
@@ -62,13 +62,11 @@ const openFakeWebSocket = async (args: {
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
 
-  let capturedHandlers: OpenAIResponsesWebSocketHandlers | null = null;
-  initOpenAIResponsesWebSocketUpgradeResolver(async (_c, handlers) => {
+  let capturedHandlers: WebSocketHandlers | null = null;
+  initWebSocketUpgradeResolver(async (_c, handlers) => {
     capturedHandlers = handlers;
     return new Response(null, { status: 200 });
   });
-
-  const handler = createOpenAIResponsesWebSocketHandler(entries.webSocket);
 
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -76,7 +74,7 @@ const openFakeWebSocket = async (args: {
     c.set('user', env.services.auth.user);
     return await next();
   });
-  app.get('/v1/responses', handler);
+  app.get('/v1/responses', c => servePipelineWebSocket(c, { entry: entries.webSocket }));
 
   const upgradeRes = await app.fetch(new Request('https://gateway.test/v1/responses', {
     method: 'GET',
@@ -86,9 +84,12 @@ const openFakeWebSocket = async (args: {
   expect(capturedHandlers).not.toBeNull();
 
   const sent: Record<string, unknown>[] = [];
-  const socket: OpenAIResponsesWebSocketSocket = {
+  const socket: WebSocketSocket = {
     readyState: 1,
-    send: data => { sent.push(JSON.parse(data) as Record<string, unknown>); },
+    send: data => {
+      const text = typeof data === 'string' ? data : new TextDecoder().decode(data);
+      sent.push(JSON.parse(text) as Record<string, unknown>);
+    },
   };
 
   return {
@@ -106,7 +107,7 @@ const openFakeWebSocket = async (args: {
 
 afterEach(() => {
   vi.useRealTimers();
-  initOpenAIResponsesWebSocketUpgradeResolver(null);
+  initWebSocketUpgradeResolver(null);
   initBackgroundSchedulerResolver(_c => trackBackground);
 });
 

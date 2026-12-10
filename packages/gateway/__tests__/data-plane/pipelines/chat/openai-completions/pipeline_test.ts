@@ -413,6 +413,6 @@ describe('chat/openai-completions flat pipeline', () => {
     expect(nativeErr.bodyText).not.toContain('data: [DONE]');
 
     const panicResp = entries.panicResponse(new Error('completions panic'));
-    expect(panicResp.status).toBe(502);
+    expect(panicResp['inbound.http.head'].status).toBe(502);
   });
 });

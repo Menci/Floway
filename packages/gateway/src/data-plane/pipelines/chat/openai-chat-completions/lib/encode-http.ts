@@ -1,8 +1,10 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import {
+  jsonErrorHttpResponse,
   protocolErrorResponse,
   renderOperationErrorResponse,
+  type InboundHttpResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
 import type { Result } from '@floway-dev/pipeline';
@@ -56,8 +58,8 @@ export const openaiChatCompletionsRoutingUnavailableError = (
     code: 'responses_item_routing_unavailable',
   });
 
-export const openaiChatCompletionsPanicResponse = (error: unknown): Response =>
-  Response.json(openaiInternalErrorPayload(toInternalDebugError(error)), { status: 502 });
+export const openaiChatCompletionsPanicResponse = (error: unknown): InboundHttpResponse =>
+  jsonErrorHttpResponse(502, openaiInternalErrorPayload(toInternalDebugError(error)));
 
 export const renderOpenAIChatCompletionsError = (
   headResult: Result<HttpResponseHead, HttpTransportFailure>,

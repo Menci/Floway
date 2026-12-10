@@ -1,15 +1,15 @@
 import { Hono } from 'hono';
 
+import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
 import {
   createOpenAIResponsesEntries,
   type OpenAIResponsesEntries,
 } from '../../../../../src/data-plane/pipelines/chat/index.ts';
 import { openaiResponsesPanicResponse } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/encode-http.ts';
-import {
-  servePipelineHttp,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
+import type {
+  GatewayServices,
+  InboundHttpRequest,
+  InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';

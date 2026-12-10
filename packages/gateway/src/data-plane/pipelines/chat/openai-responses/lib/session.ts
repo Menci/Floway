@@ -6,7 +6,6 @@ import { completeOpenAIResponsesEventResource } from './response-resource.ts';
 import {
   createOpenAIResponsesHttpStore,
   expandPreviousResponseId,
-  getOpenAIResponsesWebSocketSession,
   hydrateOpenAIResponsesPayload,
   itemNotFoundError,
   previousResponseNotFoundError,
@@ -58,7 +57,6 @@ export interface ResolvedSessionInput<
   TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id' | 'store'>,
 > {
   readonly store: OpenAIResponsesStatefulStore;
-  readonly wsSession: OpenAIResponsesWebSocketSession | undefined;
   readonly hydratedPayload: TPayload;
 }
 
@@ -67,12 +65,11 @@ export const resolveSessionInput = async <
 >(
   originalPayload: TPayload,
   services: GatewayServices,
-  wsSessionId: string | undefined,
+  wsSession?: OpenAIResponsesWebSocketSession,
 ): Promise<
   | { readonly ok: true; readonly session: ResolvedSessionInput<TPayload> }
   | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
 > => {
-  const wsSession = wsSessionId === undefined ? undefined : getOpenAIResponsesWebSocketSession(wsSessionId);
   const store = wsSession !== undefined
     ? wsSession.createStore(
         services.gatewayRepo,
@@ -108,28 +105,85 @@ export const resolveSessionInput = async <
     ok: true,
     session: {
       store,
-      wsSession,
       hydratedPayload: hydrated.payload,
     },
   };
 };
 
-// Complete output items become reusable at their first `output_item.done` frame,
-// so each row commits before that frame is yielded. The response snapshot commits
-// separately before a successful terminal frame so an immediate follow-up turn
-// referencing `previous_response_id` always observes the committed snapshot.
+export interface OpenAIResponsesTurnCommitter {
+  readonly writesState: boolean;
+  observeOutputItemAdded(item: OpenAIResponsesOutputItemEx): void;
+  persistOutputItemDone(item: OpenAIResponsesOutputItemEx, outputIndex: number): Promise<void>;
+  commitNormalTerminal(response: OpenAIResponsesResultEx): Promise<void>;
+  commitInterrupted(): Promise<void>;
+}
+
+// Shared per-turn output item & snapshot committer used by both the HTTP
+// session stream wrapper and the WebSocket session state machine. Complete
+// output items become reusable at their first `output_item.done` frame, while
+// the response snapshot commits before the terminal frame (or on interrupt) so
+// an immediate follow-up `previous_response_id` observes the committed state.
+export const createOpenAIResponsesTurnCommitter = (
+  store: OpenAIResponsesStatefulStore,
+  responseId: string,
+): OpenAIResponsesTurnCommitter => {
+  const finalizedOutputIds = new Map<number, string>();
+  let sawCompactionItem = false;
+  let committedTerminal = false;
+
+  const orderedOutputIds = (): string[] =>
+    [...finalizedOutputIds]
+      .sort(([left], [right]) => left - right)
+      .map(([, id]) => id);
+
+  return {
+    writesState: store.writesState,
+    observeOutputItemAdded: item => {
+      requireMessageId(item);
+    },
+    persistOutputItemDone: async (item, outputIndex) => {
+      requireMessageId(item);
+      if (!store.writesState) return;
+      if (isOpenAIResponsesCompactionItem(item)) sawCompactionItem = true;
+      if (finalizedOutputIds.has(outputIndex)) return;
+      const row = await finalizedRowForItem(store.apiKeyId, item);
+      await store.persistOutputItem(row);
+      finalizedOutputIds.set(outputIndex, row.id);
+    },
+    commitNormalTerminal: async response => {
+      response.output.forEach(requireMessageId);
+      if (!store.writesState || committedTerminal) return;
+      const finalizedIds = new Set(finalizedOutputIds.values());
+      response.output.forEach((outputItem, outputIndex) => {
+        const id = openaiResponsesItemId(outputItem);
+        if ((id === null || !finalizedIds.has(id)) && !finalizedOutputIds.has(outputIndex)) {
+          throw new TypeError(
+            `OpenAI Responses terminal output_index ${outputIndex} arrived before output_item.done`,
+          );
+        }
+      });
+      committedTerminal = true;
+      await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds());
+    },
+    commitInterrupted: async () => {
+      if (!store.writesState || committedTerminal) return;
+      committedTerminal = true;
+      await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds());
+    },
+  };
+};
+
 export const wrapOpenAIResponsesSessionOutputStream = <S>(
   scope: StageScope<S>,
   source: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;
-    readonly wsSession: OpenAIResponsesWebSocketSession | undefined;
     readonly responseId: string;
     readonly originalRequest: CanonicalOpenAIResponsesPayload;
     readonly createdAt: number;
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
-  const { store, wsSession, responseId, originalRequest, createdAt } = options;
+  const { store, responseId, originalRequest, createdAt } = options;
   const resourceSources = {
     request: originalRequest,
     createdAt,
@@ -138,33 +192,8 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
 
   return transformStream(scope, source, reader =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
-      const finalizedOutputIds = new Map<number, string>();
-      let sawCompactionItem = false;
-      let committedTerminal = false;
+      const committer = createOpenAIResponsesTurnCommitter(store, responseId);
       let sawTerminal = false;
-
-      const orderedOutputIds = (): string[] =>
-        [...finalizedOutputIds]
-          .sort(([left], [right]) => left - right)
-          .map(([, id]) => id);
-
-      if (wsSession !== undefined && store.writesState) {
-        wsSession.registerTurnCommit(responseId, async () => {
-          if (committedTerminal) return;
-          committedTerminal = true;
-          await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds());
-        });
-      }
-
-      const persistFinalizedItem = async (
-        item: OpenAIResponsesOutputItemEx,
-        outputIndex: number,
-      ): Promise<void> => {
-        if (finalizedOutputIds.has(outputIndex)) return;
-        const row = await finalizedRowForItem(store.apiKeyId, item);
-        await store.persistOutputItem(row);
-        finalizedOutputIds.set(outputIndex, row.id);
-      };
 
       const withResponseId = (response: OpenAIResponsesResultEx): OpenAIResponsesResultEx => ({
         ...response,
@@ -194,37 +223,19 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
           }
 
           if (event.type === 'response.output_item.added') {
-            requireMessageId(event.item);
+            committer.observeOutputItemAdded(event.item);
             yield item;
             continue;
           }
 
           if (event.type === 'response.output_item.done') {
-            requireMessageId(event.item);
-            if (store.writesState) {
-              if (isOpenAIResponsesCompactionItem(event.item)) sawCompactionItem = true;
-              await persistFinalizedItem(event.item, event.output_index);
-            }
+            await committer.persistOutputItemDone(event.item, event.output_index);
             yield item;
             continue;
           }
 
           if (event.type === 'response.completed' || event.type === 'response.incomplete') {
-            event.response.output.forEach(requireMessageId);
-            if (store.writesState && !committedTerminal) {
-              const finalizedIds = new Set(finalizedOutputIds.values());
-              event.response.output.forEach((outputItem, outputIndex) => {
-                const id = openaiResponsesItemId(outputItem);
-                if ((id === null || !finalizedIds.has(id)) && !finalizedOutputIds.has(outputIndex)) {
-                  throw new TypeError(
-                    `OpenAI Responses terminal output_index ${outputIndex} arrived before output_item.done`,
-                  );
-                }
-              });
-              committedTerminal = true;
-              await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds());
-              wsSession?.clearTurnCommit(responseId);
-            }
+            await committer.commitNormalTerminal(event.response);
             sawTerminal = true;
             yield ok(emitCompletedResource({ ...event, response: withResponseId(event.response) }));
             // Keep draining `reader` to native `{ done: true }` so egress metering

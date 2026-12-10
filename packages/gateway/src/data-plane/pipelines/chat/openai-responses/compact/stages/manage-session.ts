@@ -38,7 +38,7 @@ export const manageOpenAIResponsesCompactSessionStage = defineStep({
   },
   execute: async (req, scope) => {
     const originalPayload = req.payload;
-    const resolved = await resolveSessionInput(originalPayload, scope.services, undefined);
+    const resolved = await resolveSessionInput(originalPayload, scope.services);
     if (!resolved.ok) {
       return resolved.outcome;
     }

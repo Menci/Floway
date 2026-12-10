@@ -1,4 +1,4 @@
-import type { GatewayAuth, GatewayServices } from './services.ts';
+import type { GatewayAuth, GatewayServices, GatewayWebSocketServices } from './services.ts';
 import type { UsageQuantities } from '../../../repo/types.ts';
 import type { TelemetryModelIdentity } from '../../shared/telemetry/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
@@ -8,6 +8,7 @@ import {
   type HttpHeaders,
   type Result,
   type Space,
+  type Stream,
 } from '@floway-dev/pipeline';
 import type {
   AliasRules,
@@ -20,11 +21,12 @@ import type {
   HttpTransportFailure,
   OperationResponse,
   ProtocolOp,
+  ProtocolOpMap,
   UpstreamModel,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export type { GatewayAuth, GatewayServices };
+export type { GatewayAuth, GatewayServices, GatewayWebSocketServices };
 
 export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;
@@ -47,6 +49,24 @@ export interface InboundHttpResponse {
   'inbound.http.body': HttpResponseBody<SseWritableFrame>;
 }
 
+// Protocol-agnostic RFC 6455 WebSocket message payload (text or binary).
+export type WebSocketMessage =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'binary'; readonly bytes: Uint8Array };
+
+// Full-duplex WebSocket connection boundary: one upgrade maps to one pipeline
+// run whose request and response share the same `inbound.ws.messages` stream
+// shape alongside the HTTP upgrade handshake metadata.
+export interface InboundWebSocketRequest {
+  'inbound.http.url': string;
+  'inbound.http.headers': HttpHeaders;
+  'inbound.ws.messages': Stream<WebSocketMessage>;
+}
+
+export interface InboundWebSocketResponse {
+  'inbound.ws.messages': Stream<WebSocketMessage>;
+}
+
 export interface GatewayRequest extends InboundHttpRequest {
   stream: boolean;
   modelId: string;
@@ -62,6 +82,10 @@ export interface GatewayResponse extends InboundHttpResponse {
   usageEntries: readonly UsageEntry[];
 }
 
+export type GatewayCoreRequest<Op extends ProtocolOp> =
+  Pick<GatewayRequest, 'inbound.http.headers' | 'modelId'>
+  & ProtocolOpMap[Op]['request'];
+
 export type GatewayCoreOutput<Op extends ProtocolOp> =
   Pick<OperationResponse<Op>, 'outbound.http.head' | 'response'>;
 
@@ -75,6 +99,14 @@ export type GatewayCoreOutput<Op extends ProtocolOp> =
 export const gatewaySpace: Space<GatewayRequest, GatewayResponse, GatewayServices> =
   defineSpace<GatewayRequest, GatewayResponse, GatewayServices>();
 
+// Connection-scoped WebSocket vocabulary: HTTP upgrade URL/headers plus
+// bidirectional `inbound.ws.messages` stream with `GatewayWebSocketServices`.
+export const gatewayWebSocketSpace: Space<
+  InboundWebSocketRequest,
+  InboundWebSocketResponse,
+  GatewayWebSocketServices
+> = defineSpace<InboundWebSocketRequest, InboundWebSocketResponse, GatewayWebSocketServices>();
+
 export const INBOUND_HTTP_REQUEST = {
   'inbound.http.url': required,
   'inbound.http.method': required,
@@ -85,6 +117,16 @@ export const INBOUND_HTTP_REQUEST = {
 export const INBOUND_HTTP_RESPONSE = {
   'inbound.http.head': required,
   'inbound.http.body': required,
+} as const;
+
+export const INBOUND_WS_REQUEST = {
+  'inbound.http.url': required,
+  'inbound.http.headers': required,
+  'inbound.ws.messages': required,
+} as const;
+
+export const INBOUND_WS_RESPONSE = {
+  'inbound.ws.messages': required,
 } as const;
 
 export const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {

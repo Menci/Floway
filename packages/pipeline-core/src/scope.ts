@@ -30,6 +30,7 @@ export interface Scope {
     request: NoInfer<Req>,
     services: NoInfer<S>,
   ) => Promise<Res>;
+  readonly createResource: <T>(init: ResourceInit<T, Scope>) => Resource<T>;
 }
 
 export interface HostScope extends Scope {
@@ -41,7 +42,7 @@ export interface HostScope extends Scope {
 // post-stream persistence so async side effects stay co-located with the
 // stage that observes completion.
 export type StageScope<S = unknown, Next = never, To = never> =
-  Scope
+  Omit<Scope, 'createResource'>
   & {
     readonly services: S;
     readonly log: Logger;

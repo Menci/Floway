@@ -80,7 +80,7 @@ const createOpenAIChatCompletionsBodyStages = (peerBodies: ChatPeerBodies) => {
 
 export interface OpenAIChatCompletionsEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => Response;
+  readonly panicResponse: (error: unknown) => InboundHttpResponse;
 }
 
 export const assembleOpenAIChatCompletions = (peerBodies: ChatPeerBodies): {

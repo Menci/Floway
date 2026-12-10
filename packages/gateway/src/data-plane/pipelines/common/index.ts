@@ -1,4 +1,8 @@
 export {
+  createAsyncMessageQueue,
+  type AsyncMessageQueue,
+} from './lib/async-queue.ts';
+export {
   filterResponseHeaders,
   protocolErrorResponse,
   renderOperationErrorResponse,
@@ -15,15 +19,12 @@ export {
   operationStreamErrorToError,
   sseHttpBody,
   sseResponseHeaders,
+  waitForStreamStepOrKeepAlive,
   wrapNonJsonApiError,
   wrapSseStream,
   type SseStreamHandlers,
+  type StreamStepOrKeepAlive,
 } from './lib/http-encode.ts';
-export {
-  servePipelineHttp,
-  stripFlowayAuthHeaders,
-  type ServePipelineHttpOptions,
-} from './lib/http-host.ts';
 export {
   performanceTelemetry,
   recordScalarMetering,
@@ -47,16 +48,24 @@ export {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
+  gatewayWebSocketSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  INBOUND_WS_REQUEST,
+  INBOUND_WS_RESPONSE,
   type GatewayAuth,
   type GatewayCoreOutput,
+  type GatewayCoreRequest,
   type GatewayRequest,
   type GatewayResponse,
   type GatewayServices,
+  type GatewayWebSocketServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
+  type InboundWebSocketRequest,
+  type InboundWebSocketResponse,
   type UsageEntry,
+  type WebSocketMessage,
 } from './space.ts';
 export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
@@ -73,3 +82,13 @@ export {
   type ResolveCandidatesStageOptions,
 } from './stages/resolve-candidates.ts';
 export { runFailoverStage } from './stages/run-failover.ts';
+export {
+  createWebSocketSessionStage,
+  webSocketMessageBytes,
+  webSocketMessageText,
+  wsBinaryMessage,
+  wsTextMessage,
+  type WebSocketSessionContext,
+  type WebSocketSessionHandler,
+  type WebSocketSessionStageOptions,
+} from './stages/websocket-session.ts';

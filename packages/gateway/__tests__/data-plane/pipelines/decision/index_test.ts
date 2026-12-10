@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { servePipelineHttp } from '../../../../src/data-plane/pipelines/common/lib/http-host.ts';
+import { servePipelineHttp } from '../../../../src/data-plane/hosts/http.ts';
 import { createDecisionEntry } from '../../../../src/data-plane/pipelines/decision/index.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';

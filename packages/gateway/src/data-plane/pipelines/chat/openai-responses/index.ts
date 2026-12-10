@@ -11,7 +11,6 @@ import {
 } from './lib/encode-http.ts';
 import { openaiResponsesTarget } from './lib/shape.ts';
 import { billableUsageFromOpenAIResponsesEvent } from './lib/usage.ts';
-import { openaiResponsesSessionSpace } from './space.ts';
 import { applyOpenAIResponsesAliasRulesStage } from './stages/apply-alias-rules.ts';
 import { applyOpenAIResponsesRoleCompatibilityStage } from './stages/apply-role-compatibility.ts';
 import { disableOpenAIResponsesReasoningOnForcedToolChoiceStage } from './stages/disable-reasoning-on-forced-tool-choice.ts';
@@ -36,16 +35,16 @@ import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-stan
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripOpenAIResponsesPromptCacheKeyStage } from './stages/strip-prompt-cache-key.ts';
 import {
-  OPENAI_RESPONSES_WEBSOCKET_REQUEST,
+  createOpenAIResponsesWebSocketEntry,
   type OpenAIResponsesWebSocketEntry,
 } from './websocket/index.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from './websocket/stages/answer-websocket-warmup.ts';
-import { manageOpenAIResponsesWebSocketSessionStage } from './websocket/stages/manage-session.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -79,7 +78,7 @@ export interface OpenAIResponsesEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly compact: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly webSocket: OpenAIResponsesWebSocketEntry;
-  readonly panicResponse: (error: unknown) => Response;
+  readonly panicResponse: (error: unknown) => InboundHttpResponse;
 }
 
 const createOpenAIResponsesRoutingStages = (namePrefix?: string) => [
@@ -210,17 +209,12 @@ export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies): {
     ],
   });
 
-  const webSocket = compose({
-    name: 'gateway:openai-responses-websocket',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.openaiResponses,
-      openaiResponsesSessionSpace,
-    ],
-    request: OPENAI_RESPONSES_WEBSOCKET_REQUEST,
+  const webSocketTurn = compose({
+    name: 'gateway:openai-responses-websocket:turn',
+    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
+    request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      manageOpenAIResponsesWebSocketSessionStage,
       ...createOpenAIResponsesRoutingStages('gateway:openai-responses-websocket'),
       answerOpenAIResponsesWebSocketWarmupStage,
       ...bodyStages,
@@ -234,7 +228,7 @@ export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies): {
     compileEntries: () => ({
       generate: compile(generate),
       compact: compile(compact),
-      webSocket: compile(webSocket),
+      webSocket: createOpenAIResponsesWebSocketEntry(compile(webSocketTurn)),
       panicResponse: openaiResponsesPanicResponse,
     }),
   };

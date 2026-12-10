@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { servePipelineHttp } from '../../../../../src/data-plane/pipelines/common/lib/http-host.ts';
+import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
 import {
   createAlphaSearchEntry,
   createAlphaSearchSubRequestEntry,

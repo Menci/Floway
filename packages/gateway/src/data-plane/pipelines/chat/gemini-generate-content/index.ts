@@ -90,7 +90,7 @@ export interface GeminiGenerateContentEntries {
   readonly action: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly countTokens: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => Response;
+  readonly panicResponse: (error: unknown) => InboundHttpResponse;
 }
 
 export const assembleGeminiGenerateContent = (peerBodies: ChatPeerBodies): {

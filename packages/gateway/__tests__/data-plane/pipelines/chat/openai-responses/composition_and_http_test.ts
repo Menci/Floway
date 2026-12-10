@@ -141,8 +141,11 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     expect(missingModel.response.status).toBe(404);
 
     const panicResp = openaiResponsesPanicResponse(new Error('boom'));
-    expect(panicResp.status).toBe(502);
-    const panicBody = await panicResp.json() as { error: { type: string; message: string; provider_specific_fields?: unknown } };
+    expect(panicResp['inbound.http.head'].status).toBe(502);
+    expect(panicResp['inbound.http.body'].kind).toBe('json');
+    const panicBody = (panicResp['inbound.http.body'] as { readonly kind: 'json'; readonly value: unknown }).value as {
+      error: { type: string; message: string; provider_specific_fields?: unknown };
+    };
     expect(panicBody.error.type).toBe('internal_error');
     expect(panicBody.error.message).toContain('boom');
     expect(panicBody.error.provider_specific_fields).toBeDefined();

@@ -345,7 +345,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     expect(logs.some(entry => entry.level === 'error')).toBe(true);
 
     const panicResp = entries.panicResponse(new RangeError('exclusive mismatch'));
-    expect(panicResp.status).toBe(502);
+    expect(panicResp['inbound.http.head'].status).toBe(502);
   });
 
   it('applies vendor normalizers (DeepSeek, Qwen, Mistral), role compatibility, prompt_cache_key strip, and affinity round-trip', async () => {

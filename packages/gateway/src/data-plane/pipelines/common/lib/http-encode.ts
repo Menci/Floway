@@ -114,15 +114,16 @@ export const jsonResponseHeaders = (head: HttpResponseHead | null): HttpHeaders 
     : setHeader(filtered, 'content-type', 'application/json');
 };
 
-type NextStepRace<TEvent> =
-  | { readonly kind: 'step'; readonly step: IteratorResult<Result<TEvent, OperationStreamError>> }
+export type StreamStepOrKeepAlive<TEvent, TError = OperationStreamError> =
+  | { readonly kind: 'step'; readonly step: IteratorResult<Result<TEvent, TError>> }
   | { readonly kind: 'keepalive' }
   | { readonly kind: 'aborted' };
 
-const waitForStepOrKeepAlive = <TEvent>(
-  pending: Promise<IteratorResult<Result<TEvent, OperationStreamError>>>,
+export const waitForStreamStepOrKeepAlive = <TEvent, TError = OperationStreamError>(
+  pending: Promise<IteratorResult<Result<TEvent, TError>>>,
   signal: AbortSignal,
-): Promise<NextStepRace<TEvent>> => new Promise((resolve, reject) => {
+  intervalMs = DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+): Promise<StreamStepOrKeepAlive<TEvent, TError>> => new Promise((resolve, reject) => {
   if (signal.aborted) {
     resolve({ kind: 'aborted' });
     return;
@@ -149,7 +150,7 @@ const waitForStepOrKeepAlive = <TEvent>(
     settled = true;
     cleanup();
     resolve({ kind: 'keepalive' });
-  }, DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+  }, intervalMs);
 
   pending.then(
     step => {
@@ -203,7 +204,7 @@ export const wrapSseStream = <TEvent>(
         try {
           while (true) {
             pending ??= reader.next();
-            const raced = await waitForStepOrKeepAlive(pending, signal);
+            const raced = await waitForStreamStepOrKeepAlive(pending, signal);
             if (raced.kind === 'keepalive') {
               if (!signal.aborted) yield ok(handlers.keepAliveFrame);
               continue;

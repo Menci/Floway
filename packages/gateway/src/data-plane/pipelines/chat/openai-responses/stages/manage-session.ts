@@ -45,7 +45,7 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
   },
   execute: async (req, scope) => {
     const originalPayload = req.payload;
-    const resolved = await resolveSessionInput(originalPayload, scope.services, undefined);
+    const resolved = await resolveSessionInput(originalPayload, scope.services);
     if (!resolved.ok) {
       return resolved.outcome;
     }
@@ -58,7 +58,6 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
 
     const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
       store: resolved.session.store,
-      wsSession: undefined,
       responseId: createOpenAIResponsesResponseId(),
       originalRequest: originalPayload,
       createdAt: Math.floor(scope.services.startedAt / 1000),

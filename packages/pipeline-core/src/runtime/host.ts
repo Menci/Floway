@@ -46,33 +46,71 @@ interface RunContext {
   readonly services: unknown;
 }
 
-const makeScopeMethods = (state: ScopeState): Scope => ({
-  signal: state.signal,
-  open: <T>(resource: Resource<T>): T => {
-    assertScopeOpen(state, 'open');
-    return openResource(state, resource);
-  },
-  discard: resource => {
-    assertScopeOpen(state, 'discard');
-    const internal = getResourceInternal(resource);
-    if (internal === undefined) {
-      throw new Error('Invalid Resource passed to discard');
+const makeCreateResource = <TChildScope>(
+  state: ScopeState,
+  createChildScope: () => { scope: TChildScope; state: ScopeState; lifecycle: ChildScopeLifecycle },
+) => <T>(init: ResourceInit<T, TChildScope>): Resource<T> => {
+  assertScopeOpen(state, 'createResource');
+  const toMove: ResourceInternal[] = [];
+  if (init.move !== undefined && init.move.length > 0) {
+    const seen = new Set<ResourceInternal>();
+    for (const item of init.move) {
+      const internal = getResourceInternal(item);
+      if (internal === undefined) throw new Error('Invalid Resource passed to createResource move');
+      if (internal.owner !== state || internal.state !== 'unopened' || seen.has(internal)) {
+        throw new Error('Cannot move Resource: holder does not own unopened custody');
+      }
+      seen.add(internal);
+      toMove.push(internal);
     }
-    discardResource(state, internal, true);
-  },
-  cancel: call => {
-    assertScopeOpen(state, 'cancel');
-    const record = state.activeCalls.get(call);
-    if (record === undefined) {
-      throw new Error('Invalid or already-cancelled call passed to cancel');
-    }
-    cancelCallRecord(state, call, record);
-  },
-  run: (pipeline, request, services) => {
-    assertScopeOpen(state, 'run');
-    return startCompiledRun(state, pipeline, request, services);
-  },
-});
+  }
+  const { scope, state: childState, lifecycle } = createChildScope();
+  for (const internal of toMove) transferResourceOwnership(state, childState, internal);
+  return createResource(state, init.setup, scope, lifecycle);
+};
+
+const makeScopeMethods = (state: ScopeState): Scope => {
+  const createPlainChildScope = (): { scope: Scope; state: ScopeState; lifecycle: ChildScopeLifecycle } => {
+    const childState = createScopeState(state.assertions, state.signal, state.submitBackground, state.onLog);
+    return {
+      scope: makeScopeMethods(childState),
+      state: childState,
+      lifecycle: {
+        checkNormalExit: () => checkChildNormalExit(childState),
+        cleanupAbnormalExit: () => cleanupScopeAbnormalExit(childState),
+      },
+    };
+  };
+
+  return {
+    signal: state.signal,
+    open: <T>(resource: Resource<T>): T => {
+      assertScopeOpen(state, 'open');
+      return openResource(state, resource);
+    },
+    discard: resource => {
+      assertScopeOpen(state, 'discard');
+      const internal = getResourceInternal(resource);
+      if (internal === undefined) {
+        throw new Error('Invalid Resource passed to discard');
+      }
+      discardResource(state, internal, true);
+    },
+    cancel: call => {
+      assertScopeOpen(state, 'cancel');
+      const record = state.activeCalls.get(call);
+      if (record === undefined) {
+        throw new Error('Invalid or already-cancelled call passed to cancel');
+      }
+      cancelCallRecord(state, call, record);
+    },
+    run: (pipeline, request, services) => {
+      assertScopeOpen(state, 'run');
+      return startCompiledRun(state, pipeline, request, services);
+    },
+    createResource: makeCreateResource(state, createPlainChildScope),
+  };
+};
 
 const buildStageScope = (
   state: ScopeState,
@@ -103,25 +141,7 @@ const buildStageScope = (
       state.submitBackground(work, 'detached-worker');
       armed = true;
     },
-    createResource: <T>(init: ResourceInit<T>): Resource<T> => {
-      assertScopeOpen(state, 'createResource');
-      const toMove: ResourceInternal[] = [];
-      if (init.move !== undefined && init.move.length > 0) {
-        const seen = new Set<ResourceInternal>();
-        for (const item of init.move) {
-          const internal = getResourceInternal(item);
-          if (internal === undefined) throw new Error('Invalid Resource passed to createResource move');
-          if (internal.owner !== state || internal.state !== 'unopened' || seen.has(internal)) {
-            throw new Error('Cannot move Resource: holder does not own unopened custody');
-          }
-          seen.add(internal);
-          toMove.push(internal);
-        }
-      }
-      const { scope, state: childState, lifecycle } = createChildScope();
-      for (const internal of toMove) transferResourceOwnership(state, childState, internal);
-      return createResource(state, init.setup, scope, lifecycle);
-    },
+    createResource: makeCreateResource(state, createChildScope),
   };
 
   if (continuation !== null) {

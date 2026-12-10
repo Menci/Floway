@@ -1,5 +1,9 @@
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
-import { protocolErrorResponse } from '../../../common/index.ts';
+import {
+  jsonErrorHttpResponse,
+  protocolErrorResponse,
+  type InboundHttpResponse,
+} from '../../../common/index.ts';
 import {
   isJsonObject,
   openaiErrorBody,
@@ -60,8 +64,8 @@ export const internalOpenAIResponsesErrorPayload = (error: unknown): OpenAIError
   };
 };
 
-export const openaiResponsesPanicResponse = (error: unknown): Response =>
-  Response.json(internalOpenAIResponsesErrorPayload(error), { status: 502 });
+export const openaiResponsesPanicResponse = (error: unknown): InboundHttpResponse =>
+  jsonErrorHttpResponse(502, internalOpenAIResponsesErrorPayload(error));
 
 export interface OpenAIResponsesInputErrorDetails {
   readonly message: string;

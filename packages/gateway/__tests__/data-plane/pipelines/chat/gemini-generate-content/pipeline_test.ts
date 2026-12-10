@@ -313,9 +313,12 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     // Pre-header panic response -> HTTP 500 Google RPC
     const panicResp = entries.panicResponse(new Error('gemini pre-header panic'));
-    expect(panicResp.status).toBe(500);
-    expect(await panicResp.json()).toMatchObject({
-      error: { code: 500, status: 'INTERNAL', message: 'gemini pre-header panic' },
+    expect(panicResp['inbound.http.head'].status).toBe(500);
+    expect(panicResp['inbound.http.body']).toMatchObject({
+      kind: 'json',
+      value: {
+        error: { code: 500, status: 'INTERNAL', message: 'gemini pre-header panic' },
+      },
     });
 
     // models/ prefix tolerated on :generateContent + stray model stripped + usage metering (candidates + thoughts, cached split)

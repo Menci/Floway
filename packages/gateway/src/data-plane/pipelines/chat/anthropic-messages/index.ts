@@ -92,7 +92,7 @@ const createAnthropicMessagesBodyStages = (peerBodies: ChatPeerBodies) => {
 export interface AnthropicMessagesEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly countTokens: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => Response;
+  readonly panicResponse: (error: unknown) => InboundHttpResponse;
 }
 
 export const assembleAnthropicMessages = (peerBodies: ChatPeerBodies): {

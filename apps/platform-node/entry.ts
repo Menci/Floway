@@ -9,8 +9,8 @@ import {
   createApp,
   initBackgroundSchedulerResolver,
   initGatewayRuntimeBindingsResolver,
-  initOpenAIResponsesWebSocketUpgradeResolver,
   initRepo,
+  initWebSocketUpgradeResolver,
   runScheduledMaintenance,
   SqlRepo,
   type GatewayRuntimeBindings,
@@ -25,7 +25,7 @@ initBackgroundSchedulerResolver(_c => promise => {
   promise.catch(err => console.error('[background]', err));
 });
 
-initOpenAIResponsesWebSocketUpgradeResolver((c, events) =>
+initWebSocketUpgradeResolver((c, events) =>
   upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) }));
 
 const platform = bootstrapNodePlatform();

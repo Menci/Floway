@@ -736,4 +736,85 @@ describe('Floway Stream and StreamReader semantics', () => {
     expect(leafSawAborted).toBe(true);
     expect(leafFinallyRan).toBe(true);
   });
+
+  it('transfers a host-created inbound Stream into host.run() and supports producer.run()/cancel() across the connection lifecycle', async () => {
+    const connSpace = defineSpace<
+      { readonly messages: Stream<string> },
+      { readonly messages: Stream<string> }
+    >();
+    const turnSpace = defineSpace<
+      { readonly prompt: string },
+      { readonly reply: Stream<string> }
+    >();
+
+    const turnPipeline = compile(compose({
+      name: 'ws-turn',
+      spaces: [turnSpace],
+      request: { prompt: required },
+      response: { reply: required },
+      stages: [defineTerminal({
+        name: 'echo-turn',
+        request: { prompt: required<string>() },
+        response: { reply: required<Stream<string>>() },
+        execute: async (req, scope) => ({
+          reply: createStream(scope, async function* () {
+            yield ok(`reply:${req.prompt}`);
+          }),
+        }),
+      })],
+    }));
+
+    const connPipeline = compile(compose({
+      name: 'ws-conn',
+      spaces: [connSpace],
+      request: { messages: required },
+      response: { messages: required },
+      stages: [defineTerminal({
+        name: 'ws-loop',
+        request: { messages: required<Stream<string>>() },
+        response: { messages: required<Stream<string>>() },
+        execute: async (req, scope) => ({
+          messages: transformStream(scope, req.messages, (reader, producer) => (async function* () {
+            try {
+              for await (const item of reader) {
+                if (!item.ok) return;
+                const turnCall = producer.run(turnPipeline, { prompt: item.value }, {});
+                try {
+                  const turnRes = await turnCall;
+                  for await (const reply of producer.open(turnRes.reply)) {
+                    yield reply;
+                  }
+                } finally {
+                  producer.cancel(turnCall);
+                }
+              }
+            } finally {
+              reader.discard();
+            }
+          })()),
+        }),
+      })],
+    }));
+
+    const bg: Promise<unknown>[] = [];
+    const host = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: p => { bg.push(p); },
+    });
+    const inbound = createStream(host, async function* () {
+      yield ok('hello');
+      yield ok('world');
+    });
+    const call = host.run(connPipeline, { messages: inbound }, {});
+    const res = await call;
+    const out: string[] = [];
+    for await (const item of host.open(res.messages)) {
+      if (item.ok) out.push(item.value);
+    }
+    host.cancel(call);
+    host.close();
+    await Promise.all(bg);
+
+    expect(out).toEqual(['reply:hello', 'reply:world']);
+  });
 });

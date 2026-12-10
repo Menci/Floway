@@ -1,29 +1,31 @@
 import type { Hono } from 'hono';
 
 import { mountCodexRoutes } from './codex/routes.ts';
+import { servePipelineHttp } from './hosts/http.ts';
+import { servePipelineWebSocket } from './hosts/websocket.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
 import { serveModels } from './models/http.ts';
-import { createOpenAIResponsesWebSocketHandler } from './pipelines/chat/openai-responses/websocket/index.ts';
+import {
+  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+} from './pipelines/chat/openai-responses/lib/items.ts';
 import type {
   GatewayServices,
   InboundHttpRequest,
   InboundHttpResponse,
 } from './pipelines/common/index.ts';
-import { servePipelineHttp } from './pipelines/common/index.ts';
 import { createDataPlanePipelines } from './pipelines/index.ts';
 import { mountPublicRoute } from './public-route.ts';
 import type { AuthedContext, AuthVars } from '../middleware/auth.ts';
 import type { CompiledPipeline } from '@floway-dev/pipeline';
 import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
 
-export { initOpenAIResponsesWebSocketUpgradeResolver } from './pipelines/chat/openai-responses/websocket/index.ts';
-
 export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   const pipelines = createDataPlanePipelines();
 
   const httpRoute = (
     entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
-    panicResponse?: (error: unknown) => Response,
+    panicResponse?: (error: unknown) => InboundHttpResponse,
   ) => (c: AuthedContext) => servePipelineHttp(c, {
     entry,
     ...(panicResponse !== undefined ? { panicResponse } : {}),
@@ -38,7 +40,10 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
     pipelines.openaiResponses.compact,
     pipelines.openaiResponses.panicResponse,
   );
-  const openaiResponsesWebSocketHandler = createOpenAIResponsesWebSocketHandler(pipelines.openaiResponses.webSocket);
+  const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
+    entry: pipelines.openaiResponses.webSocket,
+    upgradeHeaders: [[OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]],
+  });
   const openaiImagesGenerationsHandler = httpRoute(pipelines.openaiImagesGenerations);
   const openaiImagesEditsHandler = httpRoute(pipelines.openaiImagesEdits);
 

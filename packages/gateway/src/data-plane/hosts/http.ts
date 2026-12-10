@@ -1,23 +1,25 @@
-import { filterResponseHeaders } from './errors.ts';
-import { parseHttpRequestBody, serializeBufferedHttpResponseBody } from './http-body.ts';
-import { DumpAccumulator } from '../../../../dump/accumulator.ts';
+import { parseHttpRequestBody, readRequestBody } from './http-request.ts';
+import { DumpAccumulator } from '../../dump/accumulator.ts';
 import {
   apiKeyFromContext,
   effectiveUpstreamIdsFromContext,
   userFromContext,
   type AuthedContext,
-} from '../../../../middleware/auth.ts';
-import { backgroundSchedulerFromContext } from '../../../../runtime/background.ts';
-import { gatewayRuntimeBindingsFromContext } from '../../../../runtime/bindings.ts';
-import { getRuntimeLocation } from '../../../../runtime/runtime-info.ts';
-import { toInternalDebugError } from '../../../shared/internal-error.ts';
-import { readRequestBody } from '../../../shared/request-body.ts';
+} from '../../middleware/auth.ts';
+import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
+import { gatewayRuntimeBindingsFromContext } from '../../runtime/bindings.ts';
+import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import {
   createGatewayServices,
+  filterResponseHeaders,
+  jsonErrorHttpResponse,
   type GatewayAuth,
   type GatewayServices,
-} from '../services.ts';
-import type { InboundHttpRequest, InboundHttpResponse } from '../space.ts';
+  type InboundHttpRequest,
+  type InboundHttpResponse,
+} from '../pipelines/common/index.ts';
+import { serializeBufferedHttpResponseBody } from '../pipelines/common/lib/http-body.ts';
+import { toInternalDebugError } from '../shared/internal-error.ts';
 import { isAbortError } from '@floway-dev/http';
 import {
   createHostScope,
@@ -45,6 +47,12 @@ const FLOWAY_AUTH_HEADER_SET: ReadonlySet<string> = new Set(FLOWAY_AUTH_HEADERS)
 export const stripFlowayAuthHeaders = (headers: HttpHeaders): HttpHeaders =>
   filterHeaders(headers, name => !FLOWAY_AUTH_HEADER_SET.has(name.toLowerCase()));
 
+export const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
+  const pairs: Array<[string, string]> = [];
+  headers.forEach((value, name) => { pairs.push([name, value]); });
+  return pairs;
+};
+
 // HTTP status codes that prohibit a response body (RFC 9110 §6.4.1).
 // Enforced once at the HTTP host boundary.
 const allowsBody = (status: number): boolean =>
@@ -52,17 +60,11 @@ const allowsBody = (status: number): boolean =>
 
 export interface ServePipelineHttpOptions {
   readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse?: (error: unknown) => Response;
+  readonly panicResponse?: (error: unknown) => InboundHttpResponse;
 }
 
-const defaultPanicResponse = (error: unknown): Response =>
-  Response.json({ error: toInternalDebugError(error) }, { status: 502 });
-
-const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
-  const pairs: Array<[string, string]> = [];
-  headers.forEach((value, name) => { pairs.push([name, value]); });
-  return pairs;
-};
+const defaultPanicResponse = (error: unknown): InboundHttpResponse =>
+  jsonErrorHttpResponse(502, { error: toInternalDebugError(error) });
 
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
   if (totalBytes === 0) return new Uint8Array(0);
@@ -171,28 +173,40 @@ export const servePipelineHttp = async (
       return new Response(null, { status: 499 });
     }
 
-    const response = (options.panicResponse ?? defaultPanicResponse)(error);
-    if (error instanceof UpstreamContractError && error.headers !== undefined) {
-      const safeHeaders = headersToPlainEntries(filterResponseHeaders(error.headers, { stripContentType: true }));
-      for (const [name, value] of safeHeaders) {
-        response.headers.append(name, value);
-      }
+    const panicRes = (options.panicResponse ?? defaultPanicResponse)(error);
+    const panicHead = panicRes['inbound.http.head'];
+    const panicBody = panicRes['inbound.http.body'];
+    if (panicBody.kind === 'sse') {
+      throw new Error('panicResponse must return a buffered InboundHttpResponse');
     }
+
+    const panicHeaders = headersToPlainEntries(panicHead.headers);
+    if (error instanceof UpstreamContractError && error.headers !== undefined) {
+      panicHeaders.push(
+        ...headersToPlainEntries(filterResponseHeaders(error.headers, { stripContentType: true })),
+      );
+    }
+    const allowedBytes = allowsBody(panicHead.status)
+      ? serializeBufferedHttpResponseBody(panicBody)
+      : null;
+
     if (dump !== null) {
       dump.failed(error);
-      const responseBytes = response.body === null
-        ? new Uint8Array(0)
-        : new Uint8Array(await response.clone().arrayBuffer());
+      const capturedBytes = allowedBytes ?? new Uint8Array(0);
       submitDumpWrite(dump, {
-        status: response.status,
-        headers: webHeaderPairs(response.headers),
+        status: panicHead.status,
+        headers: panicHeaders,
         rawCaptured: true,
-        bytes: responseBytes,
-        payloadBytes: responseBytes.byteLength,
+        bytes: capturedBytes,
+        payloadBytes: capturedBytes.byteLength,
         streamError: null,
       }, waitUntil);
     }
-    return response;
+
+    return new Response(allowedBytes, {
+      status: panicHead.status,
+      headers: new Headers(panicHeaders),
+    });
   }
 
   if (inboundSignal.aborted) {

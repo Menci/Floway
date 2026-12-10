@@ -519,8 +519,11 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(truncRes.bodyText).toContain('message_stop');
 
     const preHeaderPanic = entries.panicResponse(new Error('pre-header crash'));
-    expect(preHeaderPanic.status).toBe(502);
-    expect(await preHeaderPanic.json()).toMatchObject({ type: 'error', error: { message: 'pre-header crash' } });
+    expect(preHeaderPanic['inbound.http.head'].status).toBe(502);
+    expect(preHeaderPanic['inbound.http.body']).toMatchObject({
+      kind: 'json',
+      value: { type: 'error', error: { message: 'pre-header crash' } },
+    });
     await Promise.allSettled(bg);
   });
 

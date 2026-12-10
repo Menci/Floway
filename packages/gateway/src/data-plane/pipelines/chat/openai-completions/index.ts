@@ -29,7 +29,7 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export interface OpenAICompletionsEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => Response;
+  readonly panicResponse: (error: unknown) => InboundHttpResponse;
 }
 
 // OpenAI Completions is never a cross-protocol translation target, so its
