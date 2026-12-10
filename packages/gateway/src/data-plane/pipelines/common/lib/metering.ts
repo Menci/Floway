@@ -1,4 +1,5 @@
 import type { TokenUsage } from '../../../../repo/types.ts';
+import { mergeUsageQuantities } from '../../../../repo/usage-metrics.ts';
 import { persistPerformanceSample } from '../../../shared/telemetry/performance.ts';
 import type {
   PerformanceOperation,
@@ -7,7 +8,6 @@ import type {
 } from '../../../shared/telemetry/types.ts';
 import {
   recordUsage,
-  requestOnlyUsageMeasurement,
   tokenUsageMeasurement,
 } from '../../../shared/telemetry/usage.ts';
 import type {
@@ -26,16 +26,6 @@ import type {
   UpstreamSnapshot,
   UpstreamStreamEvent,
 } from '@floway-dev/upstream';
-
-const NUMERIC_TOKEN_KEYS = [
-  'input',
-  'input_cache_read',
-  'input_cache_write',
-  'input_cache_write_1h',
-  'input_image',
-  'output',
-  'output_image',
-] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
 
 export const telemetryIdentity = (
   upstream: UpstreamSnapshot,
@@ -62,25 +52,15 @@ export const performanceTelemetry = (
 export const usageEntryFromTokenUsage = (
   identity: TelemetryModelIdentity,
   usage: TokenUsage | null,
-): UsageEntry => {
-  const measurement = tokenUsageMeasurement(usage);
-  return {
-    identity,
-    quantities: measurement.quantities,
-    pricingFacts: measurement.pricingFacts,
-    dumpTokenUsage: measurement.dumpTokenUsage,
-  };
-};
+): UsageEntry => ({
+  identity,
+  ...tokenUsageMeasurement(usage),
+});
 
-export const requestOnlyUsageEntry = (identity: TelemetryModelIdentity): UsageEntry => {
-  const measurement = requestOnlyUsageMeasurement();
-  return {
-    identity,
-    quantities: measurement.quantities,
-    pricingFacts: measurement.pricingFacts,
-    dumpTokenUsage: measurement.dumpTokenUsage,
-  };
-};
+export const requestOnlyUsageEntry = (identity: TelemetryModelIdentity): UsageEntry => ({
+  identity,
+  quantities: {},
+});
 
 export interface StreamUsageCompletionStatus {
   readonly completedNormally: boolean;
@@ -122,26 +102,6 @@ export interface ScalarMeteringRecord {
   readonly finishedAt: number;
 }
 
-const mergeDumpTokenUsages = (entries: readonly UsageEntry[]): TokenUsage | null => {
-  let sawAny = false;
-  const totals: TokenUsage = {};
-  for (const entry of entries) {
-    const tokenUsage = entry.dumpTokenUsage;
-    if (tokenUsage === null) continue;
-    sawAny = true;
-    for (const key of NUMERIC_TOKEN_KEYS) {
-      const value = tokenUsage[key];
-      if (value !== undefined) {
-        totals[key] = (totals[key] ?? 0) + value;
-      }
-    }
-    if (tokenUsage.tier !== undefined) {
-      totals.tier = tokenUsage.tier;
-    }
-  }
-  return sawAny ? totals : null;
-};
-
 export const sumOutputTokens = (entries: readonly UsageEntry[]): number => {
   let total = 0;
   for (const entry of entries) {
@@ -159,7 +119,8 @@ export const emitUsageEntries = (
   const dump = scope.services.dump;
   if (dump !== null) {
     const last = entries.at(-1)!;
-    dump.success(last.identity, mergeDumpTokenUsages(entries));
+    const merged = mergeUsageQuantities(entries.map(entry => entry.quantities));
+    dump.success(last.identity, Object.keys(merged).length > 0 ? merged : null);
   }
   const keyId = scope.services.auth.apiKey.id;
   scope.detach(async services => {
@@ -167,8 +128,10 @@ export const emitUsageEntries = (
       await recordUsage(
         keyId,
         entry.identity,
-        entry.quantities,
-        entry.pricingFacts,
+        {
+          quantities: entry.quantities,
+          ...(entry.serviceTier !== undefined ? { serviceTier: entry.serviceTier } : {}),
+        },
         services.gatewayRepo,
       );
     }

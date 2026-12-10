@@ -11,6 +11,7 @@ import {
 } from './lib/encode-http.ts';
 import { openaiResponsesTarget } from './lib/shape.ts';
 import { billableUsageFromOpenAIResponsesEvent } from './lib/usage.ts';
+import { openaiResponsesSessionSpace } from './space.ts';
 import { applyOpenAIResponsesAliasRulesStage } from './stages/apply-alias-rules.ts';
 import { applyOpenAIResponsesRoleCompatibilityStage } from './stages/apply-role-compatibility.ts';
 import { disableOpenAIResponsesReasoningOnForcedToolChoiceStage } from './stages/disable-reasoning-on-forced-tool-choice.ts';
@@ -237,7 +238,11 @@ export const createOpenAIResponsesEntries = (
 
   const webSocket: OpenAIResponsesWebSocketEntry = compile(compose({
     name: 'gateway:openai-responses-websocket',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
+    spaces: [
+      gatewaySpace,
+      protocolOpSpaces.openaiResponses,
+      openaiResponsesSessionSpace,
+    ],
     request: OPENAI_RESPONSES_WEBSOCKET_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [

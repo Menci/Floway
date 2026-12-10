@@ -25,7 +25,8 @@ import { encodeBodyForWire } from './wire.ts';
 import { attemptTtftMs, type AttemptTiming } from '../data-plane/shared/attempt-timing.ts';
 import type { TelemetryModelIdentity } from '../data-plane/shared/telemetry/types.ts';
 import { getRepo } from '../repo/index.ts';
-import type { ApiKey, Repo, TokenUsage } from '../repo/types.ts';
+import type { ApiKey, Repo, UsageQuantities } from '../repo/types.ts';
+import { outputTokenQuantity, sumInputTokenQuantities } from '../repo/usage-metrics.ts';
 import { ulid } from '../shared/ulid.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import { decodeForgivingBase64, type ProtocolFrame } from '@floway-dev/protocols/common';
@@ -67,17 +68,6 @@ export interface DumpTranslationSnapshot {
 }
 
 const textEncoder = new TextEncoder();
-
-// Anthropic-style disjoint per-category counts: input excludes cache reads
-// and cache writes; sum the present ones onto the dump's single inputTokens
-// column. Missing categories stay null (not measured) instead of zero so a
-// recorded zero genuinely means "upstream said zero".
-const tokenUsageInput = (usage: TokenUsage | null): number | null => {
-  if (!usage) return null;
-  const { input, input_cache_read, input_cache_write } = usage;
-  if (input === undefined && input_cache_read === undefined && input_cache_write === undefined) return null;
-  return (input ?? 0) + (input_cache_read ?? 0) + (input_cache_write ?? 0);
-};
 
 const oneLineError = (err: unknown): string => {
   const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
@@ -236,11 +226,11 @@ export class DumpAccumulator {
     this.sentPayloadBytes += byteLength;
   }
 
-  success(identity: TelemetryModelIdentity, usage: TokenUsage | null): void {
+  success(identity: TelemetryModelIdentity, quantities: UsageQuantities | null): void {
     this.model = identity.model;
     this.upstreamId = identity.upstream;
-    this.inputTokens = tokenUsageInput(usage);
-    this.outputTokens = usage?.output ?? null;
+    this.inputTokens = quantities === null ? null : sumInputTokenQuantities(quantities);
+    this.outputTokens = quantities === null ? null : outputTokenQuantity(quantities);
   }
 
   // --- response-side: handler exit ---

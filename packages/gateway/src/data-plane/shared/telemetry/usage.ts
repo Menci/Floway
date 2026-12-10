@@ -2,11 +2,10 @@ import { currentHour } from './hour.ts';
 import type { TelemetryModelIdentity } from './types.ts';
 import { getRepo } from '../../../repo/index.ts';
 import type { Repo, TokenUsage, UsageQuantities } from '../../../repo/types.ts';
-import { tokenUsageQuantities, usageMetrics } from '../../../repo/usage-metrics.ts';
-import { priceRequest, type BillableUsage, type PricingRuntimeFacts } from '@floway-dev/protocols/common';
+import { sumInputTokenQuantities, tokenUsageQuantities, usageMetrics } from '../../../repo/usage-metrics.ts';
+import { priceRequest, type BillableUsage, type PricingContext } from '@floway-dev/protocols/common';
 
 const TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image', 'output', 'output_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
-const INPUT_TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
 
 // Drop zero / undefined token categories so a usage map only carries the metrics
 // actually billed. `tier` (a non-numeric service-tier marker) survives the
@@ -167,25 +166,26 @@ export const foldsExclusiveCacheTokens = (
 
 export interface UsageMeasurement {
   readonly quantities: UsageQuantities;
-  readonly pricingFacts: PricingRuntimeFacts;
-  // Dump frames only expose token measurements; duration counts would be
-  // mislabeled as tokens in the dump UI.
-  readonly dumpTokenUsage: TokenUsage | null;
+  readonly serviceTier?: string | null;
 }
 
 export const requestOnlyUsageMeasurement = (): UsageMeasurement => ({
   quantities: {},
-  pricingFacts: {},
-  dumpTokenUsage: null,
 });
 
 export const tokenUsageMeasurement = (usage: TokenUsage | null): UsageMeasurement => {
   const { tier, ...tokens } = usage ?? {};
-  const inputTokens = INPUT_TOKEN_USAGE_KEYS.reduce((sum, key) => sum + (tokens[key] ?? 0), 0);
   return {
     quantities: tokenUsageQuantities(tokens),
-    pricingFacts: { serviceTier: tier, inputTokens },
-    dumpTokenUsage: usage,
+    ...(tier !== undefined ? { serviceTier: tier } : {}),
+  };
+};
+
+export const pricingContextFromUsage = (measurement: UsageMeasurement): PricingContext => {
+  const inputTokens = sumInputTokenQuantities(measurement.quantities);
+  return {
+    ...(measurement.serviceTier !== undefined ? { serviceTier: measurement.serviceTier } : {}),
+    ...(inputTokens !== null ? { inputTokens } : {}),
   };
 };
 
@@ -245,12 +245,11 @@ const splitModalityCounts = (
 export const recordUsage = async (
   keyId: string,
   modelIdentity: TelemetryModelIdentity,
-  quantities: UsageQuantities,
-  pricingFacts: PricingRuntimeFacts,
+  measurement: UsageMeasurement,
   repo: Repo = getRepo(),
 ): Promise<void> => {
-  const priced = priceRequest(modelIdentity.pricing, pricingFacts);
-  const metrics = usageMetrics(quantities, priced.rates);
+  const priced = priceRequest(modelIdentity.pricing, pricingContextFromUsage(measurement));
+  const metrics = usageMetrics(measurement.quantities, priced.rates);
   await Promise.all([
     repo.usage.record({
       keyId,

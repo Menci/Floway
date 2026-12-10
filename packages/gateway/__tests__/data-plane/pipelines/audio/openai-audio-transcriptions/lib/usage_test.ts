@@ -10,8 +10,6 @@ test('audio transcription usage preserves duration seconds as a base-unit metric
     duration: 91.8,
   }), {
     quantities: { input_audio_seconds: '91' },
-    pricingFacts: {},
-    dumpTokenUsage: null,
   });
 });
 
@@ -22,16 +20,12 @@ test('audio transcription usage reads Whisper verbose JSON duration including ra
     text: 'hello',
   }), {
     quantities: { input_audio_seconds: '91.8' },
-    pricingFacts: {},
-    dumpTokenUsage: null,
   });
 
   assertEquals(
     openaiAudioTranscriptionUsageMeasurement(parseJSONWithRawNumbers('{"task":"transcribe","duration":12.0,"text":"hi"}')),
     {
       quantities: { input_audio_seconds: '12' },
-      pricingFacts: {},
-      dumpTokenUsage: null,
     },
   );
 });

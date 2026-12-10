@@ -43,12 +43,9 @@ const rerankUsageEntries = (
   if (usage.totalTokens !== undefined) {
     quantities.input_tokens = parseDecimalString(String(usage.totalTokens));
   }
-  const pricingFacts = usage.totalTokens === undefined ? {} : { inputTokens: usage.totalTokens };
   return [{
     identity,
     quantities,
-    pricingFacts,
-    dumpTokenUsage: null,
   }];
 };
 

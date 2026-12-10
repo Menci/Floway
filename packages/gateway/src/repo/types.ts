@@ -150,7 +150,7 @@ export type UsageQuantities = Partial<Record<BillingMetric, DecimalString>>;
 
 // Disjoint protocol-level token counts. Absent keys mean zero for that
 // token category. No key's count overlaps another's. `tier` is only the normalized
-// upstream observation used as a runtime pricing fact; it is projected into the
+// upstream observation used in `PricingContext`; it is projected into the
 // generic `pricingSelector` at recording time and is not persisted directly.
 export interface TokenUsage {
   input?: number;

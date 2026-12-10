@@ -1,7 +1,6 @@
 import type { UsageQuantities } from '../../../../../repo/types.ts';
 import {
   requestOnlyUsageMeasurement,
-  tokenUsage,
   type UsageMeasurement,
 } from '../../../../shared/telemetry/usage.ts';
 import { isRawNumber, parseDecimalString, readFiniteJsonNumber } from '@floway-dev/protocols/common';
@@ -23,8 +22,6 @@ const audioDurationMeasurement = (seconds: unknown, label: string): UsageMeasure
     : String(numeric);
   return {
     quantities: { input_audio_seconds: parseDecimalString(decimalText) },
-    pricingFacts: {},
-    dumpTokenUsage: null,
   };
 };
 
@@ -101,8 +98,6 @@ export const openaiAudioTranscriptionUsageMeasurement = (body: unknown): UsageMe
       ...inputQuantities,
       output_tokens: parseDecimalString(String(outputTokens)),
     },
-    pricingFacts: { inputTokens },
-    dumpTokenUsage: tokenUsage({ input: inputTokens, output: outputTokens }),
   };
 };
 

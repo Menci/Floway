@@ -1,5 +1,5 @@
 import type { GatewayAuth, GatewayServices } from './services.ts';
-import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
+import type { UsageQuantities } from '../../../repo/types.ts';
 import type { TelemetryModelIdentity } from '../../shared/telemetry/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
@@ -12,7 +12,6 @@ import {
 import type {
   AliasRules,
   HttpRequestBody,
-  PricingRuntimeFacts,
   SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
@@ -31,13 +30,12 @@ export type { GatewayAuth, GatewayServices };
 export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;
   readonly quantities: UsageQuantities;
-  readonly pricingFacts: PricingRuntimeFacts;
-  readonly dumpTokenUsage: TokenUsage | null;
+  readonly serviceTier?: string | null;
 }
 
-// Inbound client HTTP/WebSocket traffic and outbound remote HTTP traffic are
-// separate directional namespaces (`inbound.http.*`, `inbound.ws.*`, and
-// `outbound.http.*`) sharing identical value primitives.
+// Inbound client HTTP traffic and outbound remote HTTP traffic are separate
+// directional namespaces (`inbound.http.*` and `outbound.http.*`) sharing
+// identical value primitives.
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
@@ -51,8 +49,6 @@ export interface InboundHttpResponse {
 }
 
 export interface GatewayRequest extends InboundHttpRequest {
-  'inbound.ws.responseId': string;
-  'inbound.ws.sessionId': string;
   stream: boolean;
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
@@ -77,12 +73,13 @@ export type GatewayCoreOutput<Op extends UpstreamOp> =
 export type GatewayCoreAttemptOutput<Op extends UpstreamOp> =
   GatewayCoreOutput<Op> & { readonly 'outbound.http.dialStartedAt'?: number };
 
-// Unified gateway infrastructure vocabulary: inbound HTTP and WebSocket
-// boundaries, streaming delivery intent, candidate routing, failover attempt
-// state, outbound HTTP head/timing, metering entries, and `GatewayServices`.
-// Key presence for each pipeline (HTTP entry, WebSocket entry, sub-request,
-// shared peer body, or egress arm) is governed by `compose({ request, response })`
-// and verified by `compile()`.
+// Unified gateway infrastructure vocabulary: inbound HTTP boundaries,
+// streaming delivery intent, candidate routing, failover attempt state,
+// outbound HTTP head/timing, metering entries, and `GatewayServices`.
+// Key presence for each pipeline (HTTP entry, sub-request, shared peer body,
+// or egress arm) is governed by `compose({ request, response })` and verified
+// by `compile()`. Additional Space tokens composed alongside `gatewaySpace`
+// and `protocolOpSpaces[op]` are reserved strictly for protocol-private keys.
 export const gatewaySpace: Space<GatewayRequest, GatewayResponse, GatewayServices> =
   defineSpace<GatewayRequest, GatewayResponse, GatewayServices>();
 

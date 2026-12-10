@@ -27,10 +27,10 @@ export const manageOpenAIResponsesWebSocketSessionStage = defineStep({
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
-      'inbound.ws.responseId': optional<string>(),
-      'inbound.ws.sessionId': optional<string>(),
+      'openai-responses.responseId': optional<string>(),
+      'openai-responses.sessionId': optional<string>(),
     },
-    consumes: ['inbound.ws.responseId', 'inbound.ws.sessionId'],
+    consumes: ['openai-responses.responseId', 'openai-responses.sessionId'],
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
@@ -49,8 +49,8 @@ export const manageOpenAIResponsesWebSocketSessionStage = defineStep({
   },
   execute: async (req, scope) => {
     const {
-      'inbound.ws.responseId': wsResponseId,
-      'inbound.ws.sessionId': wsSessionId,
+      'openai-responses.responseId': wsResponseId,
+      'openai-responses.sessionId': wsSessionId,
       ...rest
     } = req;
     const originalPayload = req.payload;

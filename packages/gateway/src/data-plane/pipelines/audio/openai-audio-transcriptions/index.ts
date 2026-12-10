@@ -36,9 +36,7 @@ const usageEntryFromMeasurement = (
   measurement: UsageMeasurement,
 ): UsageEntry => ({
   identity,
-  quantities: measurement.quantities,
-  pricingFacts: measurement.pricingFacts,
-  dumpTokenUsage: measurement.dumpTokenUsage,
+  ...measurement,
 });
 
 export const createOpenAIAudioTranscriptionsEntry = (
