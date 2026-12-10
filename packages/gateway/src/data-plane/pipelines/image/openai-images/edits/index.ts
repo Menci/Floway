@@ -5,17 +5,12 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  gatewayCandidatesSpace,
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
   localApiError,
-  modelRoutedSpace,
-  outboundHttpHeadSpace,
   runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayCoreOutput,
@@ -45,59 +40,53 @@ export interface OpenAIImagesEditsSubRequestInput {
 
 export type OpenAIImagesEditsSubRequestOutput = GatewayCoreOutput<'openaiImagesEdits'>;
 
-const createEditsCorePipeline = (
-  name: string,
-  plugins: readonly UpstreamPlugin[],
-) =>
-  compose({
-    name,
-    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.openaiImagesEdits],
-    request: GATEWAY_CORE_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [
-      createResolveCandidatesStage({
-        kind: 'image',
-        supports: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
-        missingModelError: modelId =>
-          localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
-        unsupportedModelError: modelId =>
-          localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`, { code: 'model_not_supported' }),
-      }),
-      runFailoverStage,
-      createRecordMeteringStage('openaiImagesEdits', {
-        operation: 'image_edit',
-        isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-        usage: {
-          extractFromResult: (result, ctx) => [
-            usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
-          ],
-          createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
-        },
-      }),
-      createDispatchUpstreamStage('openaiImagesEdits').to(
-        buildUpstreamTargetsForOp(plugins, 'openaiImagesEdits'),
-      ),
-    ],
-  });
+const createEditsDispatchStages = (plugins: readonly UpstreamPlugin[]) => [
+  createResolveCandidatesStage({
+    kind: 'image',
+    supports: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
+    missingModelError: modelId =>
+      localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
+    unsupportedModelError: modelId =>
+      localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`, { code: 'model_not_supported' }),
+  }),
+  runFailoverStage,
+  createRecordMeteringStage('openaiImagesEdits', {
+    operation: 'image_edit',
+    isInBandError: item => isOpenAIImagesErrorEvent(item.event),
+    usage: {
+      extractFromResult: (result, ctx) => [
+        usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
+      ],
+      createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
+    },
+  }),
+  createDispatchUpstreamStage('openaiImagesEdits').to(
+    buildUpstreamTargetsForOp(plugins, 'openaiImagesEdits'),
+  ),
+] as const;
 
 export const createOpenAIImagesEditsSubRequestEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<OpenAIImagesEditsSubRequestInput, OpenAIImagesEditsSubRequestOutput, GatewayServices> =>
-  compile(createEditsCorePipeline('gateway:openai-images-edits:sub-request', plugins));
+  compile(compose({
+    name: 'gateway:openai-images-edits:sub-request',
+    spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
+    stages: createEditsDispatchStages(plugins),
+  }));
 
 export const createOpenAIImagesEditsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = createEditsCorePipeline('gateway:openai-images-edits:core', plugins);
-  return compile(compose({
-    name: 'gateway:openai-images-edits:http',
-    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.openaiImagesEdits],
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+  compile(compose({
+    name: 'gateway:openai-images-edits',
+    spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIImagesEditsHttpStage,
       encodeOpenAIImagesHttpStage,
-      enterCoreStage.to({ core }),
+      ...createEditsDispatchStages(plugins),
     ],
   }));
-};

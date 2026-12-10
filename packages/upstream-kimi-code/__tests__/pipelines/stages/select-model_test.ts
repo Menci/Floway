@@ -16,7 +16,7 @@ import {
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
@@ -36,7 +36,7 @@ describe('Kimi Code select-model stages', () => {
     let downstreamModelId: string | undefined;
     const chatPipeline = compose({
       name: 'test:kimi-select-openai-chat',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -78,7 +78,7 @@ describe('Kimi Code select-model stages', () => {
     let calledNext = false;
     const responsesPipeline = compose({
       name: 'test:kimi-select-openai-responses',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -130,7 +130,7 @@ describe('Kimi Code select-model stages', () => {
     let downstreamModelId: string | undefined;
     const countTokensPipeline = compose({
       name: 'test:kimi-select-anthropic-count-tokens',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -173,7 +173,7 @@ describe('Kimi Code select-model stages', () => {
     let calledNext = false;
     const messagesPipeline = compose({
       name: 'test:kimi-select-anthropic-messages',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

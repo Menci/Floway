@@ -41,11 +41,8 @@ export interface UpstreamServices {
   readonly imageProcessor?: ImageProcessor;
 }
 
-interface InboundHttpHeadersRequest {
+interface UpstreamRequest {
   'inbound.http.headers': HttpHeaders;
-}
-
-interface UpstreamBaseRequest {
   'outbound.http.url': string;
   'outbound.http.method': string;
   'outbound.http.headers': HttpHeaders;
@@ -54,7 +51,7 @@ interface UpstreamBaseRequest {
   model: UpstreamModel;
 }
 
-interface UpstreamBaseResponse {
+interface UpstreamResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
@@ -65,17 +62,14 @@ interface ProtocolOpResponse<Op extends UpstreamOp> {
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
 
-// Inbound client headers vocabulary composed by upstreams that inspect client
-// headers (`custom`, `chatgpt`, `claude-code`) and by gateway pipelines.
-// Upstreams that ignore client headers omit this space so reading
-// `inbound.http.headers` is rejected at compile time.
-export const inboundHttpHeadersSpace: Space<InboundHttpHeadersRequest, Record<never, never>> =
-  defineSpace<InboundHttpHeadersRequest>();
-
-// Outbound upstream execution vocabulary carrying target snapshot/model,
-// outbound HTTP request/response transport keys, and `UpstreamServices`.
-export const upstreamBaseSpace: Space<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =
-  defineSpace<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices>();
+// Unified upstream infrastructure vocabulary: target snapshot/model, inbound
+// client headers, outbound HTTP transport keys, and `UpstreamServices`.
+// Key presence for a specific pipeline (such as whether `inbound.http.headers`
+// enters it) is declared in `compose({ request, response })` and verified by
+// `compile()`. Additional Space tokens composed alongside `upstreamSpace` and
+// `protocolOpSpaces[op]` are reserved for provider-private keys.
+export const upstreamSpace: Space<UpstreamRequest, UpstreamResponse, UpstreamServices> =
+  defineSpace<UpstreamRequest, UpstreamResponse, UpstreamServices>();
 
 type ProtocolOpSpaceMap = {
   readonly [Op in UpstreamOp]: Space<UpstreamOpMap[Op]['request'], ProtocolOpResponse<Op>>;
@@ -119,12 +113,11 @@ export const UPSTREAM_PIPELINE_RESPONSE = {
 } as const;
 
 export type UpstreamPipelineRequest<Op extends UpstreamOp> =
-  Pick<UpstreamBaseRequest, 'upstream' | 'model'>
-  & InboundHttpHeadersRequest
+  Pick<UpstreamRequest, 'upstream' | 'model' | 'inbound.http.headers'>
   & UpstreamOpMap[Op]['request'];
 
 export type UpstreamPipelineResponse<Op extends UpstreamOp> = PickSpec<
-  UpstreamBaseResponse & ProtocolOpResponse<Op>,
+  UpstreamResponse & ProtocolOpResponse<Op>,
   typeof UPSTREAM_PIPELINE_RESPONSE
 >;
 

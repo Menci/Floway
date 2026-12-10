@@ -37,12 +37,11 @@ import type {
   OpenAIAudioTranscriptionStreamItem,
 } from '@floway-dev/protocols/openai-audio';
 import {
-  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
@@ -121,7 +120,7 @@ const createMockAudioPlugin = (
 ): UpstreamPlugin => {
   const pipeline = compose({
     name: 'mock:openaiAudioTranscriptions',
-    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiAudioTranscriptions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

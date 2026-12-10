@@ -17,13 +17,13 @@ import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial }
 import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
   sendHttpStage,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
 const sendHttpPipeline = compose({
   name: 'test:services:send-http',
-  spaces: [upstreamBaseSpace],
+  spaces: [upstreamSpace],
   request: {
     upstream: required,
     'outbound.http.url': required,

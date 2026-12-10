@@ -22,7 +22,7 @@ import {
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -36,7 +36,7 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
 
     const pipeline = compose({
       name: 'test:responses-guard-ws',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

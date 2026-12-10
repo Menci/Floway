@@ -19,7 +19,7 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
@@ -36,7 +36,7 @@ describe('customNormalizeGeminiModelStage', () => {
 
     const okPipeline = compose({
       name: 'test:normalize-gemini-ok',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
+      spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
       request: { model: required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -68,7 +68,7 @@ describe('customNormalizeGeminiModelStage', () => {
     let errDownstreamModelId = '';
     const errPipeline = compose({
       name: 'test:normalize-gemini-err',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
+      spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
       request: { model: required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -103,7 +103,7 @@ describe('customNormalizeGeminiModelStage', () => {
 
     const pipeline = compose({
       name: 'test:normalize-gemini-bare',
-      spaces: [upstreamBaseSpace],
+      spaces: [upstreamSpace],
       request: { model: required },
       response: {},
       stages: [

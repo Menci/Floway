@@ -16,8 +16,7 @@ import {
   GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  modelRoutedSpace,
+  gatewaySpace,
   servePipelineHttp,
   type GatewayCoreResponse,
   type GatewayServices,
@@ -62,12 +61,11 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type FlagDefaults,
   type HttpResponseHead,
   type HttpTransportFailure,
@@ -253,7 +251,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
 
   const genPipeline = compose({
     name: `test-plugin:${kind}:openaiResponses`,
-    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiResponses],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -326,7 +324,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
 
   const compactPipeline = compose({
     name: `test-plugin:${kind}:openaiResponsesCompact`,
-    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiResponsesCompact],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -398,7 +396,7 @@ export const createStubPeerBodies = (
 ): Omit<ChatPeerBodies, 'openaiResponses'> => {
   const anthropicPipeline = compose({
     name: 'test-peer:anthropicMessages',
-    spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessages],
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
     request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -422,7 +420,7 @@ export const createStubPeerBodies = (
 
   const geminiPipeline = compose({
     name: 'test-peer:geminiGenerateContent',
-    spaces: [gatewayBodySpace, protocolOpSpaces.geminiGenerateContent],
+    spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -446,7 +444,7 @@ export const createStubPeerBodies = (
 
   const chatPipeline = compose({
     name: 'test-peer:openaiChatCompletions',
-    spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -538,7 +536,7 @@ export interface StubSubRequestHandlers {
 export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): HostedToolsSubRequestEntries => {
   const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = compile(compose({
     name: 'test-subreq:imageGenerations',
-    spaces: [gatewayBodySpace, modelRoutedSpace, protocolOpSpaces.openaiImagesGenerations],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -572,7 +570,7 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
 
   const imageEdits: HostedToolsSubRequestEntries['imageEdits'] = compile(compose({
     name: 'test-subreq:imageEdits',
-    spaces: [gatewayBodySpace, modelRoutedSpace, protocolOpSpaces.openaiImagesEdits],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -606,7 +604,7 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
 
   const alphaSearch: HostedToolsSubRequestEntries['alphaSearch'] = compile(compose({
     name: 'test-subreq:alphaSearch',
-    spaces: [gatewayBodySpace, protocolOpSpaces.alphaSearch],
+    spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
     request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [

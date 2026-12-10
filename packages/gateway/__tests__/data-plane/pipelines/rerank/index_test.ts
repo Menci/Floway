@@ -23,12 +23,11 @@ import type {
 } from '@floway-dev/protocols/common';
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 import {
-  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
@@ -90,7 +89,7 @@ const createMockRerankPlugin = (
 ): UpstreamPlugin => {
   const pipeline = compose({
     name: 'mock:rerank',
-    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.rerank],
+    spaces: [upstreamSpace, protocolOpSpaces.rerank],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

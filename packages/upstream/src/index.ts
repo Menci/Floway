@@ -128,12 +128,11 @@ export type {
 } from './pipeline/ops.ts';
 
 export {
-  inboundHttpHeadersSpace,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
 } from './pipeline/space.ts';
 export type {
   UpstreamHttpService,

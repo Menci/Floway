@@ -30,12 +30,11 @@ import {
   type CanonicalDecisionRequest,
 } from '@floway-dev/protocols/decision';
 import {
-  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamPipelineResponse,
@@ -96,7 +95,7 @@ const createMockDecisionPlugin = (
 ): UpstreamPlugin => {
   const pipeline = compose({
     name: 'mock:decision',
-    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.decision],
+    spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

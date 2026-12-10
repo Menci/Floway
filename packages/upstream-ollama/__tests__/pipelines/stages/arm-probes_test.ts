@@ -10,7 +10,7 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamRecord,
@@ -59,7 +59,7 @@ const probeRepo = (id = 'up_ollama_arm_probes'): UpstreamRuntimeRepo => {
 const composeArmProbes = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
   compose({
     name: 'test:ollama-arm-probes',
-    spaces: [upstreamBaseSpace],
+    spaces: [upstreamSpace],
     request: { upstream: required },
     response: { 'outbound.http.head': required },
     stages: [

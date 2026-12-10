@@ -19,12 +19,9 @@ import { rewriteOpenAIResponsesInboundUsageEvent } from '../../../../../src/data
 import { encodeOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/encode-http.ts';
 import { parseOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/parse-http.ts';
 import {
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
-  modelRoutedSpace,
-  outboundHttpHeadSpace,
-  streamDeliverySpace,
   type GatewayCoreOutput,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/shared/sse.ts';
@@ -200,10 +197,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const miniEntry = compile(compose({
       name: 'test:slow-stream',
       spaces: [
-        inboundHttpSpace,
-        outboundHttpHeadSpace,
-        modelRoutedSpace,
-        streamDeliverySpace,
+        gatewaySpace,
         protocolOpSpaces.openaiResponses,
       ],
       request: INBOUND_HTTP_REQUEST,

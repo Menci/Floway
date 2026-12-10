@@ -1,10 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  inboundHttpHeadersSpace,
   protocolOpSpaces,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
 } from '../../../src/pipeline/space.ts';
 import { createBuildHttpRequestStage } from '../../../src/pipeline/stages/build-http-request.ts';
 import { createFilterInboundHeadersStage } from '../../../src/pipeline/stages/filter-inbound-headers.ts';
@@ -38,7 +37,7 @@ describe('createBuildHttpRequestStage', () => {
 
     const closedPipeline = compose({
       name: 'test:build-http-closed',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
       request: UPSTREAM_REQUEST,
       response: {},
       stages: [
@@ -96,7 +95,7 @@ describe('createBuildHttpRequestStage', () => {
 
     const openPipeline = compose({
       name: 'test:build-http-open',
-      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiEmbeddings],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: {},
       stages: [

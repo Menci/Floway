@@ -33,6 +33,7 @@ export {
   chatAttemptTargetsSpaces,
   chatBodyResponseSlots,
   chatTranslatedResponseEdge,
+  openaiStreamUsageSpace,
   type ChatBodyDeps,
   type ChatBodyPipeline,
   type ChatPeerBodies,
@@ -41,7 +42,6 @@ export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
 } from './stages/enforce-stream-completeness.ts';
-export { enterChatBodyStage } from './stages/enter-body.ts';
 export { createResolveAffinityStage } from './stages/resolve-affinity.ts';
 export {
   serializeAnthropicMessagesStream,

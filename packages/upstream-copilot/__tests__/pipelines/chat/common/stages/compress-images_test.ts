@@ -19,7 +19,7 @@ import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
 } from '@floway-dev/upstream';
 
 const stubProcessor: ImageProcessor = {
@@ -37,7 +37,7 @@ describe('createCopilotCompressImagesStage', () => {
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
     const pipeline = compose({
       name: 'test:copilot-compress-openai-responses-images',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: {},
       stages: [
@@ -87,7 +87,7 @@ describe('createCopilotCompressImagesStage', () => {
     let downstreamPayload: OpenAIChatCompletionsPayloadEx | undefined;
     const pipeline = compose({
       name: 'test:copilot-chat-completions-compress-images',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: {},
       stages: [
@@ -136,7 +136,7 @@ describe('createCopilotCompressImagesStage', () => {
     let downstreamPayload: AnthropicMessagesPayload | undefined;
     const pipeline = compose({
       name: 'test:copilot-compress-anthropic-images',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: {},
       stages: [

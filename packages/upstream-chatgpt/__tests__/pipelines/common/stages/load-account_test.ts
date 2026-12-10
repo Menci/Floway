@@ -24,7 +24,7 @@ import {
   protocolOpSpaces,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -73,7 +73,7 @@ const makeLoadAccountPipeline = (
 ) =>
   compose({
     name: 'test:chatgpt-load-account',
-    spaces: [upstreamBaseSpace, protocolOpSpaces.alphaSearch, chatgptAccountSpace],
+    spaces: [upstreamSpace, protocolOpSpaces.alphaSearch, chatgptAccountSpace],
     request: { upstream: required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

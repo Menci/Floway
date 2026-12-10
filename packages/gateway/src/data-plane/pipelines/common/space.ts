@@ -55,21 +55,23 @@ export interface InboundHttpResponse {
   'inbound.http.body': HttpResponseBody<SseWritableFrame>;
 }
 
-export interface GatewayBodyBaseRequest {
-  'inbound.http.headers': HttpHeaders;
+export interface GatewayRequest extends InboundHttpRequest {
+  stream: boolean;
+  modelId: string;
+  candidates: readonly GatewayModelCandidate[];
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
   aliasRules: AliasRules;
 }
 
-export interface GatewayBodyBaseResponse {
+export interface GatewayResponse extends InboundHttpResponse {
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
 }
 
-export interface GatewayCoreResponse<Op extends UpstreamOp> extends GatewayBodyBaseResponse {
-  response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
-}
+export type GatewayCoreResponse<Op extends UpstreamOp> =
+  Pick<GatewayResponse, 'outbound.http.head' | 'outbound.http.dialStartedAt'>
+  & { response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>> };
 
 export type GatewayCoreOutput<Op extends UpstreamOp> =
   Pick<GatewayCoreResponse<Op>, 'outbound.http.head' | 'response'>;
@@ -86,48 +88,16 @@ export type GatewayChatCoreOp =
   | 'openaiResponses'
   | 'openaiResponsesCompact';
 
-// Orthogonal atomic gateway vocabularies composed pairwise-disjointly at
-// `compose()` alongside `protocolOpSpaces.<op>` from `@floway-dev/upstream`.
-export const inboundHttpSpace: Space<
-  InboundHttpRequest,
-  InboundHttpResponse,
-  GatewayServices
-> = defineSpace<InboundHttpRequest, InboundHttpResponse, GatewayServices>();
-
-export const outboundHttpHeadSpace: Space<
-  Record<never, never>,
-  { 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure> }
-> = defineSpace<
-  Record<never, never>,
-  { 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure> }
->();
-
-export const modelRoutedSpace: Space<{ modelId: string }, Record<never, never>> =
-  defineSpace<{ modelId: string }>();
-
-export const streamDeliverySpace: Space<{ delivery: { readonly stream: boolean } }, Record<never, never>> =
-  defineSpace<{ delivery: { readonly stream: boolean } }>();
-
-export const chatStreamDeliverySpace: Space<
-  { delivery: { readonly stream: boolean; readonly includeUsageChunk: boolean } },
-  Record<never, never>
-> = defineSpace<{ delivery: { readonly stream: boolean; readonly includeUsageChunk: boolean } }>();
-
-export const completionsDeliverySpace: Space<
-  { delivery: { readonly includeUsageChunk: boolean } },
-  Record<never, never>
-> = defineSpace<{ delivery: { readonly includeUsageChunk: boolean } }>();
-
-export const gatewayBodySpace: Space<
-  GatewayBodyBaseRequest,
-  GatewayBodyBaseResponse,
-  GatewayServices
-> = defineSpace<GatewayBodyBaseRequest, GatewayBodyBaseResponse, GatewayServices>();
-
-export const gatewayCandidatesSpace: Space<
-  { candidates: readonly GatewayModelCandidate[] },
-  Record<never, never>
-> = defineSpace<{ candidates: readonly GatewayModelCandidate[] }>();
+// Unified gateway infrastructure vocabulary: inbound HTTP boundaries,
+// streaming delivery intent, candidate routing, failover attempt state,
+// outbound HTTP head/timing, and `GatewayServices`.
+// Key presence for each pipeline (HTTP entry, sub-request, shared peer body,
+// or egress arm) is governed by `compose({ request, response })` and verified
+// by `compile()`. Additional Space tokens composed alongside `gatewaySpace`
+// and `protocolOpSpaces[op]` are reserved strictly for feature- or
+// protocol-private keys.
+export const gatewaySpace: Space<GatewayRequest, GatewayResponse, GatewayServices> =
+  defineSpace<GatewayRequest, GatewayResponse, GatewayServices>();
 
 export const INBOUND_HTTP_REQUEST = {
   'inbound.http.url': required,

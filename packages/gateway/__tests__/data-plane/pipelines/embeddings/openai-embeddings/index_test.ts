@@ -17,12 +17,11 @@ import {
 import { compose, defineTerminal, err, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
-  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamOpMap,
@@ -80,7 +79,7 @@ const createMockEmbeddingsPlugin = (
 ): UpstreamPlugin => {
   const pipeline = compose({
     name: 'mock:openaiEmbeddings',
-    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiEmbeddings],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

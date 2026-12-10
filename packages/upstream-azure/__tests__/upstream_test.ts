@@ -24,12 +24,11 @@ import {
 } from '@floway-dev/test-utils';
 import {
   hasFlag,
-  inboundHttpHeadersSpace,
   protocolOpSpaces,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamOpMap,
@@ -187,7 +186,7 @@ describe('azureUpstreamPlugin', () => {
     });
     const callerPipeline = compose({
       name: 'test:caller',
-      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiEmbeddings],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [dispatchBranch.to({ azure: azureUpstreamPlugin.pipelines.openaiEmbeddings! })],

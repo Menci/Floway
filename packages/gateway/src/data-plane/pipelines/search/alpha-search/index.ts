@@ -9,15 +9,11 @@ import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
-  enterCoreStage,
   GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  gatewayCandidatesSpace,
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
-  outboundHttpHeadSpace,
   runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -41,7 +37,7 @@ export const createAlphaSearchSubRequestEntry = (
 ): CompiledPipeline<AlphaSearchSubRequestInput, AlphaSearchSubRequestOutput, GatewayServices> =>
   compile(compose({
     name: 'gateway:alpha-search:sub-request',
-    spaces: [gatewayBodySpace, gatewayCandidatesSpace, protocolOpSpaces.alphaSearch],
+    spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
     request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -55,30 +51,19 @@ export const createAlphaSearchSubRequestEntry = (
 
 export const createAlphaSearchEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = compose({
-    name: 'gateway:alpha-search:core',
-    spaces: [gatewayBodySpace, gatewayCandidatesSpace, protocolOpSpaces.alphaSearch],
-    request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+  compile(compose({
+    name: 'gateway:alpha-search',
+    spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
+      parseAlphaSearchHttpStage,
+      encodeAlphaSearchHttpStage,
       routeAlphaSearchStage,
       runFailoverStage,
       createDispatchUpstreamStage('alphaSearch').to(
         buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
       ),
     ],
-  });
-
-  return compile(compose({
-    name: 'gateway:alpha-search:http',
-    spaces: [inboundHttpSpace, outboundHttpHeadSpace, protocolOpSpaces.alphaSearch],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
-    stages: [
-      parseAlphaSearchHttpStage,
-      encodeAlphaSearchHttpStage,
-      enterCoreStage.to({ core }),
-    ],
   }));
-};

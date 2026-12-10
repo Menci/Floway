@@ -19,7 +19,7 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesApplyIdentityStage', () => {
@@ -29,7 +29,7 @@ describe('copilotAnthropicMessagesApplyIdentityStage', () => {
     let observedHeaders: HttpHeaders = [];
     const pipeline = compose({
       name: 'test:copilot-anthropic-apply-identity',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: {
         ...UPSTREAM_ANTHROPIC_REQUEST,
         'outbound.http.headers': required,

@@ -4,26 +4,12 @@ import {
   chatTranslatedResponseEdge,
 } from '../../../common/index.ts';
 import {
-  restoreCollaborationCompactionOutput,
-  rewriteCollaborationShimPayload,
-} from '../../lib/collaboration-shim.ts';
-import {
   lowerCompactInputShims,
   runDecryptCompactionOutput,
   runSimulatedCompaction,
   toCompactErrorOutcome,
 } from '../../lib/compact.ts';
-import {
-  restoreCustomToolCompactionOutput,
-  rewriteCustomToolShimPayload,
-} from '../../lib/custom-tool-shim.ts';
-import {
-  disableOpenAIResponsesReasoningOnForcedToolChoice,
-  normalizeOpenAIResponsesEmptyToolsToolChoice,
-  openaiResponsesTarget,
-  stripOpenAIResponsesPromptCacheKey,
-} from '../../lib/shape.ts';
-import { prepareHostedToolsRequest } from '../../stages/run-hosted-tools/index.ts';
+import { openaiResponsesTarget } from '../../lib/shape.ts';
 import {
   defineBranch,
   ok,
@@ -97,53 +83,16 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
       };
     }
 
-    const collaboration = rewriteCollaborationShimPayload(normalizedPayload, req.model);
-    if (collaboration.kind === 'error') {
-      return collaboration.outcome;
-    }
-    let nativePayload = collaboration.kind === 'rewritten' ? collaboration.payload : normalizedPayload;
-
-    const customTool = rewriteCustomToolShimPayload(nativePayload, req.model);
-    if (customTool.kind === 'error') {
-      return customTool.outcome;
-    }
-    if (customTool.kind === 'rewritten') nativePayload = customTool.payload;
-
-    const hosted = await prepareHostedToolsRequest(nativePayload, req.model, scope);
-    if (hosted.kind === 'error') {
-      return hosted.outcome;
-    }
-    if (hosted.kind === 'active') nativePayload = hosted.payload;
-
-    nativePayload = disableOpenAIResponsesReasoningOnForcedToolChoice(nativePayload, req.model.enabledFlags);
-    nativePayload = normalizeOpenAIResponsesEmptyToolsToolChoice(nativePayload, req.model.enabledFlags);
-    nativePayload = stripOpenAIResponsesPromptCacheKey(nativePayload, req.model.enabledFlags);
-
-    const restoreNativeResult = (result: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx => {
-      const afterCustomTool = customTool.kind === 'rewritten'
-        ? restoreCustomToolCompactionOutput(result, customTool.plan)
-        : result;
-      return collaboration.kind === 'rewritten'
-        ? restoreCollaborationCompactionOutput(afterCustomTool, collaboration.targetNamespace, collaboration.names)
-        : afterCustomTool;
-    };
-
     if (!decryptFlagOn) {
-      const res = await scope.to.native({
+      return await scope.to.native({
         ...req,
-        payload: nativePayload,
+        payload: normalizedPayload,
       });
-      if (!res.response.ok) return res;
-      const value = res.response.value;
-      const restored = restoreNativeResult(value);
-      return restored === value
-        ? res
-        : { ...res, response: ok(restored) };
     }
 
     const nativeCall = scope.to.native({
       ...req,
-      payload: nativePayload,
+      payload: normalizedPayload,
     });
     let nativeHead: Result<HttpResponseHead, HttpTransportFailure>;
     let nativeDialStartedAt: number | undefined;
@@ -161,7 +110,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
       }
       nativeHead = nativeRes['outbound.http.head'];
       nativeDialStartedAt = nativeRes['outbound.http.dialStartedAt'];
-      nativeResult = restoreNativeResult(nativeRes.response.value);
+      nativeResult = nativeRes.response.value;
     } finally {
       scope.cancel(nativeCall);
     }

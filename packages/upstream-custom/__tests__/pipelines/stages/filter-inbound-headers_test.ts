@@ -7,11 +7,7 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
-import {
-  inboundHttpHeadersSpace,
-  upstreamBaseSpace,
-  type UpstreamSnapshot,
-} from '@floway-dev/upstream';
+import { upstreamSpace, type UpstreamSnapshot } from '@floway-dev/upstream';
 
 describe('customFilterInboundHeadersStage', () => {
   test('emits repeated ingress header rules in declared order, drops unconfigured headers, and consumes inbound.http.headers', async () => {
@@ -22,7 +18,7 @@ describe('customFilterInboundHeadersStage', () => {
 
     const pipeline = compose({
       name: 'test:custom-filter-inbound-headers',
-      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace],
+      spaces: [upstreamSpace],
       request: {
         upstream: required,
         'inbound.http.headers': required,
@@ -87,7 +83,7 @@ describe('customFilterInboundHeadersStage', () => {
   test('rejects non-custom upstream snapshots', async () => {
     const pipeline = compose({
       name: 'test:custom-filter-inbound-reject',
-      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace],
+      spaces: [upstreamSpace],
       request: {
         upstream: required,
         'inbound.http.headers': required,

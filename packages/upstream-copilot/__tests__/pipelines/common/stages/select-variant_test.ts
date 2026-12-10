@@ -11,7 +11,7 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -23,7 +23,7 @@ describe('createCopilotSelectVariantStage', () => {
     let observedModelId: string | undefined;
     const pipeline = compose({
       name: 'test:copilot-embeddings-select-variant',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
       request: UPSTREAM_REQUEST,
       response: {},
       stages: [

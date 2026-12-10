@@ -23,7 +23,7 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseBody,
   type HttpResponseHead,
   type HttpTransportFailure,
@@ -75,7 +75,7 @@ const makeAuthPipeline = (
 ) =>
   compose({
     name: 'test:copilot-authenticate-request',
-    spaces: [upstreamBaseSpace],
+    spaces: [upstreamSpace],
     request: {
       upstream: required,
       'outbound.http.url': required,

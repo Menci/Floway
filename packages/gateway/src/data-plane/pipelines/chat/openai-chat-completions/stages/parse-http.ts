@@ -26,7 +26,8 @@ export const parseOpenAIChatCompletionsHttpStage = defineStep({
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      delivery: required<{ readonly stream: boolean; readonly includeUsageChunk: boolean }>(),
+      stream: required<boolean>(),
+      includeUsageChunk: required<boolean>(),
       modelId: required<string>(),
       payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
@@ -77,10 +78,8 @@ export const parseOpenAIChatCompletionsHttpStage = defineStep({
 
     return await scope.next({
       ...rest,
-      delivery: {
-        stream: payload.stream === true,
-        includeUsageChunk: payload.stream_options?.include_usage === true,
-      },
+      stream: payload.stream === true,
+      includeUsageChunk: payload.stream_options?.include_usage === true,
       modelId,
       payload,
     });

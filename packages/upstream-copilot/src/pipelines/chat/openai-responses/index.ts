@@ -30,7 +30,7 @@ import {
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
 } from '@floway-dev/upstream';
 
 const copilotOpenAIResponsesCompressImagesStage = createCopilotCompressImagesStage({
@@ -49,7 +49,7 @@ const shapeCopilotResponsesPayload = (
 
 export const copilotOpenAIResponsesPipeline = compose({
   name: `copilot:${UPSTREAM_OPS.openaiResponses.slug}`,
-  spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+  spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
   request: UPSTREAM_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
@@ -82,7 +82,7 @@ export const copilotOpenAIResponsesPipeline = compose({
 // post-trigger wire input so compaction turns carry `x-initiator: agent`.
 export const copilotOpenAIResponsesCompactPipeline = compose({
   name: `copilot:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
-  spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+  spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
   request: UPSTREAM_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [

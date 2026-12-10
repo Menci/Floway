@@ -23,7 +23,7 @@ export const parseAnthropicMessagesHttpStage = defineStep({
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
       'inbound.http.headers': required<HttpHeaders>(),
-      delivery: required<{ readonly stream: boolean }>(),
+      stream: required<boolean>(),
       modelId: required<string>(),
       payload: required<AnthropicMessagesPayload>(),
       anthropicBeta: required<readonly string[]>(),
@@ -51,7 +51,7 @@ export const parseAnthropicMessagesHttpStage = defineStep({
     return await scope.next({
       ...rest,
       'inbound.http.headers': parsed.headers,
-      delivery: { stream: parsed.stream },
+      stream: parsed.stream,
       modelId: parsed.modelId,
       payload: parsed.payload,
       anthropicBeta: parsed.anthropicBeta,

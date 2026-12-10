@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { protocolOpSpaces, upstreamBaseSpace } from '../../../src/pipeline/space.ts';
+import { protocolOpSpaces, upstreamSpace } from '../../../src/pipeline/space.ts';
 import { attachAnthropicBetaHeaderStage } from '../../../src/pipeline/stages/attach-anthropic-beta-header.ts';
 import { runPipeline, stubUpstreamServices } from '../helpers.ts';
 import {
@@ -30,7 +30,7 @@ describe('attachAnthropicBetaHeaderStage', () => {
 
     const messagesPipeline = compose({
       name: 'test:attach-beta-messages',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: {
         anthropicBeta: required,
         'outbound.http.headers': required,
@@ -58,7 +58,7 @@ describe('attachAnthropicBetaHeaderStage', () => {
 
     const countTokensPipeline = compose({
       name: 'test:attach-beta-count-tokens',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: {
         anthropicBeta: required,
         'outbound.http.headers': required,

@@ -20,7 +20,7 @@ import {
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -34,7 +34,7 @@ describe('Kimi Code map-stream stages', () => {
 
     const pipeline = compose({
       name: 'test:kimi-chat-map-stream',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -98,7 +98,7 @@ describe('Kimi Code map-stream stages', () => {
 
     const pipeline = compose({
       name: 'test:kimi-responses-map-stream',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -180,7 +180,7 @@ describe('Kimi Code map-stream stages', () => {
 
     const pipeline = compose({
       name: 'test:kimi-anthropic-map-stream',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

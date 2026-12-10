@@ -7,17 +7,10 @@ import {
   createDispatchUpstreamStage,
   createResolveCandidatesStage,
   encodeBufferedHttpStage,
-  enterCoreStage,
-  GATEWAY_CORE_REQUEST,
-  GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  gatewayCandidatesSpace,
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
   localApiError,
-  modelRoutedSpace,
-  outboundHttpHeadSpace,
   runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -34,13 +27,15 @@ import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 export const createDecisionEntry = (
   sourceProtocol: DecisionProtocol,
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = compose({
-    name: `gateway:decision:${sourceProtocol}:core`,
-    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.decision, decisionUsageSpace],
-    request: GATEWAY_CORE_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+  compile(compose({
+    name: `gateway:decision:${sourceProtocol}`,
+    spaces: [gatewaySpace, protocolOpSpaces.decision, decisionUsageSpace],
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
+      createParseDecisionHttpStage(sourceProtocol),
+      encodeBufferedHttpStage,
       createResolveCandidatesStage({
         kind: 'decision',
         supports: candidate =>
@@ -56,17 +51,4 @@ export const createDecisionEntry = (
       createDecodeDecisionResponseStage(sourceProtocol),
       createDispatchUpstreamStage('decision').to(buildUpstreamTargetsForOp(plugins, 'decision')),
     ],
-  });
-
-  return compile(compose({
-    name: `gateway:decision:${sourceProtocol}:http`,
-    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.decision],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
-    stages: [
-      createParseDecisionHttpStage(sourceProtocol),
-      encodeBufferedHttpStage,
-      enterCoreStage.to({ core }),
-    ],
   }));
-};

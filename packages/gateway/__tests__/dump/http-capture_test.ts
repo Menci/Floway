@@ -7,7 +7,7 @@ import { encodeJsonBody } from '@floway-dev/protocols/common';
 import { runPipeline, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 import {
   sendHttpStage,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpTransportFailure,
 } from '@floway-dev/upstream';
 
@@ -15,7 +15,7 @@ const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 const sendHttpPipeline = compose({
   name: 'test:http-capture:send-http',
-  spaces: [upstreamBaseSpace],
+  spaces: [upstreamSpace],
   request: {
     upstream: required,
     'outbound.http.url': required,

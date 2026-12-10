@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import { shimOpenAIResponsesCustomToolStage } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/stages/shim-custom-tool.ts';
 import {
-  gatewayBodySpace,
+  gatewaySpace,
   type GatewayCoreResponse,
 } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
@@ -82,7 +82,7 @@ const runCustomToolShim = async (args: {
 
   const pipeline = compose({
     name: 'test:custom-tool-shim',
-    spaces: [gatewayBodySpace, protocolOpSpaces.openaiResponses],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: { model: required, payload: required },
     response: { 'outbound.http.head': required, response: required },
     stages: [

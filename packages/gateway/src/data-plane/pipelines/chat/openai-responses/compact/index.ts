@@ -4,6 +4,11 @@ import { manageOpenAIResponsesCompactSessionStage } from './stages/manage-sessio
 import { normalizeOpenAIResponsesCompactUsageStage } from './stages/normalize-usage.ts';
 import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIResponsesCompactTargetStage } from './stages/route-target.ts';
+import {
+  prepareOpenAIResponsesCompactHostedToolsStage,
+  shimOpenAIResponsesCompactCollaborationStage,
+  shimOpenAIResponsesCompactCustomToolStage,
+} from './stages/shim-native.ts';
 import { stripOpenAIResponsesCompactRequestFlagsStage } from './stages/strip-request-flags.ts';
 import { tokenUsageFromBillableUsage } from '../../../../shared/telemetry/usage.ts';
 import {
@@ -12,16 +17,9 @@ import {
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRunChatFailoverStage,
-  enterCoreStage,
-  GATEWAY_CORE_REQUEST,
-  GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  gatewayCandidatesSpace,
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
-  modelRoutedSpace,
-  outboundHttpHeadSpace,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type GatewayServices,
@@ -45,20 +43,29 @@ import { openaiResponsesTarget } from '../lib/shape.ts';
 import { billableUsageFromOpenAIResponsesResult } from '../lib/usage.ts';
 import { applyOpenAIResponsesAliasRulesStage } from '../stages/apply-alias-rules.ts';
 import { applyOpenAIResponsesRoleCompatibilityStage } from '../stages/apply-role-compatibility.ts';
+import { disableOpenAIResponsesReasoningOnForcedToolChoiceStage } from '../stages/disable-reasoning-on-forced-tool-choice.ts';
 import { normalizeOpenAIResponsesAssistantInputStage } from '../stages/normalize-assistant-input.ts';
+import { normalizeOpenAIResponsesEmptyToolsToolChoiceStage } from '../stages/normalize-empty-tools-tool-choice.ts';
 import { normalizeOpenAIResponsesVendorDeepSeekStage } from '../stages/normalize-vendor-deepseek.ts';
 import { normalizeOpenAIResponsesVendorQwenStage } from '../stages/normalize-vendor-qwen.ts';
 import { nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage } from '../stages/null-unresolved-function-call-namespace.ts';
+import { stripOpenAIResponsesPromptCacheKeyStage } from '../stages/strip-prompt-cache-key.ts';
 import { compile, compose, type CompiledPipeline } from '@floway-dev/pipeline';
 import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
   compose({
     name: 'gateway:openai-responses-compact:native-egress',
-    spaces: [gatewayBodySpace, protocolOpSpaces.openaiResponsesCompact],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
+      shimOpenAIResponsesCompactCollaborationStage,
+      shimOpenAIResponsesCompactCustomToolStage,
+      prepareOpenAIResponsesCompactHostedToolsStage,
+      disableOpenAIResponsesReasoningOnForcedToolChoiceStage,
+      normalizeOpenAIResponsesEmptyToolsToolChoiceStage,
+      stripOpenAIResponsesPromptCacheKeyStage,
       createRecordMeteringStage('openaiResponsesCompact', {
         operation: 'chat',
         usage: {
@@ -85,7 +92,7 @@ const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
 
 export interface CreateOpenAIResponsesCompactEntryDeps {
   readonly plugins: readonly UpstreamPlugin[];
-  readonly body: ChatBodyPipeline<'openaiResponses'>;
+  readonly generateBody: ChatBodyPipeline<'openaiResponses'>;
 }
 
 export const createOpenAIResponsesCompactEntry = (
@@ -93,18 +100,19 @@ export const createOpenAIResponsesCompactEntry = (
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const nativeEgress = createCompactNativeEgress(deps.plugins);
 
-  const compactCore = compose({
-    name: 'gateway:openai-responses-compact:core',
+  return compile(compose({
+    name: 'gateway:openai-responses-compact',
     spaces: [
-      gatewayBodySpace,
-      modelRoutedSpace,
-      gatewayCandidatesSpace,
-      chatAttemptTargetsSpaces.openaiResponsesCompact,
+      gatewaySpace,
       protocolOpSpaces.openaiResponsesCompact,
+      chatAttemptTargetsSpaces.openaiResponsesCompact,
     ],
-    request: GATEWAY_CORE_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
+      parseOpenAIResponsesCompactHttpStage,
+      encodeOpenAIResponsesCompactHttpStage,
+      manageOpenAIResponsesCompactSessionStage,
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
@@ -120,28 +128,8 @@ export const createOpenAIResponsesCompactEntry = (
       applyOpenAIResponsesCompactAffinityEgressStage,
       routeOpenAIResponsesCompactTargetStage.to({
         native: nativeEgress,
-        generate: deps.body,
+        generate: deps.generateBody,
       }),
     ],
-  });
-
-  const compactHttpPipeline = compose({
-    name: 'gateway:openai-responses-compact:http',
-    spaces: [
-      inboundHttpSpace,
-      outboundHttpHeadSpace,
-      modelRoutedSpace,
-      protocolOpSpaces.openaiResponsesCompact,
-    ],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
-    stages: [
-      parseOpenAIResponsesCompactHttpStage,
-      encodeOpenAIResponsesCompactHttpStage,
-      manageOpenAIResponsesCompactSessionStage,
-      enterCoreStage.to({ core: compactCore }),
-    ],
-  });
-
-  return compile(compactHttpPipeline);
+  }));
 };

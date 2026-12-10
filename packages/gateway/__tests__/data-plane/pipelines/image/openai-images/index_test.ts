@@ -24,12 +24,11 @@ import { compose, createHostScope, defineTerminal, ok, optional, required } from
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
-  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamOpMap,
@@ -84,7 +83,7 @@ const createMockImagesPlugin = (handlers: {
     ? undefined
     : compose({
         name: 'mock:images-generations',
-        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiImagesGenerations],
+        spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [defineTerminal({
@@ -108,7 +107,7 @@ const createMockImagesPlugin = (handlers: {
     ? undefined
     : compose({
         name: 'mock:images-edits',
-        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiImagesEdits],
+        spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [defineTerminal({

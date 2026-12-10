@@ -35,7 +35,7 @@ import {
   protocolOpSpaces,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -111,7 +111,7 @@ type AuthNext<Op extends 'alphaSearch' | 'openaiImagesGenerations'> = (
 const makeAuthPipeline = (next: AuthNext<'alphaSearch'>) =>
   compose({
     name: 'test:chatgpt-authenticate-request',
-    spaces: [upstreamBaseSpace, protocolOpSpaces.alphaSearch, chatgptAccountSpace],
+    spaces: [upstreamSpace, protocolOpSpaces.alphaSearch, chatgptAccountSpace],
     request: {
       upstream: required,
       'outbound.http.headers': required,
@@ -135,7 +135,7 @@ const makeAuthPipeline = (next: AuthNext<'alphaSearch'>) =>
 const makeImageAuthPipeline = (next: AuthNext<'openaiImagesGenerations'>) =>
   compose({
     name: 'test:chatgpt-authenticate-image-request',
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesGenerations, chatgptAccountSpace],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations, chatgptAccountSpace],
     request: {
       upstream: required,
       'outbound.http.headers': required,

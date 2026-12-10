@@ -6,7 +6,7 @@ import {
   usageEntryFromTokenUsage,
 } from '../../../../../src/data-plane/pipelines/common/lib/metering.ts';
 import {
-  gatewayBodySpace,
+  gatewaySpace,
   type GatewayCoreResponse,
 } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createRecordMeteringStage } from '../../../../../src/data-plane/pipelines/common/stages/record-metering.ts';
@@ -61,7 +61,7 @@ describe('egress metering stage', () => {
 
     const pipeline = compose({
       name: 'test:metering-stream',
-      spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: { upstream: required, model: required, payload: required },
       response: {
         response: required,
@@ -191,7 +191,7 @@ describe('egress metering stage', () => {
       const bg: Promise<unknown>[] = [];
       const pipeline = compose({
         name: `test:audio-${mode}`,
-        spaces: [gatewayBodySpace, protocolOpSpaces.openaiAudioTranscriptions],
+        spaces: [gatewaySpace, protocolOpSpaces.openaiAudioTranscriptions],
         request: { upstream: required, model: required, payload: required },
         response: {
           response: required,
@@ -304,7 +304,7 @@ describe('egress metering stage', () => {
 
     const pipeline = compose({
       name: 'test:metering-dispose',
-      spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: { upstream: required, model: required, payload: required },
       response: { response: required, 'outbound.http.head': required },
       stages: [
@@ -423,7 +423,7 @@ describe('egress metering stage', () => {
 
     const makePipeline = (mode: 'aborted-err' | 'done-then-aborted' | 'inband-error') => compose({
       name: `test:metering-${mode}`,
-      spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: { upstream: required, model: required, payload: required },
       response: { response: required, 'outbound.http.head': required },
       stages: [
@@ -512,7 +512,7 @@ describe('egress metering stage', () => {
     const env = createTestPipelineEnv();
     const pipeline = compose({
       name: 'test:metering-scalar',
-      spaces: [gatewayBodySpace, protocolOpSpaces.openaiEmbeddings],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
       request: { upstream: required, model: required, payload: required },
       response: { response: required, 'outbound.http.head': required },
       stages: [

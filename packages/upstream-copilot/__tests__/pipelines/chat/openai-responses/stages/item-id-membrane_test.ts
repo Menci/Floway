@@ -29,7 +29,7 @@ import {
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -44,7 +44,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
     const pipeline = compose({
       name: 'test:responses-membrane',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -125,7 +125,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
     const compactPipeline = compose({
       name: 'test:responses-compact-membrane',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

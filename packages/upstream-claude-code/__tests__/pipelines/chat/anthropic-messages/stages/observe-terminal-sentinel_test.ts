@@ -21,7 +21,7 @@ import {
 import {
   protocolOpSpaces,
   toUpstreamSnapshot,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -74,7 +74,7 @@ const makeSentinelPipeline = (
 ) =>
   compose({
     name: 'test:claude-code-observe-terminal-sentinel',
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: { upstream: required },
     response: {
       'outbound.http.head': required,

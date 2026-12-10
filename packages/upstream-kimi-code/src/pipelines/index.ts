@@ -26,7 +26,7 @@ import {
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
   type UpstreamModel,
@@ -68,7 +68,7 @@ const buildKimiCodeHttpRequest = <Op extends UpstreamOp>(
 export const kimiCodePipelines = {
   openaiChatCompletions: compose({
     name: `kimi-code:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -99,7 +99,7 @@ export const kimiCodePipelines = {
 
   openaiResponses: compose({
     name: `kimi-code:${UPSTREAM_OPS.openaiResponses.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -130,7 +130,7 @@ export const kimiCodePipelines = {
 
   anthropicMessages: compose({
     name: `kimi-code:${UPSTREAM_OPS.anthropicMessages.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -159,7 +159,7 @@ export const kimiCodePipelines = {
 
   anthropicMessagesCountTokens: compose({
     name: `kimi-code:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

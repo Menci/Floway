@@ -1,9 +1,9 @@
 import type { ChatTargetApi } from './lib/target-picker.ts';
 import type {
   AttemptTarget,
-  GatewayBodyBaseRequest,
   GatewayChatCoreOp,
   GatewayCoreAttemptOutput,
+  GatewayRequest,
   GatewayServices,
 } from '../../common/space.ts';
 import {
@@ -60,9 +60,14 @@ export const chatTranslatedResponseEdge = <
 });
 
 export type ChatBodyRequest<Op extends ChatTargetApi> =
-  Pick<GatewayBodyBaseRequest, 'inbound.http.headers' | 'upstream' | 'model'>
-  & { aliasRules?: GatewayBodyBaseRequest['aliasRules'] }
+  Pick<GatewayRequest, 'inbound.http.headers' | 'upstream' | 'model'>
+  & { aliasRules?: GatewayRequest['aliasRules'] }
   & UpstreamOpMap[Op]['request'];
+
+// Private `stream_options.include_usage` handoff key used solely by OpenAI
+// Chat Completions and OpenAI Completions HTTP parse/encode stages.
+export const openaiStreamUsageSpace: Space<{ includeUsageChunk: boolean }, Record<never, never>> =
+  defineSpace<{ includeUsageChunk: boolean }>();
 
 type ChatAttemptTargetsSpaceMap = {
   readonly [Op in GatewayChatCoreOp]: Space<

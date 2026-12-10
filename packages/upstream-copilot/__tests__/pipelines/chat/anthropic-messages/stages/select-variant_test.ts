@@ -15,7 +15,7 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -39,7 +39,7 @@ describe('Copilot Anthropic Messages select-variant stages', () => {
     let messagesDownstreamModelId: string | undefined;
     const messagesPipeline = compose({
       name: 'test:copilot-anthropic-messages-select-variant',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: {},
       stages: [
@@ -70,7 +70,7 @@ describe('Copilot Anthropic Messages select-variant stages', () => {
     let countDownstreamModelId: string | undefined;
     const countTokensPipeline = compose({
       name: 'test:copilot-anthropic-count-tokens-select-variant',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: {},
       stages: [

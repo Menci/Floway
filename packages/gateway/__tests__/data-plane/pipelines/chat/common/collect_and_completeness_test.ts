@@ -4,10 +4,10 @@ import { collectStream } from '../../../../../src/data-plane/pipelines/chat/comm
 import { createEnforceStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/enforce-stream-completeness.ts';
 import {
   GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
+  gatewaySpace,
   renderOperationErrorResponse,
-  type GatewayBodyBaseRequest,
   type GatewayCoreResponse,
+  type GatewayRequest,
   type GatewayServices,
   type RenderedHttpError,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
@@ -40,7 +40,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
     const env = createTestPipelineEnv();
     const collectSpace = defineSpace<
-      GatewayBodyBaseRequest & UpstreamOpMap['anthropicMessages']['request'] & { modelId: string },
+      GatewayRequest & UpstreamOpMap['anthropicMessages']['request'],
       GatewayCoreResponse<'anthropicMessages'> & {
         collected: Result<AnthropicMessagesResult, RenderedHttpError>;
       },
@@ -275,7 +275,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const cancelledItems: Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>[] = [];
     const cancelPipeline = compose({
       name: 'test:enforce-completeness-early-cancel',
-      spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessages],
+      spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
       request: {},
       response: { response: required },
       stages: [

@@ -14,14 +14,13 @@ import {
   attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
-  inboundHttpHeadersSpace,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
@@ -30,8 +29,7 @@ export const claudeCodePipelines = {
   anthropicMessages: compose({
     name: `claude-code:${UPSTREAM_OPS.anthropicMessages.slug}`,
     spaces: [
-      upstreamBaseSpace,
-      inboundHttpHeadersSpace,
+      upstreamSpace,
       protocolOpSpaces.anthropicMessages,
       claudeCodeAccountSpace,
     ],

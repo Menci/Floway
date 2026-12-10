@@ -21,7 +21,7 @@ import {
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
   type UpstreamOp,
@@ -42,7 +42,7 @@ const buildVertexHttpRequest = <Op extends UpstreamOp>(
 export const vertexPipelines = {
   openaiChatCompletions: compose({
     name: `vertex:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -68,7 +68,7 @@ export const vertexPipelines = {
 
   anthropicMessages: compose({
     name: `vertex:${UPSTREAM_OPS.anthropicMessages.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -98,7 +98,7 @@ export const vertexPipelines = {
 
   anthropicMessagesCountTokens: compose({
     name: `vertex:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -128,7 +128,7 @@ export const vertexPipelines = {
 
   geminiGenerateContent: compose({
     name: `vertex:${UPSTREAM_OPS.geminiGenerateContent.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
+    spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -147,7 +147,7 @@ export const vertexPipelines = {
 
   geminiGenerateContentCountTokens: compose({
     name: `vertex:${UPSTREAM_OPS.geminiGenerateContentCountTokens.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
+    spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

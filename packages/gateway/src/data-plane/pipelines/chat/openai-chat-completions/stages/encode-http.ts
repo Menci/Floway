@@ -97,8 +97,11 @@ export const encodeOpenAIChatCompletionsHttpStage = defineStep({
   name: 'gateway:openai-chat-completions:encode-http',
   services: service<GatewayServices>(),
   request: {
-    needs: { delivery: required<{ readonly stream: boolean; readonly includeUsageChunk: boolean }>() },
-    consumes: ['delivery'],
+    needs: {
+      stream: required<boolean>(),
+      includeUsageChunk: required<boolean>(),
+    },
+    consumes: ['stream', 'includeUsageChunk'],
   },
   response: {
     needs: {
@@ -112,7 +115,7 @@ export const encodeOpenAIChatCompletionsHttpStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const { delivery, ...nextReq } = req;
+    const { stream: wantsStream, includeUsageChunk, ...nextReq } = req;
     const res = await scope.next(nextReq);
     const { response, 'outbound.http.head': headResult, ...restRes } = res;
 
@@ -132,7 +135,7 @@ export const encodeOpenAIChatCompletionsHttpStage = defineStep({
     const upstreamHead = headResult.value;
     const stream = response.value;
 
-    if (!delivery.stream) {
+    if (!wantsStream) {
       const collected = await collectStream(
         scope,
         stream,
@@ -176,7 +179,7 @@ export const encodeOpenAIChatCompletionsHttpStage = defineStep({
             producer.services.dump?.failed('Upstream SSE reported an error');
           }
           const sse = openaiChatCompletionsProtocolFrameToSSEFrame(frame, {
-            includeUsageChunk: delivery.includeUsageChunk,
+            includeUsageChunk,
           });
           return sse === null ? [] : [sse];
         },

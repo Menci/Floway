@@ -41,12 +41,11 @@ import type {
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
 import {
-  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamPipelineResponse,
@@ -112,7 +111,7 @@ const makeCompletionsPlugin = (
   pipelines: {
     openaiCompletions: compose({
       name: 'test:upstream:openaiCompletions',
-      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiCompletions],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

@@ -11,7 +11,7 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -34,7 +34,7 @@ describe('copilotOpenAIChatCompletionsSelectVariantStage', () => {
     let downstreamModelId: string | undefined;
     const pipeline = compose({
       name: 'test:copilot-chat-completions-select-variant',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: {},
       stages: [

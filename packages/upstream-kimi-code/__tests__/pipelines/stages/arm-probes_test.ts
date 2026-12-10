@@ -14,7 +14,7 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamRuntimeRepo,
@@ -38,7 +38,7 @@ describe('Kimi Code arm-probes stage', () => {
     const composeArmProbes = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
       compose({
         name: 'test:arm-probes',
-        spaces: [upstreamBaseSpace],
+        spaces: [upstreamSpace],
         request: { upstream: required },
         response: { 'outbound.http.head': required },
         stages: [

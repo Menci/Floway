@@ -106,24 +106,21 @@ export const createDataPlanePipelines = (
     anthropicMessages: createAnthropicMessagesEntries({
       plugins,
       peerBodies,
-      body: anthropicMessagesBody,
     }),
     geminiGenerateContent: createGeminiGenerateContentEntries({
       plugins,
       peerBodies,
-      body: geminiGenerateContentBody,
     }),
     openaiChatCompletions: createOpenAIChatCompletionsEntries({
       plugins,
       peerBodies,
-      body: openaiChatCompletionsBody,
     }),
     openaiCompletions: createOpenAICompletionsEntries({ plugins }),
     openaiResponses: createOpenAIResponsesEntries({
       plugins,
       peerBodies,
       subRequests,
-      body: openaiResponsesBody,
+      generateBody: openaiResponsesBody,
     }),
     openaiEmbeddings: createOpenAIEmbeddingsEntry(plugins),
     openaiImagesGenerations: createOpenAIImagesGenerationsEntry(plugins),

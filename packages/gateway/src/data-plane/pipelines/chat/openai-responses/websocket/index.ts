@@ -1,12 +1,6 @@
 import type { Context } from 'hono';
 
-import {
-  inboundWebSocketSpace,
-  OPENAI_RESPONSES_WEBSOCKET_REQUEST,
-  type OpenAIResponsesWebSocketRequest,
-} from './space.ts';
-import { answerOpenAIResponsesWebSocketWarmupStage } from './stages/answer-websocket-warmup.ts';
-import { manageOpenAIResponsesWebSocketSessionStage } from './stages/manage-session.ts';
+import type { OpenAIResponsesWebSocketRequest } from './space.ts';
 import { DumpAccumulator } from '../../../../../dump/accumulator.ts';
 import { apiKeyFromContext, type AuthedContext } from '../../../../../middleware/auth.ts';
 import type { ApiKey, Repo, User } from '../../../../../repo/types.ts';
@@ -17,13 +11,7 @@ import { internalDebugErrorFields, toInternalDebugError } from '../../../../shar
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
   createGatewayServices,
-  createResolveCandidatesStage,
-  createRunChatFailoverStage,
-  GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  gatewayCandidatesSpace,
   isAbortedUpstreamStreamError,
-  modelRoutedSpace,
   resolveDefaultRuntimeBindings,
   stripFlowayAuthHeaders,
   upstreamStreamErrorToError,
@@ -31,18 +19,6 @@ import {
   type GatewayCoreOutput,
   type GatewayServices,
 } from '../../../common/index.ts';
-import {
-  chatAttemptTargetsSpaces,
-  createResolveAffinityStage,
-  enterChatBodyStage,
-  type ChatBodyPipeline,
-} from '../../common/index.ts';
-import { analyzeOpenAIResponsesAffinity } from '../lib/affinity.ts';
-import {
-  openaiResponsesMissingModelError,
-  openaiResponsesRoutingUnavailableError,
-  openaiResponsesUnsupportedModelError,
-} from '../lib/encode-http.ts';
 import {
   createOpenAIResponsesResponseId,
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -55,12 +31,7 @@ import {
   unregisterOpenAIResponsesWebSocketSession,
   type OpenAIResponsesWebSocketSession,
 } from '../lib/session-store.ts';
-import { openaiResponsesTarget } from '../lib/shape.ts';
-import { applyOpenAIResponsesAffinityEgressStage } from '../stages/apply-affinity-egress.ts';
-import { serializeOpenAIResponsesStreamItemsStage } from '../stages/serialize-stream-items.ts';
 import {
-  compile,
-  compose,
   createHostScope,
   getHeader,
   headersFromWebHeaders,
@@ -80,10 +51,9 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  protocolOpSpaces,
-  type OperationError,
-  type UpstreamStreamError,
+import type {
+  OperationError,
+  UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 interface WorkerWebSocket extends WebSocket {
@@ -136,46 +106,6 @@ export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
   GatewayCoreOutput<'openaiResponses'>,
   GatewayServices
 >;
-
-export const createOpenAIResponsesWebSocketEntry = (
-  body: ChatBodyPipeline<'openaiResponses'>,
-): OpenAIResponsesWebSocketEntry =>
-  compile(compose({
-    name: 'gateway:openai-responses-websocket:core',
-    spaces: [
-      gatewayBodySpace,
-      modelRoutedSpace,
-      gatewayCandidatesSpace,
-      chatAttemptTargetsSpaces.openaiResponses,
-      protocolOpSpaces.openaiResponses,
-      inboundWebSocketSpace,
-    ],
-    request: OPENAI_RESPONSES_WEBSOCKET_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [
-      manageOpenAIResponsesWebSocketSessionStage,
-      createResolveCandidatesStage({
-        name: 'gateway:openai-responses-websocket:resolve-candidates',
-        kind: 'chat',
-        supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
-        missingModelError: openaiResponsesMissingModelError,
-        unsupportedModelError: openaiResponsesUnsupportedModelError,
-      }),
-      createResolveAffinityStage('openaiResponses', {
-        name: 'gateway:openai-responses-websocket:resolve-affinity',
-        analyze: async (payload, scope) =>
-          await analyzeOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
-        routingUnavailableError: openaiResponsesRoutingUnavailableError,
-      }),
-      createRunChatFailoverStage('openaiResponses', {
-        name: 'gateway:openai-responses-websocket:run-failover',
-      }),
-      applyOpenAIResponsesAffinityEgressStage,
-      serializeOpenAIResponsesStreamItemsStage,
-      answerOpenAIResponsesWebSocketWarmupStage,
-      enterChatBodyStage.to({ body }),
-    ],
-  }));
 
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L99-L115
 type OpenAIResponsesWebSocketClientEvent = Partial<OpenAIResponsesRequestPayloadEx> & {

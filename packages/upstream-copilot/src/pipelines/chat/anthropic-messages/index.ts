@@ -32,7 +32,7 @@ import {
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
+  upstreamSpace,
 } from '@floway-dev/upstream';
 
 const copilotAnthropicMessagesCompressImagesStage = createCopilotCompressImagesStage({
@@ -42,7 +42,7 @@ const copilotAnthropicMessagesCompressImagesStage = createCopilotCompressImagesS
 
 export const copilotAnthropicMessagesPipeline = compose({
   name: `copilot:${UPSTREAM_OPS.anthropicMessages.slug}`,
-  spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+  spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
   request: UPSTREAM_ANTHROPIC_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
@@ -78,7 +78,7 @@ export const copilotAnthropicMessagesPipeline = compose({
 
 export const copilotAnthropicMessagesCountTokensPipeline = compose({
   name: `copilot:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
-  spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+  spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
   request: UPSTREAM_ANTHROPIC_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [

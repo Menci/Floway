@@ -14,7 +14,7 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -37,7 +37,7 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
     let downstreamModelId: string | undefined;
     const responsesPipeline = compose({
       name: 'test:copilot-responses-select-variant',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: {},
       stages: [
@@ -67,7 +67,7 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
     let compactDownstreamModelId: string | undefined;
     const compactPipeline = compose({
       name: 'test:copilot-responses-compact-select-variant',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
       request: UPSTREAM_REQUEST,
       response: {},
       stages: [

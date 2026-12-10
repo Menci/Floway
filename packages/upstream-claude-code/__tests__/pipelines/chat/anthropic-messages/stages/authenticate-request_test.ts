@@ -33,7 +33,7 @@ import {
   protocolOpSpaces,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -92,7 +92,7 @@ const makeAuthPipeline = (
 ) =>
   compose({
     name: 'test:claude-code-authenticate-request',
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages, claudeCodeAccountSpace],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages, claudeCodeAccountSpace],
     request: {
       upstream: required,
       'outbound.http.headers': required,

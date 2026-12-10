@@ -8,17 +8,10 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  enterCoreStage,
-  GATEWAY_CORE_REQUEST,
-  GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  gatewayCandidatesSpace,
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
   localApiError,
-  modelRoutedSpace,
-  outboundHttpHeadSpace,
   requestOnlyUsageEntry,
   runFailoverStage,
   type GatewayServices,
@@ -50,13 +43,15 @@ const usageEntryFromMeasurement = (
 
 export const createOpenAIAudioTranscriptionsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = compose({
-    name: 'gateway:openai-audio-transcriptions:core',
-    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.openaiAudioTranscriptions],
-    request: GATEWAY_CORE_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+  compile(compose({
+    name: 'gateway:openai-audio-transcriptions',
+    spaces: [gatewaySpace, protocolOpSpaces.openaiAudioTranscriptions],
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
+      parseOpenAIAudioTranscriptionsHttpStage,
+      encodeOpenAIAudioTranscriptionsHttpStage,
       createResolveCandidatesStage({
         kind: 'transcription',
         supports: candidate => candidate.model.endpoints.openaiAudioTranscriptions !== undefined,
@@ -114,17 +109,4 @@ export const createOpenAIAudioTranscriptionsEntry = (
         buildUpstreamTargetsForOp(plugins, 'openaiAudioTranscriptions'),
       ),
     ],
-  });
-
-  return compile(compose({
-    name: 'gateway:openai-audio-transcriptions:http',
-    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.openaiAudioTranscriptions],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
-    stages: [
-      parseOpenAIAudioTranscriptionsHttpStage,
-      encodeOpenAIAudioTranscriptionsHttpStage,
-      enterCoreStage.to({ core }),
-    ],
   }));
-};

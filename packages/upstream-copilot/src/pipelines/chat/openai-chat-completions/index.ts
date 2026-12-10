@@ -19,12 +19,12 @@ import {
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
 } from '@floway-dev/upstream';
 
 export const copilotOpenAIChatCompletionsPipeline = compose({
   name: `copilot:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
-  spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+  spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
   request: UPSTREAM_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [

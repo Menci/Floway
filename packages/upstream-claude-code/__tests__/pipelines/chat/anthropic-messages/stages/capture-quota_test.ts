@@ -21,7 +21,7 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamRecord,
@@ -69,7 +69,7 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
 const makeQuotaPipeline = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
   compose({
     name: 'test:claude-code-capture-quota',
-    spaces: [upstreamBaseSpace],
+    spaces: [upstreamSpace],
     request: {
       upstream: required,
       model: required,

@@ -49,8 +49,8 @@ export const encodeOpenAICompletionsHttpStage = defineStep({
   name: 'gateway:openai-completions:encode-http',
   services: service<GatewayServices>(),
   request: {
-    needs: { delivery: required<{ readonly includeUsageChunk: boolean }>() },
-    consumes: ['delivery'],
+    needs: { includeUsageChunk: required<boolean>() },
+    consumes: ['includeUsageChunk'],
   },
   response: {
     needs: {
@@ -64,7 +64,7 @@ export const encodeOpenAICompletionsHttpStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const { delivery, ...nextReq } = req;
+    const { includeUsageChunk, ...nextReq } = req;
     const res = await scope.next(nextReq);
     const { response, 'outbound.http.head': headResult, ...restRes } = res;
 
@@ -113,7 +113,7 @@ export const encodeOpenAICompletionsHttpStage = defineStep({
             producer.services.dump?.failed('Upstream SSE reported an error');
             return [sseFrame(JSON.stringify(event))];
           }
-          if (!delivery.includeUsageChunk && isOpenAIUsageOnlyEventShape(event)) {
+          if (!includeUsageChunk && isOpenAIUsageOnlyEventShape(event)) {
             return [];
           }
           return [sseFrame(JSON.stringify(event))];

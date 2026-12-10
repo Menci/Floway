@@ -22,7 +22,7 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamRecord,
@@ -63,7 +63,7 @@ const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord & { version: nu
 const makeQuotaPipeline = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
   compose({
     name: 'test:chatgpt-capture-quota',
-    spaces: [upstreamBaseSpace],
+    spaces: [upstreamSpace],
     request: { upstream: required },
     response: { 'outbound.http.head': required },
     stages: [

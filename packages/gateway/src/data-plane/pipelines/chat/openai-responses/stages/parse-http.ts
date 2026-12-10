@@ -18,7 +18,7 @@ export const parseOpenAIResponsesHttpStage = defineStep({
     provides: {
       modelId: required<string>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
-      delivery: required<{ readonly stream: boolean }>(),
+      stream: required<boolean>(),
     },
   },
   shortCircuit: {
@@ -47,9 +47,7 @@ export const parseOpenAIResponsesHttpStage = defineStep({
       ...rest,
       modelId,
       payload,
-      delivery: {
-        stream: wantsStream,
-      },
+      stream: wantsStream,
     });
   },
 });

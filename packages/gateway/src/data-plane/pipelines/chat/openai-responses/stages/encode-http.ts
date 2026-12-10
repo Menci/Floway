@@ -149,9 +149,9 @@ export const encodeOpenAIResponsesHttpStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
-      delivery: required<{ readonly stream: boolean }>(),
+      stream: required<boolean>(),
     },
-    consumes: ['delivery'],
+    consumes: ['stream'],
   },
   response: {
     needs: {
@@ -165,7 +165,7 @@ export const encodeOpenAIResponsesHttpStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const { delivery, ...nextReq } = req;
+    const { stream: wantsStream, ...nextReq } = req;
     const res = await scope.next(nextReq);
     const { response, 'outbound.http.head': headResult, ...rest } = res;
 
@@ -187,7 +187,7 @@ export const encodeOpenAIResponsesHttpStage = defineStep({
     const upstreamHead = headResult.value;
     const stream = response.value;
 
-    if (!delivery.stream) {
+    if (!wantsStream) {
       const collected = await collectStream(
         scope,
         stream,

@@ -7,17 +7,10 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  enterCoreStage,
-  GATEWAY_CORE_REQUEST,
-  GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  gatewayCandidatesSpace,
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
   localApiError,
-  modelRoutedSpace,
-  outboundHttpHeadSpace,
   runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayServices,
@@ -45,13 +38,15 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
 
 export const createOpenAIEmbeddingsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = compose({
-    name: 'gateway:openai-embeddings:core',
-    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.openaiEmbeddings],
-    request: GATEWAY_CORE_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+  compile(compose({
+    name: 'gateway:openai-embeddings',
+    spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
+      parseOpenAIEmbeddingsHttpStage,
+      encodeOpenAIEmbeddingsHttpStage,
       createResolveCandidatesStage({
         kind: 'embedding',
         supports: candidate => candidate.model.endpoints.openaiEmbeddings !== undefined,
@@ -73,17 +68,4 @@ export const createOpenAIEmbeddingsEntry = (
         buildUpstreamTargetsForOp(plugins, 'openaiEmbeddings'),
       ),
     ],
-  });
-
-  return compile(compose({
-    name: 'gateway:openai-embeddings:http',
-    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.openaiEmbeddings],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
-    stages: [
-      parseOpenAIEmbeddingsHttpStage,
-      encodeOpenAIEmbeddingsHttpStage,
-      enterCoreStage.to({ core }),
-    ],
   }));
-};

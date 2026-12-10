@@ -11,7 +11,7 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesNormalizeBetaStage', () => {
@@ -21,7 +21,7 @@ describe('copilotAnthropicMessagesNormalizeBetaStage', () => {
     let downstreamBeta: readonly string[] = [];
     const pipeline = compose({
       name: 'test:copilot-normalize-anthropic-beta',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: {},
       stages: [

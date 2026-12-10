@@ -20,7 +20,7 @@ import {
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
-import { protocolOpSpaces, upstreamBaseSpace } from '@floway-dev/upstream';
+import { protocolOpSpaces, upstreamSpace } from '@floway-dev/upstream';
 
 const activeAccount: ChatGPTActiveAccount = {
   identity: { email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'plus' },
@@ -59,7 +59,7 @@ const runDeriveContext = async (args: {
   const pipeline = compose({
     name: 'test:chatgpt-derive-context',
     spaces: [
-      upstreamBaseSpace,
+      upstreamSpace,
       protocolOpSpaces.openaiResponses,
       chatgptAccountSpace,
       chatgptResponsesContextSpace,

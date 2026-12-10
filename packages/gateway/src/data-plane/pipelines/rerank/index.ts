@@ -7,16 +7,9 @@ import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   encodeBufferedHttpStage,
-  enterCoreStage,
-  GATEWAY_CORE_REQUEST,
-  GATEWAY_CORE_RESPONSE,
-  gatewayBodySpace,
-  gatewayCandidatesSpace,
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
-  modelRoutedSpace,
-  outboundHttpHeadSpace,
   runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -33,30 +26,19 @@ import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 export const createRerankEntry = (
   sourceProtocol: RerankSourceProtocol,
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = compose({
-    name: `gateway:rerank:${sourceProtocol}:core`,
-    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.rerank, rerankUsageSpace],
-    request: GATEWAY_CORE_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
+): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+  compile(compose({
+    name: `gateway:rerank:${sourceProtocol}`,
+    spaces: [gatewaySpace, protocolOpSpaces.rerank, rerankUsageSpace],
+    request: INBOUND_HTTP_REQUEST,
+    response: INBOUND_HTTP_RESPONSE,
     stages: [
+      createParseRerankHttpStage(sourceProtocol),
+      encodeBufferedHttpStage,
       resolveRerankCandidatesStage,
       runFailoverStage,
       recordRerankMeteringStage,
       createDecodeRerankResponseStage(sourceProtocol),
       createDispatchUpstreamStage('rerank').to(buildUpstreamTargetsForOp(plugins, 'rerank')),
     ],
-  });
-
-  return compile(compose({
-    name: `gateway:rerank:${sourceProtocol}:http`,
-    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.rerank],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
-    stages: [
-      createParseRerankHttpStage(sourceProtocol),
-      encodeBufferedHttpStage,
-      enterCoreStage.to({ core }),
-    ],
   }));
-};

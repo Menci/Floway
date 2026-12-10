@@ -101,8 +101,8 @@ export const encodeGeminiGenerateContentHttpStage = defineStep({
   name: 'gateway:gemini-generate-content:encode-http',
   services: service<GatewayServices>(),
   request: {
-    needs: { delivery: required<{ readonly stream: boolean }>() },
-    consumes: ['delivery'],
+    needs: { stream: required<boolean>() },
+    consumes: ['stream'],
   },
   response: {
     needs: {
@@ -116,7 +116,7 @@ export const encodeGeminiGenerateContentHttpStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const { delivery, ...nextReq } = req;
+    const { stream: wantsStream, ...nextReq } = req;
     const res = await scope.next(nextReq);
     const { response, 'outbound.http.head': headResult, ...restRes } = res;
 
@@ -136,7 +136,7 @@ export const encodeGeminiGenerateContentHttpStage = defineStep({
     const upstreamHead = headResult.value;
     const stream = response.value;
 
-    if (!delivery.stream) {
+    if (!wantsStream) {
       const collected = await collectStream(
         scope,
         stream,

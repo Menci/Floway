@@ -21,7 +21,7 @@ import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -34,7 +34,7 @@ describe('copilotAnthropicMessagesRewriteContextErrorStage', () => {
 
     const pipeline = compose({
       name: 'test:copilot-rewrite-context-error',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

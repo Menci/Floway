@@ -20,7 +20,7 @@ export const parseOpenAICompletionsHttpStage = defineStep({
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      delivery: required<{ readonly includeUsageChunk: boolean }>(),
+      includeUsageChunk: required<boolean>(),
       modelId: required<string>(),
       payload: required<OpenAICompletionsPayload>(),
     },
@@ -69,7 +69,7 @@ export const parseOpenAICompletionsHttpStage = defineStep({
 
     return await scope.next({
       ...rest,
-      delivery: { includeUsageChunk },
+      includeUsageChunk,
       modelId: model,
       payload,
     });

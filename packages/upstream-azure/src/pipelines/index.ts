@@ -25,7 +25,7 @@ import {
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
   type UpstreamOp,
@@ -49,7 +49,7 @@ const buildAzureHttpRequest = <Op extends UpstreamOp>(
 export const azurePipelines = {
   openaiCompletions: compose({
     name: `azure:${UPSTREAM_OPS.openaiCompletions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiCompletions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -67,7 +67,7 @@ export const azurePipelines = {
 
   openaiChatCompletions: compose({
     name: `azure:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -85,7 +85,7 @@ export const azurePipelines = {
 
   openaiResponses: compose({
     name: `azure:${UPSTREAM_OPS.openaiResponses.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -106,7 +106,7 @@ export const azurePipelines = {
 
   openaiResponsesCompact: compose({
     name: `azure:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -130,7 +130,7 @@ export const azurePipelines = {
 
   anthropicMessages: compose({
     name: `azure:${UPSTREAM_OPS.anthropicMessages.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -149,7 +149,7 @@ export const azurePipelines = {
 
   anthropicMessagesCountTokens: compose({
     name: `azure:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -168,7 +168,7 @@ export const azurePipelines = {
 
   openaiEmbeddings: compose({
     name: `azure:${UPSTREAM_OPS.openaiEmbeddings.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -186,7 +186,7 @@ export const azurePipelines = {
 
   openaiImagesGenerations: compose({
     name: `azure:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesGenerations],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -204,7 +204,7 @@ export const azurePipelines = {
 
   openaiImagesEdits: compose({
     name: `azure:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesEdits],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -225,7 +225,7 @@ export const azurePipelines = {
 
   openaiAudioTranscriptions: compose({
     name: `azure:${UPSTREAM_OPS.openaiAudioTranscriptions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiAudioTranscriptions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -246,7 +246,7 @@ export const azurePipelines = {
 
   decision: compose({
     name: `azure:${UPSTREAM_OPS.decision.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.decision],
+    spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

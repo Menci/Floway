@@ -19,7 +19,7 @@ import {
 import { runPipeline, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
   outboundHttpRawResponse,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpTransportFailure,
   type OutboundHttpRawResponse,
 } from '@floway-dev/upstream';
@@ -38,7 +38,7 @@ const runStage = async (args: {
 
   const pipeline = compose({
     name: 'test:chatgpt-ensure-sse-content-type',
-    spaces: [upstreamBaseSpace],
+    spaces: [upstreamSpace],
     request: {},
     response: { 'outbound.http.raw': required },
     stages: [

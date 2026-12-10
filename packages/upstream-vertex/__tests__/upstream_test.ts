@@ -36,12 +36,11 @@ import {
 } from '@floway-dev/test-utils';
 import {
   hasFlag,
-  inboundHttpHeadersSpace,
   protocolOpSpaces,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpCapture,
   type HttpCaptureRequest,
   type HttpResponseBody,
@@ -392,7 +391,7 @@ describe('vertexUpstreamPlugin', () => {
     });
     const hostPipeline = compose({
       name: 'test:host-dispatch',
-      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
+      spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [dispatchBranch.to({ vertex: vertexUpstreamPlugin.pipelines.geminiGenerateContentCountTokens! })],
@@ -526,7 +525,7 @@ describe('vertexUpstreamPlugin', () => {
 
     const authCancelPipeline = compose({
       name: 'test:vertex-auth-cancel',
-      spaces: [upstreamBaseSpace],
+      spaces: [upstreamSpace],
       request: { upstream: required, 'outbound.http.headers': required },
       response: {
         'outbound.http.head': required,

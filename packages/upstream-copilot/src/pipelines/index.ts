@@ -23,7 +23,7 @@ import {
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
@@ -48,7 +48,7 @@ export const copilotPipelines = {
 
   openaiEmbeddings: compose({
     name: `copilot:${UPSTREAM_OPS.openaiEmbeddings.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -73,7 +73,7 @@ export const copilotPipelines = {
   // Copilot image endpoints advertise and serve `/v1/...` paths exclusively.
   openaiImagesGenerations: compose({
     name: `copilot:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesGenerations],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -97,7 +97,7 @@ export const copilotPipelines = {
 
   openaiImagesEdits: compose({
     name: `copilot:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesEdits],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -128,7 +128,7 @@ export const copilotPipelines = {
   // body in that model's declared dialect.
   decision: compose({
     name: `copilot:${UPSTREAM_OPS.decision.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.decision],
+    spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

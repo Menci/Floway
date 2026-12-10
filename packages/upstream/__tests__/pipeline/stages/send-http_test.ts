@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
 import type { OutboundHttpRawResponse } from '../../../src/pipeline/http.ts';
-import { upstreamBaseSpace } from '../../../src/pipeline/space.ts';
+import { upstreamSpace } from '../../../src/pipeline/space.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import { toUpstreamSnapshot } from '../../../src/record.ts';
 import {
@@ -46,7 +46,7 @@ describe('sendHttpStage', () => {
     let readText = '';
 
     const run = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -116,7 +116,7 @@ describe('sendHttpStage', () => {
     const discardCaptureEvents: string[] = [];
 
     const discardRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -179,7 +179,7 @@ describe('sendHttpStage', () => {
     });
     const throwingPipeline = compose({
       name: 'test:outer-throws-before-open',
-      spaces: [upstreamBaseSpace],
+      spaces: [upstreamSpace],
       request: SEND_HTTP_REQUEST_SPEC,
       response: SEND_HTTP_RESPONSE_SPEC,
       stages: [
@@ -229,7 +229,7 @@ describe('sendHttpStage', () => {
   test('finishes capture immediately on null response body and surfaces byte-stream abort and transport errors', async () => {
     const nullCaptureEvents: string[] = [];
     const nullRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -266,7 +266,7 @@ describe('sendHttpStage', () => {
     const abortItems: Result<Uint8Array, HttpTransportFailure>[] = [];
 
     await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -324,7 +324,7 @@ describe('sendHttpStage', () => {
     const errCaptureEvents: string[] = [];
     const errItems: Result<Uint8Array, HttpTransportFailure>[] = [];
     await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -374,7 +374,7 @@ describe('sendHttpStage', () => {
   test('returns E1 transport err with dialStartedAt on failover errors and rethrows non-failover errors', async () => {
     const failoverError = new HttpTransportError(new Error('ECONNREFUSED'));
     const failoverRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -403,7 +403,7 @@ describe('sendHttpStage', () => {
 
     const configError = new NonFailoverConfigError('invalid proxy key');
     await expect(runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -429,7 +429,7 @@ describe('sendHttpStage', () => {
     let fetcherCalled = false;
 
     const preRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,
@@ -463,7 +463,7 @@ describe('sendHttpStage', () => {
     const midCaptureEvents: string[] = [];
 
     const midRun = await runTerminalStage({
-      space: upstreamBaseSpace,
+      space: upstreamSpace,
       stage: sendHttpStage,
       requestSpec: SEND_HTTP_REQUEST_SPEC,
       responseSpec: SEND_HTTP_RESPONSE_SPEC,

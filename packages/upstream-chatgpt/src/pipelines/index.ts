@@ -58,14 +58,13 @@ import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
-  inboundHttpHeadersSpace,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
   type UpstreamModel,
@@ -140,8 +139,7 @@ export const chatgptPipelines = {
   openaiResponses: compose({
     name: `chatgpt:${UPSTREAM_OPS.openaiResponses.slug}`,
     spaces: [
-      upstreamBaseSpace,
-      inboundHttpHeadersSpace,
+      upstreamSpace,
       protocolOpSpaces.openaiResponses,
       chatgptAccountSpace,
       chatgptResponsesContextSpace,
@@ -199,8 +197,7 @@ export const chatgptPipelines = {
   openaiResponsesCompact: compose({
     name: `chatgpt:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
     spaces: [
-      upstreamBaseSpace,
-      inboundHttpHeadersSpace,
+      upstreamSpace,
       protocolOpSpaces.openaiResponsesCompact,
       chatgptAccountSpace,
       chatgptResponsesContextSpace,
@@ -248,8 +245,7 @@ export const chatgptPipelines = {
   alphaSearch: compose({
     name: `chatgpt:${UPSTREAM_OPS.alphaSearch.slug}`,
     spaces: [
-      upstreamBaseSpace,
-      inboundHttpHeadersSpace,
+      upstreamSpace,
       protocolOpSpaces.alphaSearch,
       chatgptAccountSpace,
     ],
@@ -318,8 +314,7 @@ export const chatgptPipelines = {
   openaiImagesGenerations: compose({
     name: `chatgpt:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
     spaces: [
-      upstreamBaseSpace,
-      inboundHttpHeadersSpace,
+      upstreamSpace,
       protocolOpSpaces.openaiImagesGenerations,
       chatgptAccountSpace,
     ],
@@ -347,8 +342,7 @@ export const chatgptPipelines = {
   openaiImagesEdits: compose({
     name: `chatgpt:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
     spaces: [
-      upstreamBaseSpace,
-      inboundHttpHeadersSpace,
+      upstreamSpace,
       protocolOpSpaces.openaiImagesEdits,
       chatgptAccountSpace,
     ],

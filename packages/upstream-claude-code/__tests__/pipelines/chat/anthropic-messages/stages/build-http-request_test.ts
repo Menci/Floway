@@ -22,7 +22,7 @@ import {
 import {
   protocolOpSpaces,
   toUpstreamSnapshot,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -69,7 +69,7 @@ const runBuild = async (args: {
 
   const pipeline = compose({
     name: 'test:claude-code-build-http-request',
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: {
       upstream: required,
       model: required,

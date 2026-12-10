@@ -29,7 +29,7 @@ import {
   protocolOpSpaces,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -95,7 +95,7 @@ const makeLoadAccountPipeline = (
 ) =>
   compose({
     name: 'test:claude-code-load-account',
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages, claudeCodeAccountSpace],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages, claudeCodeAccountSpace],
     request: {
       upstream: required,
       model: required,

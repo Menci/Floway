@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { HttpCaptureRecorder, HttpTransportFailure } from '../../../src/http/types.ts';
-import { upstreamBaseSpace } from '../../../src/pipeline/space.ts';
+import { upstreamSpace } from '../../../src/pipeline/space.ts';
 import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import {
@@ -18,7 +18,7 @@ const textEncoder = new TextEncoder();
 const buildReadHttpPipeline = () =>
   compose({
     name: 'test:read-http-response',
-    spaces: [upstreamBaseSpace],
+    spaces: [upstreamSpace],
     request: {
       upstream: required,
       'outbound.http.url': required,

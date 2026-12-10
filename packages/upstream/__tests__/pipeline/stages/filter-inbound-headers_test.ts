@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { inboundHttpHeadersSpace, upstreamBaseSpace } from '../../../src/pipeline/space.ts';
+import { upstreamSpace } from '../../../src/pipeline/space.ts';
 import { createFilterInboundHeadersStage } from '../../../src/pipeline/stages/filter-inbound-headers.ts';
 import { runPipeline, stubUpstreamServices } from '../helpers.ts';
 import { compose, defineTerminal, required, type HttpHeaders } from '@floway-dev/pipeline';
@@ -19,7 +19,7 @@ describe('createFilterInboundHeadersStage', () => {
 
     const pipeline = compose({
       name: 'test:filter-inbound-pipeline',
-      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace],
+      spaces: [upstreamSpace],
       request: { 'inbound.http.headers': required },
       response: {},
       stages: [

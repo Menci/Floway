@@ -34,12 +34,11 @@ import {
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
-  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
@@ -141,7 +140,7 @@ const createMockAlphaSearchPlugin = (
 ): UpstreamPlugin => {
   const pipeline = compose({
     name: 'mock:alphaSearch',
-    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.alphaSearch],
+    spaces: [upstreamSpace, protocolOpSpaces.alphaSearch],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

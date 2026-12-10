@@ -7,9 +7,9 @@ import {
   stripFlowayAuthHeaders,
 } from '../../../../../src/data-plane/pipelines/common/lib/http-host.ts';
 import {
+  gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpSpace,
   type GatewayServices,
   type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/space.ts';
@@ -75,7 +75,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const entry = compile(compose({
       name: 'test:echo',
-      spaces: [inboundHttpSpace],
+      spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -147,7 +147,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const entry = compile(compose({
       name: 'test:stream',
-      spaces: [inboundHttpSpace],
+      spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -200,7 +200,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const noContentEntry = compile(compose({
       name: 'test:204',
-      spaces: [inboundHttpSpace],
+      spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -223,7 +223,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const panicEntry = compile(compose({
       name: 'test:panic',
-      spaces: [inboundHttpSpace],
+      spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -262,7 +262,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const entry = compile(compose({
       name: 'test:pre-header-abort',
-      spaces: [inboundHttpSpace],
+      spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -305,7 +305,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     try {
       const entry = compile(compose({
         name: 'test:ok',
-        spaces: [inboundHttpSpace],
+        spaces: [gatewaySpace],
         request: INBOUND_HTTP_REQUEST,
         response: INBOUND_HTTP_RESPONSE,
         stages: [defineTerminal({
@@ -389,7 +389,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const entry = compile(compose({
       name: 'test:stream-err',
-      spaces: [inboundHttpSpace],
+      spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({

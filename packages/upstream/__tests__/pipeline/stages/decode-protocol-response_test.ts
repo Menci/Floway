@@ -18,12 +18,11 @@ import {
   type UpstreamStreamError,
 } from '../../../src/pipeline/ops.ts';
 import {
-  inboundHttpHeadersSpace,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type UpstreamPipelineMap,
 } from '../../../src/pipeline/space.ts';
 import { createDecodeProtocolResponseStage } from '../../../src/pipeline/stages/decode-protocol-response.ts';
@@ -88,7 +87,7 @@ const createPrepareStage = (op: UpstreamOp) =>
 const defaultPipelines = {
   openaiChatCompletions: compose({
     name: `test:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -100,7 +99,7 @@ const defaultPipelines = {
   }),
   openaiResponses: compose({
     name: `test:${UPSTREAM_OPS.openaiResponses.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -112,7 +111,7 @@ const defaultPipelines = {
   }),
   openaiResponsesCompact: compose({
     name: `test:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -124,7 +123,7 @@ const defaultPipelines = {
   }),
   geminiGenerateContent: compose({
     name: `test:${UPSTREAM_OPS.geminiGenerateContent.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
+    spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -136,7 +135,7 @@ const defaultPipelines = {
   }),
   geminiGenerateContentCountTokens: compose({
     name: `test:${UPSTREAM_OPS.geminiGenerateContentCountTokens.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
+    spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -148,7 +147,7 @@ const defaultPipelines = {
   }),
   openaiCompletions: compose({
     name: `test:${UPSTREAM_OPS.openaiCompletions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiCompletions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -160,7 +159,7 @@ const defaultPipelines = {
   }),
   openaiEmbeddings: compose({
     name: `test:${UPSTREAM_OPS.openaiEmbeddings.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -172,7 +171,7 @@ const defaultPipelines = {
   }),
   openaiImagesGenerations: compose({
     name: `test:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesGenerations],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -184,7 +183,7 @@ const defaultPipelines = {
   }),
   openaiImagesEdits: compose({
     name: `test:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesEdits],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -196,7 +195,7 @@ const defaultPipelines = {
   }),
   openaiAudioTranscriptions: compose({
     name: `test:${UPSTREAM_OPS.openaiAudioTranscriptions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiAudioTranscriptions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -208,7 +207,7 @@ const defaultPipelines = {
   }),
   rerank: compose({
     name: `test:${UPSTREAM_OPS.rerank.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.rerank],
+    spaces: [upstreamSpace, protocolOpSpaces.rerank],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -220,7 +219,7 @@ const defaultPipelines = {
   }),
   decision: compose({
     name: `test:${UPSTREAM_OPS.decision.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.decision],
+    spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -232,7 +231,7 @@ const defaultPipelines = {
   }),
   alphaSearch: compose({
     name: `test:${UPSTREAM_OPS.alphaSearch.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.alphaSearch],
+    spaces: [upstreamSpace, protocolOpSpaces.alphaSearch],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -249,7 +248,7 @@ describe('createDecodeProtocolResponseStage', () => {
     const pipelines = {
       openaiChatCompletions: compose({
         name: 'test:with-inbound-chat',
-        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiChatCompletions],
+        spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -261,7 +260,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       openaiResponses: compose({
         name: 'test:responses',
-        spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+        spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
         request: UPSTREAM_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -273,7 +272,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       openaiResponsesCompact: compose({
         name: 'test:compact',
-        spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+        spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
         request: UPSTREAM_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -285,7 +284,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       anthropicMessages: compose({
         name: 'test:anthropic',
-        spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+        spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
         request: UPSTREAM_ANTHROPIC_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -297,7 +296,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       anthropicMessagesCountTokens: compose({
         name: 'test:with-inbound-anthropic-count',
-        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+        spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
         request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -331,7 +330,7 @@ describe('createDecodeProtocolResponseStage', () => {
     });
     const observedPipeline = compose({
       name: 'test:observe-head',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -471,7 +470,7 @@ describe('createDecodeProtocolResponseStage', () => {
     let anthropicCancelled = false;
     const anthropicPipeline = compose({
       name: 'test:anthropic-messages',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -566,7 +565,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // 5. Custom stream decoder override
     const customStreamPipeline = compose({
       name: 'test:gemini-custom-stream',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
+      spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -646,7 +645,7 @@ describe('createDecodeProtocolResponseStage', () => {
 
     const reshapedCompactPipeline = compose({
       name: 'test:compact-custom-scalar',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -1087,7 +1086,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // 3. AnthropicErrorBody
     const anthropicPipeline = compose({
       name: 'test:anthropic-errors',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -1787,7 +1786,7 @@ describe('createDecodeProtocolResponseStage', () => {
     // Missing outbound.http.body when outbound.http.head is ok.
     const missingBodyPipeline = compose({
       name: 'test:invariant-missing-body',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -1825,7 +1824,7 @@ describe('createDecodeProtocolResponseStage', () => {
     let aborted = false;
     const non2xxSsePipeline = compose({
       name: 'test:invariant-non2xx-sse',
-      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

@@ -19,7 +19,7 @@ import {
   UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamBaseSpace,
+  upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
   type UpstreamOp,
@@ -38,7 +38,7 @@ const buildOllamaHttpRequest = <Op extends UpstreamOp>(
 export const ollamaPipelines = {
   openaiChatCompletions: compose({
     name: `ollama:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -57,7 +57,7 @@ export const ollamaPipelines = {
 
   openaiResponses: compose({
     name: `ollama:${UPSTREAM_OPS.openaiResponses.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -76,7 +76,7 @@ export const ollamaPipelines = {
 
   openaiResponsesCompact: compose({
     name: `ollama:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -95,7 +95,7 @@ export const ollamaPipelines = {
 
   anthropicMessages: compose({
     name: `ollama:${UPSTREAM_OPS.anthropicMessages.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -117,7 +117,7 @@ export const ollamaPipelines = {
   // pipeline omits active probe arming.
   anthropicMessagesCountTokens: compose({
     name: `ollama:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: UPSTREAM_ANTHROPIC_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -136,7 +136,7 @@ export const ollamaPipelines = {
 
   openaiCompletions: compose({
     name: `ollama:${UPSTREAM_OPS.openaiCompletions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiCompletions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -155,7 +155,7 @@ export const ollamaPipelines = {
 
   openaiEmbeddings: compose({
     name: `ollama:${UPSTREAM_OPS.openaiEmbeddings.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -178,7 +178,7 @@ export const ollamaPipelines = {
   // https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/middleware/openai.go#L682-L789
   openaiAudioTranscriptions: compose({
     name: `ollama:${UPSTREAM_OPS.openaiAudioTranscriptions.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiAudioTranscriptions],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -200,7 +200,7 @@ export const ollamaPipelines = {
 
   decision: compose({
     name: `ollama:${UPSTREAM_OPS.decision.slug}`,
-    spaces: [upstreamBaseSpace, protocolOpSpaces.decision],
+    spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [

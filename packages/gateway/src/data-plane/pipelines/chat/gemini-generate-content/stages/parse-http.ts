@@ -20,7 +20,7 @@ export const parseGeminiGenerateContentHttpStage = defineStep({
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      delivery: required<{ readonly stream: boolean }>(),
+      stream: required<boolean>(),
       modelId: required<string>(),
       payload: required<GeminiGenerateContentPayload>(),
     },
@@ -61,7 +61,7 @@ export const parseGeminiGenerateContentHttpStage = defineStep({
     const { model: _ignoredModel, ...payloadBody } = bodyParsed.value;
     return await scope.next({
       ...rest,
-      delivery: { stream: action === 'streamGenerateContent' },
+      stream: action === 'streamGenerateContent',
       modelId: model,
       payload: payloadBody as unknown as GeminiGenerateContentPayload,
     });

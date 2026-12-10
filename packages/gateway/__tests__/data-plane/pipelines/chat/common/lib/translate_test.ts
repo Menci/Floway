@@ -9,7 +9,7 @@ import {
   executePairwiseTranslation,
 } from '../../../../../../src/data-plane/pipelines/chat/common/index.ts';
 import {
-  gatewayBodySpace,
+  gatewaySpace,
   protocolErrorResponse,
   type GatewayServices,
 } from '../../../../../../src/data-plane/pipelines/common/index.ts';
@@ -72,7 +72,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const runScenario = async (targetMode: 'ok' | 'stream-err' | 'upstream-api-error' | 'input-error') => {
       const targetBody = compose({
         name: 'target:responses',
-        spaces: [gatewayBodySpace, protocolOpSpaces.openaiResponses],
+        spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
         request: CHAT_BODY_REQUEST,
         response: CHAT_BODY_RESPONSE,
         stages: [defineTerminal({
@@ -114,7 +114,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
       const sourceBody = compose({
         name: 'source:chat-dispatch',
-        spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
+        spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
         request: CHAT_BODY_REQUEST,
         response: CHAT_BODY_RESPONSE,
         stages: [defineBranch({
@@ -275,7 +275,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const targetBody = compose({
       name: 'target:responses-dispose',
-      spaces: [gatewayBodySpace, protocolOpSpaces.openaiResponses],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
       request: CHAT_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
       stages: [defineTerminal({
@@ -309,7 +309,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const sourceBody = compose({
       name: 'source:chat-dispose',
-      spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: CHAT_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
       stages: [defineBranch({
@@ -430,7 +430,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     let targetSawAnthropicBeta = true;
     const geminiTarget = compose({
       name: 'target:gemini',
-      spaces: [gatewayBodySpace, protocolOpSpaces.geminiGenerateContent],
+      spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
       request: CHAT_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
       stages: [defineTerminal({
@@ -460,7 +460,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const anthropicSource = compose({
       name: 'source:anthropic',
-      spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessages],
+      spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
       request: CHAT_ANTHROPIC_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
       stages: [defineBranch({
@@ -529,7 +529,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     let receivedBeta: readonly string[] | undefined;
     const anthropicTarget = compose({
       name: 'target:anthropic',
-      spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessages],
+      spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
       request: CHAT_ANTHROPIC_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
       stages: [defineTerminal({
@@ -553,7 +553,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const chatToAnthropic = compose({
       name: 'source:chat-to-anthropic',
-      spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: CHAT_BODY_REQUEST,
       response: CHAT_BODY_RESPONSE,
       stages: [defineBranch({

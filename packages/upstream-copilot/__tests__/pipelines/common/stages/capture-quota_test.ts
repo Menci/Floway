@@ -10,7 +10,7 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  upstreamBaseSpace,
+  upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '@floway-dev/upstream';
@@ -34,7 +34,7 @@ describe('copilotCaptureQuotaStage', () => {
     ): Promise<number> => {
       const pipeline = compose({
         name: 'test:copilot-capture-quota',
-        spaces: [upstreamBaseSpace],
+        spaces: [upstreamSpace],
         request: { upstream: required },
         response: { 'outbound.http.head': required },
         stages: [
