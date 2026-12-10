@@ -2,13 +2,14 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { dashboardBucketFrames } from '../../src/components/charts/dashboard-time';
+import { dashboardBucketFrames, dashboardFixedRangeQuery } from '../../src/components/charts/dashboard-time';
 import { OutcomeToastProvider } from '../../src/components/ui/outcome-toast';
 import { createUsageOverviewLoader } from '../../src/components/usage/data';
 import { i18n } from '../../src/i18n';
 import DashboardMonitorUsage, { clientLoader } from '../../src/routes/dashboard-monitor-usage';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { stubLocalStorage } from '../local-storage-stub';
+import { stubMatchMedia } from '../match-media-stub';
 import { renderInApp } from '../render';
 import { primeDefaultSession } from '../test-session';
 import { defaultUserPreferences } from '@floway-dev/protocols/browser';
@@ -129,7 +130,8 @@ describe('usage dimension controls', () => {
     const requestedGroups: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
-      if (url.pathname === '/api/token-usage/overview') {
+      // The Token calendar reads its own history from the first day of 1970.
+      if (url.pathname === '/api/token-usage/overview' && !url.searchParams.get('start')?.startsWith('1970-01-01')) {
         overviewRequests += 1;
         const groupBy = url.searchParams.get('group_by') ?? 'model';
         requestedGroups.push(groupBy);
@@ -165,5 +167,64 @@ describe('usage dimension controls', () => {
     await waitFor(() => expect(overviewRequests).toBe(3));
     expect(requestedGroups).toEqual(['upstream', 'model', 'upstream']);
     await waitFor(() => expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Group by' }).value).toBe('By Upstream'));
+  });
+});
+
+describe('usage heatmap', () => {
+  stubMatchMedia(() => false);
+
+  it('shows a pressed day in the usage view as a one-day custom range and scrolls to it', async () => {
+    const overviewQueries: URLSearchParams[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+      if (url.pathname === '/api/token-usage/overview') {
+        const history = url.searchParams.get('start')?.startsWith('1970-01-01') === true;
+        if (!history) overviewQueries.push(url.searchParams);
+        const row = { group: 'gpt-5', requests: 1, cost: null, metrics: [{ metric: 'input_tokens', quantity: '10' }] };
+        return Response.json({
+          cursor: 'new', reset: true, start: url.searchParams.get('start'), end: url.searchParams.get('end'),
+          buckets: history
+            ? [{
+                bucket: '2026-08-03T00', start: '2026-08-03T00', end: '2026-08-03T23',
+                axes: { none: [{ ...row, group: 'all' }], model: [row], upstream: [], userId: [], keyId: [] },
+                dimensionValues: { models: ['gpt-5'], upstreams: [], userIds: [], keyIds: [] },
+              }]
+            : [],
+          scope: { actorId: 1, ownedKeyIds: ['key-2'], visibility: 'all' },
+          users: loaderData.usage.users,
+          metadataVisibility: { complete: true, userIds: loaderData.usage.auditableUserIds, upstreamIds: ['up-1'] },
+          upstreams: loaderData.usage.upstreams,
+          keys: loaderData.usage.keys,
+        });
+      }
+      if (url.pathname === '/api/search-usage') return Response.json({ view: 'all-by-user', records: [], users: [] });
+      throw new Error(`Unexpected request to ${url.pathname}`);
+    }));
+    const scrollIntoView = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
+    try {
+      renderPage(loaderData);
+
+      const square = await waitFor(() => {
+        const found = document.querySelector<HTMLButtonElement>('button[data-ordinal]');
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      expect(square.getAttribute('aria-pressed')).toBe('false');
+      expect(screen.queryByRole('button', { name: i18n.t('monitoring.controls.range.choose') })).toBeNull();
+
+      fireEvent.click(square);
+
+      const date = new Date(Number(square.dataset.ordinal) * 86_400_000).toISOString().slice(0, 10);
+      await screen.findByRole('button', { name: i18n.t('monitoring.controls.range.choose') });
+      await waitFor(() => expect(square.getAttribute('aria-pressed')).toBe('true'));
+      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ behavior: 'smooth', block: 'start' });
+      const day = dashboardFixedRangeQuery({ start: date, end: date }, loadedAt);
+      await waitFor(() => expect(overviewQueries.some(query => query.get('start') === day.start && query.get('end') === day.end)).toBe(true));
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
   });
 });
