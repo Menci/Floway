@@ -13,8 +13,8 @@ import {
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type {
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
@@ -30,10 +30,10 @@ export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
     },
   },
   execute: async (req, scope) => {

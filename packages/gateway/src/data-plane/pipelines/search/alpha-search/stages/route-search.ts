@@ -28,8 +28,8 @@ import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alph
 import type {
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): WebSearchFilters => {
@@ -74,7 +74,7 @@ export const routeAlphaSearchStage = defineStep({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>>(),
+    response: required<Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>>(),
   },
   execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();

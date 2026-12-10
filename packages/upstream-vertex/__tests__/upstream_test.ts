@@ -38,7 +38,7 @@ import {
   hasFlag,
   protocolOpSpaces,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpCapture,
@@ -48,7 +48,7 @@ import {
   type HttpTransportFailure,
   type UpstreamModel,
   type UpstreamModelConfig,
-  type UpstreamOpMap,
+  type ProtocolOpMap,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -381,7 +381,7 @@ describe('vertexUpstreamRegistration', () => {
       request: {
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<UpstreamOpMap['geminiGenerateContentCountTokens']['request']['payload']>(),
+        payload: required<ProtocolOpMap['geminiGenerateContentCountTokens']['request']['payload']>(),
         'inbound.http.headers': required<HttpHeaders>(),
       },
       to: {
@@ -393,7 +393,7 @@ describe('vertexUpstreamRegistration', () => {
       name: 'test:host-dispatch',
       spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [dispatchBranch.to({ vertex: vertexUpstreamRegistration.pipelines.geminiGenerateContentCountTokens! })],
     });
 

@@ -15,9 +15,9 @@ import {
   type OpaqueBlobCompatibilityIdentity,
 } from '@floway-dev/protocols/common';
 import type {
-  GeminiGenerateContentContent,
-  GeminiGenerateContentPart,
-  GeminiGenerateContentPayload,
+  GeminiGenerateContentContentEx,
+  GeminiGenerateContentPartEx,
+  GeminiGenerateContentPayloadEx,
 } from '@floway-dev/protocols/gemini-generate-content';
 
 interface GeminiGenerateContentBlobLocation {
@@ -26,21 +26,21 @@ interface GeminiGenerateContentBlobLocation {
   readonly decoded: DecodedAffinityBlob;
 }
 
-const hasPartContent = (part: GeminiGenerateContentPart): boolean => {
+const hasPartContent = (part: GeminiGenerateContentPartEx): boolean => {
   const { text, thought: _thought, thoughtSignature: _signature, ...data } = part;
   return (typeof text === 'string' && text.length > 0) || Object.keys(data).length > 0;
 };
 
-const stripGeminiPartAffinity = (part: GeminiGenerateContentPart): GeminiGenerateContentPart => {
+const stripGeminiPartAffinity = (part: GeminiGenerateContentPartEx): GeminiGenerateContentPartEx => {
   if (!(OPAQUE_BLOB_AFFINITY in part)) return part;
   const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...clean } = part;
-  return clean as GeminiGenerateContentPart;
+  return clean as GeminiGenerateContentPartEx;
 };
 
 export const unwrapGeminiGenerateContentAffinity = async (
-  payload: GeminiGenerateContentPayload,
+  payload: GeminiGenerateContentPayloadEx,
   codec: AffinityCodec,
-): Promise<AffinityUnwrapResult<GeminiGenerateContentPayload>> => {
+): Promise<AffinityUnwrapResult<GeminiGenerateContentPayloadEx>> => {
   const locations: GeminiGenerateContentBlobLocation[] = [];
   let hasOwned = false;
 
@@ -73,10 +73,10 @@ export const unwrapGeminiGenerateContentAffinity = async (
     map.set(location.partIndex, location.decoded);
   }
 
-  const annotatedContents: GeminiGenerateContentContent[] = payload.contents.map((content, contentIndex) => {
+  const annotatedContents: GeminiGenerateContentContentEx[] = payload.contents.map((content, contentIndex) => {
     const ownedParts = ownedByContent.get(contentIndex);
     if (ownedParts === undefined || content.parts === undefined) return content;
-    const nextParts = content.parts.map((part, partIndex): GeminiGenerateContentPart => {
+    const nextParts = content.parts.map((part, partIndex): GeminiGenerateContentPartEx => {
       const decoded = ownedParts.get(partIndex);
       if (decoded === undefined) return part;
       return {
@@ -116,15 +116,15 @@ export const unwrapGeminiGenerateContentAffinity = async (
 };
 
 export const projectGeminiGenerateContentAffinityIngress = (
-  payload: GeminiGenerateContentPayload,
+  payload: GeminiGenerateContentPayloadEx,
   target: OpaqueBlobCompatibilityIdentity,
-): GeminiGenerateContentPayload => {
+): GeminiGenerateContentPayloadEx => {
   const hasAnnotated = (payload.contents ?? []).some(content =>
     content.role === 'model'
     && (content.parts ?? []).some(part => OPAQUE_BLOB_AFFINITY in part));
   if (!hasAnnotated) return payload;
 
-  const nextContents: GeminiGenerateContentContent[] = [];
+  const nextContents: GeminiGenerateContentContentEx[] = [];
   for (const content of payload.contents) {
     if (
       content.role !== 'model'
@@ -149,15 +149,15 @@ export const projectGeminiGenerateContentAffinityIngress = (
       projections,
       part => part.thought === true && part.functionCall === undefined && part.functionResponse === undefined,
     );
-    const nextParts = content.parts.flatMap((part, partIndex): GeminiGenerateContentPart[] => {
+    const nextParts = content.parts.flatMap((part, partIndex): GeminiGenerateContentPartEx[] => {
       if (dropped.has(partIndex)) return [];
       const clean = stripGeminiPartAffinity(part);
       if (part[OPAQUE_BLOB_AFFINITY]?.thoughtSignature === undefined) return [clean];
       const action = projections.get(partIndex)!;
       if (action.kind === 'preserve') return [{ ...clean, thoughtSignature: action.value }];
       const { thoughtSignature: _signature, ...replacement } = clean;
-      return hasPartContent(replacement as GeminiGenerateContentPart)
-        ? [replacement as GeminiGenerateContentPart]
+      return hasPartContent(replacement as GeminiGenerateContentPartEx)
+        ? [replacement as GeminiGenerateContentPartEx]
         : [];
     });
 

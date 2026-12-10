@@ -20,9 +20,9 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  type UpstreamOp,
+  type ProtocolOp,
   type UpstreamPipelineRequest,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -50,12 +50,12 @@ const baseRecord: UpstreamRecord & { readonly version: number } = {
   hue: 210,
 };
 
-const runCustomPipeline = async <Op extends UpstreamOp>(
+const runCustomPipeline = async <Op extends ProtocolOp>(
   op: Op,
   req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineResponse<Op>> => {
+  onResponse?: (res: OperationResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<OperationResponse<Op>> => {
   const result = await runPipeline(
     customUpstreamRegistration.pipelines[op]!,
     req,

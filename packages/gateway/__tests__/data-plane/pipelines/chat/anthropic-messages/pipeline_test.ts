@@ -50,18 +50,18 @@ import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/o
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type UpstreamModel,
-  type UpstreamOpMap,
+  type ProtocolOpMap,
   type UpstreamPipeline,
   type UpstreamPipelineRequest,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamSnapshot,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
@@ -168,20 +168,20 @@ const makeAnthropicUpstreamTerminal = <Op extends 'anthropicMessages' | 'anthrop
   handler: (
     req: UpstreamPipelineRequest<Op>,
     scope: StageScope<UpstreamServices>,
-  ) => Promise<UpstreamPipelineResponse<Op>>,
+  ) => Promise<OperationResponse<Op>>,
 ) => defineTerminal({
   name: `test:upstream:${op}`,
   services: service<UpstreamServices>(),
   request: {
     upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
-    payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+    payload: required<ProtocolOpMap[Op]['request']['payload']>(),
     anthropicBeta: required<readonly string[]>(),
     'inbound.http.headers': required<HttpHeaders>(),
   },
   response: {
-    response: required<UpstreamPipelineResponse<Op>['response']>(),
-    'outbound.http.head': required<UpstreamPipelineResponse<Op>['outbound.http.head']>(),
+    response: required<OperationResponse<Op>['response']>(),
+    'outbound.http.head': required<OperationResponse<Op>['outbound.http.head']>(),
     'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => await handler(req, scope),
@@ -194,22 +194,22 @@ const makeStandardUpstreamTerminal = <Op extends 'geminiGenerateContentCountToke
       readonly 'inbound.http.headers': HttpHeaders;
       readonly upstream: UpstreamSnapshot;
       readonly model: UpstreamModel;
-      readonly payload: UpstreamOpMap[Op]['request']['payload'];
+      readonly payload: ProtocolOpMap[Op]['request']['payload'];
     },
     scope: StageScope<UpstreamServices>,
-  ) => Promise<UpstreamPipelineResponse<Op>>,
+  ) => Promise<OperationResponse<Op>>,
 ) => defineTerminal({
   name: `test:upstream:${op}`,
   services: service<UpstreamServices>(),
   request: {
     upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
-    payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+    payload: required<ProtocolOpMap[Op]['request']['payload']>(),
     'inbound.http.headers': required<HttpHeaders>(),
   },
   response: {
-    response: required<UpstreamPipelineResponse<Op>['response']>(),
-    'outbound.http.head': required<UpstreamPipelineResponse<Op>['outbound.http.head']>(),
+    response: required<OperationResponse<Op>['response']>(),
+    'outbound.http.head': required<OperationResponse<Op>['outbound.http.head']>(),
     'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => await handler(req, scope),
@@ -220,52 +220,52 @@ const upstreamStagePipelines = {
     handler: (
       req: UpstreamPipelineRequest<'anthropicMessages'>,
       scope: StageScope<UpstreamServices>,
-    ) => Promise<UpstreamPipelineResponse<'anthropicMessages'>>,
+    ) => Promise<OperationResponse<'anthropicMessages'>>,
   ): UpstreamPipeline<'anthropicMessages', UpstreamServices> =>
     compose({
       name: 'test:upstream:anthropicMessages',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [makeAnthropicUpstreamTerminal('anthropicMessages', handler)],
     }),
   anthropicMessagesCountTokens: (
     handler: (
       req: UpstreamPipelineRequest<'anthropicMessagesCountTokens'>,
       scope: StageScope<UpstreamServices>,
-    ) => Promise<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>>,
+    ) => Promise<OperationResponse<'anthropicMessagesCountTokens'>>,
   ): UpstreamPipeline<'anthropicMessagesCountTokens', UpstreamServices> =>
     compose({
       name: 'test:upstream:anthropicMessagesCountTokens',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [makeAnthropicUpstreamTerminal('anthropicMessagesCountTokens', handler)],
     }),
   geminiGenerateContentCountTokens: (
     handler: (
       req: UpstreamPipelineRequest<'geminiGenerateContentCountTokens'>,
       scope: StageScope<UpstreamServices>,
-    ) => Promise<UpstreamPipelineResponse<'geminiGenerateContentCountTokens'>>,
+    ) => Promise<OperationResponse<'geminiGenerateContentCountTokens'>>,
   ): UpstreamPipeline<'geminiGenerateContentCountTokens', UpstreamServices> =>
     compose({
       name: 'test:upstream:geminiGenerateContentCountTokens',
       spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [makeStandardUpstreamTerminal('geminiGenerateContentCountTokens', handler)],
     }),
   openaiChatCompletions: (
     handler: (
       req: UpstreamPipelineRequest<'openaiChatCompletions'>,
       scope: StageScope<UpstreamServices>,
-    ) => Promise<UpstreamPipelineResponse<'openaiChatCompletions'>>,
+    ) => Promise<OperationResponse<'openaiChatCompletions'>>,
   ): UpstreamPipeline<'openaiChatCompletions', UpstreamServices> =>
     compose({
       name: 'test:upstream:openaiChatCompletions',
       spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [makeStandardUpstreamTerminal('openaiChatCompletions', handler)],
     }),
 };
@@ -331,7 +331,7 @@ describe('chat/anthropic-messages pipeline', () => {
         observedPayload = req.payload as AnthropicMessagesPayload;
         observedBeta = req.anthropicBeta;
         observedHeaders = req['inbound.http.headers'];
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           for (const event of makeAnthropicEvents('ok')) yield ok(event);
         })());
         return {
@@ -411,7 +411,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const registration = makeTestUpstreamRegistration('custom', {
       anthropicMessages: upstreamStagePipelines.anthropicMessages(async (_req, scope) => {
         const dialStartedAt = performance.now();
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           if (mode === 'in-stream-error') {
             yield ok({ type: 'error', error: { type: 'overloaded_error', message: 'busy' } });
             return;
@@ -484,7 +484,7 @@ describe('chat/anthropic-messages pipeline', () => {
     let scenario: 'panic' | 'truncated' = 'panic';
     const registration = makeTestUpstreamRegistration('custom', {
       anthropicMessages: upstreamStagePipelines.anthropicMessages(async (_req, scope) => {
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok(makeAnthropicEvents()[0]!);
           if (scenario === 'panic') {
             throw new Error('mid-stream boom');
@@ -573,7 +573,7 @@ describe('chat/anthropic-messages pipeline', () => {
       anthropicMessages: upstreamStagePipelines.anthropicMessages(async (req, scope) => {
         observedUpstreamPayload = req.payload as AnthropicMessagesPayload;
         observedUpstreamBeta = req.anthropicBeta;
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok(makeAnthropicEvents()[0]!);
           yield ok({
             type: 'content_block_start',
@@ -715,7 +715,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const registration = makeTestUpstreamRegistration('custom', {
       openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (_req, scope) => {
-        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok({
             id: 'chatcmpl_1',
             object: 'chat.completion.chunk' as const,
@@ -782,7 +782,7 @@ describe('chat/anthropic-messages pipeline', () => {
             [['retry-after', '5']],
           );
         }
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok(makeAnthropicEvents()[0]!);
           yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } });
           yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'reasoned' } });
@@ -841,7 +841,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const registration = makeTestUpstreamRegistration('custom', {
       anthropicMessages: upstreamStagePipelines.anthropicMessages(async (_req, scope) => {
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           markStreamPulled();
           await streamGate;
           yield ok(makeAnthropicEvents()[0]!);

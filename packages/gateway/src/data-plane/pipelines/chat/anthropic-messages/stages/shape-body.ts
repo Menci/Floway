@@ -1,6 +1,6 @@
 import { shapeAnthropicMessagesSharedPayload } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 export const shapeAnthropicMessagesBodyStage = defineStep({
@@ -8,11 +8,11 @@ export const shapeAnthropicMessagesBodyStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
       anthropicBeta: required<readonly string[]>(),
     },
     provides: {
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
       anthropicBeta: required<readonly string[]>(),
     },
   },

@@ -20,14 +20,14 @@ import {
 } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+  type ProtocolOperationError,
+  type ProtocolResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
@@ -38,17 +38,17 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
       name: 'test:responses-guard-ws',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         copilotOpenAIResponsesGuardWhitespaceStage,
         defineTerminal({
           name: 'test:emit-overflow',
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
           },
           execute: async (_req, scope) => {
-            const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+            const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
               yield ok({
                 type: 'response.function_call_arguments.delta',
                 output_index: 0,
@@ -71,7 +71,7 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
       ],
     });
 
-    const observed: Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[] = [];
+    const observed: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [];
     await runPipeline(
       pipeline,
       {

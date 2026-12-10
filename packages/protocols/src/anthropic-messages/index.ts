@@ -35,6 +35,10 @@ export interface AnthropicMessagesPayload extends Omit<Native.MessageCreateParam
   speed?: OpenWire<Beta.MessageCreateParamsBase['speed']>;
 }
 
+export interface AnthropicMessagesPayloadEx extends Omit<AnthropicMessagesPayload, 'messages'> {
+  messages: AnthropicMessagesMessageEx[];
+}
+
 // Request citation parameters and output citations differ in nullable file metadata.
 export type AnthropicMessagesSearchResultLocationCitation = OpenWire<Native.CitationsSearchResultLocation>;
 export type AnthropicMessagesWebSearchResultLocation = OpenWire<Native.CitationsWebSearchResultLocation>;
@@ -103,8 +107,10 @@ type AnnotateAnthropicOpaqueBlocks<TBlock> =
       ? TBlock & WithOpaqueBlobAffinity<'data'>
       : TBlock;
 
-export type AnthropicMessagesThinkingBlock = OpenWire<Native.ThinkingBlock> & WithOpaqueBlobAffinity<'signature'>;
-export type AnthropicMessagesRedactedThinkingBlock = OpenWire<Native.RedactedThinkingBlock> & WithOpaqueBlobAffinity<'data'>;
+export type AnthropicMessagesThinkingBlock = OpenWire<Native.ThinkingBlock>;
+export type AnthropicMessagesThinkingBlockEx = AnthropicMessagesThinkingBlock & WithOpaqueBlobAffinity<'signature'>;
+export type AnthropicMessagesRedactedThinkingBlock = OpenWire<Native.RedactedThinkingBlock>;
+export type AnthropicMessagesRedactedThinkingBlockEx = AnthropicMessagesRedactedThinkingBlock & WithOpaqueBlobAffinity<'data'>;
 
 // The beta stop details add fallback guidance the stable details omit.
 export type AnthropicMessagesRefusalStopDetails = OpenWire<Native.RefusalStopDetails> & Partial<OpenWire<Omit<Beta.BetaRefusalStopDetails, keyof Native.RefusalStopDetails>>>;
@@ -113,8 +119,9 @@ export type AnthropicMessagesRefusalCategory = AnthropicMessagesRefusalStopDetai
 
 export type AnthropicMessagesUserContentBlock = AnthropicMessagesInputContentBlock;
 
-export type AnthropicMessagesAssistantContentBlock = AnnotateAnthropicOpaqueBlocks<OpenWire<Native.ContentBlock | Beta.BetaContentBlock>>;
-export type AnthropicMessagesAssistantInputContentBlock = AnnotateAnthropicOpaqueBlocks<OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>>;
+export type AnthropicMessagesAssistantContentBlock = OpenWire<Native.ContentBlock | Beta.BetaContentBlock>;
+export type AnthropicMessagesAssistantInputContentBlock = OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>;
+export type AnthropicMessagesAssistantInputContentBlockEx = AnnotateAnthropicOpaqueBlocks<AnthropicMessagesAssistantInputContentBlock>;
 export type AnthropicMessagesInputContentBlock = AnthropicMessagesAssistantInputContentBlock | AnthropicMessagesDocumentBlockEx | AnthropicMessagesToolResultBlockEx;
 
 export interface AnthropicMessagesUserMessage extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
@@ -125,6 +132,10 @@ export interface AnthropicMessagesUserMessage extends Omit<Beta.BetaMessageParam
 export interface AnthropicMessagesAssistantMessage extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
   role: 'assistant';
   content: string | AnthropicMessagesAssistantInputContentBlock[];
+}
+
+export interface AnthropicMessagesAssistantMessageEx extends Omit<AnthropicMessagesAssistantMessage, 'content'> {
+  content: string | AnthropicMessagesAssistantInputContentBlockEx[];
 }
 
 // The Anthropic Messages API role enum is "user" | "assistant" | "system"
@@ -138,6 +149,7 @@ export interface AnthropicMessagesSystemMessage extends Omit<Beta.BetaMessagePar
 }
 
 export type AnthropicMessagesMessage = AnthropicMessagesUserMessage | AnthropicMessagesAssistantMessage | AnthropicMessagesSystemMessage;
+export type AnthropicMessagesMessageEx = AnthropicMessagesUserMessage | AnthropicMessagesAssistantMessageEx | AnthropicMessagesSystemMessage;
 
 export interface AnthropicMessagesClientTool {
   type?: 'custom' | null;

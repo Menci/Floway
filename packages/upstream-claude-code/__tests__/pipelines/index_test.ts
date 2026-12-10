@@ -21,7 +21,7 @@ import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,
   type UpstreamModel,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -132,7 +132,7 @@ const runMessages = async (args: {
   readonly anthropicBeta?: readonly string[];
   readonly capturedRequests?: HttpCaptureRequest[];
 } = {}): Promise<{
-  readonly response: UpstreamPipelineResponse<'anthropicMessages'>;
+  readonly response: OperationResponse<'anthropicMessages'>;
   readonly events: AnthropicMessagesStreamEventEx[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {

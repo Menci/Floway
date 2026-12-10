@@ -14,14 +14,14 @@ import {
 } from '@floway-dev/pipeline';
 import {
   isGeminiGenerateContentErrorEvent,
-  type GeminiGenerateContentPayload,
+  type GeminiGenerateContentPayloadEx,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type {
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
-  UpstreamStreamError,
+  ProtocolOperationError,
+  ProtocolResponse,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
@@ -36,9 +36,9 @@ const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
 
 export const suppressThoughtPartsStream = <S>(
   scope: StageScope<S>,
-  source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
-): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+  source: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>,
+): Stream<GeminiGenerateContentStreamEvent, OperationStreamError> =>
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
     try {
       for await (const item of reader) {
         if (!item.ok) {
@@ -73,18 +73,18 @@ export const shapeGeminiGenerateContentBodyStage = defineStep({
   request: {
     needs: {
       model: required<UpstreamModel>(),
-      payload: required<GeminiGenerateContentPayload>(),
+      payload: required<GeminiGenerateContentPayloadEx>(),
     },
     provides: {
-      payload: required<GeminiGenerateContentPayload>(),
+      payload: required<GeminiGenerateContentPayloadEx>(),
     },
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
     },
   },
   execute: async (req, scope) => {

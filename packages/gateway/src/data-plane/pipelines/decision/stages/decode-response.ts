@@ -31,8 +31,8 @@ import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -78,12 +78,12 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
     },
     response: {
       needs: {
-        response: required<Result<UpstreamProtocolResponse<'decision'>, UpstreamOperationError<'decision'>>>(),
+        response: required<Result<ProtocolResponse<'decision'>, ProtocolOperationError<'decision'>>>(),
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       },
       provides: {
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-        response: required<Result<UpstreamProtocolResponse<'decision'>, UpstreamOperationError<'decision'>>>(),
+        response: required<Result<ProtocolResponse<'decision'>, ProtocolOperationError<'decision'>>>(),
         usageEntries: optional<readonly UsageEntry[]>(),
       },
     },

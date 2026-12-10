@@ -8,8 +8,8 @@ import {
 import type {
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const copilotAnthropicMessagesRewriteContextErrorStage = defineStep({
@@ -17,11 +17,11 @@ export const copilotAnthropicMessagesRewriteContextErrorStage = defineStep({
   response: {
     needs: {
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
     },
     provides: {
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
     },
   },
   execute: async (req, scope) => {

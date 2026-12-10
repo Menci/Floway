@@ -19,8 +19,8 @@ import {
 import type {
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const resolveRerankCandidatesStage = defineStep({
@@ -38,7 +38,7 @@ export const resolveRerankCandidatesStage = defineStep({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'rerank'>, UpstreamOperationError<'rerank'>>>(),
+    response: required<Result<ProtocolResponse<'rerank'>, ProtocolOperationError<'rerank'>>>(),
   },
   execute: async (req, scope) => {
     const { modelId: model, ...rest } = req;

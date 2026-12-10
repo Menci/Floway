@@ -3,8 +3,8 @@ import { defineStep, ok, required, type Result } from '@floway-dev/pipeline';
 import {
   hasFlag,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -18,10 +18,10 @@ export const normalizeOpenAIResponsesCompactUsageStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
     },
   },
   execute: async (req, scope) => {

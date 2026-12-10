@@ -23,10 +23,10 @@ import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 // Codex opens every WebSocket session with a `generate: false` prewarm. Answer
@@ -46,7 +46,7 @@ export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     if (req.payload.generate !== false) return await scope.next(req);
@@ -66,7 +66,7 @@ export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
     };
 
     const stream = createStream(scope, producer =>
-      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
         for (const frame of openaiResponsesResultToEvents(result, { genericOutputItems: true })) {
           if (producer.signal.aborted) return;
           yield ok(frame.event);

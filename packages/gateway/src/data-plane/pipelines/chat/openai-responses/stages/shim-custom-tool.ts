@@ -18,9 +18,9 @@ import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
-  UpstreamStreamError,
+  ProtocolOperationError,
+  ProtocolResponse,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 // Lowers `type: "custom"` tool declarations, selectors, and history onto
@@ -41,15 +41,15 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     const rewritten = rewriteCustomToolShimPayload(req.payload, req.model);
@@ -67,7 +67,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     const stream = res.response.value;
     const restoreEvent = createCustomToolStreamRestorer(rewritten.plan);
     const wrappedStream = transformStream(scope, stream, reader =>
-      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
         try {
           for await (const item of reader) {
             if (!item.ok) {

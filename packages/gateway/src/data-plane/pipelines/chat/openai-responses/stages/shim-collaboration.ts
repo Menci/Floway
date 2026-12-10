@@ -18,9 +18,9 @@ import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
-  UpstreamStreamError,
+  ProtocolOperationError,
+  ProtocolResponse,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 // Rewrites the reserved `collaboration` namespace to an ordinary upstream
@@ -42,15 +42,15 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     const rewritten = rewriteCollaborationShimPayload(req.payload, req.model);
@@ -68,7 +68,7 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
     const stream = res.response.value;
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
     const wrappedStream = transformStream(scope, stream, reader =>
-      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
         try {
           for await (const item of reader) {
             if (!item.ok) {

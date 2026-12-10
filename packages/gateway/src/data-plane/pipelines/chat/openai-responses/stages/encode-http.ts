@@ -1,12 +1,12 @@
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
-  isAbortedUpstreamStreamError,
+  isAbortedOperationStreamError,
   jsonHttpBody,
   jsonResponseHeaders,
   renderOperationErrorResponse,
   sseHttpBody,
   sseResponseHeaders,
-  upstreamStreamErrorToError,
+  operationStreamErrorToError,
   wrapSseStream,
   type GatewayServices,
   type RenderedHttpError,
@@ -51,8 +51,8 @@ import type {
   HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
@@ -155,7 +155,7 @@ export const encodeOpenAIResponsesHttpStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
@@ -193,10 +193,10 @@ export const encodeOpenAIResponsesHttpStage = defineStep({
         stream,
         createOpenAIResponsesCollector(scope.services.dump),
         (streamError): RenderedHttpError => {
-          if (isAbortedUpstreamStreamError(streamError) || scope.signal.aborted) {
+          if (isAbortedOperationStreamError(streamError) || scope.signal.aborted) {
             return { head: { status: 499, headers: [] }, body: { kind: 'none' } };
           }
-          const cause = upstreamStreamErrorToError(streamError);
+          const cause = operationStreamErrorToError(streamError);
           scope.services.dump?.failed(cause);
           return renderedJsonError(502, internalOpenAIResponsesErrorPayload(cause));
         },

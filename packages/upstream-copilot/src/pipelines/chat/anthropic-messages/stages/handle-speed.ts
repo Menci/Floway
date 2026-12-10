@@ -16,9 +16,9 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamProtocolError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 // Fast Mode is a strict contract on Anthropic Messages: reject with HTTP 400
@@ -37,16 +37,16 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
     },
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     'outbound.http.dialStartedAt': optional<number>(),
-    response: required<Err<UpstreamOperationError<'anthropicMessages'>>>(),
+    response: required<Err<ProtocolOperationError<'anthropicMessages'>>>(),
   },
   execute: async (req, scope) => {
     const candidates = rawModelsForEndpoint(req.model, 'anthropicMessages');
@@ -56,7 +56,7 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
 
     const stampFast = req.payload.speed === 'fast';
     if (stampFast && !copilotModelSupportsFastVariant(candidates)) {
-      return protocolErrorResponse<UpstreamProtocolError<'anthropicMessages'>>(400, {
+      return protocolErrorResponse<ProtocolError<'anthropicMessages'>>(400, {
         type: 'error',
         error: {
           type: 'invalid_request_error',

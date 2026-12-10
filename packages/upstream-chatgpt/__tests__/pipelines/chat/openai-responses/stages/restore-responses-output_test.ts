@@ -19,9 +19,9 @@ import type {
 import { runPipeline } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+  type ProtocolOperationError,
+  type ProtocolResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
@@ -52,10 +52,10 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
         defineTerminal({
           name: 'test:emit-responses',
           response: {
-            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
           },
           execute: async (_req, scope) => {
-            const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(
+            const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(
               scope,
               () => (async function* () {
                 yield ok({ type: 'response.output_item.added', output_index: 0, item });
@@ -96,7 +96,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
         defineTerminal({
           name: 'test:emit-error',
           response: {
-            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
           },
           execute: async () => ({
             response: err({

@@ -1,4 +1,3 @@
-import { chatBodyResponseSlots } from '../../common/index.ts';
 import {
   collectSummaryTurnFromStream,
   containsCompactionTrigger,
@@ -21,6 +20,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
+  operationResponseSlots,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
@@ -41,10 +41,10 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
     },
   },
   response: {
-    needs: chatBodyResponseSlots<'openaiResponses'>(),
-    provides: chatBodyResponseSlots<'openaiResponses'>(),
+    needs: operationResponseSlots<'openaiResponses'>(),
+    provides: operationResponseSlots<'openaiResponses'>(),
   },
-  shortCircuit: chatBodyResponseSlots<'openaiResponses'>(),
+  shortCircuit: operationResponseSlots<'openaiResponses'>(),
   execute: async (req, scope) => {
     const expanded = expandShimCompactionItems(req.payload);
     const expandedReq = expanded === req.payload ? req : { ...req, payload: expanded };

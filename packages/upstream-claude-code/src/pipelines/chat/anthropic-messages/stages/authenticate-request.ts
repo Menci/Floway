@@ -43,9 +43,9 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
     needs: {
       upstream: required<UpstreamSnapshot>(),
       'outbound.http.headers': required<HttpHeaders>(),
-      'claude-code.account': required<ClaudeCodeAccountCredential>(),
+      'claudeCode.account': required<ClaudeCodeAccountCredential>(),
     },
-    consumes: ['claude-code.account'],
+    consumes: ['claudeCode.account'],
     provides: {
       'outbound.http.headers': required<HttpHeaders>(),
     },
@@ -62,7 +62,7 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
     'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
-    const { 'claude-code.account': account, ...nextReq } = req;
+    const { 'claudeCode.account': account, ...nextReq } = req;
 
     if (scope.signal.aborted) {
       return abortedErrorResponse(scope.signal);

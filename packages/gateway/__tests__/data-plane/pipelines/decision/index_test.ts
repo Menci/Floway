@@ -34,12 +34,12 @@ import {
 import {
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type FlagDefaults,
   type UpstreamModel,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
 } from '@floway-dev/upstream';
@@ -93,13 +93,13 @@ const seedDecisionModel = async (
 };
 
 const createMockDecisionRegistration = (
-  handler: (input: { payload: CanonicalDecisionRequest; target: DecisionTarget }) => UpstreamPipelineResponse<'decision'>,
+  handler: (input: { payload: CanonicalDecisionRequest; target: DecisionTarget }) => OperationResponse<'decision'>,
 ): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:decision',
     spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [defineTerminal({
       name: 'mock:decision',
       request: {
@@ -107,8 +107,8 @@ const createMockDecisionRegistration = (
         payload: required<CanonicalDecisionRequest>(),
       },
       response: {
-        response: required<UpstreamPipelineResponse<'decision'>['response']>(),
-        'outbound.http.head': required<UpstreamPipelineResponse<'decision'>['outbound.http.head']>(),
+        response: required<OperationResponse<'decision'>['response']>(),
+        'outbound.http.head': required<OperationResponse<'decision'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async req => ({

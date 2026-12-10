@@ -9,10 +9,7 @@ import { openaiResponsesTarget } from './shape.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
-import {
-  upstreamStreamErrorToError,
-  type GatewayCoreAttemptOutput,
-} from '../../../common/index.ts';
+import { operationStreamErrorToError } from '../../../common/index.ts';
 import {
   createStream,
   err,
@@ -45,7 +42,8 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
   type OperationErrorResponse,
-  type UpstreamStreamError,
+  type OperationResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 // Vendored from openai/codex (Apache-2.0):
@@ -190,7 +188,7 @@ const streamErrorMessage = (error: Extract<OpenAIResponsesStreamEventEx, { type:
 // performance settle cleanly before returning the collected OpenAI Responses result.
 const collectOpenAIResponsesStreamToResult = async (
   scope: Pick<Scope, 'open'>,
-  stream: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  stream: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
 ): Promise<OpenAIResponsesResultEx> => {
   const reader = scope.open(stream);
   let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
@@ -198,7 +196,7 @@ const collectOpenAIResponsesStreamToResult = async (
     OpenAIResponsesStreamEventEx,
     { type: 'response.completed' | 'response.incomplete' | 'response.failed' }
   > | undefined;
-  let streamErr: UpstreamStreamError | undefined;
+  let streamErr: OperationStreamError | undefined;
 
   try {
     for await (const item of reader) {
@@ -223,7 +221,7 @@ const collectOpenAIResponsesStreamToResult = async (
   }
 
   if (streamErr !== undefined) {
-    throw upstreamStreamErrorToError(streamErr);
+    throw operationStreamErrorToError(streamErr);
   }
   if (terminalEvent !== undefined) {
     if (terminalEvent.type === 'response.failed' && errorEvent !== undefined) {
@@ -239,13 +237,13 @@ const collectOpenAIResponsesStreamToResult = async (
 
 export const collectSummaryTurnFromStream = async (
   scope: Pick<Scope, 'open'>,
-  stream: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  stream: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
 ): Promise<{ readonly response: OpenAIResponsesResultEx; readonly text: string }> => {
   const response = await collectOpenAIResponsesStreamToResult(scope, stream);
   return { response, text: summaryTextFrom(response.output) };
 };
 
-export type GenerateCallResult = GatewayCoreAttemptOutput<'openaiResponses'>;
+export type GenerateCallResult = OperationResponse<'openaiResponses'>;
 
 export const toCompactErrorOutcome = (
   outcome: OperationErrorResponse<OpenAIResponsesErrorBody>,
@@ -278,9 +276,9 @@ export const syntheticStreamFromResult = <S>(
   scope: StageScope<S>,
   result: OpenAIResponsesResultEx,
   terminal?: 'response.completed',
-): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
+): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> =>
   createStream(scope, producer =>
-    (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+    (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
       for (const frame of openaiResponsesResultToEvents(result, {
         genericOutputItems: true,
         ...(terminal !== undefined ? { terminal } : {}),

@@ -18,13 +18,13 @@ import {
 } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 describe('customNormalizeGeminiModelStage', () => {
@@ -38,7 +38,7 @@ describe('customNormalizeGeminiModelStage', () => {
       name: 'test:normalize-gemini-ok',
       spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
       request: { model: required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         customNormalizeGeminiModelStage,
         defineTerminal({
@@ -46,7 +46,7 @@ describe('customNormalizeGeminiModelStage', () => {
           request: { model: required<UpstreamModel>() },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+            response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
           },
           execute: async (req, scope) => {
             downstreamModelId = req.model.upstreamModelId;
@@ -70,7 +70,7 @@ describe('customNormalizeGeminiModelStage', () => {
       name: 'test:normalize-gemini-err',
       spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
       request: { model: required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         customNormalizeGeminiModelStage,
         defineTerminal({
@@ -78,7 +78,7 @@ describe('customNormalizeGeminiModelStage', () => {
           request: { model: required<UpstreamModel>() },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+            response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
           },
           execute: async req => {
             errDownstreamModelId = req.model.upstreamModelId;

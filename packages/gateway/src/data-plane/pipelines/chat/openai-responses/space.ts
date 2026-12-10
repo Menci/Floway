@@ -4,6 +4,6 @@ import { defineSpace } from '@floway-dev/pipeline';
 // `manage-session` (pre-allocated `resp_...` turn id and connection-scoped
 // `previous_response_id` cache key).
 export const openaiResponsesSessionSpace = defineSpace<{
-  'openai-responses.responseId': string;
-  'openai-responses.sessionId': string;
+  'openaiResponses.responseId': string;
+  'openaiResponses.sessionId': string;
 }>();

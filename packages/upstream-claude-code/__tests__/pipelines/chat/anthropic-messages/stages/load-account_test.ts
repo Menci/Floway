@@ -28,15 +28,15 @@ import {
 import {
   protocolOpSpaces,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const upstreamId = 'up_cc_gate';
@@ -90,7 +90,7 @@ const makeLoadAccountPipeline = (
     scope: StageScope<unknown>,
   ) => Promise<{
     'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>;
+    response: Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>;
   }>,
 ) =>
   compose({
@@ -100,17 +100,17 @@ const makeLoadAccountPipeline = (
       upstream: required,
       model: required,
     },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       claudeCodeLoadAccountStage,
       defineTerminal({
         name: 'test:next',
-        request: { 'claude-code.account': required<ClaudeCodeAccountCredential>() },
+        request: { 'claudeCode.account': required<ClaudeCodeAccountCredential>() },
         response: {
           'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+          response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
         },
-        execute: async (req, scope) => await onNext(req['claude-code.account'], scope),
+        execute: async (req, scope) => await onNext(req['claudeCode.account'], scope),
       }),
     ],
   });
@@ -145,7 +145,7 @@ describe('claudeCodeLoadAccountStage', () => {
     let observedAccount: ClaudeCodeAccountCredential | undefined;
     const pipeline = makeLoadAccountPipeline(async (account, childScope) => {
       observedAccount = account;
-      const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(
+      const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(
         childScope,
         () => (async function* () {})(),
       );

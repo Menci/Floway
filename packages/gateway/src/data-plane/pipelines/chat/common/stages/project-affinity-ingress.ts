@@ -5,30 +5,30 @@ import {
 } from '@floway-dev/pipeline';
 import type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/protocols/common';
 import {
-  UPSTREAM_OPS,
+  PROTOCOL_OPS,
   type UpstreamModel,
-  type UpstreamOp,
-  type UpstreamOpMap,
+  type ProtocolOp,
+  type ProtocolOpMap,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export interface ProjectAffinityIngressStageOptions<Op extends UpstreamOp> {
+export interface ProjectAffinityIngressStageOptions<Op extends ProtocolOp> {
   readonly name?: string;
   readonly project: (
-    payload: UpstreamOpMap[Op]['request']['payload'],
+    payload: ProtocolOpMap[Op]['request']['payload'],
     target: OpaqueBlobCompatibilityIdentity,
-  ) => UpstreamOpMap[Op]['request']['payload'];
+  ) => ProtocolOpMap[Op]['request']['payload'];
 }
 
 // Runs inside each failover attempt right after `run-failover` selects a
 // candidate. Reads `[OPAQUE_BLOB_AFFINITY]` annotations stamped by
 // `unwrap-affinity` to restore compatible blobs or strip incompatible ones
 // immutably without mutating the shared retry input.
-export const createProjectAffinityIngressStage = <Op extends UpstreamOp>(
+export const createProjectAffinityIngressStage = <Op extends ProtocolOp>(
   op: Op,
   options: ProjectAffinityIngressStageOptions<Op>,
 ) => {
-  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:project-affinity-ingress`;
+  const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:project-affinity-ingress`;
 
   return defineStep({
     name: stageName,
@@ -36,10 +36,10 @@ export const createProjectAffinityIngressStage = <Op extends UpstreamOp>(
       needs: {
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
       },
       provides: {
-        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
       },
     },
     execute: async (req, scope) => {

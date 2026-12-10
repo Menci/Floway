@@ -11,10 +11,10 @@ import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-
 import {
   hasFlag,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
   type UpstreamSnapshot,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 export const normalizeOpenAIResponsesUsageStage = defineStep({
@@ -27,10 +27,10 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {
@@ -42,7 +42,7 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
     const stream = res.response.value;
 
     const wrappedStream = transformStream(scope, stream, reader =>
-      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
         try {
           for await (const item of reader) {
             if (!item.ok) {

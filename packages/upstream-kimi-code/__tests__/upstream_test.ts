@@ -18,13 +18,13 @@ import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,
   type UpstreamModel,
-  type UpstreamOpMap,
-  type UpstreamPipelineResponse,
+  type ProtocolOpMap,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
+  type OperationStreamError,
+  type ProtocolStreamEvent,
 } from '@floway-dev/upstream';
 
 type KimiCodeOp = keyof typeof kimiCodePipelines;
@@ -45,12 +45,12 @@ interface ExecuteOptions {
 
 const runTypedPipeline = async <Op extends KimiCodeOp, Req>(
   _op: Op,
-  pipeline: Pipeline<Req, UpstreamPipelineResponse<Op>, UpstreamServices>,
+  pipeline: Pipeline<Req, OperationResponse<Op>, UpstreamServices>,
   request: Req,
   options: ExecuteOptions,
 ): Promise<{
-  readonly response: UpstreamPipelineResponse<Op>;
-  readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
+  readonly response: OperationResponse<Op>;
+  readonly events: readonly Result<ProtocolStreamEvent<Op>, OperationStreamError>[];
   readonly backgroundCount: number;
 }> => {
   const services = stubUpstreamServices({
@@ -73,11 +73,11 @@ const runTypedPipeline = async <Op extends KimiCodeOp, Req>(
     },
     repo: options.repo ?? stubUpstreamRuntimeRepo(),
   });
-  const events: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];
+  const events: Result<ProtocolStreamEvent<Op>, OperationStreamError>[] = [];
   const result = await runPipeline(pipeline, request, services, {
-    onResponse: async (res: UpstreamPipelineResponse<Op>, host: HostScope) => {
+    onResponse: async (res: OperationResponse<Op>, host: HostScope) => {
       if (res.response.ok && isStream(res.response.value)) {
-        const stream = res.response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+        const stream = res.response.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
         for await (const item of host.open(stream)) events.push(item);
       }
     },
@@ -89,7 +89,7 @@ const runTypedPipeline = async <Op extends KimiCodeOp, Req>(
 const runChat = (
   upstreamRecord: UpstreamRecord,
   model: UpstreamModel,
-  payload: UpstreamOpMap['openaiChatCompletions']['request']['payload'],
+  payload: ProtocolOpMap['openaiChatCompletions']['request']['payload'],
   options: ExecuteOptions = {},
 ) =>
   runTypedPipeline(
@@ -106,7 +106,7 @@ const runChat = (
 const runResponses = (
   upstreamRecord: UpstreamRecord,
   model: UpstreamModel,
-  payload: UpstreamOpMap['openaiResponses']['request']['payload'],
+  payload: ProtocolOpMap['openaiResponses']['request']['payload'],
   options: ExecuteOptions = {},
 ) =>
   runTypedPipeline(
@@ -123,7 +123,7 @@ const runResponses = (
 const runMessages = (
   upstreamRecord: UpstreamRecord,
   model: UpstreamModel,
-  payload: UpstreamOpMap['anthropicMessages']['request']['payload'],
+  payload: ProtocolOpMap['anthropicMessages']['request']['payload'],
   options: ExecuteOptions = {},
 ) =>
   runTypedPipeline(
@@ -141,7 +141,7 @@ const runMessages = (
 const runCountTokens = (
   upstreamRecord: UpstreamRecord,
   model: UpstreamModel,
-  payload: UpstreamOpMap['anthropicMessagesCountTokens']['request']['payload'],
+  payload: ProtocolOpMap['anthropicMessagesCountTokens']['request']['payload'],
   options: ExecuteOptions = {},
 ) =>
   runTypedPipeline(

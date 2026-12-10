@@ -36,7 +36,6 @@ import {
 } from '../../common/index.ts';
 import {
   CHAT_ANTHROPIC_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -53,14 +52,14 @@ import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   isAnthropicMessagesErrorEvent,
 } from '@floway-dev/protocols/anthropic-messages';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 const createAnthropicMessagesBodyStages = (peerBodies: ChatPeerBodies) => {
   const egress = compose({
     name: 'gateway:anthropic-messages:egress',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
     request: CHAT_ANTHROPIC_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessages', {
         operation: 'chat',
@@ -106,7 +105,7 @@ export const assembleAnthropicMessages = (peerBodies: ChatPeerBodies): {
     name: 'gateway:anthropic-messages:body',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
     request: CHAT_ANTHROPIC_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: bodyStages,
   });
 

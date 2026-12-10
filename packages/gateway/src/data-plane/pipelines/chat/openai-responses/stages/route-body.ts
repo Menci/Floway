@@ -21,9 +21,9 @@ import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamOpMap,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolOpMap,
+  ProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -37,15 +37,15 @@ export const routeOpenAIResponsesBodyStage = defineBranch({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
   },
   to: {
     self: {},
     anthropicMessages: {
       request: {
         provides: {
-          payload: required<UpstreamOpMap['anthropicMessages']['request']['payload']>(),
-          anthropicBeta: required<UpstreamOpMap['anthropicMessages']['request']['anthropicBeta']>(),
+          payload: required<ProtocolOpMap['anthropicMessages']['request']['payload']>(),
+          anthropicBeta: required<ProtocolOpMap['anthropicMessages']['request']['anthropicBeta']>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiResponses', 'anthropicMessages'>(),
@@ -53,7 +53,7 @@ export const routeOpenAIResponsesBodyStage = defineBranch({
     geminiGenerateContent: {
       request: {
         provides: {
-          payload: required<UpstreamOpMap['geminiGenerateContent']['request']['payload']>(),
+          payload: required<ProtocolOpMap['geminiGenerateContent']['request']['payload']>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiResponses', 'geminiGenerateContent'>(),
@@ -61,7 +61,7 @@ export const routeOpenAIResponsesBodyStage = defineBranch({
     openaiChatCompletions: {
       request: {
         provides: {
-          payload: required<UpstreamOpMap['openaiChatCompletions']['request']['payload']>(),
+          payload: required<ProtocolOpMap['openaiChatCompletions']['request']['payload']>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiResponses', 'openaiChatCompletions'>(),

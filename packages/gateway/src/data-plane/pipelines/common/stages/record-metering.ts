@@ -27,29 +27,29 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
-  UPSTREAM_OPS,
+  PROTOCOL_OPS,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
-  type UpstreamOp,
-  type UpstreamOperationError,
-  type UpstreamOpMap,
-  type UpstreamProtocolResponse,
-  type UpstreamResult,
+  type ProtocolOp,
+  type ProtocolOperationError,
+  type ProtocolOpMap,
+  type ProtocolResponse,
+  type ProtocolScalarResponse,
   type UpstreamSnapshot,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
+  type OperationStreamError,
+  type ProtocolStreamEvent,
 } from '@floway-dev/upstream';
 
-export interface RecordMeteringStageOptions<Op extends UpstreamOp> {
+export interface RecordMeteringStageOptions<Op extends ProtocolOp> {
   readonly name?: string;
   readonly operation: PerformanceOperation;
-  readonly isFirstOutputToken?: [UpstreamStreamEvent<Op>] extends [never]
+  readonly isFirstOutputToken?: [ProtocolStreamEvent<Op>] extends [never]
     ? never
-    : (event: UpstreamStreamEvent<Op>) => boolean;
-  readonly isInBandError?: [UpstreamStreamEvent<Op>] extends [never]
+    : (event: ProtocolStreamEvent<Op>) => boolean;
+  readonly isInBandError?: [ProtocolStreamEvent<Op>] extends [never]
     ? never
-    : (event: UpstreamStreamEvent<Op>) => boolean;
+    : (event: ProtocolStreamEvent<Op>) => boolean;
   readonly usage?: MeteringUsageOptions<Op>;
 }
 
@@ -58,11 +58,11 @@ export interface RecordMeteringStageOptions<Op extends UpstreamOp> {
 // stays local to the stream wrapper; `isInBandError` classifies protocol error
 // events delivered as `Ok` items, and usage accumulators return plain
 // `UsageEntry[]` ready for persistence.
-export const createRecordMeteringStage = <Op extends UpstreamOp>(
+export const createRecordMeteringStage = <Op extends ProtocolOp>(
   op: Op,
   options: RecordMeteringStageOptions<Op>,
 ) => {
-  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:record-metering`;
+  const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:record-metering`;
   const usageOptions = options.usage;
 
   return defineStep({
@@ -72,19 +72,19 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
       needs: {
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
       },
     },
     response: {
       needs: {
-        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
         'outbound.http.dialStartedAt': optional<number>(),
         usageEntries: optional<readonly UsageEntry[]>(),
       },
       consumes: ['usageEntries'],
       provides: {
-        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
       },
     },
     execute: async (req, scope) => {
@@ -128,11 +128,11 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
         // Runs synchronously so fail-loud validation errors (such as
         // `foldsExclusiveCacheTokens` RangeError) propagate as stage panics.
         const extractFromResult = usageOptions?.extractFromResult as
-          | ((result: UpstreamResult<Op>, ctx: MeteringUsageContext<Op>) => readonly UsageEntry[])
+          | ((result: ProtocolScalarResponse<Op>, ctx: MeteringUsageContext<Op>) => readonly UsageEntry[])
           | undefined;
         const entries = usageEntries
           ?? (extractFromResult !== undefined
-            ? extractFromResult(value as UpstreamResult<Op>, context)
+            ? extractFromResult(value as ProtocolScalarResponse<Op>, context)
             : []);
         recordScalarMetering(scope, {
           telemetry,
@@ -144,15 +144,15 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
         return rest;
       }
 
-      const stream = value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+      const stream = value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
       const isFirstOutputToken = options.isFirstOutputToken as
-        | ((event: UpstreamStreamEvent<Op>) => boolean)
+        | ((event: ProtocolStreamEvent<Op>) => boolean)
         | undefined;
       const isInBandError = options.isInBandError as
-        | ((event: UpstreamStreamEvent<Op>) => boolean)
+        | ((event: ProtocolStreamEvent<Op>) => boolean)
         | undefined;
       const createAccumulator = usageOptions?.createStreamAccumulator as
-        | ((ctx: MeteringUsageContext<Op>) => StreamUsageAccumulator<UpstreamStreamEvent<Op>>)
+        | ((ctx: MeteringUsageContext<Op>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>)
         | undefined;
       const accumulator = createAccumulator !== undefined ? createAccumulator(context) : null;
 
@@ -267,7 +267,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
 
       return {
         ...rest,
-        response: carryResources(ok(wrappedStream as UpstreamProtocolResponse<Op>), wrappedStream),
+        response: carryResources(ok(wrappedStream as ProtocolResponse<Op>), wrappedStream),
       };
     },
   });

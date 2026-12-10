@@ -26,14 +26,14 @@ import {
   hasFlag,
   protocolOpSpaces,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type UpstreamModel,
   type UpstreamModelConfig,
-  type UpstreamOpMap,
+  type ProtocolOpMap,
   type UpstreamPipelineRequest,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -92,11 +92,11 @@ const runAzurePipeline = async <Op extends AzureOp>(
   op: Op,
   req: AzureDirectRequest<Op>,
   fetcher: Fetcher,
-  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineResponse<Op>> => {
+  onResponse?: (res: OperationResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<OperationResponse<Op>> => {
   const pipeline = azurePipelines[op] as Pipeline<
     AzureDirectRequest<Op>,
-    UpstreamPipelineResponse<Op>,
+    OperationResponse<Op>,
     UpstreamServices
   >;
   const result = await runPipeline(
@@ -178,7 +178,7 @@ describe('azureUpstreamRegistration', () => {
       request: {
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<UpstreamOpMap['openaiEmbeddings']['request']['payload']>(),
+        payload: required<ProtocolOpMap['openaiEmbeddings']['request']['payload']>(),
         'inbound.http.headers': required<HttpHeaders>(),
       },
       to: dynamic({}),
@@ -188,7 +188,7 @@ describe('azureUpstreamRegistration', () => {
       name: 'test:caller',
       spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [dispatchBranch.to({ azure: azureUpstreamRegistration.pipelines.openaiEmbeddings! })],
     });
 

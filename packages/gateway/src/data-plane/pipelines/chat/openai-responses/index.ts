@@ -59,7 +59,6 @@ import {
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -74,7 +73,7 @@ import {
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
 } from '@floway-dev/protocols/openai-responses';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 export interface OpenAIResponsesEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
@@ -111,7 +110,7 @@ const createOpenAIResponsesEgress = (): ChatBodyPipeline<'openaiResponses'> =>
     name: 'gateway:openai-responses:egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('openaiResponses', {
         operation: 'chat',
@@ -193,7 +192,7 @@ export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies): {
     name: 'gateway:openai-responses:body',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: bodyStages,
   });
 

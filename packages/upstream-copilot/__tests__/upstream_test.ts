@@ -25,14 +25,14 @@ import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,
   type UpstreamModel,
-  type UpstreamOpMap,
-  type UpstreamPipelineResponse,
+  type ProtocolOpMap,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
   type UpstreamSnapshot,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
+  type OperationStreamError,
+  type ProtocolStreamEvent,
 } from '@floway-dev/upstream';
 
 const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
@@ -98,15 +98,15 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
   upstreamRecord: UpstreamRecord,
   repo: UpstreamRuntimeRepo,
   model: UpstreamModel,
-  requestFields: UpstreamOpMap[Op]['request'],
+  requestFields: ProtocolOpMap[Op]['request'],
   options: { readonly capturedRequests?: HttpCaptureRequest[] } = {},
 ): Promise<{
-  readonly response: UpstreamPipelineResponse<Op>;
-  readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
+  readonly response: OperationResponse<Op>;
+  readonly events: readonly Result<ProtocolStreamEvent<Op>, OperationStreamError>[];
 }> => {
   assertEquals(copilotUpstreamRegistration.pipelines, copilotPipelines);
-  type ClosedRequest = { upstream: UpstreamSnapshot; model: UpstreamModel } & UpstreamOpMap[Op]['request'];
-  const pipeline = copilotPipelines[op] as Pipeline<ClosedRequest, UpstreamPipelineResponse<Op>, UpstreamServices>;
+  type ClosedRequest = { upstream: UpstreamSnapshot; model: UpstreamModel } & ProtocolOpMap[Op]['request'];
+  const pipeline = copilotPipelines[op] as Pipeline<ClosedRequest, OperationResponse<Op>, UpstreamServices>;
   const capturedRequests = options.capturedRequests;
   const capture = capturedRequests === undefined
     ? undefined
@@ -128,7 +128,7 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
     repo,
     imageProcessor: createInMemoryImageProcessor(),
   });
-  const events: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];
+  const events: Result<ProtocolStreamEvent<Op>, OperationStreamError>[] = [];
   const request: ClosedRequest = {
     ...requestFields,
     upstream: toUpstreamSnapshot({ ...upstreamRecord, version: 1 }),
@@ -141,7 +141,7 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
     {
       onResponse: async (res, host) => {
         if (res.response.ok && isStream(res.response.value)) {
-          const stream = res.response.value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+          const stream = res.response.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
           for await (const item of host.open(stream)) events.push(item);
         }
       },

@@ -2,9 +2,9 @@
 // modified top-level / nested paths so untouched subtrees share identity and
 // frozen pipeline fact dictionaries remain untouched.
 
-import type { AnthropicMessagesPayload, AnthropicMessagesThinkingDisplay } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayloadEx, AnthropicMessagesThinkingDisplay } from '@floway-dev/protocols/anthropic-messages';
 import { FAST_SERVICE_TIER, isFastServiceTier, type AliasRules } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesPayloadEx } from '@floway-dev/protocols/openai-responses';
 
@@ -68,10 +68,10 @@ const mapSummaryToAnthropicMessagesDisplay = (summary: string): AnthropicMessage
 };
 
 export const applyRulesToAnthropicMessages = (
-  body: AnthropicMessagesPayload,
+  body: AnthropicMessagesPayloadEx,
   rules: AliasRules,
-): AnthropicMessagesPayload => {
-  let next: AnthropicMessagesPayload = body;
+): AnthropicMessagesPayloadEx => {
+  let next: AnthropicMessagesPayloadEx = body;
   if (hasReasoning(rules)) {
     const { effort, budget_tokens, adaptive, summary } = rules.reasoning;
     if (effort !== undefined) {
@@ -117,14 +117,14 @@ const GEMINI_GENERATE_CONTENT_THINKING_LEVELS = new Map<string, string>([
 ]);
 
 export const applyRulesToGeminiGenerateContent = (
-  body: GeminiGenerateContentPayload,
+  body: GeminiGenerateContentPayloadEx,
   rules: AliasRules,
-): GeminiGenerateContentPayload => {
-  let next: GeminiGenerateContentPayload = body;
+): GeminiGenerateContentPayloadEx => {
+  let next: GeminiGenerateContentPayloadEx = body;
   if (hasReasoning(rules)) {
     const { effort, budget_tokens } = rules.reasoning;
     const existingThinking = next.generationConfig?.thinkingConfig ?? {};
-    let thinkingConfig: NonNullable<NonNullable<GeminiGenerateContentPayload['generationConfig']>['thinkingConfig']> = {
+    let thinkingConfig: NonNullable<NonNullable<GeminiGenerateContentPayloadEx['generationConfig']>['thinkingConfig']> = {
       ...existingThinking,
     };
     // A level and a budget cannot be stated together, so each replaces the other.

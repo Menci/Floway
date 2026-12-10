@@ -16,7 +16,6 @@ import {
 import {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
 } from '../../common/index.ts';
@@ -38,7 +37,7 @@ import {
   compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:anthropic-messages-count-tokens:encode-http',
@@ -50,7 +49,7 @@ export const createAnthropicMessagesCountTokensEntry = (): CompiledPipeline<Inbo
     name: 'gateway:anthropic-messages-count-tokens:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: CHAT_ANTHROPIC_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessagesCountTokens', {
         operation: 'chat',
@@ -64,7 +63,7 @@ export const createAnthropicMessagesCountTokensEntry = (): CompiledPipeline<Inbo
     name: 'gateway:anthropic-messages-count-tokens:translated-gemini-egress',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('geminiGenerateContentCountTokens', {
         operation: 'chat',

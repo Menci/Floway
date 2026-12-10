@@ -7,7 +7,7 @@ import {
   setHeader,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { createBuildHttpRequestStage, UPSTREAM_OPS } from '@floway-dev/upstream';
+import { createBuildHttpRequestStage, PROTOCOL_OPS } from '@floway-dev/upstream';
 
 export const ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/messages?beta=true';
 
@@ -15,7 +15,7 @@ export const ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/message
 // genuine Claude Code passthrough request or a re-mimicked wire payload,
 // unconditionally forcing `stream: true` for SSE egress.
 export const claudeCodeAnthropicMessagesBuildHttpRequestStage = createBuildHttpRequestStage('anthropicMessages', {
-  name: `claude-code:${UPSTREAM_OPS.anthropicMessages.slug}:build-http-request`,
+  name: `claude-code:${PROTOCOL_OPS.anthropicMessages.slug}:build-http-request`,
   build: ({ upstream, model, payload, headers }) => {
     const upstreamModelId = model.upstreamModelId;
     const looksShaped = isClaudeCodeShapedRequest({

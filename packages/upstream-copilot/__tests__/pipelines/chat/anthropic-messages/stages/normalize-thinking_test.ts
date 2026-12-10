@@ -20,13 +20,13 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+  type ProtocolOperationError,
+  type ProtocolResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
@@ -38,7 +38,7 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
       name: 'test:normalize-thinking',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         copilotAnthropicMessagesNormalizeThinkingStage,
         defineTerminal({
@@ -48,11 +48,11 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
           },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
           },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
-            const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+            const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
               yield ok({
                 type: 'content_block_start',
                 index: 0,

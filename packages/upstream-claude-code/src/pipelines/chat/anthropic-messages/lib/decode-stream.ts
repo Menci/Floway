@@ -4,7 +4,7 @@ import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-m
 import type { SseFrame } from '@floway-dev/protocols/common';
 import type {
   DecodeProtocolStreamFn,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 const STREAM_DIAGNOSTIC_FRAME_LIMIT = 3;
@@ -20,7 +20,7 @@ const oneLineError = (error: unknown): string => {
   return message.length > 512 ? `${message.slice(0, 509)}...` : message;
 };
 
-const formatStreamError = (error: UpstreamStreamError): string => {
+const formatStreamError = (error: OperationStreamError): string => {
   if (error.kind === 'transport') {
     return error.error.kind === 'transport' ? oneLineError(error.error.error.message) : 'aborted';
   }

@@ -13,16 +13,16 @@ import {
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
-  UPSTREAM_OPS,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  PROTOCOL_OPS,
+  type ProtocolOperationError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 // Symmetric Responses Lite membrane for `/codex/responses`: encodes top-level
 // `tools` and `instructions` into Lite input items on the request path and
 // projects those moved fields back onto decoded SSE response snapshots.
 export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
-  name: `chatgpt:${UPSTREAM_OPS.openaiResponses.slug}:apply-responses-lite`,
+  name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:apply-responses-lite`,
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -34,10 +34,10 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {
@@ -76,7 +76,7 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
 // Request-only Responses Lite encoder for `/codex/responses/compact`, whose
 // scalar compaction response carries no top-level response snapshot fields.
 export const chatgptOpenAIResponsesCompactEncodeLiteStage = defineStep({
-  name: `chatgpt:${UPSTREAM_OPS.openaiResponsesCompact.slug}:encode-responses-lite`,
+  name: `chatgpt:${PROTOCOL_OPS.openaiResponsesCompact.slug}:encode-responses-lite`,
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),

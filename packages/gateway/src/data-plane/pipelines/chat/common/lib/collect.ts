@@ -6,7 +6,7 @@ import {
   type Scope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type { OperationStreamError } from '@floway-dev/upstream';
 
 export type CollectStep<TResult, TError = RenderedHttpError> =
   | { readonly kind: 'continue' }
@@ -24,9 +24,9 @@ export interface StreamCollector<TEvent, TResult, TError = RenderedHttpError> {
 // and lets live stream panics propagate directly as stage panics.
 export const collectStream = async <TEvent, TResult, TError = RenderedHttpError>(
   scope: Pick<Scope, 'open'>,
-  stream: Stream<TEvent, UpstreamStreamError>,
+  stream: Stream<TEvent, OperationStreamError>,
   collector: StreamCollector<TEvent, TResult, TError>,
-  onStreamError: (error: UpstreamStreamError) => TError,
+  onStreamError: (error: OperationStreamError) => TError,
 ): Promise<Result<TResult, TError>> => {
   const reader = scope.open(stream);
   try {

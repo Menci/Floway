@@ -22,7 +22,7 @@ import {
   testFetcher,
   withMockedFetch,
 } from '@floway-dev/test-utils';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type { OperationStreamError } from '@floway-dev/upstream';
 
 const baseChunk = (overrides: Partial<OpenAIChatCompletionsStreamEvent>): OpenAIChatCompletionsStreamEvent => ({
   id: 'chatcmpl_1',
@@ -191,7 +191,7 @@ test('aborts with terminal incomplete stream Err on >20 consecutive whitespace a
     throw new Error(`Unhandled fetch ${request.url}`);
   }, async () => {
     // 1. Two parallel choices both with toolCall.index=0 at threshold MUST NOT collide or abort.
-    const okEvents: Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>[] = [];
+    const okEvents: Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>[] = [];
     await runPipeline(
       copilotOpenAIChatCompletionsPipeline,
       { upstream: snapshot, model, payload: { messages: [{ role: 'user', content: 'hi' }], n: 2 } },
@@ -207,7 +207,7 @@ test('aborts with terminal incomplete stream Err on >20 consecutive whitespace a
     assert(okEvents[0]?.ok === true);
 
     // 2. Exceeding threshold yields terminal incomplete stream Err and stops delivery.
-    const errEvents: Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>[] = [];
+    const errEvents: Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>[] = [];
     await runPipeline(
       copilotOpenAIChatCompletionsPipeline,
       { upstream: snapshot, model, payload: { messages: [{ role: 'user', content: 'hi' }] } },

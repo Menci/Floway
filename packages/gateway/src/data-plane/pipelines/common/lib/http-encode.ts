@@ -25,7 +25,7 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
   type OperationErrorResponse,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 export { sseHttpBody };
@@ -62,11 +62,11 @@ export const wrapNonJsonApiError = (text: string, status: number): OpenAIErrorBo
   },
 });
 
-export const isAbortedUpstreamStreamError = (error: UpstreamStreamError): boolean =>
+export const isAbortedOperationStreamError = (error: OperationStreamError): boolean =>
   error.kind === 'aborted'
   || (error.kind === 'transport' && error.error.kind === 'aborted');
 
-const abortedUpstreamStreamReason = (error: UpstreamStreamError, signal: AbortSignal): unknown => {
+const abortedOperationStreamReason = (error: OperationStreamError, signal: AbortSignal): unknown => {
   if (error.kind === 'aborted' && error.reason !== undefined) return error.reason;
   if (error.kind === 'transport' && error.error.kind === 'aborted' && error.error.reason !== undefined) {
     return error.error.reason;
@@ -74,7 +74,7 @@ const abortedUpstreamStreamReason = (error: UpstreamStreamError, signal: AbortSi
   return signal.aborted ? signal.reason : undefined;
 };
 
-export const upstreamStreamErrorToError = (error: UpstreamStreamError): Error => {
+export const operationStreamErrorToError = (error: OperationStreamError): Error => {
   switch (error.kind) {
   case 'aborted':
     return error.reason instanceof Error
@@ -115,12 +115,12 @@ export const jsonResponseHeaders = (head: HttpResponseHead | null): HttpHeaders 
 };
 
 type NextStepRace<TEvent> =
-  | { readonly kind: 'step'; readonly step: IteratorResult<Result<TEvent, UpstreamStreamError>> }
+  | { readonly kind: 'step'; readonly step: IteratorResult<Result<TEvent, OperationStreamError>> }
   | { readonly kind: 'keepalive' }
   | { readonly kind: 'aborted' };
 
 const waitForStepOrKeepAlive = <TEvent>(
-  pending: Promise<IteratorResult<Result<TEvent, UpstreamStreamError>>>,
+  pending: Promise<IteratorResult<Result<TEvent, OperationStreamError>>>,
   signal: AbortSignal,
 ): Promise<NextStepRace<TEvent>> => new Promise((resolve, reject) => {
   if (signal.aborted) {
@@ -187,17 +187,17 @@ export interface SseStreamHandlers<TEvent> {
 
 export const wrapSseStream = <TEvent>(
   scope: StageScope<GatewayServices>,
-  stream: Stream<TEvent, UpstreamStreamError>,
+  stream: Stream<TEvent, OperationStreamError>,
   createHandlers: (producer: StageScope<GatewayServices>) => SseStreamHandlers<TEvent>,
 ): Stream<SseWritableFrame, HttpTransportFailure> =>
-  transformStream<TEvent, UpstreamStreamError, Result<SseWritableFrame, HttpTransportFailure>, StageScope<GatewayServices>>(
+  transformStream<TEvent, OperationStreamError, Result<SseWritableFrame, HttpTransportFailure>, StageScope<GatewayServices>>(
     scope,
     stream,
     (reader, producer) =>
       (async function* () {
         const handlers = createHandlers(producer);
         const signal = producer.signal;
-        let pending: Promise<IteratorResult<Result<TEvent, UpstreamStreamError>>> | null = null;
+        let pending: Promise<IteratorResult<Result<TEvent, OperationStreamError>>> | null = null;
         let reachedNativeDone = false;
 
         try {
@@ -232,13 +232,13 @@ export const wrapSseStream = <TEvent>(
 
             const item = step.value;
             if (!item.ok) {
-              if (signal.aborted || isAbortedUpstreamStreamError(item.error)) {
-                const reason = abortedUpstreamStreamReason(item.error, signal);
+              if (signal.aborted || isAbortedOperationStreamError(item.error)) {
+                const reason = abortedOperationStreamReason(item.error, signal);
                 yield err(reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
                 reader.discard();
                 return;
               }
-              const streamError = upstreamStreamErrorToError(item.error);
+              const streamError = operationStreamErrorToError(item.error);
               producer.services.dump?.failed(streamError);
               for (const frame of handlers.onStreamError(streamError, producer)) {
                 yield ok(frame);

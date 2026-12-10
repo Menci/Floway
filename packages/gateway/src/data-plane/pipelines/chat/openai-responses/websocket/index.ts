@@ -11,9 +11,9 @@ import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
   createGatewayServices,
   GATEWAY_CORE_REQUEST,
-  isAbortedUpstreamStreamError,
+  isAbortedOperationStreamError,
   stripFlowayAuthHeaders,
-  upstreamStreamErrorToError,
+  operationStreamErrorToError,
   type GatewayAuth,
   type GatewayCoreOutput,
   type GatewayServices,
@@ -55,21 +55,21 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import type {
   OperationError,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 export interface OpenAIResponsesWebSocketRequest {
   'inbound.http.headers': HttpHeaders;
   modelId: string;
   payload: CanonicalOpenAIResponsesPayload;
-  'openai-responses.responseId'?: string;
-  'openai-responses.sessionId'?: string;
+  'openaiResponses.responseId'?: string;
+  'openaiResponses.sessionId'?: string;
 }
 
 export const OPENAI_RESPONSES_WEBSOCKET_REQUEST = {
   ...GATEWAY_CORE_REQUEST,
-  'openai-responses.responseId': optional,
-  'openai-responses.sessionId': optional,
+  'openaiResponses.responseId': optional,
+  'openaiResponses.sessionId': optional,
 } as const;
 
 interface WorkerWebSocket extends WebSocket {
@@ -300,7 +300,7 @@ const createDownstreamSequence = (): DownstreamSequence => {
   };
 };
 
-type WsReaderStep = Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
+type WsReaderStep = Result<OpenAIResponsesStreamEventEx, OperationStreamError>;
 type WsFrameRaceResult =
   | { readonly type: 'frame'; readonly result: IteratorResult<WsReaderStep, void> }
   | { readonly type: 'next-error'; readonly error: unknown }
@@ -527,8 +527,8 @@ export const createOpenAIResponsesWebSocketHandler = (
           'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
           modelId: requestedModelId,
           payload,
-          'openai-responses.responseId': turn.responseId,
-          'openai-responses.sessionId': wsSessionId,
+          'openaiResponses.responseId': turn.responseId,
+          'openaiResponses.sessionId': wsSessionId,
         },
         services,
       );
@@ -650,11 +650,11 @@ export const createOpenAIResponsesWebSocketHandler = (
           const step = next.result.value;
           if (!step.ok) {
             if (turn.interrupted) break;
-            if (isAbortedUpstreamStreamError(step.error) || signal.aborted || isClosed()) {
+            if (isAbortedOperationStreamError(step.error) || signal.aborted || isClosed()) {
               stoppedByDownstream = true;
               return;
             }
-            throw upstreamStreamErrorToError(step.error);
+            throw operationStreamErrorToError(step.error);
           }
 
           pendingNext = pendingWsFrameResult(reader.next());

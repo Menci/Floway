@@ -19,12 +19,12 @@ import type {
   HttpResponseHead,
   OperationError,
   UpstreamModel,
-  UpstreamOp,
-  UpstreamOperationError,
-  UpstreamOpMap,
-  UpstreamResult,
+  ProtocolOp,
+  ProtocolOperationError,
+  ProtocolOpMap,
+  ProtocolScalarResponse,
   UpstreamSnapshot,
-  UpstreamStreamEvent,
+  ProtocolStreamEvent,
 } from '@floway-dev/upstream';
 
 export const telemetryIdentity = (
@@ -73,23 +73,23 @@ export interface StreamUsageAccumulator<TEvent> {
   finish(status: StreamUsageCompletionStatus): readonly UsageEntry[];
 }
 
-export interface MeteringUsageContext<Op extends UpstreamOp> {
+export interface MeteringUsageContext<Op extends ProtocolOp> {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly identity: TelemetryModelIdentity;
-  readonly payload: UpstreamOpMap[Op]['request']['payload'];
+  readonly payload: ProtocolOpMap[Op]['request']['payload'];
   readonly head: HttpResponseHead | null;
 }
 
-export interface MeteringUsageOptions<Op extends UpstreamOp> {
-  readonly createStreamAccumulator?: [UpstreamStreamEvent<Op>] extends [never]
+export interface MeteringUsageOptions<Op extends ProtocolOp> {
+  readonly createStreamAccumulator?: [ProtocolStreamEvent<Op>] extends [never]
     ? never
-    : (context: MeteringUsageContext<Op>) => StreamUsageAccumulator<UpstreamStreamEvent<Op>>;
-  readonly extractFromResult?: [UpstreamResult<Op>] extends [never]
+    : (context: MeteringUsageContext<Op>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>;
+  readonly extractFromResult?: [ProtocolScalarResponse<Op>] extends [never]
     ? never
-    : (result: UpstreamResult<Op>, context: MeteringUsageContext<Op>) => readonly UsageEntry[];
+    : (result: ProtocolScalarResponse<Op>, context: MeteringUsageContext<Op>) => readonly UsageEntry[];
   readonly extractFromError?: (
-    error: UpstreamOperationError<Op>,
+    error: ProtocolOperationError<Op>,
     context: MeteringUsageContext<Op>,
   ) => readonly UsageEntry[];
 }

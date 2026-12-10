@@ -44,16 +44,16 @@ import type {
 } from '@floway-dev/protocols/openai-completions';
 import {
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type UpstreamModel,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
   type UpstreamServices,
   type UpstreamSnapshot,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
@@ -102,13 +102,13 @@ const makeCompletionsRegistration = (
       readonly payload: OpenAICompletionsPayload;
     },
     scope: StageScope<UpstreamServices>,
-  ) => Promise<UpstreamPipelineResponse<'openaiCompletions'>>,
+  ) => Promise<OperationResponse<'openaiCompletions'>>,
 ): UpstreamRegistration => makeTestUpstreamRegistration('custom', {
   openaiCompletions: compose({
     name: 'test:upstream:openaiCompletions',
     spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       defineTerminal({
         name: 'test:upstream:openaiCompletions',
@@ -120,8 +120,8 @@ const makeCompletionsRegistration = (
           'inbound.http.headers': required<HttpHeaders>(),
         },
         response: {
-          response: required<UpstreamPipelineResponse<'openaiCompletions'>['response']>(),
-          'outbound.http.head': required<UpstreamPipelineResponse<'openaiCompletions'>['outbound.http.head']>(),
+          response: required<OperationResponse<'openaiCompletions'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'openaiCompletions'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => await handler(req as never, scope),
@@ -249,7 +249,7 @@ describe('chat/openai-completions flat pipeline', () => {
     const observedPayloads: OpenAICompletionsPayload[] = [];
     const registration = makeCompletionsRegistration(async (req, scope) => {
       observedPayloads.push(req.payload);
-      const stream = createStream<Result<OpenAICompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+      const stream = createStream<Result<OpenAICompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
         yield ok({
           id: 'cmpl_sse_1',
           object: 'text_completion' as const,
@@ -348,7 +348,7 @@ describe('chat/openai-completions flat pipeline', () => {
           }),
         };
       }
-      const stream = createStream<Result<OpenAICompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+      const stream = createStream<Result<OpenAICompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
         yield ok({
           id: 'cmpl_s',
           object: 'text_completion' as const,

@@ -32,15 +32,15 @@ import {
   OAuthRefreshTimeoutError,
   protocolOpSpaces,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const upstreamId = 'up_cc_auth';
@@ -87,7 +87,7 @@ const makeAuthPipeline = (
     scope: StageScope<unknown>,
   ) => Promise<{
     'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>;
+    response: Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>;
   }>,
 ) =>
   compose({
@@ -96,9 +96,9 @@ const makeAuthPipeline = (
     request: {
       upstream: required,
       'outbound.http.headers': required,
-      'claude-code.account': required,
+      'claudeCode.account': required,
     },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       claudeCodeAuthenticateRequestStage,
       defineTerminal({
@@ -106,7 +106,7 @@ const makeAuthPipeline = (
         request: { 'outbound.http.headers': required<HttpHeaders>() },
         response: {
           'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+          response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
         },
         execute: async (req, scope) => await next(req, scope),
       }),
@@ -154,7 +154,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       makeAuthPipeline(async (childReq, childScope) => {
         observedHeaders = childReq['outbound.http.headers'];
         observedAuth = observedHeaders.find(([name]) => name.toLowerCase() === 'authorization')?.[1];
-        const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(
+        const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(
           childScope,
           () => (async function* () {})(),
         );
@@ -166,7 +166,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [['content-type', 'application/json']],
-        'claude-code.account': currentState().accounts[0],
+        'claudeCode.account': currentState().accounts[0],
       },
       stubUpstreamServices({ repo: runtimeRepo }),
     );
@@ -211,7 +211,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
         }
 
         expect(childSignals[0]!.aborted).toBe(true);
-        const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(
+        const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(
           childScope,
           () => (async function* () {})(),
         );
@@ -223,7 +223,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [['content-type', 'application/json']],
-        'claude-code.account': currentState().accounts[0],
+        'claudeCode.account': currentState().accounts[0],
       },
       stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
     );
@@ -263,7 +263,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claude-code.account': account,
+        'claudeCode.account': account,
       },
       stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
     );
@@ -306,7 +306,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claude-code.account': account,
+        'claudeCode.account': account,
       },
       stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
     );
@@ -335,7 +335,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claude-code.account': account,
+        'claudeCode.account': account,
       },
       stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
     );
@@ -373,7 +373,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claude-code.account': account,
+        'claudeCode.account': account,
       },
       stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
       {
@@ -407,7 +407,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claude-code.account': account,
+        'claudeCode.account': account,
       },
       stubUpstreamServices({
         http: {

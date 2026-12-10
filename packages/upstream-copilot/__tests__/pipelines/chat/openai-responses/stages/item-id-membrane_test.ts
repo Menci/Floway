@@ -27,14 +27,14 @@ import {
 } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+  type ProtocolOperationError,
+  type ProtocolResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 describe('Copilot OpenAI Responses item-id-membrane stages', () => {
@@ -46,7 +46,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
       name: 'test:responses-membrane',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         copilotOpenAIResponsesItemIdMembraneStage,
         defineTerminal({
@@ -56,11 +56,11 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
           },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
           },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
-            const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+            const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
               yield ok({
                 type: 'response.output_item.added',
                 output_index: 0,
@@ -127,7 +127,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
       name: 'test:responses-compact-membrane',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
       request: UPSTREAM_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         copilotOpenAIResponsesCompactItemIdMembraneStage,
         defineTerminal({
@@ -137,7 +137,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
           },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
           },
           execute: async req => {
             downstreamPayload = req.payload;

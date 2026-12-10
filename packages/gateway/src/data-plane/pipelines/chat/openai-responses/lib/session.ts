@@ -31,7 +31,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { OperationErrorResponse, UpstreamStreamError } from '@floway-dev/upstream';
+import type { OperationErrorResponse, OperationStreamError } from '@floway-dev/upstream';
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -120,7 +120,7 @@ export const resolveSessionInput = async <
 // referencing `previous_response_id` always observes the committed snapshot.
 export const wrapOpenAIResponsesSessionOutputStream = <S>(
   scope: StageScope<S>,
-  source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  source: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;
     readonly wsSession: OpenAIResponsesWebSocketSession | undefined;
@@ -128,7 +128,7 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
     readonly originalRequest: CanonicalOpenAIResponsesPayload;
     readonly createdAt: number;
   },
-): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> => {
+): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
   const { store, wsSession, responseId, originalRequest, createdAt } = options;
   const resourceSources = {
     request: originalRequest,
@@ -137,7 +137,7 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
   };
 
   return transformStream(scope, source, reader =>
-    (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+    (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
       const finalizedOutputIds = new Map<number, string>();
       let sawCompactionItem = false;
       let committedTerminal = false;

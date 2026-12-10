@@ -31,7 +31,7 @@ import type {
   HttpResponseHead,
   HttpTransportFailure,
   OperationError,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
@@ -43,7 +43,7 @@ export const encodeOpenAIImagesHttpStage = defineStep({
     needs: {
       response: required<
         Result<
-          Stream<OpenAIImagesStreamItem, UpstreamStreamError> | Record<string, unknown>,
+          Stream<OpenAIImagesStreamItem, OperationStreamError> | Record<string, unknown>,
           OperationError<OpenAIErrorBody>
         >
       >(),

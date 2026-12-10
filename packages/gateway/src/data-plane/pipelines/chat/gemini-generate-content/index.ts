@@ -35,7 +35,6 @@ import {
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -52,14 +51,14 @@ import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 const createGeminiGenerateContentBodyStages = (peerBodies: ChatPeerBodies) => {
   const egress = compose({
     name: 'gateway:gemini-generate-content:egress',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
     request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('geminiGenerateContent', {
         operation: 'chat',
@@ -104,7 +103,7 @@ export const assembleGeminiGenerateContent = (peerBodies: ChatPeerBodies): {
     name: 'gateway:gemini-generate-content:body',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
     request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: bodyStages,
   });
 

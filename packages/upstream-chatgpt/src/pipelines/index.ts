@@ -61,14 +61,14 @@ import {
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
-  UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
   type UpstreamModel,
-  type UpstreamOpMap,
+  type ProtocolOpMap,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
@@ -80,16 +80,16 @@ const buildChatGPTResponsesHttpRequest = <Op extends 'openaiResponses' | 'openai
   op: Op,
   build: (input: {
     readonly model: UpstreamModel;
-    readonly payload: UpstreamOpMap[Op]['request']['payload'];
+    readonly payload: ProtocolOpMap[Op]['request']['payload'];
     readonly context: ChatGPTResponsesRequestContext;
   }) => OutboundHttpRequest,
 ) =>
   defineStep({
-    name: `chatgpt:${UPSTREAM_OPS[op].slug}:build-http-request`,
+    name: `chatgpt:${PROTOCOL_OPS[op].slug}:build-http-request`,
     request: {
       needs: {
         model: required<UpstreamModel>(),
-        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
         'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
       },
       consumes: ['chatgpt.responsesContext'],
@@ -123,7 +123,7 @@ const buildChatGPTImageHttpRequest = <Op extends 'openaiImagesGenerations' | 'op
   serializeBody: (input: BuildHttpRequestInput<Op>) => Record<string, unknown>,
 ) =>
   createBuildHttpRequestStage(op, {
-    name: `chatgpt:${UPSTREAM_OPS[op].slug}:build-http-request`,
+    name: `chatgpt:${PROTOCOL_OPS[op].slug}:build-http-request`,
     build: input => {
       const turnId = trimHeader(input.headers, 'x-codex-image-turn-id') ?? uuidV7();
       return {
@@ -137,7 +137,7 @@ const buildChatGPTImageHttpRequest = <Op extends 'openaiImagesGenerations' | 'op
 
 export const chatgptPipelines = {
   openaiResponses: compose({
-    name: `chatgpt:${UPSTREAM_OPS.openaiResponses.slug}`,
+    name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [
       upstreamSpace,
       protocolOpSpaces.openaiResponses,
@@ -145,10 +145,10 @@ export const chatgptPipelines = {
       chatgptResponsesContextSpace,
     ],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createFilterInboundHeadersStage({
-        name: `chatgpt:${UPSTREAM_OPS.openaiResponses.slug}:filter-inbound-headers`,
+        name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:filter-inbound-headers`,
         allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,
@@ -195,7 +195,7 @@ export const chatgptPipelines = {
   }),
 
   openaiResponsesCompact: compose({
-    name: `chatgpt:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
+    name: `chatgpt:${PROTOCOL_OPS.openaiResponsesCompact.slug}`,
     spaces: [
       upstreamSpace,
       protocolOpSpaces.openaiResponsesCompact,
@@ -203,10 +203,10 @@ export const chatgptPipelines = {
       chatgptResponsesContextSpace,
     ],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createFilterInboundHeadersStage({
-        name: `chatgpt:${UPSTREAM_OPS.openaiResponsesCompact.slug}:filter-inbound-headers`,
+        name: `chatgpt:${PROTOCOL_OPS.openaiResponsesCompact.slug}:filter-inbound-headers`,
         allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,
@@ -243,22 +243,22 @@ export const chatgptPipelines = {
   }),
 
   alphaSearch: compose({
-    name: `chatgpt:${UPSTREAM_OPS.alphaSearch.slug}`,
+    name: `chatgpt:${PROTOCOL_OPS.alphaSearch.slug}`,
     spaces: [
       upstreamSpace,
       protocolOpSpaces.alphaSearch,
       chatgptAccountSpace,
     ],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createFilterInboundHeadersStage({
-        name: `chatgpt:${UPSTREAM_OPS.alphaSearch.slug}:filter-inbound-headers`,
+        name: `chatgpt:${PROTOCOL_OPS.alphaSearch.slug}:filter-inbound-headers`,
         allow: CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,
       defineStep({
-        name: `chatgpt:${UPSTREAM_OPS.alphaSearch.slug}:build-http-request`,
+        name: `chatgpt:${PROTOCOL_OPS.alphaSearch.slug}:build-http-request`,
         request: {
           needs: {
             model: required<UpstreamModel>(),
@@ -312,17 +312,17 @@ export const chatgptPipelines = {
   }),
 
   openaiImagesGenerations: compose({
-    name: `chatgpt:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
+    name: `chatgpt:${PROTOCOL_OPS.openaiImagesGenerations.slug}`,
     spaces: [
       upstreamSpace,
       protocolOpSpaces.openaiImagesGenerations,
       chatgptAccountSpace,
     ],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createFilterInboundHeadersStage({
-        name: `chatgpt:${UPSTREAM_OPS.openaiImagesGenerations.slug}:filter-inbound-headers`,
+        name: `chatgpt:${PROTOCOL_OPS.openaiImagesGenerations.slug}:filter-inbound-headers`,
         allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,
@@ -340,17 +340,17 @@ export const chatgptPipelines = {
   }),
 
   openaiImagesEdits: compose({
-    name: `chatgpt:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
+    name: `chatgpt:${PROTOCOL_OPS.openaiImagesEdits.slug}`,
     spaces: [
       upstreamSpace,
       protocolOpSpaces.openaiImagesEdits,
       chatgptAccountSpace,
     ],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createFilterInboundHeadersStage({
-        name: `chatgpt:${UPSTREAM_OPS.openaiImagesEdits.slug}:filter-inbound-headers`,
+        name: `chatgpt:${PROTOCOL_OPS.openaiImagesEdits.slug}:filter-inbound-headers`,
         allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,

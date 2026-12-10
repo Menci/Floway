@@ -25,8 +25,8 @@ import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -66,12 +66,12 @@ export const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProt
     },
     response: {
       needs: {
-        response: required<Result<UpstreamProtocolResponse<'rerank'>, UpstreamOperationError<'rerank'>>>(),
+        response: required<Result<ProtocolResponse<'rerank'>, ProtocolOperationError<'rerank'>>>(),
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       },
       provides: {
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-        response: required<Result<UpstreamProtocolResponse<'rerank'>, UpstreamOperationError<'rerank'>>>(),
+        response: required<Result<ProtocolResponse<'rerank'>, ProtocolOperationError<'rerank'>>>(),
         usageEntries: optional<readonly UsageEntry[]>(),
       },
     },

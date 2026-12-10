@@ -10,7 +10,7 @@ import type {
   HostedToolSlotReturn,
 } from './index.ts';
 import { sleep } from '../../../../../../shared/sleep.ts';
-import { isAbortedUpstreamStreamError } from '../../../../common/index.ts';
+import { isAbortedOperationStreamError } from '../../../../common/index.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
 import {
   createExternalImageFetcher,
@@ -55,7 +55,7 @@ import {
 import {
   hasFlag,
   type OperationError,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const SHIM_TOOL_NAME = 'image_generation';
@@ -1023,7 +1023,7 @@ const imageErrorFromStreamEvent = (event: Record<string, unknown>): ImageError =
 };
 
 const consumeImageStream = async function* (
-  reader: StreamReader<OpenAIImagesStreamItem, UpstreamStreamError>,
+  reader: StreamReader<OpenAIImagesStreamItem, OperationStreamError>,
   signal: AbortSignal,
 ): AsyncGenerator<HostedToolLifecycleEvent, ImageStreamOutcome> {
   let finalB64: string | undefined;
@@ -1033,7 +1033,7 @@ const consumeImageStream = async function* (
   try {
     for await (const item of reader) {
       if (!item.ok) {
-        if (isAbortedUpstreamStreamError(item.error) || signal.aborted) {
+        if (isAbortedOperationStreamError(item.error) || signal.aborted) {
           const reason = item.error.kind === 'aborted'
             ? item.error.reason
             : item.error.kind === 'transport' && item.error.error.kind === 'aborted'

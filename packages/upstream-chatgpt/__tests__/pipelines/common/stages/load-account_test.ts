@@ -23,12 +23,12 @@ import {
 import {
   protocolOpSpaces,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -68,14 +68,14 @@ const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord & { version: nu
 const makeLoadAccountPipeline = (
   onNext: (account: ChatGPTActiveAccount) => Promise<{
     'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>;
+    response: Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>;
   }>,
 ) =>
   compose({
     name: 'test:chatgpt-load-account',
     spaces: [upstreamSpace, protocolOpSpaces.alphaSearch, chatgptAccountSpace],
     request: { upstream: required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       chatgptLoadAccountStage,
       defineTerminal({
@@ -83,7 +83,7 @@ const makeLoadAccountPipeline = (
         request: { 'chatgpt.account': required<ChatGPTActiveAccount>() },
         response: {
           'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>>(),
+          response: required<Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>>(),
         },
         execute: async req => await onNext(req['chatgpt.account']),
       }),

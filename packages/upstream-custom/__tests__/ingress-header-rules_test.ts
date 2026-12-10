@@ -20,9 +20,9 @@ import {
 import {
   toUpstreamSnapshot,
   type UpstreamModelConfig,
-  type UpstreamOp,
+  type ProtocolOp,
   type UpstreamPipelineRequest,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -81,12 +81,12 @@ const EXPECTED: Record<string, Record<string, string[]>> = {
   },
 };
 
-const runCustomPipeline = async <Op extends UpstreamOp>(
+const runCustomPipeline = async <Op extends ProtocolOp>(
   op: Op,
   req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineResponse<Op>> => {
+  onResponse?: (res: OperationResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<OperationResponse<Op>> => {
   const result = await runPipeline(
     customUpstreamRegistration.pipelines[op]!,
     req,
@@ -191,7 +191,7 @@ describe('custom ingress header rules', () => {
     };
 
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
-    const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
+    const drain = async <Op extends ProtocolOp>(res: OperationResponse<Op>, host: HostScope) => {
       if (res.response.ok && isStream(res.response.value)) {
         for await (const _item of host.open(res.response.value)) { /* drain */ }
       }

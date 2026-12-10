@@ -1,7 +1,4 @@
-import type {
-  OPAQUE_BLOB_AFFINITY,
-  OpaqueBlobAffinitySlots,
-} from '../common/opaque-blob-affinity.ts';
+import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 
 // Developer REST wire types; SDK-only and Vertex-only configuration stay outside this contract.
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
@@ -19,13 +16,18 @@ export interface GeminiGenerateContentPayload {
   labels?: Record<string, string>;
   store?: boolean;
 }
+export interface GeminiGenerateContentPayloadEx extends Omit<GeminiGenerateContentPayload, 'contents'> {
+  contents: GeminiGenerateContentContentEx[];
+}
 export interface GeminiCountTokensPayload {
   contents?: GeminiGenerateContentContent[];
   generateContentRequest?: GeminiGenerateContentPayload & { model: string };
 }
 export interface GeminiGenerateContentContent { role?: 'user' | 'model' | (string & {}); parts?: GeminiGenerateContentPart[] }
+export interface GeminiGenerateContentContentEx extends Omit<GeminiGenerateContentContent, 'parts'> {
+  parts?: GeminiGenerateContentPartEx[];
+}
 export interface GeminiGenerateContentPartMetadata {
-  readonly [OPAQUE_BLOB_AFFINITY]?: OpaqueBlobAffinitySlots<'thoughtSignature'>;
   thought?: boolean;
   thoughtSignature?: string;
   videoMetadata?: { startOffset?: string; endOffset?: string; fps?: number };
@@ -59,6 +61,7 @@ export type GeminiGenerateContentPart = GeminiGenerateContentPartMetadata & (
   | { [Key in keyof GeminiGenerateContentPartData]-?: Required<Pick<GeminiGenerateContentPartData, Key>> & Partial<Record<Exclude<keyof GeminiGenerateContentPartData, Key>, never>> }[keyof GeminiGenerateContentPartData]
   | Partial<Record<keyof GeminiGenerateContentPartData, never>>
 );
+export type GeminiGenerateContentPartEx = GeminiGenerateContentPart & WithOpaqueBlobAffinity<'thoughtSignature'>;
 export interface GeminiGenerateContentSchema {
   type: string;
   format?: string; title?: string; description?: string; nullable?: boolean;

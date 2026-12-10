@@ -4,7 +4,7 @@ import {
   required,
 } from '@floway-dev/pipeline';
 import {
-  UPSTREAM_OPS,
+  PROTOCOL_OPS,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -19,7 +19,7 @@ export type CopilotStandardOp =
 // `upstreamModelId`.
 export const createCopilotSelectVariantStage = (op: CopilotStandardOp) =>
   defineStep({
-    name: `copilot:${UPSTREAM_OPS[op].slug}:select-variant`,
+    name: `copilot:${PROTOCOL_OPS[op].slug}:select-variant`,
     request: {
       needs: {
         model: required<UpstreamModel>(),

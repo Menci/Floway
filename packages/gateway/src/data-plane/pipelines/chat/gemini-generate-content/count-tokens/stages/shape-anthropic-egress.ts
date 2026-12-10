@@ -13,15 +13,15 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   hasFlag,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const shapeGeminiGenerateContentCountTokensAnthropicEgressStage = defineStep({
@@ -30,17 +30,17 @@ export const shapeGeminiGenerateContentCountTokensAnthropicEgressStage = defineS
     needs: {
       model: required<UpstreamModel>(),
       aliasRules: optional<AliasRules>(),
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
       anthropicBeta: required<readonly string[]>(),
     },
     provides: {
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
       anthropicBeta: required<readonly string[]>(),
     },
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'anthropicMessagesCountTokens'>, UpstreamOperationError<'anthropicMessagesCountTokens'>>>(),
+    response: required<Result<ProtocolResponse<'anthropicMessagesCountTokens'>, ProtocolOperationError<'anthropicMessagesCountTokens'>>>(),
   },
   execute: async (req, scope) => {
     let payload = req.payload;

@@ -6,7 +6,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   parseAnthropicBetaHeader,
-  type AnthropicMessagesPayload,
+  type AnthropicMessagesPayloadEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import { isJsonObject, type HttpRequestBody } from '@floway-dev/protocols/common';
 
@@ -16,7 +16,7 @@ export type ParsedAnthropicHttpRequest =
     readonly modelId: string;
     readonly stream: boolean;
     readonly headers: HttpHeaders;
-    readonly payload: AnthropicMessagesPayload;
+    readonly payload: AnthropicMessagesPayloadEx;
     readonly anthropicBeta: readonly string[];
   }
   | {
@@ -82,7 +82,7 @@ export const parseAnthropicMessagesHttpBody = (
   const anthropicBeta = parseAnthropicBetaHeader(
     rawBetas.length === 0 ? null : rawBetas.join(','),
   );
-  const payload = bodyWithoutModel as unknown as AnthropicMessagesPayload;
+  const payload = bodyWithoutModel as unknown as AnthropicMessagesPayloadEx;
 
   return {
     ok: true,

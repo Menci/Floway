@@ -12,16 +12,16 @@ import {
   createAnthropicMessagesUsage,
   generateAnthropicId,
   toAnthropicMessagesUsageDelta,
-  type AnthropicMessagesPayload,
+  type AnthropicMessagesPayloadEx,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
-  UpstreamStreamError,
+  ProtocolOperationError,
+  ProtocolResponse,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 // Claude Code issues one-token probes (`Hi` for `/model` validation, `test` for
@@ -31,7 +31,7 @@ import type {
 const CLAUDE_CODE_USER_AGENT = /^claude-cli\/\d+\.\d+\.\d+/i;
 const PROBE_PROMPTS: ReadonlySet<string> = new Set(['Hi', 'test']);
 
-const soleUserPromptOf = (payload: AnthropicMessagesPayload): string | null => {
+const soleUserPromptOf = (payload: AnthropicMessagesPayloadEx): string | null => {
   if (payload.messages.length !== 1) return null;
   const message = payload.messages[0]!;
   if (message.role !== 'user') return null;
@@ -42,7 +42,7 @@ const soleUserPromptOf = (payload: AnthropicMessagesPayload): string | null => {
   return block.type === 'text' ? block.text : null;
 };
 
-export const isClaudeCodeProbe = (payload: AnthropicMessagesPayload, headers: HttpHeaders): boolean => {
+export const isClaudeCodeProbe = (payload: AnthropicMessagesPayloadEx, headers: HttpHeaders): boolean => {
   if (payload.max_tokens !== 1) return false;
   if (payload.tools !== undefined) return false;
   const userAgent = getHeader(headers, 'user-agent');
@@ -58,19 +58,19 @@ export const answerClaudeCodeProbeStage = defineStep({
     needs: {
       'inbound.http.headers': required<HttpHeaders>(),
       model: required<UpstreamModel>(),
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
     },
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+    response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
   },
   execute: async (req, scope) => {
     if (!isClaudeCodeProbe(req.payload, req['inbound.http.headers'])) {
       return await scope.next(req);
     }
     const model = req.model.id;
-    const stream = createStream(scope, () => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+    const stream = createStream(scope, () => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
       yield ok({
         type: 'message_start',
         message: {

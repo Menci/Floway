@@ -23,10 +23,10 @@ import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthr
 import type { AliasRules } from '@floway-dev/protocols/common';
 import type {
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 interface OpenBlock {
@@ -45,10 +45,10 @@ const isSignatureDeltaEvent = (event: AnthropicMessagesStreamEventEx): event is 
 
 export const wrapAnthropicMessagesAffinityEgress = <S>(
   scope: StageScope<S>,
-  source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
+  source: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>,
   options: AffinityEgressOptions,
-): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> =>
-  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+): Stream<AnthropicMessagesStreamEventEx, OperationStreamError> =>
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
     // Anthropic Messages exposes real block boundaries. A first block that cannot carry a
     // signature is shifted behind one redacted prefix; thinking stays visible
     // while its latest signature waits for content_block_stop. Without a signature
@@ -103,7 +103,7 @@ export const wrapAnthropicMessagesAffinityEgress = <S>(
       };
     };
 
-    const flushOpenSignatures = async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+    const flushOpenSignatures = async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
       for (const [index, block] of openBlocks) {
         const signature = await wrappedSignatureEvent(index, block);
         if (signature !== null) yield ok(signature);
@@ -223,10 +223,10 @@ export const stampAnthropicMessagesAffinityEgressStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
     },
   },
   execute: async (req, scope) => {

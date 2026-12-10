@@ -16,17 +16,17 @@ import {
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
-  UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
 } from '@floway-dev/upstream';
 
 export const copilotOpenAIChatCompletionsPipeline = compose({
-  name: `copilot:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
+  name: `copilot:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
   spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
   request: UPSTREAM_REQUEST,
-  response: UPSTREAM_PIPELINE_RESPONSE,
+  response: OPERATION_RESPONSE,
   stages: [
     copilotOpenAIChatCompletionsSelectVariantStage,
     createCopilotCompressImagesStage({
@@ -34,7 +34,7 @@ export const copilotOpenAIChatCompletionsPipeline = compose({
       compress: compressChatCompletionsInlineImages,
     }),
     createBuildHttpRequestStage('openaiChatCompletions', {
-      name: `copilot:${UPSTREAM_OPS.openaiChatCompletions.slug}:build-http-request`,
+      name: `copilot:${PROTOCOL_OPS.openaiChatCompletions.slug}:build-http-request`,
       build: ({ model, payload }) => {
         const prepared = attachCacheControlMarkers(
           splitGeminiToolCallContent(payload, model.upstreamModelId),

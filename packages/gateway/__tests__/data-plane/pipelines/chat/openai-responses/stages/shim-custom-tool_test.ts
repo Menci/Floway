@@ -1,10 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { shimOpenAIResponsesCustomToolStage } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/stages/shim-custom-tool.ts';
-import {
-  gatewaySpace,
-  type GatewayCoreResponse,
-} from '../../../../../../src/data-plane/pipelines/common/index.ts';
+import { gatewaySpace } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
   buildTestResponsesEntries,
@@ -38,7 +35,13 @@ import {
   stubUpstreamModel,
   withMockedFetch,
 } from '@floway-dev/test-utils';
-import { protocolOpSpaces, type FlagId, type UpstreamModel, type UpstreamStreamError } from '@floway-dev/upstream';
+import {
+  protocolOpSpaces,
+  type FlagId,
+  type OperationResponse,
+  type OperationStreamError,
+  type UpstreamModel,
+} from '@floway-dev/upstream';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -94,14 +97,14 @@ const runCustomToolShim = async (args: {
           payload: required<CanonicalOpenAIResponsesPayload>(),
         },
         response: {
-          'outbound.http.head': required<GatewayCoreResponse<'openaiResponses'>['outbound.http.head']>(),
-          response: required<GatewayCoreResponse<'openaiResponses'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'openaiResponses'>['outbound.http.head']>(),
+          response: required<OperationResponse<'openaiResponses'>['response']>(),
         },
         execute: async (req, scope) => {
           downstreamCalled = true;
           downstreamPayload = req.payload;
           const emitted = args.onDownstream?.(req.payload) ?? [];
-          const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () =>
+          const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () =>
             (async function* () {
               for (const event of emitted) {
                 yield ok(event);

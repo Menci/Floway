@@ -11,8 +11,8 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 // Lowers `function_call_output` items without `call_id` to `<external_{name}>`
@@ -33,7 +33,7 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTarget.pick(req.model.endpoints);

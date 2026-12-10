@@ -1,7 +1,7 @@
 import { applyRulesToAnthropicMessages } from '../../common/index.ts';
 import { applyAnthropicRoleCompatibility } from '../lib/shape.ts';
 import { defineStep, optional, required } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import type { AliasRules } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
@@ -11,10 +11,10 @@ export const shapeAnthropicMessagesEgressStage = defineStep({
     needs: {
       model: required<UpstreamModel>(),
       aliasRules: optional<AliasRules>(),
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
     },
     provides: {
-      payload: required<AnthropicMessagesPayload>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
     },
   },
   execute: async (req, scope) => {

@@ -21,15 +21,15 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
 import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -39,25 +39,25 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
   request: {
     upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
-    payload: required<AnthropicMessagesPayload>(),
+    payload: required<AnthropicMessagesPayloadEx>(),
     anthropicBeta: required<readonly string[]>(),
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'anthropicMessagesCountTokens'>, UpstreamOperationError<'anthropicMessagesCountTokens'>>>(),
+    response: required<Result<ProtocolResponse<'anthropicMessagesCountTokens'>, ProtocolOperationError<'anthropicMessagesCountTokens'>>>(),
   },
   to: {
     self: {
       request: {
         provides: {
-          payload: required<AnthropicMessagesPayload>(),
+          payload: required<AnthropicMessagesPayloadEx>(),
           anthropicBeta: required<readonly string[]>(),
         },
       },
     },
     geminiGenerateContent: {
       request: {
-        provides: { payload: required<GeminiGenerateContentPayload>() },
+        provides: { payload: required<GeminiGenerateContentPayloadEx>() },
       },
       response: chatTranslatedResponseEdge<'anthropicMessagesCountTokens', 'geminiGenerateContentCountTokens'>(),
     },

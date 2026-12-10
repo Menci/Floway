@@ -20,14 +20,14 @@ import {
 } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+  type ProtocolOperationError,
+  type ProtocolResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 describe('copilotOpenAIChatCompletionsGuardWhitespaceStage', () => {
@@ -38,17 +38,17 @@ describe('copilotOpenAIChatCompletionsGuardWhitespaceStage', () => {
       name: 'test:chat-guard-ws',
       spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         copilotOpenAIChatCompletionsGuardWhitespaceStage,
         defineTerminal({
           name: 'test:emit-overflow',
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+            response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
           },
           execute: async (_req, scope) => {
-            const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+            const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
               yield ok({
                 id: 'chatcmpl_1',
                 object: 'chat.completion.chunk',
@@ -77,7 +77,7 @@ describe('copilotOpenAIChatCompletionsGuardWhitespaceStage', () => {
       ],
     });
 
-    const observed: Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>[] = [];
+    const observed: Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>[] = [];
     await runPipeline(
       pipeline,
       {

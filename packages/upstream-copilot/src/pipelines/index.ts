@@ -20,8 +20,8 @@ import {
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
-  UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type UpstreamPipelineMap,
@@ -47,14 +47,14 @@ export const copilotPipelines = {
   anthropicMessagesCountTokens: copilotAnthropicMessagesCountTokensPipeline,
 
   openaiEmbeddings: compose({
-    name: `copilot:${UPSTREAM_OPS.openaiEmbeddings.slug}`,
+    name: `copilot:${PROTOCOL_OPS.openaiEmbeddings.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createCopilotSelectVariantStage('openaiEmbeddings'),
       createBuildHttpRequestStage('openaiEmbeddings', {
-        name: `copilot:${UPSTREAM_OPS.openaiEmbeddings.slug}:build-http-request`,
+        name: `copilot:${PROTOCOL_OPS.openaiEmbeddings.slug}:build-http-request`,
         build: ({ model, payload }) => ({
           url: '/embeddings',
           method: 'POST',
@@ -72,14 +72,14 @@ export const copilotPipelines = {
 
   // Copilot image endpoints advertise and serve `/v1/...` paths exclusively.
   openaiImagesGenerations: compose({
-    name: `copilot:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
+    name: `copilot:${PROTOCOL_OPS.openaiImagesGenerations.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createCopilotSelectVariantStage('openaiImagesGenerations'),
       createBuildHttpRequestStage('openaiImagesGenerations', {
-        name: `copilot:${UPSTREAM_OPS.openaiImagesGenerations.slug}:build-http-request`,
+        name: `copilot:${PROTOCOL_OPS.openaiImagesGenerations.slug}:build-http-request`,
         build: ({ model, payload }) => ({
           url: '/v1/images/generations',
           method: 'POST',
@@ -96,14 +96,14 @@ export const copilotPipelines = {
   }),
 
   openaiImagesEdits: compose({
-    name: `copilot:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
+    name: `copilot:${PROTOCOL_OPS.openaiImagesEdits.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createCopilotSelectVariantStage('openaiImagesEdits'),
       createBuildHttpRequestStage('openaiImagesEdits', {
-        name: `copilot:${UPSTREAM_OPS.openaiImagesEdits.slug}:build-http-request`,
+        name: `copilot:${PROTOCOL_OPS.openaiImagesEdits.slug}:build-http-request`,
         build: ({ model, payload }) => ({
           // `serializeOpenAIImagesEditsRequest` yields multipart when every
           // source is an upload or inlined data URL, and JSON references
@@ -127,14 +127,14 @@ export const copilotPipelines = {
   // `supported_endpoints` (`/v1/systemone` or `/v1/decisions`), forwarding the
   // body in that model's declared dialect.
   decision: compose({
-    name: `copilot:${UPSTREAM_OPS.decision.slug}`,
+    name: `copilot:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createCopilotSelectVariantStage('decision'),
       createBuildHttpRequestStage('decision', {
-        name: `copilot:${UPSTREAM_OPS.decision.slug}:build-http-request`,
+        name: `copilot:${PROTOCOL_OPS.decision.slug}:build-http-request`,
         build: ({ model, payload }) => {
           const target = model.decisionTarget;
           if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);

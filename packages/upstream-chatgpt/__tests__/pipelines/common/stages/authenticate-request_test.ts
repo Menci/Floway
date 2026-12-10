@@ -34,12 +34,12 @@ import {
   OAuthRefreshTimeoutError,
   protocolOpSpaces,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
@@ -105,7 +105,7 @@ type AuthNext<Op extends 'alphaSearch' | 'openaiImagesGenerations'> = (
   scope: StageScope<unknown>,
 ) => Promise<{
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
+  response: Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>;
 }>;
 
 const makeAuthPipeline = (next: AuthNext<'alphaSearch'>) =>
@@ -117,7 +117,7 @@ const makeAuthPipeline = (next: AuthNext<'alphaSearch'>) =>
       'outbound.http.headers': required,
       'chatgpt.account': required,
     },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       chatgptAuthenticateRequestStage,
       defineTerminal({
@@ -125,7 +125,7 @@ const makeAuthPipeline = (next: AuthNext<'alphaSearch'>) =>
         request: { 'outbound.http.headers': required<HttpHeaders>() },
         response: {
           'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>>(),
+          response: required<Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>>(),
         },
         execute: async (req, scope) => await next(req, scope),
       }),
@@ -141,7 +141,7 @@ const makeImageAuthPipeline = (next: AuthNext<'openaiImagesGenerations'>) =>
       'outbound.http.headers': required,
       'chatgpt.account': required,
     },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       chatgptAuthenticateImageRequestStage,
       defineTerminal({
@@ -149,7 +149,7 @@ const makeImageAuthPipeline = (next: AuthNext<'openaiImagesGenerations'>) =>
         request: { 'outbound.http.headers': required<HttpHeaders>() },
         response: {
           'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<UpstreamProtocolResponse<'openaiImagesGenerations'>, UpstreamOperationError<'openaiImagesGenerations'>>>(),
+          response: required<Result<ProtocolResponse<'openaiImagesGenerations'>, ProtocolOperationError<'openaiImagesGenerations'>>>(),
         },
         execute: async (req, scope) => await next(req, scope),
       }),

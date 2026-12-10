@@ -10,7 +10,7 @@ import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-
 import {
   hasFlag,
   type FlagId,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 export const shouldSerializeStreamItems = (
@@ -36,16 +36,16 @@ interface ItemEvent {
 
 const serializeStreamItems = <T, S>(
   scope: StageScope<S>,
-  source: Stream<T, UpstreamStreamError>,
+  source: Stream<T, OperationStreamError>,
   describe: (event: T) => ItemEvent | undefined,
   isError: (event: T) => boolean,
   mapOut?: (event: T, sequence: number) => T,
-): Stream<T, UpstreamStreamError> =>
-  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<T, UpstreamStreamError>> {
+): Stream<T, OperationStreamError> =>
+  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<T, OperationStreamError>> {
     let current: number | undefined;
     let buffered: T[] = [];
     let sequence = 0;
-    const emit = (event: T): Result<T, UpstreamStreamError> => {
+    const emit = (event: T): Result<T, OperationStreamError> => {
       const mapped = mapOut === undefined ? event : mapOut(event, sequence);
       sequence += 1;
       return ok(mapped);
@@ -100,9 +100,9 @@ const serializeStreamItems = <T, S>(
 
 export const serializeAnthropicMessagesStream = <S>(
   scope: StageScope<S>,
-  source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
+  source: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>,
   enabled: boolean,
-): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> => (enabled
+): Stream<AnthropicMessagesStreamEventEx, OperationStreamError> => (enabled
   ? serializeStreamItems(
       scope,
       source,
@@ -118,9 +118,9 @@ export const serializeAnthropicMessagesStream = <S>(
 
 export const serializeOpenAIResponsesStream = <S>(
   scope: StageScope<S>,
-  source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  source: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
   enabled: boolean,
-): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> => (enabled
+): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => (enabled
   ? serializeStreamItems(
       scope,
       source,

@@ -9,16 +9,16 @@ import type { UpstreamSnapshot } from '../../record.ts';
 import { operationErrorFromTransportFailure } from '../error.ts';
 import type { HttpResponseBody } from '../http.ts';
 import {
-  UPSTREAM_OPS,
+  PROTOCOL_OPS,
   type DecodeProtocolScalarFn,
   type DecodeProtocolStreamFn,
-  type UpstreamOp,
-  type UpstreamOperationError,
-  type UpstreamOpMap,
-  type UpstreamOpSpec,
-  type UpstreamProtocolResponse,
-  type UpstreamResult,
-  type UpstreamStreamEvent,
+  type ProtocolOp,
+  type ProtocolOperationError,
+  type ProtocolOpMap,
+  type ProtocolOpSpec,
+  type ProtocolResponse,
+  type ProtocolScalarResponse,
+  type ProtocolStreamEvent,
 } from '../ops.ts';
 import {
   carryResources,
@@ -33,20 +33,20 @@ import {
 } from '@floway-dev/pipeline';
 import { isEventStreamMediaType, type SseReadableFrame } from '@floway-dev/protocols/common';
 
-export type DecodeProtocolResponseStageOptions<Op extends UpstreamOp> = {
+export type DecodeProtocolResponseStageOptions<Op extends ProtocolOp> = {
   readonly name?: string;
-} & ([UpstreamStreamEvent<Op>] extends [never]
+} & ([ProtocolStreamEvent<Op>] extends [never]
   ? { readonly stream?: never }
   : { readonly stream?: DecodeProtocolStreamFn<Op> })
-  & ([UpstreamResult<Op>] extends [never]
+  & ([ProtocolScalarResponse<Op>] extends [never]
     ? { readonly scalar?: never }
     : { readonly scalar?: DecodeProtocolScalarFn<Op> });
 
-export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
+export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
 ) => {
-  const spec: UpstreamOpSpec<Op> = UPSTREAM_OPS[op];
+  const spec: ProtocolOpSpec<Op> = PROTOCOL_OPS[op];
   const stageName = options?.name ?? `upstream:${spec.slug}:decode-protocol-response`;
   const streamDecoder = options?.stream ?? spec.decodeStream;
   const scalarDecoder = options?.scalar ?? spec.decodeScalar;
@@ -57,7 +57,7 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
       needs: {
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
       },
     },
     response: {
@@ -68,7 +68,7 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
       consumes: ['outbound.http.body'],
       provides: {
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-        response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
       },
     },
     execute: async (req, scope) => {
@@ -145,7 +145,7 @@ export const createDecodeProtocolResponseStage = <Op extends UpstreamOp>(
         return {
           ...rest,
           'outbound.http.head': headResult,
-          response: carryResources(ok(stream as UpstreamProtocolResponse<Op>), stream),
+          response: carryResources(ok(stream as ProtocolResponse<Op>), stream),
         };
       }
 

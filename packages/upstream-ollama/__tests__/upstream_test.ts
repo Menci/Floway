@@ -18,8 +18,8 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  type UpstreamOp,
-  type UpstreamPipelineResponse,
+  type ProtocolOp,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -392,7 +392,7 @@ describe('ollamaUpstreamRegistration', () => {
     };
 
     const services = stubUpstreamServices({ http: { fetcher: () => fetcher } });
-    const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
+    const drain = async <Op extends ProtocolOp>(res: OperationResponse<Op>, host: HostScope) => {
       if (res.response.ok && isStream(res.response.value)) {
         for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
       }

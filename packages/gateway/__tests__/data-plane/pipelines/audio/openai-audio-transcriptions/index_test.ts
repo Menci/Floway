@@ -41,15 +41,15 @@ import type {
 import {
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type FlagDefaults,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
   type UpstreamServices,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
@@ -118,13 +118,13 @@ const createMockAudioRegistration = (
   handler: (
     payload: OpenAIAudioTranscriptionRequest,
     scope: StageScope<UpstreamServices>,
-  ) => UpstreamPipelineResponse<'openaiAudioTranscriptions'>,
+  ) => OperationResponse<'openaiAudioTranscriptions'>,
 ): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:openaiAudioTranscriptions',
     spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [defineTerminal({
       name: 'mock:openaiAudioTranscriptions',
       services: service<UpstreamServices>(),
@@ -132,8 +132,8 @@ const createMockAudioRegistration = (
         payload: required<OpenAIAudioTranscriptionRequest>(),
       },
       response: {
-        response: required<UpstreamPipelineResponse<'openaiAudioTranscriptions'>['response']>(),
-        'outbound.http.head': required<UpstreamPipelineResponse<'openaiAudioTranscriptions'>['outbound.http.head']>(),
+        response: required<OperationResponse<'openaiAudioTranscriptions'>['response']>(),
+        'outbound.http.head': required<OperationResponse<'openaiAudioTranscriptions'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async (req, scope) => ({
@@ -312,7 +312,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     let releaseDone!: () => void;
     const doneGate = new Promise<void>(resolve => { releaseDone = resolve; });
     const ssePlugin = createMockAudioRegistration((_payload, scope) => {
-      const stream: Stream<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError> = createStream(scope, () => (async function* () {
+      const stream: Stream<OpenAIAudioTranscriptionStreamItem, OperationStreamError> = createStream(scope, () => (async function* () {
         const delta = { type: 'transcript.text.delta', delta: 'hel' };
         yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
         await doneGate;
@@ -376,7 +376,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const bgWireErr: Promise<unknown>[] = [];
     await seedAudioModel(envWireErr);
     const wireErrApp = mountAudioApp(envWireErr, [createMockAudioRegistration((_payload, scope) => {
-      const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
+      const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, OperationStreamError>>(scope, () => (async function* () {
         const errorEvent: OpenAIAudioTranscriptionStreamItem['event'] = {
           type: 'error',
           error: { code: 'vendor_failure', message: 'wire boom' },
@@ -406,7 +406,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await seedAudioModel(envErr);
 
     const incompleteApp = mountAudioApp(envErr, [createMockAudioRegistration((_payload, scope) => {
-      const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
+      const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, OperationStreamError>>(scope, () => (async function* () {
         const delta = { type: 'transcript.text.delta', delta: 'partial' };
         yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
         yield err({ kind: 'incomplete', message: 'stream truncated' });
@@ -434,7 +434,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
 
     try {
       const panicApp = mountAudioApp(envPanic, [createMockAudioRegistration((_payload, scope) => {
-        const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, OperationStreamError>>(scope, () => (async function* () {
           const delta = { type: 'transcript.text.delta', delta: 'before-panic' };
           yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
           throw new Error('decoder exploded mid-stream');

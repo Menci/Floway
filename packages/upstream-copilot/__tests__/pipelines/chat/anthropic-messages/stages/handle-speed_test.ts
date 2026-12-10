@@ -23,13 +23,13 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+  type ProtocolOperationError,
+  type ProtocolResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesHandleSpeedStage', () => {
@@ -41,7 +41,7 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
       name: 'test:handle-speed',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         copilotAnthropicMessagesHandleSpeedStage,
         defineTerminal({
@@ -51,11 +51,11 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
           },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
           },
           execute: async (req, scope) => {
             observedSpeed = req.payload.speed;
-            const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+            const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
               yield ok({
                 type: 'message_start',
                 message: {

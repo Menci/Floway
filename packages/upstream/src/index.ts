@@ -108,38 +108,39 @@ export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 export { createDecodeProtocolResponseStage } from './pipeline/stages/decode-protocol-response.ts';
 export type { DecodeProtocolResponseStageOptions } from './pipeline/stages/decode-protocol-response.ts';
 
-export { UPSTREAM_OPS } from './pipeline/ops.ts';
+export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {
   DecodeProtocolScalarContext,
   DecodeProtocolScalarFn,
   DecodeProtocolStepRequest,
   DecodeProtocolStreamContext,
   DecodeProtocolStreamFn,
-  UpstreamOp,
-  UpstreamOperationError,
-  UpstreamOpMap,
-  UpstreamOpSpec,
-  UpstreamProtocolError,
-  UpstreamProtocolResponse,
-  UpstreamResult,
-  UpstreamStreamError,
-  UpstreamStreamEvent,
-  UpstreamStreamOp,
+  OperationStreamError,
+  ProtocolError,
+  ProtocolOp,
+  ProtocolOperationError,
+  ProtocolOpMap,
+  ProtocolOpSpec,
+  ProtocolResponse,
+  ProtocolScalarResponse,
+  ProtocolStreamEvent,
+  ProtocolStreamOp,
 } from './pipeline/ops.ts';
 
 export {
+  OPERATION_RESPONSE,
+  operationResponseSlots,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
 } from './pipeline/space.ts';
 export type {
+  OperationResponse,
   UpstreamHttpService,
   UpstreamPipeline,
   UpstreamPipelineMap,
   UpstreamPipelineRequest,
-  UpstreamPipelineResponse,
   UpstreamServices,
 } from './pipeline/space.ts';
 

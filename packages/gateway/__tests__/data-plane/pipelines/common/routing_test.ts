@@ -19,7 +19,6 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  type GatewayCoreResponse,
   type GatewayRequest,
   type GatewayServices,
   type InboundHttpResponse,
@@ -56,13 +55,13 @@ import { runStepStageContract } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   UpstreamContractError,
   upstreamSpace,
   type UpstreamModel,
-  type UpstreamOpMap,
-  type UpstreamPipelineResponse,
+  type ProtocolOpMap,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -115,7 +114,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     const space = defineSpace<
       { modelId: string; candidates: readonly GatewayModelCandidate[] },
-      GatewayCoreResponse<'openaiChatCompletions'>,
+      OperationResponse<'openaiChatCompletions'>,
       GatewayServices
     >();
     const stage = createResolveCandidatesStage({
@@ -196,8 +195,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const c3 = makeTestCandidate({ upstream: { id: 'up_3' } });
 
     const space = defineSpace<
-      GatewayRequest & UpstreamOpMap['openaiChatCompletions']['request'],
-      GatewayCoreResponse<'openaiChatCompletions'>,
+      GatewayRequest & ProtocolOpMap['openaiChatCompletions']['request'],
+      OperationResponse<'openaiChatCompletions'>,
       GatewayServices
     >();
     const failover = runFailoverStage;
@@ -528,15 +527,15 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         name: 'mock:count-tokens',
         spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
         request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-        response: UPSTREAM_PIPELINE_RESPONSE,
+        response: OPERATION_RESPONSE,
         stages: [defineTerminal({
           name: 'mock:count-tokens',
           request: {
             anthropicBeta: required<readonly string[]>(),
           },
           response: {
-            response: required<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>['response']>(),
-            'outbound.http.head': required<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>['outbound.http.head']>(),
+            response: required<OperationResponse<'anthropicMessagesCountTokens'>['response']>(),
+            'outbound.http.head': required<OperationResponse<'anthropicMessagesCountTokens'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async req => {
@@ -553,12 +552,12 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         name: 'mock:compact',
         spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-        response: UPSTREAM_PIPELINE_RESPONSE,
+        response: OPERATION_RESPONSE,
         stages: [defineTerminal({
           name: 'mock:compact',
           response: {
-            response: required<UpstreamPipelineResponse<'openaiResponsesCompact'>['response']>(),
-            'outbound.http.head': required<UpstreamPipelineResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
+            response: required<OperationResponse<'openaiResponsesCompact'>['response']>(),
+            'outbound.http.head': required<OperationResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async () => ({
@@ -575,7 +574,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       name: 'test:anthropic-core',
       spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: GATEWAY_ANTHROPIC_CORE_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         defineStep({
           name: 'test:inject-target',
@@ -632,7 +631,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
             provides: {
               modelId: required<string>(),
-              payload: required<UpstreamOpMap['openaiResponsesCompact']['request']['payload']>(),
+              payload: required<ProtocolOpMap['openaiResponsesCompact']['request']['payload']>(),
             },
           },
           execute: async (req, scope) => {
@@ -653,7 +652,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           },
           response: {
             needs: {
-              response: required<GatewayCoreResponse<'openaiResponsesCompact'>['response']>(),
+              response: required<OperationResponse<'openaiResponsesCompact'>['response']>(),
               'outbound.http.dialStartedAt': optional<number>(),
             },
             consumes: ['outbound.http.dialStartedAt'],
@@ -691,7 +690,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       name: 'test:empty-dispatch',
       spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [createDispatchUpstreamStage('openaiEmbeddings')],
     }));
     const emptyHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });

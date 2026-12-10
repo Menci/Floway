@@ -5,7 +5,7 @@ import {
   jsonResponseHeaders,
   sseHttpBody,
   sseResponseHeaders,
-  upstreamStreamErrorToError,
+  operationStreamErrorToError,
   wrapSseStream,
   type GatewayServices,
 } from '../../../common/index.ts';
@@ -41,8 +41,8 @@ import type {
   HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME: SseWritableFrame = sseCommentFrame('keepalive');
@@ -106,7 +106,7 @@ export const encodeOpenAIChatCompletionsHttpStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
@@ -143,7 +143,7 @@ export const encodeOpenAIChatCompletionsHttpStage = defineStep({
         stream,
         createOpenAIChatCompletionsCollector(scope.services.dump),
         streamError => {
-          const cause = upstreamStreamErrorToError(streamError);
+          const cause = operationStreamErrorToError(streamError);
           scope.services.dump?.failed(cause);
           return renderOpenAIChatCompletionsError(
             ok({ status: 502, headers: [] }),

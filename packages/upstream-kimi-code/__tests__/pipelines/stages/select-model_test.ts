@@ -14,14 +14,14 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 describe('Kimi Code select-model stages', () => {
@@ -38,7 +38,7 @@ describe('Kimi Code select-model stages', () => {
       name: 'test:kimi-select-openai-chat',
       spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         kimiCodeSelectOpenAIModelStage,
         defineTerminal({
@@ -46,7 +46,7 @@ describe('Kimi Code select-model stages', () => {
           request: { model: required<UpstreamModel>() },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+            response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
           },
           execute: async req => {
             downstreamModelId = req.model.upstreamModelId;
@@ -80,7 +80,7 @@ describe('Kimi Code select-model stages', () => {
       name: 'test:kimi-select-openai-responses',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         kimiCodeSelectOpenAIModelStage,
         defineTerminal({
@@ -88,7 +88,7 @@ describe('Kimi Code select-model stages', () => {
           request: { model: required<UpstreamModel>() },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
           },
           execute: async () => {
             calledNext = true;
@@ -132,7 +132,7 @@ describe('Kimi Code select-model stages', () => {
       name: 'test:kimi-select-anthropic-count-tokens',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: UPSTREAM_ANTHROPIC_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         kimiCodeSelectAnthropicModelStage,
         defineTerminal({
@@ -140,7 +140,7 @@ describe('Kimi Code select-model stages', () => {
           request: { model: required<UpstreamModel>() },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'anthropicMessagesCountTokens'>, UpstreamOperationError<'anthropicMessagesCountTokens'>>>(),
+            response: required<Result<ProtocolResponse<'anthropicMessagesCountTokens'>, ProtocolOperationError<'anthropicMessagesCountTokens'>>>(),
           },
           execute: async req => {
             downstreamModelId = req.model.upstreamModelId;
@@ -175,7 +175,7 @@ describe('Kimi Code select-model stages', () => {
       name: 'test:kimi-select-anthropic-messages',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         kimiCodeSelectAnthropicModelStage,
         defineTerminal({
@@ -183,7 +183,7 @@ describe('Kimi Code select-model stages', () => {
           request: { model: required<UpstreamModel>() },
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
           },
           execute: async () => {
             calledNext = true;

@@ -18,10 +18,9 @@ import type {
   HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
+  OperationResponse,
+  ProtocolOp,
   UpstreamModel,
-  UpstreamOp,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -63,15 +62,8 @@ export interface GatewayResponse extends InboundHttpResponse {
   usageEntries: readonly UsageEntry[];
 }
 
-export type GatewayCoreResponse<Op extends UpstreamOp> =
-  Pick<GatewayResponse, 'outbound.http.head' | 'outbound.http.dialStartedAt'>
-  & { response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>> };
-
-export type GatewayCoreOutput<Op extends UpstreamOp> =
-  Pick<GatewayCoreResponse<Op>, 'outbound.http.head' | 'response'>;
-
-export type GatewayCoreAttemptOutput<Op extends UpstreamOp> =
-  GatewayCoreOutput<Op> & { readonly 'outbound.http.dialStartedAt'?: number };
+export type GatewayCoreOutput<Op extends ProtocolOp> =
+  Pick<OperationResponse<Op>, 'outbound.http.head' | 'response'>;
 
 // Unified gateway infrastructure vocabulary: inbound HTTP boundaries,
 // streaming delivery intent, candidate routing, failover attempt state,

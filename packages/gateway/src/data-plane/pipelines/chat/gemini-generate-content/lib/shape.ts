@@ -1,7 +1,7 @@
 import { chatTargetPicker } from '../../common/index.ts';
 import type {
   GeminiGenerateContentPart,
-  GeminiGenerateContentPayload,
+  GeminiGenerateContentPayloadEx,
   GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
 
@@ -39,8 +39,8 @@ const stripUnsupportedPartFieldsFromParts = (
 };
 
 export const stripUnsupportedPartFieldsFromPayload = (
-  payload: GeminiGenerateContentPayload,
-): GeminiGenerateContentPayload => {
+  payload: GeminiGenerateContentPayloadEx,
+): GeminiGenerateContentPayloadEx => {
   let contentsChanged = false;
   const contents = payload.contents.map(content => {
     if (content.parts === undefined) return content;
@@ -101,8 +101,8 @@ const stripUnsupportedToolCapabilities = (
 };
 
 export const stripUnsupportedToolsFromPayload = (
-  payload: GeminiGenerateContentPayload,
-): GeminiGenerateContentPayload => {
+  payload: GeminiGenerateContentPayloadEx,
+): GeminiGenerateContentPayloadEx => {
   if (payload.tools === undefined) return payload;
   const tools = payload.tools.flatMap(tool => {
     const cleaned = stripUnsupportedToolCapabilities(tool);
@@ -118,16 +118,16 @@ export const stripUnsupportedToolsFromPayload = (
 };
 
 export const stripSafetySettingsFromPayload = (
-  payload: GeminiGenerateContentPayload,
-): GeminiGenerateContentPayload => {
+  payload: GeminiGenerateContentPayloadEx,
+): GeminiGenerateContentPayloadEx => {
   if (payload.safetySettings === undefined) return payload;
   const { safetySettings: _safetySettings, ...rest } = payload;
   return rest;
 };
 
 export const shapeGeminiTranslatedPayload = (
-  payload: GeminiGenerateContentPayload,
-): GeminiGenerateContentPayload =>
+  payload: GeminiGenerateContentPayloadEx,
+): GeminiGenerateContentPayloadEx =>
   stripSafetySettingsFromPayload(
     stripUnsupportedToolsFromPayload(
       stripUnsupportedPartFieldsFromPayload(payload),

@@ -31,7 +31,6 @@ import {
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isOpenAIChatCompletionsFirstOutputToken,
@@ -44,7 +43,7 @@ import {
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 const createOpenAIChatCompletionsBodyStages = (peerBodies: ChatPeerBodies) => {
   // OpenAI Chat Completions omits a separate stream-completeness stage because
@@ -54,7 +53,7 @@ const createOpenAIChatCompletionsBodyStages = (peerBodies: ChatPeerBodies) => {
     name: 'gateway:openai-chat-completions:egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
     request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('openaiChatCompletions', {
         operation: 'chat',
@@ -94,7 +93,7 @@ export const assembleOpenAIChatCompletions = (peerBodies: ChatPeerBodies): {
     name: 'gateway:openai-chat-completions:body',
     spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
     request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: bodyStages,
   });
 

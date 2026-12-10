@@ -14,13 +14,13 @@ import {
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
-  UPSTREAM_OPS,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  PROTOCOL_OPS,
+  type ProtocolOperationError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
-  name: `copilot:${UPSTREAM_OPS.openaiResponses.slug}:apply-item-id-membrane`,
+  name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:apply-item-id-membrane`,
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -31,10 +31,10 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {
@@ -67,7 +67,7 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
 });
 
 export const copilotOpenAIResponsesCompactItemIdMembraneStage = defineStep({
-  name: `copilot:${UPSTREAM_OPS.openaiResponsesCompact.slug}:apply-item-id-membrane`,
+  name: `copilot:${PROTOCOL_OPS.openaiResponsesCompact.slug}:apply-item-id-membrane`,
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -78,10 +78,10 @@ export const copilotOpenAIResponsesCompactItemIdMembraneStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
     },
   },
   execute: async (req, scope) => {

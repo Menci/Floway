@@ -27,11 +27,11 @@ import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 import {
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type FlagDefaults,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
   type UpstreamSnapshot,
@@ -87,13 +87,13 @@ const seedRerankModel = async (
 };
 
 const createMockRerankRegistration = (
-  handler: (input: { upstream: UpstreamSnapshot; payload: CanonicalRerankRequest }) => UpstreamPipelineResponse<'rerank'>,
+  handler: (input: { upstream: UpstreamSnapshot; payload: CanonicalRerankRequest }) => OperationResponse<'rerank'>,
 ): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:rerank',
     spaces: [upstreamSpace, protocolOpSpaces.rerank],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [defineTerminal({
       name: 'mock:rerank',
       request: {
@@ -101,8 +101,8 @@ const createMockRerankRegistration = (
         payload: required<CanonicalRerankRequest>(),
       },
       response: {
-        response: required<UpstreamPipelineResponse<'rerank'>['response']>(),
-        'outbound.http.head': required<UpstreamPipelineResponse<'rerank'>['outbound.http.head']>(),
+        response: required<OperationResponse<'rerank'>['response']>(),
+        'outbound.http.head': required<OperationResponse<'rerank'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async req => ({

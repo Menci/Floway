@@ -6,7 +6,7 @@ import {
 } from '../lib/parse-http.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 export const parseGeminiGenerateContentHttpStage = defineStep({
@@ -22,7 +22,7 @@ export const parseGeminiGenerateContentHttpStage = defineStep({
     provides: {
       stream: required<boolean>(),
       modelId: required<string>(),
-      payload: required<GeminiGenerateContentPayload>(),
+      payload: required<GeminiGenerateContentPayloadEx>(),
     },
   },
   shortCircuit: {
@@ -63,7 +63,7 @@ export const parseGeminiGenerateContentHttpStage = defineStep({
       ...rest,
       stream: action === 'streamGenerateContent',
       modelId: model,
-      payload: payloadBody as unknown as GeminiGenerateContentPayload,
+      payload: payloadBody as unknown as GeminiGenerateContentPayloadEx,
     });
   },
 });

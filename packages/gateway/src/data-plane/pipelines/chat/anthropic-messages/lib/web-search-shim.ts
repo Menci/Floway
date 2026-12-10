@@ -22,7 +22,7 @@ import {
   type AnthropicMessagesClientTool,
   type AnthropicMessagesMessage,
   type AnthropicMessagesNativeWebSearchTool,
-  type AnthropicMessagesPayload,
+  type AnthropicMessagesPayloadEx,
   type AnthropicMessagesSearchResultBlock,
   type AnthropicMessagesStreamEventEx,
   type AnthropicMessagesTextCitation,
@@ -40,7 +40,7 @@ import {
   hasFlag,
   type FlagId,
   type OperationErrorResponse,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const MAX_QUERY_LENGTH = 1000;
@@ -108,7 +108,7 @@ export type AnthropicMessagesWebSearchShimState =
 export type PrepareAnthropicMessagesWebSearchShimRequestResult =
   | {
     readonly type: 'ok';
-    readonly payload: AnthropicMessagesPayload;
+    readonly payload: AnthropicMessagesPayloadEx;
     readonly state: AnthropicMessagesWebSearchShimState;
   }
   | {
@@ -430,7 +430,7 @@ const prepareAnthropicMessagesWebSearchReplay = (
 };
 
 const validateNativeWebSearchToolDefinitions = (
-  payload: AnthropicMessagesPayload,
+  payload: AnthropicMessagesPayloadEx,
 ): { readonly type: 'ok'; readonly nativeTool?: AnthropicMessagesNativeWebSearchTool }
   | { readonly type: 'invalid-request'; readonly message: string } => {
   const nativeToolEntries = (payload.tools ?? []).flatMap((tool, index) =>
@@ -502,7 +502,7 @@ const buildAnthropicMessagesWebSearchShimState = (
 };
 
 export const prepareAnthropicMessagesWebSearchShimRequest = (
-  payload: AnthropicMessagesPayload,
+  payload: AnthropicMessagesPayloadEx,
 ): PrepareAnthropicMessagesWebSearchShimRequestResult => {
   const validated = validateNativeWebSearchToolDefinitions(payload);
   if (validated.type !== 'ok') return validated;
@@ -618,7 +618,7 @@ const runWebSearchStopHandler = async function* (
   shimState: ShimStreamingState,
   state: Extract<AnthropicMessagesWebSearchShimState, { mode: 'active' }>,
   backend: ActiveAnthropicMessagesWebSearchBackend,
-): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
   const parsedInput = (() => {
     if (block.inputJson === '') return null;
     try {
@@ -688,15 +688,15 @@ const runWebSearchStopHandler = async function* (
 
 export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
   scope: StageScope<S>,
-  source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
+  source: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>,
   state: Exclude<AnthropicMessagesWebSearchShimState, { mode: 'inactive' }>,
   backend?: ActiveAnthropicMessagesWebSearchBackend,
-): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> => {
+): Stream<AnthropicMessagesStreamEventEx, OperationStreamError> => {
   if (state.mode === 'active' && backend === undefined) {
     throw new Error('Active messages web-search rewrite requires a search backend.');
   }
 
-  return transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+  return transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
     const shimState: ShimStreamingState = {
       downstreamIndexOffset: 0,
       currentSearchUseCount: state.priorSearchUseCount,
@@ -712,7 +712,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
 
     const processEvent = async function* (
       event: AnthropicMessagesStreamEventEx,
-    ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+    ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
       if (activeWebSearchIndex !== undefined) {
         const belongsToSearch = (event.type === 'content_block_delta' || event.type === 'content_block_stop')
           && event.index === activeWebSearchIndex;

@@ -12,8 +12,8 @@ import type {
   HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const encodeOpenAIResponsesCompactHttpStage = defineStep({
@@ -21,7 +21,7 @@ export const encodeOpenAIResponsesCompactHttpStage = defineStep({
   services: service<GatewayServices>(),
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],

@@ -35,8 +35,6 @@ export { SidecarDomain } from './lib/sidecar-codec.ts';
 export {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
-  chatBodyResponseSlots,
   chatTranslatedResponseEdge,
   type ChatBodyPipeline,
   type ChatPeerBodies,

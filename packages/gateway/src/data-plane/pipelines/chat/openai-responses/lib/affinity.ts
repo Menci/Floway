@@ -43,7 +43,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type { OperationStreamError } from '@floway-dev/upstream';
 
 interface OpenAIResponsesBlobLocation {
   readonly itemIndex: number;
@@ -452,11 +452,11 @@ const createNaturalItemWrapper = (options: AffinityEgressOptions) => {
 
 export const wrapOpenAIResponsesAffinityEgress = <S>(
   scope: StageScope<S>,
-  source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  source: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
   options: AffinityEgressOptions,
-): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
+): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> =>
   transformStream(scope, source, reader =>
-    (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+    (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
       const { wrapItem, wrapResult } = createNaturalItemWrapper(options);
       const syntheticCarriers = new Map<string, Promise<string>>();
       let firstItem: { readonly outputIndex: number; readonly canCarry: boolean } | undefined;
@@ -519,7 +519,7 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
       const insertPrefix = async function* (
         originalOutputIndex: number,
         sequenceNumber: number | undefined,
-      ): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+      ): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
         if (prefix !== undefined) return;
         const added: OpenAIResponsesOutputReasoning = {
           type: 'reasoning',

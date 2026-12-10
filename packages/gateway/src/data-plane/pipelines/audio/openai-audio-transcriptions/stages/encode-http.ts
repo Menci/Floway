@@ -26,8 +26,8 @@ import type {
   HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
@@ -37,7 +37,7 @@ export const encodeOpenAIAudioTranscriptionsHttpStage = defineStep({
   services: service<GatewayServices>(),
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiAudioTranscriptions'>, UpstreamOperationError<'openaiAudioTranscriptions'>>>(),
+      response: required<Result<ProtocolResponse<'openaiAudioTranscriptions'>, ProtocolOperationError<'openaiAudioTranscriptions'>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],

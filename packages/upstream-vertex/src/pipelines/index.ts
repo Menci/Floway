@@ -18,33 +18,33 @@ import {
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
-  type UpstreamOp,
+  type ProtocolOp,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
 const JSON_HEADERS: HttpHeaders = [['content-type', 'application/json']];
 
-const buildVertexHttpRequest = <Op extends UpstreamOp>(
+const buildVertexHttpRequest = <Op extends ProtocolOp>(
   op: Op,
   build: (input: BuildHttpRequestInput<Op>, config: VertexUpstreamConfig) => OutboundHttpRequest,
 ) =>
   createBuildHttpRequestStage(op, {
-    name: `vertex:${UPSTREAM_OPS[op].slug}:build-http-request`,
+    name: `vertex:${PROTOCOL_OPS[op].slug}:build-http-request`,
     build: input => build(input, parseVertexUpstreamSnapshot(input.upstream).config),
   });
 
 export const vertexPipelines = {
   openaiChatCompletions: compose({
-    name: `vertex:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
+    name: `vertex:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildVertexHttpRequest('openaiChatCompletions', ({ model, payload }, config) => ({
         method: 'POST',
@@ -67,10 +67,10 @@ export const vertexPipelines = {
   }),
 
   anthropicMessages: compose({
-    name: `vertex:${UPSTREAM_OPS.anthropicMessages.slug}`,
+    name: `vertex:${PROTOCOL_OPS.anthropicMessages.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildVertexHttpRequest('anthropicMessages', ({ model, payload }, config) => {
         const modelId = assertAnthropicPublisher(model.upstreamModelId);
@@ -97,10 +97,10 @@ export const vertexPipelines = {
   }),
 
   anthropicMessagesCountTokens: compose({
-    name: `vertex:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
+    name: `vertex:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildVertexHttpRequest('anthropicMessagesCountTokens', ({ model, payload }, config) => {
         const modelId = assertAnthropicPublisher(model.upstreamModelId);
@@ -127,10 +127,10 @@ export const vertexPipelines = {
   }),
 
   geminiGenerateContent: compose({
-    name: `vertex:${UPSTREAM_OPS.geminiGenerateContent.slug}`,
+    name: `vertex:${PROTOCOL_OPS.geminiGenerateContent.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildVertexHttpRequest('geminiGenerateContent', ({ model, payload }, config) => ({
         method: 'POST',
@@ -146,10 +146,10 @@ export const vertexPipelines = {
   }),
 
   geminiGenerateContentCountTokens: compose({
-    name: `vertex:${UPSTREAM_OPS.geminiGenerateContentCountTokens.slug}`,
+    name: `vertex:${PROTOCOL_OPS.geminiGenerateContentCountTokens.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildVertexHttpRequest('geminiGenerateContentCountTokens', ({ model, payload }, config) => {
         const { contents, systemInstruction, tools, generationConfig } = payload;

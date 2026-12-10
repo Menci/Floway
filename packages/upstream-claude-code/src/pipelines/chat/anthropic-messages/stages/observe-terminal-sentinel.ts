@@ -14,7 +14,7 @@ import {
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import {
   formatBufferedBodySnippet,
-  UPSTREAM_OPS,
+  PROTOCOL_OPS,
   type HttpResponseHead,
   type HttpTransportFailure,
   type OperationError,
@@ -71,7 +71,7 @@ const persistClaudeCodeTerminalAccountState = async (
 // responses and schedules a detached account state transition while returning
 // the upstream response verbatim.
 export const claudeCodeObserveTerminalSentinelStage = defineStep({
-  name: `claude-code:${UPSTREAM_OPS.anthropicMessages.slug}:observe-terminal-sentinel`,
+  name: `claude-code:${PROTOCOL_OPS.anthropicMessages.slug}:observe-terminal-sentinel`,
   services: service<UpstreamServices>(),
   request: {
     needs: {

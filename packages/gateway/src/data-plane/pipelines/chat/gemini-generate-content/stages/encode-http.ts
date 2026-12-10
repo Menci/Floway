@@ -4,7 +4,7 @@ import {
   jsonResponseHeaders,
   sseHttpBody,
   sseResponseHeaders,
-  upstreamStreamErrorToError,
+  operationStreamErrorToError,
   wrapSseStream,
   type GatewayServices,
 } from '../../../common/index.ts';
@@ -41,8 +41,8 @@ import type {
   HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 // GenerateContent defines no keep-alive event, and Google's Go SDK rejects
@@ -106,7 +106,7 @@ export const encodeGeminiGenerateContentHttpStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
@@ -142,7 +142,7 @@ export const encodeGeminiGenerateContentHttpStage = defineStep({
         stream,
         createGeminiGenerateContentCollector(upstreamHead, scope.services.dump),
         streamError => {
-          const cause = upstreamStreamErrorToError(streamError);
+          const cause = operationStreamErrorToError(streamError);
           scope.services.dump?.failed(cause);
           return renderGeminiGenerateContentError(
             ok({ status: 502, headers: [] }),

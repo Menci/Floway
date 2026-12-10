@@ -11,22 +11,22 @@ import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
 import {
   protocolErrorResponse,
-  UPSTREAM_OPS,
+  PROTOCOL_OPS,
   upstreamRegistry,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
-  type UpstreamOp,
-  type UpstreamOperationError,
-  type UpstreamOpMap,
+  type ProtocolOp,
+  type ProtocolOperationError,
+  type ProtocolOpMap,
   type UpstreamPipeline,
-  type UpstreamProtocolError,
-  type UpstreamProtocolResponse,
+  type ProtocolError,
+  type ProtocolResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-const buildUpstreamTargetsForOp = <Op extends UpstreamOp>(
+const buildUpstreamTargetsForOp = <Op extends ProtocolOp>(
   op: Op,
 ): Readonly<Record<string, UpstreamPipeline<Op, UpstreamServices>>> => {
   const targets: Record<string, UpstreamPipeline<Op, UpstreamServices>> = {};
@@ -39,23 +39,23 @@ const buildUpstreamTargetsForOp = <Op extends UpstreamOp>(
   return targets;
 };
 
-const unsupportedOpProtocolError = <Op extends UpstreamOp>(
+const unsupportedOpProtocolError = <Op extends ProtocolOp>(
   op: Op,
   upstreamKind: string,
-): UpstreamProtocolError<Op> => {
+): ProtocolError<Op> => {
   const message = `Upstream kind '${upstreamKind}' does not support operation '${op}'.`;
   if (op === 'anthropicMessages' || op === 'anthropicMessagesCountTokens') {
     const body: AnthropicErrorBody = {
       type: 'error',
       error: { type: 'invalid_request_error', message },
     };
-    return body as UpstreamProtocolError<Op>;
+    return body as ProtocolError<Op>;
   }
   if (op === 'geminiGenerateContent' || op === 'geminiGenerateContentCountTokens') {
     const body: GeminiGenerateContentErrorResponse = {
       error: { code: 400, message, status: 'INVALID_ARGUMENT' },
     };
-    return body as UpstreamProtocolError<Op>;
+    return body as ProtocolError<Op>;
   }
   const body: OpenAIErrorBody = {
     error: {
@@ -64,29 +64,29 @@ const unsupportedOpProtocolError = <Op extends UpstreamOp>(
       code: 'model_not_supported',
     },
   };
-  return body as UpstreamProtocolError<Op>;
+  return body as ProtocolError<Op>;
 };
 
 // Routes upstream execution strictly through registered upstream pipelines in
 // `upstreamRegistry` so gateway data-plane stays decoupled from concrete
 // `@floway-dev/upstream-*` packages.
-export const createDispatchUpstreamStage = <Op extends UpstreamOp>(op: Op) =>
+export const createDispatchUpstreamStage = <Op extends ProtocolOp>(op: Op) =>
   defineBranch({
-    name: `gateway:${UPSTREAM_OPS[op].slug}:dispatch-upstream`,
+    name: `gateway:${PROTOCOL_OPS[op].slug}:dispatch-upstream`,
     request: {
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+      payload: required<ProtocolOpMap[Op]['request']['payload']>(),
       'inbound.http.headers': required<HttpHeaders>(),
     },
     shortCircuit: {
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+      response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
     },
     to: dynamic({
       response: {
         needs: {
-          response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+          response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
           'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },

@@ -2,9 +2,9 @@ import type { OutboundHttpRequest } from '../../http/types.ts';
 import type { UpstreamModel } from '../../model.ts';
 import type { UpstreamSnapshot } from '../../record.ts';
 import {
-  UPSTREAM_OPS,
-  type UpstreamOp,
-  type UpstreamOpMap,
+  PROTOCOL_OPS,
+  type ProtocolOp,
+  type ProtocolOpMap,
 } from '../ops.ts';
 import {
   defineStep,
@@ -14,14 +14,14 @@ import {
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
-export interface BuildHttpRequestInput<Op extends UpstreamOp> {
+export interface BuildHttpRequestInput<Op extends ProtocolOp> {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
-  readonly payload: UpstreamOpMap[Op]['request']['payload'];
+  readonly payload: ProtocolOpMap[Op]['request']['payload'];
   readonly headers: HttpHeaders;
 }
 
-export interface BuildHttpRequestStageOptions<Op extends UpstreamOp> {
+export interface BuildHttpRequestStageOptions<Op extends ProtocolOp> {
   readonly name?: string;
   readonly build: (input: BuildHttpRequestInput<Op>) => OutboundHttpRequest;
 }
@@ -30,11 +30,11 @@ export interface BuildHttpRequestStageOptions<Op extends UpstreamOp> {
 // signature across all ops. Accepts only `(input) => OutboundHttpRequest` so
 // async I/O, auth retries, validation short-circuits, probes, and response
 // transforms compose as separate atomic stages.
-export const createBuildHttpRequestStage = <Op extends UpstreamOp>(
+export const createBuildHttpRequestStage = <Op extends ProtocolOp>(
   op: Op,
   options: BuildHttpRequestStageOptions<Op>,
 ) => {
-  const stageName = options.name ?? `upstream:${UPSTREAM_OPS[op].slug}:build-http-request`;
+  const stageName = options.name ?? `upstream:${PROTOCOL_OPS[op].slug}:build-http-request`;
 
   return defineStep({
     name: stageName,
@@ -42,7 +42,7 @@ export const createBuildHttpRequestStage = <Op extends UpstreamOp>(
       needs: {
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
         'outbound.http.headers': optional<HttpHeaders>(),
       },
       provides: {

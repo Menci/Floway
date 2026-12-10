@@ -2,7 +2,6 @@ import { SidecarDomain } from './sidecar-codec.ts';
 import type { ChatTargetApi } from './target-picker.ts';
 import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body.ts';
 import type {
-  GatewayCoreAttemptOutput,
   GatewayCoreOutput,
   GatewayServices,
 } from '../../../common/space.ts';
@@ -26,46 +25,47 @@ import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@flow
 import type {
   OperationError,
   OperationErrorResponse,
+  OperationResponse,
+  OperationStreamError,
+  ProtocolError,
+  ProtocolOpMap,
+  ProtocolResponse,
+  ProtocolStreamEvent,
   UpstreamModel,
-  UpstreamOpMap,
-  UpstreamProtocolError,
-  UpstreamProtocolResponse,
   UpstreamSnapshot,
-  UpstreamStreamError,
-  UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export interface PairwiseTranslationOptions<
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
-  TargetRes extends GatewayCoreAttemptOutput<TargetOp>,
+  TargetRes extends OperationResponse<TargetOp>,
 > {
   readonly sourceApi: SourceOp;
   readonly targetApi: TargetOp;
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
-  readonly payload: UpstreamOpMap[SourceOp]['request']['payload'];
+  readonly payload: ProtocolOpMap[SourceOp]['request']['payload'];
   readonly scope: StageScope<GatewayServices>;
   readonly translate: (
-    payload: UpstreamOpMap[SourceOp]['request']['payload'],
+    payload: ProtocolOpMap[SourceOp]['request']['payload'],
     options: TranslateOptions,
   ) => Promise<
     | TranslateTrip<
-      UpstreamOpMap[TargetOp]['request']['payload'],
-      UpstreamStreamEvent<SourceOp>,
-      UpstreamStreamEvent<TargetOp>
+      ProtocolOpMap[TargetOp]['request']['payload'],
+      ProtocolStreamEvent<SourceOp>,
+      ProtocolStreamEvent<TargetOp>
     >
     | TranslateInputError
   >;
-  readonly renderInputError: (error: TranslateInputError) => OperationErrorResponse<UpstreamProtocolError<SourceOp>>;
-  readonly callTarget: (targetPayload: UpstreamOpMap[TargetOp]['request']['payload']) => Promise<TargetRes>;
+  readonly renderInputError: (error: TranslateInputError) => OperationErrorResponse<ProtocolError<SourceOp>>;
+  readonly callTarget: (targetPayload: ProtocolOpMap[TargetOp]['request']['payload']) => Promise<TargetRes>;
 }
 
 export type PairwiseTranslationResponse<
   SourceOp extends ChatTargetApi,
   TargetRes,
 > =
-  | OperationErrorResponse<UpstreamProtocolError<SourceOp>>
+  | OperationErrorResponse<ProtocolError<SourceOp>>
   | (Omit<TargetRes, 'response' | 'outbound.http.head'> & GatewayCoreOutput<SourceOp>);
 
 const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly kind: 'protocol' | 'raw' }>): Uint8Array | null =>
@@ -79,7 +79,7 @@ const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly ki
 export const executePairwiseTranslation = async <
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
-  TargetRes extends GatewayCoreAttemptOutput<TargetOp>,
+  TargetRes extends OperationResponse<TargetOp>,
 >(
   options: PairwiseTranslationOptions<SourceOp, TargetOp, TargetRes>,
 ): Promise<PairwiseTranslationResponse<SourceOp, TargetRes>> => {
@@ -102,12 +102,12 @@ export const executePairwiseTranslation = async <
   const targetRes = await options.callTarget(trip.target);
 
   if (targetRes.response.ok) {
-    const targetStream = targetRes.response.value as Stream<UpstreamStreamEvent<TargetOp>, UpstreamStreamError>;
+    const targetStream = targetRes.response.value as Stream<ProtocolStreamEvent<TargetOp>, OperationStreamError>;
     const translatedStream = transformStream(scope, targetStream, (reader, producer) =>
-      (async function* (): AsyncGenerator<Result<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>> {
-        let sourceErr: UpstreamStreamError | null = null;
+      (async function* (): AsyncGenerator<Result<ProtocolStreamEvent<SourceOp>, OperationStreamError>> {
+        let sourceErr: OperationStreamError | null = null;
         let targetDrained = false;
-        const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<UpstreamStreamEvent<TargetOp>>> {
+        const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<ProtocolStreamEvent<TargetOp>>> {
           for await (const item of reader) {
             if (!item.ok) {
               sourceErr = item.error;
@@ -164,7 +164,7 @@ export const executePairwiseTranslation = async <
     return {
       ...targetRes,
       response: carryResources(
-        ok(translatedStream as UpstreamProtocolResponse<SourceOp>),
+        ok(translatedStream as ProtocolResponse<SourceOp>),
         translatedStream,
       ),
     };
@@ -206,7 +206,7 @@ export const executePairwiseTranslation = async <
             : ok({ status: rewritten.status, headers: rawHeaders }),
           response: err({
             kind: 'protocol',
-            error: rewritten.body as UpstreamProtocolError<SourceOp>,
+            error: rewritten.body as ProtocolError<SourceOp>,
           }),
         };
       }

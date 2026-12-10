@@ -26,10 +26,10 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import type {
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 interface ChoiceState {
@@ -76,10 +76,10 @@ const wrapReasoningDetails = async (value: unknown, options: AffinityEgressOptio
 
 export const wrapOpenAIChatCompletionsAffinityEgress = <S>(
   scope: StageScope<S>,
-  source: Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>,
+  source: Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError>,
   options: AffinityEgressOptions,
-): Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError> =>
-  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+): Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError> =>
+  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
     // One choice is one logical assistant element, so its carrier frame before
     // finish_reason (or native completion when finish_reason is absent) is both
     // the turn prefix and final opaque snapshot.
@@ -200,10 +200,10 @@ export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
     },
   },
   execute: async (req, scope) => {

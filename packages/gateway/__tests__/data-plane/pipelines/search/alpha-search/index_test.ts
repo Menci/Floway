@@ -38,11 +38,11 @@ import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-d
 import {
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type FlagDefaults,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
 } from '@floway-dev/upstream';
@@ -138,13 +138,13 @@ const createMockAlphaSearchRegistration = (
   handler: (input: {
     headers: HttpHeaders;
     payload: Record<string, unknown>;
-  }) => UpstreamPipelineResponse<'alphaSearch'>,
+  }) => OperationResponse<'alphaSearch'>,
 ): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:alphaSearch',
     spaces: [upstreamSpace, protocolOpSpaces.alphaSearch],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [defineTerminal({
       name: 'mock:alphaSearch',
       request: {
@@ -152,8 +152,8 @@ const createMockAlphaSearchRegistration = (
         payload: required<Record<string, unknown>>(),
       },
       response: {
-        response: required<UpstreamPipelineResponse<'alphaSearch'>['response']>(),
-        'outbound.http.head': required<UpstreamPipelineResponse<'alphaSearch'>['outbound.http.head']>(),
+        response: required<OperationResponse<'alphaSearch'>['response']>(),
+        'outbound.http.head': required<OperationResponse<'alphaSearch'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async req => ({

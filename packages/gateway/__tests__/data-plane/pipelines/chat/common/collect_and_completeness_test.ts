@@ -6,7 +6,6 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   renderOperationErrorResponse,
-  type GatewayCoreResponse,
   type GatewayRequest,
   type GatewayServices,
   type RenderedHttpError,
@@ -32,16 +31,17 @@ import { openaiErrorBody } from '@floway-dev/protocols/common';
 import { runStepStageContract } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
-  type UpstreamOpMap,
-  type UpstreamStreamError,
+  type OperationResponse,
+  type OperationStreamError,
+  type ProtocolOpMap,
 } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
     const env = createTestPipelineEnv();
     const collectSpace = defineSpace<
-      GatewayRequest & UpstreamOpMap['anthropicMessages']['request'],
-      GatewayCoreResponse<'anthropicMessages'> & {
+      GatewayRequest & ProtocolOpMap['anthropicMessages']['request'],
+      OperationResponse<'anthropicMessages'> & {
         collected: Result<AnthropicMessagesResult, RenderedHttpError>;
       },
       GatewayServices
@@ -52,8 +52,8 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       name: 'test:collect',
       response: {
         needs: {
-          response: required<GatewayCoreResponse<'anthropicMessages'>['response']>(),
-          'outbound.http.head': required<GatewayCoreResponse<'anthropicMessages'>['outbound.http.head']>(),
+          response: required<OperationResponse<'anthropicMessages'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'anthropicMessages'>['outbound.http.head']>(),
         },
         consumes: ['response', 'outbound.http.head'],
         provides: {
@@ -124,7 +124,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       next: async (_req, scope) => {
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           try {
             yield ok({ type: 'content_block_delta' as const, index: 0, delta: { type: 'text_delta' as const, text: 'hello' } });
             yield ok({ type: 'message_stop' as const });
@@ -158,7 +158,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       next: async (_req, scope) => {
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok({ type: 'ping' as const });
           throw new Error('live stream boom');
         })());
@@ -174,7 +174,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const env = createTestPipelineEnv();
     const space = defineSpace<
       Record<never, never>,
-      GatewayCoreResponse<'anthropicMessages'>,
+      OperationResponse<'anthropicMessages'>,
       GatewayServices
     >();
     const completeness = createEnforceStreamCompletenessStage('anthropicMessages', {
@@ -204,7 +204,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       next: async (_req, scope) => {
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok({ type: 'ping' as const });
         })());
         return {
@@ -243,7 +243,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       services: env.services,
       signal: controller.signal,
       next: async (_req, scope) => {
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok({ type: 'ping' as const });
           controller.abort('client-gone');
         })());
@@ -272,7 +272,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     });
     let markSecondPullStarted!: () => void;
     const secondPullStarted = new Promise<void>(resolve => { markSecondPullStarted = resolve; });
-    const cancelledItems: Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>[] = [];
+    const cancelledItems: Result<AnthropicMessagesStreamEventEx, OperationStreamError>[] = [];
     const cancelPipeline = compose({
       name: 'test:enforce-completeness-early-cancel',
       spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
@@ -283,10 +283,10 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         defineTerminal({
           name: 'test:enforce-completeness-upstream',
           response: {
-            response: required<GatewayCoreResponse<'anthropicMessages'>['response']>(),
+            response: required<OperationResponse<'anthropicMessages'>['response']>(),
           },
           execute: async (_req, scope) => {
-            const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
+            const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>, typeof scope>(scope, producer => (async function* () {
               yield ok({ type: 'ping' as const });
               if (!producer.signal.aborted) {
                 await new Promise<void>(resolve => {

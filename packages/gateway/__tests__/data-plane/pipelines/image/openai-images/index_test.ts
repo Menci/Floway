@@ -28,13 +28,13 @@ import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-imag
 import {
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type FlagDefaults,
   type UpstreamModel,
-  type UpstreamOpMap,
-  type UpstreamPipelineResponse,
+  type ProtocolOpMap,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
 } from '@floway-dev/upstream';
@@ -78,8 +78,8 @@ const seedImageModel = async (
 };
 
 const createMockImagesRegistration = (handlers: {
-  generations?: (payload: UpstreamOpMap['openaiImagesGenerations']['request']['payload']) => UpstreamPipelineResponse<'openaiImagesGenerations'>;
-  edits?: (payload: OpenAIImagesEditsRequest) => UpstreamPipelineResponse<'openaiImagesEdits'>;
+  generations?: (payload: ProtocolOpMap['openaiImagesGenerations']['request']['payload']) => OperationResponse<'openaiImagesGenerations'>;
+  edits?: (payload: OpenAIImagesEditsRequest) => OperationResponse<'openaiImagesEdits'>;
 }): UpstreamRegistration => {
   const genPipeline = handlers.generations === undefined
     ? undefined
@@ -87,15 +87,15 @@ const createMockImagesRegistration = (handlers: {
         name: 'mock:images-generations',
         spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-        response: UPSTREAM_PIPELINE_RESPONSE,
+        response: OPERATION_RESPONSE,
         stages: [defineTerminal({
           name: 'mock:images-generations',
           request: {
-            payload: required<UpstreamOpMap['openaiImagesGenerations']['request']['payload']>(),
+            payload: required<ProtocolOpMap['openaiImagesGenerations']['request']['payload']>(),
           },
           response: {
-            response: required<UpstreamPipelineResponse<'openaiImagesGenerations'>['response']>(),
-            'outbound.http.head': required<UpstreamPipelineResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
+            response: required<OperationResponse<'openaiImagesGenerations'>['response']>(),
+            'outbound.http.head': required<OperationResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async req => ({
@@ -111,15 +111,15 @@ const createMockImagesRegistration = (handlers: {
         name: 'mock:images-edits',
         spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-        response: UPSTREAM_PIPELINE_RESPONSE,
+        response: OPERATION_RESPONSE,
         stages: [defineTerminal({
           name: 'mock:images-edits',
           request: {
             payload: required<OpenAIImagesEditsRequest>(),
           },
           response: {
-            response: required<UpstreamPipelineResponse<'openaiImagesEdits'>['response']>(),
-            'outbound.http.head': required<UpstreamPipelineResponse<'openaiImagesEdits'>['outbound.http.head']>(),
+            response: required<OperationResponse<'openaiImagesEdits'>['response']>(),
+            'outbound.http.head': required<OperationResponse<'openaiImagesEdits'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async req => ({

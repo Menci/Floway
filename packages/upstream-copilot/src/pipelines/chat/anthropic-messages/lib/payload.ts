@@ -18,7 +18,7 @@ import {
   formatBufferedBodySnippet,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
+  type ProtocolOperationError,
 } from '@floway-dev/upstream';
 
 // Per-model image caps for Claude on Copilot, matching Anthropic's vision
@@ -396,7 +396,7 @@ const isContextWindowErrorText = (text: string): boolean =>
   text.includes('Request body is too large for model context window') || text.includes('context_length_exceeded');
 
 const isAnthropicContextWindowError = (
-  error: UpstreamOperationError<'anthropicMessages'>,
+  error: ProtocolOperationError<'anthropicMessages'>,
 ): boolean => {
   if (error.kind === 'protocol') {
     return isContextWindowErrorText(error.error.error.message)
@@ -413,10 +413,10 @@ const isAnthropicContextWindowError = (
 // preserving upstream response headers verbatim (`encode-http` owns framing headers).
 export const rewriteAnthropicContextWindowError = (
   head: Result<HttpResponseHead, HttpTransportFailure>,
-  error: UpstreamOperationError<'anthropicMessages'>,
+  error: ProtocolOperationError<'anthropicMessages'>,
 ): {
   readonly head: Result<HttpResponseHead, HttpTransportFailure>;
-  readonly error: UpstreamOperationError<'anthropicMessages'>;
+  readonly error: ProtocolOperationError<'anthropicMessages'>;
 } | null => {
   if (!head.ok || !isAnthropicContextWindowError(error)) return null;
 

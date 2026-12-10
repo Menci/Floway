@@ -20,12 +20,12 @@ import {
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesRewriteContextErrorStage', () => {
@@ -36,14 +36,14 @@ describe('copilotAnthropicMessagesRewriteContextErrorStage', () => {
       name: 'test:copilot-rewrite-context-error',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         copilotAnthropicMessagesRewriteContextErrorStage,
         defineTerminal({
           name: 'test:emit-413',
           response: {
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
           },
           execute: async () => ({
             'outbound.http.head': ok({ status: 413, headers: [['x-request-id', 'req_413'] as const] }),

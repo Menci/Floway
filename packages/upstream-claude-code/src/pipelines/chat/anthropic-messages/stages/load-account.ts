@@ -34,7 +34,7 @@ export const claudeCodeLoadAccountStage = defineStep({
       model: required<UpstreamModel>(),
     },
     provides: {
-      'claude-code.account': required<ClaudeCodeAccountCredential>(),
+      'claudeCode.account': required<ClaudeCodeAccountCredential>(),
     },
   },
   shortCircuit: {
@@ -69,7 +69,7 @@ export const claudeCodeLoadAccountStage = defineStep({
 
     return await scope.next({
       ...req,
-      'claude-code.account': account,
+      'claudeCode.account': account,
     });
   },
 });

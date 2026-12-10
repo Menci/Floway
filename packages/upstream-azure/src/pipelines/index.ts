@@ -22,13 +22,13 @@ import {
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
-  type UpstreamOp,
+  type ProtocolOp,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
@@ -37,21 +37,21 @@ import {
 // once Azure promotes the image endpoints to the GA default.
 const AZURE_IMAGES_QUERY = 'api-version=preview';
 
-const buildAzureHttpRequest = <Op extends UpstreamOp>(
+const buildAzureHttpRequest = <Op extends ProtocolOp>(
   op: Op,
   build: (input: BuildHttpRequestInput<Op>, config: AzureUpstreamConfig) => OutboundHttpRequest,
 ) =>
   createBuildHttpRequestStage(op, {
-    name: `azure:${UPSTREAM_OPS[op].slug}:build-http-request`,
+    name: `azure:${PROTOCOL_OPS[op].slug}:build-http-request`,
     build: input => build(input, parseAzureConfigFromSnapshot(input.upstream)),
   });
 
 export const azurePipelines = {
   openaiCompletions: compose({
-    name: `azure:${UPSTREAM_OPS.openaiCompletions.slug}`,
+    name: `azure:${PROTOCOL_OPS.openaiCompletions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiCompletions', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/completions'),
@@ -66,10 +66,10 @@ export const azurePipelines = {
   }),
 
   openaiChatCompletions: compose({
-    name: `azure:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
+    name: `azure:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiChatCompletions', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/chat/completions'),
@@ -84,10 +84,10 @@ export const azurePipelines = {
   }),
 
   openaiResponses: compose({
-    name: `azure:${UPSTREAM_OPS.openaiResponses.slug}`,
+    name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiResponses', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/responses'),
@@ -105,10 +105,10 @@ export const azurePipelines = {
   }),
 
   openaiResponsesCompact: compose({
-    name: `azure:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
+    name: `azure:${PROTOCOL_OPS.openaiResponsesCompact.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiResponsesCompact', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/responses/compact'),
@@ -129,10 +129,10 @@ export const azurePipelines = {
   }),
 
   anthropicMessages: compose({
-    name: `azure:${UPSTREAM_OPS.anthropicMessages.slug}`,
+    name: `azure:${PROTOCOL_OPS.anthropicMessages.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('anthropicMessages', ({ model, payload }, config) => ({
         url: joinBaseAndPath(azureAnthropicBaseUrl(config.endpoint), '/v1/messages'),
@@ -148,10 +148,10 @@ export const azurePipelines = {
   }),
 
   anthropicMessagesCountTokens: compose({
-    name: `azure:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
+    name: `azure:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('anthropicMessagesCountTokens', ({ model, payload }, config) => ({
         url: joinBaseAndPath(azureAnthropicBaseUrl(config.endpoint), '/v1/messages/count_tokens'),
@@ -167,10 +167,10 @@ export const azurePipelines = {
   }),
 
   openaiEmbeddings: compose({
-    name: `azure:${UPSTREAM_OPS.openaiEmbeddings.slug}`,
+    name: `azure:${PROTOCOL_OPS.openaiEmbeddings.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiEmbeddings', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/embeddings'),
@@ -185,10 +185,10 @@ export const azurePipelines = {
   }),
 
   openaiImagesGenerations: compose({
-    name: `azure:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
+    name: `azure:${PROTOCOL_OPS.openaiImagesGenerations.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiImagesGenerations', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/images/generations', AZURE_IMAGES_QUERY),
@@ -203,10 +203,10 @@ export const azurePipelines = {
   }),
 
   openaiImagesEdits: compose({
-    name: `azure:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
+    name: `azure:${PROTOCOL_OPS.openaiImagesEdits.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiImagesEdits', ({ model, payload }, config) => {
         const body = serializeOpenAIImagesEditsRequest(payload, model.upstreamModelId);
@@ -224,10 +224,10 @@ export const azurePipelines = {
   }),
 
   openaiAudioTranscriptions: compose({
-    name: `azure:${UPSTREAM_OPS.openaiAudioTranscriptions.slug}`,
+    name: `azure:${PROTOCOL_OPS.openaiAudioTranscriptions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('openaiAudioTranscriptions', ({ model, payload }, config) => {
         const body = serializeModelPathOpenAIAudioTranscriptionRequest(payload);
@@ -245,10 +245,10 @@ export const azurePipelines = {
   }),
 
   decision: compose({
-    name: `azure:${UPSTREAM_OPS.decision.slug}`,
+    name: `azure:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: UPSTREAM_REQUEST,
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       buildAzureHttpRequest('decision', ({ model, payload }, config) => {
         const target = model.decisionTarget;

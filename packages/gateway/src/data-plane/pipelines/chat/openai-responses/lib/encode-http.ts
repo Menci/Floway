@@ -8,7 +8,7 @@ import {
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import type {
   OperationErrorResponse,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 const ERROR_HTTP_STATUS = new Map<string, number>([
@@ -119,7 +119,7 @@ export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): O
   };
 };
 
-export const openaiResponsesStreamErrorMessage = (error: UpstreamStreamError): string => {
+export const openaiResponsesStreamErrorMessage = (error: OperationStreamError): string => {
   switch (error.kind) {
   case 'aborted':
     return error.reason instanceof Error ? error.reason.message : 'OpenAI Responses stream aborted';

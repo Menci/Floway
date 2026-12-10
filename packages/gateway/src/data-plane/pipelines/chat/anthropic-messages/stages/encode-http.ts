@@ -4,7 +4,7 @@ import {
   jsonResponseHeaders,
   sseHttpBody,
   sseResponseHeaders,
-  upstreamStreamErrorToError,
+  operationStreamErrorToError,
   wrapSseStream,
   type GatewayServices,
 } from '../../../common/index.ts';
@@ -41,8 +41,8 @@ import type {
   HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
@@ -117,7 +117,7 @@ export const encodeAnthropicMessagesHttpStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
     consumes: ['response', 'outbound.http.head'],
@@ -153,7 +153,7 @@ export const encodeAnthropicMessagesHttpStage = defineStep({
         stream,
         createAnthropicMessagesCollector(upstreamHead, scope.services.dump),
         streamError => {
-          const cause = upstreamStreamErrorToError(streamError);
+          const cause = operationStreamErrorToError(streamError);
           scope.services.dump?.failed(cause);
           return renderAnthropicMessagesError(
             ok({ status: 502, headers: [] }),

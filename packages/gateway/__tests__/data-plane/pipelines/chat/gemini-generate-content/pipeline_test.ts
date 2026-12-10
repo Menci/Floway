@@ -54,21 +54,21 @@ import {
   createDecodeProtocolResponseStage,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpResponseBody,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
-  type UpstreamOpMap,
+  type ProtocolOpMap,
   type UpstreamPipeline,
   type UpstreamPipelineRequest,
-  type UpstreamPipelineResponse,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamSnapshot,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
@@ -118,22 +118,22 @@ const makeStandardUpstreamTerminal = <
       readonly 'inbound.http.headers': HttpHeaders;
       readonly upstream: UpstreamSnapshot;
       readonly model: UpstreamModel;
-      readonly payload: UpstreamOpMap[Op]['request']['payload'];
+      readonly payload: ProtocolOpMap[Op]['request']['payload'];
     },
     scope: StageScope<UpstreamServices>,
-  ) => Promise<UpstreamPipelineResponse<Op>>,
+  ) => Promise<OperationResponse<Op>>,
 ) => defineTerminal({
   name: `test:upstream:${op}`,
   services: service<UpstreamServices>(),
   request: {
     upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
-    payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+    payload: required<ProtocolOpMap[Op]['request']['payload']>(),
     'inbound.http.headers': required<HttpHeaders>(),
   },
   response: {
-    response: required<UpstreamPipelineResponse<Op>['response']>(),
-    'outbound.http.head': required<UpstreamPipelineResponse<Op>['outbound.http.head']>(),
+    response: required<OperationResponse<Op>['response']>(),
+    'outbound.http.head': required<OperationResponse<Op>['outbound.http.head']>(),
     'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => await handler(req, scope),
@@ -144,52 +144,52 @@ const upstreamStagePipelines = {
     handler: (
       req: UpstreamPipelineRequest<'geminiGenerateContent'>,
       scope: StageScope<UpstreamServices>,
-    ) => Promise<UpstreamPipelineResponse<'geminiGenerateContent'>>,
+    ) => Promise<OperationResponse<'geminiGenerateContent'>>,
   ): UpstreamPipeline<'geminiGenerateContent', UpstreamServices> =>
     compose({
       name: 'test:upstream:geminiGenerateContent',
       spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [makeStandardUpstreamTerminal('geminiGenerateContent', handler)],
     }),
   geminiGenerateContentCountTokens: (
     handler: (
       req: UpstreamPipelineRequest<'geminiGenerateContentCountTokens'>,
       scope: StageScope<UpstreamServices>,
-    ) => Promise<UpstreamPipelineResponse<'geminiGenerateContentCountTokens'>>,
+    ) => Promise<OperationResponse<'geminiGenerateContentCountTokens'>>,
   ): UpstreamPipeline<'geminiGenerateContentCountTokens', UpstreamServices> =>
     compose({
       name: 'test:upstream:geminiGenerateContentCountTokens',
       spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [makeStandardUpstreamTerminal('geminiGenerateContentCountTokens', handler)],
     }),
   openaiChatCompletions: (
     handler: (
       req: UpstreamPipelineRequest<'openaiChatCompletions'>,
       scope: StageScope<UpstreamServices>,
-    ) => Promise<UpstreamPipelineResponse<'openaiChatCompletions'>>,
+    ) => Promise<OperationResponse<'openaiChatCompletions'>>,
   ): UpstreamPipeline<'openaiChatCompletions', UpstreamServices> =>
     compose({
       name: 'test:upstream:openaiChatCompletions',
       spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [makeStandardUpstreamTerminal('openaiChatCompletions', handler)],
     }),
   anthropicMessagesCountTokens: (
     handler: (
       req: UpstreamPipelineRequest<'anthropicMessagesCountTokens'>,
       scope: StageScope<UpstreamServices>,
-    ) => Promise<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>>,
+    ) => Promise<OperationResponse<'anthropicMessagesCountTokens'>>,
   ): UpstreamPipeline<'anthropicMessagesCountTokens', UpstreamServices> =>
     compose({
       name: 'test:upstream:anthropicMessagesCountTokens',
       spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
+      response: OPERATION_RESPONSE,
       stages: [
         defineTerminal({
           name: 'test:upstream:anthropicMessagesCountTokens',
@@ -197,13 +197,13 @@ const upstreamStagePipelines = {
           request: {
             upstream: required<UpstreamSnapshot>(),
             model: required<UpstreamModel>(),
-            payload: required<UpstreamOpMap['anthropicMessagesCountTokens']['request']['payload']>(),
+            payload: required<ProtocolOpMap['anthropicMessagesCountTokens']['request']['payload']>(),
             anthropicBeta: required<readonly string[]>(),
             'inbound.http.headers': required<HttpHeaders>(),
           },
           response: {
-            response: required<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>['response']>(),
-            'outbound.http.head': required<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>['outbound.http.head']>(),
+            response: required<OperationResponse<'anthropicMessagesCountTokens'>['response']>(),
+            'outbound.http.head': required<OperationResponse<'anthropicMessagesCountTokens'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async (req, scope) => await handler(req, scope),
@@ -270,7 +270,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     const registration = makeTestUpstreamRegistration('custom', {
       geminiGenerateContent: upstreamStagePipelines.geminiGenerateContent(async (req, scope) => {
         observedGeneratePayload = req.payload;
-        const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
           yield ok({
             candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hello ' }] } }],
           });
@@ -390,7 +390,7 @@ describe('chat/gemini-generate-content pipeline', () => {
           };
         }
         const shouldDelay = delayStream;
-        const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
           if (shouldDelay) {
             markStreamPulled();
             await streamGate;
@@ -465,7 +465,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         name: 'test:upstream:gemini-rpc-array-error',
         spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-        response: UPSTREAM_PIPELINE_RESPONSE,
+        response: OPERATION_RESPONSE,
         stages: [
           createDecodeProtocolResponseStage('geminiGenerateContent'),
           defineTerminal({
@@ -504,7 +504,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     let mode: 'truncated' | 'panic' = 'truncated';
     const streamRegistration = makeTestUpstreamRegistration('custom', {
       geminiGenerateContent: upstreamStagePipelines.geminiGenerateContent(async (_req, scope) => {
-        const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
           yield ok({ candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'partial' }] } }] });
           if (mode === 'panic') throw new Error('gemini stream panic');
         })());
@@ -572,7 +572,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const registration = makeTestUpstreamRegistration('custom', {
       openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (_req, scope) => {
-        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok({
             id: 'chatcmpl_gem_1',
             object: 'chat.completion.chunk' as const,

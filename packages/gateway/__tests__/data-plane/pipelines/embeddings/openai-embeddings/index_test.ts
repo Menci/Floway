@@ -21,13 +21,13 @@ import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-d
 import {
   OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type FlagDefaults,
   type UpstreamModel,
-  type UpstreamOpMap,
-  type UpstreamPipelineResponse,
+  type ProtocolOpMap,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
   type UpstreamSnapshot,
@@ -76,24 +76,24 @@ const createMockEmbeddingsRegistration = (
   handler: (input: {
     upstream: UpstreamSnapshot;
     model: UpstreamModel;
-    payload: UpstreamOpMap['openaiEmbeddings']['request']['payload'];
-  }) => UpstreamPipelineResponse<'openaiEmbeddings'>,
+    payload: ProtocolOpMap['openaiEmbeddings']['request']['payload'];
+  }) => OperationResponse<'openaiEmbeddings'>,
 ): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:openaiEmbeddings',
     spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [defineTerminal({
       name: 'mock:openaiEmbeddings',
       request: {
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<UpstreamOpMap['openaiEmbeddings']['request']['payload']>(),
+        payload: required<ProtocolOpMap['openaiEmbeddings']['request']['payload']>(),
       },
       response: {
-        response: required<UpstreamPipelineResponse<'openaiEmbeddings'>['response']>(),
-        'outbound.http.head': required<UpstreamPipelineResponse<'openaiEmbeddings'>['outbound.http.head']>(),
+        response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
+        'outbound.http.head': required<OperationResponse<'openaiEmbeddings'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async req => ({

@@ -27,7 +27,6 @@ import {
 } from '../../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   type ChatBodyPipeline,
@@ -53,14 +52,14 @@ import { normalizeOpenAIResponsesVendorQwenStage } from '../stages/normalize-ven
 import { nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage } from '../stages/null-unresolved-function-call-namespace.ts';
 import { stripOpenAIResponsesPromptCacheKeyStage } from '../stages/strip-prompt-cache-key.ts';
 import { compose, type Pipeline } from '@floway-dev/pipeline';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 const createCompactNativeEgress = () =>
   compose({
     name: 'gateway:openai-responses-compact:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
     request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       shimOpenAIResponsesCompactCollaborationStage,
       shimOpenAIResponsesCompactCustomToolStage,

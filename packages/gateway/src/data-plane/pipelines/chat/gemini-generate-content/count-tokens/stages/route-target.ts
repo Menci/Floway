@@ -16,15 +16,15 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import { routeGeminiGenerateContentViaAnthropicMessages } from '@floway-dev/translate';
 import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -34,18 +34,18 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
   request: {
     upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
-    payload: required<GeminiGenerateContentPayload>(),
+    payload: required<GeminiGenerateContentPayloadEx>(),
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'geminiGenerateContentCountTokens'>, UpstreamOperationError<'geminiGenerateContentCountTokens'>>>(),
+    response: required<Result<ProtocolResponse<'geminiGenerateContentCountTokens'>, ProtocolOperationError<'geminiGenerateContentCountTokens'>>>(),
   },
   to: {
     self: {},
     anthropicMessages: {
       request: {
         provides: {
-          payload: required<AnthropicMessagesPayload>(),
+          payload: required<AnthropicMessagesPayloadEx>(),
           anthropicBeta: required<readonly string[]>(),
         },
       },

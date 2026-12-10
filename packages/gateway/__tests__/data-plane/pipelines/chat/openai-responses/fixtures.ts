@@ -53,21 +53,21 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamKind,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamOpMap,
-  type UpstreamPipelineResponse,
+  type ProtocolOperationError,
+  type ProtocolOpMap,
+  type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
   type UpstreamServices,
   type UpstreamSnapshot,
-  type UpstreamStreamError,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 export const seedUpstreamModel = async (
@@ -130,9 +130,9 @@ export interface StubResponsesHandlers {
     readonly head?: HttpResponseHead;
     readonly headResult?: Result<HttpResponseHead, HttpTransportFailure>;
     readonly response:
-      | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[] }
-      | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> }
-      | { readonly kind: 'error'; readonly error: UpstreamOperationError<'openaiResponses'> };
+      | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] }
+      | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> }
+      | { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
   }>;
   readonly onCompact?: (args: {
     readonly upstreamId: string;
@@ -141,11 +141,11 @@ export interface StubResponsesHandlers {
     readonly headers: HttpHeaders;
   }) => Promise<{
     readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    readonly response: Result<OpenAIResponsesCompactionResultEx, UpstreamOperationError<'openaiResponsesCompact'>>;
+    readonly response: Result<OpenAIResponsesCompactionResultEx, ProtocolOperationError<'openaiResponsesCompact'>>;
   }>;
   readonly onChatCompletions?: (args: {
     readonly model: UpstreamModel;
-    readonly payload: UpstreamOpMap['openaiChatCompletions']['request']['payload'];
+    readonly payload: ProtocolOpMap['openaiChatCompletions']['request']['payload'];
   }) => Promise<readonly OpenAIChatCompletionsStreamEventEx[]>;
   readonly onImageGenerations?: (
     args: {
@@ -154,7 +154,7 @@ export interface StubResponsesHandlers {
       readonly headers: HttpHeaders;
     },
     scope: StageScope<UpstreamServices>,
-  ) => Promise<UpstreamPipelineResponse<'openaiImagesGenerations'>>;
+  ) => Promise<OperationResponse<'openaiImagesGenerations'>>;
   readonly onImageEdits?: (
     args: {
       readonly model: UpstreamModel;
@@ -162,14 +162,14 @@ export interface StubResponsesHandlers {
       readonly headers: HttpHeaders;
     },
     scope: StageScope<UpstreamServices>,
-  ) => Promise<UpstreamPipelineResponse<'openaiImagesEdits'>>;
+  ) => Promise<OperationResponse<'openaiImagesEdits'>>;
   readonly onAlphaSearch?: (
     args: {
       readonly payload: OpenAIAlphaSearchPayload;
       readonly headers: HttpHeaders;
     },
     scope: StageScope<UpstreamServices>,
-  ) => Promise<UpstreamPipelineResponse<'alphaSearch'>>;
+  ) => Promise<OperationResponse<'alphaSearch'>>;
 }
 
 export const makeSimpleResponseEvents = (options: {
@@ -271,7 +271,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
     name: `test-upstream:${kind}:openaiResponses`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       defineTerminal({
         name: `test-upstream:${kind}:openaiResponses`,
@@ -282,8 +282,8 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
           'inbound.http.headers': required<HttpHeaders>(),
         },
         response: {
-          response: required<UpstreamPipelineResponse<'openaiResponses'>['response']>(),
-          'outbound.http.head': required<UpstreamPipelineResponse<'openaiResponses'>['outbound.http.head']>(),
+          response: required<OperationResponse<'openaiResponses'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'openaiResponses'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -344,7 +344,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
     name: `test-upstream:${kind}:openaiResponsesCompact`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       defineTerminal({
         name: `test-upstream:${kind}:openaiResponsesCompact`,
@@ -355,8 +355,8 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
           'inbound.http.headers': required<HttpHeaders>(),
         },
         response: {
-          response: required<UpstreamPipelineResponse<'openaiResponsesCompact'>['response']>(),
-          'outbound.http.head': required<UpstreamPipelineResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
+          response: required<OperationResponse<'openaiResponsesCompact'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async req => {
@@ -393,17 +393,17 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
     name: `test-upstream:${kind}:openaiChatCompletions`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       defineTerminal({
         name: `test-upstream:${kind}:openaiChatCompletions`,
         request: {
           model: required<UpstreamModel>(),
-          payload: required<UpstreamOpMap['openaiChatCompletions']['request']['payload']>(),
+          payload: required<ProtocolOpMap['openaiChatCompletions']['request']['payload']>(),
         },
         response: {
-          response: required<UpstreamPipelineResponse<'openaiChatCompletions'>['response']>(),
-          'outbound.http.head': required<UpstreamPipelineResponse<'openaiChatCompletions'>['outbound.http.head']>(),
+          response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'openaiChatCompletions'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -443,7 +443,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
     name: `test-upstream:${kind}:openaiImagesGenerations`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       defineTerminal({
         name: `test-upstream:${kind}:openaiImagesGenerations`,
@@ -454,8 +454,8 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
           'inbound.http.headers': required<HttpHeaders>(),
         },
         response: {
-          response: required<UpstreamPipelineResponse<'openaiImagesGenerations'>['response']>(),
-          'outbound.http.head': required<UpstreamPipelineResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
+          response: required<OperationResponse<'openaiImagesGenerations'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -482,7 +482,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
     name: `test-upstream:${kind}:openaiImagesEdits`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       defineTerminal({
         name: `test-upstream:${kind}:openaiImagesEdits`,
@@ -493,8 +493,8 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
           'inbound.http.headers': required<HttpHeaders>(),
         },
         response: {
-          response: required<UpstreamPipelineResponse<'openaiImagesEdits'>['response']>(),
-          'outbound.http.head': required<UpstreamPipelineResponse<'openaiImagesEdits'>['outbound.http.head']>(),
+          response: required<OperationResponse<'openaiImagesEdits'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'openaiImagesEdits'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -521,7 +521,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
     name: `test-upstream:${kind}:alphaSearch`,
     spaces: [upstreamSpace, protocolOpSpaces.alphaSearch],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       defineTerminal({
         name: `test-upstream:${kind}:alphaSearch`,
@@ -531,8 +531,8 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
           'inbound.http.headers': required<HttpHeaders>(),
         },
         response: {
-          response: required<UpstreamPipelineResponse<'alphaSearch'>['response']>(),
-          'outbound.http.head': required<UpstreamPipelineResponse<'alphaSearch'>['outbound.http.head']>(),
+          response: required<OperationResponse<'alphaSearch'>['response']>(),
+          'outbound.http.head': required<OperationResponse<'alphaSearch'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {

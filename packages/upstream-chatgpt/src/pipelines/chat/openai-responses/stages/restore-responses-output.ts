@@ -8,8 +8,8 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type {
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 // Reconstructs closed `output_item.done` items omitted from terminal Codex
@@ -18,10 +18,10 @@ export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
   name: 'chatgpt:openai-responses:restore-responses-output',
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
   },
   execute: async (req, scope) => {

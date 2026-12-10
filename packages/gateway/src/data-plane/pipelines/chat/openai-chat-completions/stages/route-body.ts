@@ -11,8 +11,8 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -24,8 +24,8 @@ import type {
   HttpResponseHead,
   HttpTransportFailure,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -39,14 +39,14 @@ export const routeOpenAIChatCompletionsBodyStage = defineBranch({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+    response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
   },
   to: {
     self: {},
     anthropicMessages: {
       request: {
         provides: {
-          payload: required<AnthropicMessagesPayload>(),
+          payload: required<AnthropicMessagesPayloadEx>(),
           anthropicBeta: required<readonly string[]>(),
         },
       },
@@ -63,7 +63,7 @@ export const routeOpenAIChatCompletionsBodyStage = defineBranch({
     geminiGenerateContent: {
       request: {
         provides: {
-          payload: required<GeminiGenerateContentPayload>(),
+          payload: required<GeminiGenerateContentPayloadEx>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiChatCompletions', 'geminiGenerateContent'>(),

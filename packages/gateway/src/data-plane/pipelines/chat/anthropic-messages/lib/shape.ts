@@ -2,7 +2,7 @@ import { chatTargetPicker } from '../../common/index.ts';
 import type {
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
-  AnthropicMessagesPayload,
+  AnthropicMessagesPayloadEx,
   AnthropicMessagesSystemMessage,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
@@ -26,12 +26,12 @@ const stripBillingText = (text: string): string =>
   text.replace(BILLING_HEADER_LINE_RE, '').replace(CCH_HASH_RE, '').trim();
 
 export interface ShapedAnthropicMessagesPayload {
-  readonly payload: AnthropicMessagesPayload;
+  readonly payload: AnthropicMessagesPayloadEx;
   readonly anthropicBeta: readonly string[];
 }
 
 export const stripBillingAttributionFromPayload = (
-  payload: AnthropicMessagesPayload,
+  payload: AnthropicMessagesPayloadEx,
   anthropicBeta: readonly string[],
   flags: readonly FlagId[],
 ): ShapedAnthropicMessagesPayload => {
@@ -55,15 +55,15 @@ export const stripBillingAttributionFromPayload = (
 };
 
 export const disableReasoningOnForcedToolChoice = (
-  payload: AnthropicMessagesPayload,
+  payload: AnthropicMessagesPayloadEx,
   flags: readonly FlagId[],
-): AnthropicMessagesPayload => {
+): AnthropicMessagesPayloadEx => {
   if (!hasFlag(flags, 'disable-reasoning-on-forced-tool-choice')) return payload;
   const type = payload.tool_choice?.type;
   if (type !== 'tool' && type !== 'any') return payload;
 
   const { output_config, ...rest } = payload;
-  const next: AnthropicMessagesPayload = { ...rest, thinking: { type: 'disabled' as const } };
+  const next: AnthropicMessagesPayloadEx = { ...rest, thinking: { type: 'disabled' as const } };
   if (output_config !== undefined) {
     const { effort: _effort, ...remaining } = output_config;
     if (Object.keys(remaining).length > 0) next.output_config = remaining;
@@ -72,9 +72,9 @@ export const disableReasoningOnForcedToolChoice = (
 };
 
 export const normalizeEmptyToolsToolChoice = (
-  payload: AnthropicMessagesPayload,
+  payload: AnthropicMessagesPayloadEx,
   flags: readonly FlagId[],
-): AnthropicMessagesPayload => {
+): AnthropicMessagesPayloadEx => {
   if (!hasFlag(flags, 'empty-tools-tool-choice-none')) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
   return { ...payload, tool_choice: { type: 'none' } };
@@ -134,9 +134,9 @@ const disallowedContentSystemMessageIndexes = (
 };
 
 export const applyAnthropicRoleCompatibility = (
-  payload: AnthropicMessagesPayload,
+  payload: AnthropicMessagesPayloadEx,
   flags: readonly FlagId[],
-): AnthropicMessagesPayload => {
+): AnthropicMessagesPayloadEx => {
   const rewriteAllSystem = hasFlag(flags, 'rewrite-mid-conv-system-to-user');
   const rewriteDisallowedSystem = hasFlag(flags, 'rewrite-disallowed-mid-conv-system-to-user');
   if (!rewriteAllSystem && !rewriteDisallowedSystem) return payload;
@@ -155,7 +155,7 @@ export const applyAnthropicRoleCompatibility = (
 };
 
 export const shapeAnthropicMessagesSharedPayload = (
-  payload: AnthropicMessagesPayload,
+  payload: AnthropicMessagesPayloadEx,
   anthropicBeta: readonly string[],
   flags: readonly FlagId[],
 ): ShapedAnthropicMessagesPayload => {

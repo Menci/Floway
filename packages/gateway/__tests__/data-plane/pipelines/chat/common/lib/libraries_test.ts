@@ -46,7 +46,7 @@ import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesPayloadEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamStreamError } from '@floway-dev/upstream';
+import type { OperationStreamError } from '@floway-dev/upstream';
 
 describe('chat/common domain libraries', () => {
   it('affinity codec wraps/unwraps blobs and selectAffinityCandidates orders preferred -> compatible -> degrading', async () => {
@@ -120,14 +120,14 @@ describe('chat/common domain libraries', () => {
           resp: required<unknown>(),
         },
         execute: async (_req, scope) => {
-          const anthSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+          const anthSource = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
             yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
             yield ok({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'B' } });
             yield ok({ type: 'content_block_stop', index: 0 });
             yield ok({ type: 'content_block_stop', index: 1 });
           })());
-          const respSource = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
+          const respSource = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'response.output_item.added' as const, output_index: 0, sequence_number: 0, item: { id: 'i0', type: 'message' as const, role: 'assistant' as const, status: 'in_progress' as const, content: [] } });
             yield ok({ type: 'response.output_item.added' as const, output_index: 1, sequence_number: 1, item: { id: 'i1', type: 'message' as const, role: 'assistant' as const, status: 'in_progress' as const, content: [] } });
             yield ok({ type: 'response.output_item.done' as const, output_index: 0, sequence_number: 2, item: { id: 'i0', type: 'message' as const, role: 'assistant' as const, status: 'completed' as const, content: [] } });
@@ -161,7 +161,7 @@ describe('chat/common domain libraries', () => {
     const pullSuspended = new Promise<void>(resolve => { markPullSuspended = resolve; });
     const cancelSpace = defineSpace<
       Record<never, never>,
-      { stream: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> },
+      { stream: Stream<AnthropicMessagesStreamEventEx, OperationStreamError> },
       Record<never, never>
     >();
     const cancelPipeline = compose({
@@ -172,10 +172,10 @@ describe('chat/common domain libraries', () => {
       stages: [defineTerminal({
         name: 'test:serialize-streams-cancel',
         response: {
-          stream: required<Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(),
+          stream: required<Stream<AnthropicMessagesStreamEventEx, OperationStreamError>>(),
         },
         execute: async (_req, scope) => {
-          const bufferedSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>, typeof scope>(scope, producer => (async function* () {
+          const bufferedSource = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>, typeof scope>(scope, producer => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
             yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
             if (!producer.signal.aborted) {

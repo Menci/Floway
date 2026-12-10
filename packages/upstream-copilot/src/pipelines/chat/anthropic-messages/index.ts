@@ -30,8 +30,8 @@ import {
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
   upstreamSpace,
 } from '@floway-dev/upstream';
 
@@ -41,10 +41,10 @@ const copilotAnthropicMessagesCompressImagesStage = createCopilotCompressImagesS
 });
 
 export const copilotAnthropicMessagesPipeline = compose({
-  name: `copilot:${UPSTREAM_OPS.anthropicMessages.slug}`,
+  name: `copilot:${PROTOCOL_OPS.anthropicMessages.slug}`,
   spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
   request: UPSTREAM_ANTHROPIC_REQUEST,
-  response: UPSTREAM_PIPELINE_RESPONSE,
+  response: OPERATION_RESPONSE,
   stages: [
     copilotAnthropicMessagesHandleSpeedStage,
     copilotAnthropicMessagesSelectVariantStage,
@@ -52,7 +52,7 @@ export const copilotAnthropicMessagesPipeline = compose({
     copilotAnthropicMessagesNormalizeThinkingStage,
     copilotAnthropicMessagesNormalizeBetaStage,
     createBuildHttpRequestStage('anthropicMessages', {
-      name: `copilot:${UPSTREAM_OPS.anthropicMessages.slug}:build-http-request`,
+      name: `copilot:${PROTOCOL_OPS.anthropicMessages.slug}:build-http-request`,
       build: ({ model, payload }) => {
         const wireBody = stripEagerInputStreaming(
           stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
@@ -77,16 +77,16 @@ export const copilotAnthropicMessagesPipeline = compose({
 });
 
 export const copilotAnthropicMessagesCountTokensPipeline = compose({
-  name: `copilot:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
+  name: `copilot:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
   spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
   request: UPSTREAM_ANTHROPIC_REQUEST,
-  response: UPSTREAM_PIPELINE_RESPONSE,
+  response: OPERATION_RESPONSE,
   stages: [
     copilotAnthropicMessagesCountTokensSelectVariantStage,
     copilotAnthropicMessagesCompressImagesStage,
     copilotAnthropicMessagesNormalizeBetaStage,
     createBuildHttpRequestStage('anthropicMessagesCountTokens', {
-      name: `copilot:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}:build-http-request`,
+      name: `copilot:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}:build-http-request`,
       build: ({ model, payload }) => ({
         url: '/v1/messages/count_tokens',
         method: 'POST',

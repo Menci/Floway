@@ -18,8 +18,8 @@ import {
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
   upstreamSpace,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
@@ -27,14 +27,14 @@ import {
 // Claude Code exposes only `/v1/messages` in the catalog and data plane.
 export const claudeCodePipelines = {
   anthropicMessages: compose({
-    name: `claude-code:${UPSTREAM_OPS.anthropicMessages.slug}`,
+    name: `claude-code:${PROTOCOL_OPS.anthropicMessages.slug}`,
     spaces: [
       upstreamSpace,
       protocolOpSpaces.anthropicMessages,
       claudeCodeAccountSpace,
     ],
     request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       createFilterInboundHeadersStage({
         name: 'claude-code:filter-inbound-headers',
@@ -47,7 +47,7 @@ export const claudeCodePipelines = {
       claudeCodeCaptureQuotaStage,
       claudeCodeObserveTerminalSentinelStage,
       createDecodeProtocolResponseStage('anthropicMessages', {
-        name: `claude-code:${UPSTREAM_OPS.anthropicMessages.slug}:decode-protocol-response`,
+        name: `claude-code:${PROTOCOL_OPS.anthropicMessages.slug}:decode-protocol-response`,
         stream: decodeClaudeCodeAnthropicMessagesStream,
       }),
       readHttpResponseStage,

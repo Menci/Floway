@@ -446,7 +446,7 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
   };
 };
 
-// Connection-scoped registry keyed by scalar `openai-responses.sessionId` so
+// Connection-scoped registry keyed by scalar `openaiResponses.sessionId` so
 // mutable WebSocket connection caches never enter immutable pipeline inputs.
 const wsSessions = new Map<string, OpenAIResponsesWebSocketSession>();
 

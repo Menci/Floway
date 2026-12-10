@@ -24,31 +24,31 @@ import {
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_RESPONSE,
+  PROTOCOL_OPS,
+  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
   type OutboundHttpRequest,
-  type UpstreamOp,
+  type ProtocolOp,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
-const buildCustomHttpRequest = <Op extends UpstreamOp>(
+const buildCustomHttpRequest = <Op extends ProtocolOp>(
   op: Op,
   build: (input: BuildHttpRequestInput<Op>, config: CustomUpstreamConfig) => OutboundHttpRequest,
 ) =>
   createBuildHttpRequestStage(op, {
-    name: `custom:${UPSTREAM_OPS[op].slug}:build-http-request`,
+    name: `custom:${PROTOCOL_OPS[op].slug}:build-http-request`,
     build: input => build(input, parseCustomConfigFromSnapshot(input.upstream)),
   });
 
 export const customPipelines = {
   alphaSearch: compose({
-    name: `custom:${UPSTREAM_OPS.alphaSearch.slug}`,
+    name: `custom:${PROTOCOL_OPS.alphaSearch.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.alphaSearch],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('alphaSearch', ({ model, payload, headers }, config) => ({
@@ -64,10 +64,10 @@ export const customPipelines = {
   }),
 
   openaiCompletions: compose({
-    name: `custom:${UPSTREAM_OPS.openaiCompletions.slug}`,
+    name: `custom:${PROTOCOL_OPS.openaiCompletions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiCompletions', ({ model, payload, headers }, config) => ({
@@ -83,10 +83,10 @@ export const customPipelines = {
   }),
 
   openaiChatCompletions: compose({
-    name: `custom:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
+    name: `custom:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiChatCompletions', ({ model, payload, headers }, config) => ({
@@ -102,10 +102,10 @@ export const customPipelines = {
   }),
 
   openaiResponses: compose({
-    name: `custom:${UPSTREAM_OPS.openaiResponses.slug}`,
+    name: `custom:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiResponses', ({ model, payload, headers }, config) => ({
@@ -121,10 +121,10 @@ export const customPipelines = {
   }),
 
   openaiResponsesCompact: compose({
-    name: `custom:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
+    name: `custom:${PROTOCOL_OPS.openaiResponsesCompact.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiResponsesCompact', ({ model, payload, headers }, config) => ({
@@ -140,10 +140,10 @@ export const customPipelines = {
   }),
 
   anthropicMessages: compose({
-    name: `custom:${UPSTREAM_OPS.anthropicMessages.slug}`,
+    name: `custom:${PROTOCOL_OPS.anthropicMessages.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('anthropicMessages', ({ model, payload, headers }, config) => ({
@@ -160,10 +160,10 @@ export const customPipelines = {
   }),
 
   anthropicMessagesCountTokens: compose({
-    name: `custom:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
+    name: `custom:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('anthropicMessagesCountTokens', ({ model, payload, headers }, config) => ({
@@ -180,10 +180,10 @@ export const customPipelines = {
   }),
 
   geminiGenerateContent: compose({
-    name: `custom:${UPSTREAM_OPS.geminiGenerateContent.slug}`,
+    name: `custom:${PROTOCOL_OPS.geminiGenerateContent.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       customNormalizeGeminiModelStage,
@@ -203,10 +203,10 @@ export const customPipelines = {
   }),
 
   geminiGenerateContentCountTokens: compose({
-    name: `custom:${UPSTREAM_OPS.geminiGenerateContentCountTokens.slug}`,
+    name: `custom:${PROTOCOL_OPS.geminiGenerateContentCountTokens.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       customNormalizeGeminiModelStage,
@@ -232,10 +232,10 @@ export const customPipelines = {
   }),
 
   openaiEmbeddings: compose({
-    name: `custom:${UPSTREAM_OPS.openaiEmbeddings.slug}`,
+    name: `custom:${PROTOCOL_OPS.openaiEmbeddings.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiEmbeddings', ({ model, payload, headers }, config) => ({
@@ -251,10 +251,10 @@ export const customPipelines = {
   }),
 
   openaiImagesGenerations: compose({
-    name: `custom:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
+    name: `custom:${PROTOCOL_OPS.openaiImagesGenerations.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiImagesGenerations', ({ model, payload, headers }, config) => ({
@@ -270,10 +270,10 @@ export const customPipelines = {
   }),
 
   openaiImagesEdits: compose({
-    name: `custom:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
+    name: `custom:${PROTOCOL_OPS.openaiImagesEdits.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiImagesEdits', ({ model, payload, headers }, config) => {
@@ -292,10 +292,10 @@ export const customPipelines = {
   }),
 
   openaiAudioTranscriptions: compose({
-    name: `custom:${UPSTREAM_OPS.openaiAudioTranscriptions.slug}`,
+    name: `custom:${PROTOCOL_OPS.openaiAudioTranscriptions.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('openaiAudioTranscriptions', ({ model, payload, headers }, config) => {
@@ -314,10 +314,10 @@ export const customPipelines = {
   }),
 
   rerank: compose({
-    name: `custom:${UPSTREAM_OPS.rerank.slug}`,
+    name: `custom:${PROTOCOL_OPS.rerank.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.rerank],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('rerank', ({ model, payload, headers }, config) => {
@@ -338,10 +338,10 @@ export const customPipelines = {
   }),
 
   decision: compose({
-    name: `custom:${UPSTREAM_OPS.decision.slug}`,
+    name: `custom:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: UPSTREAM_PIPELINE_RESPONSE,
+    response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
       buildCustomHttpRequest('decision', ({ model, payload, headers }, config) => {

@@ -109,7 +109,7 @@ export type CanonicalOpenAIResponsesInputItem =
   | OpenAIResponsesFunctionCallOutputItem
   | OpenAIResponsesCustomToolCallItem
   | OpenAIResponsesCustomToolCallOutputItem
-  | OpenAIResponsesInputReasoning
+  | OpenAIResponsesInputReasoningEx
   | OpenAIResponsesConfigurationUpdate
   | OpenAIResponsesItemReference
   | OpenAIResponsesInputWebSearchCall
@@ -119,12 +119,12 @@ export type CanonicalOpenAIResponsesInputItem =
   | OpenAIResponsesToolSearchCallItem
   | OpenAIResponsesToolSearchOutputItem
   | OpenAIResponsesInputAdditionalToolsItem
-  | OpenAIResponsesProgramItem
-  | OpenAIResponsesProgramOutputItem
-  | OpenAIResponsesInputAgentMessageItem
+  | OpenAIResponsesProgramItemEx
+  | OpenAIResponsesProgramOutputItemEx
+  | OpenAIResponsesInputAgentMessageItemEx
   | OpenAIResponsesInputMultiAgentCallItem
   | OpenAIResponsesInputMultiAgentCallOutputItem
-  | OpenAIResponsesCompactionItem
+  | OpenAIResponsesInputCompactionItemEx
   | OpenAIResponsesCompactionTriggerItem
   | OpenAIResponsesInputImageGenerationCall
   | OpenAIResponsesCodeInterpreterCallItem
@@ -221,9 +221,11 @@ export type OpenAIResponsesReasoningText = OpenWire<Official.ResponseReasoningIt
 // volunteers it, and round-trips verbatim so the next-turn signature check
 // passes.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#/components/schemas/ReasoningItemParam
-export type OpenAIResponsesInputReasoning = Omit<OpenWire<Official.ResponseReasoningItem>, 'id'> & CodexInternalChatMessageMetadata & WithOpaqueBlobAffinity<'encrypted_content'> & {
+export type OpenAIResponsesInputReasoning = Omit<OpenWire<Official.ResponseReasoningItem>, 'id'> & CodexInternalChatMessageMetadata & {
   id?: string | null;
 };
+
+export type OpenAIResponsesInputReasoningEx = OpenAIResponsesInputReasoning & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 export type OpenAIResponsesToolCaller = OpenWire<Official.ResponseFunctionToolCall.Direct | Official.ResponseFunctionToolCall.Program>;
 
@@ -345,8 +347,10 @@ export type OpenAIResponsesInputAdditionalToolsItem = Omit<OpenWire<Official.Res
   tools: OpenAIResponsesTool[];
 };
 
-export type OpenAIResponsesProgramItem = OpenWire<Official.ResponseInputItem.Program> & WithOpaqueBlobAffinity<'encrypted_content' | 'fingerprint'>;
-export type OpenAIResponsesProgramOutputItem = OpenWire<Official.ResponseInputItem.ProgramOutput> & WithOpaqueBlobAffinity<'encrypted_content'>;
+export type OpenAIResponsesProgramItem = OpenWire<Official.ResponseInputItem.Program>;
+export type OpenAIResponsesProgramItemEx = OpenAIResponsesProgramItem & WithOpaqueBlobAffinity<'encrypted_content' | 'fingerprint'>;
+export type OpenAIResponsesProgramOutputItem = OpenWire<Official.ResponseInputItem.ProgramOutput>;
+export type OpenAIResponsesProgramOutputItemEx = OpenAIResponsesProgramOutputItem & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 // Multi-agent items are official beta contracts. History replays an output agent
 // message as input, so input content admits both directions' parts. Codex also
@@ -361,12 +365,18 @@ type AnnotateOpenAIResponsesAgentMessageContent<TContent> =
     : TContent;
 type OpenAIResponsesOfficialAgentMessageScreenshot = Extract<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>;
 export type OpenAIResponsesAgentMessageContent =
-  | AnnotateOpenAIResponsesAgentMessageContent<Exclude<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>>
+  | Exclude<OpenAIResponsesOfficialAgentMessageContent, { type: 'computer_screenshot' }>
   | (Omit<OpenAIResponsesOfficialAgentMessageScreenshot, 'detail'> & { detail?: OpenAIResponsesOfficialAgentMessageScreenshot['detail'] })
   | OpenAIResponsesInputAudio;
 
+export type OpenAIResponsesAgentMessageContentEx = AnnotateOpenAIResponsesAgentMessageContent<OpenAIResponsesAgentMessageContent>;
+
 export type OpenAIResponsesInputAgentMessageItem = Omit<OpenWire<OfficialBeta.BetaResponseInputItem.AgentMessage>, 'content'> & CodexInternalChatMessageMetadata & {
   content: OpenAIResponsesAgentMessageContent[];
+};
+
+export type OpenAIResponsesInputAgentMessageItemEx = Omit<OpenAIResponsesInputAgentMessageItem, 'content'> & {
+  content: OpenAIResponsesAgentMessageContentEx[];
 };
 export type OpenAIResponsesInputMultiAgentCallItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCall>;
 export type OpenAIResponsesInputMultiAgentCallOutputItem = OpenWire<OfficialBeta.BetaResponseInputItem.MultiAgentCallOutput>;
@@ -374,7 +384,7 @@ export type OpenAIResponsesInputMultiAgentCallOutputItem = OpenWire<OfficialBeta
 // Codex also sends the compaction state under its alias and as a
 // context-compaction item whose encrypted content may be absent.
 // https://github.com/openai/codex/blob/24e236514bebcef874c2d38ce5df26164aa50ca4/codex-rs/protocol/src/models.rs#L1396-L1424
-export type OpenAIResponsesCompactionItem = Omit<OpenWire<Official.ResponseCompactionItemParam>, 'type' | 'encrypted_content'> & Pick<OpenWire<Official.ResponseCompactionItem>, 'created_by'> & CodexInternalChatMessageMetadata & WithOpaqueBlobAffinity<'encrypted_content'> & {
+export type OpenAIResponsesCompactionItem = Omit<OpenWire<Official.ResponseCompactionItemParam>, 'type' | 'encrypted_content'> & Pick<OpenWire<Official.ResponseCompactionItem>, 'created_by'> & CodexInternalChatMessageMetadata & {
   type: 'compaction' | 'compaction_summary' | 'context_compaction';
   encrypted_content?: string | null;
 };
@@ -384,6 +394,8 @@ export type OpenAIResponsesCompactionItem = Omit<OpenWire<Official.ResponseCompa
 export interface OpenAIResponsesCompactionItemEx extends OpenAIResponsesCompactionItem {
   metadata?: Record<string, unknown>;
 }
+
+export type OpenAIResponsesInputCompactionItemEx = OpenAIResponsesCompactionItemEx & WithOpaqueBlobAffinity<'encrypted_content'>;
 
 export type OpenAIResponsesCompactionTriggerItem = OpenWire<Official.ResponseInputItem.CompactionTrigger>;
 

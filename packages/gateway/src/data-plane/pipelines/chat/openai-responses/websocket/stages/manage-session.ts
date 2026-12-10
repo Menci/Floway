@@ -17,8 +17,8 @@ import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/open
 import type {
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const manageOpenAIResponsesWebSocketSessionStage = defineStep({
@@ -27,30 +27,30 @@ export const manageOpenAIResponsesWebSocketSessionStage = defineStep({
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
-      'openai-responses.responseId': optional<string>(),
-      'openai-responses.sessionId': optional<string>(),
+      'openaiResponses.responseId': optional<string>(),
+      'openaiResponses.sessionId': optional<string>(),
     },
-    consumes: ['openai-responses.responseId', 'openai-responses.sessionId'],
+    consumes: ['openaiResponses.responseId', 'openaiResponses.sessionId'],
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
     const {
-      'openai-responses.responseId': wsResponseId,
-      'openai-responses.sessionId': wsSessionId,
+      'openaiResponses.responseId': wsResponseId,
+      'openaiResponses.sessionId': wsSessionId,
       ...rest
     } = req;
     const originalPayload = req.payload;

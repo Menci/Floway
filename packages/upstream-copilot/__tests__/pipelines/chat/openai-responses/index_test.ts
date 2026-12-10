@@ -25,7 +25,7 @@ import {
   testFetcher,
   withMockedFetch,
 } from '@floway-dev/test-utils';
-import { UpstreamContractError, type UpstreamStreamError } from '@floway-dev/upstream';
+import { UpstreamContractError, type OperationStreamError } from '@floway-dev/upstream';
 
 const copilotSnapshot = () => stubUpstreamSnapshot({
   id: 'up_copilot_resp',
@@ -168,7 +168,7 @@ test('openaiResponses fuses whitespace-overflow guard and Item-ID Membrane (incl
     expect(refusalDone.item_id).toBe(added.item.id);
 
     // 2. Whitespace overflow emits in-band error event and discards remaining frames.
-    const events2: Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[] = [];
+    const events2: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [];
     await runPipeline(
       copilotOpenAIResponsesPipeline,
       { upstream: snapshot, model, payload: { input: [] } },

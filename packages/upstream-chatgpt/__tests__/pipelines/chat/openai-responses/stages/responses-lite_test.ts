@@ -30,9 +30,9 @@ import {
 } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+  type ProtocolOperationError,
+  type ProtocolResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const makeContext = (responsesLite: boolean): ChatGPTResponsesRequestContext => ({
@@ -84,11 +84,11 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
           name: 'test:emit-responses',
           request: { payload: required<CanonicalOpenAIResponsesPayload>() },
           response: {
-            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
           },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
-            const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(
+            const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(
               scope,
               () => (async function* () {
                 yield ok({ type: 'response.completed', response: baseResult });
@@ -155,11 +155,11 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
           name: 'test:emit-responses',
           request: { payload: required<CanonicalOpenAIResponsesPayload>() },
           response: {
-            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
           },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
-            const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(
+            const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(
               scope,
               () => (async function* () {
                 yield ok({ type: 'response.completed', response: baseResult });
@@ -206,7 +206,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
         defineTerminal({
           name: 'test:emit-error',
           response: {
-            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
           },
           execute: async () => ({
             response: err({

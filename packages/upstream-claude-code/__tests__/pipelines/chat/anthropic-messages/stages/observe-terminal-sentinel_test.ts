@@ -24,8 +24,8 @@ import {
   upstreamSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -69,7 +69,7 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
 const makeSentinelPipeline = (
   outcome: {
     'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>;
+    response: Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>;
   },
 ) =>
   compose({
@@ -86,7 +86,7 @@ const makeSentinelPipeline = (
         name: 'test:emit-response',
         response: {
           'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+          response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
         },
         execute: async () => outcome,
       }),

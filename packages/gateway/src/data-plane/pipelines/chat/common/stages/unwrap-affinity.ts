@@ -12,39 +12,39 @@ import {
   type Scope,
 } from '@floway-dev/pipeline';
 import {
-  UPSTREAM_OPS,
+  PROTOCOL_OPS,
   type HttpResponseHead,
   type HttpTransportFailure,
   type OperationErrorResponse,
-  type UpstreamOp,
-  type UpstreamOperationError,
-  type UpstreamOpMap,
-  type UpstreamProtocolError,
-  type UpstreamProtocolResponse,
+  type ProtocolOp,
+  type ProtocolOperationError,
+  type ProtocolOpMap,
+  type ProtocolError,
+  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export type AffinityUnwrapScope = Pick<Scope, 'signal'> & { readonly services: GatewayServices };
 
-export interface UnwrapAffinityStageOptions<Op extends UpstreamOp> {
+export interface UnwrapAffinityStageOptions<Op extends ProtocolOp> {
   readonly name?: string;
   readonly unwrap: (
-    payload: UpstreamOpMap[Op]['request']['payload'],
+    payload: ProtocolOpMap[Op]['request']['payload'],
     scope: AffinityUnwrapScope,
   ) =>
-    | Promise<AffinityUnwrapResult<UpstreamOpMap[Op]['request']['payload']>>
-    | AffinityUnwrapResult<UpstreamOpMap[Op]['request']['payload']>;
-  readonly routingUnavailableError: (message: string) => OperationErrorResponse<UpstreamProtocolError<Op>>;
+    | Promise<AffinityUnwrapResult<ProtocolOpMap[Op]['request']['payload']>>
+    | AffinityUnwrapResult<ProtocolOpMap[Op]['request']['payload']>;
+  readonly routingUnavailableError: (message: string) => OperationErrorResponse<ProtocolError<Op>>;
 }
 
 // Decodes client-carried opaque affinity blobs once per request, attaches
 // `[OPAQUE_BLOB_AFFINITY]` metadata directly onto Floway-owned carrier objects
 // in `payload`, and narrows/reorders `candidates` by compatibility preference
 // while leaving per-attempt payload projection to `project-affinity-ingress`.
-export const createUnwrapAffinityStage = <Op extends UpstreamOp>(
+export const createUnwrapAffinityStage = <Op extends ProtocolOp>(
   op: Op,
   options: UnwrapAffinityStageOptions<Op>,
 ) => {
-  const stageName = options.name ?? `gateway:${UPSTREAM_OPS[op].slug}:unwrap-affinity`;
+  const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:unwrap-affinity`;
 
   return defineStep({
     name: stageName,
@@ -52,16 +52,16 @@ export const createUnwrapAffinityStage = <Op extends UpstreamOp>(
     request: {
       needs: {
         candidates: required<readonly GatewayModelCandidate[]>(),
-        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
       },
       provides: {
         candidates: required<readonly GatewayModelCandidate[]>(),
-        payload: required<UpstreamOpMap[Op]['request']['payload']>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
       },
     },
     shortCircuit: {
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
+      response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
     },
     execute: async (req, scope) => {
       const unwrapped = await options.unwrap(req.payload, scope);

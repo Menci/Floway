@@ -1,8 +1,5 @@
 import type { GatewayServices } from '../../../../common/index.ts';
-import {
-  chatBodyResponseSlots,
-  chatTranslatedResponseEdge,
-} from '../../../common/index.ts';
+import { chatTranslatedResponseEdge } from '../../../common/index.ts';
 import {
   lowerCompactInputShims,
   runDecryptCompactionOutput,
@@ -23,6 +20,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
+  operationResponseSlots,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
@@ -35,15 +33,15 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload>(),
   },
-  shortCircuit: chatBodyResponseSlots<'openaiResponsesCompact'>(),
+  shortCircuit: operationResponseSlots<'openaiResponsesCompact'>(),
   to: {
     native: {
       request: {
         provides: { payload: required<CanonicalOpenAIResponsesPayload>() },
       },
       response: {
-        needs: chatBodyResponseSlots<'openaiResponsesCompact'>(),
-        provides: chatBodyResponseSlots<'openaiResponsesCompact'>(),
+        needs: operationResponseSlots<'openaiResponsesCompact'>(),
+        provides: operationResponseSlots<'openaiResponsesCompact'>(),
       },
     },
     generate: {

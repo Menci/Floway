@@ -16,12 +16,12 @@ import {
 } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
-  OpenAIChatCompletionsEncryptedReasoningDetail,
-  OpenAIChatCompletionsMessage,
+  OpenAIChatCompletionsEncryptedReasoningDetailEx,
+  OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 
-export type EncryptedReasoningDetail = OpenAIChatCompletionsEncryptedReasoningDetail;
+export type EncryptedReasoningDetail = OpenAIChatCompletionsEncryptedReasoningDetailEx;
 
 export const isEncryptedReasoningDetail = (value: unknown): value is EncryptedReasoningDetail => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -37,12 +37,11 @@ const REASONING_FIELDS = [
   'thinking_blocks',
 ] as const;
 
-const hasAssistantAffinityAnnotation = (message: OpenAIChatCompletionsMessage): boolean => {
+const hasAssistantAffinityAnnotation = (message: OpenAIChatCompletionsMessageEx): boolean => {
   if (message.role !== 'assistant') return false;
-  const assistant = message as OpenAIChatCompletionsAssistantMessageEx;
-  if (OPAQUE_BLOB_AFFINITY in assistant) return true;
-  if (!Array.isArray(assistant.reasoning_details)) return false;
-  return assistant.reasoning_details.some(detail =>
+  if (OPAQUE_BLOB_AFFINITY in message) return true;
+  if (!Array.isArray(message.reasoning_details)) return false;
+  return message.reasoning_details.some(detail =>
     isEncryptedReasoningDetail(detail) && OPAQUE_BLOB_AFFINITY in detail);
 };
 
@@ -59,14 +58,13 @@ export const unwrapOpenAIChatCompletionsAffinity = async (
 
   for (const [index, message] of payload.messages.entries()) {
     if (message.role !== 'assistant') continue;
-    const extensions = message as OpenAIChatCompletionsAssistantMessageEx;
-    const opaque = typeof extensions.reasoning_opaque === 'string'
-      ? await codec.unwrap(extensions.reasoning_opaque, 'openai-chat-completions.reasoning_opaque')
+    const opaque = typeof message.reasoning_opaque === 'string'
+      ? await codec.unwrap(message.reasoning_opaque, 'openai-chat-completions.reasoning_opaque')
       : undefined;
     if (opaque?.kind === 'owned') hasOwned = true;
     const details = new Map<number, DecodedAffinityBlob>();
-    if (Array.isArray(extensions.reasoning_details)) {
-      for (const [detailIndex, detail] of extensions.reasoning_details.entries()) {
+    if (Array.isArray(message.reasoning_details)) {
+      for (const [detailIndex, detail] of message.reasoning_details.entries()) {
         if (!isEncryptedReasoningDetail(detail)) continue;
         const decoded = await codec.unwrap(
           detail.data,
@@ -87,22 +85,21 @@ export const unwrapOpenAIChatCompletionsAffinity = async (
   }
 
   const locationsByMessage = new Map(locations.map(location => [location.index, location]));
-  const annotatedMessages = payload.messages.map((message, index): OpenAIChatCompletionsMessage => {
+  const annotatedMessages = payload.messages.map((message, index): OpenAIChatCompletionsMessageEx => {
     const location = locationsByMessage.get(index);
     if (location === undefined || message.role !== 'assistant') return message;
-    const assistant = message as OpenAIChatCompletionsAssistantMessageEx;
     const ownedOpaque = location.opaque?.kind === 'owned' ? location.opaque : undefined;
     const hasOwnedDetails = [...location.details.values()].some(blob => blob.kind === 'owned');
     if (ownedOpaque === undefined && !hasOwnedDetails) return message;
 
     const next: OpenAIChatCompletionsAssistantMessageEx = {
-      ...assistant,
+      ...message,
       ...(ownedOpaque !== undefined
         ? { [OPAQUE_BLOB_AFFINITY]: { reasoning_opaque: toOpaqueBlobAffinity(ownedOpaque) } }
         : {}),
     };
-    if (hasOwnedDetails && Array.isArray(assistant.reasoning_details)) {
-      next.reasoning_details = assistant.reasoning_details.map((detail, detailIndex) => {
+    if (hasOwnedDetails && Array.isArray(message.reasoning_details)) {
+      next.reasoning_details = message.reasoning_details.map((detail, detailIndex) => {
         const decoded = location.details.get(detailIndex);
         if (decoded?.kind !== 'owned' || !isEncryptedReasoningDetail(detail)) {
           return detail;
@@ -125,8 +122,8 @@ export const unwrapOpenAIChatCompletionsAffinity = async (
       const projections = [...detailProjections.values()];
       if (opaqueProjection !== undefined) projections.push(opaqueProjection);
       const dropsReasoning = projections.some(isIncompatibleAffinityProjection);
-      const message = payload.messages[index] as OpenAIChatCompletionsAssistantMessageEx;
-      const hasReasoning = REASONING_FIELDS.some(field => {
+      const message = payload.messages[index];
+      const hasReasoning = message?.role === 'assistant' && REASONING_FIELDS.some(field => {
         const value = message[field];
         return value != null && value !== '' && (!Array.isArray(value) || value.length > 0);
       });
@@ -156,17 +153,16 @@ export const projectOpenAIChatCompletionsAffinityIngress = (
 ): OpenAIChatCompletionsPayloadEx => {
   if (!payload.messages.some(hasAssistantAffinityAnnotation)) return payload;
 
-  const nextMessages = payload.messages.map((message): OpenAIChatCompletionsMessage => {
-    if (!hasAssistantAffinityAnnotation(message)) return message;
-    const assistant = message as OpenAIChatCompletionsAssistantMessageEx;
-    const opaqueAffinity = assistant[OPAQUE_BLOB_AFFINITY]?.reasoning_opaque;
+  const nextMessages = payload.messages.map((message): OpenAIChatCompletionsMessageEx => {
+    if (message.role !== 'assistant' || !hasAssistantAffinityAnnotation(message)) return message;
+    const opaqueAffinity = message[OPAQUE_BLOB_AFFINITY]?.reasoning_opaque;
     const opaqueAction = opaqueAffinity === undefined
       ? undefined
       : projectOpaqueBlobForTarget(opaqueAffinity, target);
 
     const detailActions = new Map<number, OpaqueBlobIngressAction>();
-    if (Array.isArray(assistant.reasoning_details)) {
-      for (const [detailIndex, detail] of assistant.reasoning_details.entries()) {
+    if (Array.isArray(message.reasoning_details)) {
+      for (const [detailIndex, detail] of message.reasoning_details.entries()) {
         if (!isEncryptedReasoningDetail(detail)) continue;
         const detailAffinity = detail[OPAQUE_BLOB_AFFINITY]?.data;
         if (detailAffinity !== undefined) {
@@ -177,7 +173,7 @@ export const projectOpenAIChatCompletionsAffinityIngress = (
 
     const actions: OpaqueBlobIngressAction[] = [...detailActions.values()];
     if (opaqueAction !== undefined) actions.push(opaqueAction);
-    const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...cleanAssistant } = assistant;
+    const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...cleanAssistant } = message;
 
     if (actions.some(isIncompatibleAffinityProjection)) {
       const cleaned: OpenAIChatCompletionsAssistantMessageEx = { ...cleanAssistant };
@@ -193,8 +189,8 @@ export const projectOpenAIChatCompletionsAffinityIngress = (
       delete next.reasoning_opaque;
     }
 
-    if (detailActions.size > 0 && Array.isArray(assistant.reasoning_details)) {
-      const reasoningDetails = assistant.reasoning_details.flatMap((detail, detailIndex) => {
+    if (detailActions.size > 0 && Array.isArray(message.reasoning_details)) {
+      const reasoningDetails = message.reasoning_details.flatMap((detail, detailIndex) => {
         const action = detailActions.get(detailIndex);
         if (action === undefined) return [detail];
         if (!isEncryptedReasoningDetail(detail)) {

@@ -24,9 +24,9 @@ import {
 import {
   hasFlag,
   type UpstreamModel,
-  type UpstreamOperationError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+  type ProtocolOperationError,
+  type ProtocolResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 export const shapeOpenAIChatCompletionsEgressStage = defineStep({
@@ -43,10 +43,10 @@ export const shapeOpenAIChatCompletionsEgressStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
     },
   },
   execute: async (req, scope) => {
@@ -63,7 +63,7 @@ export const shapeOpenAIChatCompletionsEgressStage = defineStep({
     const res = await scope.next(payload === req.payload ? req : { ...req, payload });
     if (!isDeepSeek || !res.response.ok) return res;
 
-    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {

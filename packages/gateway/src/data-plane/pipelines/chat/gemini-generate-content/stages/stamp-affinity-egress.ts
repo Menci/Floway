@@ -29,10 +29,10 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type {
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 interface GeminiGenerateContentCandidateWithParts extends WireCandidate {
@@ -57,10 +57,10 @@ interface GeminiGenerateContentResult extends Omit<WireResult, 'candidates'> {
 // https://github.com/googleapis/go-genai/blob/dc282483e1a68eaeb64faa9fa9877dd4a7ad1887/chats.go#L49-L75
 export const wrapGeminiGenerateContentAffinityEgress = <S>(
   scope: StageScope<S>,
-  source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
+  source: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>,
   options: AffinityEgressOptions,
-): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+): Stream<GeminiGenerateContentStreamEvent, OperationStreamError> =>
+  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
     const anchoredCandidates = new Set<number>();
     const suppressedEvents = new WeakSet<GeminiGenerateContentResult>();
     let pending: GeminiGenerateContentResult | undefined;
@@ -486,10 +486,10 @@ export const stampGeminiGenerateContentAffinityEgressStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
     },
     provides: {
-      response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
     },
   },
   execute: async (req, scope) => {

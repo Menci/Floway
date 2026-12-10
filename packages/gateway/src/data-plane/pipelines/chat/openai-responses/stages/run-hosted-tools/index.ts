@@ -4,8 +4,8 @@ import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
 import {
-  isAbortedUpstreamStreamError,
-  upstreamStreamErrorToError,
+  isAbortedOperationStreamError,
+  operationStreamErrorToError,
   type GatewayCoreOutput,
   type GatewayServices,
 } from '../../../../common/index.ts';
@@ -67,10 +67,10 @@ import type {
   OperationError,
   OperationErrorResponse,
   UpstreamModel,
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+  ProtocolOperationError,
+  ProtocolResponse,
   UpstreamSnapshot,
-  UpstreamStreamError,
+  OperationStreamError,
 } from '@floway-dev/upstream';
 
 export interface HostedToolsSubRequestEntries {
@@ -232,7 +232,7 @@ type UpstreamTerminal =
   | { readonly kind: 'failed'; readonly response: OpenAIResponsesResultEx }
   | { readonly kind: 'incomplete'; readonly response: OpenAIResponsesResultEx }
   | { readonly kind: 'error'; readonly event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> }
-  | { readonly kind: 'stream-error'; readonly error: UpstreamStreamError }
+  | { readonly kind: 'stream-error'; readonly error: OperationStreamError }
   | { readonly kind: 'bare-error-pre-shell'; readonly error: OpenAIResponsesErrorEx };
 
 interface TurnSummary {
@@ -571,7 +571,7 @@ const stampServerToolEvent = (
   outputIndex: number,
   itemId: string,
   event: HostedToolLifecycleEvent,
-): Result<OpenAIResponsesStreamEventEx, UpstreamStreamError> => ok({
+): Result<OpenAIResponsesStreamEventEx, OperationStreamError> => ok({
   ...event,
   output_index: outputIndex,
   item_id: itemId,
@@ -585,7 +585,7 @@ const serverToolStartFrames = (
   merge: MergeState,
   outputIndex: number,
   slot: HostedToolResultSlot,
-): Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[] => [
+): Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] => [
   ok({
     type: 'response.output_item.added',
     output_index: outputIndex,
@@ -600,9 +600,9 @@ const serverToolEndFrames = (
   outputIndex: number,
   slot: HostedToolResultSlot,
   result: HostedToolSlotResult,
-): Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[] => {
+): Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] => {
   const doneItem = attachServerToolItemId(result.item, slot.id);
-  const frames: Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[] = [
+  const frames: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [
     ...result.endEvents.map(event => stampServerToolEvent(merge, outputIndex, slot.id, event)),
     ok({
       type: 'response.output_item.done',
@@ -716,16 +716,16 @@ const expandServerToolHistory = async (
   return result;
 };
 
-const abortedStreamErrorFromSignal = (signal: AbortSignal): UpstreamStreamError =>
+const abortedStreamErrorFromSignal = (signal: AbortSignal): OperationStreamError =>
   (signal.reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason: signal.reason });
 
 const deferHostedCallBatch = async function* (
-  reader: StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  reader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>,
   dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
-): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
   let deferring = false;
   const deferredIndexes = new Set<number>();
-  const pending = new Map<number, Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[]>();
+  const pending = new Map<number, Result<OpenAIResponsesStreamEventEx, OperationStreamError>[]>();
 
   try {
     for await (const item of reader) {
@@ -766,7 +766,7 @@ const deferHostedCallBatch = async function* (
 };
 
 const consumeTurnStreaming = async function* (args: {
-  readonly reader: StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
+  readonly reader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>;
   readonly merge: MergeState;
   readonly isFirstTurn: boolean;
   readonly dispatchers: ReadonlyMap<string, HostedToolDispatcher>;
@@ -774,7 +774,7 @@ const consumeTurnStreaming = async function* (args: {
   readonly active: readonly ActiveHostedTool[];
   readonly currentInput: readonly CanonicalOpenAIResponsesInputItem[];
   readonly producerCtx: HostedToolProducerContext;
-}): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>, TurnSummary> {
+}): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>, TurnSummary> {
   const { reader, merge, isFirstTurn, dispatchers, loopState, active, currentInput, producerCtx } = args;
   const dispatchedSlots: DispatchedHostedToolSlot[] = [];
   let sawServerToolCall = false;
@@ -799,7 +799,7 @@ const consumeTurnStreaming = async function* (args: {
     return merge.lastSeenModel;
   };
 
-  const stamp = (event: OpenAIResponsesStreamEventEx): Result<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
+  const stamp = (event: OpenAIResponsesStreamEventEx): Result<OpenAIResponsesStreamEventEx, OperationStreamError> =>
     ok({
       ...event,
       sequence_number: merge.sequenceNumber++,
@@ -1128,7 +1128,7 @@ const synthesizeTerminalEnvelope = (
   state: MergeState,
   kind: SynthesizedTerminal,
   active: readonly ActiveHostedTool[],
-): Result<OpenAIResponsesStreamEventEx, UpstreamStreamError> => {
+): Result<OpenAIResponsesStreamEventEx, OperationStreamError> => {
   if (state.lastSeenModel === null) {
     throw new Error('Server-tool shim cannot synthesize an OpenAI Responses terminal envelope before upstream `response.created` reports a model.');
   }
@@ -1167,7 +1167,7 @@ async function* materializeServerToolItems(
   dispatchedSlots: readonly DispatchedHostedToolSlot[],
   merge: MergeState,
   codec: SidecarCodec,
-): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>, boolean> {
+): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>, boolean> {
   for (const { intercepted, slot, outputIndex, carrierIndex, carrierId } of dispatchedSlots) {
     const lifecycle = slot.run();
     let step = await lifecycle.next();
@@ -1176,7 +1176,7 @@ async function* materializeServerToolItems(
       step = await lifecycle.next();
     }
     if ('aborted' in step.value) {
-      const abortedErr: UpstreamStreamError = step.value.reason === undefined
+      const abortedErr: OperationStreamError = step.value.reason === undefined
         ? { kind: 'aborted' }
         : { kind: 'aborted', reason: step.value.reason };
       yield err(abortedErr);
@@ -1353,16 +1353,16 @@ export const createRunOpenAIResponsesHostedToolsStage = () => {
     },
     response: {
       needs: {
-        response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+        response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       },
       provides: {
-        response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+        response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
       },
     },
     shortCircuit: {
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
     },
     execute: async (req, scope) => {
       const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
@@ -1396,8 +1396,8 @@ export const createRunOpenAIResponsesHostedToolsStage = () => {
         : undefined;
 
       const wrappedStream = transformStream(scope, firstStream, (turn1Reader, producer) =>
-        (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
-          const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>>([turn1Reader]);
+        (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+          const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>>([turn1Reader]);
           const activeCalls = new Set<Promise<unknown>>();
 
           const trackCall = <T>(call: Promise<T>): Promise<T> => {
@@ -1450,7 +1450,7 @@ export const createRunOpenAIResponsesHostedToolsStage = () => {
           };
 
           let currentPayload = turn1Payload;
-          let currentReader: StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError> | null = turn1Reader;
+          let currentReader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError> | null = turn1Reader;
           let currentNextCall: Promise<unknown> | null = null;
           let isFirstTurn = true;
 
@@ -1484,11 +1484,11 @@ export const createRunOpenAIResponsesHostedToolsStage = () => {
 
               if (turn.terminalStatus.kind === 'stream-error') {
                 const streamErr = turn.terminalStatus.error;
-                if (isAbortedUpstreamStreamError(streamErr) || producer.signal.aborted || merge.lastSeenModel === null) {
+                if (isAbortedOperationStreamError(streamErr) || producer.signal.aborted || merge.lastSeenModel === null) {
                   yield err(streamErr);
                   return;
                 }
-                const errObj = upstreamStreamErrorToError(streamErr);
+                const errObj = operationStreamErrorToError(streamErr);
                 const failure: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
                   type: 'error',
                   code: 'server_error',
@@ -1617,7 +1617,7 @@ export const createRunOpenAIResponsesHostedToolsStage = () => {
                 currentNextCall = null;
                 const opError = nextRes.response.error;
                 if (opError.kind === 'aborted') {
-                  const abortedErr: UpstreamStreamError = opError.reason === undefined
+                  const abortedErr: OperationStreamError = opError.reason === undefined
                     ? { kind: 'aborted' }
                     : { kind: 'aborted', reason: opError.reason };
                   yield err(abortedErr);
