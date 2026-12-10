@@ -58,12 +58,12 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
           nested: required<Result<{ readonly stream: Stream<string, never> }, string>>(),
         },
         execute: async (_req, scope) => {
-          const directStream = createStream<Result<string, never>>(scope, () => (async function* () {
+          const directStream = createStream(scope, async function* () {
             yield ok('direct-item');
-          })());
-          const nestedStream = createStream<Result<string, never>>(scope, () => (async function* () {
+          });
+          const nestedStream = createStream(scope, async function* () {
             yield ok('nested-item');
-          })());
+          });
           return {
             direct: ok(directStream),
             nested: ok({ stream: nestedStream }),
@@ -90,12 +90,12 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
           nested: required<Result<{ readonly stream: Stream<string, never> }, string>>(),
         },
         execute: async (_req, scope) => {
-          const directStream = createStream<Result<string, never>>(scope, () => (async function* () {
+          const directStream = createStream(scope, async function* () {
             yield ok('direct-item');
-          })());
-          const nestedStream = createStream<Result<string, never>>(scope, () => (async function* () {
+          });
+          const nestedStream = createStream(scope, async function* () {
             yield ok('nested-item');
-          })());
+          });
           return {
             direct: carryResources(ok(directStream), directStream),
             nested: carryResources(ok({ stream: nestedStream }), nestedStream),

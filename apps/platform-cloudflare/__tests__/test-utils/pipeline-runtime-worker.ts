@@ -159,6 +159,7 @@ export const subjectWorker = {
       const call = host.run(flightEntry, { key, mode, useDetach }, { upstream: env.UPSTREAM });
       try {
         const result = await call;
+        assert.equal(Object.isFrozen(result), true, 'expected assertions mode active inside workerd test');
         return Response.json({
           ...result,
           inFlightAfter: registry.inFlightSize(),

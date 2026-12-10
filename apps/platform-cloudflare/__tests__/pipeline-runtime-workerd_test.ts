@@ -25,6 +25,7 @@ test('OAuth single-flight detach/timeout and per-request WeakMap bindings hold a
       '--bundle',
       '--format=esm',
       '--platform=node',
+      `--banner:js=globalThis.process.env.VITEST = ${JSON.stringify(process.env.VITEST ?? '')};`,
       `--outfile=${join(directory, 'worker.js')}`,
     ]);
 

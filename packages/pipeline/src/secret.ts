@@ -14,20 +14,10 @@ export interface Secret<out T> {
   [Symbol.toPrimitive](): string;
 }
 
-let readSecretValue!: <T>(value: SecretImpl<T>) => T;
-let hasSecretField!: (value: object) => boolean;
-
-class SecretImpl<out T> implements Secret<T> {
+class SecretHandle<out T> implements Secret<T> {
   declare readonly [SECRET_BRAND]: () => T;
-  readonly #value: T;
 
-  static {
-    readSecretValue = <T>(instance: SecretImpl<T>): T => instance.#value;
-    hasSecretField = (value: object): boolean => #value in value;
-  }
-
-  constructor(value: T) {
-    this.#value = value;
+  constructor() {
     Object.freeze(this);
   }
 
@@ -48,16 +38,21 @@ class SecretImpl<out T> implements Secret<T> {
   }
 }
 
-const isSecretImpl = <T = unknown>(value: unknown): value is SecretImpl<T> =>
-  typeof value === 'object' && value !== null && hasSecretField(value);
+const secretValues = new WeakMap<object, unknown>();
 
-export const secret = <T>(value: T): Secret<T> => new SecretImpl(value);
+export const secret = <T>(value: T): Secret<T> => {
+  const handle = new SecretHandle<T>();
+  secretValues.set(handle, value);
+  return handle;
+};
 
 export const isSecret = (value: unknown): value is Secret<unknown> =>
-  isSecretImpl(value);
+  typeof value === 'object' && value !== null && secretValues.has(value);
 
 export function unwrapSecret<T>(value: Secret<T>): T;
 export function unwrapSecret<T>(value: T | Secret<T>): T;
 export function unwrapSecret(value: unknown): unknown {
-  return isSecretImpl(value) ? readSecretValue(value) : value;
+  return typeof value === 'object' && value !== null && secretValues.has(value)
+    ? secretValues.get(value)
+    : value;
 }

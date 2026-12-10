@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   compile,
+  createHostScope,
   createStream,
   defineBranch,
   defineSpace,
@@ -13,8 +14,8 @@ import {
   required,
   transformStream,
 } from '../src/index.ts';
-import type { Result, Stream } from '../src/index.ts';
-import { createHostScope, isResource, type BackgroundErrorSource } from '@floway-dev/pipeline-core';
+import type { BackgroundErrorSource, Result, Stream } from '../src/index.ts';
+import { isResource } from '@floway-dev/pipeline-core';
 
 describe('Floway Stream and StreamReader semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
@@ -87,7 +88,7 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     // 1. Early discard returns scalar while background drain pulls the remaining frames and runs finally.
     const bg: Promise<unknown>[] = [];
-    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
+    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
     const call1 = host1.run(compiled, { mode: 'early-discard' }, {});
     expect(await call1).toEqual({ text: 'AB' });
     host1.cancel(call1);
@@ -98,7 +99,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     expect(sourceYieldedAfterLimit).toBe(2);
 
     // 2. Live stream panic converts directly into a stage panic.
-    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call2 = host2.run(compiled, { mode: 'live-panic' }, {});
     await expect(call2).rejects.toBe(livePanic);
     host2.cancel(call2);
@@ -183,7 +184,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     }));
 
     // 1. Clean 2-round fold.
-    const hostOk = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const hostOk = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const callOk = hostOk.run(compiled, { round: 1, mode: 'ok' }, {});
     const resOk = await callOk;
     const chunks: string[] = [];
@@ -195,7 +196,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     expect(chunks).toEqual(['r1-part', 'r2-final']);
 
     // 2. Round-2 child panic propagates as a stream panic.
-    const hostPanic = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const hostPanic = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const callPanic = hostPanic.run(compiled, { round: 1, mode: 'round2-panic' }, {});
     const resPanic = await callPanic;
     const readerPanic = hostPanic.open(resPanic.stream);
@@ -206,7 +207,7 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     // 3. Forgetting to cancel producer child call triggers leak panic at stream completion.
     const bgLeak: Promise<unknown>[] = [];
-    const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgLeak.push(p); }, assertions: true });
+    const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgLeak.push(p); } });
     const callLeak = hostLeak.run(compiled, { round: 1, mode: 'forget-cancel' }, {});
     const resLeak = await callLeak;
     const readerLeak = hostLeak.open(resLeak.stream);
@@ -264,7 +265,7 @@ describe('Floway Stream and StreamReader semantics', () => {
       stages: [branchProducer.to({ target: targetPipe })],
     }));
 
-    const hostBranch = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const hostBranch = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const callBranch = hostBranch.run(branchProducerCompiled, { seed: 'A' }, {});
     const resBranch = await callBranch;
     const branchChunks: string[] = [];
@@ -353,7 +354,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     }));
 
     const bg: Promise<unknown>[] = [];
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
     const call = host.run(compiled, {}, {});
     const res = await call;
 
@@ -416,7 +417,6 @@ describe('Floway Stream and StreamReader semantics', () => {
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
-      assertions: true,
       onBackgroundError: (error, source) => { bgErrors.push({ error, source }); },
     });
 
@@ -460,7 +460,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const compiled = compile(space.compose('queued-reads', { request: {}, response: { stream: required }, stages: [source] }));
 
     const bg: Promise<unknown>[] = [];
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
     const call = host.run(compiled, {}, {});
     const { stream } = await call;
     const reader = host.open(stream);
@@ -509,7 +509,6 @@ describe('Floway Stream and StreamReader semantics', () => {
     const hostPanic = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgPanic.push(p); },
-      assertions: true,
       onBackgroundError: error => { bgErrorsPanic.push(error); },
     });
     const callPanic = hostPanic.run(panicCompiled, {}, {});
@@ -544,7 +543,7 @@ describe('Floway Stream and StreamReader semantics', () => {
       })],
     }));
 
-    const hostTwo = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const hostTwo = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const callTwo = hostTwo.run(twoCompiled, {}, {});
     const { stream: twoStream } = await callTwo;
     const twoReader = hostTwo.open(twoStream);
@@ -628,7 +627,7 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     for (const [mode, pattern] of cases) {
       const bg: Promise<unknown>[] = [];
-      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
+      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
       const call = host.run(compiled, { mode }, {});
       await expect(call).rejects.toThrow(pattern);
       host.cancel(call);
@@ -688,7 +687,7 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     // 1. Abnormal stage exit: cleanupScopeAbnormalExit aborts child call before discarding owned stream.
     const throwBg: Promise<unknown>[] = [];
-    const throwHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { throwBg.push(p); }, assertions: true });
+    const throwHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { throwBg.push(p); } });
     const throwCall = throwHost.run(compiled, { mode: 'throw' }, {});
     await expect(throwCall).rejects.toBe(boom);
     throwHost.cancel(throwCall);
@@ -705,7 +704,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     leafFinallyRan = false;
 
     const cancelBg: Promise<unknown>[] = [];
-    const cancelHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { cancelBg.push(p); }, assertions: true });
+    const cancelHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { cancelBg.push(p); } });
     const cancelCall = cancelHost.run(compiled, { mode: 'host-cancel' }, {});
     await cancelCall;
     cancelHost.cancel(cancelCall);

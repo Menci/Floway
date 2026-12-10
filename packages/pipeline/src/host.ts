@@ -18,22 +18,23 @@ const BACKGROUND_ERROR_LABELS: Readonly<Record<BackgroundErrorSource, string>> =
 
 // Enables assertions automatically under Vitest so tests fail fast on custody
 // and immutability violations while production runs execute at full speed.
-export type HostScopeOptions = Omit<CoreHostScopeOptions, 'assertions' | 'onBackgroundError'>;
+export type HostScopeOptions = Omit<CoreHostScopeOptions, 'assertions'>;
 
 export const createHostScope = (options: HostScopeOptions): HostScope => {
   const sink = redactLogSink(options.onLog ?? defaultLogSink);
+  const onBackgroundError = options.onBackgroundError ?? ((error, source) => {
+    sink({
+      level: 'error',
+      stage: 'pipeline:host',
+      message: `Background ${BACKGROUND_ERROR_LABELS[source]} failed`,
+      error,
+    });
+  });
   return createCoreHostScope({
     signal: options.signal,
     waitUntil: options.waitUntil,
     assertions: isVitestEnv(),
     onLog: sink,
-    onBackgroundError: (error, source) => {
-      sink({
-        level: 'error',
-        stage: 'pipeline:host',
-        message: `Background ${BACKGROUND_ERROR_LABELS[source]} failed`,
-        error,
-      });
-    },
+    onBackgroundError,
   });
 };

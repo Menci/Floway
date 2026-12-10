@@ -30,6 +30,7 @@ export {
   service,
 } from '@floway-dev/pipeline-core';
 export type {
+  BackgroundErrorSource,
   CompiledPipeline,
   HostScope,
   KeySpec,
