@@ -5,6 +5,7 @@ import {
 } from './lib/encode-http.ts';
 import { openaiCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAICompletionsHttpStage } from './stages/encode-http.ts';
+import { forceOpenAICompletionsStreamUsageStage } from './stages/force-stream-usage.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
   buildUpstreamTargetsForOp,
@@ -19,7 +20,6 @@ import {
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../../common/index.ts';
-import { openaiStreamUsageSpace } from '../common/index.ts';
 import {
   compile,
   compose,
@@ -44,7 +44,7 @@ export const createOpenAICompletionsEntries = (
 ): OpenAICompletionsEntries => ({
   generate: compile(compose({
     name: 'gateway:openai-completions',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions, openaiStreamUsageSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -62,6 +62,7 @@ export const createOpenAICompletionsEntries = (
         isInBandError: isOpenAICompletionsErrorEvent,
         usage: openaiCompletionsUsageOptions,
       }),
+      forceOpenAICompletionsStreamUsageStage,
       createDispatchUpstreamStage('openaiCompletions').to(
         buildUpstreamTargetsForOp(deps.plugins, 'openaiCompletions'),
       ),

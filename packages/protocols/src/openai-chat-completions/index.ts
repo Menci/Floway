@@ -1,4 +1,8 @@
 import type * as Official from './sdk.ts';
+import type {
+  OPAQUE_BLOB_AFFINITY,
+  OpaqueBlobAffinitySlots,
+} from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
 // Request, response and chunk shapes follow the official Chat Completions wire contracts.
@@ -59,8 +63,15 @@ export type OpenAIChatCompletionsRefusalPart = OpenWire<Official.ChatCompletionC
 export type OpenAIChatCompletionsUserContentPart = OpenAIChatCompletionsTextPart | OpenAIChatCompletionsImagePart | OpenAIChatCompletionsInputAudioPart | OpenAIChatCompletionsFilePart;
 export type OpenAIChatCompletionsAssistantContentPart = OpenAIChatCompletionsTextPart | OpenAIChatCompletionsRefusalPart;
 
+export interface OpenAIChatCompletionsEncryptedReasoningDetail extends Record<string, unknown> {
+  readonly [OPAQUE_BLOB_AFFINITY]?: OpaqueBlobAffinitySlots<'data'>;
+  type: 'reasoning.encrypted';
+  data: string;
+}
+
 // Provider extension types belong only at the assistant boundary.
 export interface OpenAIChatCompletionsAssistantExtensions {
+  readonly [OPAQUE_BLOB_AFFINITY]?: OpaqueBlobAffinitySlots<'reasoning_opaque'>;
   // Copilot: https://github.com/microsoft/vscode/blob/3d5764c14dea123b0fd50fb61788328c33c076b8/extensions/copilot/src/platform/thinking/common/thinking.ts#L6-L33
   reasoning_text?: string | null;
   reasoning_opaque?: string | null;

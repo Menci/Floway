@@ -188,8 +188,8 @@ export const wrapOpenAIChatCompletionsAffinityEgress = <S>(
     }
   })());
 
-export const applyOpenAIChatCompletionsAffinityEgressStage = defineStep({
-  name: 'gateway:openai-chat-completions:apply-affinity-egress',
+export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
+  name: 'gateway:openai-chat-completions:stamp-affinity-egress',
   services: service<GatewayServices>(),
   request: {
     needs: {

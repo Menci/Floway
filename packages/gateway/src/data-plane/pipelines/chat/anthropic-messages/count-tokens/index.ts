@@ -6,10 +6,10 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunChatFailoverStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -18,11 +18,14 @@ import {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  chatAttemptTargetsSpaces,
-  createResolveAffinityStage,
+  createProjectAffinityIngressStage,
+  createUnwrapAffinityStage,
 } from '../../common/index.ts';
 import { shapeGeminiGenerateContentEgressStage } from '../../gemini-generate-content/stages/shape-egress.ts';
-import { analyzeAnthropicMessagesAffinity } from '../lib/affinity.ts';
+import {
+  projectAnthropicMessagesAffinityIngress,
+  unwrapAnthropicMessagesAffinity,
+} from '../lib/affinity.ts';
 import { anthropicMessagesCountTokensTarget } from '../lib/count-tokens.ts';
 import {
   anthropicMessagesMissingModelError,
@@ -80,11 +83,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
 
   return compile(compose({
     name: 'gateway:anthropic-messages-count-tokens',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.anthropicMessagesCountTokens,
-      chatAttemptTargetsSpaces.anthropicMessagesCountTokens,
-    ],
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -96,11 +95,14 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
         missingModelError: anthropicMessagesMissingModelError,
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages/count_tokens'),
       }),
-      createResolveAffinityStage('anthropicMessagesCountTokens', {
-        analyze: (payload, scope) => analyzeAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
+      createUnwrapAffinityStage('anthropicMessagesCountTokens', {
+        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
-      createRunChatFailoverStage('anthropicMessagesCountTokens'),
+      runFailoverStage,
+      createProjectAffinityIngressStage('anthropicMessagesCountTokens', {
+        project: projectAnthropicMessagesAffinityIngress,
+      }),
       routeAnthropicMessagesCountTokensTargetStage.to({
         self: nativeEgress,
         geminiGenerateContent: translatedGeminiEgress,

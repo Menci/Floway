@@ -24,7 +24,10 @@ import {
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
-import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
+import {
+  isOpenAICompletionsErrorEvent,
+  type OpenAICompletionsPayload,
+} from '@floway-dev/protocols/openai-completions';
 import type {
   HttpResponseBody,
   HttpResponseHead,
@@ -49,8 +52,7 @@ export const encodeOpenAICompletionsHttpStage = defineStep({
   name: 'gateway:openai-completions:encode-http',
   services: service<GatewayServices>(),
   request: {
-    needs: { includeUsageChunk: required<boolean>() },
-    consumes: ['includeUsageChunk'],
+    needs: { payload: required<OpenAICompletionsPayload>() },
   },
   response: {
     needs: {
@@ -64,8 +66,9 @@ export const encodeOpenAICompletionsHttpStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const { includeUsageChunk, ...nextReq } = req;
-    const res = await scope.next(nextReq);
+    const streamOptions = req.payload.stream_options as { include_usage?: unknown } | null | undefined;
+    const includeUsageChunk = streamOptions?.include_usage === true;
+    const res = await scope.next(req);
     const { response, 'outbound.http.head': headResult, ...restRes } = res;
 
     if (!response.ok) {

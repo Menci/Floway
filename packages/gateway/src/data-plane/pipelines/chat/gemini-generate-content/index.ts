@@ -1,5 +1,8 @@
 import { createGeminiGenerateContentCountTokensPipeline } from './count-tokens/index.ts';
-import { analyzeGeminiGenerateContentAffinity } from './lib/affinity.ts';
+import {
+  projectGeminiGenerateContentAffinityIngress,
+  unwrapGeminiGenerateContentAffinity,
+} from './lib/affinity.ts';
 import {
   geminiGenerateContentMissingModelError,
   geminiGenerateContentPanicResponse,
@@ -11,22 +14,22 @@ import {
   createGeminiGenerateContentStreamCompletenessTracker,
   geminiGenerateContentUsageOptions,
 } from './lib/usage.ts';
-import { applyGeminiGenerateContentAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { encodeGeminiGenerateContentHttpStage } from './stages/encode-http.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentBodyStage } from './stages/route-body.ts';
 import { shapeGeminiGenerateContentBodyStage } from './stages/shape-body.ts';
 import { shapeGeminiGenerateContentEgressStage } from './stages/shape-egress.ts';
+import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunChatFailoverStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -34,9 +37,9 @@ import {
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  chatAttemptTargetsSpaces,
   createEnforceStreamCompletenessStage,
-  createResolveAffinityStage,
+  createProjectAffinityIngressStage,
+  createUnwrapAffinityStage,
   isGeminiGenerateContentFirstOutputToken,
   type ChatBodyDeps,
   type ChatBodyPipeline,
@@ -112,11 +115,7 @@ export const createGeminiGenerateContentEntries = (
 ): GeminiGenerateContentEntries => {
   const generatePipeline = compose({
     name: 'gateway:gemini-generate-content',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.geminiGenerateContent,
-      chatAttemptTargetsSpaces.geminiGenerateContent,
-    ],
+    spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -128,12 +127,15 @@ export const createGeminiGenerateContentEntries = (
         missingModelError: geminiGenerateContentMissingModelError,
         unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
       }),
-      createResolveAffinityStage('geminiGenerateContent', {
-        analyze: (payload, scope) => analyzeGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
+      createUnwrapAffinityStage('geminiGenerateContent', {
+        unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
         routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
       }),
-      createRunChatFailoverStage('geminiGenerateContent'),
-      applyGeminiGenerateContentAffinityEgressStage,
+      runFailoverStage,
+      createProjectAffinityIngressStage('geminiGenerateContent', {
+        project: projectGeminiGenerateContentAffinityIngress,
+      }),
+      stampGeminiGenerateContentAffinityEgressStage,
       ...createGeminiGenerateContentBodyStages(deps),
     ],
   });

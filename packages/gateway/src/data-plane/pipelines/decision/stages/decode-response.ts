@@ -1,7 +1,13 @@
 import type { TokenUsage } from '../../../../repo/types.ts';
 import { toInternalDebugError } from '../../../shared/internal-error.ts';
+import type { TelemetryModelIdentity } from '../../../shared/telemetry/types.ts';
 import { tokenUsage } from '../../../shared/telemetry/usage.ts';
-import type { DecisionUsage } from '../space.ts';
+import {
+  requestOnlyUsageEntry,
+  telemetryIdentity,
+  usageEntryFromTokenUsage,
+  type UsageEntry,
+} from '../../common/index.ts';
 import {
   defineStep,
   err,
@@ -27,6 +33,7 @@ import type {
   UpstreamModel,
   UpstreamOperationError,
   UpstreamProtocolResponse,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Decision models bill disjoint input and prompt-caching tokens; output tokens
@@ -45,17 +52,27 @@ const decisionTokenUsage = (usage: ProtocolDecisionUsage): TokenUsage | null => 
   });
 };
 
+const decisionUsageEntries = (
+  identity: TelemetryModelIdentity,
+  tokens: TokenUsage | null,
+): readonly UsageEntry[] => [
+  tokens === null
+    ? requestOnlyUsageEntry(identity)
+    : usageEntryFromTokenUsage(identity, tokens),
+];
+
 // Inspects buffered upstream responses (parsed with raw-number preservation)
 // so cross-dialect renders emit probability tokens unchanged. Usage validation
 // (including inclusive prompt-caching bounds) runs before same-protocol pass-
 // through so invalid upstream usage becomes an ordinary 502 error. Cross-
-// dialect parse/render failures also become 502 upstream errors while
-// preserving any already-parsed valid usage for billing.
+// dialect parse/render failures also become 502 upstream errors while emitting
+// any already-parsed valid usage for billing.
 export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
   defineStep({
     name: `gateway:decision:${sourceProtocol}:decode-response`,
     request: {
       needs: {
+        upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
       },
     },
@@ -67,7 +84,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
       provides: {
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
         response: required<Result<UpstreamProtocolResponse<'decision'>, UpstreamOperationError<'decision'>>>(),
-        decisionUsage: optional<DecisionUsage>(),
+        usageEntries: optional<readonly UsageEntry[]>(),
       },
     },
     execute: async (req, scope) => {
@@ -84,6 +101,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         throw new Error(`Decision model ${req.model.id} has no outbound target`);
       }
 
+      const identity = telemetryIdentity(req.upstream, req.model);
       const head = headResult.value;
       const body = res.response.value;
       const sameProtocol = sourceProtocol === target.protocol;
@@ -104,7 +122,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
               `decision: non-object 2xx upstream body for ${req.model.id}; usage row will be request-only`,
             );
           }
-          return { ...res, decisionUsage: { tokens: null } };
+          return { ...res, usageEntries: decisionUsageEntries(identity, null) };
         }
 
         const error = new Error(
@@ -115,7 +133,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         return {
           ...res,
           ...rejectAsBadGateway(error),
-          decisionUsage: { tokens: null },
+          usageEntries: decisionUsageEntries(identity, null),
         };
       }
 
@@ -129,9 +147,9 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         };
       }
 
-      const decisionUsage: DecisionUsage = { tokens: measuredTokens };
+      const usageEntries = decisionUsageEntries(identity, measuredTokens);
       if (sameProtocol) {
-        return { ...res, decisionUsage };
+        return { ...res, usageEntries };
       }
 
       try {
@@ -140,13 +158,13 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         return {
           ...res,
           response: ok({ kind: 'json', value: rendered }),
-          decisionUsage,
+          usageEntries,
         };
       } catch (error) {
         return {
           ...res,
           ...rejectAsBadGateway(error),
-          decisionUsage,
+          usageEntries,
         };
       }
     },

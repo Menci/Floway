@@ -20,7 +20,6 @@ export const parseOpenAICompletionsHttpStage = defineStep({
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
-      includeUsageChunk: required<boolean>(),
       modelId: required<string>(),
       payload: required<OpenAICompletionsPayload>(),
     },
@@ -53,25 +52,10 @@ export const parseOpenAICompletionsHttpStage = defineStep({
     }
     const { model, ...bodyWithoutModel } = body;
 
-    const wantsStream = bodyWithoutModel.stream === true;
-    const streamOptions = bodyWithoutModel.stream_options as { include_usage?: unknown } | null | undefined;
-    const includeUsageChunk = streamOptions?.include_usage === true;
-
-    // For streaming requests, force `stream_options.include_usage: true` upstream
-    // so billing always receives the usage chunk while preserving sibling keys;
-    // `encode-http` strips the usage-only chunk when the client omitted it.
-    const payload: OpenAICompletionsPayload = wantsStream
-      ? {
-          ...bodyWithoutModel,
-          stream_options: { ...(streamOptions ?? {}), include_usage: true },
-        }
-      : bodyWithoutModel;
-
     return await scope.next({
       ...rest,
-      includeUsageChunk,
       modelId: model,
-      payload,
+      payload: bodyWithoutModel,
     });
   },
 });

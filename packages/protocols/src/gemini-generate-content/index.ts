@@ -1,3 +1,8 @@
+import type {
+  OPAQUE_BLOB_AFFINITY,
+  OpaqueBlobAffinitySlots,
+} from '../common/opaque-blob-affinity.ts';
+
 // Developer REST wire types; SDK-only and Vertex-only configuration stay outside this contract.
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
 // https://github.com/googleapis/js-genai/blob/ca5690c0999f499f69bb69ea6187ef29d26ddfef/src/types.ts
@@ -20,6 +25,7 @@ export interface GeminiCountTokensPayload {
 }
 export interface GeminiGenerateContentContent { role?: 'user' | 'model' | (string & {}); parts?: GeminiGenerateContentPart[] }
 export interface GeminiGenerateContentPartMetadata {
+  readonly [OPAQUE_BLOB_AFFINITY]?: OpaqueBlobAffinitySlots<'thoughtSignature'>;
   thought?: boolean;
   thoughtSignature?: string;
   videoMetadata?: { startOffset?: string; endOffset?: string; fps?: number };

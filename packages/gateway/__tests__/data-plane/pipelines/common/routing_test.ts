@@ -17,7 +17,6 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  type AttemptTarget,
   type GatewayCoreResponse,
   type GatewayRequest,
   type GatewayServices,
@@ -29,10 +28,7 @@ import {
 } from '../../../../src/data-plane/pipelines/common/stages/dispatch-upstream.ts';
 import { createEncodeJsonHttpStage } from '../../../../src/data-plane/pipelines/common/stages/encode-scalar-http.ts';
 import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/stages/resolve-candidates.ts';
-import {
-  createRunChatFailoverStage,
-  runFailoverStage,
-} from '../../../../src/data-plane/pipelines/common/stages/run-failover.ts';
+import { runFailoverStage } from '../../../../src/data-plane/pipelines/common/stages/run-failover.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/data-plane/shared/sse.ts';
 import type { GatewayModelCandidate } from '../../../../src/data-plane/upstreams/resolution.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
@@ -202,11 +198,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const c3 = makeTestCandidate({ upstream: { id: 'up_3' } });
 
     const space = defineSpace<
-      GatewayRequest
-      & {
-        attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiChatCompletions']['request']['payload']>[];
-      }
-      & UpstreamOpMap['openaiChatCompletions']['request'],
+      GatewayRequest & UpstreamOpMap['openaiChatCompletions']['request'],
       GatewayCoreResponse<'openaiChatCompletions'>,
       GatewayServices
     >();
@@ -477,40 +469,34 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(preAbortResult.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
     expect(preAbortResult.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
 
-    // 8. Chat failover stage unpacks AttemptTargets cleanly without attemptTarget or candidate keys.
-    const chatFailover = createRunChatFailoverStage('openaiChatCompletions');
+    // 8. Unified runFailoverStage retries candidates while passing payload untouched and delivers streaming winners.
     let drainedEvents = 0;
-    const chatAttempted: string[] = [];
+    const retryAttempted: string[] = [];
+    const sharedPayload = { messages: [{ role: 'user' as const, content: 'hello' }] };
     await runStepStageContract({
       space,
-      stage: chatFailover,
-      requestSpec: { attemptTargets: required, payload: required },
+      stage: failover,
+      requestSpec: { candidates: required, payload: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional, payload: required },
       childResponseSpec: failoverChildResponseSpec,
       request: {
-        attemptTargets: [
-          { candidate: c1, payload: { messages: [{ role: 'user', content: 't1' }] } },
-          { candidate: c2, payload: { messages: [{ role: 'user', content: 't2' }] } },
-          { candidate: c3 },
-        ],
-        payload: { messages: [] },
+        candidates: [c1, c2, c3],
+        payload: sharedPayload,
       },
       services: env.services,
       allowShortCircuit: true,
       next: async (childReq, childScope) => {
-        expect('attemptTarget' in childReq).toBe(false);
         expect('candidate' in childReq).toBe(false);
-        chatAttempted.push(childReq.upstream.id);
+        expect(childReq.payload).toBe(sharedPayload);
+        retryAttempted.push(childReq.upstream.id);
         if (childReq.upstream.id === 'up_1') {
-          expect(childReq.payload.messages).toEqual([{ role: 'user', content: 't1' }]);
           return {
             'outbound.http.head': ok({ status: 502, headers: [] }),
             'outbound.http.dialStartedAt': 100,
             response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
           };
         }
-        expect(childReq.payload.messages).toEqual([{ role: 'user', content: 't2' }]);
         const stream = createStream(childScope, () => (async function* () {
           yield ok({ id: '1', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
         })());
@@ -529,7 +515,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         }
       },
     });
-    expect(chatAttempted).toEqual(['up_1', 'up_2']);
+    expect(retryAttempted).toEqual(['up_1', 'up_2']);
     expect(drainedEvents).toBe(1);
   });
 

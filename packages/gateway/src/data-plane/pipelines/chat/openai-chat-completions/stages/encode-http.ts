@@ -33,6 +33,7 @@ import {
   isOpenAIChatCompletionsErrorEvent,
   openaiChatCompletionsErrorPayloadMessage,
   openaiChatCompletionsProtocolFrameToSSEFrame,
+  type OpenAIChatCompletionsPayloadEx,
   type OpenAIChatCompletionsResultEx,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
@@ -99,9 +100,9 @@ export const encodeOpenAIChatCompletionsHttpStage = defineStep({
   request: {
     needs: {
       stream: required<boolean>(),
-      includeUsageChunk: required<boolean>(),
+      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
-    consumes: ['stream', 'includeUsageChunk'],
+    consumes: ['stream'],
   },
   response: {
     needs: {
@@ -115,7 +116,8 @@ export const encodeOpenAIChatCompletionsHttpStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const { stream: wantsStream, includeUsageChunk, ...nextReq } = req;
+    const includeUsageChunk = req.payload.stream_options?.include_usage === true;
+    const { stream: wantsStream, ...nextReq } = req;
     const res = await scope.next(nextReq);
     const { response, 'outbound.http.head': headResult, ...restRes } = res;
 

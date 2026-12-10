@@ -1,10 +1,9 @@
-import { decisionUsageSpace } from './space.ts';
 import { createDecodeDecisionResponseStage } from './stages/decode-response.ts';
 import { createParseDecisionHttpStage } from './stages/parse-http.ts';
-import { recordDecisionMeteringStage } from './stages/record-metering.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
+  createRecordMeteringStage,
   createResolveCandidatesStage,
   encodeBufferedHttpStage,
   gatewaySpace,
@@ -30,7 +29,7 @@ export const createDecisionEntry = (
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: `gateway:decision:${sourceProtocol}`,
-    spaces: [gatewaySpace, protocolOpSpaces.decision, decisionUsageSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.decision],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -47,7 +46,7 @@ export const createDecisionEntry = (
           localApiError(400, `Model ${modelId} does not support decision.`),
       }),
       runFailoverStage,
-      recordDecisionMeteringStage,
+      createRecordMeteringStage('decision', { operation: 'decision' }),
       createDecodeDecisionResponseStage(sourceProtocol),
       createDispatchUpstreamStage('decision').to(buildUpstreamTargetsForOp(plugins, 'decision')),
     ],

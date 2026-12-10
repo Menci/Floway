@@ -7,10 +7,10 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunChatFailoverStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -19,10 +19,13 @@ import {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  chatAttemptTargetsSpaces,
-  createResolveAffinityStage,
+  createProjectAffinityIngressStage,
+  createUnwrapAffinityStage,
 } from '../../common/index.ts';
-import { analyzeGeminiGenerateContentAffinity } from '../lib/affinity.ts';
+import {
+  projectGeminiGenerateContentAffinityIngress,
+  unwrapGeminiGenerateContentAffinity,
+} from '../lib/affinity.ts';
 import { geminiGenerateContentCountTokensTarget } from '../lib/count-tokens.ts';
 import {
   geminiGenerateContentMissingModelError,
@@ -79,11 +82,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
 
   return compose({
     name: 'gateway:gemini-generate-content-count-tokens',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.geminiGenerateContentCountTokens,
-      chatAttemptTargetsSpaces.geminiGenerateContentCountTokens,
-    ],
+    spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -95,11 +94,14 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
         missingModelError: geminiGenerateContentMissingModelError,
         unsupportedModelError: geminiGenerateContentUnsupportedModelError('countTokens'),
       }),
-      createResolveAffinityStage('geminiGenerateContentCountTokens', {
-        analyze: (payload, scope) => analyzeGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
+      createUnwrapAffinityStage('geminiGenerateContentCountTokens', {
+        unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
         routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
       }),
-      createRunChatFailoverStage('geminiGenerateContentCountTokens'),
+      runFailoverStage,
+      createProjectAffinityIngressStage('geminiGenerateContentCountTokens', {
+        project: projectGeminiGenerateContentAffinityIngress,
+      }),
       routeGeminiGenerateContentCountTokensTargetStage.to({
         self: nativeEgress,
         anthropicMessages: translatedAnthropicEgress,

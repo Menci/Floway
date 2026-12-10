@@ -474,8 +474,8 @@ const transferCandidateMetadataForward = (
   }
 };
 
-export const applyGeminiGenerateContentAffinityEgressStage = defineStep({
-  name: 'gateway:gemini-generate-content:apply-affinity-egress',
+export const stampGeminiGenerateContentAffinityEgressStage = defineStep({
+  name: 'gateway:gemini-generate-content:stamp-affinity-egress',
   services: service<GatewayServices>(),
   request: {
     needs: {

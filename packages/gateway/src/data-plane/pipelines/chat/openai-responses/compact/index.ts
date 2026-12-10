@@ -1,4 +1,3 @@
-import { applyOpenAIResponsesCompactAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { encodeOpenAIResponsesCompactHttpStage } from './stages/encode-http.ts';
 import { manageOpenAIResponsesCompactSessionStage } from './stages/manage-session.ts';
 import { normalizeOpenAIResponsesCompactUsageStage } from './stages/normalize-usage.ts';
@@ -9,6 +8,7 @@ import {
   shimOpenAIResponsesCompactCollaborationStage,
   shimOpenAIResponsesCompactCustomToolStage,
 } from './stages/shim-native.ts';
+import { stampOpenAIResponsesCompactAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripOpenAIResponsesCompactRequestFlagsStage } from './stages/strip-request-flags.ts';
 import { tokenUsageFromBillableUsage } from '../../../../shared/telemetry/usage.ts';
 import {
@@ -16,11 +16,11 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunChatFailoverStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   requestOnlyUsageEntry,
+  runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -29,11 +29,14 @@ import {
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  chatAttemptTargetsSpaces,
-  createResolveAffinityStage,
+  createProjectAffinityIngressStage,
+  createUnwrapAffinityStage,
   type ChatBodyPipeline,
 } from '../../common/index.ts';
-import { analyzeOpenAIResponsesAffinity } from '../lib/affinity.ts';
+import {
+  projectOpenAIResponsesAffinityIngress,
+  unwrapOpenAIResponsesAffinity,
+} from '../lib/affinity.ts';
 import {
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
@@ -102,11 +105,7 @@ export const createOpenAIResponsesCompactEntry = (
 
   return compile(compose({
     name: 'gateway:openai-responses-compact',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.openaiResponsesCompact,
-      chatAttemptTargetsSpaces.openaiResponsesCompact,
-    ],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -119,13 +118,16 @@ export const createOpenAIResponsesCompactEntry = (
         missingModelError: openaiResponsesMissingModelError,
         unsupportedModelError: openaiResponsesUnsupportedModelError,
       }),
-      createResolveAffinityStage('openaiResponsesCompact', {
-        analyze: async (payload, scope) =>
-          await analyzeOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
+      createUnwrapAffinityStage('openaiResponsesCompact', {
+        unwrap: async (payload, scope) =>
+          await unwrapOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
         routingUnavailableError: openaiResponsesRoutingUnavailableError,
       }),
-      createRunChatFailoverStage('openaiResponsesCompact'),
-      applyOpenAIResponsesCompactAffinityEgressStage,
+      runFailoverStage,
+      createProjectAffinityIngressStage('openaiResponsesCompact', {
+        project: projectOpenAIResponsesAffinityIngress,
+      }),
+      stampOpenAIResponsesCompactAffinityEgressStage,
       routeOpenAIResponsesCompactTargetStage.to({
         native: nativeEgress,
         generate: deps.generateBody,

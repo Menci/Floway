@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AffinityCodec,
   affinityIdentity,
-  defineAffinityRequest,
+  defineAffinityAnalysis,
   selectAffinityCandidates,
 } from '../../../../../../src/data-plane/pipelines/chat/common/lib/affinity.ts';
 import {
@@ -65,15 +65,14 @@ describe('chat/common domain libraries', () => {
       expect(unwrapped.affinity.rules).toEqual({ verbosity: 'low' });
     }
 
-    const analysis = defineAffinityRequest([identity], candidate =>
+    const analysis = defineAffinityAnalysis([identity], candidate =>
       candidate.upstream.id === 'up_2'
-        ? { kind: 'accepted', degrades: false, preferred: true, materialize: () => 'ok' }
+        ? { kind: 'accepted', degrades: false, preferred: true }
         : { kind: 'rejected' });
     const selected = selectAffinityCandidates([c1, c2], analysis);
     expect('kind' in selected).toBe(false);
     if (!('kind' in selected)) {
-      expect(selected.candidates.map(c => c.upstream.id)).toEqual(['up_2']);
-      expect(selected.payloadFor(c2)).toBe('ok');
+      expect(selected.map(c => c.upstream.id)).toEqual(['up_2']);
     }
   });
 

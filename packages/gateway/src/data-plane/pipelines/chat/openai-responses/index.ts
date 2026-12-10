@@ -1,5 +1,8 @@
 import { createOpenAIResponsesCompactEntry } from './compact/index.ts';
-import { analyzeOpenAIResponsesAffinity } from './lib/affinity.ts';
+import {
+  projectOpenAIResponsesAffinityIngress,
+  unwrapOpenAIResponsesAffinity,
+} from './lib/affinity.ts';
 import {
   openaiResponsesMissingModelError,
   openaiResponsesPanicResponse,
@@ -8,7 +11,6 @@ import {
 } from './lib/encode-http.ts';
 import { openaiResponsesTarget } from './lib/shape.ts';
 import { billableUsageFromOpenAIResponsesEvent } from './lib/usage.ts';
-import { applyOpenAIResponsesAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { applyOpenAIResponsesAliasRulesStage } from './stages/apply-alias-rules.ts';
 import { applyOpenAIResponsesRoleCompatibilityStage } from './stages/apply-role-compatibility.ts';
 import { disableOpenAIResponsesReasoningOnForcedToolChoiceStage } from './stages/disable-reasoning-on-forced-tool-choice.ts';
@@ -33,16 +35,14 @@ import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaborati
 import { shimOpenAIResponsesCompactTriggerStage } from './stages/shim-compact-trigger.ts';
 import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
 import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
+import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripOpenAIResponsesPromptCacheKeyStage } from './stages/strip-prompt-cache-key.ts';
 import {
   createOpenAIResponsesWebSocketHandler,
+  OPENAI_RESPONSES_WEBSOCKET_REQUEST,
   type OpenAIResponsesWebSocketEntry,
   type OpenAIResponsesWebSocketHandlerDeps,
 } from './websocket/index.ts';
-import {
-  inboundWebSocketSpace,
-  OPENAI_RESPONSES_WEBSOCKET_REQUEST,
-} from './websocket/space.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from './websocket/stages/answer-websocket-warmup.ts';
 import { manageOpenAIResponsesWebSocketSessionStage } from './websocket/stages/manage-session.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
@@ -51,12 +51,12 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunChatFailoverStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   requestOnlyUsageEntry,
+  runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -65,9 +65,9 @@ import {
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  chatAttemptTargetsSpaces,
   createEnforceStreamCompletenessStage,
-  createResolveAffinityStage,
+  createProjectAffinityIngressStage,
+  createUnwrapAffinityStage,
   isOpenAIResponsesFirstOutputToken,
   type ChatBodyDeps,
   type ChatBodyPipeline,
@@ -109,16 +109,18 @@ const createOpenAIResponsesRoutingStages = (namePrefix?: string) => [
     missingModelError: openaiResponsesMissingModelError,
     unsupportedModelError: openaiResponsesUnsupportedModelError,
   }),
-  createResolveAffinityStage('openaiResponses', {
-    ...(namePrefix !== undefined ? { name: `${namePrefix}:resolve-affinity` } : {}),
-    analyze: async (payload, scope) =>
-      await analyzeOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
+  createUnwrapAffinityStage('openaiResponses', {
+    ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
+    unwrap: async (payload, scope) =>
+      await unwrapOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
     routingUnavailableError: openaiResponsesRoutingUnavailableError,
   }),
-  createRunChatFailoverStage('openaiResponses', {
-    ...(namePrefix !== undefined ? { name: `${namePrefix}:run-failover` } : {}),
+  runFailoverStage,
+  createProjectAffinityIngressStage('openaiResponses', {
+    ...(namePrefix !== undefined ? { name: `${namePrefix}:project-affinity-ingress` } : {}),
+    project: projectOpenAIResponsesAffinityIngress,
   }),
-  applyOpenAIResponsesAffinityEgressStage,
+  stampOpenAIResponsesAffinityEgressStage,
   serializeOpenAIResponsesStreamItemsStage,
 ] as const;
 
@@ -221,11 +223,7 @@ export const createOpenAIResponsesEntries = (
 
   const generate = compile(compose({
     name: 'gateway:openai-responses',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.openaiResponses,
-      chatAttemptTargetsSpaces.openaiResponses,
-    ],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -239,12 +237,7 @@ export const createOpenAIResponsesEntries = (
 
   const webSocket: OpenAIResponsesWebSocketEntry = compile(compose({
     name: 'gateway:openai-responses-websocket',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.openaiResponses,
-      chatAttemptTargetsSpaces.openaiResponses,
-      inboundWebSocketSpace,
-    ],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: OPENAI_RESPONSES_WEBSOCKET_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [

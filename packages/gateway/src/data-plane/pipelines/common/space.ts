@@ -35,14 +35,9 @@ export interface UsageEntry {
   readonly dumpTokenUsage: TokenUsage | null;
 }
 
-export interface AttemptTarget<TPayload = unknown> {
-  readonly candidate: GatewayModelCandidate;
-  readonly payload?: TPayload;
-}
-
-// Inbound client HTTP traffic and outbound remote HTTP traffic are separate
-// directional namespaces (`inbound.http.*` vs `outbound.http.*`) sharing
-// identical value primitives.
+// Inbound client HTTP/WebSocket traffic and outbound remote HTTP traffic are
+// separate directional namespaces (`inbound.http.*`, `inbound.ws.*`, and
+// `outbound.http.*`) sharing identical value primitives.
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
@@ -56,6 +51,8 @@ export interface InboundHttpResponse {
 }
 
 export interface GatewayRequest extends InboundHttpRequest {
+  'inbound.ws.responseId': string;
+  'inbound.ws.sessionId': string;
   stream: boolean;
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
@@ -67,6 +64,7 @@ export interface GatewayRequest extends InboundHttpRequest {
 export interface GatewayResponse extends InboundHttpResponse {
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
+  usageEntries: readonly UsageEntry[];
 }
 
 export type GatewayCoreResponse<Op extends UpstreamOp> =
@@ -79,23 +77,12 @@ export type GatewayCoreOutput<Op extends UpstreamOp> =
 export type GatewayCoreAttemptOutput<Op extends UpstreamOp> =
   GatewayCoreOutput<Op> & { readonly 'outbound.http.dialStartedAt'?: number };
 
-export type GatewayChatCoreOp =
-  | 'anthropicMessages'
-  | 'anthropicMessagesCountTokens'
-  | 'geminiGenerateContent'
-  | 'geminiGenerateContentCountTokens'
-  | 'openaiChatCompletions'
-  | 'openaiResponses'
-  | 'openaiResponsesCompact';
-
-// Unified gateway infrastructure vocabulary: inbound HTTP boundaries,
-// streaming delivery intent, candidate routing, failover attempt state,
-// outbound HTTP head/timing, and `GatewayServices`.
-// Key presence for each pipeline (HTTP entry, sub-request, shared peer body,
-// or egress arm) is governed by `compose({ request, response })` and verified
-// by `compile()`. Additional Space tokens composed alongside `gatewaySpace`
-// and `protocolOpSpaces[op]` are reserved strictly for feature- or
-// protocol-private keys.
+// Unified gateway infrastructure vocabulary: inbound HTTP and WebSocket
+// boundaries, streaming delivery intent, candidate routing, failover attempt
+// state, outbound HTTP head/timing, metering entries, and `GatewayServices`.
+// Key presence for each pipeline (HTTP entry, WebSocket entry, sub-request,
+// shared peer body, or egress arm) is governed by `compose({ request, response })`
+// and verified by `compile()`.
 export const gatewaySpace: Space<GatewayRequest, GatewayResponse, GatewayServices> =
   defineSpace<GatewayRequest, GatewayResponse, GatewayServices>();
 

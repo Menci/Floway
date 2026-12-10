@@ -1,11 +1,10 @@
-import { rerankUsageSpace } from './space.ts';
 import { createDecodeRerankResponseStage } from './stages/decode-response.ts';
 import { createParseRerankHttpStage } from './stages/parse-http.ts';
-import { recordRerankMeteringStage } from './stages/record-metering.ts';
 import { resolveRerankCandidatesStage } from './stages/resolve-candidates.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
+  createRecordMeteringStage,
   encodeBufferedHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -29,7 +28,7 @@ export const createRerankEntry = (
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: `gateway:rerank:${sourceProtocol}`,
-    spaces: [gatewaySpace, protocolOpSpaces.rerank, rerankUsageSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.rerank],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -37,7 +36,7 @@ export const createRerankEntry = (
       encodeBufferedHttpStage,
       resolveRerankCandidatesStage,
       runFailoverStage,
-      recordRerankMeteringStage,
+      createRecordMeteringStage('rerank', { operation: 'rerank' }),
       createDecodeRerankResponseStage(sourceProtocol),
       createDispatchUpstreamStage('rerank').to(buildUpstreamTargetsForOp(plugins, 'rerank')),
     ],

@@ -1,13 +1,19 @@
 export {
+  ACCEPT_ALL_AFFINITY_ANALYSIS,
   AffinityCodec,
   affinityIdentity,
-  defineAffinityRequest,
+  defineAffinityAnalysis,
   incompatibleReasoningParts,
   isIncompatibleAffinityProjection,
+  projectOpaqueBlobForTarget,
   projectOptionalAffinityBlob,
+  targetCompatibilityIdentity,
+  toOpaqueBlobAffinity,
+  type AffinityCandidateAnalysis,
   type AffinityEgressOptions,
-  type AffinityRequestAnalysis,
+  type AffinityUnwrapResult,
   type DecodedAffinityBlob,
+  type OpaqueBlobIngressAction,
 } from './lib/affinity.ts';
 export {
   applyRulesToAnthropicMessages,
@@ -30,19 +36,25 @@ export {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  chatAttemptTargetsSpaces,
   chatBodyResponseSlots,
   chatTranslatedResponseEdge,
-  openaiStreamUsageSpace,
   type ChatBodyDeps,
   type ChatBodyPipeline,
   type ChatPeerBodies,
-} from './space.ts';
+} from './body.ts';
 export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
 } from './stages/enforce-stream-completeness.ts';
-export { createResolveAffinityStage } from './stages/resolve-affinity.ts';
+export {
+  createProjectAffinityIngressStage,
+  type ProjectAffinityIngressStageOptions,
+} from './stages/project-affinity-ingress.ts';
+export {
+  createUnwrapAffinityStage,
+  type AffinityUnwrapScope,
+  type UnwrapAffinityStageOptions,
+} from './stages/unwrap-affinity.ts';
 export {
   serializeAnthropicMessagesStream,
   serializeOpenAIResponsesStream,

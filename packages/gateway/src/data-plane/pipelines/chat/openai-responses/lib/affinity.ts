@@ -1,13 +1,17 @@
 import { isOpenAIResponsesCompactShimItem } from './compact.ts';
 import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
 import {
-  defineAffinityRequest,
+  ACCEPT_ALL_AFFINITY_ANALYSIS,
+  defineAffinityAnalysis,
   isIncompatibleAffinityProjection,
+  projectOpaqueBlobForTarget,
   projectOptionalAffinityBlob,
+  toOpaqueBlobAffinity,
   type AffinityCodec,
   type AffinityEgressOptions,
-  type AffinityRequestAnalysis,
+  type AffinityUnwrapResult,
   type DecodedAffinityBlob,
+  type OpaqueBlobIngressAction,
 } from '../../common/index.ts';
 import {
   affinityIdentityOf,
@@ -23,6 +27,12 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
+import {
+  OPAQUE_BLOB_AFFINITY,
+  type OpaqueBlobAffinity,
+  type OpaqueBlobAffinitySlots,
+  type OpaqueBlobCompatibilityIdentity,
+} from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
@@ -59,10 +69,11 @@ interface OpenAIResponsesRequestAnalysis {
   readonly items: readonly OpenAIResponsesItemAnalysis[];
 }
 
-interface OpenAIResponsesBlobCandidateProjection {
-  readonly location: OpenAIResponsesBlobLocation;
-  readonly projection: OptionalAffinityBlobProjection;
-}
+type ResponsesTopLevelSlot = 'encrypted_content' | 'fingerprint';
+
+type ResponsesItemWithAffinity = CanonicalOpenAIResponsesInputItem & {
+  readonly [OPAQUE_BLOB_AFFINITY]?: OpaqueBlobAffinitySlots<ResponsesTopLevelSlot>;
+};
 
 const canonicalItemType = (itemType: string): string =>
   itemType === 'compaction' || itemType === 'compaction_summary' || itemType === 'context_compaction'
@@ -82,6 +93,14 @@ const blobRequiresOriginalTarget = (
 ): boolean =>
   item.type === 'compaction' || item.type === 'compaction_summary' || item.type === 'context_compaction'
     ? decoded.kind === 'owned' && decoded.value !== undefined
+    : itemInheritsRequiredTarget(item);
+
+const affinityRequiresOriginalTarget = (
+  item: CanonicalOpenAIResponsesInputItem,
+  affinity: OpaqueBlobAffinity,
+): boolean =>
+  item.type === 'compaction' || item.type === 'compaction_summary' || item.type === 'context_compaction'
+    ? affinity.originalValue !== undefined
     : itemInheritsRequiredTarget(item);
 
 const opaqueBlobLocations = async (
@@ -159,56 +178,12 @@ const analyzeOpenAIResponsesRequest = (
   return { requiredTargets, items: itemAnalyses };
 };
 
-const materializeOpenAIResponsesPayload = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
->(
-  payload: TPayload,
-  projectionsByItem: ReadonlyMap<number, readonly OpenAIResponsesBlobCandidateProjection[] | null>,
-): TPayload => {
-  if (projectionsByItem.size === 0) return payload;
-  const input = payload.input.flatMap((item, itemIndex): CanonicalOpenAIResponsesInputItem[] => {
-    const projections = projectionsByItem.get(itemIndex);
-    if (projections === undefined) return [item];
-    if (projections === null) return [];
-
-    const replacement = { ...item } as CanonicalOpenAIResponsesInputItem & Record<string, unknown>;
-    for (const { location, projection } of projections) {
-      if (location.contentIndex !== undefined) continue;
-      if (projection.kind === 'preserve') replacement[location.slot] = projection.value;
-      else delete replacement[location.slot];
-    }
-
-    if (item.type === 'agent_message' && Array.isArray(item.content)) {
-      const nested = new Map(projections.flatMap(projection =>
-        projection.location.contentIndex === undefined
-          ? []
-          : [[projection.location.contentIndex, projection] as const]));
-      if (nested.size > 0) {
-        const agentMessage = replacement as Extract<CanonicalOpenAIResponsesInputItem, { type: 'agent_message' }>;
-        agentMessage.content = agentMessage.content.flatMap((content, contentIndex) => {
-          const projected = nested.get(contentIndex);
-          if (projected === undefined) return [content];
-          return projected.projection.kind === 'preserve'
-            ? [{ ...content, encrypted_content: projected.projection.value }]
-            : [];
-        });
-      }
-    }
-
-    return [replacement];
-  });
-  return { ...payload, input };
-};
-
-const evaluateOpenAIResponsesCandidate = <
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
->(
-  payload: TPayload,
+const evaluateOpenAIResponsesCandidateRanking = (
   analysis: OpenAIResponsesRequestAnalysis,
   candidate: GatewayModelCandidate,
 ) => {
   const unsatisfiedTargets: AffinityIdentity[] = [];
-  const projectionsByItem = new Map<number, readonly OpenAIResponsesBlobCandidateProjection[] | null>();
+  const projectionsByItem = new Map<number, readonly OptionalAffinityBlobProjection[] | null>();
   let degrades = false;
 
   for (const item of analysis.items) {
@@ -219,7 +194,7 @@ const evaluateOpenAIResponsesCandidate = <
       unsatisfiedTargets.push(item.inheritedRequiredTarget);
     }
 
-    const projections: OpenAIResponsesBlobCandidateProjection[] = [];
+    const projections: OptionalAffinityBlobProjection[] = [];
     for (const blob of item.blobs) {
       const projection = blob.required
         ? projectRequiredAffinityBlob(blob.decoded, candidate)
@@ -229,10 +204,10 @@ const evaluateOpenAIResponsesCandidate = <
         continue;
       }
       if (!item.synthetic && projection.kind === 'remove') degrades ||= projection.degrades;
-      projections.push({ location: blob, projection });
+      projections.push(projection);
     }
     const dropsReasoning = item.type === 'reasoning'
-      && projections.some(({ projection }) => isIncompatibleAffinityProjection(projection));
+      && projections.some(isIncompatibleAffinityProjection);
     if (item.synthetic || dropsReasoning) {
       degrades ||= !item.synthetic;
       projectionsByItem.set(item.itemIndex, null);
@@ -252,24 +227,149 @@ const evaluateOpenAIResponsesCandidate = <
           return false;
         }
       }
-      return (projectionsByItem.get(item.itemIndex) ?? []).every(projection => projection.projection.preferred);
+      return (projectionsByItem.get(item.itemIndex) ?? []).every(projection => projection.preferred);
     }),
-    materialize: () => materializeOpenAIResponsesPayload(payload, projectionsByItem),
   };
 };
 
-export const analyzeOpenAIResponsesAffinity = async <
+export const unwrapOpenAIResponsesAffinity = async <
   TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
 >(
   payload: TPayload,
   codec: AffinityCodec,
-): Promise<AffinityRequestAnalysis<TPayload>> => {
+): Promise<AffinityUnwrapResult<TPayload>> => {
   const locations = await opaqueBlobLocations(payload.input, codec);
-  const analysis = analyzeOpenAIResponsesRequest(payload.input, locations);
-  return defineAffinityRequest(
-    analysis.requiredTargets,
-    candidate => evaluateOpenAIResponsesCandidate(payload, analysis, candidate),
-  );
+  const ownedLocations = locations.filter((location): location is OpenAIResponsesBlobLocation & {
+    readonly decoded: Extract<DecodedAffinityBlob, { readonly kind: 'owned' }>;
+  } => location.decoded.kind === 'owned');
+
+  if (ownedLocations.length === 0) {
+    return {
+      payload,
+      analysis: ACCEPT_ALL_AFFINITY_ANALYSIS,
+    };
+  }
+
+  const ownedByItem = Map.groupBy(ownedLocations, location => location.itemIndex);
+  const annotatedInput = payload.input.map((item, itemIndex): CanonicalOpenAIResponsesInputItem => {
+    const itemOwned = ownedByItem.get(itemIndex);
+    if (itemOwned === undefined) return item;
+
+    const topLevelSlots: Partial<Record<ResponsesTopLevelSlot, OpaqueBlobAffinity>> = {};
+    const contentSlots = new Map<number, OpaqueBlobAffinity>();
+    for (const loc of itemOwned) {
+      const affinity = toOpaqueBlobAffinity(loc.decoded);
+      if (loc.contentIndex !== undefined) {
+        contentSlots.set(loc.contentIndex, affinity);
+      } else if (loc.slot === 'encrypted_content' || loc.slot === 'fingerprint') {
+        topLevelSlots[loc.slot] = affinity;
+      }
+    }
+
+    const nextItem: Record<string | symbol, unknown> = { ...item };
+    if (Object.keys(topLevelSlots).length > 0) {
+      nextItem[OPAQUE_BLOB_AFFINITY] = topLevelSlots;
+    }
+    if (contentSlots.size > 0 && item.type === 'agent_message' && Array.isArray(item.content)) {
+      nextItem.content = item.content.map((content, contentIndex) => {
+        const affinity = contentSlots.get(contentIndex);
+        if (affinity === undefined) return content;
+        return {
+          ...content,
+          [OPAQUE_BLOB_AFFINITY]: { encrypted_content: affinity },
+        };
+      });
+    }
+    return nextItem as unknown as CanonicalOpenAIResponsesInputItem;
+  });
+
+  const requestAnalysis = analyzeOpenAIResponsesRequest(payload.input, locations);
+  return {
+    payload: { ...payload, input: annotatedInput },
+    analysis: defineAffinityAnalysis(
+      requestAnalysis.requiredTargets,
+      candidate => evaluateOpenAIResponsesCandidateRanking(requestAnalysis, candidate),
+    ),
+  };
+};
+
+const hasResponsesItemAffinityAnnotation = (item: CanonicalOpenAIResponsesInputItem): boolean => {
+  if (OPAQUE_BLOB_AFFINITY in item) return true;
+  if (item.type !== 'agent_message' || !Array.isArray(item.content)) return false;
+  return item.content.some(content => OPAQUE_BLOB_AFFINITY in content);
+};
+
+export const projectOpenAIResponsesAffinityIngress = <
+  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>,
+>(
+  payload: TPayload,
+  target: OpaqueBlobCompatibilityIdentity,
+): TPayload => {
+  if (!payload.input.some(hasResponsesItemAffinityAnnotation)) return payload;
+
+  const input = payload.input.flatMap((item): CanonicalOpenAIResponsesInputItem[] => {
+    if (!hasResponsesItemAffinityAnnotation(item)) return [item];
+
+    const itemSlots = (item as ResponsesItemWithAffinity)[OPAQUE_BLOB_AFFINITY];
+    const contentAffinities = new Map<number, OpaqueBlobAffinity>();
+    if (item.type === 'agent_message' && Array.isArray(item.content)) {
+      for (const [contentIndex, content] of item.content.entries()) {
+        if (content.type !== 'encrypted_content') continue;
+        const affinity = content[OPAQUE_BLOB_AFFINITY]?.encrypted_content;
+        if (affinity !== undefined) contentAffinities.set(contentIndex, affinity);
+      }
+    }
+
+    const allAffinities: OpaqueBlobAffinity[] = [
+      ...(itemSlots?.encrypted_content !== undefined ? [itemSlots.encrypted_content] : []),
+      ...(itemSlots?.fingerprint !== undefined ? [itemSlots.fingerprint] : []),
+      ...contentAffinities.values(),
+    ];
+    if (allAffinities.some(affinity => affinity.syntheticItem === true)) {
+      return [];
+    }
+
+    const topLevelActions: Partial<Record<ResponsesTopLevelSlot, OpaqueBlobIngressAction>> = {};
+    for (const slot of ['encrypted_content', 'fingerprint'] as const) {
+      const affinity = itemSlots?.[slot];
+      if (affinity === undefined) continue;
+      const action = projectOpaqueBlobForTarget(affinity, target);
+      if (isIncompatibleAffinityProjection(action) && affinityRequiresOriginalTarget(item, affinity)) {
+        throw new Error(`Invariant broken: selected candidate does not satisfy required OpenAI Responses affinity slot "${slot}"`);
+      }
+      topLevelActions[slot] = action;
+    }
+
+    const topLevelActionValues = Object.values(topLevelActions);
+    if (item.type === 'reasoning' && topLevelActionValues.some(isIncompatibleAffinityProjection)) {
+      return [];
+    }
+
+    const { [OPAQUE_BLOB_AFFINITY]: _affinity, ...cleanItem } = item as ResponsesItemWithAffinity;
+    const replacement = { ...cleanItem } as CanonicalOpenAIResponsesInputItem & Record<string, unknown>;
+    for (const slot of ['encrypted_content', 'fingerprint'] as const) {
+      const action = topLevelActions[slot];
+      if (action === undefined) continue;
+      if (action.kind === 'preserve') replacement[slot] = action.value;
+      else delete replacement[slot];
+    }
+
+    if (contentAffinities.size > 0 && item.type === 'agent_message' && Array.isArray(item.content)) {
+      const agentMessage = replacement as Extract<CanonicalOpenAIResponsesInputItem, { type: 'agent_message' }>;
+      agentMessage.content = item.content.flatMap((content, contentIndex) => {
+        const affinity = contentAffinities.get(contentIndex);
+        if (affinity === undefined) return [content];
+        const action = projectOpaqueBlobForTarget(affinity, target);
+        if (action.kind === 'remove') return [];
+        const { [OPAQUE_BLOB_AFFINITY]: _contentAffinity, ...cleanContent } = content as Extract<typeof content, { type: 'encrypted_content' }>;
+        return [{ ...cleanContent, encrypted_content: action.value }];
+      });
+    }
+
+    return [replacement];
+  });
+
+  return { ...payload, input };
 };
 
 // --- Egress sidecar stamping ---

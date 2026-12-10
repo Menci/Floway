@@ -1,4 +1,7 @@
-import { analyzeOpenAIChatCompletionsAffinity } from './lib/affinity.ts';
+import {
+  projectOpenAIChatCompletionsAffinityIngress,
+  unwrapOpenAIChatCompletionsAffinity,
+} from './lib/affinity.ts';
 import {
   openaiChatCompletionsMissingModelError,
   openaiChatCompletionsPanicResponse,
@@ -7,22 +10,22 @@ import {
 } from './lib/encode-http.ts';
 import { openaiChatCompletionsTarget } from './lib/shape.ts';
 import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
-import { applyOpenAIChatCompletionsAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { encodeOpenAIChatCompletionsHttpStage } from './stages/encode-http.ts';
 import { normalizeOpenAIChatCompletionsUsageStage } from './stages/normalize-usage.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIChatCompletionsBodyStage } from './stages/route-body.ts';
 import { shapeOpenAIChatCompletionsBodyStage } from './stages/shape-body.ts';
 import { shapeOpenAIChatCompletionsEgressStage } from './stages/shape-egress.ts';
+import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunChatFailoverStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -30,10 +33,9 @@ import {
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  chatAttemptTargetsSpaces,
-  createResolveAffinityStage,
+  createProjectAffinityIngressStage,
+  createUnwrapAffinityStage,
   isOpenAIChatCompletionsFirstOutputToken,
-  openaiStreamUsageSpace,
   type ChatBodyDeps,
   type ChatBodyPipeline,
 } from '../common/index.ts';
@@ -103,12 +105,7 @@ export const createOpenAIChatCompletionsEntries = (
 ): OpenAIChatCompletionsEntries => ({
   generate: compile(compose({
     name: 'gateway:openai-chat-completions',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.openaiChatCompletions,
-      chatAttemptTargetsSpaces.openaiChatCompletions,
-      openaiStreamUsageSpace,
-    ],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -120,12 +117,15 @@ export const createOpenAIChatCompletionsEntries = (
         missingModelError: openaiChatCompletionsMissingModelError,
         unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
       }),
-      createResolveAffinityStage('openaiChatCompletions', {
-        analyze: (payload, scope) => analyzeOpenAIChatCompletionsAffinity(payload, scope.services.affinityCodec),
+      createUnwrapAffinityStage('openaiChatCompletions', {
+        unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, scope.services.affinityCodec),
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
-      createRunChatFailoverStage('openaiChatCompletions'),
-      applyOpenAIChatCompletionsAffinityEgressStage,
+      runFailoverStage,
+      createProjectAffinityIngressStage('openaiChatCompletions', {
+        project: projectOpenAIChatCompletionsAffinityIngress,
+      }),
+      stampOpenAIChatCompletionsAffinityEgressStage,
       ...createOpenAIChatCompletionsBodyStages(deps),
     ],
   })),

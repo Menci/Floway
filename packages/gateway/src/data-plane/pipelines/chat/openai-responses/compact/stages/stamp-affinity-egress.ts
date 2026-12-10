@@ -20,8 +20,8 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const applyOpenAIResponsesCompactAffinityEgressStage = defineStep({
-  name: 'gateway:openai-responses-compact:apply-affinity-egress',
+export const stampOpenAIResponsesCompactAffinityEgressStage = defineStep({
+  name: 'gateway:openai-responses-compact:stamp-affinity-egress',
   services: service<GatewayServices>(),
   request: {
     needs: {

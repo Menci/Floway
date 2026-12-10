@@ -14,6 +14,7 @@ import {
   splitOpaqueTrailer,
   uint16be,
   type AliasRules,
+  type OpaqueBlobAffinity,
   type OpaqueBlobCompatibilityIdentity,
   type OpaqueValueOrigin,
 } from '@floway-dev/protocols/common';
@@ -65,23 +66,22 @@ export type DecodedAffinityBlob =
     readonly opaqueBlobCompatibilityIdentity: OpaqueBlobCompatibilityIdentity;
   } & AffinityData);
 
-export interface AffinityRequestAnalysis<T> {
+export interface AffinityCandidateAnalysis {
   readonly requiredTargets: readonly AffinityIdentity[];
-  readonly evaluateCandidate: (candidate: GatewayModelCandidate) => CandidateAffinityEvaluation<T>;
+  readonly evaluateCandidate: (candidate: GatewayModelCandidate) => CandidateAffinityRanking;
 }
 
-export type CandidateAffinityEvaluation<T> =
+export type CandidateAffinityRanking =
   | { readonly kind: 'rejected' }
   | {
     readonly kind: 'accepted';
     readonly degrades: boolean;
     readonly preferred?: boolean;
-    readonly materialize: () => T;
   };
 
-export interface AffinityCandidateSelection<T> {
-  readonly candidates: readonly GatewayModelCandidate[];
-  readonly payloadFor: (candidate: GatewayModelCandidate) => T;
+export interface AffinityUnwrapResult<TPayload> {
+  readonly payload: TPayload;
+  readonly analysis: AffinityCandidateAnalysis;
 }
 
 export interface AffinitySelectionFailure {
@@ -96,6 +96,27 @@ export type OptionalAffinityBlobProjection =
 export type RequiredAffinityBlobProjection =
   | OptionalAffinityBlobProjection
   | { readonly kind: 'reject'; readonly requiredTarget: AffinityIdentity };
+
+export type OpaqueBlobIngressAction =
+  | { readonly kind: 'preserve'; readonly value: string }
+  | { readonly kind: 'remove'; readonly incompatible: boolean };
+
+export const ACCEPT_ALL_AFFINITY_ANALYSIS: AffinityCandidateAnalysis = {
+  requiredTargets: [],
+  evaluateCandidate: () => ({
+    kind: 'accepted',
+    degrades: false,
+    preferred: true,
+  }),
+};
+
+export const toOpaqueBlobAffinity = (
+  decoded: Extract<DecodedAffinityBlob, { readonly kind: 'owned' }>,
+): OpaqueBlobAffinity => ({
+  ...(decoded.value !== undefined ? { originalValue: decoded.value } : {}),
+  ...(decoded.syntheticItem === true ? { syntheticItem: true } : {}),
+  compatibility: decoded.opaqueBlobCompatibilityIdentity,
+});
 
 export const affinityIdentityOf = (
   decoded: Extract<DecodedAffinityBlob, { readonly kind: 'owned' }>,
@@ -334,7 +355,7 @@ const candidateMatchesExactTarget = (candidate: GatewayModelCandidate, affinity:
 const candidateMatchesPhysicalTarget = (candidate: GatewayModelCandidate, affinity: AffinityTarget): boolean =>
   candidate.upstream.id === affinity.upstreamId && candidate.model.id === affinity.modelId;
 
-const compatibilityIdentity = (
+export const targetCompatibilityIdentity = (
   upstream: UpstreamSnapshot,
   model: UpstreamModel,
 ): OpaqueBlobCompatibilityIdentity => materializeOpaqueBlobCompatibilityIdentity(
@@ -351,16 +372,27 @@ export const affinityIdentity = (
   upstreamId: upstream.id,
   modelId: model.id,
   ...(aliasRules !== undefined ? { rules: aliasRules } : {}),
-  opaqueBlobCompatibilityIdentity: compatibilityIdentity(upstream, model),
+  opaqueBlobCompatibilityIdentity: targetCompatibilityIdentity(upstream, model),
 });
 
 export const candidateSatisfiesAffinityIdentity = (
   candidate: GatewayModelCandidate,
   target: AffinityIdentity,
 ): boolean => sameCompatibilityIdentity(
-  compatibilityIdentity(candidate.upstream, candidate.model),
+  targetCompatibilityIdentity(candidate.upstream, candidate.model),
   target.opaqueBlobCompatibilityIdentity,
 );
+
+export const projectOpaqueBlobForTarget = (
+  affinity: OpaqueBlobAffinity,
+  target: OpaqueBlobCompatibilityIdentity,
+): OpaqueBlobIngressAction => {
+  const compatible = sameCompatibilityIdentity(target, affinity.compatibility);
+  if (!compatible || affinity.originalValue === undefined) {
+    return { kind: 'remove', incompatible: !compatible };
+  }
+  return { kind: 'preserve', value: affinity.originalValue };
+};
 
 export const projectOptionalAffinityBlob = (
   decoded: DecodedAffinityBlob,
@@ -384,12 +416,14 @@ export const projectOptionalAffinityBlob = (
   return { kind: 'preserve', value: decoded.value, preferred };
 };
 
-export const isIncompatibleAffinityProjection = (projection: OptionalAffinityBlobProjection): boolean =>
+export const isIncompatibleAffinityProjection = (
+  projection: OptionalAffinityBlobProjection | OpaqueBlobIngressAction,
+): boolean =>
   projection.kind === 'remove' && projection.incompatible;
 
 export const incompatibleReasoningParts = <Part>(
   parts: readonly Part[],
-  projections: ReadonlyMap<number, OptionalAffinityBlobProjection>,
+  projections: ReadonlyMap<number, OptionalAffinityBlobProjection | OpaqueBlobIngressAction>,
   isReasoning: (part: Part) => boolean,
 ): ReadonlySet<number> => {
   const dropped = new Set<number>();
@@ -419,10 +453,10 @@ export const projectRequiredAffinityBlob = (
   return { kind: 'preserve', value: decoded.value, preferred };
 };
 
-export const defineAffinityRequest = <T>(
+export const defineAffinityAnalysis = (
   requiredTargets: readonly AffinityIdentity[],
-  evaluate: (candidate: GatewayModelCandidate) => CandidateAffinityEvaluation<T>,
-): AffinityRequestAnalysis<T> => {
+  evaluate: (candidate: GatewayModelCandidate) => CandidateAffinityRanking,
+): AffinityCandidateAnalysis => {
   const uniqueRequiredTargets: AffinityIdentity[] = [];
   for (const target of requiredTargets) {
     if (!uniqueRequiredTargets.some(existing => sameCompatibilityIdentity(
@@ -430,7 +464,7 @@ export const defineAffinityRequest = <T>(
       target.opaqueBlobCompatibilityIdentity,
     ))) uniqueRequiredTargets.push(target);
   }
-  const evaluations = new WeakMap<GatewayModelCandidate, CandidateAffinityEvaluation<T>>();
+  const evaluations = new WeakMap<GatewayModelCandidate, CandidateAffinityRanking>();
   return {
     requiredTargets: uniqueRequiredTargets,
     evaluateCandidate: candidate => {
@@ -446,15 +480,10 @@ export const defineAffinityRequest = <T>(
         evaluations.set(candidate, candidateEvaluation);
         return candidateEvaluation;
       }
-      let materialized: { readonly value: T } | undefined;
-      const accepted: CandidateAffinityEvaluation<T> = {
+      const accepted: CandidateAffinityRanking = {
         kind: 'accepted',
         degrades: candidateEvaluation.degrades,
         preferred: candidateEvaluation.preferred !== false,
-        materialize: () => {
-          materialized ??= { value: candidateEvaluation.materialize() };
-          return materialized.value;
-        },
       };
       evaluations.set(candidate, accepted);
       return accepted;
@@ -462,10 +491,10 @@ export const defineAffinityRequest = <T>(
   };
 };
 
-export const selectAffinityCandidates = <T>(
+export const selectAffinityCandidates = (
   candidates: readonly GatewayModelCandidate[],
-  affinity: AffinityRequestAnalysis<T>,
-): AffinityCandidateSelection<T> | AffinitySelectionFailure => {
+  affinity: AffinityCandidateAnalysis,
+): readonly GatewayModelCandidate[] | AffinitySelectionFailure => {
   if (affinity.requiredTargets.length > 1) {
     return {
       kind: 'routing-unavailable',
@@ -475,7 +504,7 @@ export const selectAffinityCandidates = <T>(
 
   const accepted: Array<{
     readonly candidate: GatewayModelCandidate;
-    readonly evaluation: Extract<CandidateAffinityEvaluation<T>, { readonly kind: 'accepted' }>;
+    readonly evaluation: Extract<CandidateAffinityRanking, { readonly kind: 'accepted' }>;
   }> = [];
   for (const candidate of candidates) {
     const evaluation = affinity.evaluateCandidate(candidate);
@@ -500,13 +529,5 @@ export const selectAffinityCandidates = <T>(
   const ordered = preferred.length === 0 && compatible.length === 0
     ? accepted
     : [...preferred, ...compatible, ...degrading];
-  const evaluations = new WeakMap(ordered.map(item => [item.candidate, item.evaluation]));
-  return {
-    candidates: ordered.map(item => item.candidate),
-    payloadFor: candidate => {
-      const evaluation = evaluations.get(candidate);
-      if (evaluation === undefined) throw new Error('Affinity payload requested for a candidate outside the selected set');
-      return evaluation.materialize();
-    },
-  };
+  return ordered.map(item => item.candidate);
 };

@@ -80,16 +80,19 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
         response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
         'outbound.http.dialStartedAt': optional<number>(),
+        usageEntries: optional<readonly UsageEntry[]>(),
       },
+      consumes: ['usageEntries'],
       provides: {
         response: required<Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>>(),
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const response = res.response;
-      const dialStartedAt = res['outbound.http.dialStartedAt'];
-      const head = res['outbound.http.head'].ok ? res['outbound.http.head'].value : null;
+      const { usageEntries, ...rest } = res;
+      const response = rest.response;
+      const dialStartedAt = rest['outbound.http.dialStartedAt'];
+      const head = rest['outbound.http.head'].ok ? rest['outbound.http.head'].value : null;
 
       const telemetry = performanceTelemetry(
         req.upstream,
@@ -106,9 +109,10 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
       };
 
       if (!response.ok) {
-        const entries = usageOptions?.extractFromError !== undefined
-          ? usageOptions.extractFromError(response.error, context)
-          : [];
+        const entries = usageEntries
+          ?? (usageOptions?.extractFromError !== undefined
+            ? usageOptions.extractFromError(response.error, context)
+            : []);
         recordScalarMetering(scope, {
           telemetry,
           response,
@@ -116,7 +120,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
           entries,
           finishedAt: performance.now(),
         });
-        return res;
+        return rest;
       }
 
       const value = response.value;
@@ -126,9 +130,10 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
         const extractFromResult = usageOptions?.extractFromResult as
           | ((result: UpstreamResult<Op>, ctx: MeteringUsageContext<Op>) => readonly UsageEntry[])
           | undefined;
-        const entries = extractFromResult !== undefined
-          ? extractFromResult(value as UpstreamResult<Op>, context)
-          : [];
+        const entries = usageEntries
+          ?? (extractFromResult !== undefined
+            ? extractFromResult(value as UpstreamResult<Op>, context)
+            : []);
         recordScalarMetering(scope, {
           telemetry,
           response,
@@ -136,7 +141,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
           entries,
           finishedAt: performance.now(),
         });
-        return res;
+        return rest;
       }
 
       const stream = value as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
@@ -261,7 +266,7 @@ export const createRecordMeteringStage = <Op extends UpstreamOp>(
       })());
 
       return {
-        ...res,
+        ...rest,
         response: carryResources(ok(wrappedStream as UpstreamProtocolResponse<Op>), wrappedStream),
       };
     },

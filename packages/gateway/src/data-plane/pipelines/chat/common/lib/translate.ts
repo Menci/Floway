@@ -1,11 +1,11 @@
 import { SidecarDomain } from './sidecar-codec.ts';
+import type { ChatTargetApi } from './target-picker.ts';
 import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body.ts';
 import type {
   GatewayCoreAttemptOutput,
   GatewayCoreOutput,
   GatewayServices,
 } from '../../../common/space.ts';
-import type { ChatTargetApi } from '../space.ts';
 import {
   carryResources,
   err,

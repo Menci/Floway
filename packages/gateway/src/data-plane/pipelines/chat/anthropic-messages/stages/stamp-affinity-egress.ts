@@ -210,8 +210,8 @@ export const wrapAnthropicMessagesAffinityEgress = <S>(
 // Mounted directly below failover on the client-facing Anthropic Messages path
 // so both native and translated turns apply client stream serialization before
 // affinity sidecar stamping.
-export const applyAnthropicMessagesAffinityEgressStage = defineStep({
-  name: 'gateway:anthropic-messages:apply-affinity-egress',
+export const stampAnthropicMessagesAffinityEgressStage = defineStep({
+  name: 'gateway:anthropic-messages:stamp-affinity-egress',
   services: service<GatewayServices>(),
   request: {
     needs: {

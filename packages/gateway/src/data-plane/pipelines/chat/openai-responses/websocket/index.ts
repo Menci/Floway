@@ -1,6 +1,5 @@
 import type { Context } from 'hono';
 
-import type { OpenAIResponsesWebSocketRequest } from './space.ts';
 import { DumpAccumulator } from '../../../../../dump/accumulator.ts';
 import { apiKeyFromContext, type AuthedContext } from '../../../../../middleware/auth.ts';
 import type { ApiKey, Repo, User } from '../../../../../repo/types.ts';
@@ -11,6 +10,7 @@ import { internalDebugErrorFields, toInternalDebugError } from '../../../../shar
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
   createGatewayServices,
+  GATEWAY_CORE_REQUEST,
   isAbortedUpstreamStreamError,
   resolveDefaultRuntimeBindings,
   stripFlowayAuthHeaders,
@@ -35,7 +35,9 @@ import {
   createHostScope,
   getHeader,
   headersFromWebHeaders,
+  optional,
   type CompiledPipeline,
+  type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
@@ -44,6 +46,7 @@ import {
   canonicalizeOpenAIResponsesPayload,
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
+  type CanonicalOpenAIResponsesPayload,
   type ClientOpenAIResponsesStreamEvent,
   type OpenAIResponsesErrorBody,
   type OpenAIResponsesOutputItemEx,
@@ -55,6 +58,20 @@ import type {
   OperationError,
   UpstreamStreamError,
 } from '@floway-dev/upstream';
+
+export interface OpenAIResponsesWebSocketRequest {
+  'inbound.http.headers': HttpHeaders;
+  modelId: string;
+  payload: CanonicalOpenAIResponsesPayload;
+  'inbound.ws.responseId'?: string;
+  'inbound.ws.sessionId'?: string;
+}
+
+export const OPENAI_RESPONSES_WEBSOCKET_REQUEST = {
+  ...GATEWAY_CORE_REQUEST,
+  'inbound.ws.responseId': optional,
+  'inbound.ws.sessionId': optional,
+} as const;
 
 interface WorkerWebSocket extends WebSocket {
   accept(): void;
@@ -98,8 +115,6 @@ declare const WebSocketPair: {
     1: WorkerWebSocket;
   };
 };
-
-export type { OpenAIResponsesWebSocketRequest };
 
 export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
   OpenAIResponsesWebSocketRequest,

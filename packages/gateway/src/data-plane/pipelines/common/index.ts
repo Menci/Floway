@@ -50,9 +50,7 @@ export {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  type AttemptTarget,
   type GatewayAuth,
-  type GatewayChatCoreOp,
   type GatewayCoreAttemptOutput,
   type GatewayCoreOutput,
   type GatewayCoreResponse,
@@ -81,8 +79,4 @@ export {
   createResolveCandidatesStage,
   type ResolveCandidatesStageOptions,
 } from './stages/resolve-candidates.ts';
-export {
-  createRunChatFailoverStage,
-  runFailoverStage,
-  type RunFailoverStageOptions,
-} from './stages/run-failover.ts';
+export { runFailoverStage } from './stages/run-failover.ts';

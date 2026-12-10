@@ -2,6 +2,7 @@ import type { ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
 import type { AnthropicMessagesUsage, AnthropicMessagesUsageDelta, AnthropicMessagesUsageDeltaEx } from './usage.ts';
+import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
 export { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS, ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
@@ -95,8 +96,15 @@ export type AnthropicMessagesWebSearchToolResultError = Omit<OpenWire<Native.Web
 export type AnthropicMessagesWebSearchToolResultBlock = OpenWire<Native.WebSearchToolResultBlock | Beta.BetaWebSearchToolResultBlock>;
 export type AnthropicMessagesWebSearchToolResultBlockParam = OpenWire<Native.WebSearchToolResultBlockParam | Beta.BetaWebSearchToolResultBlockParam>;
 
-export type AnthropicMessagesThinkingBlock = OpenWire<Native.ThinkingBlock>;
-export type AnthropicMessagesRedactedThinkingBlock = OpenWire<Native.RedactedThinkingBlock>;
+type AnnotateAnthropicOpaqueBlocks<TBlock> =
+  TBlock extends { type: 'thinking' }
+    ? TBlock & WithOpaqueBlobAffinity<'signature'>
+    : TBlock extends { type: 'redacted_thinking' }
+      ? TBlock & WithOpaqueBlobAffinity<'data'>
+      : TBlock;
+
+export type AnthropicMessagesThinkingBlock = OpenWire<Native.ThinkingBlock> & WithOpaqueBlobAffinity<'signature'>;
+export type AnthropicMessagesRedactedThinkingBlock = OpenWire<Native.RedactedThinkingBlock> & WithOpaqueBlobAffinity<'data'>;
 
 // The beta stop details add fallback guidance the stable details omit.
 export type AnthropicMessagesRefusalStopDetails = OpenWire<Native.RefusalStopDetails> & Partial<OpenWire<Omit<Beta.BetaRefusalStopDetails, keyof Native.RefusalStopDetails>>>;
@@ -105,8 +113,8 @@ export type AnthropicMessagesRefusalCategory = AnthropicMessagesRefusalStopDetai
 
 export type AnthropicMessagesUserContentBlock = AnthropicMessagesInputContentBlock;
 
-export type AnthropicMessagesAssistantContentBlock = OpenWire<Native.ContentBlock | Beta.BetaContentBlock>;
-export type AnthropicMessagesAssistantInputContentBlock = OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>;
+export type AnthropicMessagesAssistantContentBlock = AnnotateAnthropicOpaqueBlocks<OpenWire<Native.ContentBlock | Beta.BetaContentBlock>>;
+export type AnthropicMessagesAssistantInputContentBlock = AnnotateAnthropicOpaqueBlocks<OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>>;
 export type AnthropicMessagesInputContentBlock = AnthropicMessagesAssistantInputContentBlock | AnthropicMessagesDocumentBlockEx | AnthropicMessagesToolResultBlockEx;
 
 export interface AnthropicMessagesUserMessage extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {

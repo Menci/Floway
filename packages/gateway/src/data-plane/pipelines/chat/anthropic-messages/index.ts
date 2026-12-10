@@ -1,5 +1,8 @@
 import { createAnthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
-import { analyzeAnthropicMessagesAffinity } from './lib/affinity.ts';
+import {
+  projectAnthropicMessagesAffinityIngress,
+  unwrapAnthropicMessagesAffinity,
+} from './lib/affinity.ts';
 import {
   anthropicMessagesMissingModelError,
   anthropicMessagesPanicResponse,
@@ -12,22 +15,22 @@ import {
   createAnthropicMessagesStreamCompletenessTracker,
 } from './lib/usage.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
-import { applyAnthropicMessagesAffinityEgressStage } from './stages/apply-affinity-egress.ts';
 import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesBodyStage } from './stages/route-body.ts';
 import { shapeAnthropicMessagesBodyStage } from './stages/shape-body.ts';
 import { shapeAnthropicMessagesEgressStage } from './stages/shape-egress.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
+import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  createRunChatFailoverStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -35,9 +38,9 @@ import {
 import {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  chatAttemptTargetsSpaces,
   createEnforceStreamCompletenessStage,
-  createResolveAffinityStage,
+  createProjectAffinityIngressStage,
+  createUnwrapAffinityStage,
   isAnthropicMessagesFirstOutputToken,
   type ChatBodyDeps,
   type ChatBodyPipeline,
@@ -114,11 +117,7 @@ export const createAnthropicMessagesEntries = (
 ): AnthropicMessagesEntries => ({
   generate: compile(compose({
     name: 'gateway:anthropic-messages',
-    spaces: [
-      gatewaySpace,
-      protocolOpSpaces.anthropicMessages,
-      chatAttemptTargetsSpaces.anthropicMessages,
-    ],
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -130,12 +129,15 @@ export const createAnthropicMessagesEntries = (
         missingModelError: anthropicMessagesMissingModelError,
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages'),
       }),
-      createResolveAffinityStage('anthropicMessages', {
-        analyze: (payload, scope) => analyzeAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
+      createUnwrapAffinityStage('anthropicMessages', {
+        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
-      createRunChatFailoverStage('anthropicMessages'),
-      applyAnthropicMessagesAffinityEgressStage,
+      runFailoverStage,
+      createProjectAffinityIngressStage('anthropicMessages', {
+        project: projectAnthropicMessagesAffinityIngress,
+      }),
+      stampAnthropicMessagesAffinityEgressStage,
       ...createAnthropicMessagesBodyStages(deps),
     ],
   })),
