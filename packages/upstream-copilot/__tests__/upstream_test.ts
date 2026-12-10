@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { clearInProcessCopilotTokenCache } from '../src/auth.ts';
-import { copilotUpstreamPlugin } from '../src/index.ts';
+import { copilotUpstreamRegistration } from '../src/index.ts';
 import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
 import { copilotPipelines } from '../src/pipelines/index.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
@@ -104,7 +104,7 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
   readonly response: UpstreamPipelineResponse<Op>;
   readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
 }> => {
-  assertEquals(copilotUpstreamPlugin.pipelines, copilotPipelines);
+  assertEquals(copilotUpstreamRegistration.pipelines, copilotPipelines);
   type ClosedRequest = { upstream: UpstreamSnapshot; model: UpstreamModel } & UpstreamOpMap[Op]['request'];
   const pipeline = copilotPipelines[op] as Pipeline<ClosedRequest, UpstreamPipelineResponse<Op>, UpstreamServices>;
   const capturedRequests = options.capturedRequests;
@@ -230,7 +230,7 @@ test('Copilot plugin exposes the highest-priority non-Claude endpoint', async ()
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const models = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       assertEquals(models.map(model => model.id), ['gpt-dual']);
       assertEquals(models[0]?.endpoints, { openaiResponses: {} });
     },
@@ -257,7 +257,7 @@ test('Copilot plugin owns the claude-* Anthropic Messages capability workaround 
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [upstreamModel] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!upstreamModel) throw new Error('expected model');
       assertEquals(upstreamModel.id, 'claude-haiku-chat-listed');
       assertEquals(upstreamModel.endpoints, { anthropicMessages: {} });
@@ -307,7 +307,7 @@ test('Copilot plugin selects raw variants that support the target endpoint', asy
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [upstreamModel] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!upstreamModel) throw new Error('expected model');
       await runCopilotPipeline('openaiResponses', copilotUpstream, repo, upstreamModel, {
         payload: {
@@ -361,7 +361,7 @@ test('Copilot plugin runs OpenAI Responses prep on compact and sends x-initiator
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [upstreamModel] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!upstreamModel) throw new Error('expected model');
       const { response } = await runCopilotPipeline('openaiResponsesCompact', copilotUpstream, repo, upstreamModel, {
         payload: {
@@ -425,7 +425,7 @@ test('per-model provider default beats operator upstream override — Claude < 4
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const models = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       const claude46 = models.find(m => m.id === 'claude-opus-4-6');
       const claude48 = models.find(m => m.id === 'claude-opus-4-8');
       const gpt = models.find(m => m.id === 'gpt-test');
@@ -466,7 +466,7 @@ test('Copilot plugin forces stream=true for streaming endpoints and leaves count
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const models = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       const byId = new Map(models.map(model => [model.id, model]));
 
       await runCopilotPipeline('openaiChatCompletions', copilotUpstream, repo, byId.get('gpt-chat')!, {
@@ -516,7 +516,7 @@ test('Copilot plugin merges known-models into the row as it stands after the fet
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      await copilotUpstreamPlugin.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
+      await copilotUpstreamRegistration.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
     },
   );
 
@@ -545,7 +545,7 @@ test('Copilot plugin throws when the upstream fetch fails — no in-provider fal
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      await assertRejects(() => copilotUpstreamPlugin.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo }));
+      await assertRejects(() => copilotUpstreamRegistration.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo }));
     },
   );
 });
@@ -587,7 +587,7 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [upstreamModel] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!upstreamModel) throw new Error('expected model');
       const msgRun = await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, upstreamModel, {
         payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
@@ -626,7 +626,7 @@ test('Copilot plugin routes speed=fast to the -fast raw variant and stamps usage
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [upstreamModel] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!upstreamModel) throw new Error('expected model');
       assertEquals(upstreamModel.id, 'claude-opus-4-6');
 
@@ -689,7 +689,7 @@ test('Copilot plugin rewrites context-window errors to 400 protocol errors while
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [model] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!model) throw new Error('expected model');
       for (const expected of [
         { traceId: 'req_trace_413', contentLength: '50', contentEncoding: 'gzip' },
@@ -744,7 +744,7 @@ test('Copilot plugin returns pre-dial 400 protocol error without token fetch or 
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [upstreamModel] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!upstreamModel) throw new Error('expected model');
       clearInProcessCopilotTokenCache();
       tokenEndpointHit = false;
@@ -805,7 +805,7 @@ test('Copilot image edits keeps multipart uploads with pure Uint8Array serializa
       return jsonResponse({ created: 1, data: [{ b64_json: 'AAAA' }] });
     },
     async () => {
-      const [model] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [model] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!model) throw new Error('expected model');
       const { response } = await runCopilotPipeline('openaiImagesEdits', copilotUpstream, repo, model, {
         payload: {
@@ -850,7 +850,7 @@ test('Copilot plugin persists the quota snapshot a data-plane response carries v
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await copilotUpstreamPlugin.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
+      const [model] = await copilotUpstreamRegistration.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
       if (!model) throw new Error('expected model');
       await runCopilotPipeline('openaiChatCompletions', harness.copilotUpstream, harness.repo, model, {
         payload: { messages: [{ role: 'user', content: 'hi' }] },
@@ -883,7 +883,7 @@ test('Copilot plugin returns the upstream response when passive quota headers ar
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await copilotUpstreamPlugin.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
+      const [model] = await copilotUpstreamRegistration.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
       if (!model) throw new Error('expected model');
       const { response } = await runCopilotPipeline('openaiChatCompletions', harness.copilotUpstream, harness.repo, model, {
         payload: { messages: [{ role: 'user', content: 'hi' }] },
@@ -921,7 +921,7 @@ test('Copilot plugin merges the -fast raw variant and reaches it through service
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const models = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       listed = models.map(model => model.id);
       const sol = models.find(model => model.id === 'gpt-5.6-sol')!;
 
@@ -978,7 +978,7 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const models = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       const systemOne = models.find(model => model.id === 'microsoft-decision-1')!;
       assertEquals(systemOne.kind, 'decision');
       assertEquals(systemOne.endpoints, { decision: {} });
@@ -1047,7 +1047,7 @@ test('Copilot Chat Completions honors payload.n expectedChoices stream completen
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const [model] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!model) throw new Error('expected model');
       const { events } = await runCopilotPipeline('openaiChatCompletions', copilotUpstream, repo, model, {
         payload: { messages: [{ role: 'user', content: 'hi' }], n: 2 },

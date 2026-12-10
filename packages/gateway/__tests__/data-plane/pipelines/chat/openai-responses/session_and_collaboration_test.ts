@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildTestResponsesEntries,
-  createStubResponsesPlugin,
+  createStubResponsesRegistration,
   invokeHttpEntry,
   makeSimpleResponseEvents,
   seedUpstreamModel,
@@ -25,7 +25,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     await seedUpstreamModel(env.repo);
 
     const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ payload }) => {
         seenPayloads.push(payload);
         const replyText = seenPayloads.length === 1 ? 'First turn answer' : 'Second turn answer';
@@ -41,7 +41,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const turn1 = await invokeHttpEntry(entries.generate, env, {
       body: {
@@ -135,7 +135,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     });
 
     const dialedUpstreams: string[] = [];
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ upstreamId }) => {
         dialedUpstreams.push(upstreamId);
         return {
@@ -146,7 +146,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const encryptedRequest = {
       model: 'gpt-collab',
@@ -248,7 +248,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     });
 
     const capturedPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ payload }) => {
         capturedPayloads.push(payload);
         const fnItem: OpenAIResponsesOutputItemEx = {
@@ -299,7 +299,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
         return { response: { kind: 'events', events: events.map(e => ok(e)) } };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const res = await invokeHttpEntry(entries.generate, env, {
       body: {

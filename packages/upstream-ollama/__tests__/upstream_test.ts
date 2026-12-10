@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
-import { ollamaUpstreamPlugin } from '../src/index.ts';
+import { ollamaUpstreamRegistration } from '../src/index.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { isStream, type HostScope } from '@floway-dev/pipeline';
@@ -82,10 +82,10 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
   return new Response('unexpected', { status: 500 });
 };
 
-describe('ollamaUpstreamPlugin', () => {
+describe('ollamaUpstreamRegistration', () => {
   test('getModels projects chat, embedding, and decision models without attaching chat metadata to non-chat models', async () => {
     await withMockedFetch(tagsAndShow, async () => {
-      const models = await ollamaUpstreamPlugin.getModels(buildRecord(), {
+      const models = await ollamaUpstreamRegistration.getModels(buildRecord(), {
         fetcher: testFetcher,
         repo: stubUpstreamRuntimeRepo(),
       });
@@ -114,7 +114,7 @@ describe('ollamaUpstreamPlugin', () => {
 
   test('getModels merges manual overrides in front of auto-fetched models and drops the auto duplicate', async () => {
     await withMockedFetch(tagsAndShow, async () => {
-      const models = await ollamaUpstreamPlugin.getModels(buildRecord(), {
+      const models = await ollamaUpstreamRegistration.getModels(buildRecord(), {
         fetcher: testFetcher,
         repo: stubUpstreamRuntimeRepo(),
         manualModels: [{
@@ -143,7 +143,7 @@ describe('ollamaUpstreamPlugin', () => {
         if (new URL(request.url).pathname === '/api/tags') return jsonResponse({ models: [] });
         throw new Error(`unexpected request ${request.url}`);
       },
-      async () => await ollamaUpstreamPlugin.getModels(record, {
+      async () => await ollamaUpstreamRegistration.getModels(record, {
         fetcher: testFetcher,
         repo: stubUpstreamRuntimeRepo(),
         manualModels: [{
@@ -199,7 +199,7 @@ describe('ollamaUpstreamPlugin', () => {
     const record = buildRecord();
     const [upstreamModel] = await withMockedFetch(
       tagsAndShow,
-      async () => await ollamaUpstreamPlugin.getModels(record, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }),
+      async () => await ollamaUpstreamRegistration.getModels(record, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }),
     );
     let chatUrl = '';
     let chatHeaders: Headers | undefined;
@@ -262,7 +262,7 @@ describe('ollamaUpstreamPlugin', () => {
     const record = buildRecord();
     const [model] = await withMockedFetch(
       tagsAndShow,
-      async () => await ollamaUpstreamPlugin.getModels(record, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }),
+      async () => await ollamaUpstreamRegistration.getModels(record, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }),
     );
     const inputPayload: OpenAIChatCompletionsPayloadEx = {
       messages: [{ role: 'user', content: 'hi' }],
@@ -307,7 +307,7 @@ describe('ollamaUpstreamPlugin', () => {
     });
     const models = await withMockedFetch(
       request => new URL(request.url).pathname === '/api/tags' ? jsonResponse({ models: [] }) : new Response('', { status: 404 }),
-      async () => await ollamaUpstreamPlugin.getModels(record, {
+      async () => await ollamaUpstreamRegistration.getModels(record, {
         fetcher: testFetcher,
         repo: stubUpstreamRuntimeRepo(),
         manualModels: [{ upstreamModelId: 'decision-m', kind: 'decision', endpoints: { decision: {} } }],
@@ -372,7 +372,7 @@ describe('ollamaUpstreamPlugin', () => {
     const snapshot = toUpstreamSnapshot({ ...record, version: 1 });
     const [model] = await withMockedFetch(
       tagsAndShow,
-      async () => await ollamaUpstreamPlugin.getModels(record, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }),
+      async () => await ollamaUpstreamRegistration.getModels(record, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }),
     );
     const seen: Array<{ path: string; auth: string | null; beta: string | null; body: Record<string, unknown> }> = [];
     const fetcher: Fetcher = async (url, init) => {

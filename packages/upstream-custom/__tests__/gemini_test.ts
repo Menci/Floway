@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { customUpstreamPlugin } from '../src/index.ts';
+import { customUpstreamRegistration } from '../src/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import type { HostScope } from '@floway-dev/pipeline';
 import {
@@ -60,7 +60,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineResponse<Op>> => {
   const result = await runPipeline(
-    customUpstreamPlugin.pipelines[op]!,
+    customUpstreamRegistration.pipelines[op]!,
     req,
     stubUpstreamServices({ http: { fetcher: () => fetcher } }),
     onResponse === undefined ? {} : { onResponse },
@@ -72,7 +72,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
 describe('custom Gemini support', () => {
   test('Gemini generation posts to the model action path with alt=sse and the x-goog-api-key header', async () => {
     const record = buildUpstream();
-    const [model] = await customUpstreamPlugin.getModels(record, {
+    const [model] = await customUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultGeminiModels,
@@ -119,7 +119,7 @@ describe('custom Gemini support', () => {
     const record = buildUpstream('https://gemini-proxy.example.com/api/gemini', {
       '/v1beta/models': '/v1beta/models/',
     });
-    const [model] = await customUpstreamPlugin.getModels(record, {
+    const [model] = await customUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [
@@ -155,7 +155,7 @@ describe('custom Gemini support', () => {
     const record = buildUpstream('https://generativelanguage.googleapis.com', {
       '/v1beta/models': '/v1beta/models/',
     });
-    const [model] = await customUpstreamPlugin.getModels(record, {
+    const [model] = await customUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [
@@ -216,7 +216,7 @@ describe('custom Gemini support', () => {
         ],
       }), { status: 200, headers: { 'content-type': 'application/json' } }),
       async () => {
-        const models = await customUpstreamPlugin.getModels(fetchRecord, {
+        const models = await customUpstreamRegistration.getModels(fetchRecord, {
           fetcher: directFetcher,
           repo: stubUpstreamRuntimeRepo(),
         });
@@ -244,7 +244,7 @@ describe('custom Gemini support', () => {
           : jsonResponse({ models: [{ name: 'models/gemini-3-pro' }] });
       },
       async () => {
-        const models = await customUpstreamPlugin.getModels(fetchRecord, {
+        const models = await customUpstreamRegistration.getModels(fetchRecord, {
           fetcher: directFetcher,
           repo: stubUpstreamRuntimeRepo(),
         });

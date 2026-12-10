@@ -2,7 +2,6 @@ import { parseGeminiGenerateContentCountTokensHttpStage } from './stages/parse-h
 import { routeGeminiGenerateContentCountTokensTargetStage } from './stages/route-target.ts';
 import { shapeGeminiGenerateContentCountTokensAnthropicEgressStage } from './stages/shape-anthropic-egress.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
@@ -35,7 +34,7 @@ import {
 } from '../lib/encode-http.ts';
 import { shapeGeminiGenerateContentEgressStage } from '../stages/shape-egress.ts';
 import { compose, type Pipeline } from '@floway-dev/pipeline';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:gemini-generate-content-count-tokens:encode-http',
@@ -45,9 +44,7 @@ const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStag
   ),
 });
 
-export const createGeminiGenerateContentCountTokensPipeline = (deps: {
-  readonly plugins: readonly UpstreamPlugin[];
-}): Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
+export const createGeminiGenerateContentCountTokensPipeline = (): Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const nativeEgress = compose({
     name: 'gateway:gemini-generate-content-count-tokens:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
@@ -58,9 +55,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
         operation: 'chat',
       }),
       shapeGeminiGenerateContentEgressStage,
-      createDispatchUpstreamStage('geminiGenerateContentCountTokens').to(
-        buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContentCountTokens'),
-      ),
+      createDispatchUpstreamStage('geminiGenerateContentCountTokens'),
     ],
   });
 
@@ -74,9 +69,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
         operation: 'chat',
       }),
       shapeGeminiGenerateContentCountTokensAnthropicEgressStage,
-      createDispatchUpstreamStage('anthropicMessagesCountTokens').to(
-        buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessagesCountTokens'),
-      ),
+      createDispatchUpstreamStage('anthropicMessagesCountTokens'),
     ],
   });
 

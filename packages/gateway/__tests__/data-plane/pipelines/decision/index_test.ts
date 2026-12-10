@@ -6,6 +6,7 @@ import { createDecisionEntry } from '../../../../src/data-plane/pipelines/decisi
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { initBackgroundSchedulerResolver } from '../../../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import { trackBackground } from '../../../test-utils/background-tracker.ts';
 import {
@@ -13,6 +14,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
+  withUpstreamRegistrations,
 } from '../common/test-fixtures.ts';
 import { compose, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
@@ -38,8 +40,8 @@ import {
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
+  type UpstreamRegistration,
 } from '@floway-dev/upstream';
 
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
@@ -90,9 +92,9 @@ const seedDecisionModel = async (
   });
 };
 
-const createMockDecisionPlugin = (
+const createMockDecisionRegistration = (
   handler: (input: { payload: CanonicalDecisionRequest; target: DecisionTarget }) => UpstreamPipelineResponse<'decision'>,
-): UpstreamPlugin => {
+): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:decision',
     spaces: [upstreamSpace, protocolOpSpaces.decision],
@@ -129,14 +131,15 @@ const createMockDecisionPlugin = (
 const mountDecisionApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
   sourceProtocol: DecisionProtocol,
-  plugins: readonly UpstreamPlugin[],
+  registrations: readonly UpstreamRegistration[],
   bg: Promise<unknown>[],
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
-  const entry = createDecisionEntry(sourceProtocol, plugins);
+  initGatewayRuntimeBindingsResolver(() => env.bindings);
+  const entry = withUpstreamRegistrations(registrations, () => createDecisionEntry(sourceProtocol));
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -144,10 +147,7 @@ const mountDecisionApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/decision', c => servePipelineHttp(c, {
-    entry,
-    resolveBindings: () => env.bindings,
-  }));
+  app.post('/decision', c => servePipelineHttp(c, { entry }));
   return app;
 };
 
@@ -166,7 +166,7 @@ describe('pipelines/decision', () => {
     );
 
     let serializedUpstreamRequest = '';
-    const plugin = createMockDecisionPlugin(({ payload, target }) => {
+    const plugin = createMockDecisionRegistration(({ payload, target }) => {
       serializedUpstreamRequest = new TextDecoder().decode(
         encodeJsonBody(serializeDecisionRequest(target.protocol, 'raw-decision', payload)),
       );
@@ -223,7 +223,7 @@ describe('pipelines/decision', () => {
       { input_tokens: 272001, input_tokens_details: { cached_tokens: 200000, cache_write_tokens: 50000 }, output_tokens: 0 },
     ];
     let index = 0;
-    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionPlugin(() => ({
+    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
       response: ok({
         kind: 'json',
@@ -277,7 +277,7 @@ describe('pipelines/decision', () => {
     const bg: Promise<unknown>[] = [];
     await seedDecisionModel(env, { protocol: 'openai-decisions' });
 
-    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionPlugin(() => ({
+    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
       response: ok({
         kind: 'json',
@@ -310,7 +310,7 @@ describe('pipelines/decision', () => {
     const bg: Promise<unknown>[] = [];
     await seedDecisionModel(env, { protocol: 'typesafe-systemone' });
 
-    const malformedApp = mountDecisionApp(env, 'typesafe-systemone', [createMockDecisionPlugin(() => ({
+    const malformedApp = mountDecisionApp(env, 'typesafe-systemone', [createMockDecisionRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
       response: ok({ kind: 'text', text: 'not-json-same-dialect' }),
     }))], bg);
@@ -336,7 +336,7 @@ describe('pipelines/decision', () => {
     const bgParse: Promise<unknown>[] = [];
     await seedDecisionModel(envParse, { protocol: 'typesafe-systemone' });
 
-    const unparseableApp = mountDecisionApp(envParse, 'openai-decisions', [createMockDecisionPlugin(() => ({
+    const unparseableApp = mountDecisionApp(envParse, 'openai-decisions', [createMockDecisionRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/plain']] }),
       response: ok({ kind: 'text', text: 'upstream is unavailable' }),
     }))], bgParse);
@@ -360,7 +360,7 @@ describe('pipelines/decision', () => {
     const bgRender: Promise<unknown>[] = [];
     await seedDecisionModel(envRender, { protocol: 'openai-decisions' });
 
-    const renderFailApp = mountDecisionApp(envRender, 'typesafe-systemone', [createMockDecisionPlugin(() => ({
+    const renderFailApp = mountDecisionApp(envRender, 'typesafe-systemone', [createMockDecisionRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
       response: ok({
         kind: 'json',

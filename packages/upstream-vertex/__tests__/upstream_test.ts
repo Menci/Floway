@@ -7,7 +7,7 @@ import {
   vertexRecord,
   vertexRuntimeRepo,
 } from './fixtures.ts';
-import { projectVertexModels, vertexUpstreamPlugin, type VertexUpstreamState } from '../src/index.ts';
+import { projectVertexModels, vertexUpstreamRegistration, type VertexUpstreamState } from '../src/index.ts';
 import { vertexPipelines } from '../src/pipelines/index.ts';
 import { vertexAuthenticateRequestStage } from '../src/pipelines/stages/authenticate-request.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError, type Fetcher } from '@floway-dev/http';
@@ -106,13 +106,13 @@ class NonFailoverConfigError extends Error {
   readonly [HTTP_TRANSPORT_FAILURE] = false;
 }
 
-describe('vertexUpstreamPlugin', () => {
+describe('vertexUpstreamRegistration', () => {
   test('projects manual models and exposes plugin metadata and no-op scheduled task', async () => {
     const { record, runtimeRepo } = setup();
-    expect(vertexUpstreamPlugin.kind).toBe('vertex');
-    expect(vertexUpstreamPlugin.defaultFlags['strip-billing-attribution']).toBe(true);
+    expect(vertexUpstreamRegistration.kind).toBe('vertex');
+    expect(vertexUpstreamRegistration.defaultFlags['strip-billing-attribution']).toBe(true);
 
-    const models = await vertexUpstreamPlugin.getModels(record, {
+    const models = await vertexUpstreamRegistration.getModels(record, {
       fetcher: () => Promise.reject(new Error('no network')),
       repo: runtimeRepo.repo,
       manualModels: MODELS,
@@ -126,7 +126,7 @@ describe('vertexUpstreamPlugin', () => {
     expect(models.every(item => item.kind === 'chat' && hasFlag(item, 'strip-billing-attribution'))).toBe(true);
     expect(models.every(item => item.opaqueBlobCompatibilityScope.bindToUpstream === true)).toBe(true);
 
-    await expect(vertexUpstreamPlugin.runScheduledTask?.(record, {
+    await expect(vertexUpstreamRegistration.runScheduledTask?.(record, {
       fetcher: () => Promise.reject(new Error('no network')),
       repo: runtimeRepo.repo,
     })).resolves.toBeUndefined();
@@ -394,7 +394,7 @@ describe('vertexUpstreamPlugin', () => {
       spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
-      stages: [dispatchBranch.to({ vertex: vertexUpstreamPlugin.pipelines.geminiGenerateContentCountTokens! })],
+      stages: [dispatchBranch.to({ vertex: vertexUpstreamRegistration.pipelines.geminiGenerateContentCountTokens! })],
     });
 
     const inboundHeaders: HttpHeaders = [

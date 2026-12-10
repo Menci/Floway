@@ -1,7 +1,6 @@
 import { parseOpenAIImagesEditsHttpStage } from './stages/parse-http.ts';
 import { tokenUsageFromOpenAIImagesBody } from '../../../../shared/telemetry/usage.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -30,7 +29,7 @@ import {
   isOpenAIImagesErrorEvent,
   type OpenAIImagesEditsRequest,
 } from '@floway-dev/protocols/openai-images';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export interface OpenAIImagesEditsSubRequestInput {
   'inbound.http.headers': HttpHeaders;
@@ -40,7 +39,7 @@ export interface OpenAIImagesEditsSubRequestInput {
 
 export type OpenAIImagesEditsSubRequestOutput = GatewayCoreOutput<'openaiImagesEdits'>;
 
-const createEditsDispatchStages = (plugins: readonly UpstreamPlugin[]) => [
+const createEditsDispatchStages = () => [
   createResolveCandidatesStage({
     kind: 'image',
     supports: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
@@ -60,25 +59,19 @@ const createEditsDispatchStages = (plugins: readonly UpstreamPlugin[]) => [
       createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
     },
   }),
-  createDispatchUpstreamStage('openaiImagesEdits').to(
-    buildUpstreamTargetsForOp(plugins, 'openaiImagesEdits'),
-  ),
+  createDispatchUpstreamStage('openaiImagesEdits'),
 ] as const;
 
-export const createOpenAIImagesEditsSubRequestEntry = (
-  plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<OpenAIImagesEditsSubRequestInput, OpenAIImagesEditsSubRequestOutput, GatewayServices> =>
+export const createOpenAIImagesEditsSubRequestEntry = (): CompiledPipeline<OpenAIImagesEditsSubRequestInput, OpenAIImagesEditsSubRequestOutput, GatewayServices> =>
   compile(compose({
     name: 'gateway:openai-images-edits:sub-request',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
-    stages: createEditsDispatchStages(plugins),
+    stages: createEditsDispatchStages(),
   }));
 
-export const createOpenAIImagesEditsEntry = (
-  plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createOpenAIImagesEditsEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: 'gateway:openai-images-edits',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
@@ -87,6 +80,6 @@ export const createOpenAIImagesEditsEntry = (
     stages: [
       parseOpenAIImagesEditsHttpStage,
       encodeOpenAIImagesHttpStage,
-      ...createEditsDispatchStages(plugins),
+      ...createEditsDispatchStages(),
     ],
   }));

@@ -3,8 +3,7 @@ import {
   type SharedProxyCatalog,
 } from '../../../dial/per-request.ts';
 import type { DumpAccumulator } from '../../../dump/accumulator.ts';
-import { getDumpBroker, getDumpStore } from '../../../dump/registry.ts';
-import { createUpstreamRuntimeRepo, getRepo } from '../../../repo/index.ts';
+import { createUpstreamRuntimeRepo } from '../../../repo/index.ts';
 import type { ApiKey, Repo, User } from '../../../repo/types.ts';
 import type { GatewayRuntimeBindings } from '../../../runtime/bindings.ts';
 import { createLocalWebSearchService, type LocalWebSearchService } from '../../tools/web-search/service.ts';
@@ -19,9 +18,6 @@ import {
 import type { Fetcher } from '@floway-dev/http';
 import {
   getExternalResourceFetcher,
-  getFileStore,
-  getImageCacheStore,
-  getImageProcessor,
   type ExternalResourceFetcher,
   type ImageProcessor,
 } from '@floway-dev/platform';
@@ -68,15 +64,6 @@ export interface CreateGatewayServicesOptions {
   readonly sidecarCodecFactory?: SidecarCodecFactory;
   readonly affinityCodec?: AffinityCodec;
 }
-
-export const resolveDefaultRuntimeBindings = (): GatewayRuntimeBindings => ({
-  repo: getRepo(),
-  imageProcessor: getImageProcessor(),
-  imageCacheStore: getImageCacheStore(),
-  dumpStore: getDumpStore(),
-  dumpBroker: getDumpBroker(),
-  fileStore: getFileStore(),
-});
 
 export const createGatewayServices = (options: CreateGatewayServicesOptions): GatewayServices => {
   const { auth, startedAt, runtimeLocation, bindings, dump } = options;

@@ -8,7 +8,7 @@ import {
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
   buildTestResponsesEntries,
-  createStubResponsesPlugin,
+  createStubResponsesRegistration,
   invokeHttpEntry,
   parseSseEvents,
   seedUpstreamModel,
@@ -582,7 +582,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
   const seenTurnTools: OpenAIResponsesTool[][] = [];
   let turn = 0;
 
-  const plugin = createStubResponsesPlugin({
+  const registration = createStubResponsesRegistration({
     onGenerate: async ({ payload }) => {
       turn++;
       seenTurnTools.push(structuredClone(payload.tools ?? []));
@@ -635,7 +635,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
     },
   });
 
-  const entries = buildTestResponsesEntries({ plugins: [plugin] });
+  const entries = buildTestResponsesEntries([registration]);
 
   const httpRes = await withMockedFetch(async request => {
     if (request.url === 'https://api.tavily.com/search') {

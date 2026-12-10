@@ -1,7 +1,6 @@
 import { parseAnthropicMessagesCountTokensHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesCountTokensTargetStage } from './stages/route-target.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
@@ -39,16 +38,14 @@ import {
   compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:anthropic-messages-count-tokens:encode-http',
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
 });
 
-export const createAnthropicMessagesCountTokensEntry = (deps: {
-  readonly plugins: readonly UpstreamPlugin[];
-}): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
+export const createAnthropicMessagesCountTokensEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const nativeEgress = compose({
     name: 'gateway:anthropic-messages-count-tokens:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
@@ -59,9 +56,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
         operation: 'chat',
       }),
       shapeAnthropicMessagesEgressStage,
-      createDispatchUpstreamStage('anthropicMessagesCountTokens').to(
-        buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessagesCountTokens'),
-      ),
+      createDispatchUpstreamStage('anthropicMessagesCountTokens'),
     ],
   });
 
@@ -75,9 +70,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
         operation: 'chat',
       }),
       shapeGeminiGenerateContentEgressStage,
-      createDispatchUpstreamStage('geminiGenerateContentCountTokens').to(
-        buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContentCountTokens'),
-      ),
+      createDispatchUpstreamStage('geminiGenerateContentCountTokens'),
     ],
   });
 

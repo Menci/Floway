@@ -12,7 +12,6 @@ import { stampOpenAIResponsesCompactAffinityEgressStage } from './stages/stamp-a
 import { stripOpenAIResponsesCompactRequestFlagsStage } from './stages/strip-request-flags.ts';
 import { tokenUsageFromBillableUsage } from '../../../../shared/telemetry/usage.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -53,10 +52,10 @@ import { normalizeOpenAIResponsesVendorDeepSeekStage } from '../stages/normalize
 import { normalizeOpenAIResponsesVendorQwenStage } from '../stages/normalize-vendor-qwen.ts';
 import { nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage } from '../stages/null-unresolved-function-call-namespace.ts';
 import { stripOpenAIResponsesPromptCacheKeyStage } from '../stages/strip-prompt-cache-key.ts';
-import { compile, compose, type CompiledPipeline } from '@floway-dev/pipeline';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { compose, type Pipeline } from '@floway-dev/pipeline';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
-const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
+const createCompactNativeEgress = () =>
   compose({
     name: 'gateway:openai-responses-compact:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
@@ -87,23 +86,16 @@ const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
       normalizeOpenAIResponsesVendorDeepSeekStage,
       normalizeOpenAIResponsesVendorQwenStage,
       stripOpenAIResponsesCompactRequestFlagsStage,
-      createDispatchUpstreamStage('openaiResponsesCompact').to(
-        buildUpstreamTargetsForOp(plugins, 'openaiResponsesCompact'),
-      ),
+      createDispatchUpstreamStage('openaiResponsesCompact'),
     ],
   });
 
-export interface CreateOpenAIResponsesCompactEntryDeps {
-  readonly plugins: readonly UpstreamPlugin[];
-  readonly generateBody: ChatBodyPipeline<'openaiResponses'>;
-}
+export const createOpenAIResponsesCompactPipeline = (
+  generateBody: ChatBodyPipeline<'openaiResponses'>,
+): Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
+  const nativeEgress = createCompactNativeEgress();
 
-export const createOpenAIResponsesCompactEntry = (
-  deps: CreateOpenAIResponsesCompactEntryDeps,
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const nativeEgress = createCompactNativeEgress(deps.plugins);
-
-  return compile(compose({
+  return compose({
     name: 'gateway:openai-responses-compact',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
     request: INBOUND_HTTP_REQUEST,
@@ -130,8 +122,8 @@ export const createOpenAIResponsesCompactEntry = (
       stampOpenAIResponsesCompactAffinityEgressStage,
       routeOpenAIResponsesCompactTargetStage.to({
         native: nativeEgress,
-        generate: deps.generateBody,
+        generate: generateBody,
       }),
     ],
-  }));
+  });
 };

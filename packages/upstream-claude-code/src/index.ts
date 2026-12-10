@@ -2,15 +2,17 @@ import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
 import { getClaudeCodeModels } from './models.ts';
 import { claudeCodePipelines } from './pipelines/index.ts';
 import { runClaudeCodeScheduledTask } from './scheduled.ts';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
 
-export const claudeCodeUpstreamPlugin: UpstreamPlugin = {
+export const claudeCodeUpstreamRegistration: UpstreamRegistration = {
   kind: 'claude-code',
   defaultFlags: CLAUDE_CODE_DEFAULT_FLAGS,
   pipelines: claudeCodePipelines,
   getModels: getClaudeCodeModels,
   runScheduledTask: runClaudeCodeScheduledTask,
 };
+
+upstreamRegistry.register(claudeCodeUpstreamRegistration);
 
 export { getClaudeCodeModels } from './models.ts';
 

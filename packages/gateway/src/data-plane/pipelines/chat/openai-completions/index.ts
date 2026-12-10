@@ -8,7 +8,6 @@ import { encodeOpenAICompletionsHttpStage } from './stages/encode-http.ts';
 import { forceOpenAICompletionsStreamUsageStage } from './stages/force-stream-usage.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -26,11 +25,7 @@ import {
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
-
-export interface CreateOpenAICompletionsEntriesDeps {
-  readonly plugins: readonly UpstreamPlugin[];
-}
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export interface OpenAICompletionsEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
@@ -39,9 +34,7 @@ export interface OpenAICompletionsEntries {
 
 // OpenAI Completions is never a cross-protocol translation target, so its
 // pipeline dispatches directly without a peer-body router.
-export const createOpenAICompletionsEntries = (
-  deps: CreateOpenAICompletionsEntriesDeps,
-): OpenAICompletionsEntries => ({
+export const createOpenAICompletionsEntries = (): OpenAICompletionsEntries => ({
   generate: compile(compose({
     name: 'gateway:openai-completions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions],
@@ -63,9 +56,7 @@ export const createOpenAICompletionsEntries = (
         usage: openaiCompletionsUsageOptions,
       }),
       forceOpenAICompletionsStreamUsageStage,
-      createDispatchUpstreamStage('openaiCompletions').to(
-        buildUpstreamTargetsForOp(deps.plugins, 'openaiCompletions'),
-      ),
+      createDispatchUpstreamStage('openaiCompletions'),
     ],
   })),
   panicResponse: openaiCompletionsPanicResponse,

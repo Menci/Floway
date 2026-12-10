@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { customUpstreamPlugin } from '../src/index.ts';
+import { customUpstreamRegistration } from '../src/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { isStream, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
@@ -59,7 +59,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineResponse<Op>> => {
   const result = await runPipeline(
-    customUpstreamPlugin.pipelines[op]!,
+    customUpstreamRegistration.pipelines[op]!,
     req,
     stubUpstreamServices({ http: { fetcher: () => fetcher } }),
     onResponse === undefined ? {} : { onResponse },
@@ -68,9 +68,9 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   return result.response;
 };
 
-describe('customUpstreamPlugin', () => {
-  test('exposes all 15 custom pipelines on customUpstreamPlugin.pipelines', () => {
-    expect(Object.keys(customUpstreamPlugin.pipelines).sort()).toEqual([
+describe('customUpstreamRegistration', () => {
+  test('exposes all 15 custom pipelines on customUpstreamRegistration.pipelines', () => {
+    expect(Object.keys(customUpstreamRegistration.pipelines).sort()).toEqual([
       'alphaSearch',
       'anthropicMessages',
       'anthropicMessagesCountTokens',
@@ -108,7 +108,7 @@ describe('customUpstreamPlugin', () => {
         return jsonResponse({ object: 'list', data: [{ id: 'should-not-appear' }] });
       },
       async () => {
-        const models = await customUpstreamPlugin.getModels(record, {
+        const models = await customUpstreamRegistration.getModels(record, {
           fetcher: directFetcher,
           repo: stubUpstreamRuntimeRepo(),
           manualModels,
@@ -146,7 +146,7 @@ describe('customUpstreamPlugin', () => {
         ],
       }),
       async () => {
-        const models = await customUpstreamPlugin.getModels(record, {
+        const models = await customUpstreamRegistration.getModels(record, {
           fetcher: directFetcher,
           repo: stubUpstreamRuntimeRepo(),
           manualModels,
@@ -168,7 +168,7 @@ describe('customUpstreamPlugin', () => {
         data: [{ id: 'shared-id', pricing: autoPricing }],
       }),
       async () => {
-        const models = await customUpstreamPlugin.getModels(buildCustomUpstream(), {
+        const models = await customUpstreamRegistration.getModels(buildCustomUpstream(), {
           fetcher: directFetcher,
           repo: stubUpstreamRuntimeRepo(),
           manualModels,
@@ -183,7 +183,7 @@ describe('customUpstreamPlugin', () => {
   test('auto-fetched rerank models stay out of the routable provider catalog', async () => {
     const models = await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
-      async () => await customUpstreamPlugin.getModels(buildCustomUpstream(), {
+      async () => await customUpstreamRegistration.getModels(buildCustomUpstream(), {
         fetcher: directFetcher,
         repo: stubUpstreamRuntimeRepo(),
       }),
@@ -193,7 +193,7 @@ describe('customUpstreamPlugin', () => {
 
   test('rerank pipeline uses model target protocol, raw model id, canonical path, and returns buffered JSON body', async () => {
     const record = buildCustomUpstream({ modelsFetchEnabled: false });
-    const [model] = await customUpstreamPlugin.getModels(record, {
+    const [model] = await customUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
@@ -233,7 +233,7 @@ describe('customUpstreamPlugin', () => {
   test('splits openaiResponses (stream-only) and openaiResponsesCompact (scalar-only projected via toCompactPayloadShape)', async () => {
     const record = buildCustomUpstream({ modelsFetchEnabled: false });
     const snapshot = toUpstreamSnapshot(record);
-    const [model] = await customUpstreamPlugin.getModels(record, {
+    const [model] = await customUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
@@ -312,7 +312,7 @@ describe('customUpstreamPlugin', () => {
     const snapshot = toUpstreamSnapshot(record);
     const [model] = await withMockedFetch(
       () => jsonResponse({ object: 'list', data: [{ id: 'echo', object: 'model' }] }),
-      async () => await customUpstreamPlugin.getModels(record, {
+      async () => await customUpstreamRegistration.getModels(record, {
         fetcher: directFetcher,
         repo: stubUpstreamRuntimeRepo(),
       }),

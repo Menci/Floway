@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildTestResponsesEntries,
-  createStubPeerBodies,
-  createStubResponsesPlugin,
+  createStubResponsesRegistration,
   invokeHttpEntry,
   makeSimpleResponseEvents,
   mountHttpEntryApp,
@@ -44,7 +43,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
 
     const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
     const seenModels: string[] = [];
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ model, payload }) => {
         seenModels.push(model.id);
         seenPayloads.push(payload);
@@ -59,7 +58,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
@@ -153,7 +152,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo);
 
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => ({
         response: {
           kind: 'generator',
@@ -166,7 +165,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         },
       }),
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'gpt-test', stream: true, input: 'hi' },
@@ -260,7 +259,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo);
 
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => ({
         head: { status: 429, headers: [['content-type', 'text/plain'], ['retry-after', '3']] },
         response: {
@@ -272,7 +271,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         },
       }),
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'gpt-test', stream: false, input: 'hi' },
@@ -309,7 +308,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
 
     const captured: CanonicalOpenAIResponsesPayload[] = [];
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ payload }) => {
         captured.push(payload);
         return {
@@ -331,7 +330,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
@@ -429,9 +428,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       },
     });
 
-    const entries = buildTestResponsesEntries({
-      peerBodies: createStubPeerBodies(),
-    });
+    const entries = buildTestResponsesEntries();
 
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'chat-only-model', stream: false, input: 'Translate me' },
@@ -448,7 +445,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo);
     const upstreamErrBody = { error: { message: 'bad param', type: 'invalid_request_error', param: 'tools', code: 'bad_tools' } };
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => ({
         head: { status: 400, headers: [['content-type', 'application/json']] },
         response: {
@@ -457,7 +454,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         },
       }),
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'gpt-test', stream: false, input: 'hi' },
     });

@@ -7,7 +7,7 @@ import {
   geminiGenerateContentPath,
   geminiModelIdOf,
 } from '../src/fetch.ts';
-import { customUpstreamPlugin } from '../src/index.ts';
+import { customUpstreamRegistration } from '../src/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import type { HostScope } from '@floway-dev/pipeline';
 import {
@@ -57,7 +57,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineResponse<Op>> => {
   const result = await runPipeline(
-    customUpstreamPlugin.pipelines[op]!,
+    customUpstreamRegistration.pipelines[op]!,
     req,
     stubUpstreamServices({ http: { fetcher: () => fetcher } }),
     onResponse === undefined ? {} : { onResponse },

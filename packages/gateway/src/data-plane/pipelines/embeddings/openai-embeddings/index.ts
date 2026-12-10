@@ -2,7 +2,6 @@ import { parseOpenAIEmbeddingsHttpStage } from './stages/parse-http.ts';
 import type { TokenUsage } from '../../../../repo/types.ts';
 import { tokenUsage } from '../../../shared/telemetry/usage.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
@@ -22,7 +21,7 @@ import {
   compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
   if (!body || typeof body !== 'object') return null;
@@ -36,9 +35,7 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:openai-embeddings:encode-http',
 });
 
-export const createOpenAIEmbeddingsEntry = (
-  plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createOpenAIEmbeddingsEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: 'gateway:openai-embeddings',
     spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
@@ -64,8 +61,6 @@ export const createOpenAIEmbeddingsEntry = (
           ],
         },
       }),
-      createDispatchUpstreamStage('openaiEmbeddings').to(
-        buildUpstreamTargetsForOp(plugins, 'openaiEmbeddings'),
-      ),
+      createDispatchUpstreamStage('openaiEmbeddings'),
     ],
   }));

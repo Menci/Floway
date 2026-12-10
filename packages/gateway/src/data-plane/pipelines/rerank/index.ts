@@ -2,7 +2,6 @@ import { createDecodeRerankResponseStage } from './stages/decode-response.ts';
 import { createParseRerankHttpStage } from './stages/parse-http.ts';
 import { resolveRerankCandidatesStage } from './stages/resolve-candidates.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   encodeBufferedHttpStage,
@@ -20,11 +19,10 @@ import {
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const createRerankEntry = (
   sourceProtocol: RerankSourceProtocol,
-  plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: `gateway:rerank:${sourceProtocol}`,
@@ -38,6 +36,6 @@ export const createRerankEntry = (
       runFailoverStage,
       createRecordMeteringStage('rerank', { operation: 'rerank' }),
       createDecodeRerankResponseStage(sourceProtocol),
-      createDispatchUpstreamStage('rerank').to(buildUpstreamTargetsForOp(plugins, 'rerank')),
+      createDispatchUpstreamStage('rerank'),
     ],
   }));

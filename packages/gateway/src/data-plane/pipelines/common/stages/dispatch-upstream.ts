@@ -12,6 +12,7 @@ import type { GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/g
 import {
   protocolErrorResponse,
   UPSTREAM_OPS,
+  upstreamRegistry,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
@@ -19,22 +20,20 @@ import {
   type UpstreamOperationError,
   type UpstreamOpMap,
   type UpstreamPipeline,
-  type UpstreamPlugin,
   type UpstreamProtocolError,
   type UpstreamProtocolResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const buildUpstreamTargetsForOp = <Op extends UpstreamOp>(
-  plugins: readonly UpstreamPlugin[],
+const buildUpstreamTargetsForOp = <Op extends UpstreamOp>(
   op: Op,
 ): Readonly<Record<string, UpstreamPipeline<Op, UpstreamServices>>> => {
   const targets: Record<string, UpstreamPipeline<Op, UpstreamServices>> = {};
-  for (const plugin of plugins) {
-    const pipeline = plugin.pipelines[op];
+  for (const registration of upstreamRegistry.list()) {
+    const pipeline = registration.pipelines[op];
     if (pipeline !== undefined) {
-      targets[plugin.kind] = pipeline;
+      targets[registration.kind] = pipeline;
     }
   }
   return targets;
@@ -68,21 +67,12 @@ const unsupportedOpProtocolError = <Op extends UpstreamOp>(
   return body as UpstreamProtocolError<Op>;
 };
 
-export interface DispatchUpstreamStageOptions {
-  readonly name?: string;
-}
-
-// Routes upstream execution strictly through the opaque `UpstreamPlugin.pipelines[op]`
-// map supplied at platform assembly so gateway data-plane stays decoupled from
-// concrete `@floway-dev/upstream-*` packages.
-export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
-  op: Op,
-  options?: DispatchUpstreamStageOptions,
-) => {
-  const stageName = options?.name ?? `gateway:${UPSTREAM_OPS[op].slug}:dispatch-upstream`;
-
-  return defineBranch({
-    name: stageName,
+// Routes upstream execution strictly through registered upstream pipelines in
+// `upstreamRegistry` so gateway data-plane stays decoupled from concrete
+// `@floway-dev/upstream-*` packages.
+export const createDispatchUpstreamStage = <Op extends UpstreamOp>(op: Op) =>
+  defineBranch({
+    name: `gateway:${UPSTREAM_OPS[op].slug}:dispatch-upstream`,
     request: {
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
@@ -109,5 +99,4 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
       }
       return await target(req);
     },
-  });
-};
+  }).to(buildUpstreamTargetsForOp(op));

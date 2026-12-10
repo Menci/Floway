@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { claudeCodeUpstreamPlugin } from '../src/index.ts';
+import { claudeCodeUpstreamRegistration } from '../src/index.ts';
 import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.ts';
 import type { ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../src/state.ts';
 import { directFetcher } from '@floway-dev/http';
@@ -97,7 +97,7 @@ const runMessages = async (args: {
   readonly anthropicBeta: readonly string[];
 }): Promise<void> => {
   await runPipeline(
-    claudeCodeUpstreamPlugin.pipelines.anthropicMessages!,
+    claudeCodeUpstreamRegistration.pipelines.anthropicMessages!,
     {
       'inbound.http.headers': args.headers,
       upstream: toUpstreamSnapshot(currentRecord),
@@ -118,13 +118,13 @@ const runMessages = async (args: {
   );
 };
 
-describe('claudeCodeUpstreamPlugin', () => {
+describe('claudeCodeUpstreamRegistration', () => {
   test('getModels fetches /v1/models and emits readonly FlagId[] enabledFlags', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
       data: API_MODELS,
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
-    const models = await claudeCodeUpstreamPlugin.getModels(currentRecord, {
+    const models = await claudeCodeUpstreamRegistration.getModels(currentRecord, {
       fetcher: directFetcher,
       repo: runtimeRepo,
     });

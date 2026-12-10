@@ -7,7 +7,6 @@ import { parseAlphaSearchHttpStage } from './stages/parse-http.ts';
 import { resolveAlphaSearchSubRequestStage } from './stages/resolve-sub-request.ts';
 import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
@@ -24,7 +23,7 @@ import {
   compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export {
   alphaSearchRequestSchema,
@@ -32,9 +31,7 @@ export {
   type AlphaSearchSubRequestOutput,
 } from './lib/schema.ts';
 
-export const createAlphaSearchSubRequestEntry = (
-  plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<AlphaSearchSubRequestInput, AlphaSearchSubRequestOutput, GatewayServices> =>
+export const createAlphaSearchSubRequestEntry = (): CompiledPipeline<AlphaSearchSubRequestInput, AlphaSearchSubRequestOutput, GatewayServices> =>
   compile(compose({
     name: 'gateway:alpha-search:sub-request',
     spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
@@ -43,15 +40,11 @@ export const createAlphaSearchSubRequestEntry = (
     stages: [
       resolveAlphaSearchSubRequestStage,
       runFailoverStage,
-      createDispatchUpstreamStage('alphaSearch').to(
-        buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
-      ),
+      createDispatchUpstreamStage('alphaSearch'),
     ],
   }));
 
-export const createAlphaSearchEntry = (
-  plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createAlphaSearchEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: 'gateway:alpha-search',
     spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
@@ -62,8 +55,6 @@ export const createAlphaSearchEntry = (
       encodeAlphaSearchHttpStage,
       routeAlphaSearchStage,
       runFailoverStage,
-      createDispatchUpstreamStage('alphaSearch').to(
-        buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
-      ),
+      createDispatchUpstreamStage('alphaSearch'),
     ],
   }));

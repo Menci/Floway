@@ -2,11 +2,19 @@ import { createGatewayServices, type GatewayAuth, type GatewayServices } from '.
 import type { GatewayModelCandidate } from '../../../../src/data-plane/upstreams/resolution.ts';
 import type { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
-import type { GatewayRuntimeBindings } from '../../../../src/runtime/bindings.ts';
+import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '../../../../src/runtime/bindings.ts';
 import { installDumpStubs, type DumpStubHandle } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { createInMemoryImageProcessor, MemoryFileStore, type ImageCacheStore } from '@floway-dev/platform';
-import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
+import {
+  OPTIONAL_FLAG_IDS,
+  upstreamRegistry,
+  type FlagDefaults,
+  type UpstreamModel,
+  type UpstreamPipelineMap,
+  type UpstreamRegistration,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 export const TEST_SERVER_SECRET = 'ab'.repeat(32);
 
@@ -107,6 +115,7 @@ export const createTestPipelineEnv = (options: {
     dumpBroker: dumpStubs.broker,
     fileStore: new MemoryFileStore(),
   };
+  initGatewayRuntimeBindingsResolver(() => bindings);
   const services = createGatewayServices({
     auth: makeTestAuth(options.auth),
     startedAt: 1_700_000_000_000,
@@ -116,4 +125,31 @@ export const createTestPipelineEnv = (options: {
     externalResourceFetcher: async () => new Response(null, { status: 404 }),
   });
   return { repo, dumpStubs, bindings, services };
+};
+
+const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
+  OPTIONAL_FLAG_IDS.map(id => [id, false]),
+) as FlagDefaults;
+
+export const makeTestUpstreamRegistration = (
+  kind: UpstreamRegistration['kind'],
+  pipelines: UpstreamPipelineMap,
+): UpstreamRegistration => ({
+  kind,
+  defaultFlags: EMPTY_FLAG_DEFAULTS,
+  pipelines,
+  getModels: async () => [],
+});
+
+export const withUpstreamRegistrations = <T>(
+  registrations: readonly UpstreamRegistration[],
+  fn: () => T,
+): T => {
+  const previous = upstreamRegistry.list();
+  upstreamRegistry.replaceAll(registrations);
+  try {
+    return fn();
+  } finally {
+    upstreamRegistry.replaceAll(previous);
+  }
 };

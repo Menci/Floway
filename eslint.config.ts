@@ -294,7 +294,7 @@ const config: Linter.Config[] = [
           ...RESTRICTED_IMPORT_PATTERNS,
           {
             group: ['@floway-dev/upstream-*'],
-            message: 'Gateway data-plane pipelines, routes, and GatewayServices must have no static dependency on @floway-dev/upstream-*; mount UpstreamPlugins at platform assembly.',
+            message: 'Gateway data-plane pipelines, routes, and GatewayServices must have no static dependency on @floway-dev/upstream-*; read registered upstreams from upstreamRegistry in @floway-dev/upstream.',
           },
         ],
       }],

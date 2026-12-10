@@ -1,7 +1,6 @@
 import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
 import { tokenUsageFromOpenAIImagesBody } from '../../../../shared/telemetry/usage.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -30,7 +29,7 @@ import {
   isOpenAIImagesErrorEvent,
   type OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export interface OpenAIImagesGenerationsSubRequestInput {
   'inbound.http.headers': HttpHeaders;
@@ -40,7 +39,7 @@ export interface OpenAIImagesGenerationsSubRequestInput {
 
 export type OpenAIImagesGenerationsSubRequestOutput = GatewayCoreOutput<'openaiImagesGenerations'>;
 
-const createGenerationsDispatchStages = (plugins: readonly UpstreamPlugin[]) => [
+const createGenerationsDispatchStages = () => [
   createResolveCandidatesStage({
     kind: 'image',
     supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
@@ -60,25 +59,19 @@ const createGenerationsDispatchStages = (plugins: readonly UpstreamPlugin[]) => 
       createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
     },
   }),
-  createDispatchUpstreamStage('openaiImagesGenerations').to(
-    buildUpstreamTargetsForOp(plugins, 'openaiImagesGenerations'),
-  ),
+  createDispatchUpstreamStage('openaiImagesGenerations'),
 ] as const;
 
-export const createOpenAIImagesGenerationsSubRequestEntry = (
-  plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<OpenAIImagesGenerationsSubRequestInput, OpenAIImagesGenerationsSubRequestOutput, GatewayServices> =>
+export const createOpenAIImagesGenerationsSubRequestEntry = (): CompiledPipeline<OpenAIImagesGenerationsSubRequestInput, OpenAIImagesGenerationsSubRequestOutput, GatewayServices> =>
   compile(compose({
     name: 'gateway:openai-images-generations:sub-request',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
-    stages: createGenerationsDispatchStages(plugins),
+    stages: createGenerationsDispatchStages(),
   }));
 
-export const createOpenAIImagesGenerationsEntry = (
-  plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createOpenAIImagesGenerationsEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: 'gateway:openai-images-generations',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
@@ -87,6 +80,6 @@ export const createOpenAIImagesGenerationsEntry = (
     stages: [
       parseOpenAIImagesGenerationsHttpStage,
       encodeOpenAIImagesHttpStage,
-      ...createGenerationsDispatchStages(plugins),
+      ...createGenerationsDispatchStages(),
     ],
   }));

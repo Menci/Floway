@@ -1,4 +1,4 @@
-import { createOpenAIResponsesCompactEntry } from './compact/index.ts';
+import { createOpenAIResponsesCompactPipeline } from './compact/index.ts';
 import {
   projectOpenAIResponsesAffinityIngress,
   unwrapOpenAIResponsesAffinity,
@@ -26,10 +26,7 @@ import { normalizeOpenAIResponsesVendorQwenStage } from './stages/normalize-vend
 import { nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage } from './stages/null-unresolved-function-call-namespace.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIResponsesBodyStage } from './stages/route-body.ts';
-import {
-  createRunOpenAIResponsesHostedToolsStage,
-  type HostedToolsSubRequestEntries,
-} from './stages/run-hosted-tools/index.ts';
+import { createRunOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { serializeOpenAIResponsesStreamItemsStage } from './stages/serialize-stream-items.ts';
 import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
@@ -39,16 +36,13 @@ import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-stan
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripOpenAIResponsesPromptCacheKeyStage } from './stages/strip-prompt-cache-key.ts';
 import {
-  createOpenAIResponsesWebSocketHandler,
   OPENAI_RESPONSES_WEBSOCKET_REQUEST,
   type OpenAIResponsesWebSocketEntry,
-  type OpenAIResponsesWebSocketHandlerDeps,
 } from './websocket/index.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from './websocket/stages/answer-websocket-warmup.ts';
 import { manageOpenAIResponsesWebSocketSessionStage } from './websocket/stages/manage-session.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -70,8 +64,8 @@ import {
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isOpenAIResponsesFirstOutputToken,
-  type ChatBodyDeps,
   type ChatBodyPipeline,
+  type ChatPeerBodies,
 } from '../common/index.ts';
 import { compile, compose, type CompiledPipeline } from '@floway-dev/pipeline';
 import type { BillableUsage } from '@floway-dev/protocols/common';
@@ -80,25 +74,12 @@ import {
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
 } from '@floway-dev/protocols/openai-responses';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
-
-export type { HostedToolsSubRequestEntries };
-
-export interface CreateOpenAIResponsesBodyDeps extends ChatBodyDeps<'openaiResponses'> {
-  readonly subRequests: HostedToolsSubRequestEntries;
-}
-
-export interface CreateOpenAIResponsesEntriesDeps extends CreateOpenAIResponsesBodyDeps {
-  readonly generateBody?: ChatBodyPipeline<'openaiResponses'>;
-}
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export interface OpenAIResponsesEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly compact: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly webSocket: OpenAIResponsesWebSocketEntry;
-  readonly createWebSocketHandler: (
-    options?: Omit<OpenAIResponsesWebSocketHandlerDeps, 'entry'>,
-  ) => ReturnType<typeof createOpenAIResponsesWebSocketHandler>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
@@ -125,9 +106,7 @@ const createOpenAIResponsesRoutingStages = (namePrefix?: string) => [
   serializeOpenAIResponsesStreamItemsStage,
 ] as const;
 
-const createOpenAIResponsesEgress = (
-  plugins: readonly UpstreamPlugin[],
-): ChatBodyPipeline<'openaiResponses'> =>
+const createOpenAIResponsesEgress = (): ChatBodyPipeline<'openaiResponses'> =>
   compose({
     name: 'gateway:openai-responses:egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
@@ -177,14 +156,12 @@ const createOpenAIResponsesEgress = (
           };
         },
       }),
-      createDispatchUpstreamStage('openaiResponses').to(
-        buildUpstreamTargetsForOp(plugins, 'openaiResponses'),
-      ),
+      createDispatchUpstreamStage('openaiResponses'),
     ],
   });
 
-const createOpenAIResponsesBodyStages = (deps: CreateOpenAIResponsesBodyDeps) => {
-  const egress = createOpenAIResponsesEgress(deps.plugins);
+const createOpenAIResponsesBodyStages = (peerBodies: ChatPeerBodies) => {
+  const egress = createOpenAIResponsesEgress();
 
   return [
     normalizeOpenAIResponsesAssistantInputStage,
@@ -193,36 +170,34 @@ const createOpenAIResponsesBodyStages = (deps: CreateOpenAIResponsesBodyDeps) =>
     shimOpenAIResponsesCompactTriggerStage,
     shimOpenAIResponsesCollaborationStage,
     shimOpenAIResponsesCustomToolStage,
-    createRunOpenAIResponsesHostedToolsStage({ subRequests: deps.subRequests }),
+    createRunOpenAIResponsesHostedToolsStage(),
     disableOpenAIResponsesReasoningOnForcedToolChoiceStage,
     normalizeOpenAIResponsesEmptyToolsToolChoiceStage,
     stripOpenAIResponsesPromptCacheKeyStage,
     routeOpenAIResponsesBodyStage.to({
       self: egress,
-      anthropicMessages: deps.peerBodies.anthropicMessages,
-      geminiGenerateContent: deps.peerBodies.geminiGenerateContent,
-      openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
+      anthropicMessages: peerBodies.anthropicMessages,
+      geminiGenerateContent: peerBodies.geminiGenerateContent,
+      openaiChatCompletions: peerBodies.openaiChatCompletions,
     }),
   ] as const;
 };
 
-export const createOpenAIResponsesBody = (
-  deps: CreateOpenAIResponsesBodyDeps,
-): ChatBodyPipeline<'openaiResponses'> =>
-  compose({
+export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies): {
+  readonly body: ChatBodyPipeline<'openaiResponses'>;
+  readonly compileEntries: () => OpenAIResponsesEntries;
+} => {
+  const bodyStages = createOpenAIResponsesBodyStages(peerBodies);
+
+  const body: ChatBodyPipeline<'openaiResponses'> = compose({
     name: 'gateway:openai-responses:body',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
-    stages: createOpenAIResponsesBodyStages(deps),
+    stages: bodyStages,
   });
 
-export const createOpenAIResponsesEntries = (
-  deps: CreateOpenAIResponsesEntriesDeps,
-): OpenAIResponsesEntries => {
-  const generateBody = deps.generateBody ?? createOpenAIResponsesBody(deps);
-
-  const generate = compile(compose({
+  const generate = compose({
     name: 'gateway:openai-responses',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: INBOUND_HTTP_REQUEST,
@@ -232,11 +207,11 @@ export const createOpenAIResponsesEntries = (
       encodeOpenAIResponsesHttpStage,
       manageOpenAIResponsesHttpSessionStage,
       ...createOpenAIResponsesRoutingStages(),
-      ...createOpenAIResponsesBodyStages(deps),
+      ...bodyStages,
     ],
-  }));
+  });
 
-  const webSocket: OpenAIResponsesWebSocketEntry = compile(compose({
+  const webSocket = compose({
     name: 'gateway:openai-responses-websocket',
     spaces: [
       gatewaySpace,
@@ -249,20 +224,19 @@ export const createOpenAIResponsesEntries = (
       manageOpenAIResponsesWebSocketSessionStage,
       ...createOpenAIResponsesRoutingStages('gateway:openai-responses-websocket'),
       answerOpenAIResponsesWebSocketWarmupStage,
-      ...createOpenAIResponsesBodyStages(deps),
+      ...bodyStages,
     ],
-  }));
-
-  const compact = createOpenAIResponsesCompactEntry({
-    plugins: deps.plugins,
-    generateBody,
   });
 
+  const compact = createOpenAIResponsesCompactPipeline(body);
+
   return {
-    generate,
-    compact,
-    webSocket,
-    createWebSocketHandler: options => createOpenAIResponsesWebSocketHandler({ entry: webSocket, ...options }),
-    panicResponse: openaiResponsesPanicResponse,
+    body,
+    compileEntries: () => ({
+      generate: compile(generate),
+      compact: compile(compact),
+      webSocket: compile(webSocket),
+      panicResponse: openaiResponsesPanicResponse,
+    }),
   };
 };

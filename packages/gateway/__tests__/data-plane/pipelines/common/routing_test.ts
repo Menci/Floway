@@ -5,6 +5,8 @@ import {
   makeTestApiKey,
   makeTestCandidate,
   makeTestUpstreamModel,
+  makeTestUpstreamRegistration,
+  withUpstreamRegistrations,
 } from './test-fixtures.ts';
 import { protocolErrorResponse } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import {
@@ -22,10 +24,7 @@ import {
   type GatewayServices,
   type InboundHttpResponse,
 } from '../../../../src/data-plane/pipelines/common/space.ts';
-import {
-  buildUpstreamTargetsForOp,
-  createDispatchUpstreamStage,
-} from '../../../../src/data-plane/pipelines/common/stages/dispatch-upstream.ts';
+import { createDispatchUpstreamStage } from '../../../../src/data-plane/pipelines/common/stages/dispatch-upstream.ts';
 import { createEncodeJsonHttpStage } from '../../../../src/data-plane/pipelines/common/stages/encode-scalar-http.ts';
 import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/stages/resolve-candidates.ts';
 import { runFailoverStage } from '../../../../src/data-plane/pipelines/common/stages/run-failover.ts';
@@ -53,7 +52,7 @@ import {
 } from '@floway-dev/pipeline';
 import { openaiErrorBody, sseCommentFrame, sseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import { ProxyDialError } from '@floway-dev/proxy';
-import { runBranchStageContract, runStepStageContract } from '@floway-dev/test-utils';
+import { runStepStageContract } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
@@ -64,7 +63,6 @@ import {
   type UpstreamModel,
   type UpstreamOpMap,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -525,60 +523,55 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     let receivedBeta: readonly string[] | undefined;
 
-    const mockPlugin: UpstreamPlugin = {
-      kind: 'custom',
-      defaultFlags: {} as UpstreamPlugin['defaultFlags'],
-      pipelines: {
-        anthropicMessagesCountTokens: compose({
+    const mockRegistration = makeTestUpstreamRegistration('custom', {
+      anthropicMessagesCountTokens: compose({
+        name: 'mock:count-tokens',
+        spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+        request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
+        response: UPSTREAM_PIPELINE_RESPONSE,
+        stages: [defineTerminal({
           name: 'mock:count-tokens',
-          spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
-          request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-          response: UPSTREAM_PIPELINE_RESPONSE,
-          stages: [defineTerminal({
-            name: 'mock:count-tokens',
-            request: {
-              anthropicBeta: required<readonly string[]>(),
-            },
-            response: {
-              response: required<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>['response']>(),
-              'outbound.http.head': required<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>['outbound.http.head']>(),
-              'outbound.http.dialStartedAt': optional<number>(),
-            },
-            execute: async req => {
-              receivedBeta = req.anthropicBeta;
-              return {
-                'outbound.http.head': ok({ status: 200, headers: [] }),
-                response: ok({ input_tokens: 42 }),
-                'outbound.http.dialStartedAt': 100,
-              };
-            },
-          })],
-        }),
-        openaiResponsesCompact: compose({
-          name: 'mock:compact',
-          spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-          request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-          response: UPSTREAM_PIPELINE_RESPONSE,
-          stages: [defineTerminal({
-            name: 'mock:compact',
-            response: {
-              response: required<UpstreamPipelineResponse<'openaiResponsesCompact'>['response']>(),
-              'outbound.http.head': required<UpstreamPipelineResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
-              'outbound.http.dialStartedAt': optional<number>(),
-            },
-            execute: async () => ({
+          request: {
+            anthropicBeta: required<readonly string[]>(),
+          },
+          response: {
+            response: required<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>['response']>(),
+            'outbound.http.head': required<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>['outbound.http.head']>(),
+            'outbound.http.dialStartedAt': optional<number>(),
+          },
+          execute: async req => {
+            receivedBeta = req.anthropicBeta;
+            return {
               'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: ok({ id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] }),
-              'outbound.http.dialStartedAt': 200,
-            }),
-          })],
-        }),
-      },
-      getModels: async () => [],
-    };
+              response: ok({ input_tokens: 42 }),
+              'outbound.http.dialStartedAt': 100,
+            };
+          },
+        })],
+      }),
+      openaiResponsesCompact: compose({
+        name: 'mock:compact',
+        spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
+        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+        response: UPSTREAM_PIPELINE_RESPONSE,
+        stages: [defineTerminal({
+          name: 'mock:compact',
+          response: {
+            response: required<UpstreamPipelineResponse<'openaiResponsesCompact'>['response']>(),
+            'outbound.http.head': required<UpstreamPipelineResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
+            'outbound.http.dialStartedAt': optional<number>(),
+          },
+          execute: async () => ({
+            'outbound.http.head': ok({ status: 200, headers: [] }),
+            response: ok({ id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] }),
+            'outbound.http.dialStartedAt': 200,
+          }),
+        })],
+      }),
+    });
 
     // 1. Anthropic count-tokens with flat anthropicBeta.
-    const anthropicCore = compose({
+    const anthropicCore = withUpstreamRegistrations([mockRegistration], () => compose({
       name: 'test:anthropic-core',
       spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: GATEWAY_ANTHROPIC_CORE_REQUEST,
@@ -599,11 +592,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             return await scope.next({ ...rest, upstream: candidate.upstream, model: candidate.model });
           },
         }),
-        createDispatchUpstreamStage('anthropicMessagesCountTokens').to(
-          buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens'),
-        ),
+        createDispatchUpstreamStage('anthropicMessagesCountTokens'),
       ],
-    });
+    }));
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call = host.run(compile(anthropicCore), {
@@ -624,7 +615,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(res['outbound.http.dialStartedAt']).toBe(100);
 
     // 2. Flat openaiResponsesCompact HTTP pipeline with encode-scalar-http.
-    const compactHttp = compose({
+    const compactHttp = withUpstreamRegistrations([mockRegistration], () => compose({
       name: 'test:compact-http',
       spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
       request: INBOUND_HTTP_REQUEST,
@@ -674,11 +665,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             return clean;
           },
         }),
-        createDispatchUpstreamStage('openaiResponsesCompact').to(
-          buildUpstreamTargetsForOp([mockPlugin], 'openaiResponsesCompact'),
-        ),
+        createDispatchUpstreamStage('openaiResponsesCompact'),
       ],
-    });
+    }));
 
     const compactHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const compactCall = compactHost.run(compile(compactHttp), {
@@ -697,31 +686,28 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       value: { id: 'cmp_1', object: 'response.compaction', created_at: 1, output: [] },
     });
 
-    // 3. Empty plugin map returns protocol 400 in-place.
-    const emptyStage = createDispatchUpstreamStage('openaiEmbeddings');
-    const emptyResult = await runBranchStageContract({
-      space: defineSpace<
-        GatewayRequest & UpstreamOpMap['openaiEmbeddings']['request'],
-        GatewayCoreResponse<'openaiEmbeddings'>,
-        GatewayServices
-      >(),
-      stage: emptyStage,
-      requestSpec: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
-        'inbound.http.headers': [],
-        upstream: candidate.upstream,
-        model: candidate.model,
-        payload: { input: 'hi' },
-      },
-      services: env.services,
-      targets: {},
-      allowShortCircuit: true,
-    });
-    expect(emptyResult.response.response.ok).toBe(false);
-    expect(emptyResult.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
-    if (!emptyResult.response.response.ok) {
-      expect(emptyResult.response.response.error.kind).toBe('protocol');
+    // 3. Empty registration map returns protocol 400 in-place.
+    const emptyPipeline = withUpstreamRegistrations([], () => compose({
+      name: 'test:empty-dispatch',
+      spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [createDispatchUpstreamStage('openaiEmbeddings')],
+    }));
+    const emptyHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const emptyCall = emptyHost.run(compile(emptyPipeline), {
+      'inbound.http.headers': [],
+      upstream: candidate.upstream,
+      model: candidate.model,
+      payload: { input: 'hi' },
+    }, env.services);
+    const emptyResult = await emptyCall;
+    emptyHost.cancel(emptyCall);
+    emptyHost.close();
+    expect(emptyResult.response.ok).toBe(false);
+    expect(emptyResult['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
+    if (!emptyResult.response.ok) {
+      expect(emptyResult.response.error.kind).toBe('protocol');
     }
   });
 

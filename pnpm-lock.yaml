@@ -107,30 +107,6 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../packages/platform
-      '@floway-dev/upstream-azure':
-        specifier: workspace:*
-        version: link:../../packages/upstream-azure
-      '@floway-dev/upstream-chatgpt':
-        specifier: workspace:*
-        version: link:../../packages/upstream-chatgpt
-      '@floway-dev/upstream-claude-code':
-        specifier: workspace:*
-        version: link:../../packages/upstream-claude-code
-      '@floway-dev/upstream-copilot':
-        specifier: workspace:*
-        version: link:../../packages/upstream-copilot
-      '@floway-dev/upstream-custom':
-        specifier: workspace:*
-        version: link:../../packages/upstream-custom
-      '@floway-dev/upstream-kimi-code':
-        specifier: workspace:*
-        version: link:../../packages/upstream-kimi-code
-      '@floway-dev/upstream-ollama':
-        specifier: workspace:*
-        version: link:../../packages/upstream-ollama
-      '@floway-dev/upstream-vertex':
-        specifier: workspace:*
-        version: link:../../packages/upstream-vertex
       hono:
         specifier: ^4.13.20
         version: 4.13.21
@@ -156,30 +132,6 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../packages/platform
-      '@floway-dev/upstream-azure':
-        specifier: workspace:*
-        version: link:../../packages/upstream-azure
-      '@floway-dev/upstream-chatgpt':
-        specifier: workspace:*
-        version: link:../../packages/upstream-chatgpt
-      '@floway-dev/upstream-claude-code':
-        specifier: workspace:*
-        version: link:../../packages/upstream-claude-code
-      '@floway-dev/upstream-copilot':
-        specifier: workspace:*
-        version: link:../../packages/upstream-copilot
-      '@floway-dev/upstream-custom':
-        specifier: workspace:*
-        version: link:../../packages/upstream-custom
-      '@floway-dev/upstream-kimi-code':
-        specifier: workspace:*
-        version: link:../../packages/upstream-kimi-code
-      '@floway-dev/upstream-ollama':
-        specifier: workspace:*
-        version: link:../../packages/upstream-ollama
-      '@floway-dev/upstream-vertex':
-        specifier: workspace:*
-        version: link:../../packages/upstream-vertex
       '@hono/node-server':
         specifier: ^2.0.4
         version: 2.0.4(patch_hash=d2d7dd723760eafc47699c25680db2e507c1fcc890db0a16cdac5ee44a0b8b39)(hono@4.13.21)

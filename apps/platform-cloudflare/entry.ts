@@ -5,19 +5,12 @@ import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import {
   createApp,
   initBackgroundSchedulerResolver,
+  initGatewayRuntimeBindingsResolver,
   initRepo,
   runScheduledMaintenance,
   SqlRepo,
   type GatewayRuntimeBindings,
 } from '@floway-dev/gateway';
-import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
-import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
-import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
-import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
-import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
-import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
-import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
-import { vertexUpstreamPlugin } from '@floway-dev/upstream-vertex';
 
 // Re-exported here because the current binding and the rename migration's
 // target resolve the class by its Worker-module export name.
@@ -26,24 +19,13 @@ export { ExecutionDO } from './src/execution-do.ts';
 initBackgroundSchedulerResolver(c => promise => c.executionCtx.waitUntil(promise));
 
 const requestRuntimeBindings = new WeakMap<Request, GatewayRuntimeBindings>();
-
-const app = createApp({
-  plugins: [
-    azureUpstreamPlugin,
-    chatgptUpstreamPlugin,
-    claudeCodeUpstreamPlugin,
-    copilotUpstreamPlugin,
-    customUpstreamPlugin,
-    kimiCodeUpstreamPlugin,
-    ollamaUpstreamPlugin,
-    vertexUpstreamPlugin,
-  ],
-  resolveRuntimeBindings: c => {
-    const bindings = requestRuntimeBindings.get(c.req.raw);
-    if (bindings === undefined) throw new Error('Missing Cloudflare per-request runtime bindings');
-    return bindings;
-  },
+initGatewayRuntimeBindingsResolver(c => {
+  const bindings = requestRuntimeBindings.get(c.req.raw);
+  if (bindings === undefined) throw new Error('Missing Cloudflare per-request runtime bindings');
+  return bindings;
 });
+
+const app = createApp();
 
 export default {
   fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {

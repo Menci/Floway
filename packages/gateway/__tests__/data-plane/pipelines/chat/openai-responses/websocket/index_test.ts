@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  createOpenAIResponsesWebSocketHandler,
   initOpenAIResponsesWebSocketUpgradeResolver,
   KEEP_ALIVE_EVENT_TYPE,
   type OpenAIResponsesWebSocketHandlers,
@@ -10,11 +11,12 @@ import {
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../../src/data-plane/shared/sse.ts';
 import type { AuthVars } from '../../../../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../../../../../src/runtime/bindings.ts';
 import { trackBackground } from '../../../../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../../../common/test-fixtures.ts';
 import {
   buildTestResponsesEntries,
-  createStubResponsesPlugin,
+  createStubResponsesRegistration,
   makeSimpleResponseEvents,
   seedUpstreamModel,
 } from '../fixtures.ts';
@@ -58,6 +60,7 @@ const openFakeWebSocket = async (args: {
   initEnv(() => undefined);
   initExternalResourceFetcher(env.services.externalResourceFetcher);
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+  initGatewayRuntimeBindingsResolver(() => env.bindings);
 
   let capturedHandlers: OpenAIResponsesWebSocketHandlers | null = null;
   initOpenAIResponsesWebSocketUpgradeResolver(async (_c, handlers) => {
@@ -65,9 +68,7 @@ const openFakeWebSocket = async (args: {
     return new Response(null, { status: 200 });
   });
 
-  const handler = entries.createWebSocketHandler({
-    resolveBindings: () => env.bindings,
-  });
+  const handler = createOpenAIResponsesWebSocketHandler(entries.webSocket);
 
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -117,7 +118,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     await seedUpstreamModel(env.repo);
 
     const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ payload }) => {
         seenPayloads.push(payload);
         return {
@@ -132,7 +133,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const ws = await openFakeWebSocket({ entries, env });
     ws.sendClient({
@@ -177,13 +178,13 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     await seedUpstreamModel(env.repo);
 
     let upstreamCalls = 0;
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => {
         upstreamCalls += 1;
         return { response: { kind: 'events', events: makeSimpleResponseEvents().map(e => ok(e)) } };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const ws = await openFakeWebSocket({ entries, env });
     ws.sendClient({
@@ -211,7 +212,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
 
     const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
     let releasePause: (() => void) | undefined;
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ payload }) => {
         seenPayloads.push(payload);
         if (seenPayloads.length === 1) {
@@ -263,7 +264,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const ws = await openFakeWebSocket({ entries, env });
     ws.sendClient({
@@ -325,7 +326,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     let releaseKeepAliveGate!: () => void;
     const keepAliveGate = new Promise<void>(resolve => { releaseKeepAliveGate = resolve; });
 
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => {
         turnNumber += 1;
         if (turnNumber === 1) {
@@ -345,7 +346,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const ws = await openFakeWebSocket({ entries, env });
 

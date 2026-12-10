@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import { CHATGPT_DEFAULT_FLAGS } from '../src/defaults.ts';
-import { chatgptUpstreamPlugin } from '../src/index.ts';
+import { chatgptUpstreamRegistration } from '../src/index.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
 import { directFetcher } from '@floway-dev/http';
 import { isStream } from '@floway-dev/pipeline';
@@ -98,15 +98,15 @@ const oauthTokenResponse = (overrides: Partial<{ access_token: string; refresh_t
   expires_in: overrides.expires_in ?? 3600,
 }), { status: 200, headers: new Headers({ 'content-type': 'application/json' }) });
 
-describe('chatgptUpstreamPlugin', () => {
+describe('chatgptUpstreamRegistration', () => {
   test('default flags declare openai-responses-store-false: true to match /codex/responses requirement (Q1)', () => {
     expect(CHATGPT_DEFAULT_FLAGS['openai-responses-store-false']).toBe(true);
-    expect(chatgptUpstreamPlugin.defaultFlags['openai-responses-store-false']).toBe(true);
+    expect(chatgptUpstreamRegistration.defaultFlags['openai-responses-store-false']).toBe(true);
   });
 
   test('getModels uses the cached access token when fresh and surfaces every catalog entry', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(modelsResponse());
-    const models = await chatgptUpstreamPlugin.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
+    const models = await chatgptUpstreamRegistration.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
     expect(models[0].endpoints).toEqual({ openaiResponses: {} });
     expect(models[0].upstreamData).toEqual({ contextWindow: 272000, useResponsesLite: false });
@@ -123,7 +123,7 @@ describe('chatgptUpstreamPlugin', () => {
       if (url.includes('/codex/models')) return modelsResponse();
       throw new Error(`unexpected fetch ${url}`);
     });
-    const models = await chatgptUpstreamPlugin.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
+    const models = await chatgptUpstreamRegistration.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
     const urls = fetchSpy.mock.calls.map(c => typeof c[0] === 'string' ? c[0] : (c[0] as URL | Request).toString());
     expect(urls.some(u => u.includes('/oauth/token'))).toBe(true);
@@ -136,7 +136,7 @@ describe('chatgptUpstreamPlugin', () => {
   test('getModels uses the refreshed access-token plan over import-time config', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => modelsResponse());
     current = recordWithAccessToken({ ...freshAccessToken, planType: 'free' });
-    const downgraded = await chatgptUpstreamPlugin.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
+    const downgraded = await chatgptUpstreamRegistration.getModels(baseRecord, { fetcher: directFetcher, repo: runtimeRepo });
     expect(downgraded.map(model => model.id)).not.toContain('gpt-image-2');
 
     const importedFree: UpstreamRecord = {
@@ -144,7 +144,7 @@ describe('chatgptUpstreamPlugin', () => {
       config: { accounts: [{ email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'free' }] },
     };
     current = recordWithAccessToken({ ...freshAccessToken, planType: 'plus' });
-    const upgraded = await chatgptUpstreamPlugin.getModels(importedFree, { fetcher: directFetcher, repo: runtimeRepo });
+    const upgraded = await chatgptUpstreamRegistration.getModels(importedFree, { fetcher: directFetcher, repo: runtimeRepo });
     expect(upgraded.map(model => model.id)).toContain('gpt-image-2');
   });
 
@@ -152,7 +152,7 @@ describe('chatgptUpstreamPlugin', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
 
     const { response } = await runPipeline(
-      chatgptUpstreamPlugin.pipelines.openaiResponses!,
+      chatgptUpstreamRegistration.pipelines.openaiResponses!,
       {
         'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(baseRecord),
@@ -197,7 +197,7 @@ describe('chatgptUpstreamPlugin', () => {
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
     const { response } = await runPipeline(
-      chatgptUpstreamPlugin.pipelines.openaiImagesEdits!,
+      chatgptUpstreamRegistration.pipelines.openaiImagesEdits!,
       {
         'inbound.http.headers': [['originator', 'chatgpt_cca']],
         upstream: toUpstreamSnapshot(baseRecord),

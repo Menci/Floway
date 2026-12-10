@@ -8,13 +8,12 @@ import {
   type AuthedContext,
 } from '../../../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../../../runtime/background.ts';
-import type { GatewayRuntimeBindings } from '../../../../runtime/bindings.ts';
+import { gatewayRuntimeBindingsFromContext } from '../../../../runtime/bindings.ts';
 import { getRuntimeLocation } from '../../../../runtime/runtime-info.ts';
 import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import { readRequestBody } from '../../../shared/request-body.ts';
 import {
   createGatewayServices,
-  resolveDefaultRuntimeBindings,
   type GatewayAuth,
   type GatewayServices,
 } from '../services.ts';
@@ -53,7 +52,6 @@ const allowsBody = (status: number): boolean =>
 
 export interface ServePipelineHttpOptions {
   readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly resolveBindings?: (c: AuthedContext) => GatewayRuntimeBindings;
   readonly panicResponse?: (error: unknown) => Response;
 }
 
@@ -105,7 +103,7 @@ export const servePipelineHttp = async (
     upstreamIds: effectiveUpstreamIdsFromContext(c),
     randomizeUpstreams: apiKey.randomizeUpstreams,
   };
-  const bindings = options.resolveBindings?.(c) ?? resolveDefaultRuntimeBindings();
+  const bindings = gatewayRuntimeBindingsFromContext(c);
   const waitUntil = backgroundSchedulerFromContext(c);
   const runtimeLocation = getRuntimeLocation(c.req.raw);
 

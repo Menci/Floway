@@ -12,6 +12,7 @@ import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
@@ -19,6 +20,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
+  withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import { compose, createHostScope, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
@@ -33,8 +35,8 @@ import {
   type UpstreamModel,
   type UpstreamOpMap,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
+  type UpstreamRegistration,
 } from '@floway-dev/upstream';
 
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
@@ -75,10 +77,10 @@ const seedImageModel = async (
   });
 };
 
-const createMockImagesPlugin = (handlers: {
+const createMockImagesRegistration = (handlers: {
   generations?: (payload: UpstreamOpMap['openaiImagesGenerations']['request']['payload']) => UpstreamPipelineResponse<'openaiImagesGenerations'>;
   edits?: (payload: OpenAIImagesEditsRequest) => UpstreamPipelineResponse<'openaiImagesEdits'>;
-}): UpstreamPlugin => {
+}): UpstreamRegistration => {
   const genPipeline = handlers.generations === undefined
     ? undefined
     : compose({
@@ -140,15 +142,18 @@ const createMockImagesPlugin = (handlers: {
 
 const mountImagesApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
-  plugins: readonly UpstreamPlugin[],
+  registrations: readonly UpstreamRegistration[],
   bg: Promise<unknown>[],
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
-  const generationsEntry = createOpenAIImagesGenerationsEntry(plugins);
-  const editsEntry = createOpenAIImagesEditsEntry(plugins);
+  initGatewayRuntimeBindingsResolver(() => env.bindings);
+  const { generationsEntry, editsEntry } = withUpstreamRegistrations(registrations, () => ({
+    generationsEntry: createOpenAIImagesGenerationsEntry(),
+    editsEntry: createOpenAIImagesEditsEntry(),
+  }));
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -156,14 +161,8 @@ const mountImagesApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/v1/images/generations', c => servePipelineHttp(c, {
-    entry: generationsEntry,
-    resolveBindings: () => env.bindings,
-  }));
-  app.post('/v1/images/edits', c => servePipelineHttp(c, {
-    entry: editsEntry,
-    resolveBindings: () => env.bindings,
-  }));
+  app.post('/v1/images/generations', c => servePipelineHttp(c, { entry: generationsEntry }));
+  app.post('/v1/images/edits', c => servePipelineHttp(c, { entry: editsEntry }));
   return app;
 };
 
@@ -183,7 +182,7 @@ describe('pipelines/image/openai-images', () => {
     }));
 
     const seenPayloads: Record<string, unknown>[] = [];
-    const plugin = createMockImagesPlugin({
+    const registration = createMockImagesRegistration({
       generations: payload => {
         seenPayloads.push(payload);
         return {
@@ -201,7 +200,7 @@ describe('pipelines/image/openai-images', () => {
       },
     });
 
-    const app = mountImagesApp(env, [plugin], bg);
+    const app = mountImagesApp(env, [registration], bg);
     const res = await app.request('http://localhost/v1/images/generations', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -222,7 +221,7 @@ describe('pipelines/image/openai-images', () => {
     expect(perf).toMatchObject({ operation: 'image_generation', requests: 1, errorsNoOutput: 0 });
 
     // Sub-request entry invoked via host.run with subRequestServices omits parent dump.
-    const subEntry = createOpenAIImagesGenerationsSubRequestEntry([plugin]);
+    const subEntry = withUpstreamRegistrations([registration], () => createOpenAIImagesGenerationsSubRequestEntry());
     const subBg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
     const call = host.run(subEntry, {
@@ -250,7 +249,7 @@ describe('pipelines/image/openai-images', () => {
     }));
 
     const seenEdits: OpenAIImagesEditsRequest[] = [];
-    const plugin = createMockImagesPlugin({
+    const registration = createMockImagesRegistration({
       edits: payload => {
         seenEdits.push(payload);
         return {
@@ -260,7 +259,7 @@ describe('pipelines/image/openai-images', () => {
       },
     });
 
-    const app = mountImagesApp(env, [plugin], bg);
+    const app = mountImagesApp(env, [registration], bg);
 
     // 1. JSON mode with inline data URL + external reference + file_id mask.
     const jsonRes = await app.request('http://localhost/v1/images/edits', {
@@ -326,7 +325,7 @@ describe('pipelines/image/openai-images', () => {
     expect(badType.status).toBe(400);
 
     // 4. Sub-request edits entry invoked directly via host.run.
-    const subEntry = createOpenAIImagesEditsSubRequestEntry([plugin]);
+    const subEntry = withUpstreamRegistrations([registration], () => createOpenAIImagesEditsSubRequestEntry());
     const subBg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
     const call = host.run(subEntry, {

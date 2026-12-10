@@ -1,38 +1,34 @@
 import { trackBackground } from './background-tracker.ts';
 import { createApp } from '../../src/app.ts';
 import type { WebSearchConfig } from '../../src/data-plane/tools/web-search/types.ts';
-import { initDumpBroker, initDumpStore } from '../../src/dump/registry.ts';
+import { getDumpBroker, getDumpStore, initDumpBroker, initDumpStore } from '../../src/dump/registry.ts';
 import { getRepo, initRepo } from '../../src/repo/index.ts';
 import type { ApiKey, User } from '../../src/repo/types.ts';
 import { initBackgroundSchedulerResolver } from '../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../src/runtime/bindings.ts';
 import { refreshModels } from '../../src/upstreams/models-refresh.ts';
 import { installDumpStubs } from '../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
-import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initImageCacheStore, initImageProcessor, initSocketDial, MemoryFileStore, type ImageCacheStore } from '@floway-dev/platform';
+import {
+  createInMemoryImageProcessor,
+  getFileStore,
+  getImageCacheStore,
+  getImageProcessor,
+  initEnv,
+  initExternalResourceFetcher,
+  initFileStore,
+  initImageCacheStore,
+  initImageProcessor,
+  initSocketDial,
+  MemoryFileStore,
+  type ImageCacheStore,
+} from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
-import type { ProxyFallbackEntry, UpstreamPlugin, UpstreamRecord } from '@floway-dev/upstream';
-import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
-import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
-import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
-import { clearInProcessCopilotTokenCache, copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
-import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
-import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
-import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
-import { vertexUpstreamPlugin } from '@floway-dev/upstream-vertex';
+import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
-const testUpstreamPlugins: readonly UpstreamPlugin[] = [
-  copilotUpstreamPlugin,
-  customUpstreamPlugin,
-  azureUpstreamPlugin,
-  vertexUpstreamPlugin,
-  chatgptUpstreamPlugin,
-  claudeCodeUpstreamPlugin,
-  kimiCodeUpstreamPlugin,
-  ollamaUpstreamPlugin,
-];
-
-export const app = createApp({ plugins: testUpstreamPlugins });
+export const app = createApp();
 
 const createInMemoryImageCacheStore = (): ImageCacheStore => {
   const entries = new Map<string, Uint8Array>();
@@ -214,6 +210,14 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
   initImageCacheStore(createInMemoryImageCacheStore());
   initImageProcessor(createInMemoryImageProcessor());
   installDumpStubs(initDumpStore, initDumpBroker);
+  initGatewayRuntimeBindingsResolver(() => ({
+    repo: getRepo(),
+    imageProcessor: getImageProcessor(),
+    imageCacheStore: getImageCacheStore(),
+    dumpStore: getDumpStore(),
+    dumpBroker: getDumpBroker(),
+    fileStore: getFileStore(),
+  }));
   // Direct-connect egress terminates in userspace TLS, which no in-process
   // stub can serve, so these suites pin `MOCKED_FETCH_EGRESS` on any upstream
   // they actually dial. Installing a refusing dial keeps the default transport

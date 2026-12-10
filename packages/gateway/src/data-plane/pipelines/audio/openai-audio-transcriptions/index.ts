@@ -4,7 +4,6 @@ import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts'
 import { isOpenAIErrorPayload } from '../../../shared/openai-errors.ts';
 import type { UsageMeasurement } from '../../../shared/telemetry/usage.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -27,7 +26,7 @@ import {
 } from '@floway-dev/pipeline';
 import { isJsonMediaType } from '@floway-dev/protocols/common';
 import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const SOURCE_API = '/audio/transcriptions';
 
@@ -39,9 +38,7 @@ const usageEntryFromMeasurement = (
   ...measurement,
 });
 
-export const createOpenAIAudioTranscriptionsEntry = (
-  plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createOpenAIAudioTranscriptionsEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: 'gateway:openai-audio-transcriptions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiAudioTranscriptions],
@@ -103,8 +100,6 @@ export const createOpenAIAudioTranscriptionsEntry = (
           },
         },
       }),
-      createDispatchUpstreamStage('openaiAudioTranscriptions').to(
-        buildUpstreamTargetsForOp(plugins, 'openaiAudioTranscriptions'),
-      ),
+      createDispatchUpstreamStage('openaiAudioTranscriptions'),
     ],
   }));

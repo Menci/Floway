@@ -15,6 +15,7 @@ import type {
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
@@ -22,6 +23,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
+  withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import {
   compose,
@@ -41,8 +43,8 @@ import {
   upstreamSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
+  type UpstreamRegistration,
 } from '@floway-dev/upstream';
 
 vi.mock('../../../../../src/data-plane/tools/web-search/backend.ts');
@@ -132,12 +134,12 @@ const createStubBackend = (searchCalls: WebSearchBackendRequest[] = []): WebSear
   }),
 });
 
-const createMockAlphaSearchPlugin = (
+const createMockAlphaSearchRegistration = (
   handler: (input: {
     headers: HttpHeaders;
     payload: Record<string, unknown>;
   }) => UpstreamPipelineResponse<'alphaSearch'>,
-): UpstreamPlugin => {
+): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:alphaSearch',
     spaces: [upstreamSpace, protocolOpSpaces.alphaSearch],
@@ -173,7 +175,7 @@ const createMockAlphaSearchPlugin = (
 
 const mountAlphaSearchApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
-  plugins: readonly UpstreamPlugin[],
+  registrations: readonly UpstreamRegistration[],
   bg: Promise<unknown>[],
   apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 }),
 ) => {
@@ -181,17 +183,15 @@ const mountAlphaSearchApp = (
   initEnv(() => undefined);
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
-  const entry = createAlphaSearchEntry(plugins);
+  initGatewayRuntimeBindingsResolver(() => env.bindings);
+  const entry = withUpstreamRegistrations(registrations, () => createAlphaSearchEntry());
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
     c.set('apiKey', apiKey);
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/alpha/search', c => servePipelineHttp(c, {
-    entry,
-    resolveBindings: () => env.bindings,
-  }));
+  app.post('/alpha/search', c => servePipelineHttp(c, { entry }));
   return app;
 };
 
@@ -286,7 +286,7 @@ describe('pipelines/search/alpha-search', () => {
 
     let capturedHeaders: HttpHeaders | undefined;
     let capturedPayload: Record<string, unknown> | undefined;
-    const plugin = createMockAlphaSearchPlugin(({ headers, payload }) => {
+    const registration = createMockAlphaSearchRegistration(({ headers, payload }) => {
       capturedHeaders = headers;
       capturedPayload = payload;
       return {
@@ -306,7 +306,7 @@ describe('pipelines/search/alpha-search', () => {
       };
     });
 
-    const app = mountAlphaSearchApp(env, [plugin], bg);
+    const app = mountAlphaSearchApp(env, [registration], bg);
 
     const res = await app.request('http://localhost/alpha/search', {
       method: 'POST',
@@ -335,7 +335,7 @@ describe('pipelines/search/alpha-search', () => {
     // Excluded upstream via apiKey.upstreamIds returns 404 Search model not found.
     const restrictedApp = mountAlphaSearchApp(
       env,
-      [plugin],
+      [registration],
       bg,
       makeTestApiKey({ upstreamIds: [], dumpRetentionSeconds: null }),
     );
@@ -348,7 +348,7 @@ describe('pipelines/search/alpha-search', () => {
     expect(await deniedRes.json()).toEqual({ error: { message: 'Search model not found.', type: 'api_error' } });
 
     // Sub-request entry runs cleanly with zero model usage rows.
-    const subEntry = createAlphaSearchSubRequestEntry([plugin]);
+    const subEntry = withUpstreamRegistrations([registration], () => createAlphaSearchSubRequestEntry());
     const subBg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
     const call = host.run(subEntry, {

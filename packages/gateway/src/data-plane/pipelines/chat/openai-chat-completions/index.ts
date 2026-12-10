@@ -18,7 +18,6 @@ import { shapeOpenAIChatCompletionsBodyStage } from './stages/shape-body.ts';
 import { shapeOpenAIChatCompletionsEgressStage } from './stages/shape-egress.ts';
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -36,8 +35,8 @@ import {
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isOpenAIChatCompletionsFirstOutputToken,
-  type ChatBodyDeps,
   type ChatBodyPipeline,
+  type ChatPeerBodies,
 } from '../common/index.ts';
 import {
   compile,
@@ -47,7 +46,7 @@ import {
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-const createOpenAIChatCompletionsBodyStages = (deps: ChatBodyDeps) => {
+const createOpenAIChatCompletionsBodyStages = (peerBodies: ChatPeerBodies) => {
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
   // `decodeOpenAIChatCompletionsStream`.
@@ -65,9 +64,7 @@ const createOpenAIChatCompletionsBodyStages = (deps: ChatBodyDeps) => {
       }),
       normalizeOpenAIChatCompletionsUsageStage,
       shapeOpenAIChatCompletionsEgressStage,
-      createDispatchUpstreamStage('openaiChatCompletions').to(
-        buildUpstreamTargetsForOp(deps.plugins, 'openaiChatCompletions'),
-      ),
+      createDispatchUpstreamStage('openaiChatCompletions'),
     ],
   });
 
@@ -75,35 +72,33 @@ const createOpenAIChatCompletionsBodyStages = (deps: ChatBodyDeps) => {
     shapeOpenAIChatCompletionsBodyStage,
     routeOpenAIChatCompletionsBodyStage.to({
       self: egress,
-      anthropicMessages: deps.peerBodies.anthropicMessages,
-      openaiResponses: deps.peerBodies.openaiResponses,
-      geminiGenerateContent: deps.peerBodies.geminiGenerateContent,
+      anthropicMessages: peerBodies.anthropicMessages,
+      openaiResponses: peerBodies.openaiResponses,
+      geminiGenerateContent: peerBodies.geminiGenerateContent,
     }),
   ] as const;
 };
-
-export const createOpenAIChatCompletionsBody = (
-  deps: ChatBodyDeps,
-): ChatBodyPipeline<'openaiChatCompletions'> =>
-  compose({
-    name: 'gateway:openai-chat-completions:body',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
-    request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
-    stages: createOpenAIChatCompletionsBodyStages(deps),
-  });
-
-export type CreateOpenAIChatCompletionsEntriesDeps = ChatBodyDeps;
 
 export interface OpenAIChatCompletionsEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
-export const createOpenAIChatCompletionsEntries = (
-  deps: CreateOpenAIChatCompletionsEntriesDeps,
-): OpenAIChatCompletionsEntries => ({
-  generate: compile(compose({
+export const assembleOpenAIChatCompletions = (peerBodies: ChatPeerBodies): {
+  readonly body: ChatBodyPipeline<'openaiChatCompletions'>;
+  readonly compileEntries: () => OpenAIChatCompletionsEntries;
+} => {
+  const bodyStages = createOpenAIChatCompletionsBodyStages(peerBodies);
+
+  const body: ChatBodyPipeline<'openaiChatCompletions'> = compose({
+    name: 'gateway:openai-chat-completions:body',
+    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
+    stages: bodyStages,
+  });
+
+  const generate = compose({
     name: 'gateway:openai-chat-completions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
     request: INBOUND_HTTP_REQUEST,
@@ -126,8 +121,15 @@ export const createOpenAIChatCompletionsEntries = (
         project: projectOpenAIChatCompletionsAffinityIngress,
       }),
       stampOpenAIChatCompletionsAffinityEgressStage,
-      ...createOpenAIChatCompletionsBodyStages(deps),
+      ...bodyStages,
     ],
-  })),
-  panicResponse: openaiChatCompletionsPanicResponse,
-});
+  });
+
+  return {
+    body,
+    compileEntries: () => ({
+      generate: compile(generate),
+      panicResponse: openaiChatCompletionsPanicResponse,
+    }),
+  };
+};

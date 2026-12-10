@@ -4,7 +4,7 @@ import { DumpAccumulator } from '../../../../../dump/accumulator.ts';
 import { apiKeyFromContext, type AuthedContext } from '../../../../../middleware/auth.ts';
 import type { ApiKey, Repo, User } from '../../../../../repo/types.ts';
 import { backgroundSchedulerFromContext } from '../../../../../runtime/background.ts';
-import type { GatewayRuntimeBindings } from '../../../../../runtime/bindings.ts';
+import { gatewayRuntimeBindingsFromContext, type GatewayRuntimeBindings } from '../../../../../runtime/bindings.ts';
 import { getRuntimeLocation } from '../../../../../runtime/runtime-info.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
@@ -12,7 +12,6 @@ import {
   createGatewayServices,
   GATEWAY_CORE_REQUEST,
   isAbortedUpstreamStreamError,
-  resolveDefaultRuntimeBindings,
   stripFlowayAuthHeaders,
   upstreamStreamErrorToError,
   type GatewayAuth,
@@ -330,13 +329,8 @@ const nextFrameOrKeepAlive = async (
   }
 };
 
-export interface OpenAIResponsesWebSocketHandlerDeps {
-  readonly entry: OpenAIResponsesWebSocketEntry;
-  readonly resolveBindings?: (c: AuthedContext) => GatewayRuntimeBindings;
-}
-
 export const createOpenAIResponsesWebSocketHandler = (
-  deps: OpenAIResponsesWebSocketHandlerDeps,
+  entry: OpenAIResponsesWebSocketEntry,
 ): ((c: AuthedContext) => Promise<Response>) => {
 
   const handleInterruptMessage = async (
@@ -528,7 +522,7 @@ export const createOpenAIResponsesWebSocketHandler = (
       });
 
       const call = host.run(
-        deps.entry,
+        entry,
         {
           'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
           modelId: requestedModelId,
@@ -815,7 +809,7 @@ export const createOpenAIResponsesWebSocketHandler = (
 
   const createWebSocketEvents = (c: AuthedContext): OpenAIResponsesWebSocketHandlers => {
     const authenticatedRawKey = apiKeyFromContext(c).key;
-    const bindings = deps.resolveBindings?.(c) ?? resolveDefaultRuntimeBindings();
+    const bindings = gatewayRuntimeBindingsFromContext(c);
     const session = createOpenAIResponsesWebSocketSession();
     const wsSessionId = registerOpenAIResponsesWebSocketSession(session);
 

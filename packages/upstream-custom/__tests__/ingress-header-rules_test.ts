@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { CustomIngressHeaderRule } from '../src/config.ts';
-import { customUpstreamPlugin } from '../src/index.ts';
+import { customUpstreamRegistration } from '../src/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import {
   isStream,
@@ -88,7 +88,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineResponse<Op>> => {
   const result = await runPipeline(
-    customUpstreamPlugin.pipelines[op]!,
+    customUpstreamRegistration.pipelines[op]!,
     req,
     stubUpstreamServices({ http: { fetcher: () => fetcher } }),
     onResponse === undefined ? {} : { onResponse },
@@ -99,7 +99,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
 
 const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHeaders): Promise<[string, string][]> => {
   const record = buildCustomUpstream(rules);
-  const [model] = await customUpstreamPlugin.getModels(record, {
+  const [model] = await customUpstreamRegistration.getModels(record, {
     fetcher: directFetcher,
     repo: stubUpstreamRuntimeRepo(),
     manualModels: CHAT_MODEL,
@@ -170,7 +170,7 @@ describe('custom ingress header rules', () => {
       { upstreamModelId: 'reranker', kind: 'rerank', endpoints: { rerank: {} }, rerankTarget: { protocol: 'cohere-v2' } },
       { upstreamModelId: 'decider', kind: 'decision', endpoints: { decision: {} }, decisionTarget: { protocol: 'typesafe-systemone' } },
     ];
-    const models = await customUpstreamPlugin.getModels(record, {
+    const models = await customUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: allEndpointModels,

@@ -23,7 +23,6 @@ import { shapeAnthropicMessagesEgressStage } from './stages/shape-egress.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
 import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -42,8 +41,8 @@ import {
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isAnthropicMessagesFirstOutputToken,
-  type ChatBodyDeps,
   type ChatBodyPipeline,
+  type ChatPeerBodies,
 } from '../common/index.ts';
 import {
   compile,
@@ -56,7 +55,7 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-const createAnthropicMessagesBodyStages = (deps: ChatBodyDeps) => {
+const createAnthropicMessagesBodyStages = (peerBodies: ChatPeerBodies) => {
   const egress = compose({
     name: 'gateway:anthropic-messages:egress',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
@@ -74,9 +73,7 @@ const createAnthropicMessagesBodyStages = (deps: ChatBodyDeps) => {
         missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
         createTracker: createAnthropicMessagesStreamCompletenessTracker,
       }),
-      createDispatchUpstreamStage('anthropicMessages').to(
-        buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessages'),
-      ),
+      createDispatchUpstreamStage('anthropicMessages'),
     ],
   });
 
@@ -86,25 +83,12 @@ const createAnthropicMessagesBodyStages = (deps: ChatBodyDeps) => {
     shapeAnthropicMessagesBodyStage,
     routeAnthropicMessagesBodyStage.to({
       self: egress,
-      openaiResponses: deps.peerBodies.openaiResponses,
-      openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
-      geminiGenerateContent: deps.peerBodies.geminiGenerateContent,
+      openaiResponses: peerBodies.openaiResponses,
+      openaiChatCompletions: peerBodies.openaiChatCompletions,
+      geminiGenerateContent: peerBodies.geminiGenerateContent,
     }),
   ] as const;
 };
-
-export const createAnthropicMessagesBody = (
-  deps: ChatBodyDeps,
-): ChatBodyPipeline<'anthropicMessages'> =>
-  compose({
-    name: 'gateway:anthropic-messages:body',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
-    request: CHAT_ANTHROPIC_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
-    stages: createAnthropicMessagesBodyStages(deps),
-  });
-
-export type CreateAnthropicMessagesEntriesDeps = ChatBodyDeps;
 
 export interface AnthropicMessagesEntries {
   readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
@@ -112,10 +96,21 @@ export interface AnthropicMessagesEntries {
   readonly panicResponse: (error: unknown) => Response;
 }
 
-export const createAnthropicMessagesEntries = (
-  deps: CreateAnthropicMessagesEntriesDeps,
-): AnthropicMessagesEntries => ({
-  generate: compile(compose({
+export const assembleAnthropicMessages = (peerBodies: ChatPeerBodies): {
+  readonly body: ChatBodyPipeline<'anthropicMessages'>;
+  readonly compileEntries: () => AnthropicMessagesEntries;
+} => {
+  const bodyStages = createAnthropicMessagesBodyStages(peerBodies);
+
+  const body: ChatBodyPipeline<'anthropicMessages'> = compose({
+    name: 'gateway:anthropic-messages:body',
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
+    request: CHAT_ANTHROPIC_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
+    stages: bodyStages,
+  });
+
+  const generate = compose({
     name: 'gateway:anthropic-messages',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
     request: INBOUND_HTTP_REQUEST,
@@ -138,9 +133,16 @@ export const createAnthropicMessagesEntries = (
         project: projectAnthropicMessagesAffinityIngress,
       }),
       stampAnthropicMessagesAffinityEgressStage,
-      ...createAnthropicMessagesBodyStages(deps),
+      ...bodyStages,
     ],
-  })),
-  countTokens: createAnthropicMessagesCountTokensEntry({ plugins: deps.plugins }),
-  panicResponse: anthropicMessagesPanicResponse,
-});
+  });
+
+  return {
+    body,
+    compileEntries: () => ({
+      generate: compile(generate),
+      countTokens: createAnthropicMessagesCountTokensEntry(),
+      panicResponse: anthropicMessagesPanicResponse,
+    }),
+  };
+};

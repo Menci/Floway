@@ -8,6 +8,7 @@ import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import {
   createApp,
   initBackgroundSchedulerResolver,
+  initGatewayRuntimeBindingsResolver,
   initOpenAIResponsesWebSocketUpgradeResolver,
   initRepo,
   runScheduledMaintenance,
@@ -15,14 +16,6 @@ import {
   type GatewayRuntimeBindings,
 } from '@floway-dev/gateway';
 import { getEnvOptional } from '@floway-dev/platform';
-import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
-import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
-import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
-import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
-import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
-import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
-import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
-import { vertexUpstreamPlugin } from '@floway-dev/upstream-vertex';
 
 // In Node we don't have Workers' executionCtx.waitUntil — there's no request
 // lifecycle to attach background work to — so the resolver fire-and-forgets
@@ -62,20 +55,9 @@ const runtimeBindings: GatewayRuntimeBindings = {
   dumpBroker: platform.dumpBroker,
   fileStore: platform.fileStore,
 };
+initGatewayRuntimeBindingsResolver(() => runtimeBindings);
 
-const app = createApp({
-  plugins: [
-    azureUpstreamPlugin,
-    chatgptUpstreamPlugin,
-    claudeCodeUpstreamPlugin,
-    copilotUpstreamPlugin,
-    customUpstreamPlugin,
-    kimiCodeUpstreamPlugin,
-    ollamaUpstreamPlugin,
-    vertexUpstreamPlugin,
-  ],
-  resolveRuntimeBindings: () => runtimeBindings,
-});
+const app = createApp();
 
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 

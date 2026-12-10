@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { azureUpstreamPlugin } from '../src/index.ts';
+import { azureUpstreamRegistration } from '../src/index.ts';
 import { azurePipelines } from '../src/pipelines/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import {
@@ -109,9 +109,9 @@ const runAzurePipeline = async <Op extends AzureOp>(
   return result.response;
 };
 
-describe('azureUpstreamPlugin', () => {
-  test('exposes all 11 Azure pipelines on azureUpstreamPlugin.pipelines', () => {
-    expect(Object.keys(azureUpstreamPlugin.pipelines).sort()).toEqual([
+describe('azureUpstreamRegistration', () => {
+  test('exposes all 11 Azure pipelines on azureUpstreamRegistration.pipelines', () => {
+    expect(Object.keys(azureUpstreamRegistration.pipelines).sort()).toEqual([
       'anthropicMessages',
       'anthropicMessagesCountTokens',
       'decision',
@@ -128,7 +128,7 @@ describe('azureUpstreamPlugin', () => {
 
   test('projects configured models into upstream models with array enabledFlags', async () => {
     const record = azureRecord({ flagOverrides: { 'vendor-qwen': true } });
-    const models = await azureUpstreamPlugin.getModels(record, {
+    const models = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
@@ -167,7 +167,7 @@ describe('azureUpstreamPlugin', () => {
   test('contravariant dispatch via dynamic branch drops inbound.http.headers structurally when upstream omits it', async () => {
     const record = azureRecord();
     const snapshot = toUpstreamSnapshot(record);
-    const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
+    const [upstreamModel] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
@@ -189,7 +189,7 @@ describe('azureUpstreamPlugin', () => {
       spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
-      stages: [dispatchBranch.to({ azure: azureUpstreamPlugin.pipelines.openaiEmbeddings! })],
+      stages: [dispatchBranch.to({ azure: azureUpstreamRegistration.pipelines.openaiEmbeddings! })],
     });
 
     let seenHeaders: Headers | undefined;
@@ -222,7 +222,7 @@ describe('azureUpstreamPlugin', () => {
   test('sends upstream model ids, api-key headers, and fills empty namespace descriptions', async () => {
     const record = azureRecord();
     const snapshot = toUpstreamSnapshot(record);
-    const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
+    const [upstreamModel] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
@@ -325,7 +325,7 @@ describe('azureUpstreamPlugin', () => {
 
   test('passes expectedChoices from payload.n to decodeOpenAIChatCompletionsStream', async () => {
     const record = azureRecord();
-    const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
+    const [upstreamModel] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
@@ -356,7 +356,7 @@ describe('azureUpstreamPlugin', () => {
 
   test('openaiResponsesCompact projects payload via toCompactPayloadShape, fills namespace descriptions, and preserves upstream errors', async () => {
     const record = azureRecord();
-    const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
+    const [upstreamModel] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
@@ -437,7 +437,7 @@ describe('azureUpstreamPlugin', () => {
         apiKey: 'az-key',
       },
     });
-    const [upstreamModel] = await azureUpstreamPlugin.getModels(record, {
+    const [upstreamModel] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [
@@ -521,7 +521,7 @@ describe('azureUpstreamPlugin', () => {
         apiKey: 'azkey',
       },
     });
-    const [model] = await azureUpstreamPlugin.getModels(record, {
+    const [model] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
@@ -571,7 +571,7 @@ describe('azureUpstreamPlugin', () => {
 
   test('openaiAudioTranscriptions omits model field and selects deployment path, supporting stream and bytes', async () => {
     const record = azureRecord();
-    const [model] = await azureUpstreamPlugin.getModels(record, {
+    const [model] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
@@ -653,7 +653,7 @@ describe('azureUpstreamPlugin', () => {
         apiKey: 'az-key',
       },
     });
-    const [model] = await azureUpstreamPlugin.getModels(record, {
+    const [model] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{
@@ -695,7 +695,7 @@ describe('azureUpstreamPlugin', () => {
   test('openaiCompletions supports stream and json responses, and openaiImagesGenerations appends api-version=preview', async () => {
     const record = azureRecord();
     const snapshot = toUpstreamSnapshot(record);
-    const [model] = await azureUpstreamPlugin.getModels(record, {
+    const [model] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
       repo: stubUpstreamRuntimeRepo(),
       manualModels: [{

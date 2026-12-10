@@ -1,18 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { createOpenAIImagesGenerationsSubRequestEntry } from '../../../../../../../src/data-plane/pipelines/image/openai-images/index.ts';
+import type { GatewayServices } from '../../../../../../../src/data-plane/pipelines/common/index.ts';
 import type { WebSearchConfig } from '../../../../../../../src/data-plane/tools/web-search/types.ts';
 import { createTestPipelineEnv } from '../../../../common/test-fixtures.ts';
 import {
   buildTestResponsesEntries,
-  createStubResponsesPlugin,
-  createStubSubRequests,
+  createStubResponsesRegistration,
   invokeHttpEntry,
   makeSimpleResponseEvents,
   parseSseEvents,
   seedUpstreamModel,
 } from '../../fixtures.ts';
-import { carryResources, compose, createStream, defineTerminal, err, ok, optional, required, type Result } from '@floway-dev/pipeline';
+import { carryResources, createStream, err, ok, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
@@ -22,17 +21,7 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import {
-  OPTIONAL_FLAG_IDS,
-  protocolOpSpaces,
-  UPSTREAM_PIPELINE_RESPONSE,
-  UPSTREAM_REQUEST,
-  upstreamSpace,
-  type FlagDefaults,
-  type UpstreamPipelineResponse,
-  type UpstreamPlugin,
-  type UpstreamStreamError,
-} from '@floway-dev/upstream';
+import type { UpstreamStreamError } from '@floway-dev/upstream';
 
 const makeFunctionCallTurnEvents = (args: {
   readonly model: string;
@@ -148,7 +137,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
     let alphaCalls = 0;
 
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
         if (seenRounds.length === 1) {
@@ -177,20 +166,16 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           },
         };
       },
+      onAlphaSearch: async () => {
+        alphaCalls += 1;
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+          response: ok({ kind: 'json', value: { output: '' } }),
+        };
+      },
     });
 
-    const entries = buildTestResponsesEntries({
-      plugins: [plugin],
-      subRequests: createStubSubRequests({
-        onAlphaSearch: async () => {
-          alphaCalls += 1;
-          return {
-            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-            response: ok({ kind: 'json', value: { output: '' } }),
-          };
-        },
-      }),
-    });
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await withMockedTavily(
       q => { localSearchQueries.push(q); },
@@ -241,7 +226,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const observedSubRequestDumps: unknown[] = [];
     let round = 0;
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -265,20 +250,16 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           },
         };
       },
+      onAlphaSearch: async (_req, scope) => {
+        observedSubRequestDumps.push((scope.services as GatewayServices).dump);
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+          response: ok({ kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
+        };
+      },
     });
 
-    const entries = buildTestResponsesEntries({
-      plugins: [plugin],
-      subRequests: createStubSubRequests({
-        onAlphaSearch: async (_req, services) => {
-          observedSubRequestDumps.push(services.dump);
-          return {
-            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-            response: ok({ kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
-          };
-        },
-      }),
-    });
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
@@ -302,11 +283,18 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         id: 'gpt-img',
         enabledFlags: ['openai-responses-image-generation-shim'],
       },
+      extraModels: [
+        {
+          id: 'gpt-image-1',
+          kind: 'image',
+          endpoints: { openaiImagesGenerations: {} },
+        },
+      ],
     });
 
     const observedImageRequests: { readonly modelId: string; readonly prompt: string; readonly dump: unknown }[] = [];
     let round = 0;
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -330,27 +318,23 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           },
         };
       },
+      onImageGenerations: async (req, scope) => {
+        observedImageRequests.push({
+          modelId: req.model.id,
+          prompt: req.payload.prompt,
+          dump: (scope.services as GatewayServices).dump,
+        });
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
+          response: ok({
+            created: 1_700_000_000,
+            data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+          }),
+        };
+      },
     });
 
-    const entries = buildTestResponsesEntries({
-      plugins: [plugin],
-      subRequests: createStubSubRequests({
-        onImageGenerations: async (req, services) => {
-          observedImageRequests.push({
-            modelId: req.modelId,
-            prompt: req.payload.prompt,
-            dump: services.dump,
-          });
-          return {
-            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-            response: ok({
-              created: 1_700_000_000,
-              data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
-            }),
-          };
-        },
-      }),
-    });
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
@@ -387,56 +371,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const seenImagePayloads: OpenAIImagesGenerationsPayload[] = [];
-    const imagePlugin: UpstreamPlugin = {
-      kind: 'custom',
-      defaultFlags: Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults,
-      pipelines: {
-        openaiImagesGenerations: compose({
-          name: 'test:image-stream-upstream',
-          spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
-          request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-          response: UPSTREAM_PIPELINE_RESPONSE,
-          stages: [
-            defineTerminal({
-              name: 'test:image-stream-upstream',
-              request: {
-                payload: required<OpenAIImagesGenerationsPayload>(),
-              },
-              response: {
-                response: required<UpstreamPipelineResponse<'openaiImagesGenerations'>['response']>(),
-                'outbound.http.head': required<UpstreamPipelineResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
-                'outbound.http.dialStartedAt': optional<number>(),
-              },
-              execute: async (req, scope) => {
-                seenImagePayloads.push(req.payload);
-                const stream = createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
-                  const p0 = { type: 'image_generation.partial_image', partial_image_index: 0, b64_json: 'PARTIAL_0', output_format: 'png' };
-                  const p1 = { type: 'image_generation.partial_image', partial_image_index: 1, b64_json: 'PARTIAL_1', output_format: 'png' };
-                  const done = {
-                    type: 'image_generation.completed',
-                    b64_json: 'FINAL_IMAGE_B64',
-                    output_format: 'png',
-                    size: '1024x1024',
-                    usage: { input_tokens: 15, output_tokens: 40 },
-                  };
-                  yield ok({ frame: sseFrame(JSON.stringify(p0), 'image_generation.partial_image'), event: p0 });
-                  yield ok({ frame: sseFrame(JSON.stringify(p1), 'image_generation.partial_image'), event: p1 });
-                  yield ok({ frame: sseFrame(JSON.stringify(done), 'image_generation.completed'), event: done });
-                })());
-                return {
-                  'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-                  response: carryResources(ok(stream), stream),
-                };
-              },
-            }),
-          ],
-        }),
-      },
-      getModels: async () => [],
-    };
-
     let round = 0;
-    const responsesPlugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -460,15 +396,30 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           },
         };
       },
-    });
-
-    const entries = buildTestResponsesEntries({
-      plugins: [responsesPlugin],
-      subRequests: {
-        ...createStubSubRequests(),
-        imageGenerations: createOpenAIImagesGenerationsSubRequestEntry([imagePlugin]),
+      onImageGenerations: async (req, scope) => {
+        seenImagePayloads.push(req.payload);
+        const stream = createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
+          const p0 = { type: 'image_generation.partial_image', partial_image_index: 0, b64_json: 'PARTIAL_0', output_format: 'png' };
+          const p1 = { type: 'image_generation.partial_image', partial_image_index: 1, b64_json: 'PARTIAL_1', output_format: 'png' };
+          const done = {
+            type: 'image_generation.completed',
+            b64_json: 'FINAL_IMAGE_B64',
+            output_format: 'png',
+            size: '1024x1024',
+            usage: { input_tokens: 15, output_tokens: 40 },
+          };
+          yield ok({ frame: sseFrame(JSON.stringify(p0), 'image_generation.partial_image'), event: p0 });
+          yield ok({ frame: sseFrame(JSON.stringify(p1), 'image_generation.partial_image'), event: p1 });
+          yield ok({ frame: sseFrame(JSON.stringify(done), 'image_generation.completed'), event: done });
+        })());
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
+          response: carryResources(ok(stream), stream),
+        };
       },
     });
+
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText, bg } = await invokeHttpEntry(entries.generate, env, {
       body: {
@@ -524,7 +475,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     let round = 0;
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -545,7 +496,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     });
 
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await withMockedTavily(
       () => {},
@@ -575,26 +526,22 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     {
       label: 'local 404 missing image model -> model_not_found',
       imageModel: 'missing-image-model',
-      useRealSubRequest: true,
       expectedCode: 'model_not_found' as string | null,
     },
     {
       label: 'local 400 unsupported image model -> model_not_supported',
       imageModel: 'edits-only-image-model',
-      useRealSubRequest: true,
       expectedCode: 'model_not_supported' as string | null,
     },
     {
       label: 'upstream 400 without error code -> null',
       imageModel: 'gpt-image-err',
-      useRealSubRequest: false,
       upstreamStatus: 400,
       expectedCode: null as string | null,
     },
     {
       label: 'upstream 503 without error code -> server_error',
       imageModel: 'gpt-image-err',
-      useRealSubRequest: false,
       upstreamStatus: 503,
       expectedCode: 'server_error' as string | null,
     },
@@ -611,11 +558,16 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           kind: 'image',
           endpoints: { openaiImagesEdits: {} },
         },
+        {
+          id: 'gpt-image-err',
+          kind: 'image',
+          endpoints: { openaiImagesGenerations: {} },
+        },
       ],
     });
 
     let round = 0;
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -639,22 +591,17 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           },
         };
       },
-    });
-
-    const entries = buildTestResponsesEntries({
-      plugins: [plugin],
-      subRequests: scenario.useRealSubRequest
+      ...(scenario.upstreamStatus !== undefined
         ? {
-            ...createStubSubRequests(),
-            imageGenerations: createOpenAIImagesGenerationsSubRequestEntry([]),
-          }
-        : createStubSubRequests({
             onImageGenerations: async () => ({
               'outbound.http.head': ok({ status: scenario.upstreamStatus!, headers: [['content-type', 'text/plain']] }),
               response: err({ kind: 'raw', body: { kind: 'text', text: 'backend failed' } }),
             }),
-          }),
+          }
+        : {}),
     });
+
+    const entries = buildTestResponsesEntries([registration]);
 
     const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {

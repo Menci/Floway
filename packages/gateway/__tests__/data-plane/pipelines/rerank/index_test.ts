@@ -6,6 +6,7 @@ import { createRerankEntry } from '../../../../src/data-plane/pipelines/rerank/i
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { initBackgroundSchedulerResolver } from '../../../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import { trackBackground } from '../../../test-utils/background-tracker.ts';
 import {
@@ -13,6 +14,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
+  withUpstreamRegistrations,
 } from '../common/test-fixtures.ts';
 import { compose, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
@@ -30,8 +32,8 @@ import {
   upstreamSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
+  type UpstreamRegistration,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -84,9 +86,9 @@ const seedRerankModel = async (
   });
 };
 
-const createMockRerankPlugin = (
+const createMockRerankRegistration = (
   handler: (input: { upstream: UpstreamSnapshot; payload: CanonicalRerankRequest }) => UpstreamPipelineResponse<'rerank'>,
-): UpstreamPlugin => {
+): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:rerank',
     spaces: [upstreamSpace, protocolOpSpaces.rerank],
@@ -123,14 +125,15 @@ const createMockRerankPlugin = (
 const mountRerankApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
   sourceProtocol: RerankSourceProtocol,
-  plugins: readonly UpstreamPlugin[],
+  registrations: readonly UpstreamRegistration[],
   bg: Promise<unknown>[],
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
-  const entry = createRerankEntry(sourceProtocol, plugins);
+  initGatewayRuntimeBindingsResolver(() => env.bindings);
+  const entry = withUpstreamRegistrations(registrations, () => createRerankEntry(sourceProtocol));
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -138,10 +141,7 @@ const mountRerankApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/rerank', c => servePipelineHttp(c, {
-    entry,
-    resolveBindings: () => env.bindings,
-  }));
+  app.post('/rerank', c => servePipelineHttp(c, { entry }));
   return app;
 };
 
@@ -166,7 +166,7 @@ describe('pipelines/rerank', () => {
     };
     const rawBody = JSON.stringify(payload);
 
-    const app = mountRerankApp(env, 'jina-v1', [createMockRerankPlugin(() => ({
+    const app = mountRerankApp(env, 'jina-v1', [createMockRerankRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
       response: ok({ kind: 'json', value: payload }),
     }))], bg);
@@ -186,7 +186,7 @@ describe('pipelines/rerank', () => {
     const envBad = createTestPipelineEnv();
     const bgBad: Promise<unknown>[] = [];
     await seedRerankModel(envBad, { protocol: 'jina-v1' });
-    const badApp = mountRerankApp(envBad, 'jina-v1', [createMockRerankPlugin(() => ({
+    const badApp = mountRerankApp(envBad, 'jina-v1', [createMockRerankRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
       response: ok({ kind: 'text', text: '{not-json' }),
     }))], bgBad);
@@ -209,7 +209,7 @@ describe('pipelines/rerank', () => {
     });
 
     let dispatchCount = 0;
-    const plugin = createMockRerankPlugin(() => {
+    const plugin = createMockRerankRegistration(() => {
       dispatchCount += 1;
       return {
         'outbound.http.head': ok({
@@ -281,7 +281,7 @@ describe('pipelines/rerank', () => {
     const bg: Promise<unknown>[] = [];
     await seedRerankModel(env, { protocol: 'jina-v1' });
 
-    const plugin = createMockRerankPlugin(() => ({
+    const plugin = createMockRerankRegistration(() => ({
       'outbound.http.head': ok({
         status: 200,
         headers: [['content-type', 'application/json'], ['x-upstream-id', 'jina-bad-index']],
@@ -337,7 +337,7 @@ describe('pipelines/rerank', () => {
     await seedRerankModel(envFailover, { protocol: 'jina-v1' }, { upstreamId: 'up_good', sortOrder: 2 });
 
     const triedUpstreams: string[] = [];
-    const failoverApp = mountRerankApp(envFailover, 'voyage-v1', [createMockRerankPlugin(({ upstream }) => {
+    const failoverApp = mountRerankApp(envFailover, 'voyage-v1', [createMockRerankRegistration(({ upstream }) => {
       triedUpstreams.push(upstream.id);
       if (upstream.id === 'up_bad') {
         return {

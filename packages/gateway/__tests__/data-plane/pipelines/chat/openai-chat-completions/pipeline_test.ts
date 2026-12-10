@@ -1,28 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { createAnthropicMessagesBody } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/index.ts';
-import {
-  CHAT_ANTHROPIC_BODY_REQUEST,
-  CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
-  type ChatBodyPipeline,
-  type ChatPeerBodies,
-} from '../../../../../src/data-plane/pipelines/chat/common/index.ts';
-import {
-  createOpenAIChatCompletionsBody,
-  createOpenAIChatCompletionsEntries,
-} from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
+import { createOpenAIChatCompletionsEntries } from '../../../../../src/data-plane/pipelines/chat/index.ts';
 import {
   normalizeVendorDeepSeekOutbound,
   normalizeVendorMistralOutbound,
   normalizeVendorQwenOutbound,
 } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/lib/shape.ts';
-import {
-  gatewaySpace,
-  type GatewayCoreResponse,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
+import type {
+  GatewayServices,
+  InboundHttpRequest,
+  InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
@@ -32,6 +19,8 @@ import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
+  makeTestUpstreamRegistration,
+  withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import {
   carryResources,
@@ -58,20 +47,16 @@ import type {
   OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type FlagDefaults,
   type UpstreamModel,
   type UpstreamOpMap,
   type UpstreamPipeline,
-  type UpstreamPipelineMap,
   type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -115,85 +100,6 @@ const seedUpstream = async (
     models: models.map(model => ({ source: 'auto' as const, model })),
   });
 };
-
-const stubUnreachableAnthropicBody = (): ChatBodyPipeline<'anthropicMessages'> =>
-  compose({
-    name: 'test:stub-peer:anthropicMessages',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
-    request: CHAT_ANTHROPIC_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: 'test:stub-peer:anthropicMessages',
-        response: {
-          response: required<GatewayCoreResponse<'anthropicMessages'>['response']>(),
-          'outbound.http.head': required<GatewayCoreResponse<'anthropicMessages'>['outbound.http.head']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async () => {
-          throw new Error('Unexpected call to stub peer anthropicMessages');
-        },
-      }),
-    ],
-  });
-
-const stubUnreachableGeminiBody = (): ChatBodyPipeline<'geminiGenerateContent'> =>
-  compose({
-    name: 'test:stub-peer:geminiGenerateContent',
-    spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
-    request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: 'test:stub-peer:geminiGenerateContent',
-        response: {
-          response: required<GatewayCoreResponse<'geminiGenerateContent'>['response']>(),
-          'outbound.http.head': required<GatewayCoreResponse<'geminiGenerateContent'>['outbound.http.head']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async () => {
-          throw new Error('Unexpected call to stub peer geminiGenerateContent');
-        },
-      }),
-    ],
-  });
-
-const stubUnreachableOpenAIResponsesBody = (): ChatBodyPipeline<'openaiResponses'> =>
-  compose({
-    name: 'test:stub-peer:openaiResponses',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
-    request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: 'test:stub-peer:openaiResponses',
-        response: {
-          response: required<GatewayCoreResponse<'openaiResponses'>['response']>(),
-          'outbound.http.head': required<GatewayCoreResponse<'openaiResponses'>['outbound.http.head']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async () => {
-          throw new Error('Unexpected call to stub peer openaiResponses');
-        },
-      }),
-    ],
-  });
-
-const makeStubPeerBodies = (overrides: Partial<ChatPeerBodies> = {}): ChatPeerBodies => ({
-  openaiChatCompletions: () => { throw new Error('self peer should not be called'); },
-  anthropicMessages: overrides.anthropicMessages ?? stubUnreachableAnthropicBody,
-  geminiGenerateContent: overrides.geminiGenerateContent ?? stubUnreachableGeminiBody,
-  openaiResponses: overrides.openaiResponses ?? stubUnreachableOpenAIResponsesBody,
-});
-
-const EMPTY_DEFAULT_FLAGS = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
-
-const makePlugin = (kind: UpstreamPlugin['kind'], pipelines: UpstreamPipelineMap): UpstreamPlugin => ({
-  kind,
-  defaultFlags: EMPTY_DEFAULT_FLAGS,
-  pipelines,
-  getModels: async () => [],
-});
 
 const upstreamStagePipelines = {
   openaiChatCompletions: (
@@ -311,7 +217,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     ]);
 
     const observedPayloads: OpenAIChatCompletionsPayloadEx[] = [];
-    const plugin = makePlugin('custom', {
+    const registration = makeTestUpstreamRegistration('custom', {
       openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (req, scope) => {
         observedPayloads.push(req.payload as OpenAIChatCompletionsPayloadEx);
         const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
@@ -339,10 +245,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     });
 
-    const entries = createOpenAIChatCompletionsEntries({
-      plugins: [plugin],
-      peerBodies: makeStubPeerBodies(),
-    });
+    const entries = withUpstreamRegistrations([registration], () => createOpenAIChatCompletionsEntries());
 
     for (const field of ['prompt_cache_options', 'user'] as const) {
       const bad = await runHttpEntry(entries.generate, env.services, {
@@ -398,7 +301,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     ]);
 
-    const plugin = makePlugin('custom', {
+    const registration = makeTestUpstreamRegistration('custom', {
       openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (_req, scope) => {
         const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
@@ -425,10 +328,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     });
 
-    const entries = createOpenAIChatCompletionsEntries({
-      plugins: [plugin],
-      peerBodies: makeStubPeerBodies(),
-    });
+    const entries = withUpstreamRegistrations([registration], () => createOpenAIChatCompletionsEntries());
 
     // Non-streaming: stream panic propagates out of collectStream as stage panic (RangeError).
     await expect(runHttpEntry(entries.generate, env.services, {
@@ -504,7 +404,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     ]);
 
     const observed: Array<{ upstreamId: string; payload: OpenAIChatCompletionsPayloadEx }> = [];
-    const plugin = makePlugin('custom', {
+    const registration = makeTestUpstreamRegistration('custom', {
       openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (req, scope) => {
         observed.push({ upstreamId: req.upstream.id, payload: req.payload as OpenAIChatCompletionsPayloadEx });
         const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
@@ -527,10 +427,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     });
 
-    const entries = createOpenAIChatCompletionsEntries({
-      plugins: [plugin],
-      peerBodies: makeStubPeerBodies(),
-    });
+    const entries = withUpstreamRegistrations([registration], () => createOpenAIChatCompletionsEntries());
 
     const turn1 = await runHttpEntry(entries.generate, env.services, {
       body: jsonBody({
@@ -564,7 +461,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     ]);
 
     let observedBeta: readonly string[] | undefined;
-    const plugin = makePlugin('custom', {
+    const registration = makeTestUpstreamRegistration('custom', {
       anthropicMessages: upstreamStagePipelines.anthropicMessages(async (req, scope) => {
         observedBeta = req.anthropicBeta;
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
@@ -611,23 +508,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     });
 
-    const bodies = {} as {
-      anthropic: ChatBodyPipeline<'anthropicMessages'>;
-      chat: ChatBodyPipeline<'openaiChatCompletions'>;
-    };
-    const peerBodies: ChatPeerBodies = {
-      anthropicMessages: () => bodies.anthropic,
-      openaiChatCompletions: () => bodies.chat,
-      geminiGenerateContent: stubUnreachableGeminiBody,
-      openaiResponses: stubUnreachableOpenAIResponsesBody,
-    };
-    bodies.anthropic = createAnthropicMessagesBody({ plugins: [plugin], peerBodies });
-    bodies.chat = createOpenAIChatCompletionsBody({ plugins: [plugin], peerBodies });
-
-    const entries = createOpenAIChatCompletionsEntries({
-      plugins: [plugin],
-      peerBodies,
-    });
+    const entries = withUpstreamRegistrations([registration], () => createOpenAIChatCompletionsEntries());
 
     const res = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'must-not-leak']],

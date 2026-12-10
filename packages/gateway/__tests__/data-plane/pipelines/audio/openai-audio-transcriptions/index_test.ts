@@ -8,6 +8,7 @@ import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
@@ -15,6 +16,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
+  withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import {
   carryResources,
@@ -44,8 +46,8 @@ import {
   upstreamSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
+  type UpstreamRegistration,
   type UpstreamServices,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
@@ -112,12 +114,12 @@ const makeTranscriptionForm = (extraFields: readonly [string, string][] = []): F
   return form;
 };
 
-const createMockAudioPlugin = (
+const createMockAudioRegistration = (
   handler: (
     payload: OpenAIAudioTranscriptionRequest,
     scope: StageScope<UpstreamServices>,
   ) => UpstreamPipelineResponse<'openaiAudioTranscriptions'>,
-): UpstreamPlugin => {
+): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:openaiAudioTranscriptions',
     spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
@@ -150,14 +152,15 @@ const createMockAudioPlugin = (
 
 const mountAudioApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
-  plugins: readonly UpstreamPlugin[],
+  registrations: readonly UpstreamRegistration[],
   bg: Promise<unknown>[],
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
-  const entry = createOpenAIAudioTranscriptionsEntry(plugins);
+  initGatewayRuntimeBindingsResolver(() => env.bindings);
+  const entry = withUpstreamRegistrations(registrations, () => createOpenAIAudioTranscriptionsEntry());
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -165,10 +168,7 @@ const mountAudioApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/v1/audio/transcriptions', c => servePipelineHttp(c, {
-    entry,
-    resolveBindings: () => env.bindings,
-  }));
+  app.post('/v1/audio/transcriptions', c => servePipelineHttp(c, { entry }));
   return app;
 };
 
@@ -184,7 +184,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await seedAudioModel(env);
 
     let seenRequest: OpenAIAudioTranscriptionRequest | undefined;
-    const jsonPlugin = createMockAudioPlugin(payload => {
+    const jsonPlugin = createMockAudioRegistration(payload => {
       seenRequest = payload;
       return {
         'outbound.http.head': ok({
@@ -253,7 +253,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const envMalformed = createTestPipelineEnv();
     const bgMalformed: Promise<unknown>[] = [];
     await seedAudioModel(envMalformed);
-    const malformedApp = mountAudioApp(envMalformed, [createMockAudioPlugin(() => ({
+    const malformedApp = mountAudioApp(envMalformed, [createMockAudioRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
       response: ok({ kind: 'text', text: 'not valid json' }),
     }))], bgMalformed);
@@ -267,7 +267,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     expect((await envMalformed.repo.usage.listAll())[0]!.metrics).toEqual([]);
 
     // Non-JSON response (text/vtt) forwards exact bytes & content-type verbatim.
-    const vttApp = mountAudioApp(envMalformed, [createMockAudioPlugin(() => ({
+    const vttApp = mountAudioApp(envMalformed, [createMockAudioRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/vtt']] }),
       response: ok({ kind: 'text', text: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' }),
     }))], bgMalformed);
@@ -311,7 +311,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     vi.useFakeTimers();
     let releaseDone!: () => void;
     const doneGate = new Promise<void>(resolve => { releaseDone = resolve; });
-    const ssePlugin = createMockAudioPlugin((_payload, scope) => {
+    const ssePlugin = createMockAudioRegistration((_payload, scope) => {
       const stream: Stream<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError> = createStream(scope, () => (async function* () {
         const delta = { type: 'transcript.text.delta', delta: 'hel' };
         yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
@@ -375,7 +375,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const envWireErr = createTestPipelineEnv();
     const bgWireErr: Promise<unknown>[] = [];
     await seedAudioModel(envWireErr);
-    const wireErrApp = mountAudioApp(envWireErr, [createMockAudioPlugin((_payload, scope) => {
+    const wireErrApp = mountAudioApp(envWireErr, [createMockAudioRegistration((_payload, scope) => {
       const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
         const errorEvent: OpenAIAudioTranscriptionStreamItem['event'] = {
           type: 'error',
@@ -405,7 +405,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const bgErr: Promise<unknown>[] = [];
     await seedAudioModel(envErr);
 
-    const incompleteApp = mountAudioApp(envErr, [createMockAudioPlugin((_payload, scope) => {
+    const incompleteApp = mountAudioApp(envErr, [createMockAudioRegistration((_payload, scope) => {
       const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
         const delta = { type: 'transcript.text.delta', delta: 'partial' };
         yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
@@ -433,7 +433,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     try {
-      const panicApp = mountAudioApp(envPanic, [createMockAudioPlugin((_payload, scope) => {
+      const panicApp = mountAudioApp(envPanic, [createMockAudioRegistration((_payload, scope) => {
         const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
           const delta = { type: 'transcript.text.delta', delta: 'before-panic' };
           yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });

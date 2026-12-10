@@ -38,7 +38,6 @@ export {
 } from './lib/metering.ts';
 export {
   createGatewayServices,
-  resolveDefaultRuntimeBindings,
   type CreateGatewayServicesOptions,
   type SubRequestServicesOverrides,
 } from './services.ts';
@@ -61,11 +60,7 @@ export {
   type InboundHttpResponse,
   type UsageEntry,
 } from './space.ts';
-export {
-  buildUpstreamTargetsForOp,
-  createDispatchUpstreamStage,
-  type DispatchUpstreamStageOptions,
-} from './stages/dispatch-upstream.ts';
+export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
   createEncodeJsonHttpStage,
   encodeBufferedHttpStage,

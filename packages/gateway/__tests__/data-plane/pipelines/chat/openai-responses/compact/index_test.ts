@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
   buildTestResponsesEntries,
-  createStubResponsesPlugin,
+  createStubResponsesRegistration,
   invokeHttpEntry,
   makeSimpleResponseEvents,
   seedUpstreamModel,
@@ -27,7 +27,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     const seenCompactPayloads: CanonicalOpenAIResponsesPayload[] = [];
     const seenGenPayloads: CanonicalOpenAIResponsesPayload[] = [];
 
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ payload }) => {
         seenGenPayloads.push(payload);
         return {
@@ -59,7 +59,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     // Seed an initial stored turn so compact can consume previous_response_id.
     const seedTurn = await invokeHttpEntry(entries.generate, env, {
@@ -122,7 +122,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       model: { id: 'gpt-compact-bad-usage' },
     });
 
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onCompact: async () => {
         const result: OpenAIResponsesCompactionResultEx = {
           id: 'resp_cmp_missing_usage',
@@ -138,7 +138,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const res = await invokeHttpEntry(entries.compact, env, {
       path: '/v1/responses/compact',
@@ -158,7 +158,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     });
 
     const seenGenPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async ({ payload }) => {
         seenGenPayloads.push(payload);
         if (seenGenPayloads.length === 1) {
@@ -203,7 +203,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const compactRes = await invokeHttpEntry(entries.compact, env, {
       path: '/v1/responses/compact',
@@ -252,7 +252,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       },
     });
 
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onGenerate: async () => ({
         response: {
           kind: 'events',
@@ -264,7 +264,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         },
       }),
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     const res = await invokeHttpEntry(entries.generate, env, {
       body: {
@@ -298,7 +298,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     });
 
     const seenCompactPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    const plugin = createStubResponsesPlugin({
+    const registration = createStubResponsesRegistration({
       onCompact: async req => {
         seenCompactPayloads.push(req.payload);
         return {
@@ -324,7 +324,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     });
-    const entries = buildTestResponsesEntries({ plugins: [plugin] });
+    const entries = buildTestResponsesEntries([registration]);
 
     // Encrypted collaboration history must reject fail-closed on native compact without dialing upstream.
     const rejected = await invokeHttpEntry(entries.compact, env, {

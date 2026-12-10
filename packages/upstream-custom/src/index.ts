@@ -3,9 +3,9 @@ import { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchCustomModels } from './fetch-models.ts';
 import { projectCustomModels } from './models.ts';
 import { customPipelines } from './pipelines/index.ts';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
 
-export const customUpstreamPlugin: UpstreamPlugin = {
+export const customUpstreamRegistration: UpstreamRegistration = {
   kind: 'custom',
   defaultFlags: CUSTOM_DEFAULT_FLAGS,
   pipelines: customPipelines,
@@ -16,6 +16,8 @@ export const customUpstreamPlugin: UpstreamPlugin = {
     return projectCustomModels(record, manualModels, response);
   },
 };
+
+upstreamRegistry.register(customUpstreamRegistration);
 
 export {
   assertCustomUpstreamRecord,

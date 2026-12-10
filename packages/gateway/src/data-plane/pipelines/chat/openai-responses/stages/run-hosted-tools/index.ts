@@ -9,11 +9,16 @@ import {
   type GatewayCoreOutput,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import type {
-  OpenAIImagesEditsSubRequestInput,
-  OpenAIImagesGenerationsSubRequestInput,
+import {
+  createOpenAIImagesEditsSubRequestEntry,
+  createOpenAIImagesGenerationsSubRequestEntry,
+  type OpenAIImagesEditsSubRequestInput,
+  type OpenAIImagesGenerationsSubRequestInput,
 } from '../../../../image/openai-images/index.ts';
-import type { AlphaSearchSubRequestInput } from '../../../../search/alpha-search/index.ts';
+import {
+  createAlphaSearchSubRequestEntry,
+  type AlphaSearchSubRequestInput,
+} from '../../../../search/alpha-search/index.ts';
 import { SidecarDomain } from '../../../common/index.ts';
 import {
   openaiResponsesInputError,
@@ -1201,11 +1206,6 @@ async function* materializeServerToolItems(
   return false;
 }
 
-interface CreateHostedToolsStageOptions {
-  readonly subRequests: HostedToolsSubRequestEntries;
-  readonly registrations?: readonly HostedToolRegistration[];
-}
-
 type PreparedHostedToolsRequest =
   | { readonly kind: 'inactive' }
   | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
@@ -1217,7 +1217,7 @@ type PreparedHostedToolsRequest =
     readonly payload: CanonicalOpenAIResponsesPayload;
   };
 
-const DEFAULT_HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
+const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   webSearchHostedTool,
   imageGenerationHostedTool,
 ];
@@ -1226,14 +1226,13 @@ export const prepareHostedToolsRequest = async (
   payload: CanonicalOpenAIResponsesPayload,
   model: UpstreamModel,
   scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
-  registrations: readonly HostedToolRegistration[] = DEFAULT_HOSTED_TOOL_REGISTRATIONS,
 ): Promise<PreparedHostedToolsRequest> => {
   const active: ActiveHostedTool[] = [];
   const preparedTools: Array<Extract<HostedToolPrepareResult, { readonly type: 'active' }>> = [];
 
   // Validate the original request before any hosted rewrite changes the
   // tool-array indexes used in error paths.
-  for (const prepareTool of registrations) {
+  for (const prepareTool of HOSTED_TOOL_REGISTRATIONS) {
     const prepared = await prepareTool({ payload, model, scope });
     if (prepared.type === 'inactive') continue;
     if (prepared.type === 'invalid-request') {
@@ -1331,8 +1330,12 @@ export const prepareHostedToolsRequest = async (
   };
 };
 
-export const createRunOpenAIResponsesHostedToolsStage = (options: CreateHostedToolsStageOptions) => {
-  const registrations = options.registrations ?? DEFAULT_HOSTED_TOOL_REGISTRATIONS;
+export const createRunOpenAIResponsesHostedToolsStage = () => {
+  const subRequests: HostedToolsSubRequestEntries = {
+    imageGenerations: createOpenAIImagesGenerationsSubRequestEntry(),
+    imageEdits: createOpenAIImagesEditsSubRequestEntry(),
+    alphaSearch: createAlphaSearchSubRequestEntry(),
+  };
 
   return defineStep({
     name: 'gateway:openai-responses:run-hosted-tools',
@@ -1362,7 +1365,7 @@ export const createRunOpenAIResponsesHostedToolsStage = (options: CreateHostedTo
       response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
     },
     execute: async (req, scope) => {
-      const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope, registrations);
+      const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
       if (prepared.kind === 'inactive') return await scope.next(req);
       if (prepared.kind === 'error') {
         return prepared.outcome;
@@ -1428,7 +1431,7 @@ export const createRunOpenAIResponsesHostedToolsStage = (options: CreateHostedTo
 
           const producerCtx: HostedToolProducerContext = {
             producer,
-            subRequests: options.subRequests,
+            subRequests,
             openSubRequest,
             runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subReq: I): Promise<O> => {
               const opened = await openSubRequest(entry, subReq);

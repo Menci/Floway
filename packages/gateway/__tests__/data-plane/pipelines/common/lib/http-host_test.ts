@@ -104,10 +104,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
-      entry,
-      resolveBindings: () => env.bindings,
-    }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry }));
 
     const res = await app.request('http://localhost/v1/test', {
       method: 'POST',
@@ -170,10 +167,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
-      entry,
-      resolveBindings: () => env.bindings,
-    }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry }));
 
     const expectedWire = 'data: chunk-1\n\ndata: chunk-2\n\n';
     const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
@@ -194,7 +188,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
   it('strips bodies on 204/304 responses and renders pre-header panics via custom or default panicResponse', async () => {
     expect(stripFlowayAuthHeaders([['Authorization', 'Bearer x'], ['X-Keep', '1']])).toEqual([['X-Keep', '1']]);
 
-    const env = createTestPipelineEnv();
+    createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
@@ -213,10 +207,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const app204 = mountAuthedTestRoute(c => servePipelineHttp(c, {
-      entry: noContentEntry,
-      resolveBindings: () => env.bindings,
-    }));
+    const app204 = mountAuthedTestRoute(c => servePipelineHttp(c, { entry: noContentEntry }));
     const res204 = await app204.request('http://localhost/v1/test', { method: 'GET' });
     expect(res204.status).toBe(204);
     expect(await res204.text()).toBe('');
@@ -235,10 +226,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const defaultPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
-      entry: panicEntry,
-      resolveBindings: () => env.bindings,
-    }));
+    const defaultPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, { entry: panicEntry }));
     const defaultRes = await defaultPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     expect(defaultRes.status).toBe(502);
     const defaultJson = await defaultRes.json() as { error: { message: string } };
@@ -246,7 +234,6 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const geminiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: panicEntry,
-      resolveBindings: () => env.bindings,
       panicResponse: error => Response.json({ error: { code: 500, message: String(error) } }, { status: 500 }),
     }));
     const geminiRes = await geminiPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
@@ -278,7 +265,6 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const panicSpy = vi.fn(() => Response.json({ error: 'unexpected panic' }, { status: 502 }));
     const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry,
-      resolveBindings: () => env.bindings,
       panicResponse: panicSpy,
     }));
 
@@ -318,10 +304,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         })],
       }));
 
-      const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
-        entry,
-        resolveBindings: () => env.bindings,
-      }));
+      const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry }));
 
       const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
       expect(res.status).toBe(200);
@@ -408,10 +391,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
-      entry,
-      resolveBindings: () => env.bindings,
-    }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry }));
 
     const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     await expect(res.text()).rejects.toThrow('broken pipe');

@@ -38,7 +38,6 @@ export {
   CHAT_BODY_RESPONSE,
   chatBodyResponseSlots,
   chatTranslatedResponseEdge,
-  type ChatBodyDeps,
   type ChatBodyPipeline,
   type ChatPeerBodies,
 } from './body.ts';

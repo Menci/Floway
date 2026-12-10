@@ -1,7 +1,6 @@
 import { createDecodeDecisionResponseStage } from './stages/decode-response.ts';
 import { createParseDecisionHttpStage } from './stages/parse-http.ts';
 import {
-  buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -21,11 +20,10 @@ import {
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
-import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const createDecisionEntry = (
   sourceProtocol: DecisionProtocol,
-  plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
   compile(compose({
     name: `gateway:decision:${sourceProtocol}`,
@@ -48,6 +46,6 @@ export const createDecisionEntry = (
       runFailoverStage,
       createRecordMeteringStage('decision', { operation: 'decision' }),
       createDecodeDecisionResponseStage(sourceProtocol),
-      createDispatchUpstreamStage('decision').to(buildUpstreamTargetsForOp(plugins, 'decision')),
+      createDispatchUpstreamStage('decision'),
     ],
   }));

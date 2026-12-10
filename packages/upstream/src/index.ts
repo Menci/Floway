@@ -143,7 +143,12 @@ export type {
   UpstreamServices,
 } from './pipeline/space.ts';
 
-export type { UpstreamDescriptor, UpstreamGetModelsOptions, UpstreamPlugin } from './plugin.ts';
+export { upstreamRegistry } from './registry.ts';
+export type {
+  UpstreamGetModelsOptions,
+  UpstreamRegistration,
+  UpstreamRegistry,
+} from './registry.ts';
 
 export { ALL_UPSTREAM_KINDS, assertUpstreamKind, toUpstreamSnapshot } from './record.ts';
 export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord, UpstreamSnapshot } from './record.ts';

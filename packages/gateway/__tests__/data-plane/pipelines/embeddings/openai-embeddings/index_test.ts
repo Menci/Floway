@@ -6,6 +6,7 @@ import { createOpenAIEmbeddingsEntry } from '../../../../../src/data-plane/pipel
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
@@ -13,6 +14,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
+  withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import { compose, defineTerminal, err, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
@@ -26,8 +28,8 @@ import {
   type UpstreamModel,
   type UpstreamOpMap,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
+  type UpstreamRegistration,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -70,13 +72,13 @@ const seedModel = async (
   });
 };
 
-const createMockEmbeddingsPlugin = (
+const createMockEmbeddingsRegistration = (
   handler: (input: {
     upstream: UpstreamSnapshot;
     model: UpstreamModel;
     payload: UpstreamOpMap['openaiEmbeddings']['request']['payload'];
   }) => UpstreamPipelineResponse<'openaiEmbeddings'>,
-): UpstreamPlugin => {
+): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:openaiEmbeddings',
     spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
@@ -114,14 +116,15 @@ const createMockEmbeddingsPlugin = (
 
 const mountEmbeddingsApp = (
   env: ReturnType<typeof createTestPipelineEnv>,
-  plugins: readonly UpstreamPlugin[],
+  registrations: readonly UpstreamRegistration[],
   bg: Promise<unknown>[],
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
-  const entry = createOpenAIEmbeddingsEntry(plugins);
+  initGatewayRuntimeBindingsResolver(() => env.bindings);
+  const entry = withUpstreamRegistrations(registrations, () => createOpenAIEmbeddingsEntry());
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -129,10 +132,7 @@ const mountEmbeddingsApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/v1/embeddings', c => servePipelineHttp(c, {
-    entry,
-    resolveBindings: () => env.bindings,
-  }));
+  app.post('/v1/embeddings', c => servePipelineHttp(c, { entry }));
   return app;
 };
 
@@ -153,7 +153,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
     }));
 
     let observedPayload: Record<string, unknown> | undefined;
-    const plugin = createMockEmbeddingsPlugin(({ payload }) => {
+    const plugin = createMockEmbeddingsRegistration(({ payload }) => {
       observedPayload = payload;
       return {
         'outbound.http.head': ok({
@@ -218,7 +218,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       kind: 'embedding',
       endpoints: { openaiEmbeddings: {} },
     }));
-    const noUsageApp = mountEmbeddingsApp(envNoUsage, [createMockEmbeddingsPlugin(() => ({
+    const noUsageApp = mountEmbeddingsApp(envNoUsage, [createMockEmbeddingsRegistration(() => ({
       'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
       response: ok({ object: 'list', data: [] }),
     }))], bgNoUsage);
@@ -241,7 +241,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       endpoints: { openaiChatCompletions: {} },
     }));
 
-    const app = mountEmbeddingsApp(env, [createMockEmbeddingsPlugin(() => {
+    const app = mountEmbeddingsApp(env, [createMockEmbeddingsRegistration(() => {
       throw new Error('must not dispatch');
     })], bg);
 
@@ -293,7 +293,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
     }), 2);
 
     const attempts: string[] = [];
-    const failoverPlugin = createMockEmbeddingsPlugin(({ upstream }) => {
+    const failoverPlugin = createMockEmbeddingsRegistration(({ upstream }) => {
       attempts.push(upstream.id);
       if (upstream.id === 'up_1') {
         return {
@@ -321,7 +321,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
     expect(perfRows.find(r => r.upstream === 'up_2')?.errorsNoOutput).toBe(0);
 
     // Exhausted non-JSON upstream error gets wrapped in JSON envelope preserving status & text.
-    const htmlErrorPlugin = createMockEmbeddingsPlugin(() => ({
+    const htmlErrorPlugin = createMockEmbeddingsRegistration(() => ({
       'outbound.http.head': ok({
         status: 503,
         headers: [['content-type', 'text/html'], ['x-upstream-trace', 'tr-503']],

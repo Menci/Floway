@@ -16,6 +16,8 @@ import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestUpstreamModel,
+  makeTestUpstreamRegistration,
+  withUpstreamRegistrations,
   type makeTestUpstreamSnapshot,
 } from '../../common/test-fixtures.ts';
 import {
@@ -41,16 +43,14 @@ import type {
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
 import {
-  OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type FlagDefaults,
   type UpstreamModel,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
+  type UpstreamRegistration,
   type UpstreamServices,
   type UpstreamSnapshot,
   type UpstreamStreamError,
@@ -93,9 +93,7 @@ const seedUpstream = async (
   });
 };
 
-const EMPTY_DEFAULT_FLAGS = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
-
-const makeCompletionsPlugin = (
+const makeCompletionsRegistration = (
   handler: (
     req: {
       readonly 'inbound.http.headers': HttpHeaders;
@@ -105,36 +103,31 @@ const makeCompletionsPlugin = (
     },
     scope: StageScope<UpstreamServices>,
   ) => Promise<UpstreamPipelineResponse<'openaiCompletions'>>,
-): UpstreamPlugin => ({
-  kind: 'custom',
-  defaultFlags: EMPTY_DEFAULT_FLAGS,
-  pipelines: {
-    openaiCompletions: compose({
-      name: 'test:upstream:openaiCompletions',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
-      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: UPSTREAM_PIPELINE_RESPONSE,
-      stages: [
-        defineTerminal({
-          name: 'test:upstream:openaiCompletions',
-          services: service<UpstreamServices>(),
-          request: {
-            upstream: required<UpstreamSnapshot>(),
-            model: required<UpstreamModel>(),
-            payload: required<OpenAICompletionsPayload>(),
-            'inbound.http.headers': required<HttpHeaders>(),
-          },
-          response: {
-            response: required<UpstreamPipelineResponse<'openaiCompletions'>['response']>(),
-            'outbound.http.head': required<UpstreamPipelineResponse<'openaiCompletions'>['outbound.http.head']>(),
-            'outbound.http.dialStartedAt': optional<number>(),
-          },
-          execute: async (req, scope) => await handler(req as never, scope),
-        }),
-      ],
-    }),
-  },
-  getModels: async () => [],
+): UpstreamRegistration => makeTestUpstreamRegistration('custom', {
+  openaiCompletions: compose({
+    name: 'test:upstream:openaiCompletions',
+    spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      defineTerminal({
+        name: 'test:upstream:openaiCompletions',
+        services: service<UpstreamServices>(),
+        request: {
+          upstream: required<UpstreamSnapshot>(),
+          model: required<UpstreamModel>(),
+          payload: required<OpenAICompletionsPayload>(),
+          'inbound.http.headers': required<HttpHeaders>(),
+        },
+        response: {
+          response: required<UpstreamPipelineResponse<'openaiCompletions'>['response']>(),
+          'outbound.http.head': required<UpstreamPipelineResponse<'openaiCompletions'>['outbound.http.head']>(),
+          'outbound.http.dialStartedAt': optional<number>(),
+        },
+        execute: async (req, scope) => await handler(req as never, scope),
+      }),
+    ],
+  }),
 });
 
 const runHttpEntry = async (
@@ -190,7 +183,7 @@ describe('chat/openai-completions flat pipeline', () => {
       makeTestUpstreamModel({ id: 'chat-only', endpoints: { openaiChatCompletions: {} } }),
     ]);
 
-    const plugin = makeCompletionsPlugin(async () => ({
+    const registration = makeCompletionsRegistration(async () => ({
       'outbound.http.head': ok({ status: 200, headers: [['x-cmpl', 'yes']] }),
       response: ok({
         id: 'cmpl_json_1',
@@ -202,7 +195,7 @@ describe('chat/openai-completions flat pipeline', () => {
       }),
     }));
 
-    const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
+    const entries = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntries());
 
     const invalidJson = await runHttpEntry(entries.generate, env.services, {
       body: { kind: 'text', text: 'not-json' },
@@ -254,7 +247,7 @@ describe('chat/openai-completions flat pipeline', () => {
     ]);
 
     const observedPayloads: OpenAICompletionsPayload[] = [];
-    const plugin = makeCompletionsPlugin(async (req, scope) => {
+    const registration = makeCompletionsRegistration(async (req, scope) => {
       observedPayloads.push(req.payload);
       const stream = createStream<Result<OpenAICompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
         yield ok({
@@ -287,7 +280,7 @@ describe('chat/openai-completions flat pipeline', () => {
       };
     });
 
-    const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
+    const entries = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntries());
 
     // Client omits stream_options.include_usage -> stripped from client SSE, preserved in dump & billing.
     const res = await runHttpEntry(entries.generate, env.services, {
@@ -341,7 +334,7 @@ describe('chat/openai-completions flat pipeline', () => {
     ]);
 
     let mode: 'json-bad-flag' | 'sse-bad-flag' | 'sse-incomplete' | 'sse-native-error' = 'json-bad-flag';
-    const plugin = makeCompletionsPlugin(async (_req, scope) => {
+    const registration = makeCompletionsRegistration(async (_req, scope) => {
       if (mode === 'json-bad-flag') {
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
@@ -386,7 +379,7 @@ describe('chat/openai-completions flat pipeline', () => {
       };
     });
 
-    const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
+    const entries = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntries());
 
     // Non-streaming: RangeError propagates out of computeUsage synchronously.
     await expect(runHttpEntry(entries.generate, env.services, {

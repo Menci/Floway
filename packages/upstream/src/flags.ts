@@ -14,7 +14,7 @@
 // decision of which flags default on for its own kind (and, when
 // per-model differentiation matters, per model). Vendor-specific
 // knowledge lives inside the upstream package that talks to that vendor. See
-// `UpstreamPlugin.defaultFlags` for the plugin surface, and each upstream
+// `UpstreamRegistration.defaultFlags` for the registration surface, and each upstream
 // package's `defaults.ts` for the per-kind constants themselves. Per-model
 // deltas are computed by each upstream and stored in
 // `UpstreamModel.enabledFlags`.

@@ -1,8 +1,9 @@
-import type { Context, Hono } from 'hono';
+import type { Hono } from 'hono';
 
 import { mountCodexRoutes } from './codex/routes.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
 import { serveModels } from './models/http.ts';
+import { createOpenAIResponsesWebSocketHandler } from './pipelines/chat/openai-responses/websocket/index.ts';
 import type {
   GatewayServices,
   InboundHttpRequest,
@@ -12,31 +13,19 @@ import { servePipelineHttp } from './pipelines/common/index.ts';
 import { createDataPlanePipelines } from './pipelines/index.ts';
 import { mountPublicRoute } from './public-route.ts';
 import type { AuthedContext, AuthVars } from '../middleware/auth.ts';
-import type { GatewayRuntimeBindings } from '../runtime/bindings.ts';
 import type { CompiledPipeline } from '@floway-dev/pipeline';
 import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 export { initOpenAIResponsesWebSocketUpgradeResolver } from './pipelines/chat/openai-responses/websocket/index.ts';
 
-export interface MountDataPlaneOptions {
-  readonly plugins: readonly UpstreamPlugin[];
-  readonly resolveRuntimeBindings?: (c: Context) => GatewayRuntimeBindings;
-}
-
-export const mountDataPlane = (
-  app: Hono<{ Variables: AuthVars }>,
-  options: MountDataPlaneOptions,
-) => {
-  const pipelines = createDataPlanePipelines(options.plugins);
-  const resolveBindings = options.resolveRuntimeBindings;
+export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
+  const pipelines = createDataPlanePipelines();
 
   const httpRoute = (
     entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
     panicResponse?: (error: unknown) => Response,
   ) => (c: AuthedContext) => servePipelineHttp(c, {
     entry,
-    ...(resolveBindings !== undefined ? { resolveBindings } : {}),
     ...(panicResponse !== undefined ? { panicResponse } : {}),
   });
 
@@ -49,9 +38,7 @@ export const mountDataPlane = (
     pipelines.openaiResponses.compact,
     pipelines.openaiResponses.panicResponse,
   );
-  const openaiResponsesWebSocketHandler = pipelines.openaiResponses.createWebSocketHandler({
-    ...(resolveBindings !== undefined ? { resolveBindings } : {}),
-  });
+  const openaiResponsesWebSocketHandler = createOpenAIResponsesWebSocketHandler(pipelines.openaiResponses.webSocket);
   const openaiImagesGenerationsHandler = httpRoute(pipelines.openaiImagesGenerations);
   const openaiImagesEditsHandler = httpRoute(pipelines.openaiImagesEdits);
 

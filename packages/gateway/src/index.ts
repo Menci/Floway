@@ -1,5 +1,5 @@
-export { createApp, type CreateAppOptions } from './app.ts';
-export type { GatewayRuntimeBindings } from './runtime/bindings.ts';
+export { createApp } from './app.ts';
+export { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from './runtime/bindings.ts';
 export { initRepo } from './repo/index.ts';
 export { FileDumpStore } from './repo/dump-store.ts';
 export { SqlRepo } from './repo/sql.ts';

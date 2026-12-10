@@ -16,7 +16,6 @@ import type {
   UpstreamOp,
   UpstreamOperationError,
   UpstreamOpMap,
-  UpstreamPlugin,
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
@@ -73,9 +72,4 @@ export interface ChatPeerBodies {
   readonly geminiGenerateContent: () => ChatBodyPipeline<'geminiGenerateContent'>;
   readonly openaiChatCompletions: () => ChatBodyPipeline<'openaiChatCompletions'>;
   readonly openaiResponses: () => ChatBodyPipeline<'openaiResponses'>;
-}
-
-export interface ChatBodyDeps<Op extends ChatTargetApi = never> {
-  readonly plugins: readonly UpstreamPlugin[];
-  readonly peerBodies: Omit<ChatPeerBodies, Op>;
 }

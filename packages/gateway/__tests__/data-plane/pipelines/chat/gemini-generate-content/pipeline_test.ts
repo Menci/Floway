@@ -1,28 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  CHAT_ANTHROPIC_BODY_REQUEST,
-  CHAT_BODY_REQUEST,
-  CHAT_BODY_RESPONSE,
-  type ChatBodyPipeline,
-  type ChatPeerBodies,
-} from '../../../../../src/data-plane/pipelines/chat/common/index.ts';
-import {
-  createGeminiGenerateContentBody,
-  createGeminiGenerateContentEntries,
-} from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/index.ts';
-import {
   stripSafetySettingsFromPayload,
   stripUnsupportedPartFieldsFromPayload,
   stripUnsupportedToolsFromPayload,
 } from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/lib/shape.ts';
-import { createOpenAIChatCompletionsBody } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
-import {
-  gatewaySpace,
-  type GatewayCoreResponse,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
+import { createGeminiGenerateContentEntries } from '../../../../../src/data-plane/pipelines/chat/index.ts';
+import type {
+  GatewayServices,
+  InboundHttpRequest,
+  InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/shared/sse.ts';
@@ -33,6 +20,8 @@ import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
+  makeTestUpstreamRegistration,
+  withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import {
   carryResources,
@@ -63,23 +52,19 @@ import type {
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
   createDecodeProtocolResponseStage,
-  OPTIONAL_FLAG_IDS,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type FlagDefaults,
   type HttpResponseBody,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
   type UpstreamOpMap,
   type UpstreamPipeline,
-  type UpstreamPipelineMap,
   type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
-  type UpstreamPlugin,
   type UpstreamRecord,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -123,85 +108,6 @@ const seedUpstream = async (
     models: models.map(model => ({ source: 'auto' as const, model })),
   });
 };
-
-const stubUnreachableAnthropicBody = (): ChatBodyPipeline<'anthropicMessages'> =>
-  compose({
-    name: 'test:stub-peer:anthropicMessages',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
-    request: CHAT_ANTHROPIC_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: 'test:stub-peer:anthropicMessages',
-        response: {
-          response: required<GatewayCoreResponse<'anthropicMessages'>['response']>(),
-          'outbound.http.head': required<GatewayCoreResponse<'anthropicMessages'>['outbound.http.head']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async () => {
-          throw new Error('Unexpected call to stub peer anthropicMessages');
-        },
-      }),
-    ],
-  });
-
-const stubUnreachableOpenAIChatBody = (): ChatBodyPipeline<'openaiChatCompletions'> =>
-  compose({
-    name: 'test:stub-peer:openaiChatCompletions',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
-    request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: 'test:stub-peer:openaiChatCompletions',
-        response: {
-          response: required<GatewayCoreResponse<'openaiChatCompletions'>['response']>(),
-          'outbound.http.head': required<GatewayCoreResponse<'openaiChatCompletions'>['outbound.http.head']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async () => {
-          throw new Error('Unexpected call to stub peer openaiChatCompletions');
-        },
-      }),
-    ],
-  });
-
-const stubUnreachableOpenAIResponsesBody = (): ChatBodyPipeline<'openaiResponses'> =>
-  compose({
-    name: 'test:stub-peer:openaiResponses',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
-    request: CHAT_BODY_REQUEST,
-    response: CHAT_BODY_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: 'test:stub-peer:openaiResponses',
-        response: {
-          response: required<GatewayCoreResponse<'openaiResponses'>['response']>(),
-          'outbound.http.head': required<GatewayCoreResponse<'openaiResponses'>['outbound.http.head']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async () => {
-          throw new Error('Unexpected call to stub peer openaiResponses');
-        },
-      }),
-    ],
-  });
-
-const makeStubPeerBodies = (overrides: Partial<ChatPeerBodies> = {}): ChatPeerBodies => ({
-  geminiGenerateContent: () => { throw new Error('self peer should not be called'); },
-  anthropicMessages: overrides.anthropicMessages ?? stubUnreachableAnthropicBody,
-  openaiChatCompletions: overrides.openaiChatCompletions ?? stubUnreachableOpenAIChatBody,
-  openaiResponses: overrides.openaiResponses ?? stubUnreachableOpenAIResponsesBody,
-});
-
-const EMPTY_DEFAULT_FLAGS = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
-
-const makePlugin = (kind: UpstreamPlugin['kind'], pipelines: UpstreamPipelineMap): UpstreamPlugin => ({
-  kind,
-  defaultFlags: EMPTY_DEFAULT_FLAGS,
-  pipelines,
-  getModels: async () => [],
-});
 
 const makeStandardUpstreamTerminal = <
   Op extends 'geminiGenerateContent' | 'geminiGenerateContentCountTokens' | 'openaiChatCompletions',
@@ -361,7 +267,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     let observedGeneratePayload: GeminiGenerateContentPayload | undefined;
     let observedCountPayload: GeminiGenerateContentPayload | undefined;
-    const plugin = makePlugin('custom', {
+    const registration = makeTestUpstreamRegistration('custom', {
       geminiGenerateContent: upstreamStagePipelines.geminiGenerateContent(async (req, scope) => {
         observedGeneratePayload = req.payload;
         const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
@@ -387,10 +293,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = createGeminiGenerateContentEntries({
-      plugins: [plugin],
-      peerBodies: makeStubPeerBodies(),
-    });
+    const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
 
     // Unknown action -> 404 Google RPC
     const unknownRes = await runHttpEntry(entries.action, env.services, {
@@ -474,7 +377,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     let releaseStream!: () => void;
     const streamGate = new Promise<void>(resolve => { releaseStream = resolve; });
 
-    const plugin = makePlugin('custom', {
+    const registration = makeTestUpstreamRegistration('custom', {
       geminiGenerateContent: upstreamStagePipelines.geminiGenerateContent(async (req, scope) => {
         dialed.push(req.upstream.id);
         if (failA && req.upstream.id === 'up_gem_a') {
@@ -513,10 +416,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = createGeminiGenerateContentEntries({
-      plugins: [plugin],
-      peerBodies: makeStubPeerBodies(),
-    });
+    const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
 
     const turn1 = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
@@ -560,7 +460,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       makeTestUpstreamModel({ id: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } }),
     ]);
 
-    const rpcErrorPlugin = makePlugin('custom', {
+    const rpcErrorRegistration = makeTestUpstreamRegistration('custom', {
       geminiGenerateContent: compose({
         name: 'test:upstream:gemini-rpc-array-error',
         spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
@@ -589,10 +489,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const rpcErrorEntries = createGeminiGenerateContentEntries({
-      plugins: [rpcErrorPlugin],
-      peerBodies: makeStubPeerBodies(),
-    });
+    const rpcErrorEntries = withUpstreamRegistrations([rpcErrorRegistration], () => createGeminiGenerateContentEntries());
 
     const errRes = await runHttpEntry(rpcErrorEntries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
@@ -605,7 +502,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     });
 
     let mode: 'truncated' | 'panic' = 'truncated';
-    const streamPlugin = makePlugin('custom', {
+    const streamRegistration = makeTestUpstreamRegistration('custom', {
       geminiGenerateContent: upstreamStagePipelines.geminiGenerateContent(async (_req, scope) => {
         const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({ candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'partial' }] } }] });
@@ -618,10 +515,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = createGeminiGenerateContentEntries({
-      plugins: [streamPlugin],
-      peerBodies: makeStubPeerBodies(),
-    });
+    const entries = withUpstreamRegistrations([streamRegistration], () => createGeminiGenerateContentEntries());
     const truncRes = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
@@ -676,7 +570,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       makeTestUpstreamModel({ id: 'gpt-for-gem', endpoints: { openaiChatCompletions: {} } }),
     ]);
 
-    const plugin = makePlugin('custom', {
+    const registration = makeTestUpstreamRegistration('custom', {
       openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (_req, scope) => {
         const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
@@ -701,19 +595,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const bodies = {} as {
-      gemini: ChatBodyPipeline<'geminiGenerateContent'>;
-      chat: ChatBodyPipeline<'openaiChatCompletions'>;
-    };
-    const peerBodies: ChatPeerBodies = {
-      geminiGenerateContent: () => bodies.gemini,
-      openaiChatCompletions: () => bodies.chat,
-      anthropicMessages: stubUnreachableAnthropicBody,
-      openaiResponses: stubUnreachableOpenAIResponsesBody,
-    };
-    bodies.gemini = createGeminiGenerateContentBody({ plugins: [plugin], peerBodies });
-    bodies.chat = createOpenAIChatCompletionsBody({ plugins: [plugin], peerBodies });
-    const entries = createGeminiGenerateContentEntries({ plugins: [plugin], peerBodies });
+    const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
 
     const res = await runHttpEntry(entries.generate, env.services, {
       url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
@@ -732,7 +614,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     ]);
 
     let observedAnthropicBeta: readonly string[] | undefined;
-    const plugin = makePlugin('custom', {
+    const registration = makeTestUpstreamRegistration('custom', {
       anthropicMessagesCountTokens: upstreamStagePipelines.anthropicMessagesCountTokens(async req => {
         observedAnthropicBeta = req.anthropicBeta;
         return {
@@ -742,10 +624,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = createGeminiGenerateContentEntries({
-      plugins: [plugin],
-      peerBodies: makeStubPeerBodies(),
-    });
+    const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
 
     const res = await runHttpEntry(entries.countTokens, env.services, {
       url: 'http://localhost/v1beta/models/claude-for-gem:countTokens',

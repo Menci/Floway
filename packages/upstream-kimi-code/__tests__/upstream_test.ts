@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { config, profile, rawModel, recentState, record, speedCatalog, usage } from './fixtures.ts';
-import { kimiCodeUpstreamPlugin } from '../src/index.ts';
+import { kimiCodeUpstreamRegistration } from '../src/index.ts';
 import { kimiCodePipelines } from '../src/pipelines/index.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
 import { HttpTransportError, type Fetcher } from '@floway-dev/http';
@@ -169,13 +169,13 @@ const createStatefulRepo = (initialState: unknown, version = 1) => {
 };
 
 test('plugin pipelines statically omit openaiResponsesCompact', () => {
-  expect(Object.keys(kimiCodeUpstreamPlugin.pipelines).sort()).toEqual([
+  expect(Object.keys(kimiCodeUpstreamRegistration.pipelines).sort()).toEqual([
     'anthropicMessages',
     'anthropicMessagesCountTokens',
     'openaiChatCompletions',
     'openaiResponses',
   ]);
-  expect('openaiResponsesCompact' in kimiCodeUpstreamPlugin.pipelines).toBe(false);
+  expect('openaiResponsesCompact' in kimiCodeUpstreamRegistration.pipelines).toBe(false);
 });
 
 for (const protocol of ['chat', 'responses', 'messages'] as const) {
@@ -195,7 +195,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
       captured = await request.json() as Record<string, unknown>;
       return new Response(frames[protocol], { headers: { 'content-type': 'text/event-stream', 'x-upstream': 'kept' } });
     }, async () => {
-      const [model] = await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+      const [model] = await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
       expect(model.id).toBe('kimi-k9.9-preview');
       expect(model.upstreamModelId).toBe('kimi-for-coding');
       expect(model.upstreamData).toEqual({ standardModelId: 'kimi-for-coding' });
@@ -250,7 +250,7 @@ test.each([400, 401, 403, 404, 429, 500])('Kimi Code preserves upstream status %
     }
     return Response.json({ error: { message, type: 'invalid_request_error' } }, { status, headers: { 'x-upstream': 'kept' } });
   }, async () => {
-    const [model] = await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stateRepo.repo });
+    const [model] = await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stateRepo.repo });
     const run = await runChat(rec, model, {
       messages: [],
     }, { repo: stateRepo.repo, capture: req => { capturedUrls.push(req.url); } });
@@ -279,7 +279,7 @@ test('transport errors return kind: transport and do not arm probes', async () =
   const stateRepo = createStatefulRepo(null);
   const [model] = await withMockedFetch(
     () => Response.json({ data: [rawModel({ id: 'k3.1-pro' })] }),
-    () => kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stateRepo.repo }),
+    () => kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stateRepo.repo }),
   );
   const run = await runChat(
     rec,
@@ -314,7 +314,7 @@ for (const protocol of ['chat', 'responses'] as const) {
         : ['response.created', 'response.in_progress', 'response.completed'].map(type => `event: ${type}\ndata: ${JSON.stringify({ type, response: { id: 'turn', object: 'response', status: type === 'response.completed' ? 'completed' : 'in_progress', output: [], model: rawId, service_tier: body.service_tier === 'future-tier' ? 'future-tier' : 'default' } })}\n\n`).join('');
       return new Response(data, { headers: { 'content-type': 'text/event-stream', 'x-upstream': 'kept' } });
     }, async () => {
-      const model = (await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === publicId)!;
+      const model = (await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === publicId)!;
       const common = { service_tier: requestedTier, vendor_extension: 'kept' };
       const run = protocol === 'chat'
         ? await runChat(rec, model, { ...common, messages: [] })
@@ -355,7 +355,7 @@ test.each([
     else expect(body).not.toHaveProperty('speed');
     return new Response(frames.messages, { headers: { 'content-type': 'text/event-stream' } });
   }, async () => {
-    const model = (await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === publicId)!;
+    const model = (await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === publicId)!;
     const extension = { vendor_extension: 'kept' };
     const run = await runMessages(rec, model, {
       ...extension,
@@ -388,7 +388,7 @@ test('Anthropic refuses fast on a standard-only model before issuing any inferen
     expect(request.url).toBe('https://api.kimi.com/coding/v1/models');
     return Response.json({ data: speedCatalog() });
   }, async () => {
-    const model = (await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === 'kimi-k3')!;
+    const model = (await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === 'kimi-k3')!;
     const run = await runMessages(rec, model, {
       speed: 'fast',
       max_tokens: 64,
@@ -424,7 +424,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
       expect(await request.json()).toMatchObject({ model: 'kimi-for-coding-highspeed' });
       return new Response(frames[protocol], { headers: { 'content-type': 'text/event-stream' } });
     }, async () => {
-      const [model] = await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+      const [model] = await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
       expect(model.id).toBe('kimi-k9.9-code');
       const run = protocol === 'chat'
         ? await runChat(rec, model, { service_tier: 'fast', messages: [] })
@@ -447,7 +447,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
       expect(request.url).toBe('https://api.kimi.com/coding/v1/models');
       return Response.json({ data: speedCatalog() });
     }, async () => {
-      const model = (await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === 'kimi-k2.7-code')!;
+      const model = (await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === 'kimi-k2.7-code')!;
       const run = protocol === 'chat'
         ? await runChat(rec, model, { service_tier: 'standard', messages: [] })
         : protocol === 'responses'
@@ -486,7 +486,7 @@ for (const speed of ['standard', 'fast'] as const) {
       expect(await request.json()).toMatchObject({ model: 'kimi-for-coding-highspeed' });
       return Response.json({ input_tokens: 7 });
     }, async () => {
-      const model = (await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stateRepo.repo })).find(m => m.id === 'kimi-k2.7-code')!;
+      const model = (await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stateRepo.repo })).find(m => m.id === 'kimi-k2.7-code')!;
       const run = await runCountTokens(rec, model, {
         messages: [],
         max_tokens: 1,
@@ -523,7 +523,7 @@ test('count_tokens sends the selected fast variant on the wire', async () => {
     expect(await request.json()).toMatchObject({ model: 'k3.1-pro-highspeed' });
     return Response.json({ input_tokens: 9 });
   }, async () => {
-    const model = (await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === 'kimi-k3.1-pro')!;
+    const model = (await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(m => m.id === 'kimi-k3.1-pro')!;
     const run = await runCountTokens(rec, model, {
       messages: [],
       max_tokens: 1,
@@ -540,7 +540,7 @@ test('chat completions stream completeness honors payload.n expectedChoices', as
     if (request.url.endsWith('/models')) return Response.json({ data: [rawModel({ id: 'kimi-for-coding', display_name: 'K9.9 Preview' })] });
     return new Response(incompleteForTwoChoices, { headers: { 'content-type': 'text/event-stream' } });
   }, async () => {
-    const [model] = await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+    const [model] = await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     const run = await runChat(rec, model, {
       messages: [{ role: 'user', content: 'hi' }],
       n: 2,
@@ -562,7 +562,7 @@ test('active usage and account probes persist state via detach when state is sta
     if (request.url.endsWith('/me')) return Response.json(profile);
     return new Response(frames.chat, { headers: { 'content-type': 'text/event-stream' } });
   }, async () => {
-    const [model] = await kimiCodeUpstreamPlugin.getModels(rec, { fetcher: testFetcher, repo: stateRepo.repo });
+    const [model] = await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stateRepo.repo });
     const run = await runChat(rec, model, {
       messages: [{ role: 'user', content: 'hi' }],
     }, { repo: stateRepo.repo, capture: req => { capturedUrls.push(req.url); } });
