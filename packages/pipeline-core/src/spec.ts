@@ -56,11 +56,12 @@ export const optional = <T = MissingTypeArg>(): OptionalSlot<T> =>
 export const service = <S = MissingTypeArg>(): ServiceMarker<S> =>
   SERVICE_MARKER as unknown as ServiceMarker<S>;
 
-export type Presence = typeof required | typeof optional;
-export type NormalizedSpec = ReadonlyMap<string, Presence>;
-export type KeySpec<T> = { readonly [K in keyof T]?: Presence };
+export type ComposePresence = typeof required | typeof optional;
+export type SlotPresence = 'required' | 'optional';
+export type NormalizedSpec = ReadonlyMap<string, SlotPresence>;
+export type KeySpec<T> = { readonly [K in keyof T]?: ComposePresence };
 export type ExactKeySpec<T, Spec> = KeySpec<T> & {
-  readonly [K in keyof Spec]?: K extends keyof T ? Presence : never;
+  readonly [K in keyof Spec]?: K extends keyof T ? ComposePresence : never;
 };
 export type Simplify<T> = { [K in keyof T]: T[K] } & {};
 export type EmptyRecord = Record<never, never>;
@@ -68,8 +69,7 @@ export type EmptyRecord = Record<never, never>;
 // Internal slice key remapping (`$${K}`) isolates structural read/write slice
 // assignability from `Object.prototype` members (`toString`, `valueOf`, etc.)
 // so spaces containing prototype-named keys never collide with empty slices.
-export type ExactKeySlice<T> = { readonly [K in keyof T as `$${K & string}`]: T[K] };
-export type PartialKeySlice<T> = { readonly [K in keyof T as `$${K & string}`]?: T[K] };
+export type KeySlice<T> = { readonly [K in keyof T as `$${K & string}`]?: T[K] };
 
 export type RequiredSpecKeys<T, Spec extends KeySpec<T>> = {
   [K in keyof Spec & keyof T]-?: [Spec[K]] extends [typeof required] ? K : never;
@@ -106,12 +106,7 @@ export type PickTypedSpec<Spec> = Simplify<
   & { [K in OptionalTypedKeys<Spec>]?: SlotValue<Spec[K]> }
 >;
 
-export type ReadTypedSlice<Spec> = Simplify<{ readonly [K in keyof Spec as `$${K & string}`]?: SlotValue<Spec[K]> }>;
-
-export type WriteTypedSlice<Spec> = Simplify<
-  { readonly [K in RequiredTypedKeys<Spec> as `$${K & string}`]: SlotValue<Spec[K]> }
-  & { readonly [K in OptionalTypedKeys<Spec> as `$${K & string}`]?: SlotValue<Spec[K]> }
->;
+export type TypedKeySlice<Spec> = Simplify<{ readonly [K in keyof Spec as `$${K & string}`]?: SlotValue<Spec[K]> }>;
 
 type TypedHandoffValue<Needs, Provides, K> =
   K extends keyof Provides
@@ -173,28 +168,107 @@ export type PipelineTarget<Req, Res, S> = Pipeline<Req, Res, S> | (() => Pipelin
 // (`in S`). `space.compose()` validates every stage's read/write slices against
 // the target Space schema with exact directional soundness.
 export interface Step<
-  in ReqRead = any,
-  out ReqWrite = any,
-  out ReqKeys extends string = any,
-  in ResRead = any,
-  out ResWrite = any,
-  out ResKeys extends string = any,
-  in S = any,
+  in ReqRead,
+  out ReqWrite,
+  out ReqKeys extends string,
+  in ResRead,
+  out ResWrite,
+  out ResKeys extends string,
+  in S,
 > {
   readonly name: string;
   readonly [STEP_BRAND]: (reqRead: ReqRead, resRead: ResRead, services: S) => [ReqWrite, ReqKeys, ResWrite, ResKeys];
 }
 
 export interface Tail<
-  in ReqRead = any,
-  out ReqKeys extends string = any,
-  out ResWrite = any,
-  out ResKeys extends string = any,
-  in S = any,
+  in ReqRead,
+  out ReqKeys extends string,
+  out ResWrite,
+  out ResKeys extends string,
+  in S,
 > {
   readonly name: string;
   readonly [TAIL_BRAND]: (reqRead: ReqRead, services: S) => [ReqKeys, ResWrite, ResKeys];
 }
+
+class StepHandle<
+  in ReqRead,
+  out ReqWrite,
+  out ReqKeys extends string,
+  in ResRead,
+  out ResWrite,
+  out ResKeys extends string,
+  in S,
+> implements Step<ReqRead, ReqWrite, ReqKeys, ResRead, ResWrite, ResKeys, S> {
+  declare readonly [STEP_BRAND]: (reqRead: ReqRead, resRead: ResRead, services: S) => [ReqWrite, ReqKeys, ResWrite, ResKeys];
+  readonly name: string;
+  constructor(name: string) {
+    this.name = name;
+    Object.freeze(this);
+  }
+}
+
+class TailHandle<
+  in ReqRead,
+  out ReqKeys extends string,
+  out ResWrite,
+  out ResKeys extends string,
+  in S,
+> implements Tail<ReqRead, ReqKeys, ResWrite, ResKeys, S> {
+  declare readonly [TAIL_BRAND]: (reqRead: ReqRead, services: S) => [ReqKeys, ResWrite, ResKeys];
+  readonly name: string;
+  constructor(name: string) {
+    this.name = name;
+    Object.freeze(this);
+  }
+}
+
+class PipelineHandle<in Req, out Res, in S> implements Pipeline<Req, Res, S> {
+  declare readonly [PIPELINE_BRAND]: (request: Req, services: S) => Res;
+  readonly name: string;
+  constructor(name: string) {
+    this.name = name;
+    Object.freeze(this);
+  }
+}
+
+class CompiledPipelineHandle<in out Req, out Res, in S> implements CompiledPipeline<Req, Res, S> {
+  declare readonly [COMPILED_PIPELINE_BRAND]: {
+    readonly accept: (request: Req, services: S) => Res;
+    readonly exactRequest: () => Req;
+  };
+  readonly name: string;
+  constructor(name: string) {
+    this.name = name;
+    Object.freeze(this);
+  }
+}
+
+export const createStepHandle = <
+  ReqRead,
+  ReqWrite,
+  ReqKeys extends string,
+  ResRead,
+  ResWrite,
+  ResKeys extends string,
+  S,
+>(name: string): Step<ReqRead, ReqWrite, ReqKeys, ResRead, ResWrite, ResKeys, S> =>
+  new StepHandle(name);
+
+export const createTailHandle = <
+  ReqRead,
+  ReqKeys extends string,
+  ResWrite,
+  ResKeys extends string,
+  S,
+>(name: string): Tail<ReqRead, ReqKeys, ResWrite, ResKeys, S> =>
+  new TailHandle(name);
+
+export const createPipelineHandle = <Req, Res, S>(name: string): Pipeline<Req, Res, S> =>
+  new PipelineHandle(name);
+
+export const createCompiledPipelineHandle = <Req, Res, S>(name: string): CompiledPipeline<Req, Res, S> =>
+  new CompiledPipelineHandle(name);
 
 export interface DynamicTargetMarker<Edge> {
   readonly [DYNAMIC_TARGET_BRAND]: true;

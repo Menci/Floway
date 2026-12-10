@@ -25,7 +25,7 @@ import type {
   StaticBranch,
 } from './types.ts';
 import type { StageScope } from '../scope.ts';
-import { DYNAMIC_TARGET_BRAND } from '../spec.ts';
+import { createStepHandle, createTailHandle, DYNAMIC_TARGET_BRAND } from '../spec.ts';
 import type {
   AnyServiceMarker,
   DynamicTargetMarker,
@@ -33,26 +33,31 @@ import type {
   PassthroughRequest,
   PassthroughResponse,
   PickTypedSpec,
-  ReadTypedSlice,
   ServiceOf,
   Step,
   Tail,
   TypedHandoff,
+  TypedKeySlice,
   TypedKeySpec,
-  WriteTypedSlice,
 } from '../spec.ts';
 
-type ShortCircuitWrite<SC> = SC extends TypedKeySpec ? WriteTypedSlice<SC> : never;
+type ShortCircuitWrite<SC> = SC extends TypedKeySpec ? TypedKeySlice<SC> : never;
 type ShortCircuitKeys<SC> = SC extends TypedKeySpec ? keyof SC & string : never;
 type ShortCircuitArm<SC> = SC extends TypedKeySpec ? PickTypedSpec<SC> : never;
 
 const isDynamicTargetMarker = (value: object): value is DynamicTargetMarker<Record<string, unknown>> =>
   DYNAMIC_TARGET_BRAND in value;
 
-const bindBranchTargets = (
+const bindBranchTargets = <
+  ReqRead,
+  ReqKeys extends string,
+  ResWrite,
+  ResKeys extends string,
+  S,
+>(
   branch: BranchInternal,
   rawTargets: unknown,
-): Tail => {
+): Tail<ReqRead, ReqKeys, ResWrite, ResKeys, S> => {
   if (rawTargets === undefined || typeof rawTargets !== 'object' || rawTargets === null) {
     throw new Error(`Branch "${branch.name}".to() requires a targets object`);
   }
@@ -81,7 +86,7 @@ const bindBranchTargets = (
     targetMap[targetKey] = ref as RawTargetRef;
   }
 
-  const tailHandle = Object.freeze({ name: branch.name }) as unknown as Tail;
+  const tailHandle = createTailHandle<ReqRead, ReqKeys, ResWrite, ResKeys, S>(branch.name);
   tailInternals.set(tailHandle, {
     kind: 'branch',
     ...branch,
@@ -124,11 +129,11 @@ export const defineStep = <
     | ShortCircuitArm<NoInfer<ShortCircuit>>
   >;
 }): Step<
-  ReadTypedSlice<NoInfer<ReqNeeds>>,
-  WriteTypedSlice<NoInfer<ReqProvides>>,
+  TypedKeySlice<NoInfer<ReqNeeds>>,
+  TypedKeySlice<NoInfer<ReqProvides>>,
   (keyof NoInfer<ReqNeeds> & string) | (keyof NoInfer<ReqProvides> & string) | NoInfer<ReqConsumes>[number],
-  ReadTypedSlice<NoInfer<ResNeeds>>,
-  WriteTypedSlice<NoInfer<ResProvides>> | ShortCircuitWrite<NoInfer<ShortCircuit>>,
+  TypedKeySlice<NoInfer<ResNeeds>>,
+  TypedKeySlice<NoInfer<ResProvides>> | ShortCircuitWrite<NoInfer<ShortCircuit>>,
   (keyof NoInfer<ResNeeds> & string) | (keyof NoInfer<ResProvides> & string) | NoInfer<ResConsumes>[number] | ShortCircuitKeys<NoInfer<ShortCircuit>>,
   ServiceOf<NoInfer<Svc>>
 > => {
@@ -140,7 +145,15 @@ export const defineStep = <
     ? normalizeStageSpec(decl.shortCircuit as Record<string, unknown>, `step "${name}".shortCircuit`)
     : null;
 
-  const handle = Object.freeze({ name }) as unknown as Step;
+  const handle = createStepHandle<
+    TypedKeySlice<NoInfer<ReqNeeds>>,
+    TypedKeySlice<NoInfer<ReqProvides>>,
+    (keyof NoInfer<ReqNeeds> & string) | (keyof NoInfer<ReqProvides> & string) | NoInfer<ReqConsumes>[number],
+    TypedKeySlice<NoInfer<ResNeeds>>,
+    TypedKeySlice<NoInfer<ResProvides>> | ShortCircuitWrite<NoInfer<ShortCircuit>>,
+    (keyof NoInfer<ResNeeds> & string) | (keyof NoInfer<ResProvides> & string) | NoInfer<ResConsumes>[number] | ShortCircuitKeys<NoInfer<ShortCircuit>>,
+    ServiceOf<NoInfer<Svc>>
+  >(name);
   stepInternals.set(handle, {
     kind: 'step',
     name,
@@ -166,9 +179,9 @@ export const defineTerminal = <
     scope: StageScope<ServiceOf<NoInfer<Svc>>>,
   ) => Promise<PickTypedSpec<NoInfer<ResProvides>>>;
 }): Tail<
-  ReadTypedSlice<NoInfer<ReqNeeds>>,
+  TypedKeySlice<NoInfer<ReqNeeds>>,
   keyof NoInfer<ReqNeeds> & string,
-  WriteTypedSlice<NoInfer<ResProvides>>,
+  TypedKeySlice<NoInfer<ResProvides>>,
   keyof NoInfer<ResProvides> & string,
   ServiceOf<NoInfer<Svc>>
 > => {
@@ -180,7 +193,13 @@ export const defineTerminal = <
   const request = normalizeStageSpec(decl.request as Record<string, unknown> | undefined, `terminal "${name}".request`);
   const response = normalizeStageSpec(decl.response as Record<string, unknown>, `terminal "${name}".response`);
 
-  const handle = Object.freeze({ name }) as unknown as Tail;
+  const handle = createTailHandle<
+    TypedKeySlice<NoInfer<ReqNeeds>>,
+    keyof NoInfer<ReqNeeds> & string,
+    TypedKeySlice<NoInfer<ResProvides>>,
+    keyof NoInfer<ResProvides> & string,
+    ServiceOf<NoInfer<Svc>>
+  >(name);
   tailInternals.set(handle, {
     kind: 'terminal',
     name,
@@ -214,7 +233,7 @@ export function defineBranch<
     | ShortCircuitArm<NoInfer<ShortCircuit>>
   >;
 }): DynamicBranch<
-  ReadTypedSlice<NoInfer<ReqNeeds>>,
+  TypedKeySlice<NoInfer<ReqNeeds>>,
   (keyof NoInfer<ReqNeeds> & string) | EdgeConsumes<NoInfer<Edge>, 'request'>[number],
   ShortCircuitWrite<NoInfer<ShortCircuit>>,
   ShortCircuitKeys<NoInfer<ShortCircuit>>,
@@ -244,14 +263,16 @@ export function defineBranch<
     | ShortCircuitArm<NoInfer<ShortCircuit>>
   >;
 }): StaticBranch<
-  ReadTypedSlice<NoInfer<ReqNeeds>>,
+  TypedKeySlice<NoInfer<ReqNeeds>>,
   (keyof NoInfer<ReqNeeds> & string) | { [K in keyof NoInfer<Edges>]: EdgeConsumes<NoInfer<Edges>[K], 'request'>[number] }[keyof NoInfer<Edges>],
   ShortCircuitWrite<NoInfer<ShortCircuit>>,
   ShortCircuitKeys<NoInfer<ShortCircuit>>,
   ServiceOf<NoInfer<Svc>>,
   NoInfer<Edges>
 >;
-export function defineBranch(rawDecl: Record<string, unknown>): StaticBranch | DynamicBranch {
+export function defineBranch(
+  rawDecl: Record<string, unknown>,
+): { readonly name: string; readonly to: (targets: any) => Tail<any, any, any, any, any> } {
   const name = rawDecl.name as string;
   validateServiceMarker(rawDecl.services, `branch "${name}".services`);
   const request = normalizeStageSpec(rawDecl.request as Record<string, unknown> | undefined, `branch "${name}".request`);
@@ -290,8 +311,8 @@ export function defineBranch(rawDecl: Record<string, unknown>): StaticBranch | D
 
   const handle = Object.freeze({
     name,
-    to: (targets: unknown) => bindBranchTargets(internal, targets),
-  }) as unknown as StaticBranch;
+    to: (targets: unknown) => bindBranchTargets<any, any, any, any, any>(internal, targets),
+  });
   branchInternals.set(handle, internal);
   return handle;
 }

@@ -7,12 +7,13 @@ import {
   tailInternals,
 } from './ir.ts';
 import type { PipelineInternal, StepInternal, TailInternal } from './ir.ts';
-import type { Space } from './types.ts';
-import type { EmptyRecord, Pipeline } from '../spec.ts';
+import type { RejectOverlap, Space, SpaceStep, SpaceTail } from './types.ts';
+import { createPipelineHandle } from '../spec.ts';
+import type { EmptyRecord, ExactKeySpec, PickSpec, Pipeline, Simplify } from '../spec.ts';
 
 const buildPipelineDescriptor = (
   name: string,
-  rawSpec: Record<string, unknown>,
+  rawSpec: { readonly request?: unknown; readonly response?: unknown; readonly stages?: unknown },
 ): PipelineInternal => {
   if (typeof name !== 'string' || name.trim().length === 0) {
     throw new Error('compose requires a non-empty pipeline name');
@@ -61,17 +62,27 @@ const buildPipelineDescriptor = (
 };
 
 const createSpace = <Req, Res, S>(): Space<Req, Res, S> => ({
-  extend() {
-    return createSpace() as Space<any, any, any>;
-  },
+  extend: <
+    ExtraReq extends RejectOverlap<Req, ExtraReq> = EmptyRecord,
+    ExtraRes extends RejectOverlap<Res, ExtraRes> = EmptyRecord,
+    ExtS extends S = S,
+  >(): Space<Simplify<Req & ExtraReq>, Simplify<Res & ExtraRes>, ExtS> =>
+    createSpace<Simplify<Req & ExtraReq>, Simplify<Res & ExtraRes>, ExtS>(),
 
-  compose(name: string, rawSpec: Record<string, unknown>): Pipeline<any, any, any> {
-    const descriptor = buildPipelineDescriptor(name, rawSpec);
-    const pipelineHandle = Object.freeze({ name: descriptor.name }) as unknown as Pipeline<any, any, any>;
+  compose: <
+    const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
+    const ResSpec extends ExactKeySpec<Res, ResSpec>,
+  >(name: string, spec: {
+    readonly request: ReqSpec;
+    readonly response: ResSpec;
+    readonly stages: readonly [...SpaceStep<Req, Res, S>[], SpaceTail<Req, Res, S>];
+  }): Pipeline<PickSpec<Req, ReqSpec>, PickSpec<Res, ResSpec>, S> => {
+    const descriptor = buildPipelineDescriptor(name, spec);
+    const pipelineHandle = createPipelineHandle<PickSpec<Req, ReqSpec>, PickSpec<Res, ResSpec>, S>(descriptor.name);
     pipelineInternals.set(pipelineHandle, descriptor);
     return pipelineHandle;
   },
-}) as Space<Req, Res, S>;
+});
 
 // Declare each Space once as a module-level singleton inside a centralized
 // domain `space.ts` module representing a real pipeline schema. Spaces validate

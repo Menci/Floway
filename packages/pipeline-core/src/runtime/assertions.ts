@@ -1,6 +1,5 @@
 import { createDeepFreezer } from './freeze.ts';
 import { getCarriedResources, isResource } from '../resource.ts';
-import { required } from '../spec.ts';
 import type { NormalizedSpec } from '../spec.ts';
 
 const freezeValueGraph = createDeepFreezer(isResource);
@@ -55,7 +54,7 @@ const assertPlainObject: (value: unknown, context: string) => asserts value is R
 export const assertExactSpec = (value: unknown, spec: NormalizedSpec, context: string): void => {
   assertPlainObject(value, context);
   for (const [key, presence] of spec) {
-    if (presence === required && !Object.hasOwn(value, key)) {
+    if (presence === 'required' && !Object.hasOwn(value, key)) {
       throw new Error(`Missing required key "${key}" at ${context}`);
     }
   }
@@ -80,7 +79,7 @@ export const assertHandoff = (
     }
   }
   for (const [key, presence] of provides) {
-    if (presence === required && !Object.hasOwn(outObj, key)) {
+    if (presence === 'required' && !Object.hasOwn(outObj, key)) {
       throw new Error(`Required provided key "${key}" missing at ${context}`);
     }
   }

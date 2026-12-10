@@ -21,7 +21,6 @@ import type {
   SpaceBranch,
   SpaceStep,
   SpaceTail,
-  Tail,
 } from '../../src/index.ts';
 
 describe('Floway pipeline static typing, composition, and whole-graph compilation', () => {
@@ -658,7 +657,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     expect(() => space.compose('missing-to', {
       request: {},
       response: { http: required, outcome: required },
-      stages: [unbound as unknown as Tail],
+      stages: [unbound as unknown as typeof readRawAgain],
     })).toThrow(/must be bound with \.to\(targets\)/);
 
     // Consumed key needed again throws synchronously at compile, citing pipeline name.

@@ -1,8 +1,7 @@
 import type {
   EmptyRecord,
-  ExactKeySlice,
   ExactKeySpec,
-  PartialKeySlice,
+  KeySlice,
   PassthroughRequest,
   PassthroughResponse,
   PickSpec,
@@ -14,16 +13,15 @@ import type {
   Step,
   Tail,
   TypedHandoff,
+  TypedKeySlice,
   TypedKeySpec,
-  WriteTypedSlice,
 } from '../spec.ts';
 
 type UnionToIntersection<U> = (U extends any ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type KeysOf<T> = T extends unknown ? keyof T & string : never;
-type DistributiveExactKeySlice<T> = T extends unknown ? ExactKeySlice<T> : never;
-type DistributivePartialKeySlice<T> = T extends unknown ? PartialKeySlice<T> : never;
+type DistributiveKeySlice<T> = T extends unknown ? KeySlice<T> : never;
 
 type RequiredKeysOf<T> = T extends unknown
   ? {
@@ -81,19 +79,28 @@ type PassthroughTargetOut<Edge, TOut> = DistributiveOmit<TOut, EdgeGuaranteedRes
 // consumed-without-reprovide key is required by `TIn`; evaluates to `never` at
 // the outer target slot (outside contravariant `Pipeline<in Req>`) otherwise.
 type ValidTargetForEdge<Edge, TIn, Target> =
-  WriteTypedSlice<EdgeSpec<Edge, 'request', 'provides'>> extends PartialKeySlice<Pick<TIn, keyof EdgeSpec<Edge, 'request', 'provides'> & keyof TIn>>
+  TypedKeySlice<EdgeSpec<Edge, 'request', 'provides'>> extends KeySlice<Pick<TIn, keyof EdgeSpec<Edge, 'request', 'provides'> & keyof TIn>>
     ? (Exclude<EdgeConsumes<Edge, 'request'>[number], keyof EdgeSpec<Edge, 'request', 'provides'> & string> & RequiredKeysOf<TIn> extends never
         ? Target
         : never)
     : never;
 
+type EdgeTargetReqRead<Edge, TIn> = UnionToIntersection<DistributiveKeySlice<PassthroughTargetIn<Edge, TIn>>>;
+type EdgeTargetReqKeys<Edge, TIn> = RequiredKeysOf<PassthroughTargetIn<Edge, TIn>>;
+type EdgeTargetResWrite<Edge, TOut> =
+  | TypedKeySlice<EdgeSpec<Edge, 'response', 'provides'>>
+  | DistributiveKeySlice<PassthroughTargetOut<Edge, TOut>>;
+type EdgeTargetResKeys<Edge, TOut> =
+  | (keyof EdgeSpec<Edge, 'response', 'provides'> & string)
+  | KeysOf<PassthroughTargetOut<Edge, TOut>>;
+
 export interface StaticBranch<
-  in OwnReqRead = any,
-  out OwnReqKeys extends string = any,
-  out OwnResWrite = any,
-  out OwnResKeys extends string = any,
-  in S = any,
-  Edges extends Readonly<Record<string, BranchEdgeDecl>> = Readonly<Record<string, BranchEdgeDecl>>,
+  in OwnReqRead,
+  out OwnReqKeys extends string,
+  out OwnResWrite,
+  out OwnResKeys extends string,
+  in S,
+  Edges extends Readonly<Record<string, BranchEdgeDecl>>,
 > {
   readonly name: string;
   readonly to: <
@@ -113,21 +120,21 @@ export interface StaticBranch<
       >;
     },
   ) => Tail<
-    OwnReqRead & UnionToIntersection<{ [K in keyof Edges]: UnionToIntersection<DistributivePartialKeySlice<PassthroughTargetIn<Edges[K], TargetInOf<Targets[K]>>>> }[keyof Edges]>,
-    OwnReqKeys | { [K in keyof Edges]: RequiredKeysOf<PassthroughTargetIn<Edges[K], TargetInOf<Targets[K]>>> }[keyof Edges],
-    OwnResWrite | { [K in keyof Edges]: WriteTypedSlice<EdgeSpec<Edges[K], 'response', 'provides'>> | DistributiveExactKeySlice<PassthroughTargetOut<Edges[K], TargetOutOf<Targets[K]>>> }[keyof Edges],
-    OwnResKeys | { [K in keyof Edges]: (keyof EdgeSpec<Edges[K], 'response', 'provides'> & string) | KeysOf<PassthroughTargetOut<Edges[K], TargetOutOf<Targets[K]>>> }[keyof Edges],
+    OwnReqRead & UnionToIntersection<{ [K in keyof Edges]: EdgeTargetReqRead<Edges[K], TargetInOf<Targets[K]>> }[keyof Edges]>,
+    OwnReqKeys | { [K in keyof Edges]: EdgeTargetReqKeys<Edges[K], TargetInOf<Targets[K]>> }[keyof Edges],
+    OwnResWrite | { [K in keyof Edges]: EdgeTargetResWrite<Edges[K], TargetOutOf<Targets[K]>> }[keyof Edges],
+    OwnResKeys | { [K in keyof Edges]: EdgeTargetResKeys<Edges[K], TargetOutOf<Targets[K]>> }[keyof Edges],
     S & UnionToIntersection<{ [K in keyof Edges]: TargetSOf<Targets[K]> }[keyof Edges]>
   >;
 }
 
 export interface DynamicBranch<
-  in OwnReqRead = any,
-  out OwnReqKeys extends string = any,
-  out OwnResWrite = any,
-  out OwnResKeys extends string = any,
-  in S = any,
-  Edge extends BranchEdgeDecl = BranchEdgeDecl,
+  in OwnReqRead,
+  out OwnReqKeys extends string,
+  out OwnResWrite,
+  out OwnResKeys extends string,
+  in S,
+  Edge extends BranchEdgeDecl,
 > {
   readonly name: string;
   readonly to: <
@@ -138,37 +145,37 @@ export interface DynamicBranch<
     targets: Readonly<Record<string, PipelineTarget<TIn, TOut, TS>>>
       & Readonly<Record<string, ValidTargetForEdge<Edge, NoInfer<TIn>, PipelineTarget<TIn, TOut, TS>>>>,
   ) => Tail<
-    OwnReqRead & UnionToIntersection<DistributivePartialKeySlice<PassthroughTargetIn<Edge, TIn>>>,
-    OwnReqKeys | RequiredKeysOf<PassthroughTargetIn<Edge, TIn>>,
-    OwnResWrite | WriteTypedSlice<EdgeSpec<Edge, 'response', 'provides'>> | DistributiveExactKeySlice<PassthroughTargetOut<Edge, TOut>>,
-    OwnResKeys | (keyof EdgeSpec<Edge, 'response', 'provides'> & string) | KeysOf<PassthroughTargetOut<Edge, TOut>>,
+    OwnReqRead & EdgeTargetReqRead<Edge, TIn>,
+    OwnReqKeys | EdgeTargetReqKeys<Edge, TIn>,
+    OwnResWrite | EdgeTargetResWrite<Edge, TOut>,
+    OwnResKeys | EdgeTargetResKeys<Edge, TOut>,
     S & TS
   >;
 }
 
 export type SpaceStep<Req, Res, S> = Step<
-  ExactKeySlice<Req>,
-  PartialKeySlice<Req>,
+  KeySlice<Req>,
+  KeySlice<Req>,
   keyof Req & string,
-  ExactKeySlice<Res>,
-  PartialKeySlice<Res>,
+  KeySlice<Res>,
+  KeySlice<Res>,
   keyof Res & string,
   S
 >;
 
 export type SpaceTail<Req, Res, S> = Tail<
-  ExactKeySlice<Req>,
+  KeySlice<Req>,
   keyof Req & string,
-  PartialKeySlice<Res>,
+  KeySlice<Res>,
   keyof Res & string,
   S
 >;
 
 export type SpaceBranch<Req, Res, S> =
-  | StaticBranch<ExactKeySlice<Req>, keyof Req & string, PartialKeySlice<Res>, keyof Res & string, S, any>
-  | DynamicBranch<ExactKeySlice<Req>, keyof Req & string, PartialKeySlice<Res>, keyof Res & string, S, any>;
+  | StaticBranch<KeySlice<Req>, keyof Req & string, KeySlice<Res>, keyof Res & string, S, any>
+  | DynamicBranch<KeySlice<Req>, keyof Req & string, KeySlice<Res>, keyof Res & string, S, any>;
 
-type RejectOverlap<Base, Extra> = {
+export type RejectOverlap<Base, Extra> = {
   readonly [K in keyof Extra]: K extends keyof Base ? never : Extra[K];
 };
 

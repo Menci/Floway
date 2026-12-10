@@ -7,14 +7,14 @@ import {
   pipelineInternals,
 } from './ir.ts';
 import type { NormalizedBranchEdge, PipelineInternal, StepInternal } from './ir.ts';
-import { optional, required } from '../spec.ts';
-import type { CompiledPipeline, NormalizedSpec, Pipeline, Presence } from '../spec.ts';
+import { createCompiledPipelineHandle } from '../spec.ts';
+import type { CompiledPipeline, NormalizedSpec, Pipeline, SlotPresence } from '../spec.ts';
 
-const presenceLabel = (presence: Presence | undefined): string =>
-  presence === required ? 'required' : presence === optional ? 'optional' : 'unavailable';
+const presenceLabel = (presence: SlotPresence | undefined): string =>
+  presence ?? 'unavailable';
 
 const checkConsumes = (
-  state: ReadonlyMap<string, Presence>,
+  state: ReadonlyMap<string, SlotPresence>,
   consumed: ReadonlySet<string>,
   needs: NormalizedSpec,
   consumes: readonly string[],
@@ -24,14 +24,14 @@ const checkConsumes = (
     if (consumed.has(key)) {
       throw new Error(`${label} consumes key "${key}", which was already consumed and not re-provided`);
     }
-    if (!state.has(key) && needs.get(key) !== optional) {
+    if (!state.has(key) && needs.get(key) !== 'optional') {
       throw new Error(`${label} consumes key "${key}", which is unavailable`);
     }
   }
 };
 
 const applyConsumeProvide = (
-  state: Map<string, Presence>,
+  state: Map<string, SlotPresence>,
   consumed: Set<string>,
   needs: NormalizedSpec,
   consumes: readonly string[],
@@ -45,13 +45,13 @@ const applyConsumeProvide = (
   }
   for (const [key, prov] of provides) {
     consumed.delete(key);
-    if (prov === required) state.set(key, required);
-    else if (state.get(key) !== required) state.set(key, optional);
+    if (prov === 'required') state.set(key, 'required');
+    else if (state.get(key) !== 'required') state.set(key, 'optional');
   }
 };
 
 const applyDirectionStep = (
-  state: Map<string, Presence>,
+  state: Map<string, SlotPresence>,
   consumed: Set<string>,
   needs: NormalizedSpec,
   provides: NormalizedSpec,
@@ -62,8 +62,8 @@ const applyDirectionStep = (
   pathContext: string,
 ): void => {
   for (const [key, need] of needs) {
-    if (need === required) {
-      if (state.get(key) !== required) {
+    if (need === 'required') {
+      if (state.get(key) !== 'required') {
         throw new Error(
           `Pipeline "${pipelineName}" stage "${stageName}" requires ${direction} key "${key}"${pathContext}, but it is ${presenceLabel(state.get(key))}`,
         );
@@ -86,7 +86,7 @@ const applyDirectionStep = (
 
 const validateUpwardArm = (
   pipelineName: string,
-  initialState: ReadonlyMap<string, Presence>,
+  initialState: ReadonlyMap<string, SlotPresence>,
   initialConsumed: ReadonlySet<string>,
   steps: readonly StepInternal[],
   startIndex: number,
@@ -110,7 +110,7 @@ const validateUpwardArm = (
     );
   }
   for (const [key, responsePresence] of declaredResponse) {
-    if (responsePresence === required && resState.get(key) !== required) {
+    if (responsePresence === 'required' && resState.get(key) !== 'required') {
       throw new Error(
         `Pipeline "${pipelineName}" response path from ${originLabel} does not satisfy required response key "${key}" (got ${presenceLabel(resState.get(key))})`,
       );
@@ -129,7 +129,7 @@ interface LocalValidationResult {
 }
 
 const validateLocalPipeline = (current: PipelineInternal): LocalValidationResult => {
-  const avail = new Map<string, Presence>(current.request);
+  const avail = new Map<string, SlotPresence>(current.request);
   const consumed = new Set<string>();
 
   for (const step of current.steps) {
@@ -238,7 +238,7 @@ export const compile = <Req, Res, S>(pipeline: Pipeline<Req, Res, S>): CompiledP
       );
 
       for (const [key, need] of targetPipeline.request) {
-        if (need === required && availAfterEdge.get(key) !== required) {
+        if (need === 'required' && availAfterEdge.get(key) !== 'required') {
           throw new Error(
             `Branch target "${targetKey}" ("${targetPipeline.name}") on branch "${tail.name}" in pipeline "${current.name}" requires request key "${key}", but it is ${presenceLabel(availAfterEdge.get(key))}`,
           );
@@ -275,7 +275,7 @@ export const compile = <Req, Res, S>(pipeline: Pipeline<Req, Res, S>): CompiledP
     }
   }
 
-  const compiledHandle = Object.freeze({ name: root.name }) as unknown as CompiledPipeline<Req, Res, S>;
+  const compiledHandle = createCompiledPipelineHandle<Req, Res, S>(root.name);
   compiledInternals.set(compiledHandle, { pipeline: root, resolvedTargets });
   return compiledHandle;
 };

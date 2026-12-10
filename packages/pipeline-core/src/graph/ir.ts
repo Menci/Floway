@@ -5,7 +5,7 @@ import {
   REQUIRED_SLOT,
   SERVICE_MARKER,
 } from '../spec.ts';
-import type { NormalizedSpec, Pipeline, Presence } from '../spec.ts';
+import type { NormalizedSpec, Pipeline, SlotPresence } from '../spec.ts';
 
 export const EMPTY_SPEC: NormalizedSpec = new Map();
 export const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
@@ -101,13 +101,13 @@ export const validateServiceMarker = (rawServices: unknown, context: string): vo
 
 export const normalizeComposeSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {
   if (raw === undefined) return EMPTY_SPEC;
-  const map = new Map<string, Presence>();
+  const map = new Map<string, SlotPresence>();
   for (const key of Object.keys(raw)) {
     const value = raw[key];
     if (value === required) {
-      map.set(key, required);
+      map.set(key, 'required');
     } else if (value === optional) {
-      map.set(key, optional);
+      map.set(key, 'optional');
     } else {
       throw new Error(`Invalid presence marker for key "${key}" in ${context}`);
     }
@@ -117,13 +117,13 @@ export const normalizeComposeSpec = (raw: Record<string, unknown> | undefined, c
 
 export const normalizeStageSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {
   if (raw === undefined) return EMPTY_SPEC;
-  const map = new Map<string, Presence>();
+  const map = new Map<string, SlotPresence>();
   for (const key of Object.keys(raw)) {
     const value = raw[key];
     if (value === REQUIRED_SLOT) {
-      map.set(key, required);
+      map.set(key, 'required');
     } else if (value === OPTIONAL_SLOT) {
-      map.set(key, optional);
+      map.set(key, 'optional');
     } else {
       throw new Error(`Invalid slot marker for key "${key}" in ${context}; call required<T>() or optional<T>()`);
     }
