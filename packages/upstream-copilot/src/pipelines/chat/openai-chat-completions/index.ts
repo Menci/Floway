@@ -1,13 +1,14 @@
 import { deriveOpenAIChatCompletionsWireHeaders } from './lib/headers.ts';
 import {
   attachCacheControlMarkers,
+  compressChatCompletionsInlineImages,
   splitGeminiToolCallContent,
 } from './lib/payload.ts';
-import { copilotOpenAIChatCompletionsCompressImagesStage } from './stages/compress-images.ts';
 import { copilotOpenAIChatCompletionsGuardWhitespaceStage } from './stages/guard-whitespace.ts';
 import { copilotOpenAIChatCompletionsSelectVariantStage } from './stages/select-variant.ts';
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose } from '@floway-dev/pipeline';
 import {
   createBuildHttpRequestStage,
@@ -28,7 +29,10 @@ export const copilotOpenAIChatCompletionsPipeline = compose({
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotOpenAIChatCompletionsSelectVariantStage,
-    copilotOpenAIChatCompletionsCompressImagesStage,
+    createCopilotCompressImagesStage({
+      name: 'copilot:openai-chat-completions:compress-images',
+      compress: compressChatCompletionsInlineImages,
+    }),
     createBuildHttpRequestStage('openaiChatCompletions', {
       name: `copilot:${UPSTREAM_OPS.openaiChatCompletions.slug}:build-http-request`,
       build: ({ model, payload }) => {

@@ -141,7 +141,7 @@ const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): Canonic
   return item;
 };
 
-export const extractChatGPTResponsesLiteMovedFields = (
+const extractMovedFields = (
   body: CanonicalOpenAIResponsesPayload,
 ): ChatGPTResponsesLiteRequest['movedFields'] => ({
   ...(Array.isArray(body.tools) ? { tools: body.tools } : {}),
@@ -184,7 +184,7 @@ export const encodeChatGPTResponsesLiteRequest = (
   };
   return {
     body: next,
-    movedFields: extractChatGPTResponsesLiteMovedFields(body),
+    movedFields: extractMovedFields(body),
   };
 };
 

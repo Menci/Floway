@@ -89,6 +89,21 @@ export const compressResponsesInlineImages = async (
   });
 };
 
+export const compressResponsesPayload = async (
+  payload: CanonicalOpenAIResponsesPayload,
+  upstreamModelId: string,
+  imageProcessor?: ImageProcessor,
+): Promise<CanonicalOpenAIResponsesPayload> => {
+  const compressedInput = await compressResponsesInlineImages(
+    payload.input,
+    upstreamModelId,
+    imageProcessor,
+  );
+  return compressedInput === payload.input
+    ? payload
+    : { ...payload, input: compressedInput };
+};
+
 // Some Copilot data planes reject empty namespace descriptions permitted by
 // OpenAI's schema.
 // References:

@@ -4,12 +4,12 @@ import {
 } from './lib/headers.ts';
 import {
   applyTopLevelCacheControl,
+  compressAnthropicInlineImages,
   stripCacheControlExtensions,
   stripEagerInputStreaming,
   stripKnownSpeed,
 } from './lib/payload.ts';
 import { copilotAnthropicMessagesApplyIdentityStage } from './stages/apply-identity.ts';
-import { copilotAnthropicMessagesCompressImagesStage } from './stages/compress-images.ts';
 import { copilotAnthropicMessagesHandleSpeedStage } from './stages/handle-speed.ts';
 import { copilotAnthropicMessagesNormalizeBetaStage } from './stages/normalize-beta.ts';
 import { copilotAnthropicMessagesNormalizeThinkingStage } from './stages/normalize-thinking.ts';
@@ -20,6 +20,7 @@ import {
 } from './stages/select-variant.ts';
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose } from '@floway-dev/pipeline';
 import {
   attachAnthropicBetaHeaderStage,
@@ -33,6 +34,11 @@ import {
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
 } from '@floway-dev/upstream';
+
+const copilotAnthropicMessagesCompressImagesStage = createCopilotCompressImagesStage({
+  name: 'copilot:compress-anthropic-images',
+  compress: compressAnthropicInlineImages,
+});
 
 export const copilotAnthropicMessagesPipeline = compose({
   name: `copilot:${UPSTREAM_OPS.anthropicMessages.slug}`,

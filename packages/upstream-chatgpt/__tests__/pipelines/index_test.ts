@@ -564,6 +564,31 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     expect(getByIdSpy).toHaveBeenCalledTimes(1);
   });
 
+  test('openaiResponsesCompact posts to /codex/responses/compact with JSON accept header and compact payload shape', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(compactJsonResponse());
+
+    const { response } = await runOp('openaiResponsesCompact', {
+      model,
+      headers: [['session-id', 'sess-compact']],
+      payload: {
+        input: [{ type: 'message', role: 'user', content: 'compact me' }],
+        instructions: 'Keep concise',
+      },
+    });
+
+    expect(response.response.ok).toBe(true);
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://chatgpt.com/backend-api/codex/responses/compact');
+    const headers = new Headers(init.headers);
+    expect(headers.get('accept')).toBe('application/json');
+    expect(headers.get('session-id')).toBe('sess-compact');
+    expect(await readJsonRequest(init)).toEqual({
+      model: 'gpt-5.4',
+      input: [{ type: 'message', role: 'user', content: 'compact me' }],
+      instructions: 'Keep concise',
+    });
+  });
+
   test('429 persists ratelimited_until via detach and returns upstream 429', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, { error: { type: 'usage_limit_reached', message: 'cap reached' } }, {
       'x-codex-primary-used-percent': '100',
@@ -624,6 +649,84 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
       id: 'search-session',
       model: 'gpt-5.4',
       commands: { search_query: [{ q: 'Floway' }] },
+    });
+  });
+
+  test('openaiImagesGenerations honors allowed originator and turn id headers and falls back to defaults when absent', async () => {
+    const imageJson = (): Response => new Response(JSON.stringify({
+      created: 1,
+      data: [{ b64_json: 'AAAA' }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(imageJson())
+      .mockResolvedValueOnce(imageJson());
+
+    await runOp('openaiImagesGenerations', {
+      model: imageModel,
+      headers: [
+        ['originator', 'chatgpt_cca'],
+        ['x-codex-image-turn-id', 'img-turn-42'],
+      ],
+      payload: { prompt: 'orange circle' },
+    });
+
+    const [firstUrl, firstInit] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(firstUrl).toBe('https://chatgpt.com/backend-api/codex/images/generations');
+    const firstHeaders = new Headers(firstInit.headers);
+    expect(firstHeaders.get('originator')).toBe('chatgpt_cca');
+    expect(firstHeaders.get('x-codex-image-turn-id')).toBe('img-turn-42');
+    expect(await readJsonRequest(firstInit)).toEqual({
+      prompt: 'orange circle',
+      model: 'gpt-image-2',
+    });
+
+    await runOp('openaiImagesGenerations', {
+      model: imageModel,
+      payload: { prompt: 'blue square' },
+    });
+    const secondHeaders = new Headers((fetchSpy.mock.calls[1]![1] as RequestInit).headers);
+    expect(secondHeaders.get('originator')).toBe(CHATGPT_ORIGINATOR);
+    expect(secondHeaders.get('x-codex-image-turn-id')).toMatch(UUID_V7_RE);
+  });
+
+  test('openaiImagesEdits serializes uploads as JSON data URLs and posts to /codex/images/edits', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ created: 1, data: [{ b64_json: 'BBBB' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const { response } = await runOp('openaiImagesEdits', {
+      model: imageModel,
+      headers: [
+        ['originator', 'chatgpt_cca'],
+        ['x-codex-image-turn-id', 'edit-turn-7'],
+      ],
+      payload: {
+        images: [{
+          type: 'upload',
+          file: {
+            name: 'image.png',
+            mediaType: 'image/png',
+            bytes: new TextEncoder().encode('image'),
+          },
+        }],
+        parameters: { prompt: 'make it blue' },
+      },
+    });
+
+    expect(response.response.ok).toBe(true);
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://chatgpt.com/backend-api/codex/images/edits');
+    const headers = new Headers(init.headers);
+    expect(headers.get('originator')).toBe('chatgpt_cca');
+    expect(headers.get('x-codex-image-turn-id')).toBe('edit-turn-7');
+    expect(await readJsonRequest(init)).toEqual({
+      prompt: 'make it blue',
+      images: [{ image_url: 'data:image/png;base64,aW1hZ2U=' }],
+      model: 'gpt-image-2',
     });
   });
 

@@ -1,11 +1,11 @@
 import { decodeCopilotCompactionResult } from './lib/compact.ts';
 import { deriveOpenAIResponsesWireHeaders } from './lib/headers.ts';
 import {
+  compressResponsesPayload,
   fillEmptyNamespaceDescriptions,
   stripImageGenerationFromPayload,
   stripServiceTier,
 } from './lib/payload.ts';
-import { copilotOpenAIResponsesCompressImagesStage } from './stages/compress-images.ts';
 import { copilotOpenAIResponsesGuardWhitespaceStage } from './stages/guard-whitespace.ts';
 import {
   copilotOpenAIResponsesCompactItemIdMembraneStage,
@@ -18,6 +18,7 @@ import {
 import { COMPACTION_TRIGGER } from '../../../compaction.ts';
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -31,6 +32,11 @@ import {
   UPSTREAM_REQUEST,
   upstreamBaseSpace,
 } from '@floway-dev/upstream';
+
+const copilotOpenAIResponsesCompressImagesStage = createCopilotCompressImagesStage({
+  name: 'copilot:compress-openai-responses-images',
+  compress: compressResponsesPayload,
+});
 
 const shapeCopilotResponsesPayload = (
   payload: CanonicalOpenAIResponsesPayload,
