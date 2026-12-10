@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   compile,
+  compose,
   createHostScope,
   defineSpace,
   defineStep,
@@ -56,7 +57,9 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
       },
     });
 
-    const compiled = compile(space.compose('detach-demo', {
+    const compiled = compile(compose({
+      name: 'detach-demo',
+      spaces: [space],
       request: {},
       response: { ok: required },
       stages: [stage],
@@ -93,7 +96,9 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
     // When waitUntil throws synchronously, scope.detach must NOT execute the worker callback in a microtask.
     let detachedRanAfterThrow = false;
     const detachThrowSpace = defineSpace<Record<never, never>, { ok: boolean }>();
-    const detachThrowCompiled = compile(detachThrowSpace.compose('detach-waituntil-throws', {
+    const detachThrowCompiled = compile(compose({
+      name: 'detach-waituntil-throws',
+      spaces: [detachThrowSpace],
       request: {},
       response: { ok: required },
       stages: [defineTerminal({
@@ -180,7 +185,9 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
       },
     });
 
-    const compiled = compile(space.compose('orphan-cleanup', {
+    const compiled = compile(compose({
+      name: 'orphan-cleanup',
+      spaces: [space],
       request: {},
       response: { ok: required },
       stages: [throwingStage, slowChild],

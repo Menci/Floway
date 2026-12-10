@@ -11,7 +11,7 @@ import type {
 } from '@floway-dev/upstream';
 
 export const copilotAnthropicMessagesCompressImagesStage = defineStep({
-  name: 'copilot:anthropic-messages:compress-images',
+  name: 'copilot:compress-anthropic-images',
   services: service<UpstreamServices>(),
   request: {
     needs: {

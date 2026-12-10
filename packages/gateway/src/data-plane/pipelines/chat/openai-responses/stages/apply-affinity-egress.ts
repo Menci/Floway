@@ -1,9 +1,9 @@
-import type { GatewayServices } from '../../../common/space.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityIdentity,
   type AffinityEgressOptions,
-} from '../../common/lib/affinity.ts';
-import { wrapOpenAIResponsesAffinityStream } from '../lib/affinity.ts';
+} from '../../common/index.ts';
+import { wrapOpenAIResponsesAffinityEgress } from '../lib/affinity.ts';
 import {
   carryResources,
   defineStep,
@@ -21,7 +21,7 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const openaiResponsesAffinityEgressStage = defineStep({
+export const applyOpenAIResponsesAffinityEgressStage = defineStep({
   name: 'gateway:openai-responses:apply-affinity-egress',
   services: service<GatewayServices>(),
   request: {
@@ -46,7 +46,7 @@ export const openaiResponsesAffinityEgressStage = defineStep({
       codec: scope.services.affinityCodec,
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     };
-    const wrappedStream = wrapOpenAIResponsesAffinityStream(scope, res.response.value, options);
+    const wrappedStream = wrapOpenAIResponsesAffinityEgress(scope, res.response.value, options);
     return {
       ...res,
       response: carryResources(ok(wrappedStream), wrappedStream),

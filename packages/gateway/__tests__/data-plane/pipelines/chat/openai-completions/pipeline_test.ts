@@ -20,6 +20,7 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   carryResources,
+  compose,
   createHostScope,
   createStream,
   defineTerminal,
@@ -40,10 +41,12 @@ import type {
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamPipelineResponse,
@@ -103,38 +106,37 @@ const makeCompletionsPlugin = (
     },
     scope: StageScope<UpstreamServices>,
   ) => Promise<UpstreamPipelineResponse<'openaiCompletions'>>,
-): UpstreamPlugin => {
-  const space = upstreamOpSpaces.openaiCompletions;
-  return {
-    kind: 'custom',
-    defaultFlags: EMPTY_DEFAULT_FLAGS,
-    pipelines: {
-      openaiCompletions: space.compose('test:upstream:openaiCompletions', {
-        request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-        response: UPSTREAM_PIPELINE_RESPONSE,
-        stages: [
-          defineTerminal({
-            name: 'test:upstream:openaiCompletions',
-            services: service<UpstreamServices>(),
-            request: {
-              upstream: required<UpstreamSnapshot>(),
-              model: required<UpstreamModel>(),
-              payload: required<OpenAICompletionsPayload>(),
-              'inbound.http.headers': required<HttpHeaders>(),
-            },
-            response: {
-              response: required<UpstreamPipelineResponse<'openaiCompletions'>['response']>(),
-              'outbound.http.head': required<UpstreamPipelineResponse<'openaiCompletions'>['outbound.http.head']>(),
-              'outbound.http.dialStartedAt': optional<number>(),
-            },
-            execute: async (req, scope) => await handler(req as never, scope),
-          }),
-        ],
-      }),
-    },
-    getModels: async () => [],
-  };
-};
+): UpstreamPlugin => ({
+  kind: 'custom',
+  defaultFlags: EMPTY_DEFAULT_FLAGS,
+  pipelines: {
+    openaiCompletions: compose({
+      name: 'test:upstream:openaiCompletions',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiCompletions],
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        defineTerminal({
+          name: 'test:upstream:openaiCompletions',
+          services: service<UpstreamServices>(),
+          request: {
+            upstream: required<UpstreamSnapshot>(),
+            model: required<UpstreamModel>(),
+            payload: required<OpenAICompletionsPayload>(),
+            'inbound.http.headers': required<HttpHeaders>(),
+          },
+          response: {
+            response: required<UpstreamPipelineResponse<'openaiCompletions'>['response']>(),
+            'outbound.http.head': required<UpstreamPipelineResponse<'openaiCompletions'>['outbound.http.head']>(),
+            'outbound.http.dialStartedAt': optional<number>(),
+          },
+          execute: async (req, scope) => await handler(req as never, scope),
+        }),
+      ],
+    }),
+  },
+  getModels: async () => [],
+});
 
 const runHttpEntry = async (
   entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,

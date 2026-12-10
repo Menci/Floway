@@ -1,17 +1,18 @@
 import { describe, expect, test } from 'vitest';
 
 import { createCopilotSelectVariantStage } from '../../../../src/pipelines/common/stages/select-variant.ts';
-import { ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 describe('createCopilotSelectVariantStage', () => {
@@ -19,62 +20,56 @@ describe('createCopilotSelectVariantStage', () => {
     const stage = createCopilotSelectVariantStage('openaiEmbeddings');
     expect(stage.name).toBe('copilot:openai-embeddings:select-variant');
 
+    let observedModelId: string | undefined;
+    const pipeline = compose({
+      name: 'test:copilot-embeddings-select-variant',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
+      request: UPSTREAM_REQUEST,
+      response: {},
+      stages: [
+        stage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { model: required<UpstreamModel>() },
+          response: {},
+          execute: async req => {
+            observedModelId = req.model.upstreamModelId;
+            return {};
+          },
+        }),
+      ],
+    });
+
     const sameModel = stubUpstreamModel({
       id: 'emb-mini',
       upstreamModelId: 'emb-mini',
       upstreamData: { rawModels: [{ id: 'emb-mini', supported_endpoints: ['/embeddings'] }] },
     });
-    let sameObservedModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiEmbeddings,
-      stage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: sameModel,
         payload: { input: 'hi' },
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        sameObservedModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ data: [] }),
-        };
-      },
-    });
-    expect(sameObservedModelId).toBe('emb-mini');
+      stubUpstreamServices(),
+    );
+    expect(observedModelId).toBe('emb-mini');
 
     const remappedModel = stubUpstreamModel({
       id: 'emb-v2',
       upstreamModelId: 'emb-v2',
       upstreamData: { rawModels: [{ id: 'emb-v2-raw', supported_endpoints: ['/embeddings'] }] },
     });
-    let observedModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiEmbeddings,
-      stage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: remappedModel,
         payload: { input: 'hi' },
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        observedModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ data: [] }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
     expect(observedModelId).toBe('emb-v2-raw');
   });
 });

@@ -2,12 +2,10 @@ import { test } from 'vitest';
 
 import {
   compressResponsesInlineImages,
-  deriveResponsesHeaders,
   fillEmptyNamespaceDescriptions,
   stripImageGenerationFromPayload,
   stripServiceTier,
 } from '../../../../../src/pipelines/chat/openai-responses/lib/payload.ts';
-import { getHeader } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -179,29 +177,4 @@ test('stripImageGenerationFromPayload strips image_generation tools and adjusts 
     mode: 'required',
     tools: [{ type: 'function', name: 'lookup' }],
   });
-});
-
-test('deriveResponsesHeaders derives x-initiator and copilot-vision-request across message and tool outputs', () => {
-  const devHeaders = deriveResponsesHeaders([{
-    type: 'message',
-    role: 'developer',
-    content: [{ type: 'input_text', text: 'hello' }],
-  }]);
-  assertEquals(getHeader(devHeaders, 'x-initiator'), 'user');
-  assertEquals(getHeader(devHeaders, 'copilot-vision-request'), undefined);
-
-  const fnOutputHeaders = deriveResponsesHeaders([{
-    type: 'function_call_output',
-    call_id: 'call_1',
-    output: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA', detail: 'auto' }],
-  }]);
-  assertEquals(getHeader(fnOutputHeaders, 'x-initiator'), 'agent');
-  assertEquals(getHeader(fnOutputHeaders, 'copilot-vision-request'), 'true');
-
-  const assistantHeaders = deriveResponsesHeaders([{
-    type: 'message',
-    role: 'assistant',
-    content: [{ type: 'output_text', text: 'previous answer' }],
-  }]);
-  assertEquals(getHeader(assistantHeaders, 'x-initiator'), 'agent');
 });

@@ -1,6 +1,6 @@
 import { decodeCopilotCompactionResult } from './lib/compact.ts';
+import { deriveOpenAIResponsesWireHeaders } from './lib/headers.ts';
 import {
-  deriveResponsesHeaders,
   fillEmptyNamespaceDescriptions,
   stripImageGenerationFromPayload,
   stripServiceTier,
@@ -18,15 +18,18 @@ import {
 import { COMPACTION_TRIGGER } from '../../../compaction.ts';
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { compose } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
+  createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
-  createPrepareRequestStage,
+  protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
-  UPSTREAM_REQUEST,
+  UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  UPSTREAM_REQUEST,
+  upstreamBaseSpace,
 } from '@floway-dev/upstream';
 
 const shapeCopilotResponsesPayload = (
@@ -38,21 +41,23 @@ const shapeCopilotResponsesPayload = (
     ),
   );
 
-export const copilotOpenAIResponsesPipeline = upstreamOpSpaces.openaiResponses.compose('copilot:openai-responses', {
+export const copilotOpenAIResponsesPipeline = compose({
+  name: `copilot:${UPSTREAM_OPS.openaiResponses.slug}`,
+  spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
   request: UPSTREAM_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotOpenAIResponsesSelectVariantStage,
     copilotOpenAIResponsesCompressImagesStage,
     copilotOpenAIResponsesItemIdMembraneStage,
-    createPrepareRequestStage('openaiResponses', {
-      name: 'copilot:openai-responses:prepare-request',
-      prepare: ({ model, payload }) => {
+    createBuildHttpRequestStage('openaiResponses', {
+      name: `copilot:${UPSTREAM_OPS.openaiResponses.slug}:build-http-request`,
+      build: ({ model, payload }) => {
         const wireBody = shapeCopilotResponsesPayload(payload);
         return {
           url: '/responses',
           method: 'POST',
-          headers: deriveResponsesHeaders(wireBody.input),
+          headers: deriveOpenAIResponsesWireHeaders(wireBody.input),
           body: { kind: 'json', value: { ...wireBody, model: model.upstreamModelId, stream: true } },
         };
       },
@@ -69,22 +74,24 @@ export const copilotOpenAIResponsesPipeline = upstreamOpSpaces.openaiResponses.c
 // Copilot drives compaction over `/responses` with `stream: false` and a
 // trailing `compaction_trigger` input item, deriving headers from the
 // post-trigger wire input so compaction turns carry `x-initiator: agent`.
-export const copilotOpenAIResponsesCompactPipeline = upstreamOpSpaces.openaiResponsesCompact.compose('copilot:openai-responses-compact', {
+export const copilotOpenAIResponsesCompactPipeline = compose({
+  name: `copilot:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
+  spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
   request: UPSTREAM_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotOpenAIResponsesCompactSelectVariantStage,
     copilotOpenAIResponsesCompressImagesStage,
     copilotOpenAIResponsesCompactItemIdMembraneStage,
-    createPrepareRequestStage('openaiResponsesCompact', {
-      name: 'copilot:openai-responses-compact:prepare-request',
-      prepare: ({ model, payload }) => {
+    createBuildHttpRequestStage('openaiResponsesCompact', {
+      name: `copilot:${UPSTREAM_OPS.openaiResponsesCompact.slug}:build-http-request`,
+      build: ({ model, payload }) => {
         const wireBody = shapeCopilotResponsesPayload(payload);
         const wireInput = [...wireBody.input, COMPACTION_TRIGGER];
         return {
           url: '/responses',
           method: 'POST',
-          headers: deriveResponsesHeaders(wireInput),
+          headers: deriveOpenAIResponsesWireHeaders(wireInput),
           body: {
             kind: 'json',
             value: {
@@ -98,7 +105,7 @@ export const copilotOpenAIResponsesCompactPipeline = upstreamOpSpaces.openaiResp
       },
     }),
     createDecodeProtocolResponseStage('openaiResponsesCompact', {
-      name: 'copilot:openai-responses-compact:decode-protocol-response',
+      name: `copilot:${UPSTREAM_OPS.openaiResponsesCompact.slug}:decode-protocol-response`,
       scalar: decodeCopilotCompactionResult,
     }),
     copilotAuthenticateRequestStage,

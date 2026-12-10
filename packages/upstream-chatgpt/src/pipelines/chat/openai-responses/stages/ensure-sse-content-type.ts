@@ -18,7 +18,7 @@ import {
 // `content-type` is absent or blank on a 2xx response so explicit alternative
 // media types (such as `text/html` or `application/json`) still trigger
 // `UpstreamContractError` and error-status heads pass through verbatim.
-export const chatgptEnsureSseContentTypeStage = defineStep({
+export const chatgptOpenAIResponsesEnsureSseContentTypeStage = defineStep({
   name: 'chatgpt:openai-responses:ensure-sse-content-type',
   response: {
     needs: {

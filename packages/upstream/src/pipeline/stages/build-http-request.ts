@@ -14,27 +14,27 @@ import {
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
-export interface PrepareRequestInput<Op extends UpstreamOp> {
+export interface BuildHttpRequestInput<Op extends UpstreamOp> {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly payload: UpstreamOpMap[Op]['request']['payload'];
   readonly headers: HttpHeaders;
 }
 
-export interface PrepareRequestStageOptions<Op extends UpstreamOp> {
+export interface BuildHttpRequestStageOptions<Op extends UpstreamOp> {
   readonly name?: string;
-  readonly prepare: (input: PrepareRequestInput<Op>) => OutboundHttpRequest;
+  readonly build: (input: BuildHttpRequestInput<Op>) => OutboundHttpRequest;
 }
 
 // Pure synchronous outbound HTTP request projection with one static port
 // signature across all ops. Accepts only `(input) => OutboundHttpRequest` so
 // async I/O, auth retries, validation short-circuits, probes, and response
 // transforms compose as separate atomic stages.
-export const createPrepareRequestStage = <Op extends UpstreamOp>(
+export const createBuildHttpRequestStage = <Op extends UpstreamOp>(
   op: Op,
-  options: PrepareRequestStageOptions<Op>,
+  options: BuildHttpRequestStageOptions<Op>,
 ) => {
-  const stageName = options.name ?? `upstream:${UPSTREAM_OPS[op].slug}:prepare-request`;
+  const stageName = options.name ?? `upstream:${UPSTREAM_OPS[op].slug}:build-http-request`;
 
   return defineStep({
     name: stageName,
@@ -53,7 +53,7 @@ export const createPrepareRequestStage = <Op extends UpstreamOp>(
       },
     },
     execute: async (req, scope) => {
-      const prepared = options.prepare({
+      const built = options.build({
         upstream: req.upstream,
         model: req.model,
         payload: req.payload,
@@ -61,10 +61,10 @@ export const createPrepareRequestStage = <Op extends UpstreamOp>(
       });
       return await scope.next({
         ...req,
-        'outbound.http.url': prepared.url,
-        'outbound.http.method': prepared.method,
-        'outbound.http.headers': prepared.headers,
-        'outbound.http.body': prepared.body,
+        'outbound.http.url': built.url,
+        'outbound.http.method': built.method,
+        'outbound.http.headers': built.headers,
+        'outbound.http.body': built.body,
       });
     },
   });

@@ -1,8 +1,8 @@
-import type { GatewayServices } from '../../../../common/space.ts';
+import type { GatewayServices } from '../../../../common/index.ts';
 import {
   affinityIdentity,
   type AffinityEgressOptions,
-} from '../../../common/lib/affinity.ts';
+} from '../../../common/index.ts';
 import { applyOpenAIResponsesAffinityToCompaction } from '../../lib/affinity.ts';
 import {
   defineStep,
@@ -20,7 +20,7 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const openaiResponsesCompactAffinityEgressStage = defineStep({
+export const applyOpenAIResponsesCompactAffinityEgressStage = defineStep({
   name: 'gateway:openai-responses-compact:apply-affinity-egress',
   services: service<GatewayServices>(),
   request: {

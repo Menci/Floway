@@ -2,10 +2,10 @@ import { describe, expect, test } from 'vitest';
 
 import { CHATGPT_ORIGINATOR } from '../../../../../src/constants.ts';
 import {
+  buildChatGPTResponsesHttpRequest,
   injectChatGPTDefaultInstructions,
-  prepareChatGPTResponsesRequest,
   stripChatGPTUnsupportedFields,
-} from '../../../../../src/pipelines/chat/openai-responses/lib/prepare.ts';
+} from '../../../../../src/pipelines/chat/openai-responses/lib/build-http-request.ts';
 import { getHeader } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { stubUpstreamModel } from '@floway-dev/test-utils';
@@ -24,7 +24,7 @@ const liteModel = stubUpstreamModel({
   upstreamData: { useResponsesLite: true },
 });
 
-describe('ChatGPT OpenAI Responses request preparation', () => {
+describe('ChatGPT OpenAI Responses HTTP request builder', () => {
   test('injects default instructions on Standard models only when instructions is absent or empty', () => {
     const standard = injectChatGPTDefaultInstructions({
       input: [{ type: 'message', role: 'user', content: 'hello' }],
@@ -83,14 +83,14 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
       input: [{ type: 'message', role: 'user', content: 'deterministic seed prompt' }],
     };
 
-    const std = prepareChatGPTResponsesRequest({
+    const std = buildChatGPTResponsesHttpRequest({
       op: 'openaiResponses',
       payload,
       headers: [],
       model: standardModel,
       openaiDeviceId: 'dev-1',
     });
-    const lite = prepareChatGPTResponsesRequest({
+    const lite = buildChatGPTResponsesHttpRequest({
       op: 'openaiResponses',
       payload,
       headers: [],
@@ -98,6 +98,7 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
       openaiDeviceId: 'dev-1',
     });
 
+    expect(std.method).toBe('POST');
     expect(getHeader(std.headers, 'session-id')).toBe(getHeader(lite.headers, 'session-id'));
     expect(std.body.kind).toBe('json');
     if (std.body.kind === 'json') {
@@ -106,7 +107,7 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
   });
 
   test('windowId falls back to ${threadId}:0 when caller overrides thread-id (Q6)', () => {
-    const prepared = prepareChatGPTResponsesRequest({
+    const built = buildChatGPTResponsesHttpRequest({
       op: 'openaiResponses',
       payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] },
       headers: [
@@ -117,13 +118,13 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
       openaiDeviceId: 'dev-1',
     });
 
-    expect(getHeader(prepared.headers, 'session-id')).toBe('sess-1');
-    expect(getHeader(prepared.headers, 'thread-id')).toBe('thread-override');
-    expect(getHeader(prepared.headers, 'x-codex-window-id')).toBe('thread-override:0');
+    expect(getHeader(built.headers, 'session-id')).toBe('sess-1');
+    expect(getHeader(built.headers, 'thread-id')).toBe('thread-override');
+    expect(getHeader(built.headers, 'x-codex-window-id')).toBe('thread-override:0');
   });
 
   test('never forwards caller originator or image headers into openaiResponses (Q9)', () => {
-    const prepared = prepareChatGPTResponsesRequest({
+    const built = buildChatGPTResponsesHttpRequest({
       op: 'openaiResponses',
       payload: { input: [{ type: 'message', role: 'user', content: 'hi' }] },
       headers: [
@@ -134,7 +135,7 @@ describe('ChatGPT OpenAI Responses request preparation', () => {
       openaiDeviceId: 'dev-1',
     });
 
-    expect(getHeader(prepared.headers, 'originator')).toBe(CHATGPT_ORIGINATOR);
-    expect(getHeader(prepared.headers, 'x-codex-image-turn-id')).toBeUndefined();
+    expect(getHeader(built.headers, 'originator')).toBe(CHATGPT_ORIGINATOR);
+    expect(getHeader(built.headers, 'x-codex-image-turn-id')).toBeUndefined();
   });
 });

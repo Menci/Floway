@@ -3,7 +3,7 @@ import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const applyRoleCompatibilityStage = defineStep({
+export const applyOpenAIResponsesRoleCompatibilityStage = defineStep({
   name: 'gateway:openai-responses:apply-role-compatibility',
   request: {
     needs: {

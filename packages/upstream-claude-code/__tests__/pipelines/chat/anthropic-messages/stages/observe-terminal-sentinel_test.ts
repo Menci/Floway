@@ -5,14 +5,27 @@ import type {
   ClaudeCodeAccountCredential,
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
-import { err, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  err,
+  ok,
+  required,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
+import {
+  runPipeline,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   toUpstreamSnapshot,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -53,14 +66,32 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
   version: 1,
 });
 
-const requestSpec = {
-  upstream: required,
-} as const;
-
-const responseSpec = {
-  'outbound.http.head': required,
-  response: required,
-} as const;
+const makeSentinelPipeline = (
+  outcome: {
+    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+    response: Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>;
+  },
+) =>
+  compose({
+    name: 'test:claude-code-observe-terminal-sentinel',
+    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+    request: { upstream: required },
+    response: {
+      'outbound.http.head': required,
+      response: required,
+    },
+    stages: [
+      claudeCodeObserveTerminalSentinelStage,
+      defineTerminal({
+        name: 'test:emit-response',
+        response: {
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+        },
+        execute: async () => outcome,
+      }),
+    ],
+  });
 
 let currentRecord: UpstreamRecord & { version: number };
 let saveStateSpy: ReturnType<typeof vi.fn<UpstreamRuntimeRepo['upstreams']['saveState']>>;
@@ -90,24 +121,20 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('claudeCodeObserveTerminalSentinelStage', () => {
   test('400 organization disabled and 403 OAuth banned sentinels flip active state via detach while unrelated 400 leaves state active', async () => {
+    expect(claudeCodeObserveTerminalSentinelStage.name).toBe('claude-code:anthropic-messages:observe-terminal-sentinel');
+
     const disabledBody = {
       type: 'error' as const,
       error: { type: 'invalid_request_error', message: 'This organization has been disabled' },
     };
-    const disabledRes = await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: claudeCodeObserveTerminalSentinelStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
+    const disabledRes = await runPipeline(
+      makeSentinelPipeline({
         'outbound.http.head': ok({ status: 400, headers: [['content-type', 'application/json']] as HttpHeaders }),
         response: err({ kind: 'protocol' as const, error: disabledBody }),
       }),
-    });
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(disabledRes.response.response.ok).toBe(false);
     expect(currentState().accounts[0].state).toBe('refresh_failed');
@@ -118,36 +145,22 @@ describe('claudeCodeObserveTerminalSentinelStage', () => {
     const bannedBody = {
       error: { type: 'permission_error', message: 'OAuth authentication is currently not allowed for this organization' },
     };
-    await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: claudeCodeObserveTerminalSentinelStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
+    await runPipeline(
+      makeSentinelPipeline({
         'outbound.http.head': ok({ status: 403, headers: [['content-type', 'application/json']] as HttpHeaders }),
         response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: bannedBody } }),
       }),
-    });
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(currentState().accounts[0].state).toBe('refresh_failed');
     expect(currentState().accounts[0].stateMessage).toMatch(/oauth authentication is currently not allowed/i);
 
     seedAccount();
     saveStateSpy.mockClear();
-    await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: claudeCodeObserveTerminalSentinelStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
+    await runPipeline(
+      makeSentinelPipeline({
         'outbound.http.head': ok({ status: 400, headers: [['content-type', 'application/json']] as HttpHeaders }),
         response: err({
           kind: 'protocol' as const,
@@ -157,7 +170,9 @@ describe('claudeCodeObserveTerminalSentinelStage', () => {
           },
         }),
       }),
-    });
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(saveStateSpy).not.toHaveBeenCalled();
     expect(currentState().accounts[0].state).toBe('active');
@@ -170,20 +185,14 @@ describe('claudeCodeObserveTerminalSentinelStage', () => {
       error: { type: 'invalid_request_error', message: 'This organization has been disabled' },
     };
 
-    const res = await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: claudeCodeObserveTerminalSentinelStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
+    const res = await runPipeline(
+      makeSentinelPipeline({
         'outbound.http.head': ok({ status: 400, headers: [['content-type', 'application/json']] as HttpHeaders }),
         response: err({ kind: 'protocol' as const, error: disabledBody }),
       }),
-    });
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(res.background.every(entry => entry.status === 'fulfilled')).toBe(true);
     expect(res.logs.some(entry => entry.level === 'warn' && entry.message.includes('sentinel'))).toBe(true);

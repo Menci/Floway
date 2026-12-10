@@ -14,10 +14,10 @@ import type {
   OpenAIImagesGenerationsSubRequestInput,
 } from '../../../../image/openai-images/index.ts';
 import type { AlphaSearchSubRequestInput } from '../../../../search/alpha-search/index.ts';
-import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
+import { SidecarDomain } from '../../../common/index.ts';
 import {
   openaiResponsesInputError,
-  upstreamStreamErrorMessage,
+  openaiResponsesStreamErrorMessage,
 } from '../../lib/encode-http.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
@@ -1331,7 +1331,7 @@ export const prepareHostedToolsRequest = async (
   };
 };
 
-export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedToolsStageOptions) => {
+export const createRunOpenAIResponsesHostedToolsStage = (options: CreateHostedToolsStageOptions) => {
   const registrations = options.registrations ?? DEFAULT_HOSTED_TOOL_REGISTRATIONS;
 
   return defineStep({
@@ -1489,7 +1489,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 const failure: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
                   type: 'error',
                   code: 'server_error',
-                  message: `Upstream stream failed mid-response: ${upstreamStreamErrorMessage(streamErr)}`,
+                  message: `Upstream stream failed mid-response: ${openaiResponsesStreamErrorMessage(streamErr)}`,
                   param: null,
                   provider_specific_fields: internalDebugErrorFields(toInternalDebugError(errObj)),
                   sequence_number: merge.sequenceNumber++,

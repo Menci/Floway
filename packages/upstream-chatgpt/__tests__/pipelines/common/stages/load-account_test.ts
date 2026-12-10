@@ -2,19 +2,33 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { ChatGPTActiveAccount } from '../../../../src/pipelines/common/lib/codex-request.ts';
 import { chatgptLoadAccountStage } from '../../../../src/pipelines/common/stages/load-account.ts';
-import { chatgptOpSpaces } from '../../../../src/pipelines/space.ts';
+import { chatgptAccountSpace } from '../../../../src/pipelines/space.ts';
 import type {
   ChatGPTAccountCredential,
   ChatGPTUpstreamState,
 } from '../../../../src/state.ts';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
-import { err, ok, optional, required } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  err,
+  ok,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
+import {
+  runPipeline,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   toUpstreamSnapshot,
+  UPSTREAM_PIPELINE_RESPONSE,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -51,25 +65,30 @@ const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord & { version: nu
   version: 1,
 });
 
-const requestSpec = {
-  upstream: required,
-} as const;
-
-const childRequestSpec = {
-  upstream: required,
-  'chatgpt.account': required,
-} as const;
-
-const responseSpec = {
-  response: required,
-  'outbound.http.head': required,
-  'outbound.http.dialStartedAt': optional,
-} as const;
-
-const childResponseSpec = {
-  response: required,
-  'outbound.http.head': required,
-} as const;
+const makeLoadAccountPipeline = (
+  onNext: (account: ChatGPTActiveAccount) => Promise<{
+    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+    response: Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>;
+  }>,
+) =>
+  compose({
+    name: 'test:chatgpt-load-account',
+    spaces: [upstreamBaseSpace, protocolOpSpaces.alphaSearch, chatgptAccountSpace],
+    request: { upstream: required },
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      chatgptLoadAccountStage,
+      defineTerminal({
+        name: 'test:next',
+        request: { 'chatgpt.account': required<ChatGPTActiveAccount>() },
+        response: {
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          response: required<Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>>(),
+        },
+        execute: async req => await onNext(req['chatgpt.account']),
+      }),
+    ],
+  });
 
 let currentRecord: UpstreamRecord & { version: number };
 let repoStub: UpstreamStateRepoStub;
@@ -92,25 +111,19 @@ afterEach(() => vi.restoreAllMocks());
 describe('chatgptLoadAccountStage', () => {
   test('reads state once and forwards active account identity and credential', async () => {
     let observedAccount: ChatGPTActiveAccount | undefined;
-
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async childReq => {
-        observedAccount = childReq['chatgpt.account'];
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ kind: 'text', text: 'ok' }),
-        };
-      },
+    const pipeline = makeLoadAccountPipeline(async account => {
+      observedAccount = account;
+      return {
+        'outbound.http.head': ok({ status: 200, headers: [] }),
+        response: ok({ kind: 'text', text: 'ok' }),
+      };
     });
+
+    const result = await runPipeline(
+      pipeline,
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(repoStub.getById).toHaveBeenCalledTimes(1);
     expect(observedAccount).toEqual({
@@ -125,20 +138,14 @@ describe('chatgptLoadAccountStage', () => {
     const reason = new DOMException('cancelled', 'AbortError');
     controller.abort(reason);
     const nextSpy = vi.fn();
+    const pipeline = makeLoadAccountPipeline(nextSpy);
 
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      signal: controller.signal,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: nextSpy,
-    });
+    const result = await runPipeline(
+      pipeline,
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+      { signal: controller.signal },
+    );
 
     expect(repoStub.getById).not.toHaveBeenCalled();
     expect(nextSpy).not.toHaveBeenCalled();
@@ -149,18 +156,13 @@ describe('chatgptLoadAccountStage', () => {
   test('rejects inactive, expired access-only, and missing access-only credentials with synthetic 503', async () => {
     seedAccount({ state: 'session_terminated' });
     const nextSpy = vi.fn();
-    const inactive = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: nextSpy,
-    });
+    const pipeline = makeLoadAccountPipeline(nextSpy);
+
+    const inactive = await runPipeline(
+      pipeline,
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
     expect(nextSpy).not.toHaveBeenCalled();
     expect(inactive.response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(inactive.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
@@ -178,18 +180,11 @@ describe('chatgptLoadAccountStage', () => {
       refresh_token: null,
       accessToken: { token: 'at_expired', expiresAt: Date.now() - 1000, refreshedAt: 'now' },
     });
-    const expiredAccessOnly = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: nextSpy,
-    });
+    const expiredAccessOnly = await runPipeline(
+      pipeline,
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
     expect(nextSpy).not.toHaveBeenCalled();
     expect(expiredAccessOnly.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
     expect(expiredAccessOnly.response.response).toEqual(err({
@@ -203,18 +198,11 @@ describe('chatgptLoadAccountStage', () => {
     }));
 
     seedAccount({ refresh_token: null, accessToken: null });
-    const missingAccessOnly = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptLoadAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: nextSpy,
-    });
+    const missingAccessOnly = await runPipeline(
+      pipeline,
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
     expect(nextSpy).not.toHaveBeenCalled();
     expect(missingAccessOnly.response.response).toEqual(err({
       kind: 'protocol',

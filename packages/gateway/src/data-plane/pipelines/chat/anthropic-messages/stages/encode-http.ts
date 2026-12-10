@@ -59,7 +59,7 @@ const encodeAnthropicSseFailure = (
   return sseFrame(JSON.stringify(event), 'error');
 };
 
-const createAnthropicCollector = (
+const createAnthropicMessagesCollector = (
   head: HttpResponseHead,
   dump: GatewayServices['dump'],
 ): StreamCollector<AnthropicMessagesStreamEventEx, AnthropicMessagesResult> => {
@@ -151,7 +151,7 @@ export const encodeAnthropicMessagesHttpStage = defineStep({
       const collected = await collectStream(
         scope,
         stream,
-        createAnthropicCollector(upstreamHead, scope.services.dump),
+        createAnthropicMessagesCollector(upstreamHead, scope.services.dump),
         streamError => {
           const cause = upstreamStreamErrorToError(streamError);
           scope.services.dump?.failed(cause);

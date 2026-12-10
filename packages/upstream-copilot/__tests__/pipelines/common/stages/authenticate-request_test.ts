@@ -3,6 +3,8 @@ import { describe, expect, test } from 'vitest';
 import { clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
 import { copilotAuthenticateRequestStage } from '../../../../src/pipelines/common/stages/authenticate-request.ts';
 import {
+  compose,
+  defineTerminal,
   getHeader,
   isSecret,
   ok,
@@ -10,15 +12,22 @@ import {
   required,
   unwrapSecret,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
+import type { SseReadableFrame } from '@floway-dev/protocols/common';
 import {
   jsonResponse,
-  runStepStageContract,
+  runPipeline,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
-import { upstreamOpSpaces } from '@floway-dev/upstream';
+import {
+  upstreamBaseSpace,
+  type HttpResponseBody,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+} from '@floway-dev/upstream';
 
 const copilotSnapshot = () => stubUpstreamSnapshot({
   id: 'up_copilot_auth_stage',
@@ -55,11 +64,44 @@ const copilotRepo = (snapshot = copilotSnapshot()) => stubUpstreamRuntimeRepo({
   },
 });
 
-const AUTH_RESPONSE_SPEC = {
-  'outbound.http.head': required,
-  'outbound.http.body': optional,
-  'outbound.http.dialStartedAt': optional,
-} as const;
+const makeAuthPipeline = (
+  onNext: (req: {
+    readonly 'outbound.http.url': string;
+    readonly 'outbound.http.headers': HttpHeaders;
+  }) => Promise<{
+    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+    'outbound.http.body': Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
+  }>,
+) =>
+  compose({
+    name: 'test:copilot-authenticate-request',
+    spaces: [upstreamBaseSpace],
+    request: {
+      upstream: required,
+      'outbound.http.url': required,
+      'outbound.http.headers': required,
+    },
+    response: {
+      'outbound.http.head': required,
+      'outbound.http.body': optional,
+      'outbound.http.dialStartedAt': optional,
+    },
+    stages: [
+      copilotAuthenticateRequestStage,
+      defineTerminal({
+        name: 'test:next',
+        request: {
+          'outbound.http.url': required<string>(),
+          'outbound.http.headers': required<HttpHeaders>(),
+        },
+        response: {
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          'outbound.http.body': required<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
+        },
+        execute: async req => await onNext(req),
+      }),
+    ],
+  });
 
 describe('copilotAuthenticateRequestStage', () => {
   test('prefixes relative outbound URL with token baseUrl, merges protocol headers over defaults, and isolates token fetch from capture', async () => {
@@ -71,23 +113,16 @@ describe('copilotAuthenticateRequestStage', () => {
     let observedUrl: string | undefined;
     let observedHeaders: HttpHeaders = [];
 
-    const result = await runStepStageContract({
-      space: upstreamOpSpaces.openaiEmbeddings,
-      stage: copilotAuthenticateRequestStage,
-      requestSpec: {
-        upstream: required,
-        'outbound.http.url': required,
-        'outbound.http.headers': required,
-      },
-      responseSpec: AUTH_RESPONSE_SPEC,
-      childRequestSpec: {
-        upstream: required,
-        'outbound.http.url': required,
-        'outbound.http.headers': required,
-      },
-      childResponseSpec: AUTH_RESPONSE_SPEC,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(async req => {
+        observedUrl = req['outbound.http.url'];
+        observedHeaders = req['outbound.http.headers'];
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          'outbound.http.body': ok({ kind: 'none' as const }),
+        };
+      }),
+      {
         upstream: snapshot,
         'outbound.http.url': '/embeddings',
         'outbound.http.headers': [
@@ -96,7 +131,7 @@ describe('copilotAuthenticateRequestStage', () => {
           ['x-interaction-type', 'conversation-compaction'],
         ],
       },
-      services: stubUpstreamServices({
+      stubUpstreamServices({
         http: {
           fetcher: () => async () => jsonResponse({
             token: 'tok-stage',
@@ -117,15 +152,7 @@ describe('copilotAuthenticateRequestStage', () => {
         },
         repo: copilotRepo(snapshot),
       }),
-      next: async req => {
-        observedUrl = req['outbound.http.url'];
-        observedHeaders = req['outbound.http.headers'];
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          'outbound.http.body': ok({ kind: 'none' as const }),
-        };
-      },
-    });
+    );
 
     expect(result.response['outbound.http.head'].ok).toBe(true);
     expect(capturedCount).toBe(0);
@@ -144,28 +171,20 @@ describe('copilotAuthenticateRequestStage', () => {
     const snapshot = copilotSnapshot();
     let calledNext = false;
 
-    const result = await runStepStageContract({
-      space: upstreamOpSpaces.openaiEmbeddings,
-      stage: copilotAuthenticateRequestStage,
-      requestSpec: {
-        upstream: required,
-        'outbound.http.url': required,
-        'outbound.http.headers': required,
-      },
-      responseSpec: AUTH_RESPONSE_SPEC,
-      childRequestSpec: {
-        upstream: required,
-        'outbound.http.url': required,
-        'outbound.http.headers': required,
-      },
-      childResponseSpec: AUTH_RESPONSE_SPEC,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(async () => {
+        calledNext = true;
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          'outbound.http.body': ok({ kind: 'none' as const }),
+        };
+      }),
+      {
         upstream: snapshot,
         'outbound.http.url': '/embeddings',
         'outbound.http.headers': [],
       },
-      services: stubUpstreamServices({
+      stubUpstreamServices({
         http: {
           fetcher: () => async () => new Response('throttled', {
             status: 429,
@@ -174,14 +193,7 @@ describe('copilotAuthenticateRequestStage', () => {
         },
         repo: copilotRepo(snapshot),
       }),
-      next: async () => {
-        calledNext = true;
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          'outbound.http.body': ok({ kind: 'none' as const }),
-        };
-      },
-    });
+    );
 
     expect(calledNext).toBe(false);
     expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');

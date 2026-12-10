@@ -50,7 +50,7 @@ export const applyOpenAIResponsesRoleCompatibility = (
 // Responses can reject a bare function_call when its name only appears in
 // previously loaded namespaces. Explicit `namespace: null` preserves it.
 // https://github.com/github/copilot-cli/issues/5400
-export const applyNullUnresolvedFunctionCallNamespace = (
+export const nullOpenAIResponsesUnresolvedFunctionCallNamespace = (
   payload: CanonicalOpenAIResponsesPayload,
   flags: readonly FlagId[],
 ): CanonicalOpenAIResponsesPayload => {
@@ -92,7 +92,7 @@ const hasForcedToolChoice = (payload: CanonicalOpenAIResponsesPayload): boolean 
   return true;
 };
 
-export const applyDisableReasoningOnForcedToolChoice = (
+export const disableOpenAIResponsesReasoningOnForcedToolChoice = (
   payload: CanonicalOpenAIResponsesPayload,
   flags: readonly FlagId[],
 ): CanonicalOpenAIResponsesPayload => {
@@ -101,7 +101,7 @@ export const applyDisableReasoningOnForcedToolChoice = (
   return { ...payload, reasoning: { effort: 'none' } };
 };
 
-export const applyNormalizeEmptyToolsToolChoice = (
+export const normalizeOpenAIResponsesEmptyToolsToolChoice = (
   payload: CanonicalOpenAIResponsesPayload,
   flags: readonly FlagId[],
 ): CanonicalOpenAIResponsesPayload => {
@@ -111,7 +111,7 @@ export const applyNormalizeEmptyToolsToolChoice = (
   return { ...payload, tool_choice: 'none' };
 };
 
-export const applyStripPromptCacheKey = (
+export const stripOpenAIResponsesPromptCacheKey = (
   payload: CanonicalOpenAIResponsesPayload,
   flags: readonly FlagId[],
 ): CanonicalOpenAIResponsesPayload => {
@@ -122,7 +122,7 @@ export const applyStripPromptCacheKey = (
 };
 
 // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
-export const applyVendorDeepSeekNormalize = (
+export const normalizeOpenAIResponsesVendorDeepSeek = (
   payload: CanonicalOpenAIResponsesPayload,
   flags: readonly FlagId[],
 ): CanonicalOpenAIResponsesPayload => {
@@ -134,7 +134,7 @@ export const applyVendorDeepSeekNormalize = (
 };
 
 // https://www.alibabacloud.com/help/en/model-studio/deep-thinking
-export const applyVendorQwenNormalize = (
+export const normalizeOpenAIResponsesVendorQwen = (
   payload: CanonicalOpenAIResponsesPayload,
   flags: readonly FlagId[],
 ): CanonicalOpenAIResponsesPayload => {

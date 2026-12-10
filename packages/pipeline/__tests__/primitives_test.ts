@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   carryResources,
   compile,
+  compose,
   createHostScope,
   createStream,
   defineSpace,
@@ -48,7 +49,9 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
       }
     >();
 
-    const uncarried = compile(space.compose('ok-uncarried-rejects', {
+    const uncarried = compile(compose({
+      name: 'ok-uncarried-rejects',
+      spaces: [space],
       request: {},
       response: { direct: required, nested: required },
       stages: [defineTerminal({
@@ -80,7 +83,9 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     uncarriedHost.close();
     await Promise.allSettled(uncarriedBg);
 
-    const compiled = compile(space.compose('ok-resource-carry', {
+    const compiled = compile(compose({
+      name: 'ok-resource-carry',
+      spaces: [space],
       request: {},
       response: { direct: required, nested: required },
       stages: [defineTerminal({
@@ -223,7 +228,9 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
       },
     });
 
-    const compiled = compile(space.compose('logger-demo', {
+    const compiled = compile(compose({
+      name: 'logger-demo',
+      spaces: [space],
       request: { token: required },
       response: { ok: required },
       stages: [tail],

@@ -18,7 +18,7 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/lib/shape.ts';
 import { createOpenAIChatCompletionsBody } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import {
-  gatewayCoreSpaces,
+  gatewayBodySpace,
   type GatewayCoreResponse,
   type GatewayServices,
   type InboundHttpRequest,
@@ -36,6 +36,7 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   carryResources,
+  compose,
   createHostScope,
   createStream,
   defineTerminal,
@@ -62,11 +63,13 @@ import type {
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
   createDecodeProtocolResponseStage,
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type HttpResponseBody,
   type HttpResponseHead,
@@ -123,7 +126,9 @@ const seedUpstream = async (
 };
 
 const stubUnreachableAnthropicBody = (): ChatBodyPipeline<'anthropicMessages'> =>
-  gatewayCoreSpaces.anthropicMessages.compose('test:stub-peer:anthropicMessages', {
+  compose({
+    name: 'test:stub-peer:anthropicMessages',
+    spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessages],
     request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -142,7 +147,9 @@ const stubUnreachableAnthropicBody = (): ChatBodyPipeline<'anthropicMessages'> =
   });
 
 const stubUnreachableOpenAIChatBody = (): ChatBodyPipeline<'openaiChatCompletions'> =>
-  gatewayCoreSpaces.openaiChatCompletions.compose('test:stub-peer:openaiChatCompletions', {
+  compose({
+    name: 'test:stub-peer:openaiChatCompletions',
+    spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -161,7 +168,9 @@ const stubUnreachableOpenAIChatBody = (): ChatBodyPipeline<'openaiChatCompletion
   });
 
 const stubUnreachableOpenAIResponsesBody = (): ChatBodyPipeline<'openaiResponses'> =>
-  gatewayCoreSpaces.openaiResponses.compose('test:stub-peer:openaiResponses', {
+  compose({
+    name: 'test:stub-peer:openaiResponses',
+    spaces: [gatewayBodySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -232,7 +241,9 @@ const upstreamStagePipelines = {
       scope: StageScope<UpstreamServices>,
     ) => Promise<UpstreamPipelineResponse<'geminiGenerateContent'>>,
   ): UpstreamPipeline<'geminiGenerateContent', UpstreamServices> =>
-    upstreamOpSpaces.geminiGenerateContent.compose('test:upstream:geminiGenerateContent', {
+    compose({
+      name: 'test:upstream:geminiGenerateContent',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.geminiGenerateContent],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [makeStandardUpstreamTerminal('geminiGenerateContent', handler)],
@@ -243,7 +254,9 @@ const upstreamStagePipelines = {
       scope: StageScope<UpstreamServices>,
     ) => Promise<UpstreamPipelineResponse<'geminiGenerateContentCountTokens'>>,
   ): UpstreamPipeline<'geminiGenerateContentCountTokens', UpstreamServices> =>
-    upstreamOpSpaces.geminiGenerateContentCountTokens.compose('test:upstream:geminiGenerateContentCountTokens', {
+    compose({
+      name: 'test:upstream:geminiGenerateContentCountTokens',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [makeStandardUpstreamTerminal('geminiGenerateContentCountTokens', handler)],
@@ -254,7 +267,9 @@ const upstreamStagePipelines = {
       scope: StageScope<UpstreamServices>,
     ) => Promise<UpstreamPipelineResponse<'openaiChatCompletions'>>,
   ): UpstreamPipeline<'openaiChatCompletions', UpstreamServices> =>
-    upstreamOpSpaces.openaiChatCompletions.compose('test:upstream:openaiChatCompletions', {
+    compose({
+      name: 'test:upstream:openaiChatCompletions',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiChatCompletions],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [makeStandardUpstreamTerminal('openaiChatCompletions', handler)],
@@ -265,7 +280,9 @@ const upstreamStagePipelines = {
       scope: StageScope<UpstreamServices>,
     ) => Promise<UpstreamPipelineResponse<'anthropicMessagesCountTokens'>>,
   ): UpstreamPipeline<'anthropicMessagesCountTokens', UpstreamServices> =>
-    upstreamOpSpaces.anthropicMessagesCountTokens.compose('test:upstream:anthropicMessagesCountTokens', {
+    compose({
+      name: 'test:upstream:anthropicMessagesCountTokens',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -544,9 +561,10 @@ describe('chat/gemini-generate-content pipeline', () => {
       makeTestUpstreamModel({ id: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } }),
     ]);
 
-    const geminiSpace = upstreamOpSpaces.geminiGenerateContent;
     const rpcErrorPlugin = makePlugin('custom', {
-      geminiGenerateContent: geminiSpace.compose('test:upstream:gemini-rpc-array-error', {
+      geminiGenerateContent: compose({
+        name: 'test:upstream:gemini-rpc-array-error',
+        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.geminiGenerateContent],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [

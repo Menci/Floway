@@ -1,7 +1,7 @@
-import type { GatewayServices } from '../../../../common/space.ts';
+import type { GatewayServices } from '../../../../common/index.ts';
 import { createOpenAIResponsesResponseId } from '../../lib/items.ts';
 import {
-  prepareSessionInput,
+  resolveSessionInput,
   wrapOpenAIResponsesSessionOutputStream,
 } from '../../lib/session.ts';
 import {
@@ -21,7 +21,7 @@ import type {
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
-export const openaiResponsesWebSocketSessionStage = defineStep({
+export const manageOpenAIResponsesWebSocketSessionStage = defineStep({
   name: 'gateway:openai-responses-websocket:manage-session',
   services: service<GatewayServices>(),
   request: {
@@ -54,20 +54,20 @@ export const openaiResponsesWebSocketSessionStage = defineStep({
       ...rest
     } = req;
     const originalPayload = req.payload;
-    const prepared = await prepareSessionInput(originalPayload, scope.services, wsSessionId);
-    if (!prepared.ok) {
-      return prepared.outcome;
+    const resolved = await resolveSessionInput(originalPayload, scope.services, wsSessionId);
+    if (!resolved.ok) {
+      return resolved.outcome;
     }
 
     const res = await scope.next({
       ...rest,
-      payload: prepared.prepared.hydratedPayload,
+      payload: resolved.session.hydratedPayload,
     });
     if (!res.response.ok) return res;
 
     const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
-      store: prepared.prepared.store,
-      wsSession: prepared.prepared.wsSession,
+      store: resolved.session.store,
+      wsSession: resolved.session.wsSession,
       responseId: wsResponseId ?? createOpenAIResponsesResponseId(),
       originalRequest: originalPayload,
       createdAt: Math.floor(scope.services.startedAt / 1000),

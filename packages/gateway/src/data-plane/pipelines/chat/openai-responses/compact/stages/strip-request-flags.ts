@@ -2,7 +2,7 @@ import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 // Strip gateway-only `store` and `stream` before native compact dispatch.
-export const stripCompactRequestFlagsStage = defineStep({
+export const stripOpenAIResponsesCompactRequestFlagsStage = defineStep({
   name: 'gateway:openai-responses-compact:strip-request-flags',
   request: {
     needs: {

@@ -13,6 +13,7 @@ export {
   applyRulesToAnthropicMessages,
   applyRulesToGeminiGenerateContent,
   applyRulesToOpenAIChatCompletions,
+  applyRulesToOpenAIResponses,
 } from './lib/alias-rules.ts';
 export {
   collectStream,
@@ -29,6 +30,7 @@ export {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
+  chatAttemptTargetsSpaces,
   chatBodyResponseSlots,
   chatTranslatedResponseEdge,
   type ChatBodyDeps,
@@ -43,6 +45,7 @@ export { enterChatBodyStage } from './stages/enter-body.ts';
 export { createResolveAffinityStage } from './stages/resolve-affinity.ts';
 export {
   serializeAnthropicMessagesStream,
+  serializeOpenAIResponsesStream,
   shouldSerializeStreamItems,
 } from './lib/stream-compatibility.ts';
 export { chatTargetPicker } from './lib/target-picker.ts';

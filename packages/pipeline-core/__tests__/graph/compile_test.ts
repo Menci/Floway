@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   carryResources,
   compile,
+  compose,
   createHostScope,
   defineBranch,
   defineSpace,
@@ -24,7 +25,7 @@ import type {
 } from '../../src/index.ts';
 
 describe('Floway pipeline static typing, composition, and whole-graph compilation', () => {
-  it('enforces marker derivation, exact key checks, phantom passthrough brands, variance, invariant CompiledPipeline, and extended-space stage composition', async () => {
+  it('enforces marker derivation, exact key checks, phantom passthrough brands, variance, invariant CompiledPipeline, and multi-space stage composition', async () => {
     interface BaseReq {
       base: string;
       opt?: number;
@@ -85,9 +86,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     void _badWidenCompiled;
     void _badNarrowCompiled;
 
-    // Extended-space stage composition across `Space.extend()`.
+    // Multi-space stage composition across disjoint Space tokens.
     const baseSpace = defineSpace<BaseReq, BaseRes, BaseServices>();
-    const extSpace = baseSpace.extend<{ added: boolean }, { extOut: boolean }, ExtServices>();
+    const extraSpace = defineSpace<{ added: boolean }, { extOut: boolean }, { extSvc: number }>();
 
     // ExactKeySpec rejects unknown keys at compose; Step, Tail, and unbound Branch remain disjoint;
     // phantom passthrough brands detect dropped open-set carriers at compile time.
@@ -106,29 +107,49 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         execute: async (req, scope) => await scope.to.go(req),
       });
 
-      baseSpace.compose('typo-request', {
+      compose({
+        name: 'typo-request',
+        spaces: [baseSpace],
         // @ts-expect-error `typoReq` is absent from BaseReq
         request: { base: required, typoReq: optional },
         response: { out: required },
         stages: [validTail],
       });
-      baseSpace.compose('typo-response', {
+      compose({
+        name: 'typo-response',
+        spaces: [baseSpace],
         request: { base: required },
         // @ts-expect-error `typoRes` is absent from BaseRes
         response: { out: required, typoRes: optional },
         stages: [validTail],
       });
-      baseSpace.compose('unbound-branch', {
+      compose({
+        name: 'unbound-branch',
+        spaces: [baseSpace],
         request: { base: required },
         response: { out: required },
         // @ts-expect-error unbound branch must be bound with .to(targets) before compose
         stages: [unboundBranch],
       });
-      baseSpace.compose('empty-stages', {
+      compose({
+        name: 'empty-stages',
+        spaces: [baseSpace],
         request: { base: required },
         response: { out: required },
         // @ts-expect-error stages must end with a Tail
         stages: [],
+      });
+      compose({
+        name: 'empty-spaces',
+        // @ts-expect-error spaces must contain at least one Space
+        spaces: [],
+        request: {},
+        response: {},
+        stages: [defineTerminal({
+          name: 'empty-tail',
+          response: {},
+          execute: async () => ({}),
+        })],
       });
 
       // Phantom passthrough brands detect dropped open-set carriers on step and branch.
@@ -198,6 +219,17 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     });
     void _badReverseStage;
 
+    const extraOnlyStage = defineStep({
+      name: 'extra-tagger',
+      services: service<{ extSvc: number }>(),
+      request: { needs: { added: required<boolean>() } },
+      response: { needs: { extOut: required<boolean>() }, provides: { extOut: required<boolean>() } },
+      execute: async (req, scope) => {
+        const res = await scope.next(req);
+        return { ...res, extOut: res.extOut && scope.services.extSvc > 0 };
+      },
+    });
+
     const extTail = defineTerminal({
       name: 'ext-end',
       services: service<ExtServices>(),
@@ -209,13 +241,23 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       }),
     });
 
-    const extCompiled = compile(extSpace.compose('ext-demo', {
+    const extCompiled = compile(compose({
+      name: 'multi-space-demo',
+      spaces: [baseSpace, extraSpace],
       request: { base: required, added: required },
       response: { out: required, extOut: required },
-      stages: [baseStage, extTail],
+      stages: [baseStage, extraOnlyStage, extTail],
     }));
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const _checkMultiSpaceServices = (h: typeof host): void => {
+      // @ts-expect-error composed pipeline intersects Services across all spaces (`extSvc` is required)
+      void h.run(extCompiled, { base: 'hi', added: true }, { baseSvc: 'B' });
+      // @ts-expect-error composed pipeline intersects Services across all spaces (`baseSvc` is required)
+      void h.run(extCompiled, { base: 'hi', added: true }, { extSvc: 7 });
+    };
+    void _checkMultiSpaceServices;
+
     const call = host.run(extCompiled, { base: 'hi', added: true }, { baseSvc: 'B', extSvc: 7 });
     const res = await call;
     host.cancel(call);
@@ -224,7 +266,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     expect(res).toEqual({ out: 'hi:B:7!', extOut: true });
   });
 
-  it('enforces Space.extend disjointness, directional slice soundness on narrowed keys, exactOptionalPropertyTypes writes, slot/service marker validation, and foreign key rejection at compose', async () => {
+  it('enforces multi-space disjointness, service intersection, directional slice soundness on narrowed keys, exactOptionalPropertyTypes writes, slot/service marker validation, and foreign key rejection at compose', async () => {
     interface BaseReq {
       url: string;
       opt?: number;
@@ -237,7 +279,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     }
 
     const baseSpace = defineSpace<BaseReq, BaseRes, BaseSvc>();
-    const extendedSpace = baseSpace.extend<{ traceId: string }, { durationMs: number }, BaseSvc & { metrics: boolean }>();
+    const traceSpace = defineSpace<{ traceId: string }, { durationMs: number }, { metrics: boolean }>();
 
     const narrowedSpace = defineSpace<
       { url: 'https://only.example'; opt?: number },
@@ -303,7 +345,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     });
 
     // Valid narrowed reads and exact writes compile and execute cleanly.
-    const narrowCompiled = compile(narrowedSpace.compose('narrow-valid', {
+    const narrowCompiled = compile(compose({
+      name: 'narrow-valid',
+      spaces: [narrowedSpace],
       request: { url: required, opt: optional },
       response: { outcome: required },
       stages: [readWideUrl, writeExactNarrowUrl, writeExactOpt, readWideOutcome, narrowTail],
@@ -333,7 +377,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       execute: async (req, scope) => await scope.next(req),
     })).toThrow(/Invalid services marker in step "bare-service-runtime"\.services; call service<S>\(\)/);
 
-    expect(() => baseSpace.compose('called-slot-in-compose', {
+    expect(() => compose({
+      name: 'called-slot-in-compose',
+      spaces: [baseSpace],
       request: { url: required<string>() as unknown as typeof required },
       response: { status: required },
       stages: [defineTerminal({
@@ -344,18 +390,25 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       })],
     })).toThrow(/Invalid presence marker for key "url"/);
 
-    // Static space-extension, directional slice, and marker checks.
+    // Static multi-space composition, directional slice, and marker checks.
     const _sliceSoundnessStatic = (): void => {
-      // Space.extend rejects overlapping request keys, overlapping response keys, and incompatible services.
-      // @ts-expect-error overlapping request key `url` is rejected by Space.extend
-      baseSpace.extend<{ url: string }>();
-      // @ts-expect-error overlapping request key `opt` with changed type is rejected by Space.extend
-      baseSpace.extend<{ opt: string }>();
-      // @ts-expect-error overlapping response key `status` is rejected by Space.extend
-      baseSpace.extend<Record<never, never>, { status: string }>();
-      // @ts-expect-error service extension must be assignable to BaseSvc
-      baseSpace.extend<Record<never, never>, Record<never, never>, { other: number }>();
-
+      const baseTail = defineTerminal({
+        name: 'base-tail',
+        request: { url: required<string>() },
+        response: { status: required<number>() },
+        execute: async () => ({ status: 200 }),
+      });
+      const noStatusTail = defineTerminal({
+        name: 'no-status-tail',
+        request: { url: required<string>() },
+        response: {},
+        execute: async () => ({}),
+      });
+      const metricsOnlyStep = defineStep({
+        name: 'metrics-only-step',
+        services: service<{ metrics: boolean }>(),
+        execute: async (req, scope) => await scope.next(req),
+      });
       const extTail = defineTerminal({
         name: 'ext-tail',
         services: service<BaseSvc & { metrics: boolean }>(),
@@ -363,34 +416,147 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         response: { status: required<number>(), durationMs: required<number>() },
         execute: async () => ({ status: 200, durationMs: 5 }),
       });
-      extendedSpace.compose('extended-valid', {
+
+      // Disjoint multi-space composition merges Req/Res and intersects Services across spaces.
+      compose({
+        name: 'multi-space-valid',
+        spaces: [baseSpace, traceSpace],
         request: { url: required, traceId: required },
         response: { status: required, durationMs: required },
-        stages: [readWideUrl, extTail],
+        stages: [readWideUrl, metricsOnlyStep, extTail],
+      });
+
+      // Overlapping request or response keys across composed spaces fail at compose.
+      const dupReqSameSpace = defineSpace<{ url: string }>();
+      const dupReqDiffSpace = defineSpace<{ opt: string }>();
+      const dupResSameSpace = defineSpace<Record<never, never>, { status: number }>();
+      const dupResDiffSpace = defineSpace<Record<never, never>, { status: string }>();
+
+      compose({
+        name: 'dup-req-same',
+        // @ts-expect-error overlapping request key `url` across composed spaces
+        spaces: [baseSpace, dupReqSameSpace],
+        request: { url: required },
+        response: { status: required },
+        stages: [baseTail],
+      });
+      compose({
+        name: 'dup-req-diff',
+        // @ts-expect-error overlapping request key `opt` with changed type across composed spaces
+        spaces: [baseSpace, dupReqDiffSpace],
+        request: { url: required },
+        response: { status: required },
+        stages: [baseTail],
+      });
+      compose({
+        name: 'dup-req-non-adjacent',
+        // @ts-expect-error pairwise request key overlap across non-adjacent spaces
+        spaces: [baseSpace, traceSpace, dupReqSameSpace],
+        request: { url: required, traceId: required },
+        response: { status: required, durationMs: required },
+        stages: [extTail],
+      });
+      compose({
+        name: 'dup-res-same',
+        // @ts-expect-error overlapping response key `status` across composed spaces
+        spaces: [baseSpace, dupResSameSpace],
+        request: { url: required },
+        response: { status: required },
+        stages: [baseTail],
+      });
+      compose({
+        name: 'dup-res-diff',
+        // @ts-expect-error overlapping response key `status` with changed type across composed spaces
+        spaces: [baseSpace, dupResDiffSpace],
+        request: { url: required },
+        response: {},
+        stages: [noStatusTail],
+      });
+      compose({
+        name: 'dup-res-non-adjacent',
+        // @ts-expect-error pairwise response key overlap across non-adjacent spaces
+        spaces: [baseSpace, traceSpace, dupResSameSpace],
+        request: { url: required, traceId: required },
+        response: { status: required, durationMs: required },
+        stages: [extTail],
+      });
+
+      // Stage requiring a service not provided by any composed space fails at compose.
+      const missingSvcStep = defineStep({
+        name: 'missing-svc-step',
+        services: service<{ cache: string }>(),
+        execute: async (req, scope) => await scope.next(req),
+      });
+      const missingSvcTail = defineTerminal({
+        name: 'missing-svc-tail',
+        services: service<BaseSvc & { metrics: boolean; cache: string }>(),
+        request: { url: required<string>(), traceId: required<string>() },
+        response: { status: required<number>(), durationMs: required<number>() },
+        execute: async () => ({ status: 200, durationMs: 5 }),
+      });
+      compose({
+        name: 'single-space-missing-svc',
+        spaces: [baseSpace],
+        request: { url: required },
+        response: { status: required },
+        // @ts-expect-error service `metrics` is not provided by baseSpace alone
+        stages: [metricsOnlyStep, baseTail],
+      });
+      compose({
+        name: 'multi-space-missing-svc-step',
+        spaces: [baseSpace, traceSpace],
+        request: { url: required, traceId: required },
+        response: { status: required, durationMs: required },
+        // @ts-expect-error service `cache` is not provided by any composed space
+        stages: [missingSvcStep, extTail],
+      });
+      compose({
+        name: 'multi-space-missing-svc-tail',
+        spaces: [baseSpace, traceSpace],
+        request: { url: required, traceId: required },
+        response: { status: required, durationMs: required },
+        // @ts-expect-error service `cache` is not provided by any composed space
+        stages: [missingSvcTail],
       });
 
       // Writing wider string into narrowed space keys fails at compose.
-      narrowedSpace.compose('narrow-write-req-fail', {
+      compose({
+        name: 'narrow-write-req-fail',
+        spaces: [narrowedSpace],
         request: { url: required },
         response: { outcome: required },
         // @ts-expect-error `string` write exceeds narrowed `url: 'https://only.example'`
         stages: [writeWideUrl, narrowTail],
       });
-      narrowedSpace.compose('narrow-write-res-fail', {
+      compose({
+        name: 'narrow-write-res-fail',
+        spaces: [narrowedSpace],
         request: { url: required },
         response: { outcome: required },
         // @ts-expect-error `string` write exceeds narrowed `outcome: 'fixed'`
         stages: [writeWideOutcome, narrowTail],
       });
 
-      // Exact optional property writes reject `number | undefined` into `opt?: number`.
-      narrowedSpace.compose('exact-opt-undefined-optional-fail', {
+      // Exact optional property writes reject `number | undefined` into `opt?: number` (both single-space and multi-space).
+      compose({
+        name: 'exact-opt-undefined-optional-fail',
+        spaces: [narrowedSpace],
         request: { url: required, opt: optional },
         response: { outcome: required },
         // @ts-expect-error `number | undefined` violates exact optional property `opt?: number`
         stages: [writeUndefinedOptional, narrowTail],
       });
-      narrowedSpace.compose('exact-opt-undefined-required-fail', {
+      compose({
+        name: 'exact-opt-undefined-multi-space-fail',
+        spaces: [baseSpace, traceSpace],
+        request: { url: required, opt: optional, traceId: required },
+        response: { status: required, durationMs: required },
+        // @ts-expect-error `number | undefined` violates exact optional property `opt?: number` across merged spaces
+        stages: [writeUndefinedOptional, extTail],
+      });
+      compose({
+        name: 'exact-opt-undefined-required-fail',
+        spaces: [narrowedSpace],
         request: { url: required, opt: optional },
         response: { outcome: required },
         // @ts-expect-error `number | undefined` violates exact optional property `opt?: number`
@@ -419,12 +585,6 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       });
 
       // Omitting `<T>` on `required()` / `optional()` or `<S>` on `service()` produces MissingTypeArg and fails at compose.
-      const baseTail = defineTerminal({
-        name: 'base-tail',
-        request: { url: required<string>() },
-        response: { status: required<number>() },
-        execute: async () => ({ status: 200 }),
-      });
       const missingReqRead = defineStep({
         name: 'missing-req-read',
         request: { needs: { url: required() } },
@@ -446,25 +606,33 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         execute: async (req, scope) => await scope.next(req),
       });
 
-      baseSpace.compose('missing-req-read-compose', {
+      compose({
+        name: 'missing-req-read-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error MissingTypeArg from `required()` fails at compose
         stages: [missingReqRead, baseTail],
       });
-      baseSpace.compose('missing-req-write-compose', {
+      compose({
+        name: 'missing-req-write-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error MissingTypeArg from `required()` write fails at compose
         stages: [missingReqWrite, baseTail],
       });
-      baseSpace.compose('missing-opt-arg-compose', {
+      compose({
+        name: 'missing-opt-arg-compose',
+        spaces: [baseSpace],
         request: { url: required, opt: optional },
         response: { status: required },
         // @ts-expect-error MissingTypeArg from `optional()` fails at compose
         stages: [missingOptArg, baseTail],
       });
-      baseSpace.compose('missing-svc-arg-compose', {
+      compose({
+        name: 'missing-svc-arg-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error MissingTypeArg from `service()` fails at compose
@@ -520,55 +688,81 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         execute: async () => ({ ghostRes: 'x' }),
       });
 
-      baseSpace.compose('foreign-read-compose', {
+      compose({
+        name: 'multi-space-foreign-read-compose',
+        spaces: [baseSpace, traceSpace],
+        request: { url: required, traceId: required },
+        response: { status: required, durationMs: required },
+        // @ts-expect-error foreign read key `ghost` is absent from all composed spaces
+        stages: [foreignReadStep, extTail],
+      });
+      compose({
+        name: 'foreign-read-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign read key `ghost` is absent from BaseReq
         stages: [foreignReadStep, baseTail],
       });
-      baseSpace.compose('foreign-write-compose', {
+      compose({
+        name: 'foreign-write-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign write key `ghost` is absent from BaseReq
         stages: [foreignWriteStep, baseTail],
       });
-      baseSpace.compose('foreign-consume-compose', {
+      compose({
+        name: 'foreign-consume-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign consumed key `ghost` is absent from BaseReq
         stages: [foreignConsumeStep, baseTail],
       });
-      baseSpace.compose('foreign-res-read-compose', {
+      compose({
+        name: 'foreign-res-read-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign response read key `ghostRes` is absent from BaseRes
         stages: [foreignResReadStep, baseTail],
       });
-      baseSpace.compose('foreign-res-write-compose', {
+      compose({
+        name: 'foreign-res-write-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign response write key `ghostRes` is absent from BaseRes
         stages: [foreignResWriteStep, baseTail],
       });
-      baseSpace.compose('foreign-res-consume-compose', {
+      compose({
+        name: 'foreign-res-consume-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign response consumed key `ghostRes` is absent from BaseRes
         stages: [foreignResConsumeStep, baseTail],
       });
-      baseSpace.compose('foreign-short-circuit-compose', {
+      compose({
+        name: 'foreign-short-circuit-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign shortCircuit key `ghostRes` is absent from BaseRes
         stages: [foreignShortCircuitStep, baseTail],
       });
-      baseSpace.compose('foreign-req-tail-compose', {
+      compose({
+        name: 'foreign-req-tail-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign terminal request key `ghost` is absent from BaseReq
         stages: [foreignReqTail],
       });
-      baseSpace.compose('foreign-res-tail-compose', {
+      compose({
+        name: 'foreign-res-tail-compose',
+        spaces: [baseSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error foreign terminal response key `ghostRes` is absent from BaseRes
@@ -597,7 +791,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         response: { status: required<boolean>() },
         execute: async () => ({ status: true }),
       });
-      boolStatusSpace.compose('disjoint-res-write-collision', {
+      compose({
+        name: 'disjoint-res-write-collision',
+        spaces: [boolStatusSpace],
         request: { url: required },
         response: { status: required },
         // @ts-expect-error disjoint `number | string` response writes are incompatible with `boolean`
@@ -642,26 +838,65 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       execute: async (req, scope) => await scope.next({ ...req, raw: String(req.parsed) }),
     });
 
-    // Empty pipeline name and unbound branch rejected structurally at compose.
-    expect(() => space.compose('   ', {
+    // Empty pipeline name, invalid/duplicate/empty spaces, and unbound branch rejected structurally at compose.
+    expect(() => compose({
+      name: '   ',
+      spaces: [space],
       request: {},
       response: { http: required, outcome: required },
       stages: [readRawAgain],
     })).toThrow(/non-empty pipeline name/);
+
+    expect(() => compose({
+      name: 'empty-spaces',
+      spaces: [] as unknown as readonly [typeof space],
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [readRawAgain],
+    })).toThrow(/Pipeline "empty-spaces" spaces must be a non-empty array of Space tokens/);
+
+    const emptyToken = defineSpace();
+    expect(() => compose({
+      name: 'non-space-entry',
+      spaces: [space, {} as unknown as typeof emptyToken],
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [readRawAgain],
+    })).toThrow(/Pipeline "non-space-entry" spaces\[1\] is not a valid Space created by defineSpace/);
+
+    expect(() => compose({
+      name: 'duplicate-space',
+      spaces: [space, space] as unknown as readonly [typeof space],
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [readRawAgain],
+    })).toThrow(/Pipeline "duplicate-space" passes the same Space more than once in spaces/);
+
+    expect(() => compose({
+      name: 'duplicate-empty-space',
+      spaces: [space, emptyToken, emptyToken],
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [readRawAgain],
+    })).toThrow(/Pipeline "duplicate-empty-space" passes the same Space more than once in spaces/);
 
     const unbound = defineBranch({
       name: 'unbound-at-runtime',
       to: { go: { response: { needs: { http: required<number>(), outcome: required<string>() } } } },
       execute: async (req, scope) => await scope.to.go(req),
     });
-    expect(() => space.compose('missing-to', {
+    expect(() => compose({
+      name: 'missing-to',
+      spaces: [space],
       request: {},
       response: { http: required, outcome: required },
       stages: [unbound as unknown as typeof readRawAgain],
     })).toThrow(/must be bound with \.to\(targets\)/);
 
     // Consumed key needed again throws synchronously at compile, citing pipeline name.
-    expect(() => compile(space.compose('bad-consume-order', {
+    expect(() => compile(compose({
+      name: 'bad-consume-order',
+      spaces: [space],
       request: { raw: required },
       response: { http: required, outcome: required },
       stages: [consumeRaw, readRawAgain],
@@ -673,7 +908,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       request: { consumes: ['optHint'] },
       execute: async (req, scope) => await scope.next(req),
     });
-    expect(() => compile(space.compose('unavailable-req-consume', {
+    expect(() => compile(compose({
+      name: 'unavailable-req-consume',
+      spaces: [space],
       request: {},
       response: { http: required, outcome: required },
       stages: [consumeUnavailableReq, readRawAgain],
@@ -684,7 +921,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       response: { consumes: ['temp'] },
       execute: async (req, scope) => await scope.next(req),
     });
-    expect(() => compile(space.compose('unavailable-res-consume', {
+    expect(() => compile(compose({
+      name: 'unavailable-res-consume',
+      spaces: [space],
       request: {},
       response: { http: required, outcome: required },
       stages: [consumeUnavailableRes, readRawAgain],
@@ -713,19 +952,25 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       response: { http: required<number>(), outcome: required<string>(), model: optional<string>() },
       execute: async () => ({ http: 200, outcome: 'ok' }),
     });
-    expect(() => compile(space.compose('optional-res-consume-ok', {
+    expect(() => compile(compose({
+      name: 'optional-res-consume-ok',
+      spaces: [space],
       request: {},
       response: { http: required, outcome: required },
       stages: [consumeOptionalModel, innerShortCircuit, tailWithOptionalModel],
     }))).not.toThrow();
-    expect(() => compile(space.compose('optional-res-double-consume', {
+    expect(() => compile(compose({
+      name: 'optional-res-double-consume',
+      spaces: [space],
       request: {},
       response: { http: required, outcome: required },
       stages: [consumeOptionalModel, consumeOptionalModel, tailWithOptionalModel],
     }))).toThrow(/consumed and not re-provided/);
 
     // Re-provided before later need succeeds.
-    expect(() => compile(space.compose('reprovided', {
+    expect(() => compile(compose({
+      name: 'reprovided',
+      spaces: [space],
       request: { raw: required },
       response: { http: required, outcome: required },
       stages: [consumeRaw, reprovideRaw, readRawAgain],
@@ -738,7 +983,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       response: { http: required<number>(), outcome: required<string>() },
       execute: async () => ({ http: 200, outcome: 'ok' }),
     });
-    expect(() => compile(space.compose('missing-parsed', {
+    expect(() => compile(compose({
+      name: 'missing-parsed',
+      spaces: [space],
       request: { raw: required },
       response: { http: required, outcome: required },
       stages: [needsParsed],
@@ -751,7 +998,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       shortCircuit: { http: required<number>(), outcome: required<string>() },
       execute: async (req, scope) => await scope.next(req),
     });
-    expect(() => compile(space.compose('unified-upstream', {
+    expect(() => compile(compose({
+      name: 'unified-upstream',
+      spaces: [space],
       request: { headers: required, parsed: required },
       response: { http: required, outcome: required, model: optional },
       stages: [authRetry, needsParsed],
@@ -776,14 +1025,18 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       response: { http: required<number>(), outcome: required<string>(), temp: required<number>() },
       execute: async () => ({ http: 200, outcome: 'ok', temp: 1 }),
     });
-    expect(() => compile(space.compose('missing-temp-arm', {
+    expect(() => compile(compose({
+      name: 'missing-temp-arm',
+      spaces: [space],
       request: {},
       response: { http: required, outcome: required },
       stages: [outerNeedsTemp, innerMissingTemp, tailWithTemp],
     }))).toThrow(/Pipeline "missing-temp-arm".*requires response key "temp"/);
 
     // Undeclared response key escaping to pipeline response throws synchronously at compile.
-    expect(() => compile(space.compose('escaping-temp', {
+    expect(() => compile(compose({
+      name: 'escaping-temp',
+      spaces: [space],
       request: {},
       response: { http: required, outcome: required },
       stages: [tailWithTemp],
@@ -828,19 +1081,25 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       execute: async (req, scope) => await scope.to.toA({ ...req, hops: req.hops - 1 }),
     });
 
-    const finishPipe = space.compose('finish', {
+    const finishPipe = compose({
+      name: 'finish',
+      spaces: [space],
       request: { hops: required },
       response: { result: required },
       stages: [finish],
     });
 
-    const pipeA: Pipeline<{ hops: number }, { result: string }, unknown> = space.compose('pipe-a', {
+    const pipeA: Pipeline<{ hops: number }, { result: string }, unknown> = compose({
+      name: 'pipe-a',
+      spaces: [space],
       request: { hops: required },
       response: { result: required },
       stages: [bounceA.to({ toB: () => pipeB, done: finishPipe })],
     });
 
-    const pipeB: Pipeline<{ hops: number }, { result: string }, unknown> = space.compose('pipe-b', {
+    const pipeB: Pipeline<{ hops: number }, { result: string }, unknown> = compose({
+      name: 'pipe-b',
+      spaces: [space],
       request: { hops: required },
       response: { result: required },
       stages: [bounceB.to({ toA: () => pipeA })],
@@ -869,12 +1128,16 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       },
     });
 
-    const emptyCompiled = compile(space.compose('dynamic-empty', {
+    const emptyCompiled = compile(compose({
+      name: 'dynamic-empty',
+      spaces: [space],
       request: { provider: required, hops: required },
       response: { result: required },
       stages: [router.to({})],
     }));
-    const populatedCompiled = compile(space.compose('dynamic-populated', {
+    const populatedCompiled = compile(compose({
+      name: 'dynamic-populated',
+      spaces: [space],
       request: { provider: required, hops: required },
       response: { result: required },
       stages: [router.to({ alpha: finishPipe })],
@@ -894,7 +1157,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const outerSpace = defineSpace<{ x: number; shadow: number }, { observedShadow: string; ok: boolean }>();
     const innerSpace = defineSpace<{ x: number; shadow: string }, { observedShadow: string; ok: boolean }>();
 
-    const leafWithOptionalShadow = innerSpace.compose('leaf-opt-shadow', {
+    const leafWithOptionalShadow = compose({
+      name: 'leaf-opt-shadow',
+      spaces: [innerSpace],
       request: { x: required, shadow: optional },
       response: { observedShadow: required, ok: required },
       stages: [defineTerminal({
@@ -915,7 +1180,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       execute: async (req, scope) => await scope.to.next(req),
     });
 
-    const middleOmitsShadow = innerSpace.compose('middle-omits-shadow', {
+    const middleOmitsShadow = compose({
+      name: 'middle-omits-shadow',
+      spaces: [innerSpace],
       request: { x: required },
       response: { observedShadow: required, ok: required },
       stages: [innerForward.to({ next: leafWithOptionalShadow })],
@@ -934,7 +1201,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
 
     // Outer carries `shadow: number`; middle omits `shadow`; leaf declares `shadow?: string`.
     // Boundary projection drops `shadow` entering middle, so leaf observes `shadow` as absent.
-    const compiled = compile(outerSpace.compose('outer-projected', {
+    const compiled = compile(compose({
+      name: 'outer-projected',
+      spaces: [outerSpace],
       request: { x: required, shadow: required },
       response: { observedShadow: required, ok: required },
       stages: [outerForward.to({ next: middleOmitsShadow })],
@@ -965,7 +1234,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     }
 
     const callerSpace = defineSpace<CallerReq, CallerRes>();
-    const callerWithTargetRes = callerSpace.extend<Record<never, never>, { targetResCarrier: TargetCarrier }>();
+    const targetResSpace = defineSpace<Record<never, never>, { targetResCarrier: TargetCarrier }>();
 
     // Target space reuses BOTH key names `passCarrier` and `payload` with completely different shapes.
     const targetSpace = defineSpace<
@@ -978,7 +1247,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     let disposedPayload = false;
     let reachedPostSubCallCancel = false;
 
-    const targetPassingPipe = targetSpace.compose('target-passing-pipe', {
+    const targetPassingPipe = compose({
+      name: 'target-passing-pipe',
+      spaces: [targetSpace],
       request: { payload: required },
       response: { outcome: required, targetResCarrier: required },
       stages: [defineTerminal({
@@ -1031,14 +1302,18 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       },
     });
 
-    const passingCompiled = compile(callerWithTargetRes.compose('passing-outer', {
+    const passingCompiled = compile(compose({
+      name: 'passing-outer',
+      spaces: [callerSpace, targetResSpace],
       request: { payload: required, extra: required },
       response: { outcome: required, targetResCarrier: required },
       stages: [passingBridge.to({ toTarget: targetPassingPipe })],
     }));
 
     const runnerSpace = defineSpace<Record<never, never>, { text: string }>();
-    const runnerCompiled = compile(runnerSpace.compose('runner-passing', {
+    const runnerCompiled = compile(compose({
+      name: 'runner-passing',
+      spaces: [runnerSpace],
       request: {},
       response: { text: required },
       stages: [defineTerminal({
@@ -1080,13 +1355,17 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     // (b) Live resource in an outer key (`passCarrier`) omitted by target's `request` stays owned by
     // `passing-bridge`, which fails loudly on exit with unfulfilled resource custody and disposes it.
     let disposedPass = false;
-    const leakCompiled = compile(callerWithTargetRes.compose('leak-outer', {
+    const leakCompiled = compile(compose({
+      name: 'leak-outer',
+      spaces: [callerSpace, targetResSpace],
       request: { passCarrier: required, payload: required, extra: required },
       response: { outcome: required, targetResCarrier: required },
       stages: [passingBridge.to({ toTarget: targetPassingPipe })],
     }));
 
-    const leakRunnerCompiled = compile(runnerSpace.compose('runner-leak', {
+    const leakRunnerCompiled = compile(compose({
+      name: 'runner-leak',
+      spaces: [runnerSpace],
       request: {},
       response: { text: required },
       stages: [defineTerminal({
@@ -1152,7 +1431,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         execute: async (req, scope) => await scope.to.go(req),
       });
 
-      const rightReqRequiredShadow = rightSpace.compose('right-req', {
+      const rightReqRequiredShadow = compose({
+        name: 'right-req',
+        spaces: [rightSpace],
         request: { x: required, shadow: required },
         response: { ok: required },
         stages: [defineTerminal({
@@ -1163,7 +1444,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         })],
       });
 
-      const rightReqOptionalShadow = rightSpace.compose('right-opt', {
+      const rightReqOptionalShadow = compose({
+        name: 'right-opt',
+        spaces: [rightSpace],
         request: { x: required, shadow: optional },
         response: { ok: required },
         stages: [defineTerminal({
@@ -1174,7 +1457,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         })],
       });
 
-      const rightReqOnlyRight = rightSpace.compose('right-only-right', {
+      const rightReqOnlyRight = compose({
+        name: 'right-only-right',
+        spaces: [rightSpace],
         request: { x: required, onlyRight: required },
         response: { ok: required },
         stages: [defineTerminal({
@@ -1185,7 +1470,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         })],
       });
 
-      const rightResCollidingExtra = rightSpace.compose('right-extra', {
+      const rightResCollidingExtra = compose({
+        name: 'right-extra',
+        spaces: [rightSpace],
         request: { x: required },
         response: { ok: required, extra: required },
         stages: [defineTerminal({
@@ -1196,7 +1483,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         })],
       });
 
-      const rightResForeignKey = rightSpace.compose('right-foreign', {
+      const rightResForeignKey = compose({
+        name: 'right-foreign',
+        spaces: [rightSpace],
         request: { x: required },
         response: { ok: required, foreign: required },
         stages: [defineTerminal({
@@ -1207,35 +1496,45 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         })],
       });
 
-      leftSpace.compose('left-req-collision', {
+      compose({
+        name: 'left-req-collision',
+        spaces: [leftSpace],
         request: { x: required, shadow: required },
         response: { ok: required },
         // @ts-expect-error caller `shadow: number` is incompatible with target required `shadow: string`
         stages: [bridge.to({ go: rightReqRequiredShadow })],
       });
 
-      leftSpace.compose('left-opt-collision', {
+      compose({
+        name: 'left-opt-collision',
+        spaces: [leftSpace],
         request: { x: required, shadow: required },
         response: { ok: required },
         // @ts-expect-error caller `shadow: number` is incompatible with target optional `shadow?: string`
         stages: [bridge.to({ go: rightReqOptionalShadow })],
       });
 
-      leftSpace.compose('left-missing-target-req-key', {
+      compose({
+        name: 'left-missing-target-req-key',
+        spaces: [leftSpace],
         request: { x: required },
         response: { ok: required },
         // @ts-expect-error target required `onlyRight: boolean` is absent from leftSpace
         stages: [bridge.to({ go: rightReqOnlyRight })],
       });
 
-      leftSpace.compose('left-res-collision', {
+      compose({
+        name: 'left-res-collision',
+        spaces: [leftSpace],
         request: { x: required },
         response: { ok: required, extra: required },
         // @ts-expect-error target response `extra: number` is incompatible with caller `extra: string`
         stages: [bridge.to({ go: rightResCollidingExtra })],
       });
 
-      leftSpace.compose('left-foreign-collision', {
+      compose({
+        name: 'left-foreign-collision',
+        spaces: [leftSpace],
         request: { x: required },
         response: { ok: required },
         // @ts-expect-error target response `foreign: boolean` is absent from caller response space
@@ -1275,7 +1574,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       consumesRequiredXBranch.to({ go: rightReqRequiredShadow });
 
       // Incompatible target response vs edge response.needs fails at `.to()`.
-      const wrongResTarget = defineSpace<{ x: string }, { ok: string }>().compose('wrong-res-target', {
+      const wrongResTarget = compose({
+        name: 'wrong-res-target',
+        spaces: [defineSpace<{ x: string }, { ok: string }>()],
         request: { x: required },
         response: { ok: required },
         stages: [defineTerminal({
@@ -1298,7 +1599,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         },
         execute: async (req, scope) => await scope.to.a(req),
       });
-      const numExtraPipe = defineSpace<{ x: string }, { ok: boolean; extra: number }>().compose('num-extra', {
+      const numExtraPipe = compose({
+        name: 'num-extra',
+        spaces: [defineSpace<{ x: string }, { ok: boolean; extra: number }>()],
         request: { x: required },
         response: { ok: required, extra: required },
         stages: [defineTerminal({
@@ -1308,7 +1611,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
           execute: async () => ({ ok: true, extra: 1 }),
         })],
       });
-      const strExtraPipe = defineSpace<{ x: string }, { ok: boolean; extra: string }>().compose('str-extra', {
+      const strExtraPipe = compose({
+        name: 'str-extra',
+        spaces: [defineSpace<{ x: string }, { ok: boolean; extra: string }>()],
         request: { x: required },
         response: { ok: required, extra: required },
         stages: [defineTerminal({
@@ -1319,7 +1624,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         })],
       });
       const boolExtraSpace = defineSpace<{ x: string }, { ok: boolean; extra: boolean }>();
-      boolExtraSpace.compose('multi-edge-disjoint-bad', {
+      compose({
+        name: 'multi-edge-disjoint-bad',
+        spaces: [boolExtraSpace],
         request: { x: required },
         response: { ok: required, extra: required },
         // @ts-expect-error `number | string` target response `extra` cannot compose into `boolean`
@@ -1337,7 +1644,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         | Pipeline<{ x: string }, { ok: boolean; extra: number }, unknown>
         | Pipeline<{ x: string }, { ok: boolean; foreign: boolean }, unknown>
       >>;
-      leftSpace.compose('dynamic-union-bad', {
+      compose({
+        name: 'dynamic-union-bad',
+        spaces: [leftSpace],
         request: { x: required },
         response: { ok: required, extra: required },
         // @ts-expect-error union target arms carry colliding `extra: number` and foreign `foreign: boolean`

@@ -1,5 +1,5 @@
 import type { ChatGPTActiveAccount } from '../../../common/lib/codex-request.ts';
-import { prepareChatGPTResponsesRequest } from '../lib/prepare.ts';
+import { buildChatGPTResponsesHttpRequest } from '../lib/build-http-request.ts';
 import {
   defineStep,
   required,
@@ -7,12 +7,12 @@ import {
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import { UPSTREAM_OPS, type UpstreamModel } from '@floway-dev/upstream';
 
 // Pure synchronous `/codex/responses` wire projection from filtered hint
 // headers, account device identity, and canonical Responses payload.
-export const chatgptOpenAIResponsesPrepareRequestStage = defineStep({
-  name: 'chatgpt:openai-responses:prepare-request',
+export const chatgptOpenAIResponsesBuildHttpRequestStage = defineStep({
+  name: `chatgpt:${UPSTREAM_OPS.openaiResponses.slug}:build-http-request`,
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -28,7 +28,7 @@ export const chatgptOpenAIResponsesPrepareRequestStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const prepared = prepareChatGPTResponsesRequest({
+    const built = buildChatGPTResponsesHttpRequest({
       op: 'openaiResponses',
       payload: req.payload,
       headers: req['outbound.http.headers'],
@@ -37,10 +37,10 @@ export const chatgptOpenAIResponsesPrepareRequestStage = defineStep({
     });
     return await scope.next({
       ...req,
-      'outbound.http.url': prepared.url,
-      'outbound.http.method': 'POST',
-      'outbound.http.headers': prepared.headers,
-      'outbound.http.body': prepared.body,
+      'outbound.http.url': built.url,
+      'outbound.http.method': built.method,
+      'outbound.http.headers': built.headers,
+      'outbound.http.body': built.body,
     });
   },
 });

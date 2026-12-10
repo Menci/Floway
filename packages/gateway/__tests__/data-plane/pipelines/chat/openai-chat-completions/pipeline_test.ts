@@ -18,7 +18,7 @@ import {
   normalizeVendorQwenOutbound,
 } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import {
-  gatewayCoreSpaces,
+  gatewayBodySpace,
   type GatewayCoreResponse,
   type GatewayServices,
   type InboundHttpRequest,
@@ -35,6 +35,7 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   carryResources,
+  compose,
   createHostScope,
   createStream,
   defineTerminal,
@@ -57,11 +58,13 @@ import type {
   OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamOpMap,
@@ -115,7 +118,9 @@ const seedUpstream = async (
 };
 
 const stubUnreachableAnthropicBody = (): ChatBodyPipeline<'anthropicMessages'> =>
-  gatewayCoreSpaces.anthropicMessages.compose('test:stub-peer:anthropicMessages', {
+  compose({
+    name: 'test:stub-peer:anthropicMessages',
+    spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessages],
     request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -134,7 +139,9 @@ const stubUnreachableAnthropicBody = (): ChatBodyPipeline<'anthropicMessages'> =
   });
 
 const stubUnreachableGeminiBody = (): ChatBodyPipeline<'geminiGenerateContent'> =>
-  gatewayCoreSpaces.geminiGenerateContent.compose('test:stub-peer:geminiGenerateContent', {
+  compose({
+    name: 'test:stub-peer:geminiGenerateContent',
+    spaces: [gatewayBodySpace, protocolOpSpaces.geminiGenerateContent],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -153,7 +160,9 @@ const stubUnreachableGeminiBody = (): ChatBodyPipeline<'geminiGenerateContent'> 
   });
 
 const stubUnreachableOpenAIResponsesBody = (): ChatBodyPipeline<'openaiResponses'> =>
-  gatewayCoreSpaces.openaiResponses.compose('test:stub-peer:openaiResponses', {
+  compose({
+    name: 'test:stub-peer:openaiResponses',
+    spaces: [gatewayBodySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -194,7 +203,9 @@ const upstreamStagePipelines = {
       scope: StageScope<UpstreamServices>,
     ) => Promise<UpstreamPipelineResponse<'openaiChatCompletions'>>,
   ): UpstreamPipeline<'openaiChatCompletions', UpstreamServices> =>
-    upstreamOpSpaces.openaiChatCompletions.compose('test:upstream:openaiChatCompletions', {
+    compose({
+      name: 'test:upstream:openaiChatCompletions',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiChatCompletions],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -222,7 +233,9 @@ const upstreamStagePipelines = {
       scope: StageScope<UpstreamServices>,
     ) => Promise<UpstreamPipelineResponse<'anthropicMessages'>>,
   ): UpstreamPipeline<'anthropicMessages', UpstreamServices> =>
-    upstreamOpSpaces.anthropicMessages.compose('test:upstream:anthropicMessages', {
+    compose({
+      name: 'test:upstream:anthropicMessages',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.anthropicMessages],
       request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

@@ -1,32 +1,46 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesNormalizeBetaStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/normalize-beta.ts';
-import { ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesNormalizeBetaStage', () => {
   test('filters unsupported beta tokens and pairs required Copilot beta flags', async () => {
-    expect(copilotAnthropicMessagesNormalizeBetaStage.name).toBe('copilot:anthropic-messages:normalize-beta');
+    expect(copilotAnthropicMessagesNormalizeBetaStage.name).toBe('copilot:normalize-anthropic-beta');
 
     let downstreamBeta: readonly string[] = [];
-    await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessagesCountTokens,
-      stage: copilotAnthropicMessagesNormalizeBetaStage,
-      requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const pipeline = compose({
+      name: 'test:copilot-normalize-anthropic-beta',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      request: UPSTREAM_ANTHROPIC_REQUEST,
+      response: {},
+      stages: [
+        copilotAnthropicMessagesNormalizeBetaStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { anthropicBeta: required<readonly string[]>() },
+          response: {},
+          execute: async req => {
+            downstreamBeta = req.anthropicBeta;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel(),
         payload: {
@@ -36,15 +50,8 @@ describe('copilotAnthropicMessagesNormalizeBetaStage', () => {
         },
         anthropicBeta: [],
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        downstreamBeta = req.anthropicBeta;
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ input_tokens: 1 }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
     expect(downstreamBeta).toEqual(['interleaved-thinking-2025-05-14']);
   });
 });

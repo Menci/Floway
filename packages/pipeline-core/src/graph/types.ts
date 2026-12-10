@@ -1,15 +1,14 @@
 import type {
+  AnySpace,
   EmptyRecord,
-  ExactKeySpec,
   KeySlice,
   PassthroughRequest,
   PassthroughResponse,
-  PickSpec,
   PickTypedSpec,
-  Pipeline,
   PipelineTarget,
   RequiredTypedKeys,
   Simplify,
+  Space,
   Step,
   Tail,
   TypedHandoff,
@@ -175,26 +174,33 @@ export type SpaceBranch<Req, Res, S> =
   | StaticBranch<KeySlice<Req>, keyof Req & string, KeySlice<Res>, keyof Res & string, S, any>
   | DynamicBranch<KeySlice<Req>, keyof Req & string, KeySlice<Res>, keyof Res & string, S, any>;
 
-export type RejectOverlap<Base, Extra> = {
-  readonly [K in keyof Extra]: K extends keyof Base ? never : Extra[K];
-};
+type SpaceReq<Sp> = Sp extends Space<infer Req, any, any> ? Req : never;
+type SpaceRes<Sp> = Sp extends Space<any, infer Res, any> ? Res : never;
+type SpaceServices<Sp> = Sp extends Space<any, any, infer S> ? S : unknown;
 
-// Pure schema/validation space: derives extended schemas with disjoint keys via
-// `extend()`, validates stage slice compatibility and pipeline shape at
-// `compose()`, and pairs with `compile()` for whole-graph data-flow checks.
-export interface Space<Req, Res, S = unknown> {
-  extend<
-    ExtraReq extends RejectOverlap<Req, ExtraReq> = EmptyRecord,
-    ExtraRes extends RejectOverlap<Res, ExtraRes> = EmptyRecord,
-    ExtS extends S = S,
-  >(): Space<Simplify<Req & ExtraReq>, Simplify<Res & ExtraRes>, ExtS>;
+export type MergedSpaceReq<Spaces extends readonly AnySpace[], Acc = EmptyRecord> =
+  Spaces extends readonly [infer Head extends AnySpace, ...infer Rest extends readonly AnySpace[]]
+    ? MergedSpaceReq<Rest, Acc & SpaceReq<Head>>
+    : Simplify<Acc>;
 
-  compose<
-    const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
-    const ResSpec extends ExactKeySpec<Res, ResSpec>,
-  >(name: string, spec: {
-    readonly request: ReqSpec;
-    readonly response: ResSpec;
-    readonly stages: readonly [...SpaceStep<Req, Res, S>[], SpaceTail<Req, Res, S>];
-  }): Pipeline<PickSpec<Req, ReqSpec>, PickSpec<Res, ResSpec>, S>;
-}
+export type MergedSpaceRes<Spaces extends readonly AnySpace[], Acc = EmptyRecord> =
+  Spaces extends readonly [infer Head extends AnySpace, ...infer Rest extends readonly AnySpace[]]
+    ? MergedSpaceRes<Rest, Acc & SpaceRes<Head>>
+    : Simplify<Acc>;
+
+export type MergedSpaceServices<Spaces extends readonly AnySpace[], Acc = unknown> =
+  Spaces extends readonly [infer Head extends AnySpace, ...infer Rest extends readonly AnySpace[]]
+    ? MergedSpaceServices<Rest, Acc & SpaceServices<Head>>
+    : Acc;
+
+export type DisjointSpaces<
+  Spaces extends readonly AnySpace[],
+  SeenReq extends PropertyKey = never,
+  SeenRes extends PropertyKey = never,
+> = Spaces extends readonly [infer Head extends AnySpace, ...infer Rest extends readonly AnySpace[]]
+  ? (keyof SpaceReq<Head> & SeenReq) extends never
+      ? (keyof SpaceRes<Head> & SeenRes) extends never
+          ? DisjointSpaces<Rest, SeenReq | keyof SpaceReq<Head>, SeenRes | keyof SpaceRes<Head>>
+          : readonly ['Duplicate response key across composed spaces:', keyof SpaceRes<Head> & SeenRes]
+      : readonly ['Duplicate request key across composed spaces:', keyof SpaceReq<Head> & SeenReq]
+  : unknown;

@@ -27,11 +27,14 @@ import {
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpBaseSpace,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
+  streamDeliverySpace,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -39,6 +42,7 @@ import {
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
+  chatAttemptTargetsSpaces,
   createEnforceStreamCompletenessStage,
   createResolveAffinityStage,
   enterChatBodyStage,
@@ -48,17 +52,21 @@ import {
 } from '../common/index.ts';
 import {
   compile,
+  compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const createGeminiGenerateContentBody = (
   deps: ChatBodyDeps,
 ): ChatBodyPipeline<'geminiGenerateContent'> => {
-  const egress = gatewayCoreSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:egress', {
+  const egress = compose({
+    name: 'gateway:gemini-generate-content:egress',
+    spaces: [gatewayBodySpace, protocolOpSpaces.geminiGenerateContent],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -79,7 +87,9 @@ export const createGeminiGenerateContentBody = (
     ],
   });
 
-  return gatewayCoreSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:body', {
+  return compose({
+    name: 'gateway:gemini-generate-content:body',
+    spaces: [gatewayBodySpace, protocolOpSpaces.geminiGenerateContent],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -110,7 +120,15 @@ export const createGeminiGenerateContentEntries = (
 ): GeminiGenerateContentEntries => {
   const body = deps.body ?? createGeminiGenerateContentBody(deps);
 
-  const core = gatewayCoreSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:core', {
+  const core = compose({
+    name: 'gateway:gemini-generate-content:core',
+    spaces: [
+      gatewayBodySpace,
+      modelRoutedSpace,
+      gatewayCandidatesSpace,
+      chatAttemptTargetsSpaces.geminiGenerateContent,
+      protocolOpSpaces.geminiGenerateContent,
+    ],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -130,7 +148,15 @@ export const createGeminiGenerateContentEntries = (
     ],
   });
 
-  const generatePipeline = gatewayHttpSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:http', {
+  const generatePipeline = compose({
+    name: 'gateway:gemini-generate-content:http',
+    spaces: [
+      inboundHttpSpace,
+      outboundHttpHeadSpace,
+      modelRoutedSpace,
+      streamDeliverySpace,
+      protocolOpSpaces.geminiGenerateContent,
+    ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -142,7 +168,9 @@ export const createGeminiGenerateContentEntries = (
 
   const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline({ plugins: deps.plugins });
 
-  const actionRouterPipeline = gatewayHttpBaseSpace.compose('gateway:gemini-generate-content:action', {
+  const actionRouterPipeline = compose({
+    name: 'gateway:gemini-generate-content:action',
+    spaces: [inboundHttpSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

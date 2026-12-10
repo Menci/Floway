@@ -14,7 +14,7 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../common/test-fixtures.ts';
-import { defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
+import { compose, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type {
   ModelPricing,
@@ -23,10 +23,12 @@ import type {
 } from '@floway-dev/protocols/common';
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
@@ -86,8 +88,9 @@ const seedRerankModel = async (
 const createMockRerankPlugin = (
   handler: (input: { upstream: UpstreamSnapshot; payload: CanonicalRerankRequest }) => UpstreamPipelineResponse<'rerank'>,
 ): UpstreamPlugin => {
-  const space = upstreamOpSpaces.rerank;
-  const pipeline = space.compose('mock:rerank', {
+  const pipeline = compose({
+    name: 'mock:rerank',
+    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.rerank],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

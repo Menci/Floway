@@ -1,6 +1,5 @@
 import { memoizedDataUrlCompressor } from '../../common/lib/image-compression.ts';
 import { targetSizeForOpenAIResponsesChat } from '../../common/lib/image-size.ts';
-import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import { isBase64ImageDataUrl } from '@floway-dev/protocols/common';
 import {
@@ -192,31 +191,4 @@ export const stripImageGenerationFromPayload = (
   }
 
   return next;
-};
-
-const itemHasImage = (item: CanonicalOpenAIResponsesInputItem): boolean => {
-  const content = item.type === 'message'
-    ? item.content
-    : item.type === 'function_call_output' || item.type === 'custom_tool_call_output' ? item.output : undefined;
-  return Array.isArray(content) && content.some(part => part.type === 'input_image');
-};
-
-// References:
-// - https://github.com/caozhiyuan/copilot-api/blob/cd8207cb70ede07771bf37a04accfbf2af76d980/src/routes/responses/utils.ts#L75-L87
-// - https://github.com/caozhiyuan/copilot-api/blob/cd8207cb70ede07771bf37a04accfbf2af76d980/src/routes/responses/utils.ts#L176-L201
-export const deriveResponsesHeaders = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
-): HttpHeaders => {
-  const lastItem = input.at(-1);
-  const role = lastItem === undefined ? undefined : (lastItem as { role?: unknown }).role;
-  const initiator: 'user' | 'agent' = lastItem !== undefined
-    && (role === undefined || role === null || role === '' || role === 'assistant')
-    ? 'agent'
-    : 'user';
-
-  let headers: HttpHeaders = [['x-initiator', initiator]];
-  if (input.some(itemHasImage)) {
-    headers = setHeader(headers, 'copilot-vision-request', 'true');
-  }
-  return headers;
 };

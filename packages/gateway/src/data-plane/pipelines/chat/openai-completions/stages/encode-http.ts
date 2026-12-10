@@ -3,7 +3,6 @@ import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts'
 import {
   jsonHttpBody,
   jsonResponseHeaders,
-  protocolErrorResponse,
   renderOperationErrorResponse,
   sseHttpBody,
   sseResponseHeaders,
@@ -23,7 +22,6 @@ import {
   isOpenAIUsageOnlyEventShape,
   sseCommentFrame,
   sseFrame,
-  type OpenAIErrorBody,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
@@ -31,28 +29,12 @@ import type {
   HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
-  OperationErrorResponse,
   UpstreamOperationError,
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 const DONE_FRAME = sseFrame('[DONE]');
-
-const openaiCompletionsGatewayError = (
-  status: number,
-  message: string,
-): OperationErrorResponse<OpenAIErrorBody> =>
-  protocolErrorResponse(status, { error: { message, type: 'invalid_request_error' } });
-
-export const openaiCompletionsMissingModelError = (modelId: string): OperationErrorResponse<OpenAIErrorBody> =>
-  openaiCompletionsGatewayError(404, `Model ${modelId} is not available on any configured upstream.`);
-
-export const openaiCompletionsUnsupportedModelError = (modelId: string): OperationErrorResponse<OpenAIErrorBody> =>
-  openaiCompletionsGatewayError(400, `Model ${modelId} does not support the /completions endpoint.`);
-
-export const openaiCompletionsPanicResponse = (error: unknown): Response =>
-  Response.json(openaiInternalErrorPayload(toInternalDebugError(error)), { status: 502 });
 
 const encodeOpenAISseFailure = (
   error: unknown,

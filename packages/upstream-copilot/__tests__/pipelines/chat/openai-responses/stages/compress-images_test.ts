@@ -1,38 +1,52 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotOpenAIResponsesCompressImagesStage } from '../../../../../src/pipelines/chat/openai-responses/stages/compress-images.ts';
-import { err, ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
 } from '@floway-dev/upstream';
 
 describe('copilotOpenAIResponsesCompressImagesStage', () => {
   test('recompresses inline base64 input_image parts via services.imageProcessor before forwarding payload', async () => {
-    expect(copilotOpenAIResponsesCompressImagesStage.name).toBe('copilot:openai-responses:compress-images');
+    expect(copilotOpenAIResponsesCompressImagesStage.name).toBe('copilot:compress-openai-responses-images');
 
     const processor: ImageProcessor = {
       compressToWebp: () => Promise.resolve(new Uint8Array([1, 2, 3])),
     };
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponses,
-      stage: copilotOpenAIResponsesCompressImagesStage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const pipeline = compose({
+      name: 'test:copilot-compress-openai-responses-images',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      request: UPSTREAM_REQUEST,
+      response: {},
+      stages: [
+        copilotOpenAIResponsesCompressImagesStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { payload: required<CanonicalOpenAIResponsesPayload>() },
+          response: {},
+          execute: async req => {
+            downstreamPayload = req.payload;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel({ upstreamModelId: 'gpt-5.4' }),
         payload: {
@@ -43,15 +57,8 @@ describe('copilotOpenAIResponsesCompressImagesStage', () => {
           }],
         },
       },
-      services: stubUpstreamServices({ imageProcessor: processor }),
-      next: async req => {
-        downstreamPayload = req.payload;
-        return {
-          'outbound.http.head': ok({ status: 400, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices({ imageProcessor: processor }),
+    );
 
     const first = downstreamPayload?.input[0];
     if (first?.type !== 'message' || !Array.isArray(first.content) || first.content[0]?.type !== 'input_image') {

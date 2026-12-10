@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
-import { upstreamOpSpaces } from '../../../src/pipeline/space.ts';
+import { protocolOpSpaces, upstreamBaseSpace } from '../../../src/pipeline/space.ts';
 import { attachAnthropicBetaHeaderStage } from '../../../src/pipeline/stages/attach-anthropic-beta-header.ts';
 import { runPipeline, stubUpstreamServices } from '../helpers.ts';
 import {
+  compose,
   defineTerminal,
   getHeader,
   required,
@@ -27,7 +28,9 @@ describe('attachAnthropicBetaHeaderStage', () => {
       },
     });
 
-    const messagesPipeline = upstreamOpSpaces.anthropicMessages.compose('test:attach-beta-messages', {
+    const messagesPipeline = compose({
+      name: 'test:attach-beta-messages',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
       request: {
         anthropicBeta: required,
         'outbound.http.headers': required,
@@ -53,20 +56,19 @@ describe('attachAnthropicBetaHeaderStage', () => {
     expect(getHeader(capturedHeaders, 'content-type')).toBe('application/json');
     expect(getHeader(capturedHeaders, 'anthropic-beta')).toBe('prompt-caching-2024-07-31,pdfs-2024-09-25');
 
-    const countTokensPipeline = upstreamOpSpaces.anthropicMessagesCountTokens.compose(
-      'test:attach-beta-count-tokens',
-      {
-        request: {
-          anthropicBeta: required,
-          'outbound.http.headers': required,
-        },
-        response: {},
-        stages: [
-          attachAnthropicBetaHeaderStage,
-          captureHeadersStage,
-        ],
+    const countTokensPipeline = compose({
+      name: 'test:attach-beta-count-tokens',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      request: {
+        anthropicBeta: required,
+        'outbound.http.headers': required,
       },
-    );
+      response: {},
+      stages: [
+        attachAnthropicBetaHeaderStage,
+        captureHeadersStage,
+      ],
+    });
 
     await runPipeline(
       countTokensPipeline,

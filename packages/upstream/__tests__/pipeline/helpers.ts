@@ -5,6 +5,7 @@ import type { UpstreamRuntimeRepo } from '../../src/repo.ts';
 import { directFetcher } from '@floway-dev/http';
 import {
   compile,
+  compose,
   createHostScope,
   type HostScope,
   type KeySpec,
@@ -128,11 +129,13 @@ export const runTerminalStage = async <
   readonly signal?: AbortSignal;
   readonly onResponse?: (response: PickSpec<Res, ResSpec>, host: HostScope, cancel: () => void) => void | Promise<void>;
 }): Promise<RunPipelineResult<PickSpec<Res, ResSpec>>> => {
-  const pipeline = options.space.compose(`test:${options.stage.name}`, {
-    request: options.requestSpec,
-    response: options.responseSpec,
-    stages: [options.stage],
-  });
+  const pipeline = compose({
+    name: `test:${options.stage.name}`,
+    spaces: [options.space as Space<any, any, S>],
+    request: options.requestSpec as KeySpec<any>,
+    response: options.responseSpec as KeySpec<any>,
+    stages: [options.stage as SpaceTail<any, any, S>],
+  }) as unknown as Pipeline<PickSpec<Req, ReqSpec>, PickSpec<Res, ResSpec>, S>;
   return await runPipeline(pipeline, options.request, options.services, {
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.onResponse === undefined ? {} : { onResponse: options.onResponse }),

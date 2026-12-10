@@ -1,9 +1,9 @@
-import { applyRulesToOpenAIResponses } from '../../common/lib/alias-rules.ts';
+import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import { defineStep, optional, required } from '@floway-dev/pipeline';
 import type { AliasRules } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-export const applyAliasRulesStage = defineStep({
+export const applyOpenAIResponsesAliasRulesStage = defineStep({
   name: 'gateway:openai-responses:apply-alias-rules',
   request: {
     needs: {

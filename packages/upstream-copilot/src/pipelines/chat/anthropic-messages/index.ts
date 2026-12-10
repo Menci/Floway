@@ -20,18 +20,23 @@ import {
 } from './stages/select-variant.ts';
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { compose } from '@floway-dev/pipeline';
 import {
   attachAnthropicBetaHeaderStage,
+  createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
-  createPrepareRequestStage,
+  protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_OPS,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
 } from '@floway-dev/upstream';
 
-export const copilotAnthropicMessagesPipeline = upstreamOpSpaces.anthropicMessages.compose('copilot:anthropic-messages', {
+export const copilotAnthropicMessagesPipeline = compose({
+  name: `copilot:${UPSTREAM_OPS.anthropicMessages.slug}`,
+  spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
   request: UPSTREAM_ANTHROPIC_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
@@ -40,9 +45,9 @@ export const copilotAnthropicMessagesPipeline = upstreamOpSpaces.anthropicMessag
     copilotAnthropicMessagesCompressImagesStage,
     copilotAnthropicMessagesNormalizeThinkingStage,
     copilotAnthropicMessagesNormalizeBetaStage,
-    createPrepareRequestStage('anthropicMessages', {
-      name: 'copilot:anthropic-messages:prepare-request',
-      prepare: ({ model, payload }) => {
+    createBuildHttpRequestStage('anthropicMessages', {
+      name: `copilot:${UPSTREAM_OPS.anthropicMessages.slug}:build-http-request`,
+      build: ({ model, payload }) => {
         const wireBody = stripEagerInputStreaming(
           stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
         );
@@ -65,16 +70,18 @@ export const copilotAnthropicMessagesPipeline = upstreamOpSpaces.anthropicMessag
   ],
 });
 
-export const copilotAnthropicMessagesCountTokensPipeline = upstreamOpSpaces.anthropicMessagesCountTokens.compose('copilot:anthropic-messages-count-tokens', {
+export const copilotAnthropicMessagesCountTokensPipeline = compose({
+  name: `copilot:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}`,
+  spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
   request: UPSTREAM_ANTHROPIC_REQUEST,
   response: UPSTREAM_PIPELINE_RESPONSE,
   stages: [
     copilotAnthropicMessagesCountTokensSelectVariantStage,
     copilotAnthropicMessagesCompressImagesStage,
     copilotAnthropicMessagesNormalizeBetaStage,
-    createPrepareRequestStage('anthropicMessagesCountTokens', {
-      name: 'copilot:anthropic-messages-count-tokens:prepare-request',
-      prepare: ({ model, payload }) => ({
+    createBuildHttpRequestStage('anthropicMessagesCountTokens', {
+      name: `copilot:${UPSTREAM_OPS.anthropicMessagesCountTokens.slug}:build-http-request`,
+      build: ({ model, payload }) => ({
         url: '/v1/messages/count_tokens',
         method: 'POST',
         headers: deriveAnthropicCountTokensWireHeaders(payload),

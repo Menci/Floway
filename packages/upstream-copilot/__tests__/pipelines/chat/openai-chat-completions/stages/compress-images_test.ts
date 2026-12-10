@@ -1,19 +1,19 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotOpenAIChatCompletionsCompressImagesStage } from '../../../../../src/pipelines/chat/openai-chat-completions/stages/compress-images.ts';
-import { err, ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
 } from '@floway-dev/upstream';
 
 describe('copilotOpenAIChatCompletionsCompressImagesStage', () => {
@@ -25,14 +25,28 @@ describe('copilotOpenAIChatCompletionsCompressImagesStage', () => {
     };
     let downstreamPayload: OpenAIChatCompletionsPayloadEx | undefined;
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiChatCompletions,
-      stage: copilotOpenAIChatCompletionsCompressImagesStage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const pipeline = compose({
+      name: 'test:copilot-chat-completions-compress-images',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      request: UPSTREAM_REQUEST,
+      response: {},
+      stages: [
+        copilotOpenAIChatCompletionsCompressImagesStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { payload: required<OpenAIChatCompletionsPayloadEx>() },
+          response: {},
+          execute: async req => {
+            downstreamPayload = req.payload;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel({ upstreamModelId: 'gpt-test' }),
         payload: {
@@ -42,15 +56,8 @@ describe('copilotOpenAIChatCompletionsCompressImagesStage', () => {
           }],
         },
       },
-      services: stubUpstreamServices({ imageProcessor: processor }),
-      next: async req => {
-        downstreamPayload = req.payload;
-        return {
-          'outbound.http.head': ok({ status: 400, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices({ imageProcessor: processor }),
+    );
 
     const content = downstreamPayload?.messages[0]?.content;
     if (!Array.isArray(content) || content[0]?.type !== 'image_url') {

@@ -9,7 +9,7 @@ import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-m
 // thinking / context-management flags before `attachAnthropicBetaHeaderStage`
 // writes the outbound header.
 export const copilotAnthropicMessagesNormalizeBetaStage = defineStep({
-  name: 'copilot:anthropic-messages:normalize-beta',
+  name: 'copilot:normalize-anthropic-beta',
   request: {
     needs: {
       payload: required<AnthropicMessagesPayload>(),

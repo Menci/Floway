@@ -1,8 +1,8 @@
-import type { GatewayServices } from '../../../../common/space.ts';
+import type { GatewayServices } from '../../../../common/index.ts';
 import { createOpenAIResponsesResponseId } from '../../lib/items.ts';
 import {
   persistCompactionOutput,
-  prepareSessionInput,
+  resolveSessionInput,
 } from '../../lib/session.ts';
 import { defineStep, ok, required, service, type Result } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -13,7 +13,7 @@ import type {
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
-export const openaiResponsesCompactSessionStage = defineStep({
+export const manageOpenAIResponsesCompactSessionStage = defineStep({
   name: 'gateway:openai-responses-compact:manage-session',
   services: service<GatewayServices>(),
   request: {
@@ -38,19 +38,19 @@ export const openaiResponsesCompactSessionStage = defineStep({
   },
   execute: async (req, scope) => {
     const originalPayload = req.payload;
-    const prepared = await prepareSessionInput(originalPayload, scope.services, undefined);
-    if (!prepared.ok) {
-      return prepared.outcome;
+    const resolved = await resolveSessionInput(originalPayload, scope.services, undefined);
+    if (!resolved.ok) {
+      return resolved.outcome;
     }
 
     const res = await scope.next({
       ...req,
-      payload: prepared.prepared.hydratedPayload,
+      payload: resolved.session.hydratedPayload,
     });
     if (!res.response.ok) return res;
 
     const persisted = await persistCompactionOutput(
-      prepared.prepared.store,
+      resolved.session.store,
       res.response.value,
       createOpenAIResponsesResponseId(),
     );

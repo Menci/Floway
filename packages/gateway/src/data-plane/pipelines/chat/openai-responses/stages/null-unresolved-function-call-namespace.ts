@@ -1,9 +1,9 @@
-import { applyNullUnresolvedFunctionCallNamespace } from '../lib/shape.ts';
+import { nullOpenAIResponsesUnresolvedFunctionCallNamespace } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const nullUnresolvedFunctionCallNamespaceStage = defineStep({
+export const nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage = defineStep({
   name: 'gateway:openai-responses:null-unresolved-function-call-namespace',
   request: {
     needs: {
@@ -15,7 +15,7 @@ export const nullUnresolvedFunctionCallNamespaceStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const payload = applyNullUnresolvedFunctionCallNamespace(req.payload, req.model.enabledFlags);
+    const payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(req.payload, req.model.enabledFlags);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

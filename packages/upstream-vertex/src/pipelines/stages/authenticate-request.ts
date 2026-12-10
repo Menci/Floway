@@ -40,7 +40,7 @@ const attachAuthHeaders = (
 ): HttpHeaders => {
   let nextHeaders = headers;
   // The credential belongs to the gateway, so attach billing project and bearer
-  // token authoritatively after prepare headers.
+  // token authoritatively after build-http-request headers.
   for (const [name, value] of credentialsRequestHeaders(credentials, config.projectId)) {
     nextHeaders = setHeader(nextHeaders, name, value);
   }

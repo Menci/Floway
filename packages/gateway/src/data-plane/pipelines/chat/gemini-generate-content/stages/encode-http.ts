@@ -13,7 +13,7 @@ import {
   type StreamCollector,
 } from '../../common/index.ts';
 import {
-  geminiGenerateContentInternalErrorPayload,
+  internalGeminiGenerateContentErrorPayload,
   renderGeminiGenerateContentError,
 } from '../lib/encode-http.ts';
 import {
@@ -56,13 +56,13 @@ const encodeGeminiSseFailure = (
   error: unknown,
   dump: GatewayServices['dump'],
 ): SseWritableFrame => {
-  const payload = geminiGenerateContentInternalErrorPayload(500, toInternalDebugError(error));
+  const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error));
   const frame = eventFrame<GeminiGenerateContentStreamEvent>(payload);
   dump?.frame(frame);
   return geminiGenerateContentProtocolFrameToSSEFrame(frame)!;
 };
 
-const createGeminiCollector = (
+const createGeminiGenerateContentCollector = (
   head: HttpResponseHead,
   dump: GatewayServices['dump'],
 ): StreamCollector<GeminiGenerateContentStreamEvent, GeminiGenerateContentResult> => {
@@ -140,13 +140,13 @@ export const encodeGeminiGenerateContentHttpStage = defineStep({
       const collected = await collectStream(
         scope,
         stream,
-        createGeminiCollector(upstreamHead, scope.services.dump),
+        createGeminiGenerateContentCollector(upstreamHead, scope.services.dump),
         streamError => {
           const cause = upstreamStreamErrorToError(streamError);
           scope.services.dump?.failed(cause);
           return renderGeminiGenerateContentError(
             ok({ status: 502, headers: [] }),
-            { kind: 'protocol', error: geminiGenerateContentInternalErrorPayload(502, toInternalDebugError(cause)) },
+            { kind: 'protocol', error: internalGeminiGenerateContentErrorPayload(502, toInternalDebugError(cause)) },
           );
         },
       );

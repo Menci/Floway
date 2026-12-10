@@ -10,11 +10,14 @@ import {
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
   localApiError,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
   runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayServices,
@@ -23,9 +26,10 @@ import {
 } from '../../common/index.ts';
 import {
   compile,
+  compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
   if (!body || typeof body !== 'object') return null;
@@ -42,7 +46,9 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
 export const createOpenAIEmbeddingsEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = gatewayCoreSpaces.openaiEmbeddings.compose('gateway:openai-embeddings:core', {
+  const core = compose({
+    name: 'gateway:openai-embeddings:core',
+    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.openaiEmbeddings],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -69,7 +75,9 @@ export const createOpenAIEmbeddingsEntry = (
     ],
   });
 
-  return compile(gatewayHttpSpaces.openaiEmbeddings.compose('gateway:openai-embeddings:http', {
+  return compile(compose({
+    name: 'gateway:openai-embeddings:http',
+    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.openaiEmbeddings],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

@@ -14,13 +14,15 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../../common/test-fixtures.ts';
-import { defineTerminal, err, ok, optional, required } from '@floway-dev/pipeline';
+import { compose, defineTerminal, err, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamOpMap,
@@ -76,8 +78,9 @@ const createMockEmbeddingsPlugin = (
     payload: UpstreamOpMap['openaiEmbeddings']['request']['payload'];
   }) => UpstreamPipelineResponse<'openaiEmbeddings'>,
 ): UpstreamPlugin => {
-  const space = upstreamOpSpaces.openaiEmbeddings;
-  const pipeline = space.compose('mock:openaiEmbeddings', {
+  const pipeline = compose({
+    name: 'mock:openaiEmbeddings',
+    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiEmbeddings],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

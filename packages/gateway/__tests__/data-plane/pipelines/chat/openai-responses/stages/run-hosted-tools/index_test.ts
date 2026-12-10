@@ -12,7 +12,7 @@ import {
   parseSseEvents,
   seedUpstreamModel,
 } from '../../fixtures.ts';
-import { carryResources, createStream, defineTerminal, err, ok, optional, required, type Result } from '@floway-dev/pipeline';
+import { carryResources, compose, createStream, defineTerminal, err, ok, optional, required, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
@@ -23,10 +23,12 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
@@ -193,7 +195,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const { response, bodyText } = await withMockedTavily(
       q => { localSearchQueries.push(q); },
-      async () => await invokeHttpEntry(entries.httpEntry, env, {
+      async () => await invokeHttpEntry(entries.generate, env, {
         body: {
           model: 'gpt-search',
           stream: true,
@@ -279,7 +281,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       }),
     });
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-alpha',
         stream: false,
@@ -351,7 +353,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       }),
     });
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-img',
         stream: false,
@@ -386,12 +388,13 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const seenImagePayloads: OpenAIImagesGenerationsPayload[] = [];
-    const imgSpace = upstreamOpSpaces.openaiImagesGenerations;
     const imagePlugin: UpstreamPlugin = {
       kind: 'custom',
       defaultFlags: Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults,
       pipelines: {
-        openaiImagesGenerations: imgSpace.compose('test:image-stream-upstream', {
+        openaiImagesGenerations: compose({
+          name: 'test:image-stream-upstream',
+          spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiImagesGenerations],
           request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
           response: UPSTREAM_PIPELINE_RESPONSE,
           stages: [
@@ -468,7 +471,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       },
     });
 
-    const { response, bodyText, bg } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText, bg } = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-img-partials',
         stream: true,
@@ -547,7 +550,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const { response, bodyText } = await withMockedTavily(
       () => {},
-      async () => await invokeHttpEntry(entries.httpEntry, env, {
+      async () => await invokeHttpEntry(entries.generate, env, {
         body: {
           model: 'gpt-panic-r2',
           stream: true,
@@ -654,7 +657,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
     });
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-img-err-host',
         stream: false,

@@ -4,23 +4,29 @@ import {
   kimiCodeSelectAnthropicModelStage,
   kimiCodeSelectOpenAIModelStage,
 } from '../../../src/pipelines/stages/select-model.ts';
-import { err, ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, err, ok, required, type Result } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  UPSTREAM_REQUEST,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamModel,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 describe('Kimi Code select-model stages', () => {
   test('OpenAI select-model stage updates model for downstream and short-circuits 400 on fast-only mismatch', async () => {
-    expect(kimiCodeSelectOpenAIModelStage.name).toBe('kimi-code:openai:select-model');
+    expect(kimiCodeSelectOpenAIModelStage.name).toBe('kimi-code:select-openai-model');
 
     const dualModel = stubUpstreamModel({
       id: 'kimi-k3.1-pro',
@@ -28,28 +34,39 @@ describe('Kimi Code select-model stages', () => {
       upstreamData: { standardModelId: 'k3.1-pro', fastModelId: 'k3.1-pro-highspeed' },
     });
     let downstreamModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiChatCompletions,
-      stage: kimiCodeSelectOpenAIModelStage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      allowShortCircuit: true,
-      request: {
+    const chatPipeline = compose({
+      name: 'test:kimi-select-openai-chat',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      request: UPSTREAM_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        kimiCodeSelectOpenAIModelStage,
+        defineTerminal({
+          name: 'test:capture-openai-chat-model',
+          request: { model: required<UpstreamModel>() },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'openaiChatCompletions'>, UpstreamOperationError<'openaiChatCompletions'>>>(),
+          },
+          execute: async req => {
+            downstreamModelId = req.model.upstreamModelId;
+            return {
+              'outbound.http.head': ok({ status: 400, headers: [] }),
+              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+            };
+          },
+        }),
+      ],
+    });
+    await runPipeline(
+      chatPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'kimi-code' }),
         model: dualModel,
         payload: { messages: [{ role: 'user', content: 'hi' }], service_tier: 'fast' },
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        downstreamModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 400, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(downstreamModelId).toBe('k3.1-pro-highspeed');
 
@@ -59,28 +76,39 @@ describe('Kimi Code select-model stages', () => {
       upstreamData: { fastModelId: 'kimi-for-coding-highspeed' },
     });
     let calledNext = false;
-    const shortRes = await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponses,
-      stage: kimiCodeSelectOpenAIModelStage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      allowShortCircuit: true,
-      request: {
+    const responsesPipeline = compose({
+      name: 'test:kimi-select-openai-responses',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      request: UPSTREAM_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        kimiCodeSelectOpenAIModelStage,
+        defineTerminal({
+          name: 'test:capture-openai-responses-short-circuit',
+          request: { model: required<UpstreamModel>() },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+          },
+          execute: async () => {
+            calledNext = true;
+            return {
+              'outbound.http.head': ok({ status: 500, headers: [] }),
+              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+            };
+          },
+        }),
+      ],
+    });
+    const shortRes = await runPipeline(
+      responsesPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'kimi-code' }),
         model: fastOnlyModel,
         payload: { input: [], service_tier: 'standard' },
       },
-      services: stubUpstreamServices(),
-      next: async () => {
-        calledNext = true;
-        return {
-          'outbound.http.head': ok({ status: 500, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(calledNext).toBe(false);
     expect(shortRes.response['outbound.http.dialStartedAt']).toBeUndefined();
@@ -92,7 +120,7 @@ describe('Kimi Code select-model stages', () => {
   });
 
   test('Anthropic select-model stage resolves speed lane and rejects unsupported fast requests with Anthropic 400', async () => {
-    expect(kimiCodeSelectAnthropicModelStage.name).toBe('kimi-code:anthropic:select-model');
+    expect(kimiCodeSelectAnthropicModelStage.name).toBe('kimi-code:select-anthropic-model');
 
     const dualModel = stubUpstreamModel({
       id: 'kimi-k3.1-pro',
@@ -100,29 +128,40 @@ describe('Kimi Code select-model stages', () => {
       upstreamData: { standardModelId: 'k3.1-pro', fastModelId: 'k3.1-pro-highspeed' },
     });
     let downstreamModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessagesCountTokens,
-      stage: kimiCodeSelectAnthropicModelStage,
-      requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      allowShortCircuit: true,
-      request: {
+    const countTokensPipeline = compose({
+      name: 'test:kimi-select-anthropic-count-tokens',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      request: UPSTREAM_ANTHROPIC_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        kimiCodeSelectAnthropicModelStage,
+        defineTerminal({
+          name: 'test:capture-anthropic-model',
+          request: { model: required<UpstreamModel>() },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'anthropicMessagesCountTokens'>, UpstreamOperationError<'anthropicMessagesCountTokens'>>>(),
+          },
+          execute: async req => {
+            downstreamModelId = req.model.upstreamModelId;
+            return {
+              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: ok({ input_tokens: 4 }),
+            };
+          },
+        }),
+      ],
+    });
+    await runPipeline(
+      countTokensPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'kimi-code' }),
         model: dualModel,
         payload: { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], speed: 'fast' },
         anthropicBeta: [],
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        downstreamModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ input_tokens: 4 }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(downstreamModelId).toBe('k3.1-pro-highspeed');
 
@@ -132,29 +171,40 @@ describe('Kimi Code select-model stages', () => {
       upstreamData: { standardModelId: 'k3' },
     });
     let calledNext = false;
-    const rejectedRes = await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: kimiCodeSelectAnthropicModelStage,
-      requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      allowShortCircuit: true,
-      request: {
+    const messagesPipeline = compose({
+      name: 'test:kimi-select-anthropic-messages',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      request: UPSTREAM_ANTHROPIC_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        kimiCodeSelectAnthropicModelStage,
+        defineTerminal({
+          name: 'test:capture-anthropic-short-circuit',
+          request: { model: required<UpstreamModel>() },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+          },
+          execute: async () => {
+            calledNext = true;
+            return {
+              'outbound.http.head': ok({ status: 500, headers: [] }),
+              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+            };
+          },
+        }),
+      ],
+    });
+    const rejectedRes = await runPipeline(
+      messagesPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'kimi-code' }),
         model: standardOnlyModel,
         payload: { max_tokens: 16, messages: [], speed: 'fast' },
         anthropicBeta: [],
       },
-      services: stubUpstreamServices(),
-      next: async () => {
-        calledNext = true;
-        return {
-          'outbound.http.head': ok({ status: 500, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(calledNext).toBe(false);
     expect(rejectedRes.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));

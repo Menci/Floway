@@ -27,7 +27,7 @@ const compressResponsesPayload = async (
 };
 
 export const copilotOpenAIResponsesCompressImagesStage = defineStep({
-  name: 'copilot:openai-responses:compress-images',
+  name: 'copilot:compress-openai-responses-images',
   services: service<UpstreamServices>(),
   request: {
     needs: {

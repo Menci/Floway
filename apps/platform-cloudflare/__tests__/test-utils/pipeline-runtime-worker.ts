@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { Hono, type ExecutionContext } from 'hono';
 
-import { compile, createHostScope, defineSpace, defineTerminal, required, service } from '@floway-dev/pipeline';
+import { compile, compose, createHostScope, defineSpace, defineTerminal, required, service } from '@floway-dev/pipeline';
 import { createOAuthFlightRegistry, OAuthRefreshTimeoutError } from '@floway-dev/upstream';
 
 interface UpstreamEnv {
@@ -78,7 +78,9 @@ interface FlightServices {
 
 const flightSpace = defineSpace<FlightRq, FlightRs, FlightServices>();
 
-const flightEntry = compile(flightSpace.compose('cloudflare:runtime-test', {
+const flightEntry = compile(compose({
+  name: 'cloudflare:runtime-test',
+  spaces: [flightSpace],
   request: { key: required, mode: required, useDetach: required },
   response: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
   stages: [defineTerminal({

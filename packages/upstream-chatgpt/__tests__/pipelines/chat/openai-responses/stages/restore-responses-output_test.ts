@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
-import { chatgptRestoreResponsesOutputStage } from '../../../../../src/pipelines/chat/openai-responses/stages/restore-responses-output.ts';
+import { chatgptOpenAIResponsesRestoreResponsesOutputStage } from '../../../../../src/pipelines/chat/openai-responses/stages/restore-responses-output.ts';
 import {
   carryResources,
+  compose,
   createStream,
+  defineTerminal,
   err,
   ok,
   required,
@@ -14,17 +16,15 @@ import type {
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
+import { runPipeline } from '@floway-dev/test-utils';
 import {
-  runStepStageContract,
-  stubUpstreamServices,
-} from '@floway-dev/test-utils';
-import { upstreamOpSpaces, type UpstreamStreamError } from '@floway-dev/upstream';
+  protocolOpSpaces,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
-const responseSpec = {
-  response: required,
-} as const;
-
-describe('chatgptRestoreResponsesOutputStage', () => {
+describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
   test('restores omitted closed output items onto terminal response snapshots', async () => {
     const item: OpenAIResponsesCompactionItemEx = {
       type: 'compaction',
@@ -42,26 +42,34 @@ describe('chatgptRestoreResponsesOutputStage', () => {
     };
     const observed: OpenAIResponsesStreamEventEx[] = [];
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponses,
-      stage: chatgptRestoreResponsesOutputStage,
-      requestSpec: {},
-      responseSpec,
-      childRequestSpec: {},
-      childResponseSpec: responseSpec,
+    const pipeline = compose({
+      name: 'test:chatgpt-restore-responses-output',
+      spaces: [protocolOpSpaces.openaiResponses],
       request: {},
-      services: stubUpstreamServices(),
-      next: async (_childReq, childScope) => {
-        const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(
-          childScope,
-          () => (async function* () {
-            yield ok({ type: 'response.output_item.added', output_index: 0, item });
-            yield ok({ type: 'response.output_item.done', output_index: 0, item });
-            yield ok({ type: 'response.completed', response: terminal });
-          })(),
-        );
-        return { response: carryResources(ok(stream), stream) };
-      },
+      response: { response: required },
+      stages: [
+        chatgptOpenAIResponsesRestoreResponsesOutputStage,
+        defineTerminal({
+          name: 'test:emit-responses',
+          response: {
+            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+          },
+          execute: async (_req, scope) => {
+            const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(
+              scope,
+              () => (async function* () {
+                yield ok({ type: 'response.output_item.added', output_index: 0, item });
+                yield ok({ type: 'response.output_item.done', output_index: 0, item });
+                yield ok({ type: 'response.completed', response: terminal });
+              })(),
+            );
+            return { response: carryResources(ok(stream), stream) };
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(pipeline, {}, undefined, {
       onResponse: async (res, host) => {
         if (res.response.ok) {
           for await (const chunk of host.open(res.response.value)) {
@@ -78,23 +86,29 @@ describe('chatgptRestoreResponsesOutputStage', () => {
   });
 
   test('passes through error responses untouched', async () => {
-    const outcome = await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponses,
-      stage: chatgptRestoreResponsesOutputStage,
-      requestSpec: {},
-      responseSpec,
-      childRequestSpec: {},
-      childResponseSpec: responseSpec,
+    const pipeline = compose({
+      name: 'test:chatgpt-restore-responses-output-error',
+      spaces: [protocolOpSpaces.openaiResponses],
       request: {},
-      services: stubUpstreamServices(),
-      next: async () => ({
-        response: err({
-          kind: 'protocol' as const,
-          error: { error: { type: 'server_error', message: 'fail' } },
+      response: { response: required },
+      stages: [
+        chatgptOpenAIResponsesRestoreResponsesOutputStage,
+        defineTerminal({
+          name: 'test:emit-error',
+          response: {
+            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+          },
+          execute: async () => ({
+            response: err({
+              kind: 'protocol' as const,
+              error: { error: { type: 'server_error', message: 'fail' } },
+            }),
+          }),
         }),
-      }),
+      ],
     });
 
+    const outcome = await runPipeline(pipeline, {}, undefined);
     expect(outcome.response.response.ok).toBe(false);
   });
 });

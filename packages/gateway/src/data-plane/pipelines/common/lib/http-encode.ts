@@ -5,7 +5,6 @@ import {
   err,
   getHeader,
   ok,
-  required,
   setHeader,
   transformStream,
   type HttpHeaders,
@@ -48,18 +47,6 @@ export const jsonErrorHttpResponse = (
   },
   'inbound.http.body': jsonHttpBody(value),
 });
-
-export const INBOUND_HTTP_REQUEST = {
-  'inbound.http.url': required,
-  'inbound.http.method': required,
-  'inbound.http.headers': required,
-  'inbound.http.body': required,
-} as const;
-
-export const INBOUND_HTTP_RESPONSE = {
-  'inbound.http.head': required,
-  'inbound.http.body': required,
-} as const;
 
 export const localApiError = (
   status: number,

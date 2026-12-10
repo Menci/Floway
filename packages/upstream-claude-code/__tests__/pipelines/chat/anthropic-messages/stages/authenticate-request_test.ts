@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { claudeCodeAuthenticateRequestStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/authenticate-request.ts';
-import { claudeCodeSpace } from '../../../../../src/pipelines/space.ts';
+import { claudeCodeAccountSpace } from '../../../../../src/pipelines/space.ts';
 import type {
   ClaudeCodeAccessTokenEntry,
   ClaudeCodeAccountCredential,
@@ -9,26 +9,35 @@ import type {
 } from '../../../../../src/state.ts';
 import {
   carryResources,
+  compose,
   createStream,
+  defineTerminal,
   err,
   getHeader,
   isSecret,
   ok,
-  optional,
   required,
   unwrapSecret,
   type HttpHeaders,
   type Result,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamServices,
   testFetcher,
 } from '@floway-dev/test-utils';
 import {
   OAuthRefreshTimeoutError,
+  protocolOpSpaces,
   toUpstreamSnapshot,
+  UPSTREAM_PIPELINE_RESPONSE,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
   type UpstreamStreamError,
@@ -72,27 +81,37 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
   version: 1,
 });
 
-const requestSpec = {
-  upstream: required,
-  'outbound.http.headers': required,
-  'claudeCode.account': required,
-} as const;
-
-const childRequestSpec = {
-  upstream: required,
-  'outbound.http.headers': required,
-} as const;
-
-const responseSpec = {
-  response: required,
-  'outbound.http.head': required,
-  'outbound.http.dialStartedAt': optional,
-} as const;
-
-const childResponseSpec = {
-  response: required,
-  'outbound.http.head': required,
-} as const;
+const makeAuthPipeline = (
+  next: (
+    req: { readonly 'outbound.http.headers': HttpHeaders },
+    scope: StageScope<unknown>,
+  ) => Promise<{
+    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+    response: Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>;
+  }>,
+) =>
+  compose({
+    name: 'test:claude-code-authenticate-request',
+    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages, claudeCodeAccountSpace],
+    request: {
+      upstream: required,
+      'outbound.http.headers': required,
+      'claude-code.account': required,
+    },
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      claudeCodeAuthenticateRequestStage,
+      defineTerminal({
+        name: 'test:next',
+        request: { 'outbound.http.headers': required<HttpHeaders>() },
+        response: {
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+        },
+        execute: async (req, scope) => await next(req, scope),
+      }),
+    ],
+  });
 
 let currentRecord: UpstreamRecord & { version: number };
 let getByIdSpy: ReturnType<typeof vi.fn<UpstreamRuntimeRepo['upstreams']['getById']>>;
@@ -126,24 +145,13 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('claudeCodeAuthenticateRequestStage', () => {
   test('uses preloaded account with zero extra DB reads, attaches sealed Secret bearer, and consumes account carrier', async () => {
+    expect(claudeCodeAuthenticateRequestStage.name).toBe('claude-code:authenticate-request');
+
     let observedAuth: HttpHeaders[number][1] | undefined;
     let observedHeaders: HttpHeaders = [];
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
-        upstream: toUpstreamSnapshot(currentRecord),
-        'outbound.http.headers': [['content-type', 'application/json']],
-        'claudeCode.account': currentState().accounts[0],
-      },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async (childReq, childScope) => {
+    const result = await runPipeline(
+      makeAuthPipeline(async (childReq, childScope) => {
         observedHeaders = childReq['outbound.http.headers'];
         observedAuth = observedHeaders.find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(
@@ -154,8 +162,14 @@ describe('claudeCodeAuthenticateRequestStage', () => {
           'outbound.http.head': ok({ status: 200, headers: [] }),
           response: carryResources(ok(emptyStream), emptyStream),
         };
+      }),
+      {
+        upstream: toUpstreamSnapshot(currentRecord),
+        'outbound.http.headers': [['content-type', 'application/json']],
+        'claude-code.account': currentState().accounts[0],
       },
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(getByIdSpy).not.toHaveBeenCalled();
     expect(getHeader(observedHeaders, 'content-type')).toBe('application/json');
@@ -176,21 +190,8 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     const observedBearers: string[] = [];
     const childSignals: AbortSignal[] = [];
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
-        upstream: toUpstreamSnapshot(currentRecord),
-        'outbound.http.headers': [['content-type', 'application/json']],
-        'claudeCode.account': currentState().accounts[0],
-      },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: async (childReq, childScope) => {
+    const result = await runPipeline(
+      makeAuthPipeline(async (childReq, childScope) => {
         const auth = childReq['outbound.http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         expect(isSecret(auth)).toBe(true);
         observedBearers.push(unwrapSecret(auth!));
@@ -218,8 +219,14 @@ describe('claudeCodeAuthenticateRequestStage', () => {
           'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders }),
           response: carryResources(ok(emptyStream), emptyStream),
         };
+      }),
+      {
+        upstream: toUpstreamSnapshot(currentRecord),
+        'outbound.http.headers': [['content-type', 'application/json']],
+        'claude-code.account': currentState().accounts[0],
       },
-    });
+      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
+    );
 
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_new']);
     expect(result.response.response.ok).toBe(true);
@@ -251,22 +258,15 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       response: err({ kind: 'protocol' as const, error: upstreamBody }),
     }));
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(nextSpy),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claudeCode.account': account,
+        'claude-code.account': account,
       },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: nextSpy,
-    });
+      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
+    );
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(nextSpy).toHaveBeenCalledTimes(1);
@@ -301,22 +301,15 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       }),
     }));
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(nextSpy),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claudeCode.account': account,
+        'claude-code.account': account,
       },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: nextSpy,
-    });
+      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
+    );
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(nextSpy).toHaveBeenCalledTimes(1);
@@ -337,22 +330,15 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     }));
 
     const nextSpy = vi.fn();
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(nextSpy),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claudeCode.account': account,
+        'claude-code.account': account,
       },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: nextSpy,
-    });
+      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
+    );
 
     expect(nextSpy).not.toHaveBeenCalled();
     expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
@@ -382,34 +368,29 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       });
     });
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      signal: controller.signal,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(vi.fn()),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claudeCode.account': account,
+        'claude-code.account': account,
       },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: vi.fn(),
-      onResponse: res => {
-        resolvedWhileRefreshInFlight = releaseFetch !== undefined;
-        expect(res['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
-        expect(res.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
-        releaseFetch?.(new Response(JSON.stringify({
-          access_token: 'at_bg_completed',
-          refresh_token: 'rt_v2',
-          expires_in: 600,
-          scope: 'user:inference',
-        }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
+      {
+        signal: controller.signal,
+        onResponse: res => {
+          resolvedWhileRefreshInFlight = releaseFetch !== undefined;
+          expect(res['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
+          expect(res.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
+          releaseFetch?.(new Response(JSON.stringify({
+            access_token: 'at_bg_completed',
+            refresh_token: 'rt_v2',
+            expires_in: 600,
+            scope: 'user:inference',
+          }), { status: 200, headers: { 'content-type': 'application/json' } }));
+        },
       },
-    });
+    );
 
     expect(resolvedWhileRefreshInFlight).toBe(true);
     expect(result.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
@@ -421,27 +402,20 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     const account = seedAccount({ accessToken: null });
     const timeoutErr = new OAuthRefreshTimeoutError(15_000);
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(vi.fn()),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
-        'claudeCode.account': account,
+        'claude-code.account': account,
       },
-      services: stubUpstreamServices({
+      stubUpstreamServices({
         http: {
           fetcher: () => async () => { throw timeoutErr; },
         },
         repo: runtimeRepo,
       }),
-      next: vi.fn(),
-    });
+    );
 
     expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
     expect(result.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: timeoutErr }));

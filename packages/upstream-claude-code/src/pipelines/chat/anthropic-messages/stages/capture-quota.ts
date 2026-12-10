@@ -62,7 +62,7 @@ const persistClaudeCodeQuotaSnapshot = async (
 // Passively captures `anthropic-ratelimit-*` headers from 2xx and 429
 // responses and persists quota snapshots via detached background work.
 export const claudeCodeCaptureQuotaStage = defineStep({
-  name: 'claude-code:anthropic-messages:capture-quota',
+  name: 'claude-code:capture-quota',
   services: service<UpstreamServices>(),
   request: {
     needs: {

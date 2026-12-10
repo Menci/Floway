@@ -5,7 +5,7 @@ import type { HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/co
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
-export const parseCompactHttpStage = defineStep({
+export const parseOpenAIResponsesCompactHttpStage = defineStep({
   name: 'gateway:openai-responses-compact:parse-http',
   services: service<GatewayServices>(),
   request: {

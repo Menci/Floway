@@ -20,6 +20,7 @@ export type { Stream, StreamReader } from './stream.ts';
 export {
   carryResources,
   compile,
+  compose,
   defineBranch,
   defineSpace,
   defineStep,

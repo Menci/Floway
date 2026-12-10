@@ -1,14 +1,18 @@
 import type { ChatTargetApi } from './lib/target-picker.ts';
 import type {
+  AttemptTarget,
+  GatewayBodyBaseRequest,
+  GatewayChatCoreOp,
   GatewayCoreAttemptOutput,
-  GatewayCoreBaseRequest,
   GatewayServices,
 } from '../../common/space.ts';
 import {
+  defineSpace,
   optional,
   required,
   type Pipeline,
   type Result,
+  type Space,
 } from '@floway-dev/pipeline';
 import type {
   HttpResponseHead,
@@ -56,9 +60,26 @@ export const chatTranslatedResponseEdge = <
 });
 
 export type ChatBodyRequest<Op extends ChatTargetApi> =
-  Pick<GatewayCoreBaseRequest, 'inbound.http.headers' | 'upstream' | 'model'>
-  & { aliasRules?: GatewayCoreBaseRequest['aliasRules'] }
+  Pick<GatewayBodyBaseRequest, 'inbound.http.headers' | 'upstream' | 'model'>
+  & { aliasRules?: GatewayBodyBaseRequest['aliasRules'] }
   & UpstreamOpMap[Op]['request'];
+
+type ChatAttemptTargetsSpaceMap = {
+  readonly [Op in GatewayChatCoreOp]: Space<
+    { attemptTargets: readonly AttemptTarget<UpstreamOpMap[Op]['request']['payload']>[] },
+    Record<never, never>
+  >;
+};
+
+export const chatAttemptTargetsSpaces: ChatAttemptTargetsSpaceMap = Object.freeze({
+  anthropicMessages: defineSpace<{ attemptTargets: readonly AttemptTarget<UpstreamOpMap['anthropicMessages']['request']['payload']>[] }>(),
+  anthropicMessagesCountTokens: defineSpace<{ attemptTargets: readonly AttemptTarget<UpstreamOpMap['anthropicMessagesCountTokens']['request']['payload']>[] }>(),
+  geminiGenerateContent: defineSpace<{ attemptTargets: readonly AttemptTarget<UpstreamOpMap['geminiGenerateContent']['request']['payload']>[] }>(),
+  geminiGenerateContentCountTokens: defineSpace<{ attemptTargets: readonly AttemptTarget<UpstreamOpMap['geminiGenerateContentCountTokens']['request']['payload']>[] }>(),
+  openaiChatCompletions: defineSpace<{ attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiChatCompletions']['request']['payload']>[] }>(),
+  openaiResponses: defineSpace<{ attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiResponses']['request']['payload']>[] }>(),
+  openaiResponsesCompact: defineSpace<{ attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiResponsesCompact']['request']['payload']>[] }>(),
+});
 
 export type ChatBodyResponse<Op extends ChatTargetApi> = GatewayCoreAttemptOutput<Op>;
 

@@ -16,7 +16,7 @@ import type {
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
-export const encodeCompactHttpStage = defineStep({
+export const encodeOpenAIResponsesCompactHttpStage = defineStep({
   name: 'gateway:openai-responses-compact:encode-http',
   services: service<GatewayServices>(),
   response: {

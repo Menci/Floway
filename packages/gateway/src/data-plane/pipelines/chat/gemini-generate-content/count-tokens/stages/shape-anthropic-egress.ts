@@ -24,8 +24,8 @@ import {
   type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
-export const shapeGeminiGenerateContentCountTokensAnthropicRequestStage = defineStep({
-  name: 'gateway:gemini-generate-content-count-tokens:shape-anthropic-request',
+export const shapeGeminiGenerateContentCountTokensAnthropicEgressStage = defineStep({
+  name: 'gateway:gemini-generate-content-count-tokens:shape-anthropic-egress',
   request: {
     needs: {
       model: required<UpstreamModel>(),

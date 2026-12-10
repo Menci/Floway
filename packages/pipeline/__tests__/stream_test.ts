@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   compile,
+  compose,
   createHostScope,
   createStream,
   defineBranch,
@@ -80,7 +81,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       }),
     });
 
-    const compiled = compile(space.compose('collector-pipeline', {
+    const compiled = compile(compose({
+      name: 'collector-pipeline',
+      spaces: [space],
       request: { mode: required },
       response: { text: required },
       stages: [collector, producer],
@@ -177,7 +180,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const compiled = compile(space.compose('hosted-tools-react', {
+    const compiled = compile(compose({
+      name: 'hosted-tools-react',
+      spaces: [space],
       request: { round: required, mode: required },
       response: { stream: required },
       stages: [hostedTools, upstream],
@@ -220,7 +225,9 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     // 4. Polymorphic `producer.to` inside a stream producer.
     const branchSpace = defineSpace<{ seed: string }, { stream: Stream<string, never> }>();
-    const targetPipe = branchSpace.compose('branch-target', {
+    const targetPipe = compose({
+      name: 'branch-target',
+      spaces: [branchSpace],
       request: { seed: required },
       response: { stream: required },
       stages: [defineTerminal({
@@ -259,7 +266,9 @@ describe('Floway Stream and StreamReader semantics', () => {
         }),
       }),
     });
-    const branchProducerCompiled = compile(branchSpace.compose('branch-producer', {
+    const branchProducerCompiled = compile(compose({
+      name: 'branch-producer',
+      spaces: [branchSpace],
       request: { seed: required },
       response: { stream: required },
       stages: [branchProducer.to({ target: targetPipe })],
@@ -347,7 +356,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       }),
     });
 
-    const compiled = compile(space.compose('guard-drain', {
+    const compiled = compile(compose({
+      name: 'guard-drain',
+      spaces: [space],
       request: {},
       response: { stream: required },
       stages: [encoder, guard, source],
@@ -406,7 +417,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       }),
     });
 
-    const compiled = compile(space.compose('drain-panic', {
+    const compiled = compile(compose({
+      name: 'drain-panic',
+      spaces: [space],
       request: {},
       response: { scalar: required },
       stages: [discarder, source],
@@ -457,7 +470,7 @@ describe('Floway Stream and StreamReader semantics', () => {
       }),
     });
 
-    const compiled = compile(space.compose('queued-reads', { request: {}, response: { stream: required }, stages: [source] }));
+    const compiled = compile(compose({ name: 'queued-reads', spaces: [space], request: {}, response: { stream: required }, stages: [source] }));
 
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
@@ -489,7 +502,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     const queuedPanic = new Error('queued-read-panic');
     let releasePanic!: () => void;
     const panicGate = new Promise<void>(resolve => { releasePanic = resolve; });
-    const panicCompiled = compile(space.compose('queued-panic', {
+    const panicCompiled = compile(compose({
+      name: 'queued-panic',
+      spaces: [space],
       request: {},
       response: { stream: required },
       stages: [defineTerminal({
@@ -528,7 +543,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     let releaseTwo!: () => void;
     const twoGate = new Promise<void>(resolve => { releaseTwo = resolve; });
     const twoBoom = new Error('first-queued-boom');
-    const twoCompiled = compile(space.compose('two-queued', {
+    const twoCompiled = compile(compose({
+      name: 'two-queued',
+      spaces: [space],
       request: {},
       response: { stream: required },
       stages: [defineTerminal({
@@ -613,7 +630,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const compiled = compile(space.compose('stream-invariants', {
+    const compiled = compile(compose({
+      name: 'stream-invariants',
+      spaces: [space],
       request: { mode: required },
       response: { ok: required },
       stages: [yieldAfterErrStage],
@@ -679,7 +698,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       }),
     });
 
-    const compiled = compile(space.compose('abort-before-dispose', {
+    const compiled = compile(compose({
+      name: 'abort-before-dispose',
+      spaces: [space],
       request: { mode: required },
       response: { stream: required },
       stages: [outer, leaf],

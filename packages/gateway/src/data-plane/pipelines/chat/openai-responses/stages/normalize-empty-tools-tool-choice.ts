@@ -1,9 +1,9 @@
-import { applyNormalizeEmptyToolsToolChoice } from '../lib/shape.ts';
+import { normalizeOpenAIResponsesEmptyToolsToolChoice } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const normalizeEmptyToolsToolChoiceStage = defineStep({
+export const normalizeOpenAIResponsesEmptyToolsToolChoiceStage = defineStep({
   name: 'gateway:openai-responses:normalize-empty-tools-tool-choice',
   request: {
     needs: {
@@ -15,7 +15,7 @@ export const normalizeEmptyToolsToolChoiceStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const payload = applyNormalizeEmptyToolsToolChoice(req.payload, req.model.enabledFlags);
+    const payload = normalizeOpenAIResponsesEmptyToolsToolChoice(req.payload, req.model.enabledFlags);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

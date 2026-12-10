@@ -58,7 +58,7 @@ const jsonOkResponse = (body: Record<string, unknown>): AlphaSearchSubRequestOut
   response: ok({ kind: 'json', value: body }),
 });
 
-export const routeAlphaSearchCoreStage = defineStep({
+export const routeAlphaSearchStage = defineStep({
   name: 'gateway:alpha-search:route-search',
   services: service<GatewayServices>(),
   request: {

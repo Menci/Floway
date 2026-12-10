@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   carryResources,
   compile,
+  compose,
   createHostScope,
   defineSpace,
   defineStep,
@@ -96,7 +97,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const compiled = compile(space.compose('failover-composite', {
+    const compiled = compile(compose({
+      name: 'failover-composite',
+      spaces: [space],
       request: { candidates: required },
       response: { outcome: required, bundle: required },
       stages: [failover, provider],
@@ -163,7 +166,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       ),
     });
 
-    const compiled = compile(space.compose('auth-retry', {
+    const compiled = compile(compose({
+      name: 'auth-retry',
+      spaces: [space],
       request: { token: required, mode: required },
       response: { status: required, body: required },
       stages: [authRetry, httpEnd],
@@ -215,7 +220,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const compiled = compile(space.compose('io-cancel', {
+    const compiled = compile(compose({
+      name: 'io-cancel',
+      spaces: [space],
       request: { mode: required },
       response: { ok: required },
       stages: [ioEnd],
@@ -296,7 +303,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
         return { payload: 77, lateResource };
       },
     });
-    const childCompiled = compile(childSpace.compose('child-cancel', {
+    const childCompiled = compile(compose({
+      name: 'child-cancel',
+      spaces: [childSpace],
       request: { action: required },
       response: { payload: required, lateResource: required },
       stages: [childEnd],
@@ -328,7 +337,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const compiled = compile(space.compose('driver-cancel', {
+    const compiled = compile(compose({
+      name: 'driver-cancel',
+      spaces: [space],
       request: { payload: required, action: required },
       response: { payload: required },
       stages: [driver],
@@ -397,7 +408,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       response: { ok: required<boolean>() },
       execute: async () => { throw boom; },
     });
-    const compiled = compile(space.compose('failing', { request: {}, response: { ok: required }, stages: [failing] }));
+    const compiled = compile(compose({ name: 'failing', spaces: [space], request: {}, response: { ok: required }, stages: [failing] }));
 
     const observed: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
@@ -420,7 +431,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
   it('panics on normal-exit leaks (N > 1, uncancelled pending/rejected/run, missing shortCircuit, host close leak)', async () => {
     const space = defineSpace<{ bug: string }, { ok: boolean }>();
-    const subCompiled = compile(space.compose('sub', {
+    const subCompiled = compile(compose({
+      name: 'sub',
+      spaces: [space],
       request: { bug: required },
       response: { ok: required },
       stages: [defineTerminal({
@@ -479,7 +492,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const compiled = compile(space.compose('leaks', {
+    const compiled = compile(compose({
+      name: 'leaks',
+      spaces: [space],
       request: { bug: required },
       response: { ok: required },
       stages: [leakyStep, end],

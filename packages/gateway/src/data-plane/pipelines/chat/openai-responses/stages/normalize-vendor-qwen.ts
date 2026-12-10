@@ -1,9 +1,9 @@
-import { applyVendorQwenNormalize } from '../lib/shape.ts';
+import { normalizeOpenAIResponsesVendorQwen } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const vendorQwenNormalizeStage = defineStep({
+export const normalizeOpenAIResponsesVendorQwenStage = defineStep({
   name: 'gateway:openai-responses:normalize-vendor-qwen',
   request: {
     needs: {
@@ -15,7 +15,7 @@ export const vendorQwenNormalizeStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const payload = applyVendorQwenNormalize(req.payload, req.model.enabledFlags);
+    const payload = normalizeOpenAIResponsesVendorQwen(req.payload, req.model.enabledFlags);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

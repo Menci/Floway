@@ -121,7 +121,7 @@ describe('Ollama auth headers', () => {
 
     expect(captured).toHaveLength(1);
     const headers = captured[0]!.headers;
-    expect(headers.map(([name]) => name)).toEqual(['Authorization', 'Content-Type', 'anthropic-beta']);
+    expect(headers.map(([name]) => name)).toEqual(['authorization', 'content-type', 'anthropic-beta']);
     expect(isSecret(headers[0]![1])).toBe(true);
     expect(unwrapSecret(headers[0]![1])).toBe('Bearer ollama_test');
     expect(headers[1]![1]).toBe('application/json');

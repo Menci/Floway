@@ -1,38 +1,52 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesCompressImagesStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/compress-images.ts';
-import { ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesCompressImagesStage', () => {
   test('recompresses inline base64 Anthropic image blocks via services.imageProcessor', async () => {
-    expect(copilotAnthropicMessagesCompressImagesStage.name).toBe('copilot:anthropic-messages:compress-images');
+    expect(copilotAnthropicMessagesCompressImagesStage.name).toBe('copilot:compress-anthropic-images');
 
     const processor: ImageProcessor = {
       compressToWebp: () => Promise.resolve(new Uint8Array([1, 2, 3])),
     };
     let downstreamPayload: AnthropicMessagesPayload | undefined;
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessagesCountTokens,
-      stage: copilotAnthropicMessagesCompressImagesStage,
-      requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const pipeline = compose({
+      name: 'test:copilot-compress-anthropic-images',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      request: UPSTREAM_ANTHROPIC_REQUEST,
+      response: {},
+      stages: [
+        copilotAnthropicMessagesCompressImagesStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { payload: required<AnthropicMessagesPayload>() },
+          response: {},
+          execute: async req => {
+            downstreamPayload = req.payload;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel({ upstreamModelId: 'claude-opus-4.7' }),
         payload: {
@@ -44,15 +58,8 @@ describe('copilotAnthropicMessagesCompressImagesStage', () => {
         },
         anthropicBeta: [],
       },
-      services: stubUpstreamServices({ imageProcessor: processor }),
-      next: async req => {
-        downstreamPayload = req.payload;
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ input_tokens: 1 }),
-        };
-      },
-    });
+      stubUpstreamServices({ imageProcessor: processor }),
+    );
 
     const content = downstreamPayload?.messages[0]?.content;
     if (!Array.isArray(content) || content[0]?.type !== 'image' || content[0].source.type !== 'base64') {

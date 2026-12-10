@@ -16,7 +16,7 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
 } from '../../../../../repo/types.ts';
-import { protocolErrorResponse } from '../../../common/lib/errors.ts';
+import { protocolErrorResponse } from '../../../common/index.ts';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -402,7 +402,7 @@ export const createOpenAIResponsesHttpStore = (
   });
 };
 
-export interface OpenAIResponsesWsSession {
+export interface OpenAIResponsesWebSocketSession {
   createStore(
     repo: Repo,
     apiKey: OpenAIResponsesStatePolicy,
@@ -415,7 +415,7 @@ export interface OpenAIResponsesWsSession {
   commitInterruptedTurn(responseId: string): Promise<void>;
 }
 
-export const createOpenAIResponsesWsSession = (): OpenAIResponsesWsSession => {
+export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocketSession => {
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L125
   const local = new MemoryOpenAIResponsesStatefulBacking();
   const activeCommits = new Map<string, () => Promise<void>>();
@@ -448,18 +448,18 @@ export const createOpenAIResponsesWsSession = (): OpenAIResponsesWsSession => {
 
 // Connection-scoped registry keyed by scalar `inbound.ws.sessionId` so mutable
 // WebSocket connection caches never enter immutable fact dictionaries.
-const wsSessions = new Map<string, OpenAIResponsesWsSession>();
+const wsSessions = new Map<string, OpenAIResponsesWebSocketSession>();
 
-export const registerOpenAIResponsesWsSession = (session: OpenAIResponsesWsSession): string => {
+export const registerOpenAIResponsesWebSocketSession = (session: OpenAIResponsesWebSocketSession): string => {
   const sessionId = crypto.randomUUID();
   wsSessions.set(sessionId, session);
   return sessionId;
 };
 
-export const getOpenAIResponsesWsSession = (sessionId: string): OpenAIResponsesWsSession | undefined =>
+export const getOpenAIResponsesWebSocketSession = (sessionId: string): OpenAIResponsesWebSocketSession | undefined =>
   wsSessions.get(sessionId);
 
-export const unregisterOpenAIResponsesWsSession = (sessionId: string): void => {
+export const unregisterOpenAIResponsesWebSocketSession = (sessionId: string): void => {
   wsSessions.delete(sessionId);
 };
 

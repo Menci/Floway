@@ -18,10 +18,12 @@ import {
   type UpstreamStreamError,
 } from '../../../src/pipeline/ops.ts';
 import {
+  inboundHttpHeadersSpace,
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type UpstreamPipelineMap,
 } from '../../../src/pipeline/space.ts';
 import { createDecodeProtocolResponseStage } from '../../../src/pipeline/stages/decode-protocol-response.ts';
@@ -37,6 +39,7 @@ import {
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
 import {
   carryResources,
+  compose,
   createStream,
   defineStep,
   defineTerminal,
@@ -83,7 +86,9 @@ const createPrepareStage = (op: UpstreamOp) =>
   });
 
 const defaultPipelines = {
-  openaiChatCompletions: upstreamOpSpaces.openaiChatCompletions.compose(`test:${UPSTREAM_OPS.openaiChatCompletions.slug}`, {
+  openaiChatCompletions: compose({
+    name: `test:${UPSTREAM_OPS.openaiChatCompletions.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -93,7 +98,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  openaiResponses: upstreamOpSpaces.openaiResponses.compose(`test:${UPSTREAM_OPS.openaiResponses.slug}`, {
+  openaiResponses: compose({
+    name: `test:${UPSTREAM_OPS.openaiResponses.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -103,7 +110,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  openaiResponsesCompact: upstreamOpSpaces.openaiResponsesCompact.compose(`test:${UPSTREAM_OPS.openaiResponsesCompact.slug}`, {
+  openaiResponsesCompact: compose({
+    name: `test:${UPSTREAM_OPS.openaiResponsesCompact.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -113,7 +122,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  geminiGenerateContent: upstreamOpSpaces.geminiGenerateContent.compose(`test:${UPSTREAM_OPS.geminiGenerateContent.slug}`, {
+  geminiGenerateContent: compose({
+    name: `test:${UPSTREAM_OPS.geminiGenerateContent.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -123,7 +134,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  geminiGenerateContentCountTokens: upstreamOpSpaces.geminiGenerateContentCountTokens.compose(`test:${UPSTREAM_OPS.geminiGenerateContentCountTokens.slug}`, {
+  geminiGenerateContentCountTokens: compose({
+    name: `test:${UPSTREAM_OPS.geminiGenerateContentCountTokens.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -133,7 +146,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  openaiCompletions: upstreamOpSpaces.openaiCompletions.compose(`test:${UPSTREAM_OPS.openaiCompletions.slug}`, {
+  openaiCompletions: compose({
+    name: `test:${UPSTREAM_OPS.openaiCompletions.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiCompletions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -143,7 +158,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  openaiEmbeddings: upstreamOpSpaces.openaiEmbeddings.compose(`test:${UPSTREAM_OPS.openaiEmbeddings.slug}`, {
+  openaiEmbeddings: compose({
+    name: `test:${UPSTREAM_OPS.openaiEmbeddings.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -153,7 +170,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  openaiImagesGenerations: upstreamOpSpaces.openaiImagesGenerations.compose(`test:${UPSTREAM_OPS.openaiImagesGenerations.slug}`, {
+  openaiImagesGenerations: compose({
+    name: `test:${UPSTREAM_OPS.openaiImagesGenerations.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesGenerations],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -163,7 +182,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  openaiImagesEdits: upstreamOpSpaces.openaiImagesEdits.compose(`test:${UPSTREAM_OPS.openaiImagesEdits.slug}`, {
+  openaiImagesEdits: compose({
+    name: `test:${UPSTREAM_OPS.openaiImagesEdits.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesEdits],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -173,7 +194,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  openaiAudioTranscriptions: upstreamOpSpaces.openaiAudioTranscriptions.compose(`test:${UPSTREAM_OPS.openaiAudioTranscriptions.slug}`, {
+  openaiAudioTranscriptions: compose({
+    name: `test:${UPSTREAM_OPS.openaiAudioTranscriptions.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -183,7 +206,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  rerank: upstreamOpSpaces.rerank.compose(`test:${UPSTREAM_OPS.rerank.slug}`, {
+  rerank: compose({
+    name: `test:${UPSTREAM_OPS.rerank.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.rerank],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -193,7 +218,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  decision: upstreamOpSpaces.decision.compose(`test:${UPSTREAM_OPS.decision.slug}`, {
+  decision: compose({
+    name: `test:${UPSTREAM_OPS.decision.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.decision],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -203,7 +230,9 @@ const defaultPipelines = {
       sendHttpStage,
     ],
   }),
-  alphaSearch: upstreamOpSpaces.alphaSearch.compose(`test:${UPSTREAM_OPS.alphaSearch.slug}`, {
+  alphaSearch: compose({
+    name: `test:${UPSTREAM_OPS.alphaSearch.slug}`,
+    spaces: [upstreamBaseSpace, protocolOpSpaces.alphaSearch],
     request: UPSTREAM_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -218,7 +247,9 @@ const defaultPipelines = {
 describe('createDecodeProtocolResponseStage', () => {
   test('composes pipelines with and without inbound headers contravariantly into UpstreamPipelineMap and keeps outbound.http.head unconsumed', async () => {
     const pipelines = {
-      openaiChatCompletions: upstreamOpSpaces.openaiChatCompletions.compose('test:with-inbound-chat', {
+      openaiChatCompletions: compose({
+        name: 'test:with-inbound-chat',
+        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiChatCompletions],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -228,7 +259,9 @@ describe('createDecodeProtocolResponseStage', () => {
           sendHttpStage,
         ],
       }),
-      openaiResponses: upstreamOpSpaces.openaiResponses.compose('test:responses', {
+      openaiResponses: compose({
+        name: 'test:responses',
+        spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
         request: UPSTREAM_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -238,7 +271,9 @@ describe('createDecodeProtocolResponseStage', () => {
           sendHttpStage,
         ],
       }),
-      openaiResponsesCompact: upstreamOpSpaces.openaiResponsesCompact.compose('test:compact', {
+      openaiResponsesCompact: compose({
+        name: 'test:compact',
+        spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
         request: UPSTREAM_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -248,7 +283,9 @@ describe('createDecodeProtocolResponseStage', () => {
           sendHttpStage,
         ],
       }),
-      anthropicMessages: upstreamOpSpaces.anthropicMessages.compose('test:anthropic', {
+      anthropicMessages: compose({
+        name: 'test:anthropic',
+        spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
         request: UPSTREAM_ANTHROPIC_REQUEST,
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -258,7 +295,9 @@ describe('createDecodeProtocolResponseStage', () => {
           sendHttpStage,
         ],
       }),
-      anthropicMessagesCountTokens: upstreamOpSpaces.anthropicMessagesCountTokens.compose('test:with-inbound-anthropic-count', {
+      anthropicMessagesCountTokens: compose({
+        name: 'test:with-inbound-anthropic-count',
+        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.anthropicMessagesCountTokens],
         request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
@@ -290,7 +329,9 @@ describe('createDecodeProtocolResponseStage', () => {
         return res;
       },
     });
-    const observedPipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:observe-head', {
+    const observedPipeline = compose({
+      name: 'test:observe-head',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -428,7 +469,9 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // 3. Anthropic Messages: completes immediately on message_stop while HTTP body stays open.
     let anthropicCancelled = false;
-    const anthropicPipeline = upstreamOpSpaces.anthropicMessages.compose('test:anthropic-messages', {
+    const anthropicPipeline = compose({
+      name: 'test:anthropic-messages',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -521,7 +564,9 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(geminiTexts).toEqual(['hello ', 'gemini']);
 
     // 5. Custom stream decoder override
-    const customStreamPipeline = upstreamOpSpaces.geminiGenerateContent.compose('test:gemini-custom-stream', {
+    const customStreamPipeline = compose({
+      name: 'test:gemini-custom-stream',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -599,7 +644,9 @@ describe('createDecodeProtocolResponseStage', () => {
     );
     expect(compactRun.response.response).toEqual({ ok: true, value: compactionBody });
 
-    const reshapedCompactPipeline = upstreamOpSpaces.openaiResponsesCompact.compose('test:compact-custom-scalar', {
+    const reshapedCompactPipeline = compose({
+      name: 'test:compact-custom-scalar',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -1038,7 +1085,9 @@ describe('createDecodeProtocolResponseStage', () => {
     }
 
     // 3. AnthropicErrorBody
-    const anthropicPipeline = upstreamOpSpaces.anthropicMessages.compose('test:anthropic-errors', {
+    const anthropicPipeline = compose({
+      name: 'test:anthropic-errors',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -1735,10 +1784,10 @@ describe('createDecodeProtocolResponseStage', () => {
   });
 
   test('enforces stage invariants when inner stage omits body for ok head or supplies SSE body for non-2xx head', async () => {
-    const space = upstreamOpSpaces.openaiChatCompletions;
-
     // Missing outbound.http.body when outbound.http.head is ok.
-    const missingBodyPipeline = space.compose('test:invariant-missing-body', {
+    const missingBodyPipeline = compose({
+      name: 'test:invariant-missing-body',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -1774,7 +1823,9 @@ describe('createDecodeProtocolResponseStage', () => {
     // Non-2xx head with SSE body must discard stream and throw invariant error.
     let drained = false;
     let aborted = false;
-    const non2xxSsePipeline = space.compose('test:invariant-non2xx-sse', {
+    const non2xxSsePipeline = compose({
+      name: 'test:invariant-non2xx-sse',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

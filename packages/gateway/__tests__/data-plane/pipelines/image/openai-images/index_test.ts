@@ -20,14 +20,16 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../../common/test-fixtures.ts';
-import { createHostScope, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
+import { compose, createHostScope, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamOpMap,
@@ -78,12 +80,11 @@ const createMockImagesPlugin = (handlers: {
   generations?: (payload: UpstreamOpMap['openaiImagesGenerations']['request']['payload']) => UpstreamPipelineResponse<'openaiImagesGenerations'>;
   edits?: (payload: OpenAIImagesEditsRequest) => UpstreamPipelineResponse<'openaiImagesEdits'>;
 }): UpstreamPlugin => {
-  const genSpace = upstreamOpSpaces.openaiImagesGenerations;
-  const editSpace = upstreamOpSpaces.openaiImagesEdits;
-
   const genPipeline = handlers.generations === undefined
     ? undefined
-    : genSpace.compose('mock:images-generations', {
+    : compose({
+        name: 'mock:images-generations',
+        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiImagesGenerations],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [defineTerminal({
@@ -105,7 +106,9 @@ const createMockImagesPlugin = (handlers: {
 
   const editPipeline = handlers.edits === undefined
     ? undefined
-    : editSpace.compose('mock:images-edits', {
+    : compose({
+        name: 'mock:images-edits',
+        spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiImagesEdits],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [defineTerminal({

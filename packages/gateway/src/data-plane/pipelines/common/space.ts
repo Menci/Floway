@@ -22,7 +22,6 @@ import type {
   UpstreamModel,
   UpstreamOp,
   UpstreamOperationError,
-  UpstreamOpMap,
   UpstreamProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -56,30 +55,19 @@ export interface InboundHttpResponse {
   'inbound.http.body': HttpResponseBody<SseWritableFrame>;
 }
 
-export const gatewayHttpBaseSpace: Space<
-  InboundHttpRequest,
-  InboundHttpResponse,
-  GatewayServices
-> = defineSpace<InboundHttpRequest, InboundHttpResponse, GatewayServices>();
-
-interface GatewayHttpOpResponse<Op extends UpstreamOp> {
-  response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
-  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-}
-
-export interface GatewayHttpResponse<Op extends UpstreamOp> extends InboundHttpResponse, GatewayHttpOpResponse<Op> {}
-
-export interface GatewayCoreBaseRequest {
+export interface GatewayBodyBaseRequest {
   'inbound.http.headers': HttpHeaders;
-  candidates: readonly GatewayModelCandidate[];
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
   aliasRules: AliasRules;
 }
 
-export interface GatewayCoreResponse<Op extends UpstreamOp> {
+export interface GatewayBodyBaseResponse {
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
+}
+
+export interface GatewayCoreResponse<Op extends UpstreamOp> extends GatewayBodyBaseResponse {
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
 
@@ -98,181 +86,65 @@ export type GatewayChatCoreOp =
   | 'openaiResponses'
   | 'openaiResponsesCompact';
 
-export interface GatewayHttpExtraRequestMap {
-  readonly openaiChatCompletions: {
-    modelId: string;
-    delivery: { readonly stream: boolean; readonly includeUsageChunk: boolean };
-  };
-  readonly openaiResponses: {
-    modelId: string;
-    delivery: { readonly stream: boolean };
-  };
-  readonly openaiResponsesCompact: { modelId: string };
-  readonly anthropicMessages: {
-    modelId: string;
-    delivery: { readonly stream: boolean };
-  };
-  readonly anthropicMessagesCountTokens: { modelId: string };
-  readonly geminiGenerateContent: {
-    modelId: string;
-    delivery: { readonly stream: boolean };
-  };
-  readonly geminiGenerateContentCountTokens: { modelId: string };
-  readonly openaiCompletions: {
-    modelId: string;
-    delivery: { readonly includeUsageChunk: boolean };
-  };
-  readonly openaiEmbeddings: { modelId: string };
-  readonly openaiImagesGenerations: { modelId: string };
-  readonly openaiImagesEdits: { modelId: string };
-  readonly openaiAudioTranscriptions: { modelId: string };
-  readonly rerank: { modelId: string };
-  readonly decision: { modelId: string };
-  readonly alphaSearch: Record<never, never>;
-}
+// Orthogonal atomic gateway vocabularies composed pairwise-disjointly at
+// `compose()` alongside `protocolOpSpaces.<op>` from `@floway-dev/upstream`.
+export const inboundHttpSpace: Space<
+  InboundHttpRequest,
+  InboundHttpResponse,
+  GatewayServices
+> = defineSpace<InboundHttpRequest, InboundHttpResponse, GatewayServices>();
 
-export interface GatewayCoreExtraRequestMap {
-  readonly openaiChatCompletions: {
-    modelId: string;
-    attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiChatCompletions']['request']['payload']>[];
-  };
-  readonly openaiResponses: {
-    modelId: string;
-    attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiResponses']['request']['payload']>[];
-  };
-  readonly openaiResponsesCompact: {
-    modelId: string;
-    attemptTargets: readonly AttemptTarget<UpstreamOpMap['openaiResponsesCompact']['request']['payload']>[];
-  };
-  readonly anthropicMessages: {
-    modelId: string;
-    attemptTargets: readonly AttemptTarget<UpstreamOpMap['anthropicMessages']['request']['payload']>[];
-  };
-  readonly anthropicMessagesCountTokens: {
-    modelId: string;
-    attemptTargets: readonly AttemptTarget<UpstreamOpMap['anthropicMessagesCountTokens']['request']['payload']>[];
-  };
-  readonly geminiGenerateContent: {
-    modelId: string;
-    attemptTargets: readonly AttemptTarget<UpstreamOpMap['geminiGenerateContent']['request']['payload']>[];
-  };
-  readonly geminiGenerateContentCountTokens: {
-    modelId: string;
-    attemptTargets: readonly AttemptTarget<UpstreamOpMap['geminiGenerateContentCountTokens']['request']['payload']>[];
-  };
-  readonly openaiCompletions: { modelId: string };
-  readonly openaiEmbeddings: { modelId: string };
-  readonly openaiImagesGenerations: { modelId: string };
-  readonly openaiImagesEdits: { modelId: string };
-  readonly openaiAudioTranscriptions: { modelId: string };
-  readonly rerank: { modelId: string };
-  readonly decision: { modelId: string };
-  readonly alphaSearch: Record<never, never>;
-}
+export const outboundHttpHeadSpace: Space<
+  Record<never, never>,
+  { 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure> }
+> = defineSpace<
+  Record<never, never>,
+  { 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure> }
+>();
 
-export type GatewayHttpSpaceMap = {
-  readonly [Op in UpstreamOp]: Space<
-    InboundHttpRequest & UpstreamOpMap[Op]['request'] & GatewayHttpExtraRequestMap[Op],
-    GatewayHttpResponse<Op>,
-    GatewayServices
-  >;
-};
+export const modelRoutedSpace: Space<{ modelId: string }, Record<never, never>> =
+  defineSpace<{ modelId: string }>();
 
-export type GatewayCoreSpaceMap = {
-  readonly [Op in UpstreamOp]: Space<
-    GatewayCoreBaseRequest & UpstreamOpMap[Op]['request'] & GatewayCoreExtraRequestMap[Op],
-    GatewayCoreResponse<Op>,
-    GatewayServices
-  >;
-};
+export const streamDeliverySpace: Space<{ delivery: { readonly stream: boolean } }, Record<never, never>> =
+  defineSpace<{ delivery: { readonly stream: boolean } }>();
 
-const defineCoreOpSpace = <Op extends UpstreamOp>() =>
-  defineSpace<
-    GatewayCoreBaseRequest & UpstreamOpMap[Op]['request'] & GatewayCoreExtraRequestMap[Op],
-    GatewayCoreResponse<Op>,
-    GatewayServices
-  >();
+export const chatStreamDeliverySpace: Space<
+  { delivery: { readonly stream: boolean; readonly includeUsageChunk: boolean } },
+  Record<never, never>
+> = defineSpace<{ delivery: { readonly stream: boolean; readonly includeUsageChunk: boolean } }>();
 
-export const gatewayHttpSpaces: GatewayHttpSpaceMap = Object.freeze({
-  openaiChatCompletions: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['openaiChatCompletions']['request'] & GatewayHttpExtraRequestMap['openaiChatCompletions'],
-    GatewayHttpOpResponse<'openaiChatCompletions'>
-  >(),
-  openaiResponses: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['openaiResponses']['request'] & GatewayHttpExtraRequestMap['openaiResponses'],
-    GatewayHttpOpResponse<'openaiResponses'>
-  >(),
-  openaiResponsesCompact: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['openaiResponsesCompact']['request'] & GatewayHttpExtraRequestMap['openaiResponsesCompact'],
-    GatewayHttpOpResponse<'openaiResponsesCompact'>
-  >(),
-  anthropicMessages: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['anthropicMessages']['request'] & GatewayHttpExtraRequestMap['anthropicMessages'],
-    GatewayHttpOpResponse<'anthropicMessages'>
-  >(),
-  anthropicMessagesCountTokens: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['anthropicMessagesCountTokens']['request'] & GatewayHttpExtraRequestMap['anthropicMessagesCountTokens'],
-    GatewayHttpOpResponse<'anthropicMessagesCountTokens'>
-  >(),
-  geminiGenerateContent: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['geminiGenerateContent']['request'] & GatewayHttpExtraRequestMap['geminiGenerateContent'],
-    GatewayHttpOpResponse<'geminiGenerateContent'>
-  >(),
-  geminiGenerateContentCountTokens: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['geminiGenerateContentCountTokens']['request'] & GatewayHttpExtraRequestMap['geminiGenerateContentCountTokens'],
-    GatewayHttpOpResponse<'geminiGenerateContentCountTokens'>
-  >(),
-  openaiCompletions: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['openaiCompletions']['request'] & GatewayHttpExtraRequestMap['openaiCompletions'],
-    GatewayHttpOpResponse<'openaiCompletions'>
-  >(),
-  openaiEmbeddings: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['openaiEmbeddings']['request'] & GatewayHttpExtraRequestMap['openaiEmbeddings'],
-    GatewayHttpOpResponse<'openaiEmbeddings'>
-  >(),
-  openaiImagesGenerations: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['openaiImagesGenerations']['request'] & GatewayHttpExtraRequestMap['openaiImagesGenerations'],
-    GatewayHttpOpResponse<'openaiImagesGenerations'>
-  >(),
-  openaiImagesEdits: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['openaiImagesEdits']['request'] & GatewayHttpExtraRequestMap['openaiImagesEdits'],
-    GatewayHttpOpResponse<'openaiImagesEdits'>
-  >(),
-  openaiAudioTranscriptions: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['openaiAudioTranscriptions']['request'] & GatewayHttpExtraRequestMap['openaiAudioTranscriptions'],
-    GatewayHttpOpResponse<'openaiAudioTranscriptions'>
-  >(),
-  rerank: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['rerank']['request'] & GatewayHttpExtraRequestMap['rerank'],
-    GatewayHttpOpResponse<'rerank'>
-  >(),
-  decision: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['decision']['request'] & GatewayHttpExtraRequestMap['decision'],
-    GatewayHttpOpResponse<'decision'>
-  >(),
-  alphaSearch: gatewayHttpBaseSpace.extend<
-    UpstreamOpMap['alphaSearch']['request'] & GatewayHttpExtraRequestMap['alphaSearch'],
-    GatewayHttpOpResponse<'alphaSearch'>
-  >(),
-});
+export const completionsDeliverySpace: Space<
+  { delivery: { readonly includeUsageChunk: boolean } },
+  Record<never, never>
+> = defineSpace<{ delivery: { readonly includeUsageChunk: boolean } }>();
 
-export const gatewayCoreSpaces: GatewayCoreSpaceMap = Object.freeze({
-  openaiChatCompletions: defineCoreOpSpace<'openaiChatCompletions'>(),
-  openaiResponses: defineCoreOpSpace<'openaiResponses'>(),
-  openaiResponsesCompact: defineCoreOpSpace<'openaiResponsesCompact'>(),
-  anthropicMessages: defineCoreOpSpace<'anthropicMessages'>(),
-  anthropicMessagesCountTokens: defineCoreOpSpace<'anthropicMessagesCountTokens'>(),
-  geminiGenerateContent: defineCoreOpSpace<'geminiGenerateContent'>(),
-  geminiGenerateContentCountTokens: defineCoreOpSpace<'geminiGenerateContentCountTokens'>(),
-  openaiCompletions: defineCoreOpSpace<'openaiCompletions'>(),
-  openaiEmbeddings: defineCoreOpSpace<'openaiEmbeddings'>(),
-  openaiImagesGenerations: defineCoreOpSpace<'openaiImagesGenerations'>(),
-  openaiImagesEdits: defineCoreOpSpace<'openaiImagesEdits'>(),
-  openaiAudioTranscriptions: defineCoreOpSpace<'openaiAudioTranscriptions'>(),
-  rerank: defineCoreOpSpace<'rerank'>(),
-  decision: defineCoreOpSpace<'decision'>(),
-  alphaSearch: defineCoreOpSpace<'alphaSearch'>(),
-});
+export const gatewayBodySpace: Space<
+  GatewayBodyBaseRequest,
+  GatewayBodyBaseResponse,
+  GatewayServices
+> = defineSpace<GatewayBodyBaseRequest, GatewayBodyBaseResponse, GatewayServices>();
+
+export const gatewayCandidatesSpace: Space<
+  { candidates: readonly GatewayModelCandidate[] },
+  Record<never, never>
+> = defineSpace<{ candidates: readonly GatewayModelCandidate[] }>();
+
+export const INBOUND_HTTP_REQUEST = {
+  'inbound.http.url': required,
+  'inbound.http.method': required,
+  'inbound.http.headers': required,
+  'inbound.http.body': required,
+} as const;
+
+export const INBOUND_HTTP_RESPONSE = {
+  'inbound.http.head': required,
+  'inbound.http.body': required,
+} as const;
+
+export const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
+  'inbound.http.headers': required,
+  payload: required,
+} as const;
 
 export const GATEWAY_CORE_REQUEST = {
   'inbound.http.headers': required,

@@ -7,6 +7,7 @@ import {
 } from '../../../../../src/pipelines/chat/openai-responses/stages/item-id-membrane.ts';
 import {
   carryResources,
+  compose,
   createStream,
   defineTerminal,
   ok,
@@ -20,15 +21,15 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   runPipeline,
-  runStepStageContract,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  UPSTREAM_REQUEST,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  UPSTREAM_REQUEST,
+  upstreamBaseSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -38,10 +39,12 @@ import {
 
 describe('Copilot OpenAI Responses item-id-membrane stages', () => {
   test('copilotOpenAIResponsesItemIdMembraneStage restores input ids on request and normalizes output stream ids on response', async () => {
-    expect(copilotOpenAIResponsesItemIdMembraneStage.name).toBe('copilot:openai-responses:item-id-membrane');
+    expect(copilotOpenAIResponsesItemIdMembraneStage.name).toBe('copilot:openai-responses:apply-item-id-membrane');
 
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
-    const pipeline = upstreamOpSpaces.openaiResponses.compose('test:responses-membrane', {
+    const pipeline = compose({
+      name: 'test:responses-membrane',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -117,17 +120,44 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
   });
 
   test('copilotOpenAIResponsesCompactItemIdMembraneStage restores input ids and wraps compaction output ids', async () => {
-    expect(copilotOpenAIResponsesCompactItemIdMembraneStage.name).toBe('copilot:openai-responses-compact:item-id-membrane');
+    expect(copilotOpenAIResponsesCompactItemIdMembraneStage.name).toBe('copilot:openai-responses-compact:apply-item-id-membrane');
 
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
-    const result = await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponsesCompact,
-      stage: copilotOpenAIResponsesCompactItemIdMembraneStage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const compactPipeline = compose({
+      name: 'test:responses-compact-membrane',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+      request: UPSTREAM_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        copilotOpenAIResponsesCompactItemIdMembraneStage,
+        defineTerminal({
+          name: 'test:emit-compact',
+          request: {
+            payload: required<CanonicalOpenAIResponsesPayload>(),
+          },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'openaiResponsesCompact'>, UpstreamOperationError<'openaiResponsesCompact'>>>(),
+          },
+          execute: async req => {
+            downstreamPayload = req.payload;
+            return {
+              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: ok({
+                id: 'resp_cmp',
+                object: 'response.compaction' as const,
+                created_at: 1,
+                output: [{ type: 'compaction' as const, id: 'raw_cmp_new', encrypted_content: 'new-blob' }],
+              }),
+            };
+          },
+        }),
+      ],
+    });
+
+    const result = await runPipeline(
+      compactPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel(),
         payload: {
@@ -138,20 +168,8 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
           }],
         },
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        downstreamPayload = req.payload;
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({
-            id: 'resp_cmp',
-            object: 'response.compaction' as const,
-            created_at: 1,
-            output: [{ type: 'compaction' as const, id: 'raw_cmp_new', encrypted_content: 'new-blob' }],
-          }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     const restored = downstreamPayload?.input[0];
     if (!restored || !isOpenAIResponsesCompactionItem(restored)) throw new Error('expected compaction input');

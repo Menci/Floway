@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
+import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
 import { ollamaUpstreamPlugin } from '../src/index.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
 import type { Fetcher } from '@floway-dev/http';
@@ -20,6 +21,7 @@ import {
   type UpstreamOp,
   type UpstreamPipelineResponse,
   type UpstreamRecord,
+  type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 
 const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
@@ -298,8 +300,9 @@ describe('ollamaUpstreamPlugin', () => {
     for (const key of absent) expect(key in (sentBody ?? {})).toBe(false);
   });
 
-  test('decision returns buffered JSON over System One without arming probes', async () => {
+  test('decision returns buffered JSON over System One and arms probes when cloud usage is enabled', async () => {
     const record = buildRecord({
+      id: 'up_ollama_decision',
       config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
     });
     const models = await withMockedFetch(
@@ -312,6 +315,14 @@ describe('ollamaUpstreamPlugin', () => {
     );
     const rawBody = '{"answers":[{"type":"noul","name":"ok","noul":0.95}]}';
     const seenUrls: string[] = [];
+    let state: unknown = null;
+    const repo: UpstreamRuntimeRepo = {
+      recordUpstreamMetric: async () => {},
+      upstreams: {
+        getById: async () => ({ ...record, version: 1, state }),
+        saveState: async (_id, mutate) => { state = mutate(state, 1); },
+      },
+    };
 
     const run = await runPipeline(
       ollamaPipelines.decision,
@@ -325,17 +336,28 @@ describe('ollamaUpstreamPlugin', () => {
         }).request,
       },
       stubUpstreamServices({
+        repo,
         http: {
           fetcher: () => async url => {
             seenUrls.push(url);
+            const path = new URL(url).pathname;
+            if (path === '/api/usage') return Response.json(USAGE_TOTALS);
+            if (path === '/api/balance') return Response.json(CREDIT_BALANCE);
+            if (path === '/api/me') return Response.json({ Plan: 'pro', Name: 'op', Email: 'op@example.com' });
             return new Response(rawBody, { status: 200, headers: { 'content-type': 'application/json' } });
           },
         },
       }),
     );
 
-    expect(seenUrls).toEqual(['https://ollama.com/v1/systemone']);
-    expect(run.background).toHaveLength(0);
+    expect(seenUrls[0]).toBe('https://ollama.com/v1/systemone');
+    expect(seenUrls.slice(1).sort()).toEqual([
+      'https://ollama.com/api/balance',
+      'https://ollama.com/api/me',
+      'https://ollama.com/api/usage',
+    ]);
+    expect(run.background).toHaveLength(1);
+    expect(run.background[0]!.status).toBe('fulfilled');
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
       expect(run.response.response.value.kind).toBe('json');

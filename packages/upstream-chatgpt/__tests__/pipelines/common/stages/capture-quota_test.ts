@@ -7,14 +7,24 @@ import type {
   ChatGPTUpstreamState,
 } from '../../../../src/state.ts';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
-import { err, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  err,
+  ok,
+  required,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
+import {
+  runPipeline,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -50,8 +60,21 @@ const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord & { version: nu
   version: 1,
 });
 
-const requestSpec = { upstream: required } as const;
-const responseSpec = { 'outbound.http.head': required } as const;
+const makeQuotaPipeline = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
+  compose({
+    name: 'test:chatgpt-capture-quota',
+    spaces: [upstreamBaseSpace],
+    request: { upstream: required },
+    response: { 'outbound.http.head': required },
+    stages: [
+      chatgptCaptureQuotaStage,
+      defineTerminal({
+        name: 'test:emit-head',
+        response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
+        execute: async () => ({ 'outbound.http.head': head }),
+      }),
+    ],
+  });
 
 let currentRecord: UpstreamRecord & { version: number };
 let repoStub: UpstreamStateRepoStub;
@@ -75,27 +98,19 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('chatgptCaptureQuotaStage', () => {
   test('persists x-codex-* quota snapshot via detach on 2xx and 429', async () => {
-    await runStepStageContract({
-      space: upstreamOpSpaces.alphaSearch,
-      stage: chatgptCaptureQuotaStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
-        'outbound.http.head': ok({
-          status: 200,
-          headers: [
-            ['x-codex-active-limit', 'premium'],
-            ['x-codex-primary-used-percent', '42'],
-            ['x-codex-primary-window-minutes', '300'],
-            ['x-codex-primary-reset-after-seconds', '18000'],
-          ] as HttpHeaders,
-        }),
-      }),
-    });
+    await runPipeline(
+      makeQuotaPipeline(ok({
+        status: 200,
+        headers: [
+          ['x-codex-active-limit', 'premium'],
+          ['x-codex-primary-used-percent', '42'],
+          ['x-codex-primary-window-minutes', '300'],
+          ['x-codex-primary-reset-after-seconds', '18000'],
+        ] as HttpHeaders,
+      })),
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(currentState().accounts[0].quotaSnapshot?.premium.data.primary_used_percent).toBe(42);
   });
@@ -114,17 +129,11 @@ describe('chatgptCaptureQuotaStage', () => {
       ok({ status: 401, headers: [['x-codex-primary-used-percent', '90']] as HttpHeaders }),
       err({ kind: 'transport' as const, error: new Error('reset') }),
     ]) {
-      const res = await runStepStageContract({
-        space: upstreamOpSpaces.alphaSearch,
-        stage: chatgptCaptureQuotaStage,
-        requestSpec,
-        responseSpec,
-        childRequestSpec: requestSpec,
-        childResponseSpec: responseSpec,
-        request: { upstream: toUpstreamSnapshot(currentRecord) },
-        services: stubUpstreamServices({ repo: runtimeRepo }),
-        next: async () => ({ 'outbound.http.head': head }),
-      });
+      const res = await runPipeline(
+        makeQuotaPipeline(head),
+        { upstream: toUpstreamSnapshot(currentRecord) },
+        stubUpstreamServices({ repo: runtimeRepo }),
+      );
       expect(res.background).toHaveLength(0);
     }
 
@@ -135,22 +144,14 @@ describe('chatgptCaptureQuotaStage', () => {
   test('catches detached quota persistence failure and logs via log.warn', async () => {
     repoStub.saveState.mockRejectedValueOnce(new Error('D1 busy'));
 
-    const res = await runStepStageContract({
-      space: upstreamOpSpaces.alphaSearch,
-      stage: chatgptCaptureQuotaStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: { upstream: toUpstreamSnapshot(currentRecord) },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
-        'outbound.http.head': ok({
-          status: 200,
-          headers: [['x-codex-primary-used-percent', '15']] as HttpHeaders,
-        }),
-      }),
-    });
+    const res = await runPipeline(
+      makeQuotaPipeline(ok({
+        status: 200,
+        headers: [['x-codex-primary-used-percent', '15']] as HttpHeaders,
+      })),
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(res.background.every(entry => entry.status === 'fulfilled')).toBe(true);
     expect(res.logs.some(entry => entry.level === 'warn' && entry.message.includes('quota'))).toBe(true);

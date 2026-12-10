@@ -1,16 +1,11 @@
 import { z } from 'zod';
 
 import type { GatewayCoreOutput } from '../../../common/index.ts';
-import { required, type HttpHeaders } from '@floway-dev/pipeline';
+import type { HttpHeaders } from '@floway-dev/pipeline';
 import {
   OPENAI_ALPHA_SEARCH_CONTEXT_SIZES,
   type OpenAIAlphaSearchPayload,
 } from '@floway-dev/protocols/openai-alpha-search';
-
-export const ALPHA_SEARCH_CORE_REQUEST = {
-  'inbound.http.headers': required,
-  payload: required,
-} as const;
 
 const domainListSchema = z.array(z.string());
 

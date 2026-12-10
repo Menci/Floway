@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
-import { upstreamOpSpaces } from '../../../src/pipeline/space.ts';
+import { inboundHttpHeadersSpace, upstreamBaseSpace } from '../../../src/pipeline/space.ts';
 import { createFilterInboundHeadersStage } from '../../../src/pipeline/stages/filter-inbound-headers.ts';
 import { runPipeline, stubUpstreamServices } from '../helpers.ts';
-import { defineTerminal, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required, type HttpHeaders } from '@floway-dev/pipeline';
 
 describe('createFilterInboundHeadersStage', () => {
   test('filters inbound.http.headers by exact case-insensitive names and RegExp patterns, consumes inbound headers, and emits outbound.http.headers', async () => {
@@ -17,7 +17,9 @@ describe('createFilterInboundHeadersStage', () => {
     let observedOutbound: HttpHeaders | undefined;
     let inboundPresentDownstream = true;
 
-    const pipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:filter-inbound-pipeline', {
+    const pipeline = compose({
+      name: 'test:filter-inbound-pipeline',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace],
       request: { 'inbound.http.headers': required },
       response: {},
       stages: [

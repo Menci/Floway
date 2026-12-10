@@ -2,7 +2,7 @@ import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { hasFlag, type UpstreamModel } from '@floway-dev/upstream';
 
-export const forceStoreFalseStage = defineStep({
+export const forceOpenAIResponsesStoreFalseStage = defineStep({
   name: 'gateway:openai-responses:force-store-false',
   request: {
     needs: {

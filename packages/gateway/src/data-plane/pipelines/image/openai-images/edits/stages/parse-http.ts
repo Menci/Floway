@@ -40,11 +40,11 @@ const openaiImageEditSource = (value: unknown, path: string): OpenAIImagesEditsS
   return `${path} must contain exactly one string field: image_url or file_id.`;
 };
 
-type PreparedJsonEdits =
+type ParsedOpenAIImagesEdit =
   | { readonly type: 'ok'; readonly model: string; readonly request: OpenAIImagesEditsRequest }
   | { readonly type: 'invalid'; readonly message: string };
 
-const prepareJsonOpenAIImagesEdit = (rawBody: HttpRequestBody): PreparedJsonEdits => {
+const parseJsonOpenAIImagesEdit = (rawBody: HttpRequestBody): ParsedOpenAIImagesEdit => {
   if (rawBody.kind !== 'json') {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be valid JSON.' };
   }
@@ -82,9 +82,9 @@ const prepareJsonOpenAIImagesEdit = (rawBody: HttpRequestBody): PreparedJsonEdit
   };
 };
 
-const prepareMultipartOpenAIImagesEdit = (
+const parseMultipartOpenAIImagesEdit = (
   rawBody: HttpRequestBody,
-): PreparedJsonEdits => {
+): ParsedOpenAIImagesEdit => {
   if (rawBody.kind !== 'multipart') {
     return { type: 'invalid', message: 'OpenAI Images Edits request body must be valid multipart/form-data.' };
   }
@@ -158,27 +158,27 @@ export const parseOpenAIImagesEditsHttpStage = defineStep({
       return invalid('OpenAI Images Edits request body must use application/json or multipart/form-data.');
     }
 
-    let prepared: PreparedJsonEdits;
+    let parsed: ParsedOpenAIImagesEdit;
     if (isJsonMediaType(contentType)) {
-      prepared = prepareJsonOpenAIImagesEdit(rawBody);
+      parsed = parseJsonOpenAIImagesEdit(rawBody);
     } else if (isMultipartFormDataMediaType(contentType)) {
-      prepared = prepareMultipartOpenAIImagesEdit(rawBody);
+      parsed = parseMultipartOpenAIImagesEdit(rawBody);
     } else {
       return invalid('OpenAI Images Edits request body must use application/json or multipart/form-data.');
     }
 
-    if (prepared.type === 'invalid') {
-      return invalid(prepared.message);
+    if (parsed.type === 'invalid') {
+      return invalid(parsed.message);
     }
 
-    if (prepared.request.parameters.stream === true || prepared.request.parameters.stream === 'true') {
+    if (parsed.request.parameters.stream === true || parsed.request.parameters.stream === 'true') {
       scope.services.dump?.setWantsStream(true);
     }
 
     return await scope.next({
       ...rest,
-      modelId: prepared.model,
-      payload: prepared.request,
+      modelId: parsed.model,
+      payload: parsed.request,
     });
   },
 });

@@ -2,17 +2,24 @@ import { describe, expect, test } from 'vitest';
 
 import { buildCopilotHeaders, CLAUDE_AGENT_USER_AGENT } from '../../../../../src/auth.ts';
 import { copilotAnthropicMessagesApplyIdentityStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/apply-identity.ts';
-import { err, getHeader, hasHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  getHeader,
+  hasHeader,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import {
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesApplyIdentityStage', () => {
@@ -20,20 +27,31 @@ describe('copilotAnthropicMessagesApplyIdentityStage', () => {
     expect(copilotAnthropicMessagesApplyIdentityStage.name).toBe('copilot:anthropic-messages:apply-identity');
 
     let observedHeaders: HttpHeaders = [];
-    await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: copilotAnthropicMessagesApplyIdentityStage,
-      requestSpec: {
-        ...UPSTREAM_ANTHROPIC_REQUEST,
-        'outbound.http.headers': required,
-      },
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: {
-        ...UPSTREAM_ANTHROPIC_REQUEST,
-        'outbound.http.headers': required,
-      },
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
+    const pipeline = compose({
+      name: 'test:copilot-anthropic-apply-identity',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
       request: {
+        ...UPSTREAM_ANTHROPIC_REQUEST,
+        'outbound.http.headers': required,
+      },
+      response: {},
+      stages: [
+        copilotAnthropicMessagesApplyIdentityStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { 'outbound.http.headers': required<HttpHeaders>() },
+          response: {},
+          execute: async req => {
+            observedHeaders = req['outbound.http.headers'];
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel({ upstreamModelId: 'claude-sonnet-4.6' }),
         payload: {
@@ -44,15 +62,8 @@ describe('copilotAnthropicMessagesApplyIdentityStage', () => {
         anthropicBeta: [],
         'outbound.http.headers': buildCopilotHeaders('tok-test'),
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        observedHeaders = req['outbound.http.headers'];
-        return {
-          'outbound.http.head': ok({ status: 400, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(hasHeader(observedHeaders, 'copilot-integration-id')).toBe(false);
     expect(getHeader(observedHeaders, 'user-agent')).toBe(CLAUDE_AGENT_USER_AGENT);

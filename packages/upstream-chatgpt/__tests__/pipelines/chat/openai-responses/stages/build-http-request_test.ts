@@ -5,15 +5,23 @@ import {
   CHATGPT_OPENAI_RESPONSES_PATH,
   CHATGPT_RESPONSES_LITE_HEADER,
 } from '../../../../../src/constants.ts';
-import { chatgptOpenAIResponsesPrepareRequestStage } from '../../../../../src/pipelines/chat/openai-responses/stages/prepare-request.ts';
+import { chatgptOpenAIResponsesBuildHttpRequestStage } from '../../../../../src/pipelines/chat/openai-responses/stages/build-http-request.ts';
 import type { ChatGPTActiveAccount } from '../../../../../src/pipelines/common/lib/codex-request.ts';
-import { chatgptOpSpaces } from '../../../../../src/pipelines/space.ts';
-import { getHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { chatgptAccountSpace } from '../../../../../src/pipelines/space.ts';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  getHeader,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import {
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
+import { protocolOpSpaces, upstreamBaseSpace } from '@floway-dev/upstream';
 
 const activeAccount: ChatGPTActiveAccount = {
   identity: { email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'plus' },
@@ -35,42 +43,50 @@ const liteModel = stubUpstreamModel({
   upstreamData: { useResponsesLite: true },
 });
 
-const requestSpec = {
-  model: required,
-  payload: required,
-  'chatgpt.account': required,
-  'outbound.http.headers': required,
-} as const;
-
-const childRequestSpec = {
-  model: required,
-  payload: required,
-  'chatgpt.account': required,
-  'outbound.http.url': required,
-  'outbound.http.method': required,
-  'outbound.http.headers': required,
-  'outbound.http.body': required,
-} as const;
-
-const responseSpec = {
-  'outbound.http.head': required,
-} as const;
-
-describe('chatgptOpenAIResponsesPrepareRequestStage', () => {
+describe('chatgptOpenAIResponsesBuildHttpRequestStage', () => {
   test('projects filtered hint headers into canonical Codex headers and JSON body', async () => {
+    expect(chatgptOpenAIResponsesBuildHttpRequestStage.name).toBe('chatgpt:openai-responses:build-http-request');
+
     let observedUrl = '';
     let observedMethod = '';
     let observedHeaders: HttpHeaders = [];
-    let observedBody: unknown;
+    let observedBody: HttpRequestBody | undefined;
 
-    await runStepStageContract({
-      space: chatgptOpSpaces.openaiResponses,
-      stage: chatgptOpenAIResponsesPrepareRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec: responseSpec,
+    const pipeline = compose({
+      name: 'test:chatgpt-responses-build-http-request',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses, chatgptAccountSpace],
       request: {
+        model: required,
+        payload: required,
+        'chatgpt.account': required,
+        'outbound.http.headers': required,
+      },
+      response: {},
+      stages: [
+        chatgptOpenAIResponsesBuildHttpRequestStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: {
+            'outbound.http.url': required<string>(),
+            'outbound.http.method': required<string>(),
+            'outbound.http.headers': required<HttpHeaders>(),
+            'outbound.http.body': required<HttpRequestBody>(),
+          },
+          response: {},
+          execute: async req => {
+            observedUrl = req['outbound.http.url'];
+            observedMethod = req['outbound.http.method'];
+            observedHeaders = req['outbound.http.headers'];
+            observedBody = req['outbound.http.body'];
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         model: liteModel,
         payload: {
           input: [{ type: 'message', role: 'user', content: 'hi' }],
@@ -83,15 +99,8 @@ describe('chatgptOpenAIResponsesPrepareRequestStage', () => {
           ['x-client-request-id', 'req-1'],
         ],
       },
-      services: stubUpstreamServices(),
-      next: async childReq => {
-        observedUrl = childReq['outbound.http.url'];
-        observedMethod = childReq['outbound.http.method'];
-        observedHeaders = childReq['outbound.http.headers'];
-        observedBody = childReq['outbound.http.body'];
-        return { 'outbound.http.head': ok({ status: 200, headers: [] }) };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(observedUrl).toBe(`${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_PATH}`);
     expect(observedMethod).toBe('POST');

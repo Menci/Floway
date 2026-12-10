@@ -5,7 +5,7 @@ import type { HttpRequestBody } from '@floway-dev/protocols/common';
 // https://docs.anthropic.com/en/api/versioning
 const ANTHROPIC_VERSION = '2023-06-01';
 
-export const openAiHeaders = (
+export const openAIHeaders = (
   config: AzureUpstreamConfig,
   bodyKind: HttpRequestBody['kind'] = 'json',
 ): HttpHeaders =>

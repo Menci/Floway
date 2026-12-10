@@ -62,13 +62,13 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
     // Seed an initial stored turn so compact can consume previous_response_id.
-    const seedTurn = await invokeHttpEntry(entries.httpEntry, env, {
+    const seedTurn = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'gpt-compact-native', stream: false, store: true, input: 'Initial conversation' },
     });
     expect(seedTurn.response.status, seedTurn.bodyText).toBe(200);
     const seedId = (JSON.parse(seedTurn.bodyText) as { id: string }).id;
 
-    const compactRes = await invokeHttpEntry(entries.compactEntry, env, {
+    const compactRes = await invokeHttpEntry(entries.compact, env, {
       path: '/v1/responses/compact',
       body: {
         model: 'gpt-compact-native',
@@ -95,7 +95,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     expect(compactJson.usage.total_tokens).toBe(95);
 
     // Follow-up turn referencing the compacted response id sees the replaced snapshot (compaction item), not old history.
-    const followUp = await invokeHttpEntry(entries.httpEntry, env, {
+    const followUp = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-compact-native',
         stream: false,
@@ -140,7 +140,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const res = await invokeHttpEntry(entries.compactEntry, env, {
+    const res = await invokeHttpEntry(entries.compact, env, {
       path: '/v1/responses/compact',
       body: { model: 'gpt-compact-bad-usage', input: 'compact me' },
     });
@@ -205,7 +205,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const compactRes = await invokeHttpEntry(entries.compactEntry, env, {
+    const compactRes = await invokeHttpEntry(entries.compact, env, {
       path: '/v1/responses/compact',
       body: {
         model: 'gpt-compact-shim',
@@ -227,7 +227,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     expect(compactionItem).toBeDefined();
 
     // Feed the portable shim compaction item back into /v1/responses -> expands into plaintext handoff message!
-    const nextTurn = await invokeHttpEntry(entries.httpEntry, env, {
+    const nextTurn = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-compact-shim',
         stream: false,
@@ -266,7 +266,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const res = await invokeHttpEntry(entries.httpEntry, env, {
+    const res = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-trigger-shim',
         stream: false,
@@ -327,7 +327,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
     // Encrypted collaboration history must reject fail-closed on native compact without dialing upstream.
-    const rejected = await invokeHttpEntry(entries.compactEntry, env, {
+    const rejected = await invokeHttpEntry(entries.compact, env, {
       path: '/v1/responses/compact',
       body: {
         model: 'gpt-compact-collab',
@@ -357,7 +357,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     expect(seenCompactPayloads).toHaveLength(0);
 
     // Plaintext collaboration + hosted-tool replay + forced tool choice + vendor-deepseek run on native compact.
-    const accepted = await invokeHttpEntry(entries.compactEntry, env, {
+    const accepted = await invokeHttpEntry(entries.compact, env, {
       path: '/v1/responses/compact',
       body: {
         model: 'gpt-compact-collab',

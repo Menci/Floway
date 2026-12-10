@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { copilotCaptureQuotaStage } from '../../../../src/pipelines/common/stages/capture-quota.ts';
 import { readCopilotUpstreamState } from '../../../../src/state.ts';
-import { defineTerminal, err, ok, required, type Result } from '@floway-dev/pipeline';
+import { compose, defineTerminal, err, ok, required, type Result } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamRuntimeRepo,
@@ -10,7 +10,7 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
 } from '@floway-dev/upstream';
@@ -32,7 +32,9 @@ describe('copilotCaptureQuotaStage', () => {
     const runWithHead = async (
       head: ReturnType<typeof ok<{ status: number; headers: readonly [string, string][] }>> | ReturnType<typeof err<{ kind: 'transport'; error: Error }>>,
     ): Promise<number> => {
-      const pipeline = upstreamOpSpaces.openaiEmbeddings.compose('test:copilot-capture-quota', {
+      const pipeline = compose({
+        name: 'test:copilot-capture-quota',
+        spaces: [upstreamBaseSpace],
         request: { upstream: required },
         response: { 'outbound.http.head': required },
         stages: [

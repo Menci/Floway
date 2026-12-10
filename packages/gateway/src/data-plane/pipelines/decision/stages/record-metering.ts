@@ -7,7 +7,7 @@ import {
   type GatewayServices,
   type UsageEntry,
 } from '../../common/index.ts';
-import type { DecisionMeasuredUsage } from '../space.ts';
+import type { DecisionUsage } from '../space.ts';
 import {
   defineStep,
   optional,
@@ -41,7 +41,7 @@ export const recordDecisionMeteringStage = defineStep({
       response: required<Result<UpstreamProtocolResponse<'decision'>, UpstreamOperationError<'decision'>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       'outbound.http.dialStartedAt': optional<number>(),
-      decisionUsage: optional<DecisionMeasuredUsage>(),
+      decisionUsage: optional<DecisionUsage>(),
     },
     consumes: ['decisionUsage'],
   },

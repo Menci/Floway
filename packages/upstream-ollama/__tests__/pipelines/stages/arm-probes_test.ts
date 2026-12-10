@@ -3,14 +3,16 @@ import { describe, expect, test } from 'vitest';
 import { ollamaArmProbesStage } from '../../../src/pipelines/stages/arm-probes.ts';
 import { CREDIT_BALANCE, USAGE_TOTALS } from '../../usage-fixture.ts';
 import { HttpTransportError } from '@floway-dev/http';
-import { err, ok, required } from '@floway-dev/pipeline';
+import { compose, defineTerminal, err, ok, required, type Result } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -54,20 +56,31 @@ const probeRepo = (id = 'up_ollama_arm_probes'): UpstreamRuntimeRepo => {
   };
 };
 
+const composeArmProbes = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
+  compose({
+    name: 'test:ollama-arm-probes',
+    spaces: [upstreamBaseSpace],
+    request: { upstream: required },
+    response: { 'outbound.http.head': required },
+    stages: [
+      ollamaArmProbesStage,
+      defineTerminal({
+        name: 'test:emit-head',
+        response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
+        execute: async () => ({ 'outbound.http.head': head }),
+      }),
+    ],
+  });
+
 describe('ollamaArmProbesStage', () => {
   test.each([200, 429])('arms detached usage and account probes on HTTP %i when cloud usage is enabled', async status => {
     expect(ollamaArmProbesStage.name).toBe('ollama:arm-probes');
     const seenPaths: string[] = [];
 
-    const run = await runStepStageContract({
-      space: upstreamOpSpaces.openaiChatCompletions,
-      stage: ollamaArmProbesStage,
-      requestSpec: { upstream: required },
-      responseSpec: { 'outbound.http.head': required },
-      childRequestSpec: { upstream: required },
-      childResponseSpec: { 'outbound.http.head': required },
-      request: { upstream: cloudUpstream({ id: `up_ollama_arm_${status}` }) },
-      services: stubUpstreamServices({
+    const run = await runPipeline(
+      composeArmProbes(ok({ status, headers: [] })),
+      { upstream: cloudUpstream({ id: `up_ollama_arm_${status}` }) },
+      stubUpstreamServices({
         repo: probeRepo(`up_ollama_arm_${status}`),
         http: {
           fetcher: () => async url => {
@@ -79,10 +92,7 @@ describe('ollamaArmProbesStage', () => {
           },
         },
       }),
-      next: async () => ({
-        'outbound.http.head': ok({ status, headers: [] }),
-      }),
-    });
+    );
 
     expect(run.background).toHaveLength(1);
     expect(run.background[0]!.status).toBe('fulfilled');
@@ -92,19 +102,13 @@ describe('ollamaArmProbesStage', () => {
   test('skips detached probes on non-429 errors, transport failures, disabled cloud usage, and empty upstream id', async () => {
     const runProbeCheck = async (
       upstream: ReturnType<typeof cloudUpstream>,
-      head: ReturnType<typeof ok<{ status: number; headers: [] }>> | ReturnType<typeof err<{ kind: 'transport'; error: Error }>>,
+      head: Result<HttpResponseHead, HttpTransportFailure>,
     ) =>
-      await runStepStageContract({
-        space: upstreamOpSpaces.openaiChatCompletions,
-        stage: ollamaArmProbesStage,
-        requestSpec: { upstream: required },
-        responseSpec: { 'outbound.http.head': required },
-        childRequestSpec: { upstream: required },
-        childResponseSpec: { 'outbound.http.head': required },
-        request: { upstream },
-        services: stubUpstreamServices({ repo: probeRepo() }),
-        next: async () => ({ 'outbound.http.head': head }),
-      });
+      await runPipeline(
+        composeArmProbes(head),
+        { upstream },
+        stubUpstreamServices({ repo: probeRepo() }),
+      );
 
     expect((await runProbeCheck(cloudUpstream(), ok({ status: 400, headers: [] }))).background).toHaveLength(0);
     expect((await runProbeCheck(cloudUpstream(), ok({ status: 500, headers: [] }))).background).toHaveLength(0);
@@ -123,16 +127,10 @@ describe('ollamaArmProbesStage', () => {
   });
 
   test('rejects non-ollama upstream snapshots', async () => {
-    await expect(runStepStageContract({
-      space: upstreamOpSpaces.openaiChatCompletions,
-      stage: ollamaArmProbesStage,
-      requestSpec: { upstream: required },
-      responseSpec: { 'outbound.http.head': required },
-      childRequestSpec: { upstream: required },
-      childResponseSpec: { 'outbound.http.head': required },
-      request: { upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }) },
-      services: stubUpstreamServices(),
-      next: async () => ({ 'outbound.http.head': ok({ status: 200, headers: [] }) }),
-    })).rejects.toThrow('Expected ollama upstream record, got custom');
+    await expect(runPipeline(
+      composeArmProbes(ok({ status: 200, headers: [] })),
+      { upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }) },
+      stubUpstreamServices(),
+    )).rejects.toThrow('Expected ollama upstream record, got custom');
   });
 });

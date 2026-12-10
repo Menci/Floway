@@ -1,23 +1,27 @@
-import { openaiCompletionsUsageOptions } from './lib/usage.ts';
 import {
-  encodeOpenAICompletionsHttpStage,
   openaiCompletionsMissingModelError,
   openaiCompletionsPanicResponse,
   openaiCompletionsUnsupportedModelError,
-} from './stages/encode-http.ts';
+} from './lib/encode-http.ts';
+import { openaiCompletionsUsageOptions } from './lib/usage.ts';
+import { encodeOpenAICompletionsHttpStage } from './stages/encode-http.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
   buildUpstreamTargetsForOp,
+  completionsDeliverySpace,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
   runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -25,10 +29,11 @@ import {
 } from '../../common/index.ts';
 import {
   compile,
+  compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface CreateOpenAICompletionsEntriesDeps {
   readonly plugins: readonly UpstreamPlugin[];
@@ -44,7 +49,9 @@ export interface OpenAICompletionsEntries {
 export const createOpenAICompletionsEntries = (
   deps: CreateOpenAICompletionsEntriesDeps,
 ): OpenAICompletionsEntries => {
-  const core = gatewayCoreSpaces.openaiCompletions.compose('gateway:openai-completions:core', {
+  const core = compose({
+    name: 'gateway:openai-completions:core',
+    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.openaiCompletions],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -66,7 +73,15 @@ export const createOpenAICompletionsEntries = (
     ],
   });
 
-  const pipeline = gatewayHttpSpaces.openaiCompletions.compose('gateway:openai-completions:http', {
+  const pipeline = compose({
+    name: 'gateway:openai-completions:http',
+    spaces: [
+      inboundHttpSpace,
+      outboundHttpHeadSpace,
+      modelRoutedSpace,
+      completionsDeliverySpace,
+      protocolOpSpaces.openaiCompletions,
+    ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

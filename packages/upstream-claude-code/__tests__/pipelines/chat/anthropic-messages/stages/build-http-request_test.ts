@@ -3,18 +3,26 @@ import { describe, expect, test } from 'vitest';
 import { CLAUDE_CODE_HEADERS_HAIKU, CLAUDE_CODE_HEADERS_SONNET_OPUS } from '../../../../../src/headers.ts';
 import {
   ANTHROPIC_MESSAGES_ENDPOINT,
-  claudeCodePrepareRequestStage,
-} from '../../../../../src/pipelines/chat/anthropic-messages/stages/prepare-request.ts';
-import { getHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+  claudeCodeAnthropicMessagesBuildHttpRequestStage,
+} from '../../../../../src/pipelines/chat/anthropic-messages/stages/build-http-request.ts';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  getHeader,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import {
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   toUpstreamSnapshot,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -49,28 +57,7 @@ const upstreamSnapshot = toUpstreamSnapshot({
   version: 1,
 } as UpstreamRecord & { version: number });
 
-const requestSpec = {
-  upstream: required,
-  model: required,
-  payload: required,
-  'outbound.http.headers': required,
-} as const;
-
-const childRequestSpec = {
-  upstream: required,
-  model: required,
-  payload: required,
-  'outbound.http.url': required,
-  'outbound.http.method': required,
-  'outbound.http.headers': required,
-  'outbound.http.body': required,
-} as const;
-
-const responseSpec = {
-  'outbound.http.head': required,
-} as const;
-
-const runPrepare = async (args: {
+const runBuild = async (args: {
   readonly model?: typeof sonnetModel;
   readonly headers?: HttpHeaders;
   readonly payload: AnthropicMessagesPayload;
@@ -78,32 +65,50 @@ const runPrepare = async (args: {
   let capturedUrl = '';
   let capturedMethod = '';
   let capturedHeaders: HttpHeaders = [];
-  let capturedBody: unknown;
+  let capturedBody: HttpRequestBody | undefined;
 
-  await runStepStageContract({
-    space: upstreamOpSpaces.anthropicMessages,
-    stage: claudeCodePrepareRequestStage,
-    requestSpec,
-    responseSpec,
-    childRequestSpec,
-    childResponseSpec: responseSpec,
+  const pipeline = compose({
+    name: 'test:claude-code-build-http-request',
+    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
     request: {
+      upstream: required,
+      model: required,
+      payload: required,
+      'outbound.http.headers': required,
+    },
+    response: {},
+    stages: [
+      claudeCodeAnthropicMessagesBuildHttpRequestStage,
+      defineTerminal({
+        name: 'test:capture',
+        request: {
+          'outbound.http.url': required<string>(),
+          'outbound.http.method': required<string>(),
+          'outbound.http.headers': required<HttpHeaders>(),
+          'outbound.http.body': required<HttpRequestBody>(),
+        },
+        response: {},
+        execute: async req => {
+          capturedUrl = req['outbound.http.url'];
+          capturedMethod = req['outbound.http.method'];
+          capturedHeaders = req['outbound.http.headers'];
+          capturedBody = req['outbound.http.body'];
+          return {};
+        },
+      }),
+    ],
+  });
+
+  await runPipeline(
+    pipeline,
+    {
       upstream: upstreamSnapshot,
       model: args.model ?? sonnetModel,
       payload: args.payload,
       'outbound.http.headers': args.headers ?? [],
     },
-    services: stubUpstreamServices(),
-    next: async childReq => {
-      capturedUrl = childReq['outbound.http.url'];
-      capturedMethod = childReq['outbound.http.method'];
-      capturedHeaders = childReq['outbound.http.headers'];
-      capturedBody = childReq['outbound.http.body'];
-      return {
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-      };
-    },
-  });
+    stubUpstreamServices(),
+  );
 
   return {
     url: capturedUrl,
@@ -113,9 +118,11 @@ const runPrepare = async (args: {
   };
 };
 
-describe('claudeCodePrepareRequestStage', () => {
+describe('claudeCodeAnthropicMessagesBuildHttpRequestStage', () => {
   test('applies mimicry headers and payload shaping for non-CC requests and forces stream:true', async () => {
-    const sonnet = await runPrepare({
+    expect(claudeCodeAnthropicMessagesBuildHttpRequestStage.name).toBe('claude-code:anthropic-messages:build-http-request');
+
+    const sonnet = await runBuild({
       payload: {
         max_tokens: 16,
         stream: false,
@@ -137,7 +144,7 @@ describe('claudeCodePrepareRequestStage', () => {
     expect(Array.isArray(sonnetJson.system)).toBe(true);
     expect((sonnetJson.system as unknown[]).length).toBe(3);
 
-    const haiku = await runPrepare({
+    const haiku = await runBuild({
       model: haikuModel,
       payload: {
         max_tokens: 16,
@@ -160,7 +167,7 @@ describe('claudeCodePrepareRequestStage', () => {
       ['anthropic-beta', 'oauth-2025-04-20,claude-code-20250219'],
     ];
 
-    const withoutContentType = await runPrepare({
+    const withoutContentType = await runBuild({
       headers: baseHeaders,
       payload: {
         max_tokens: 16,
@@ -184,7 +191,7 @@ describe('claudeCodePrepareRequestStage', () => {
       },
     });
 
-    const withContentType = await runPrepare({
+    const withContentType = await runBuild({
       headers: [...baseHeaders, ['content-type', 'application/json; charset=utf-8']],
       payload: {
         max_tokens: 16,
@@ -197,7 +204,7 @@ describe('claudeCodePrepareRequestStage', () => {
   });
 
   test('passes through Haiku connectivity probe using upstreamModelId', async () => {
-    const out = await runPrepare({
+    const out = await runBuild({
       model: haikuModel,
       headers: [
         ['user-agent', 'claude-cli/2.1.280 (external, cli)'],

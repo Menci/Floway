@@ -1,9 +1,9 @@
-import { applyStripPromptCacheKey } from '../lib/shape.ts';
+import { stripOpenAIResponsesPromptCacheKey } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const stripPromptCacheKeyStage = defineStep({
+export const stripOpenAIResponsesPromptCacheKeyStage = defineStep({
   name: 'gateway:openai-responses:strip-prompt-cache-key',
   request: {
     needs: {
@@ -15,7 +15,7 @@ export const stripPromptCacheKeyStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const payload = applyStripPromptCacheKey(req.payload, req.model.enabledFlags);
+    const payload = stripOpenAIResponsesPromptCacheKey(req.payload, req.model.enabledFlags);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

@@ -13,13 +13,14 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type {
-  UpstreamOperationError,
-  UpstreamProtocolResponse,
+import {
+  UPSTREAM_OPS,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
-  name: 'copilot:openai-responses:item-id-membrane',
+  name: `copilot:${UPSTREAM_OPS.openaiResponses.slug}:apply-item-id-membrane`,
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -66,7 +67,7 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
 });
 
 export const copilotOpenAIResponsesCompactItemIdMembraneStage = defineStep({
-  name: 'copilot:openai-responses-compact:item-id-membrane',
+  name: `copilot:${UPSTREAM_OPS.openaiResponsesCompact.slug}:apply-item-id-membrane`,
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),

@@ -8,6 +8,7 @@ import {
 import { stubUpstreamServices, stubUpstreamSnapshot } from '../src/stubs.ts';
 import {
   carryResources,
+  compose,
   createStream,
   defineBranch,
   defineSpace,
@@ -105,7 +106,9 @@ describe('Floway stage contract test helpers', () => {
       typeof services
     >();
 
-    const pipeline = space.compose('test:stream-result', {
+    const pipeline = compose({
+      name: 'test:stream-result',
+      spaces: [space],
       request: { label: required },
       response: { response: required },
       stages: [

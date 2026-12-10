@@ -6,15 +6,15 @@ import { completeOpenAIResponsesEventResource } from './response-resource.ts';
 import {
   createOpenAIResponsesHttpStore,
   expandPreviousResponseId,
-  getOpenAIResponsesWsSession,
+  getOpenAIResponsesWebSocketSession,
   hydrateOpenAIResponsesPayload,
   itemNotFoundError,
   previousResponseNotFoundError,
   type OpenAIResponsesStatefulStore,
-  type OpenAIResponsesWsSession,
+  type OpenAIResponsesWebSocketSession,
 } from './session-store.ts';
 import type { StoredOpenAIResponsesItem } from '../../../../../repo/types.ts';
-import type { GatewayServices } from '../../../common/space.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   ok,
   transformStream,
@@ -54,25 +54,25 @@ const finalizedRowForItem = async (
   };
 };
 
-export interface PreparedSessionInput<
+export interface ResolvedSessionInput<
   TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id' | 'store'>,
 > {
   readonly store: OpenAIResponsesStatefulStore;
-  readonly wsSession: OpenAIResponsesWsSession | undefined;
+  readonly wsSession: OpenAIResponsesWebSocketSession | undefined;
   readonly hydratedPayload: TPayload;
 }
 
-export const prepareSessionInput = async <
+export const resolveSessionInput = async <
   TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id' | 'store'>,
 >(
   originalPayload: TPayload,
   services: GatewayServices,
   wsSessionId: string | undefined,
 ): Promise<
-  | { readonly ok: true; readonly prepared: PreparedSessionInput<TPayload> }
+  | { readonly ok: true; readonly session: ResolvedSessionInput<TPayload> }
   | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
 > => {
-  const wsSession = wsSessionId === undefined ? undefined : getOpenAIResponsesWsSession(wsSessionId);
+  const wsSession = wsSessionId === undefined ? undefined : getOpenAIResponsesWebSocketSession(wsSessionId);
   const store = wsSession !== undefined
     ? wsSession.createStore(
         services.gatewayRepo,
@@ -106,7 +106,7 @@ export const prepareSessionInput = async <
 
   return {
     ok: true,
-    prepared: {
+    session: {
       store,
       wsSession,
       hydratedPayload: hydrated.payload,
@@ -123,7 +123,7 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;
-    readonly wsSession: OpenAIResponsesWsSession | undefined;
+    readonly wsSession: OpenAIResponsesWebSocketSession | undefined;
     readonly responseId: string;
     readonly originalRequest: CanonicalOpenAIResponsesPayload;
     readonly createdAt: number;

@@ -19,17 +19,21 @@ import { rewriteOpenAIResponsesInboundUsageEvent } from '../../../../../src/data
 import { encodeOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/encode-http.ts';
 import { parseOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/parse-http.ts';
 import {
-  gatewayHttpSpaces,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  type GatewayHttpResponse,
+  inboundHttpSpace,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
+  streamDeliverySpace,
+  type GatewayCoreOutput,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/shared/sse.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { carryResources, compile, createStream, defineTerminal, ok, required } from '@floway-dev/pipeline';
+import { carryResources, compile, compose, createStream, defineTerminal, ok, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -60,7 +64,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-test',
         stream: true,
@@ -99,7 +103,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     await seedUpstreamModel(env.repo);
     const entries = buildTestResponsesEntries();
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-test',
         stream: false,
@@ -128,14 +132,14 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const env = createTestPipelineEnv();
     const entries = buildTestResponsesEntries();
 
-    const badJson = await invokeHttpEntry(entries.httpEntry, env, {
+    const badJson = await invokeHttpEntry(entries.generate, env, {
       body: null,
       rawBody: '{not valid json',
     });
     expect(badJson.response.status).toBe(400);
     expect(JSON.parse(badJson.bodyText)).toMatchObject({ error: { type: 'invalid_request_error' } });
 
-    const missingModel = await invokeHttpEntry(entries.httpEntry, env, {
+    const missingModel = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'nonexistent-model', input: 'hi' },
     });
     expect(missingModel.response.status).toBe(404);
@@ -167,7 +171,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'gpt-test', stream: true, input: 'hi' },
     });
 
@@ -193,7 +197,15 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     let releaseStream!: () => void;
     const gate = new Promise<void>(resolve => { releaseStream = resolve; });
 
-    const miniEntry = compile(gatewayHttpSpaces.openaiResponses.compose('test:slow-stream', {
+    const miniEntry = compile(compose({
+      name: 'test:slow-stream',
+      spaces: [
+        inboundHttpSpace,
+        outboundHttpHeadSpace,
+        modelRoutedSpace,
+        streamDeliverySpace,
+        protocolOpSpaces.openaiResponses,
+      ],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [
@@ -203,8 +215,8 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           name: 'test:slow-stream',
           request: { payload: required<CanonicalOpenAIResponsesPayload>() },
           response: {
-            response: required<GatewayHttpResponse<'openaiResponses'>['response']>(),
-            'outbound.http.head': required<GatewayHttpResponse<'openaiResponses'>['outbound.http.head']>(),
+            response: required<GatewayCoreOutput<'openaiResponses'>['response']>(),
+            'outbound.http.head': required<GatewayCoreOutput<'openaiResponses'>['outbound.http.head']>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream(scope, () => (async function* () {
@@ -268,7 +280,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'gpt-test', stream: false, input: 'hi' },
     });
     expect(response.status).toBe(429);
@@ -327,7 +339,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-shaped',
         stream: false,
@@ -372,7 +384,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     expect(wire.input[2]).toMatchObject({ type: 'message', role: 'user' });
     expect(wire.input[4]).toMatchObject({ type: 'function_call', name: 'lookup', namespace: null });
 
-    const emptyToolsResp = await invokeHttpEntry(entries.httpEntry, env, {
+    const emptyToolsResp = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-shaped',
         stream: false,
@@ -427,7 +439,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       peerBodies: createStubPeerBodies(),
     });
 
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'chat-only-model', stream: false, input: 'Translate me' },
     });
 
@@ -452,7 +464,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       }),
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
-    const { response, bodyText } = await invokeHttpEntry(entries.httpEntry, env, {
+    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
       body: { model: 'gpt-test', stream: false, input: 'hi' },
     });
     expect(response.status).toBe(400);

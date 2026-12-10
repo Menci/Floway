@@ -6,17 +6,25 @@ import {
   CHATGPT_ORIGINATOR,
 } from '../../../../../../src/constants.ts';
 import {
-  chatgptOpenAIImagesGenerationsPrepareRequestStage,
-} from '../../../../../../src/pipelines/image/openai-images/generations/stages/prepare-request.ts';
-import { getHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
+  chatgptOpenAIImagesGenerationsBuildHttpRequestStage,
+} from '../../../../../../src/pipelines/image/openai-images/generations/stages/build-http-request.ts';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  getHeader,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import {
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   toUpstreamSnapshot,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -46,41 +54,47 @@ const upstreamSnapshot = toUpstreamSnapshot({
   version: 1,
 } as UpstreamRecord & { version: number });
 
-const requestSpec = {
-  upstream: required,
-  model: required,
-  payload: required,
-  'outbound.http.headers': required,
-} as const;
-
-const childRequestSpec = {
-  upstream: required,
-  model: required,
-  payload: required,
-  'outbound.http.url': required,
-  'outbound.http.method': required,
-  'outbound.http.headers': required,
-  'outbound.http.body': required,
-} as const;
-
-const responseSpec = {
-  'outbound.http.head': required,
-} as const;
-
-describe('chatgptOpenAIImagesGenerationsPrepareRequestStage', () => {
+describe('chatgptOpenAIImagesGenerationsBuildHttpRequestStage', () => {
   test('honors allowed originator and x-codex-image-turn-id headers and builds JSON body', async () => {
+    expect(chatgptOpenAIImagesGenerationsBuildHttpRequestStage.name).toBe('chatgpt:openai-images-generations:build-http-request');
+
     let observedUrl = '';
     let observedHeaders: HttpHeaders = [];
-    let observedBody: unknown;
+    let observedBody: HttpRequestBody | undefined;
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiImagesGenerations,
-      stage: chatgptOpenAIImagesGenerationsPrepareRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec: responseSpec,
+    const pipeline = compose({
+      name: 'test:chatgpt-images-generations-build-http-request',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesGenerations],
       request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        'outbound.http.headers': required,
+      },
+      response: {},
+      stages: [
+        chatgptOpenAIImagesGenerationsBuildHttpRequestStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: {
+            'outbound.http.url': required<string>(),
+            'outbound.http.headers': required<HttpHeaders>(),
+            'outbound.http.body': required<HttpRequestBody>(),
+          },
+          response: {},
+          execute: async req => {
+            observedUrl = req['outbound.http.url'];
+            observedHeaders = req['outbound.http.headers'];
+            observedBody = req['outbound.http.body'];
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: upstreamSnapshot,
         model: imageModel,
         payload: { prompt: 'orange circle' },
@@ -89,14 +103,8 @@ describe('chatgptOpenAIImagesGenerationsPrepareRequestStage', () => {
           ['x-codex-image-turn-id', 'img-turn-42'],
         ],
       },
-      services: stubUpstreamServices(),
-      next: async childReq => {
-        observedUrl = childReq['outbound.http.url'];
-        observedHeaders = childReq['outbound.http.headers'];
-        observedBody = childReq['outbound.http.body'];
-        return { 'outbound.http.head': ok({ status: 200, headers: [] }) };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(observedUrl).toBe(`${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH}`);
     expect(getHeader(observedHeaders, 'originator')).toBe('chatgpt_cca');
@@ -106,27 +114,17 @@ describe('chatgptOpenAIImagesGenerationsPrepareRequestStage', () => {
       value: { prompt: 'orange circle', model: 'gpt-image-2' },
     });
 
-    let fallbackHeaders: HttpHeaders = [];
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiImagesGenerations,
-      stage: chatgptOpenAIImagesGenerationsPrepareRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec: responseSpec,
-      request: {
+    await runPipeline(
+      pipeline,
+      {
         upstream: upstreamSnapshot,
         model: imageModel,
         payload: { prompt: 'blue square' },
         'outbound.http.headers': [],
       },
-      services: stubUpstreamServices(),
-      next: async childReq => {
-        fallbackHeaders = childReq['outbound.http.headers'];
-        return { 'outbound.http.head': ok({ status: 200, headers: [] }) };
-      },
-    });
-    expect(getHeader(fallbackHeaders, 'originator')).toBe(CHATGPT_ORIGINATOR);
-    expect(getHeader(fallbackHeaders, 'x-codex-image-turn-id')).toBeTruthy();
+      stubUpstreamServices(),
+    );
+    expect(getHeader(observedHeaders, 'originator')).toBe(CHATGPT_ORIGINATOR);
+    expect(getHeader(observedHeaders, 'x-codex-image-turn-id')).toBeTruthy();
   });
 });

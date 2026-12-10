@@ -1,5 +1,6 @@
 import {
   compile,
+  compose,
   createHostScope,
   defineSpace,
   defineTerminal,
@@ -175,7 +176,9 @@ export const runStepStageContract = async <
     ...(options.responseSpec as KeySpec<any>),
     [CANARY_KEY]: options.allowShortCircuit === true ? optional : required,
   };
-  const pipeline = canarySpace.compose('floway:test-canary-step', {
+  const pipeline = compose({
+    name: 'floway:test-canary-step',
+    spaces: [canarySpace],
     request: options.requestSpec as KeySpec<any>,
     response: pipelineResponse,
     stages: [
@@ -218,7 +221,9 @@ export const runBranchStageContract = async <
       ...(spec.responseSpec as KeySpec<any>),
       [CANARY_KEY]: required,
     };
-    targetPipelines[key] = canarySpace.compose(`floway:test-canary-target:${key}`, {
+    targetPipelines[key] = compose({
+      name: `floway:test-canary-target:${key}`,
+      spaces: [canarySpace],
       request: spec.requestSpec as KeySpec<any>,
       response,
       stages: [defineTerminal({
@@ -241,7 +246,9 @@ export const runBranchStageContract = async <
     ...(options.responseSpec as KeySpec<any>),
     [CANARY_KEY]: options.allowShortCircuit === true || Object.keys(options.targets).length === 0 ? optional : required,
   };
-  const pipeline = canarySpace.compose('floway:test-canary-branch', {
+  const pipeline = compose({
+    name: 'floway:test-canary-branch',
+    spaces: [canarySpace],
     request: options.requestSpec as KeySpec<any>,
     response: pipelineResponse,
     stages: [boundTail],

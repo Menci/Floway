@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
-import { chatgptProjectResponsesLiteFieldsStage } from '../../../../../src/pipelines/chat/openai-responses/stages/project-responses-lite-fields.ts';
+import { chatgptOpenAIResponsesProjectResponsesLiteFieldsStage } from '../../../../../src/pipelines/chat/openai-responses/stages/project-responses-lite-fields.ts';
 import {
   carryResources,
+  compose,
   createStream,
+  defineTerminal,
   err,
   ok,
   required,
@@ -15,11 +17,17 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
-import { upstreamOpSpaces, type UpstreamStreamError } from '@floway-dev/upstream';
+import {
+  protocolOpSpaces,
+  upstreamBaseSpace,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 const standardModel = stubUpstreamModel({
   id: 'gpt-5.4',
@@ -35,15 +43,6 @@ const liteModel = stubUpstreamModel({
   upstreamData: { useResponsesLite: true },
 });
 
-const requestSpec = {
-  model: required,
-  payload: required,
-} as const;
-
-const responseSpec = {
-  response: required,
-} as const;
-
 const baseResult: OpenAIResponsesResultEx = {
   id: 'resp_1',
   object: 'response',
@@ -56,7 +55,33 @@ const baseResult: OpenAIResponsesResultEx = {
   tools: [],
 };
 
-describe('chatgptProjectResponsesLiteFieldsStage', () => {
+const makeStreamPipeline = () =>
+  compose({
+    name: 'test:chatgpt-project-lite-fields',
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+    request: { model: required, payload: required },
+    response: { response: required },
+    stages: [
+      chatgptOpenAIResponsesProjectResponsesLiteFieldsStage,
+      defineTerminal({
+        name: 'test:emit-responses',
+        response: {
+          response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+        },
+        execute: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(
+            scope,
+            () => (async function* () {
+              yield ok({ type: 'response.completed', response: baseResult });
+            })(),
+          );
+          return { response: carryResources(ok(stream), stream) };
+        },
+      }),
+    ],
+  });
+
+describe('chatgptOpenAIResponsesProjectResponsesLiteFieldsStage', () => {
   test('restores moved Lite top-level tools and instructions onto stream response snapshots', async () => {
     const tool: OpenAIResponsesTool = {
       type: 'function',
@@ -65,14 +90,9 @@ describe('chatgptProjectResponsesLiteFieldsStage', () => {
     };
     const observed: OpenAIResponsesStreamEventEx[] = [];
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponses,
-      stage: chatgptProjectResponsesLiteFieldsStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: {
+    await runPipeline(
+      makeStreamPipeline(),
+      {
         model: liteModel,
         payload: {
           input: [],
@@ -81,25 +101,18 @@ describe('chatgptProjectResponsesLiteFieldsStage', () => {
           stream: true,
         },
       },
-      services: stubUpstreamServices(),
-      next: async (_childReq, childScope) => {
-        const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(
-          childScope,
-          () => (async function* () {
-            yield ok({ type: 'response.completed', response: baseResult });
-          })(),
-        );
-        return { response: carryResources(ok(stream), stream) };
-      },
-      onResponse: async (res, host) => {
-        expect(res.response.ok).toBe(true);
-        if (res.response.ok) {
-          for await (const item of host.open(res.response.value)) {
-            if (item.ok) observed.push(item.value);
+      stubUpstreamServices(),
+      {
+        onResponse: async (res, host) => {
+          expect(res.response.ok).toBe(true);
+          if (res.response.ok) {
+            for await (const item of host.open(res.response.value)) {
+              if (item.ok) observed.push(item.value);
+            }
           }
-        }
+        },
       },
-    });
+    );
 
     expect(observed).toEqual([
       {
@@ -116,14 +129,9 @@ describe('chatgptProjectResponsesLiteFieldsStage', () => {
   test('passes through standard models and error responses untouched', async () => {
     const observed: OpenAIResponsesStreamEventEx[] = [];
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponses,
-      stage: chatgptProjectResponsesLiteFieldsStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: {
+    await runPipeline(
+      makeStreamPipeline(),
+      {
         model: standardModel,
         payload: {
           input: [],
@@ -131,35 +139,45 @@ describe('chatgptProjectResponsesLiteFieldsStage', () => {
           stream: true,
         },
       },
-      services: stubUpstreamServices(),
-      next: async (_childReq, childScope) => {
-        const stream = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(
-          childScope,
-          () => (async function* () {
-            yield ok({ type: 'response.completed', response: baseResult });
-          })(),
-        );
-        return { response: carryResources(ok(stream), stream) };
-      },
-      onResponse: async (res, host) => {
-        if (res.response.ok) {
-          for await (const item of host.open(res.response.value)) {
-            if (item.ok) observed.push(item.value);
+      stubUpstreamServices(),
+      {
+        onResponse: async (res, host) => {
+          if (res.response.ok) {
+            for await (const item of host.open(res.response.value)) {
+              if (item.ok) observed.push(item.value);
+            }
           }
-        }
+        },
       },
-    });
+    );
 
     expect(observed).toEqual([{ type: 'response.completed', response: baseResult }]);
 
-    const errorOutcome = await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponses,
-      stage: chatgptProjectResponsesLiteFieldsStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: {
+    const errorPipeline = compose({
+      name: 'test:chatgpt-project-lite-fields-error',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      request: { model: required, payload: required },
+      response: { response: required },
+      stages: [
+        chatgptOpenAIResponsesProjectResponsesLiteFieldsStage,
+        defineTerminal({
+          name: 'test:emit-error',
+          response: {
+            response: required<Result<UpstreamProtocolResponse<'openaiResponses'>, UpstreamOperationError<'openaiResponses'>>>(),
+          },
+          execute: async () => ({
+            response: err({
+              kind: 'protocol' as const,
+              error: { error: { type: 'server_error', message: 'boom' } },
+            }),
+          }),
+        }),
+      ],
+    });
+
+    const errorOutcome = await runPipeline(
+      errorPipeline,
+      {
         model: liteModel,
         payload: {
           input: [],
@@ -167,14 +185,8 @@ describe('chatgptProjectResponsesLiteFieldsStage', () => {
           stream: true,
         },
       },
-      services: stubUpstreamServices(),
-      next: async () => ({
-        response: err({
-          kind: 'protocol' as const,
-          error: { error: { type: 'server_error', message: 'boom' } },
-        }),
-      }),
-    });
+      stubUpstreamServices(),
+    );
     expect(errorOutcome.response.response.ok).toBe(false);
   });
 });

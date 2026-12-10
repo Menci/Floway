@@ -1,4 +1,4 @@
-import { rerankCoreSpace } from './space.ts';
+import { rerankUsageSpace } from './space.ts';
 import { createDecodeRerankResponseStage } from './stages/decode-response.ts';
 import { createParseRerankHttpStage } from './stages/parse-http.ts';
 import { recordRerankMeteringStage } from './stages/record-metering.ts';
@@ -10,9 +10,13 @@ import {
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
   runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -20,16 +24,19 @@ import {
 } from '../common/index.ts';
 import {
   compile,
+  compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createRerankEntry = (
   sourceProtocol: RerankSourceProtocol,
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = rerankCoreSpace.compose(`gateway:rerank:${sourceProtocol}:core`, {
+  const core = compose({
+    name: `gateway:rerank:${sourceProtocol}:core`,
+    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.rerank, rerankUsageSpace],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -41,7 +48,9 @@ export const createRerankEntry = (
     ],
   });
 
-  return compile(gatewayHttpSpaces.rerank.compose(`gateway:rerank:${sourceProtocol}:http`, {
+  return compile(compose({
+    name: `gateway:rerank:${sourceProtocol}:http`,
+    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.rerank],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

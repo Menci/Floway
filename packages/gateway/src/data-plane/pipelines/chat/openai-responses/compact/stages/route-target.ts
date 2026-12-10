@@ -18,10 +18,10 @@ import {
   rewriteCustomToolShimPayload,
 } from '../../lib/custom-tool-shim.ts';
 import {
-  applyDisableReasoningOnForcedToolChoice,
-  applyNormalizeEmptyToolsToolChoice,
-  applyStripPromptCacheKey,
+  disableOpenAIResponsesReasoningOnForcedToolChoice,
+  normalizeOpenAIResponsesEmptyToolsToolChoice,
   openaiResponsesTarget,
+  stripOpenAIResponsesPromptCacheKey,
 } from '../../lib/shape.ts';
 import { prepareHostedToolsRequest } from '../../stages/run-hosted-tools/index.ts';
 import {
@@ -42,8 +42,8 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-export const dispatchCompactStage = defineBranch({
-  name: 'gateway:openai-responses-compact:dispatch-compact',
+export const routeOpenAIResponsesCompactTargetStage = defineBranch({
+  name: 'gateway:openai-responses-compact:route-target',
   services: service<GatewayServices>(),
   request: {
     model: required<UpstreamModel>(),
@@ -115,9 +115,9 @@ export const dispatchCompactStage = defineBranch({
     }
     if (hosted.kind === 'active') nativePayload = hosted.payload;
 
-    nativePayload = applyDisableReasoningOnForcedToolChoice(nativePayload, req.model.enabledFlags);
-    nativePayload = applyNormalizeEmptyToolsToolChoice(nativePayload, req.model.enabledFlags);
-    nativePayload = applyStripPromptCacheKey(nativePayload, req.model.enabledFlags);
+    nativePayload = disableOpenAIResponsesReasoningOnForcedToolChoice(nativePayload, req.model.enabledFlags);
+    nativePayload = normalizeOpenAIResponsesEmptyToolsToolChoice(nativePayload, req.model.enabledFlags);
+    nativePayload = stripOpenAIResponsesPromptCacheKey(nativePayload, req.model.enabledFlags);
 
     const restoreNativeResult = (result: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx => {
       const afterCustomTool = customTool.kind === 'rewritten'

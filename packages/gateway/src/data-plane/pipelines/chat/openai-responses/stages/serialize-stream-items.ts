@@ -1,7 +1,7 @@
 import {
   serializeOpenAIResponsesStream,
   shouldSerializeStreamItems,
-} from '../../common/lib/stream-compatibility.ts';
+} from '../../common/index.ts';
 import {
   carryResources,
   defineStep,
@@ -17,7 +17,7 @@ import type {
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
-export const serializeStreamItemsStage = defineStep({
+export const serializeOpenAIResponsesStreamItemsStage = defineStep({
   name: 'gateway:openai-responses:serialize-stream-items',
   request: {
     needs: {

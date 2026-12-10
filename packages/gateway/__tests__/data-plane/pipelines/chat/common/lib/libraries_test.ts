@@ -31,6 +31,7 @@ import {
 } from '../../../common/test-fixtures.ts';
 import {
   compile,
+  compose,
   createHostScope,
   createStream,
   defineSpace,
@@ -108,7 +109,9 @@ describe('chat/common domain libraries', () => {
     expect(shouldSerializeStreamItems([], 'openaiResponses', 'Anthropic/JS 0.131.0')).toBe(false);
 
     const space = defineSpace<Record<never, never>, { anth: unknown; resp: unknown }, Record<never, never>>();
-    const pipeline = space.compose('test:serialize-streams', {
+    const pipeline = compose({
+      name: 'test:serialize-streams',
+      spaces: [space],
       request: {},
       response: { anth: required, resp: required },
       stages: [defineTerminal({
@@ -162,7 +165,9 @@ describe('chat/common domain libraries', () => {
       { stream: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> },
       Record<never, never>
     >();
-    const cancelPipeline = cancelSpace.compose('test:serialize-streams-cancel', {
+    const cancelPipeline = compose({
+      name: 'test:serialize-streams-cancel',
+      spaces: [cancelSpace],
       request: {},
       response: { stream: required },
       stages: [defineTerminal({

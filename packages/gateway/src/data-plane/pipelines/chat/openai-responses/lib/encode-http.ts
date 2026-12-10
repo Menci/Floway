@@ -31,7 +31,7 @@ const ERROR_HTTP_STATUS = new Map<string, number>([
 
 // OpenAI SDKs classify API failures by these HTTP categories.
 // https://github.com/openai/openai-node/blob/b579bcb3e586d22269ffe6fe504653a0e05acbe8/src/core/error.ts#L60-L94
-export const openAIResponsesErrorHttpStatus = (
+export const openaiResponsesErrorHttpStatus = (
   event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
 ): number => {
   const { type: _type, sequence_number: _sequenceNumber, ...fields } = event;
@@ -119,7 +119,7 @@ export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): O
   };
 };
 
-export const upstreamStreamErrorMessage = (error: UpstreamStreamError): string => {
+export const openaiResponsesStreamErrorMessage = (error: UpstreamStreamError): string => {
   switch (error.kind) {
   case 'aborted':
     return error.reason instanceof Error ? error.reason.message : 'OpenAI Responses stream aborted';

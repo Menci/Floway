@@ -14,7 +14,7 @@ import type {
 
 // Reconstructs closed `output_item.done` items omitted from terminal Codex
 // `response.{completed,incomplete,failed}` snapshots.
-export const chatgptRestoreResponsesOutputStage = defineStep({
+export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
   name: 'chatgpt:openai-responses:restore-responses-output',
   response: {
     needs: {

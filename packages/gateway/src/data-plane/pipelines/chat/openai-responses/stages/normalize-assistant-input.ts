@@ -2,7 +2,7 @@ import { normalizeAssistantInputText } from '../lib/items.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-export const normalizeAssistantInputStage = defineStep({
+export const normalizeOpenAIResponsesAssistantInputStage = defineStep({
   name: 'gateway:openai-responses:normalize-assistant-input',
   request: {
     needs: {

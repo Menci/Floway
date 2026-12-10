@@ -19,7 +19,7 @@ import {
 // OpenAI Responses (translators do not support it) or when
 // `openai-responses-agent-message-shim` is enabled.
 // https://github.com/openai/codex/blob/0a2eb4696c26ac33204bcd255721ab30220a4774/codex-rs/protocol/src/models.rs#L1036-L1046
-export const agentMessageShimStage = defineStep({
+export const shimOpenAIResponsesAgentMessageStage = defineStep({
   name: 'gateway:openai-responses:shim-agent-message',
   request: {
     needs: {

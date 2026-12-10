@@ -1,10 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { customToolShimStage } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/stages/shim-custom-tool.ts';
+import { shimOpenAIResponsesCustomToolStage } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/stages/shim-custom-tool.ts';
 import {
-  gatewayCoreSpaces,
+  gatewayBodySpace,
   type GatewayCoreResponse,
-} from '../../../../../../src/data-plane/pipelines/common/space.ts';
+} from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
   buildTestResponsesEntries,
@@ -15,6 +15,7 @@ import {
 } from '../fixtures.ts';
 import {
   carryResources,
+  compose,
   createStream,
   defineTerminal,
   ok,
@@ -37,7 +38,7 @@ import {
   stubUpstreamModel,
   withMockedFetch,
 } from '@floway-dev/test-utils';
-import type { FlagId, UpstreamModel, UpstreamStreamError } from '@floway-dev/upstream';
+import { protocolOpSpaces, type FlagId, type UpstreamModel, type UpstreamStreamError } from '@floway-dev/upstream';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -79,11 +80,13 @@ const runCustomToolShim = async (args: {
   let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
   let downstreamCalled = false;
 
-  const pipeline = gatewayCoreSpaces.openaiResponses.compose('test:custom-tool-shim', {
+  const pipeline = compose({
+    name: 'test:custom-tool-shim',
+    spaces: [gatewayBodySpace, protocolOpSpaces.openaiResponses],
     request: { model: required, payload: required },
     response: { 'outbound.http.head': required, response: required },
     stages: [
-      customToolShimStage,
+      shimOpenAIResponsesCustomToolStage,
       defineTerminal({
         name: 'test:emit-responses',
         request: {
@@ -639,7 +642,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
       return jsonResponse({ results: [{ title: 'Kimi', url: 'https://kimi.ai', content: 'Kimi AI' }] });
     }
     throw new Error(`Unexpected fetch: ${request.url}`);
-  }, async () => await invokeHttpEntry(entries.httpEntry, env, {
+  }, async () => await invokeHttpEntry(entries.generate, env, {
     body: {
       model: 'kimi-k2.8-preview',
       stream: true,

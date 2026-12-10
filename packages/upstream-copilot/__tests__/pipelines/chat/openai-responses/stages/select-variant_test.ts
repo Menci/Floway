@@ -4,17 +4,18 @@ import {
   copilotOpenAIResponsesCompactSelectVariantStage,
   copilotOpenAIResponsesSelectVariantStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/select-variant.ts';
-import { err, ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 describe('Copilot OpenAI Responses select-variant stages', () => {
@@ -34,51 +35,63 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
     });
 
     let downstreamModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponses,
-      stage: copilotOpenAIResponsesSelectVariantStage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const responsesPipeline = compose({
+      name: 'test:copilot-responses-select-variant',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
+      request: UPSTREAM_REQUEST,
+      response: {},
+      stages: [
+        copilotOpenAIResponsesSelectVariantStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { model: required<UpstreamModel>() },
+          response: {},
+          execute: async req => {
+            downstreamModelId = req.model.upstreamModelId;
+            return {};
+          },
+        }),
+      ],
+    });
+    await runPipeline(
+      responsesPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model,
         payload: { input: [], service_tier: 'priority' },
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        downstreamModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 400, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
     expect(downstreamModelId).toBe('gpt-5.6-sol-fast');
 
     let compactDownstreamModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiResponsesCompact,
-      stage: copilotOpenAIResponsesCompactSelectVariantStage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const compactPipeline = compose({
+      name: 'test:copilot-responses-compact-select-variant',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponsesCompact],
+      request: UPSTREAM_REQUEST,
+      response: {},
+      stages: [
+        copilotOpenAIResponsesCompactSelectVariantStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { model: required<UpstreamModel>() },
+          response: {},
+          execute: async req => {
+            compactDownstreamModelId = req.model.upstreamModelId;
+            return {};
+          },
+        }),
+      ],
+    });
+    await runPipeline(
+      compactPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model,
         payload: { input: [] },
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        compactDownstreamModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 400, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
     expect(compactDownstreamModelId).toBe('gpt-5.6-sol');
   });
 });

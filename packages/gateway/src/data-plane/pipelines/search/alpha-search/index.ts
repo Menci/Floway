@@ -1,21 +1,23 @@
-import {
-  ALPHA_SEARCH_CORE_REQUEST,
-  type AlphaSearchSubRequestInput,
-  type AlphaSearchSubRequestOutput,
+import type {
+  AlphaSearchSubRequestInput,
+  AlphaSearchSubRequestOutput,
 } from './lib/schema.ts';
 import { encodeAlphaSearchHttpStage } from './stages/encode-http.ts';
 import { parseAlphaSearchHttpStage } from './stages/parse-http.ts';
 import { resolveAlphaSearchSubRequestStage } from './stages/resolve-sub-request.ts';
-import { routeAlphaSearchCoreStage } from './stages/route-search.ts';
+import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   enterCoreStage,
+  GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
+  outboundHttpHeadSpace,
   runFailoverStage,
   type GatewayServices,
   type InboundHttpRequest,
@@ -23,9 +25,10 @@ import {
 } from '../../common/index.ts';
 import {
   compile,
+  compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 export {
   alphaSearchRequestSchema,
@@ -36,8 +39,10 @@ export {
 export const createAlphaSearchSubRequestEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<AlphaSearchSubRequestInput, AlphaSearchSubRequestOutput, GatewayServices> =>
-  compile(gatewayCoreSpaces.alphaSearch.compose('gateway:alpha-search:sub-request', {
-    request: ALPHA_SEARCH_CORE_REQUEST,
+  compile(compose({
+    name: 'gateway:alpha-search:sub-request',
+    spaces: [gatewayBodySpace, gatewayCandidatesSpace, protocolOpSpaces.alphaSearch],
+    request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       resolveAlphaSearchSubRequestStage,
@@ -51,11 +56,13 @@ export const createAlphaSearchSubRequestEntry = (
 export const createAlphaSearchEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = gatewayCoreSpaces.alphaSearch.compose('gateway:alpha-search:core', {
-    request: ALPHA_SEARCH_CORE_REQUEST,
+  const core = compose({
+    name: 'gateway:alpha-search:core',
+    spaces: [gatewayBodySpace, gatewayCandidatesSpace, protocolOpSpaces.alphaSearch],
+    request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      routeAlphaSearchCoreStage,
+      routeAlphaSearchStage,
       runFailoverStage,
       createDispatchUpstreamStage('alphaSearch').to(
         buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
@@ -63,7 +70,9 @@ export const createAlphaSearchEntry = (
     ],
   });
 
-  return compile(gatewayHttpSpaces.alphaSearch.compose('gateway:alpha-search:http', {
+  return compile(compose({
+    name: 'gateway:alpha-search:http',
+    spaces: [inboundHttpSpace, outboundHttpHeadSpace, protocolOpSpaces.alphaSearch],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

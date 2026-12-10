@@ -1,31 +1,33 @@
 import { describe, expect, test } from 'vitest';
 
 import {
+  inboundHttpHeadersSpace,
+  protocolOpSpaces,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
 } from '../../../src/pipeline/space.ts';
+import { createBuildHttpRequestStage } from '../../../src/pipeline/stages/build-http-request.ts';
 import { createFilterInboundHeadersStage } from '../../../src/pipeline/stages/filter-inbound-headers.ts';
-import { createPrepareRequestStage } from '../../../src/pipeline/stages/prepare-request.ts';
 import {
   runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '../helpers.ts';
-import { defineTerminal, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
-describe('createPrepareRequestStage', () => {
+describe('createBuildHttpRequestStage', () => {
   test('composes cleanly with or without preceding outbound.http.headers and projects outbound HTTP fields synchronously', async () => {
-    const defaultNamed = createPrepareRequestStage('openaiEmbeddings', {
-      prepare: ({ model, payload, headers }) => ({
+    const defaultNamed = createBuildHttpRequestStage('openaiEmbeddings', {
+      build: ({ model, payload, headers }) => ({
         url: `https://api.example.test/v1/embeddings/${model.upstreamModelId}`,
         method: 'POST',
         headers: setHeader(headers, 'content-type', 'application/json'),
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       }),
     });
-    expect(defaultNamed.name).toBe('upstream:openai-embeddings:prepare-request');
+    expect(defaultNamed.name).toBe('upstream:openai-embeddings:build-http-request');
 
     let capturedClosed: {
       url: string;
@@ -34,7 +36,9 @@ describe('createPrepareRequestStage', () => {
       body: HttpRequestBody;
     } | undefined;
 
-    const closedPipeline = upstreamOpSpaces.openaiEmbeddings.compose('test:prepare-closed', {
+    const closedPipeline = compose({
+      name: 'test:build-http-closed',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiEmbeddings],
       request: UPSTREAM_REQUEST,
       response: {},
       stages: [
@@ -79,23 +83,25 @@ describe('createPrepareRequestStage', () => {
     });
 
     let capturedOpenHeaders: HttpHeaders | undefined;
-    const openPrepare = createPrepareRequestStage('openaiEmbeddings', {
-      name: 'custom:openai-embeddings:prepare-request',
-      prepare: ({ model, payload, headers }) => ({
+    const openBuild = createBuildHttpRequestStage('openaiEmbeddings', {
+      name: 'custom:openai-embeddings:build-http-request',
+      build: ({ model, payload, headers }) => ({
         url: 'https://api.example.test/v1/embeddings',
         method: 'POST',
         headers: setHeader(headers, 'content-type', 'application/json'),
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       }),
     });
-    expect(openPrepare.name).toBe('custom:openai-embeddings:prepare-request');
+    expect(openBuild.name).toBe('custom:openai-embeddings:build-http-request');
 
-    const openPipeline = upstreamOpSpaces.openaiEmbeddings.compose('test:prepare-open', {
+    const openPipeline = compose({
+      name: 'test:build-http-open',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: {},
       stages: [
         createFilterInboundHeadersStage({ allow: ['x-trace-id'] }),
-        openPrepare,
+        openBuild,
         defineTerminal({
           name: 'test:capture-open',
           request: {

@@ -8,11 +8,14 @@ import {
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
   localApiError,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
   runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayCoreOutput,
@@ -24,6 +27,7 @@ import { createOpenAIImagesStreamUsageAccumulator } from '../lib/usage.ts';
 import { encodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
 import {
   compile,
+  compose,
   type CompiledPipeline,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
@@ -31,7 +35,7 @@ import {
   isOpenAIImagesErrorEvent,
   type OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface OpenAIImagesGenerationsSubRequestInput {
   'inbound.http.headers': HttpHeaders;
@@ -45,7 +49,9 @@ const createGenerationsCorePipeline = (
   name: string,
   plugins: readonly UpstreamPlugin[],
 ) =>
-  gatewayCoreSpaces.openaiImagesGenerations.compose(name, {
+  compose({
+    name,
+    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.openaiImagesGenerations],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -83,7 +89,9 @@ export const createOpenAIImagesGenerationsEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = createGenerationsCorePipeline('gateway:openai-images-generations:core', plugins);
-  return compile(gatewayHttpSpaces.openaiImagesGenerations.compose('gateway:openai-images-generations:http', {
+  return compile(compose({
+    name: 'gateway:openai-images-generations:http',
+    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.openaiImagesGenerations],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

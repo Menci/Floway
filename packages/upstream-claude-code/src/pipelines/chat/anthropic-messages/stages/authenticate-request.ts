@@ -37,15 +37,15 @@ import {
 // authorization headers, and performs one cache-invalidation retry when a
 // cached OAuth token returns 401 while reusing the already-prepared body.
 export const claudeCodeAuthenticateRequestStage = defineStep({
-  name: 'claude-code:anthropic-messages:authenticate-request',
+  name: 'claude-code:authenticate-request',
   services: service<UpstreamServices>(),
   request: {
     needs: {
       upstream: required<UpstreamSnapshot>(),
       'outbound.http.headers': required<HttpHeaders>(),
-      'claudeCode.account': required<ClaudeCodeAccountCredential>(),
+      'claude-code.account': required<ClaudeCodeAccountCredential>(),
     },
-    consumes: ['claudeCode.account'],
+    consumes: ['claude-code.account'],
     provides: {
       'outbound.http.headers': required<HttpHeaders>(),
     },
@@ -62,7 +62,7 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
     'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
-    const { 'claudeCode.account': account, ...nextReq } = req;
+    const { 'claude-code.account': account, ...nextReq } = req;
 
     if (scope.signal.aborted) {
       return abortedErrorResponse(scope.signal);

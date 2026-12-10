@@ -21,7 +21,7 @@ import type {
 // Captures top-level `tools` and `instructions` moved into Lite input items
 // during request shaping and restores them onto response snapshots in the
 // decoded SSE stream.
-export const chatgptProjectResponsesLiteFieldsStage = defineStep({
+export const chatgptOpenAIResponsesProjectResponsesLiteFieldsStage = defineStep({
   name: 'chatgpt:openai-responses:project-responses-lite-fields',
   request: {
     needs: {

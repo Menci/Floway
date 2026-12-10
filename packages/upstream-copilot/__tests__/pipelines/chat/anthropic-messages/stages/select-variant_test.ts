@@ -5,17 +5,18 @@ import {
   copilotAnthropicMessagesCountTokensSelectVariantStage,
   copilotAnthropicMessagesSelectVariantStage,
 } from '../../../../../src/pipelines/chat/anthropic-messages/stages/select-variant.ts';
-import { err, ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 describe('Copilot Anthropic Messages select-variant stages', () => {
@@ -36,53 +37,65 @@ describe('Copilot Anthropic Messages select-variant stages', () => {
     });
 
     let messagesDownstreamModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: copilotAnthropicMessagesSelectVariantStage,
-      requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const messagesPipeline = compose({
+      name: 'test:copilot-anthropic-messages-select-variant',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
+      request: UPSTREAM_ANTHROPIC_REQUEST,
+      response: {},
+      stages: [
+        copilotAnthropicMessagesSelectVariantStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { model: required<UpstreamModel>() },
+          response: {},
+          execute: async req => {
+            messagesDownstreamModelId = req.model.upstreamModelId;
+            return {};
+          },
+        }),
+      ],
+    });
+    await runPipeline(
+      messagesPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model,
         payload: { max_tokens: 16, messages: [], speed: 'fast' },
         anthropicBeta: [],
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        messagesDownstreamModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 400, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
     expect(messagesDownstreamModelId).toBe('claude-opus-4.7-fast');
 
     let countDownstreamModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessagesCountTokens,
-      stage: copilotAnthropicMessagesCountTokensSelectVariantStage,
-      requestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_ANTHROPIC_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const countTokensPipeline = compose({
+      name: 'test:copilot-anthropic-count-tokens-select-variant',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      request: UPSTREAM_ANTHROPIC_REQUEST,
+      response: {},
+      stages: [
+        copilotAnthropicMessagesCountTokensSelectVariantStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { model: required<UpstreamModel>() },
+          response: {},
+          execute: async req => {
+            countDownstreamModelId = req.model.upstreamModelId;
+            return {};
+          },
+        }),
+      ],
+    });
+    await runPipeline(
+      countTokensPipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model,
         payload: { max_tokens: 16, messages: [] },
         anthropicBeta: [CONTEXT_1M_BETA],
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        countDownstreamModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ input_tokens: 12 }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
     expect(countDownstreamModelId).toBe('claude-opus-4.7-1m');
   });
 });

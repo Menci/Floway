@@ -7,20 +7,23 @@ import {
 import { createResolveAffinityStage } from '../../../../../../src/data-plane/pipelines/chat/common/stages/resolve-affinity.ts';
 import {
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
   protocolErrorResponse,
   type AttemptTarget,
+  type GatewayCoreResponse,
+  type GatewayServices,
 } from '../../../../../../src/data-plane/pipelines/common/index.ts';
+import type { GatewayModelCandidate } from '../../../../../../src/data-plane/upstreams/resolution.ts';
 import { DumpAccumulator } from '../../../../../../src/dump/accumulator.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
   makeTestCandidate,
 } from '../../../common/test-fixtures.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { defineSpace, ok, required } from '@floway-dev/pipeline';
 import { openaiErrorBody } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { runStepStageContract } from '@floway-dev/test-utils';
+import type { UpstreamOpMap } from '@floway-dev/upstream';
 
 describe('chat/common/stages/resolve-affinity', () => {
   it('analyzes once per request, orders candidates, consumes candidates, and emits shrunk AttemptTargets', async () => {
@@ -48,7 +51,14 @@ describe('chat/common/stages/resolve-affinity', () => {
     let seenTargets: readonly AttemptTarget<OpenAIChatCompletionsPayloadEx>[] = [];
     let sawCandidatesInChild = true;
     await runStepStageContract({
-      space: gatewayCoreSpaces.openaiChatCompletions,
+      space: defineSpace<
+        {
+          candidates: readonly GatewayModelCandidate[];
+          attemptTargets: readonly AttemptTarget<OpenAIChatCompletionsPayloadEx>[];
+        } & UpstreamOpMap['openaiChatCompletions']['request'],
+        GatewayCoreResponse<'openaiChatCompletions'>,
+        GatewayServices
+      >(),
       stage,
       requestSpec: { candidates: required, payload: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
@@ -101,7 +111,14 @@ describe('chat/common/stages/resolve-affinity', () => {
     });
 
     const out = await runStepStageContract({
-      space: gatewayCoreSpaces.anthropicMessages,
+      space: defineSpace<
+        {
+          candidates: readonly GatewayModelCandidate[];
+          attemptTargets: readonly AttemptTarget<UpstreamOpMap['anthropicMessages']['request']['payload']>[];
+        } & UpstreamOpMap['anthropicMessages']['request'],
+        GatewayCoreResponse<'anthropicMessages'>,
+        GatewayServices
+      >(),
       stage,
       requestSpec: { candidates: required, payload: required, anthropicBeta: required },
       responseSpec: GATEWAY_CORE_RESPONSE,

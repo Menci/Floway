@@ -12,16 +12,18 @@ import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import { toRequestInit } from '@floway-dev/http';
-import { optional, required, secret } from '@floway-dev/pipeline';
+import { compose, optional, required, secret } from '@floway-dev/pipeline';
 import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
 import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
 import {
   sendHttpStage,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
-const sendHttpPipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:services:send-http', {
+const sendHttpPipeline = compose({
+  name: 'test:services:send-http',
+  spaces: [upstreamBaseSpace],
   request: {
     upstream: required,
     'outbound.http.url': required,

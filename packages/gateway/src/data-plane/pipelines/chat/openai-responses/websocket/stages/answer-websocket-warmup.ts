@@ -1,9 +1,9 @@
 import {
-  emitUsageEntries,
   requestOnlyUsageEntry,
   telemetryIdentity,
-} from '../../../../common/lib/metering.ts';
-import type { GatewayServices } from '../../../../common/space.ts';
+  type GatewayServices,
+} from '../../../../common/index.ts';
+import { emitUsageEntries } from '../../../../common/lib/metering.ts';
 import {
   carryResources,
   createStream,
@@ -34,7 +34,7 @@ import type {
 // intercepted, while committing the staged input snapshot and recording a
 // zero-token request row without dialing an upstream.
 // https://github.com/openai/codex/blob/6989c6548b3737f108e2bb5ae1171b1d2032e30c/codex-rs/core/src/client.rs#L2181-L2184
-export const answerWebSocketWarmupStage = defineStep({
+export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
   name: 'gateway:openai-responses-websocket:answer-websocket-warmup',
   services: service<GatewayServices>(),
   request: {

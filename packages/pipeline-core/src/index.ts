@@ -1,8 +1,7 @@
 export { compile } from './graph/compile.ts';
-export { defineSpace } from './graph/space.ts';
+export { compose, defineSpace } from './graph/space.ts';
 export { defineBranch, defineStep, defineTerminal } from './graph/stage.ts';
 export type {
-  Space,
   SpaceBranch,
   SpaceStep,
   SpaceTail,
@@ -34,4 +33,5 @@ export type {
   Pipeline,
   PipelineTarget,
   RequiredSlot,
+  Space,
 } from './spec.ts';

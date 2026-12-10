@@ -1,21 +1,39 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { claudeCodeGateAccountStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/gate-account.ts';
-import { claudeCodeSpace } from '../../../../../src/pipelines/space.ts';
+import { claudeCodeLoadAccountStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/load-account.ts';
+import { claudeCodeAccountSpace } from '../../../../../src/pipelines/space.ts';
 import type {
   ClaudeCodeAccessTokenEntry,
   ClaudeCodeAccountCredential,
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
-import { carryResources, createStream, err, getHeader, ok, optional, required, type Result } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  compose,
+  createStream,
+  defineTerminal,
+  err,
+  getHeader,
+  ok,
+  required,
+  type Result,
+  type StageScope,
+} from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   toUpstreamSnapshot,
+  UPSTREAM_PIPELINE_RESPONSE,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
   type UpstreamStreamError,
@@ -66,27 +84,36 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
   version: 1,
 });
 
-const requestSpec = {
-  upstream: required,
-  model: required,
-} as const;
-
-const childRequestSpec = {
-  upstream: required,
-  model: required,
-  'claudeCode.account': required,
-} as const;
-
-const responseSpec = {
-  response: required,
-  'outbound.http.head': required,
-  'outbound.http.dialStartedAt': optional,
-} as const;
-
-const childResponseSpec = {
-  response: required,
-  'outbound.http.head': required,
-} as const;
+const makeLoadAccountPipeline = (
+  onNext: (
+    account: ClaudeCodeAccountCredential,
+    scope: StageScope<unknown>,
+  ) => Promise<{
+    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+    response: Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>;
+  }>,
+) =>
+  compose({
+    name: 'test:claude-code-load-account',
+    spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages, claudeCodeAccountSpace],
+    request: {
+      upstream: required,
+      model: required,
+    },
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      claudeCodeLoadAccountStage,
+      defineTerminal({
+        name: 'test:next',
+        request: { 'claude-code.account': required<ClaudeCodeAccountCredential>() },
+        response: {
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          response: required<Result<UpstreamProtocolResponse<'anthropicMessages'>, UpstreamOperationError<'anthropicMessages'>>>(),
+        },
+        execute: async (req, scope) => await onNext(req['claude-code.account'], scope),
+      }),
+    ],
+  });
 
 let currentRecord: UpstreamRecord & { version: number };
 let getByIdSpy: ReturnType<typeof vi.fn<UpstreamRuntimeRepo['upstreams']['getById']>>;
@@ -111,35 +138,31 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('claudeCodeGateAccountStage', () => {
+describe('claudeCodeLoadAccountStage', () => {
   test('reads state once and forwards active account to child stages', async () => {
-    let observedAccount: ClaudeCodeAccountCredential | undefined;
+    expect(claudeCodeLoadAccountStage.name).toBe('claude-code:load-account');
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeGateAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    let observedAccount: ClaudeCodeAccountCredential | undefined;
+    const pipeline = makeLoadAccountPipeline(async (account, childScope) => {
+      observedAccount = account;
+      const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(
+        childScope,
+        () => (async function* () {})(),
+      );
+      return {
+        'outbound.http.head': ok({ status: 200, headers: [] }),
+        response: carryResources(ok(emptyStream), emptyStream),
+      };
+    });
+
+    const result = await runPipeline(
+      pipeline,
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async (childReq, childScope) => {
-        observedAccount = childReq['claudeCode.account'];
-        const emptyStream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(
-          childScope,
-          () => (async function* () {})(),
-        );
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(emptyStream), emptyStream),
-        };
-      },
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(getByIdSpy).toHaveBeenCalledTimes(1);
     expect(observedAccount).toEqual(activeAccount);
@@ -152,22 +175,15 @@ describe('claudeCodeGateAccountStage', () => {
     controller.abort(reason);
     const nextSpy = vi.fn();
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeGateAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      signal: controller.signal,
-      request: {
+    const result = await runPipeline(
+      makeLoadAccountPipeline(nextSpy),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: nextSpy,
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+      { signal: controller.signal },
+    );
 
     expect(getByIdSpy).not.toHaveBeenCalled();
     expect(nextSpy).not.toHaveBeenCalled();
@@ -179,21 +195,14 @@ describe('claudeCodeGateAccountStage', () => {
     seedAccount({ state: 'session_terminated', stateMessage: 'revoked' });
     const nextSpy = vi.fn();
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeGateAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeLoadAccountPipeline(nextSpy),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: nextSpy,
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(nextSpy).not.toHaveBeenCalled();
     expect(result.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
@@ -229,21 +238,14 @@ describe('claudeCodeGateAccountStage', () => {
     });
     const nextSpy = vi.fn();
 
-    const result = await runStepStageContract({
-      space: claudeCodeSpace,
-      stage: claudeCodeGateAccountStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeLoadAccountPipeline(nextSpy),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: nextSpy,
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(nextSpy).not.toHaveBeenCalled();
     expect(result.response['outbound.http.head'].ok).toBe(true);

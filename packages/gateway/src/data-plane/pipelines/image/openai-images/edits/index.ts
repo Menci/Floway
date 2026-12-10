@@ -8,11 +8,14 @@ import {
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
   localApiError,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
   runFailoverStage,
   usageEntryFromTokenUsage,
   type GatewayCoreOutput,
@@ -24,6 +27,7 @@ import { createOpenAIImagesStreamUsageAccumulator } from '../lib/usage.ts';
 import { encodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
 import {
   compile,
+  compose,
   type CompiledPipeline,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
@@ -31,7 +35,7 @@ import {
   isOpenAIImagesErrorEvent,
   type OpenAIImagesEditsRequest,
 } from '@floway-dev/protocols/openai-images';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface OpenAIImagesEditsSubRequestInput {
   'inbound.http.headers': HttpHeaders;
@@ -45,7 +49,9 @@ const createEditsCorePipeline = (
   name: string,
   plugins: readonly UpstreamPlugin[],
 ) =>
-  gatewayCoreSpaces.openaiImagesEdits.compose(name, {
+  compose({
+    name,
+    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.openaiImagesEdits],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -83,7 +89,9 @@ export const createOpenAIImagesEditsEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
   const core = createEditsCorePipeline('gateway:openai-images-edits:core', plugins);
-  return compile(gatewayHttpSpaces.openaiImagesEdits.compose('gateway:openai-images-edits:http', {
+  return compile(compose({
+    name: 'gateway:openai-images-edits:http',
+    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.openaiImagesEdits],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

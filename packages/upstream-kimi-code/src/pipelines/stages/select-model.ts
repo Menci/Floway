@@ -31,7 +31,7 @@ const anthropicBadRequest = (message: string) =>
   });
 
 export const kimiCodeSelectOpenAIModelStage = defineStep({
-  name: 'kimi-code:openai:select-model',
+  name: 'kimi-code:select-openai-model',
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -55,7 +55,7 @@ export const kimiCodeSelectOpenAIModelStage = defineStep({
 });
 
 export const kimiCodeSelectAnthropicModelStage = defineStep({
-  name: 'kimi-code:anthropic:select-model',
+  name: 'kimi-code:select-anthropic-model',
   request: {
     needs: {
       model: required<UpstreamModel>(),

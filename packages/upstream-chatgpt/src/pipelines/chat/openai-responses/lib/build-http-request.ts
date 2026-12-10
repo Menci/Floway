@@ -5,10 +5,7 @@ import {
   CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY,
 } from '../../../../constants.ts';
 import { chatgptModelUsesResponsesLite } from '../../../../models.ts';
-import {
-  encodeChatGPTResponsesLiteRequest,
-  type ChatGPTResponsesLiteRequest,
-} from '../../../../responses-lite.ts';
+import { encodeChatGPTResponsesLiteRequest } from '../../../../responses-lite.ts';
 import {
   buildChatGPTClientMetadata,
   buildChatGPTRequestIdentity,
@@ -22,12 +19,11 @@ import {
   type ChatGPTTurnMetadataOptions,
 } from '../../../common/lib/codex-request.ts';
 import type { HttpHeaders } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   toCompactPayloadShape,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import type { OutboundHttpRequest, UpstreamModel } from '@floway-dev/upstream';
 
 export type ChatGPTResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
@@ -138,20 +134,13 @@ const buildChatGPTOpenAIResponsesCompactBody = (
   return body;
 };
 
-export interface PreparedChatGPTResponsesRequest {
-  readonly url: string;
-  readonly headers: HttpHeaders;
-  readonly body: HttpRequestBody;
-  readonly movedFields: ChatGPTResponsesLiteRequest['movedFields'];
-}
-
-export const prepareChatGPTResponsesRequest = (args: {
+export const buildChatGPTResponsesHttpRequest = (args: {
   readonly op: ChatGPTResponsesOp;
   readonly payload: CanonicalOpenAIResponsesPayload;
   readonly headers: HttpHeaders;
   readonly model: UpstreamModel;
   readonly openaiDeviceId: string;
-}): PreparedChatGPTResponsesRequest => {
+}): OutboundHttpRequest => {
   const { op, payload, headers, model, openaiDeviceId } = args;
   const responsesLite = chatgptModelUsesResponsesLite(model);
   const action = op === 'openaiResponsesCompact' ? 'compact' : 'generate';
@@ -191,6 +180,7 @@ export const prepareChatGPTResponsesRequest = (args: {
 
   return {
     url: `${CHATGPT_BACKEND_BASE}${action === 'compact' ? CHATGPT_OPENAI_RESPONSES_COMPACT_PATH : CHATGPT_OPENAI_RESPONSES_PATH}`,
+    method: 'POST',
     headers: buildCodexWireHeaders({
       accept: action === 'compact' ? 'application/json' : 'text/event-stream',
       identity,
@@ -198,6 +188,5 @@ export const prepareChatGPTResponsesRequest = (args: {
       responsesLite,
     }),
     body: { kind: 'json', value: wireBody },
-    movedFields: encoded?.movedFields ?? {},
   };
 };

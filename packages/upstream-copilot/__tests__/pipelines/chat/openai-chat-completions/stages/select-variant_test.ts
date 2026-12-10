@@ -1,17 +1,18 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotOpenAIChatCompletionsSelectVariantStage } from '../../../../../src/pipelines/chat/openai-chat-completions/stages/select-variant.ts';
-import { err, ok } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_REQUEST,
-  UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 describe('copilotOpenAIChatCompletionsSelectVariantStage', () => {
@@ -31,27 +32,34 @@ describe('copilotOpenAIChatCompletionsSelectVariantStage', () => {
     });
 
     let downstreamModelId: string | undefined;
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiChatCompletions,
-      stage: copilotOpenAIChatCompletionsSelectVariantStage,
-      requestSpec: UPSTREAM_REQUEST,
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: UPSTREAM_REQUEST,
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: {
+    const pipeline = compose({
+      name: 'test:copilot-chat-completions-select-variant',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
+      request: UPSTREAM_REQUEST,
+      response: {},
+      stages: [
+        copilotOpenAIChatCompletionsSelectVariantStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: { model: required<UpstreamModel>() },
+          response: {},
+          execute: async req => {
+            downstreamModelId = req.model.upstreamModelId;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model,
         payload: { messages: [], reasoning_effort: 'high', service_tier: 'priority' },
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        downstreamModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 400, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(downstreamModelId).toBe('gpt-test-high');
   });

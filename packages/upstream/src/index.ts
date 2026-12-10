@@ -95,11 +95,11 @@ export { attachAnthropicBetaHeaderStage } from './pipeline/stages/attach-anthrop
 export { createFilterInboundHeadersStage } from './pipeline/stages/filter-inbound-headers.ts';
 export type { FilterInboundHeadersStageOptions } from './pipeline/stages/filter-inbound-headers.ts';
 
-export { createPrepareRequestStage } from './pipeline/stages/prepare-request.ts';
+export { createBuildHttpRequestStage } from './pipeline/stages/build-http-request.ts';
 export type {
-  PrepareRequestInput,
-  PrepareRequestStageOptions,
-} from './pipeline/stages/prepare-request.ts';
+  BuildHttpRequestInput,
+  BuildHttpRequestStageOptions,
+} from './pipeline/stages/build-http-request.ts';
 
 export { sendHttpStage } from './pipeline/stages/send-http.ts';
 
@@ -128,10 +128,12 @@ export type {
 } from './pipeline/ops.ts';
 
 export {
+  inboundHttpHeadersSpace,
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
 } from './pipeline/space.ts';
 export type {
   UpstreamHttpService,

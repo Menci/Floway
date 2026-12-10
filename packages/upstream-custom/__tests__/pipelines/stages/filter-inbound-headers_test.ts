@@ -1,13 +1,17 @@
 import { describe, expect, test } from 'vitest';
 
 import { customFilterInboundHeadersStage } from '../../../src/pipelines/stages/filter-inbound-headers.ts';
-import { getHeaders, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { compose, defineTerminal, getHeaders, required, type HttpHeaders } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
-import { upstreamOpSpaces } from '@floway-dev/upstream';
+import {
+  inboundHttpHeadersSpace,
+  upstreamBaseSpace,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 describe('customFilterInboundHeadersStage', () => {
   test('emits repeated ingress header rules in declared order, drops unconfigured headers, and consumes inbound.http.headers', async () => {
@@ -16,20 +20,35 @@ describe('customFilterInboundHeadersStage', () => {
     let observedHeaders: HttpHeaders = [];
     let hasInboundDownstream = true;
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiChatCompletions,
-      stage: customFilterInboundHeadersStage,
-      requestSpec: {
+    const pipeline = compose({
+      name: 'test:custom-filter-inbound-headers',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace],
+      request: {
         upstream: required,
         'inbound.http.headers': required,
       },
-      responseSpec: {},
-      childRequestSpec: {
-        upstream: required,
-        'outbound.http.headers': required,
-      },
-      childResponseSpec: {},
-      request: {
+      response: {},
+      stages: [
+        customFilterInboundHeadersStage,
+        defineTerminal({
+          name: 'test:capture-outbound',
+          request: {
+            upstream: required<UpstreamSnapshot>(),
+            'outbound.http.headers': required<HttpHeaders>(),
+          },
+          response: {},
+          execute: async req => {
+            observedHeaders = req['outbound.http.headers'];
+            hasInboundDownstream = 'inbound.http.headers' in req;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({
           kind: 'custom',
           config: {
@@ -51,13 +70,8 @@ describe('customFilterInboundHeadersStage', () => {
           ['x-unconfigured', 'must-drop'],
         ],
       },
-      services: stubUpstreamServices(),
-      next: async req => {
-        observedHeaders = req['outbound.http.headers'];
-        hasInboundDownstream = 'inbound.http.headers' in req;
-        return {};
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(hasInboundDownstream).toBe(false);
     expect(observedHeaders).toEqual([
@@ -71,25 +85,35 @@ describe('customFilterInboundHeadersStage', () => {
   });
 
   test('rejects non-custom upstream snapshots', async () => {
-    await expect(runStepStageContract({
-      space: upstreamOpSpaces.openaiChatCompletions,
-      stage: customFilterInboundHeadersStage,
-      requestSpec: {
+    const pipeline = compose({
+      name: 'test:custom-filter-inbound-reject',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace],
+      request: {
         upstream: required,
         'inbound.http.headers': required,
       },
-      responseSpec: {},
-      childRequestSpec: {
-        upstream: required,
-        'outbound.http.headers': required,
-      },
-      childResponseSpec: {},
-      request: {
+      response: {},
+      stages: [
+        customFilterInboundHeadersStage,
+        defineTerminal({
+          name: 'test:noop',
+          request: {
+            upstream: required<UpstreamSnapshot>(),
+            'outbound.http.headers': required<HttpHeaders>(),
+          },
+          response: {},
+          execute: async () => ({}),
+        }),
+      ],
+    });
+
+    await expect(runPipeline(
+      pipeline,
+      {
         upstream: stubUpstreamSnapshot({ kind: 'azure', config: {} }),
         'inbound.http.headers': [],
       },
-      services: stubUpstreamServices(),
-      next: async () => ({}),
-    })).rejects.toThrow('Expected custom upstream record, got azure');
+      stubUpstreamServices(),
+    )).rejects.toThrow('Expected custom upstream record, got azure');
   });
 });

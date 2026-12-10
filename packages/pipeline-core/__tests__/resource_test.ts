@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   carryResources,
   compile,
+  compose,
   createHostScope,
   defineSpace,
   defineStep,
@@ -75,7 +76,9 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       },
     });
 
-    const compiled = compile(space.compose('resource-modes', {
+    const compiled = compile(compose({
+      name: 'resource-modes',
+      spaces: [space],
       request: { mode: required },
       response: { value: required },
       stages: [stage],
@@ -206,7 +209,9 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       }),
     });
 
-    const compiled = compile(space.compose('move-demo', {
+    const compiled = compile(compose({
+      name: 'move-demo',
+      spaces: [space],
       request: { round: required, forgetCancel: optional },
       response: { handle: required },
       stages: [wrapper, source],
@@ -232,7 +237,9 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
 
     // Reject moving an already-opened resource, and validate carryResources rejects non-resources.
     const invalidSpace = defineSpace<Record<never, never>, { ok: boolean }>();
-    const invalidCompiled = compile(invalidSpace.compose('invalid-move', {
+    const invalidCompiled = compile(compose({
+      name: 'invalid-move',
+      spaces: [invalidSpace],
       request: {},
       response: { ok: required },
       stages: [defineTerminal({

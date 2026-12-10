@@ -25,8 +25,8 @@ import {
 
 // Reads fresh credential state once per request and enforces active-account
 // and cached-quota gates ahead of mimicry and OAuth token acquisition.
-export const claudeCodeGateAccountStage = defineStep({
-  name: 'claude-code:anthropic-messages:gate-account',
+export const claudeCodeLoadAccountStage = defineStep({
+  name: 'claude-code:load-account',
   services: service<UpstreamServices>(),
   request: {
     needs: {
@@ -34,7 +34,7 @@ export const claudeCodeGateAccountStage = defineStep({
       model: required<UpstreamModel>(),
     },
     provides: {
-      'claudeCode.account': required<ClaudeCodeAccountCredential>(),
+      'claude-code.account': required<ClaudeCodeAccountCredential>(),
     },
   },
   shortCircuit: {
@@ -69,7 +69,7 @@ export const claudeCodeGateAccountStage = defineStep({
 
     return await scope.next({
       ...req,
-      'claudeCode.account': account,
+      'claude-code.account': account,
     });
   },
 });

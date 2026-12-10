@@ -6,16 +6,15 @@ import {
 } from '../../../src/pipelines/stages/arm-probes.ts';
 import { config as fixtureConfig, profile, recentState, record, usage } from '../../fixtures.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { defineTerminal, err, ok, required, type Logger, type Result } from '@floway-dev/pipeline';
+import { compose, defineTerminal, err, ok, required, type Logger, type Result } from '@floway-dev/pipeline';
 import {
   runPipeline,
-  runStepStageContract,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamRuntimeRepo,
@@ -36,13 +35,10 @@ describe('Kimi Code arm-probes stage', () => {
       };
     };
 
-    const runWithStatus = async (status: number | 'transport'): Promise<string[]> => {
-      const probePaths: string[] = [];
-      const fetcher: Fetcher = async url => {
-        probePaths.push(new URL(url).pathname);
-        return Response.json(url.endsWith('/usages') ? usage() : profile);
-      };
-      const pipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:arm-probes', {
+    const composeArmProbes = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
+      compose({
+        name: 'test:arm-probes',
+        spaces: [upstreamBaseSpace],
         request: { upstream: required },
         response: { 'outbound.http.head': required },
         stages: [
@@ -50,14 +46,22 @@ describe('Kimi Code arm-probes stage', () => {
           defineTerminal({
             name: 'test:emit-head',
             response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
-            execute: async () => ({
-              'outbound.http.head': status === 'transport'
-                ? err({ kind: 'transport' as const, error: new Error('boom') })
-                : ok({ status, headers: [] }),
-            }),
+            execute: async () => ({ 'outbound.http.head': head }),
           }),
         ],
       });
+
+    const runWithStatus = async (status: number | 'transport'): Promise<string[]> => {
+      const probePaths: string[] = [];
+      const fetcher: Fetcher = async url => {
+        probePaths.push(new URL(url).pathname);
+        return Response.json(url.endsWith('/usages') ? usage() : profile);
+      };
+      const pipeline = composeArmProbes(
+        status === 'transport'
+          ? err({ kind: 'transport' as const, error: new Error('boom') })
+          : ok({ status, headers: [] }),
+      );
       await runPipeline(
         pipeline,
         { upstream: toUpstreamSnapshot({ ...record(), version: 1 }) },
@@ -76,21 +80,11 @@ describe('Kimi Code arm-probes stage', () => {
     expect(await runWithStatus(500)).toEqual([]);
     expect(await runWithStatus('transport')).toEqual([]);
 
-    await expect(runStepStageContract({
-      space: upstreamOpSpaces.openaiChatCompletions,
-      stage: kimiCodeArmProbesStage,
-      requestSpec: { upstream: required },
-      responseSpec: { 'outbound.http.head': required },
-      childRequestSpec: { upstream: required },
-      childResponseSpec: { 'outbound.http.head': required },
-      request: {
-        upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }),
-      },
-      services: stubUpstreamServices(),
-      next: async () => ({
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-      }),
-    })).rejects.toThrow('Expected kimi-code upstream snapshot, got custom');
+    await expect(runPipeline(
+      composeArmProbes(ok({ status: 200, headers: [] })),
+      { upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }) },
+      stubUpstreamServices(),
+    )).rejects.toThrow('Expected kimi-code upstream record, got custom');
   });
 
   test('detachKimiCodeProbes enforces debounce, forced usage refresh, capture isolation, and version fencing', async () => {

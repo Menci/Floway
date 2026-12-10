@@ -16,15 +16,15 @@ import {
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import { UPSTREAM_OPS, type UpstreamModel } from '@floway-dev/upstream';
 
 export const CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS = [
   'x-codex-turn-metadata',
 ] as const;
 
 // Pure synchronous `/codex/alpha/search` wire projection.
-export const chatgptAlphaSearchPrepareRequestStage = defineStep({
-  name: 'chatgpt:alpha-search:prepare-request',
+export const chatgptAlphaSearchBuildHttpRequestStage = defineStep({
+  name: `chatgpt:${UPSTREAM_OPS.alphaSearch.slug}:build-http-request`,
   request: {
     needs: {
       model: required<UpstreamModel>(),

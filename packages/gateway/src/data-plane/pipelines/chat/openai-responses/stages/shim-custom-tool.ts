@@ -28,7 +28,7 @@ import type {
 // loop for native OpenAI Responses targets with
 // `openai-responses-custom-tool-shim` enabled, then restores native
 // `custom_tool_call` stream events and echoed declarations on egress.
-export const customToolShimStage = defineStep({
+export const shimOpenAIResponsesCustomToolStage = defineStep({
   name: 'gateway:openai-responses:shim-custom-tool',
   request: {
     needs: {

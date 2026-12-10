@@ -17,7 +17,7 @@ import {
 } from '../../common/index.ts';
 import {
   internalOpenAIResponsesErrorPayload,
-  openAIResponsesErrorHttpStatus,
+  openaiResponsesErrorHttpStatus,
   wrapNonJsonOpenAIResponsesError,
 } from '../lib/encode-http.ts';
 import {
@@ -112,7 +112,7 @@ const createOpenAIResponsesCollector = (
           return {
             kind: 'error',
             error: renderedJsonError(
-              openAIResponsesErrorHttpStatus(errorEvent),
+              openaiResponsesErrorHttpStatus(errorEvent),
               errorEventWithoutSequence(errorEvent),
             ),
           };
@@ -128,7 +128,7 @@ const createOpenAIResponsesCollector = (
         return {
           kind: 'error',
           error: renderedJsonError(
-            openAIResponsesErrorHttpStatus(errorEvent),
+            openaiResponsesErrorHttpStatus(errorEvent),
             errorEventWithoutSequence(errorEvent),
           ),
         };
@@ -253,7 +253,7 @@ export const encodeOpenAIResponsesHttpStage = defineStep({
         ];
       };
 
-      const buildFailureFrames = (error: unknown): readonly SseWritableFrame[] => {
+      const encodeOpenAIResponsesSseFailure = (error: unknown): readonly SseWritableFrame[] => {
         if (upstreamFailure !== undefined) return buildFailedTrailer(upstreamFailure);
         const debug = toInternalDebugError(error);
         const failure: OpenAIResponsesErrorEx = {
@@ -333,8 +333,8 @@ export const encodeOpenAIResponsesHttpStage = defineStep({
           if (upstreamFailure !== undefined) return buildFailedTrailer(upstreamFailure);
           return [];
         },
-        onStreamError: streamError => buildFailureFrames(streamError),
-        onPanic: panic => buildFailureFrames(panic),
+        onStreamError: streamError => encodeOpenAIResponsesSseFailure(streamError),
+        onPanic: panic => encodeOpenAIResponsesSseFailure(panic),
       };
     });
 

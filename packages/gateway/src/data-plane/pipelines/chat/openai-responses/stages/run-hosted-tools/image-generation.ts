@@ -11,7 +11,7 @@ import type {
 } from './index.ts';
 import { sleep } from '../../../../../../shared/sleep.ts';
 import { isAbortedUpstreamStreamError } from '../../../../common/index.ts';
-import { upstreamStreamErrorMessage } from '../../lib/encode-http.ts';
+import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,
@@ -1045,7 +1045,7 @@ const consumeImageStream = async function* (
           ok: false,
           error: {
             type: 'image_generation_error',
-            message: upstreamStreamErrorMessage(item.error),
+            message: openaiResponsesStreamErrorMessage(item.error),
             code: 'server_error',
             retryable: true,
           },

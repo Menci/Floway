@@ -1,8 +1,6 @@
+import { GATEWAY_CORE_REQUEST } from '../../../common/index.ts';
 import {
-  GATEWAY_CORE_REQUEST,
-  gatewayCoreSpaces,
-} from '../../../common/index.ts';
-import {
+  defineSpace,
   optional,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
@@ -22,7 +20,7 @@ export const OPENAI_RESPONSES_WEBSOCKET_REQUEST = {
   'inbound.ws.sessionId': optional,
 } as const;
 
-export const openaiResponsesWebSocketSpace = gatewayCoreSpaces.openaiResponses.extend<{
+export const inboundWebSocketSpace = defineSpace<{
   'inbound.ws.responseId': string;
   'inbound.ws.sessionId': string;
 }>();

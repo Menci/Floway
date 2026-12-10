@@ -4,6 +4,7 @@ import { MAX_CONSECUTIVE_WHITESPACE } from '../../../../../src/pipelines/chat/co
 import { copilotOpenAIResponsesGuardWhitespaceStage } from '../../../../../src/pipelines/chat/openai-responses/stages/guard-whitespace.ts';
 import {
   carryResources,
+  compose,
   createStream,
   defineTerminal,
   ok,
@@ -18,9 +19,10 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  UPSTREAM_REQUEST,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  UPSTREAM_REQUEST,
+  upstreamBaseSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -32,7 +34,9 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
   test('emits in-band api_error event and stops stream when function_call_arguments delta exceeds whitespace threshold', async () => {
     expect(copilotOpenAIResponsesGuardWhitespaceStage.name).toBe('copilot:openai-responses:guard-whitespace');
 
-    const pipeline = upstreamOpSpaces.openaiResponses.compose('test:responses-guard-ws', {
+    const pipeline = compose({
+      name: 'test:responses-guard-ws',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

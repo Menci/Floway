@@ -1,23 +1,55 @@
 import {
   branchInternals,
   getInternal,
+  knownSpaces,
   normalizeComposeSpec,
   pipelineInternals,
   stepInternals,
   tailInternals,
 } from './ir.ts';
 import type { PipelineInternal, StepInternal, TailInternal } from './ir.ts';
-import type { RejectOverlap, Space, SpaceStep, SpaceTail } from './types.ts';
-import { createPipelineHandle } from '../spec.ts';
-import type { EmptyRecord, ExactKeySpec, PickSpec, Pipeline, Simplify } from '../spec.ts';
+import type {
+  DisjointSpaces,
+  MergedSpaceReq,
+  MergedSpaceRes,
+  MergedSpaceServices,
+  SpaceStep,
+  SpaceTail,
+} from './types.ts';
+import { createPipelineHandle, createSpaceHandle } from '../spec.ts';
+import type { AnySpace, EmptyRecord, ExactKeySpec, PickSpec, Pipeline, Space } from '../spec.ts';
+
+const validateSpaces = (name: string, rawSpaces: unknown): void => {
+  if (!Array.isArray(rawSpaces) || rawSpaces.length === 0) {
+    throw new Error(`Pipeline "${name}" spaces must be a non-empty array of Space tokens`);
+  }
+  const seen = new Set<object>();
+  for (let i = 0; i < rawSpaces.length; i += 1) {
+    const space: unknown = rawSpaces[i];
+    if (typeof space !== 'object' || space === null || !knownSpaces.has(space)) {
+      throw new Error(`Pipeline "${name}" spaces[${i}] is not a valid Space created by defineSpace`);
+    }
+    if (seen.has(space)) {
+      throw new Error(`Pipeline "${name}" passes the same Space more than once in spaces`);
+    }
+    seen.add(space);
+  }
+};
 
 const buildPipelineDescriptor = (
-  name: string,
-  rawSpec: { readonly request?: unknown; readonly response?: unknown; readonly stages?: unknown },
+  rawSpec: {
+    readonly name?: unknown;
+    readonly spaces?: unknown;
+    readonly request?: unknown;
+    readonly response?: unknown;
+    readonly stages?: unknown;
+  },
 ): PipelineInternal => {
+  const name = rawSpec.name;
   if (typeof name !== 'string' || name.trim().length === 0) {
     throw new Error('compose requires a non-empty pipeline name');
   }
+  validateSpaces(name, rawSpec.spaces);
   const request = normalizeComposeSpec(rawSpec.request as Record<string, unknown> | undefined, `pipeline "${name}".request`);
   const response = normalizeComposeSpec(rawSpec.response as Record<string, unknown> | undefined, `pipeline "${name}".response`);
 
@@ -61,34 +93,50 @@ const buildPipelineDescriptor = (
   return { name, request, response, steps: Object.freeze(steps), tail };
 };
 
-const createSpace = <Req, Res, S>(): Space<Req, Res, S> => ({
-  extend: <
-    ExtraReq extends RejectOverlap<Req, ExtraReq> = EmptyRecord,
-    ExtraRes extends RejectOverlap<Res, ExtraRes> = EmptyRecord,
-    ExtS extends S = S,
-  >(): Space<Simplify<Req & ExtraReq>, Simplify<Res & ExtraRes>, ExtS> =>
-    createSpace<Simplify<Req & ExtraReq>, Simplify<Res & ExtraRes>, ExtS>(),
-
-  compose: <
-    const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
-    const ResSpec extends ExactKeySpec<Res, ResSpec>,
-  >(name: string, spec: {
-    readonly request: ReqSpec;
-    readonly response: ResSpec;
-    readonly stages: readonly [...SpaceStep<Req, Res, S>[], SpaceTail<Req, Res, S>];
-  }): Pipeline<PickSpec<Req, ReqSpec>, PickSpec<Res, ResSpec>, S> => {
-    const descriptor = buildPipelineDescriptor(name, spec);
-    const pipelineHandle = createPipelineHandle<PickSpec<Req, ReqSpec>, PickSpec<Res, ResSpec>, S>(descriptor.name);
-    pipelineInternals.set(pipelineHandle, descriptor);
-    return pipelineHandle;
-  },
-});
-
 // Declare each Space once as a module-level singleton inside a centralized
-// domain `space.ts` module representing a real pipeline schema. Spaces validate
-// stage read/write slices and boundary keys at `compose()` and derive disjoint
-// domain extensions through `extend()`, while stages stay independent typed
-// key-slice definitions authored via `defineStep`, `defineTerminal`, and
+// domain `space.ts` module representing an orthogonal vocabulary of keys.
+// `compose()` combines disjoint Spaces into one closed dictionary that
+// validates stage slices and boundary contracts, while stages stay standalone
+// slice-typed definitions authored via `defineStep`, `defineTerminal`, and
 // `defineBranch`.
-export const defineSpace = <Req = EmptyRecord, Res = EmptyRecord, S = unknown>(): Space<Req, Res, S> =>
-  createSpace<Req, Res, S>();
+export const defineSpace = <Req = EmptyRecord, Res = EmptyRecord, S = unknown>(): Space<Req, Res, S> => {
+  const handle = createSpaceHandle<Req, Res, S>();
+  knownSpaces.add(handle);
+  return handle;
+};
+
+export const compose = <
+  const Spaces extends readonly [AnySpace, ...AnySpace[]],
+  const ReqSpec extends ExactKeySpec<MergedSpaceReq<NoInfer<Spaces>>, ReqSpec>,
+  const ResSpec extends ExactKeySpec<MergedSpaceRes<NoInfer<Spaces>>, ResSpec>,
+>(spec: {
+  readonly name: string;
+  readonly spaces: Spaces & DisjointSpaces<NoInfer<Spaces>>;
+  readonly request: ReqSpec;
+  readonly response: ResSpec;
+  readonly stages: readonly [
+    ...SpaceStep<
+      MergedSpaceReq<NoInfer<Spaces>>,
+      MergedSpaceRes<NoInfer<Spaces>>,
+      MergedSpaceServices<NoInfer<Spaces>>
+    >[],
+    SpaceTail<
+      MergedSpaceReq<NoInfer<Spaces>>,
+      MergedSpaceRes<NoInfer<Spaces>>,
+      MergedSpaceServices<NoInfer<Spaces>>
+    >,
+  ];
+}): Pipeline<
+  PickSpec<MergedSpaceReq<NoInfer<Spaces>>, ReqSpec>,
+  PickSpec<MergedSpaceRes<NoInfer<Spaces>>, ResSpec>,
+  MergedSpaceServices<NoInfer<Spaces>>
+> => {
+  const descriptor = buildPipelineDescriptor(spec);
+  const pipelineHandle = createPipelineHandle<
+    PickSpec<MergedSpaceReq<NoInfer<Spaces>>, ReqSpec>,
+    PickSpec<MergedSpaceRes<NoInfer<Spaces>>, ResSpec>,
+    MergedSpaceServices<NoInfer<Spaces>>
+  >(descriptor.name);
+  pipelineInternals.set(pipelineHandle, descriptor);
+  return pipelineHandle;
+};

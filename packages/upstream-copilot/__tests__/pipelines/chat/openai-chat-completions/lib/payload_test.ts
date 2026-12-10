@@ -3,10 +3,8 @@ import { expect, test } from 'vitest';
 import {
   attachCacheControlMarkers,
   compressChatCompletionsInlineImages,
-  deriveChatCompletionsHeaders,
   splitGeminiToolCallContent,
 } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/payload.ts';
-import { getHeader } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
@@ -156,27 +154,4 @@ test('attachCacheControlMarkers tags first two systems and last two non-systems 
     ],
   };
   assert(attachCacheControlMarkers(emptyPayload) === emptyPayload);
-});
-
-test('deriveChatCompletionsHeaders derives x-initiator and copilot-vision-request from final messages', () => {
-  const toolHeaders = deriveChatCompletionsHeaders([
-    { role: 'user', content: 'do the thing' },
-    { role: 'assistant', content: null, tool_calls: [toolCall] },
-    { role: 'tool', tool_call_id: 'call_1', content: 'done' },
-  ]);
-  assertEquals(getHeader(toolHeaders, 'x-initiator'), 'agent');
-  assertEquals(getHeader(toolHeaders, 'copilot-vision-request'), undefined);
-
-  const visionUserHeaders = deriveChatCompletionsHeaders([
-    { role: 'tool', tool_call_id: 'call_1', content: 'done' },
-    {
-      role: 'user',
-      content: [
-        { type: 'text', text: 'Image output from tool call call_1:' },
-        { type: 'image_url', image_url: { url: 'https://example.com/user.png' } },
-      ],
-    },
-  ]);
-  assertEquals(getHeader(visionUserHeaders, 'x-initiator'), 'user');
-  assertEquals(getHeader(visionUserHeaders, 'copilot-vision-request'), 'true');
 });

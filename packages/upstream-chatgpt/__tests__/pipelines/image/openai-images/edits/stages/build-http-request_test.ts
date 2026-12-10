@@ -5,17 +5,25 @@ import {
   CHATGPT_OPENAI_IMAGES_EDITS_PATH,
 } from '../../../../../../src/constants.ts';
 import {
-  chatgptOpenAIImagesEditsPrepareRequestStage,
-} from '../../../../../../src/pipelines/image/openai-images/edits/stages/prepare-request.ts';
-import { getHeader, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
+  chatgptOpenAIImagesEditsBuildHttpRequestStage,
+} from '../../../../../../src/pipelines/image/openai-images/edits/stages/build-http-request.ts';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  getHeader,
+  required,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import {
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   toUpstreamSnapshot,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -45,41 +53,47 @@ const upstreamSnapshot = toUpstreamSnapshot({
   version: 1,
 } as UpstreamRecord & { version: number });
 
-const requestSpec = {
-  upstream: required,
-  model: required,
-  payload: required,
-  'outbound.http.headers': required,
-} as const;
-
-const childRequestSpec = {
-  upstream: required,
-  model: required,
-  payload: required,
-  'outbound.http.url': required,
-  'outbound.http.method': required,
-  'outbound.http.headers': required,
-  'outbound.http.body': required,
-} as const;
-
-const responseSpec = {
-  'outbound.http.head': required,
-} as const;
-
-describe('chatgptOpenAIImagesEditsPrepareRequestStage', () => {
+describe('chatgptOpenAIImagesEditsBuildHttpRequestStage', () => {
   test('serializes uploads as JSON data URLs and honors image wire headers', async () => {
+    expect(chatgptOpenAIImagesEditsBuildHttpRequestStage.name).toBe('chatgpt:openai-images-edits:build-http-request');
+
     let observedUrl = '';
     let observedHeaders: HttpHeaders = [];
-    let observedBody: unknown;
+    let observedBody: HttpRequestBody | undefined;
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.openaiImagesEdits,
-      stage: chatgptOpenAIImagesEditsPrepareRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec: responseSpec,
+    const pipeline = compose({
+      name: 'test:chatgpt-images-edits-build-http-request',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesEdits],
       request: {
+        upstream: required,
+        model: required,
+        payload: required,
+        'outbound.http.headers': required,
+      },
+      response: {},
+      stages: [
+        chatgptOpenAIImagesEditsBuildHttpRequestStage,
+        defineTerminal({
+          name: 'test:capture',
+          request: {
+            'outbound.http.url': required<string>(),
+            'outbound.http.headers': required<HttpHeaders>(),
+            'outbound.http.body': required<HttpRequestBody>(),
+          },
+          response: {},
+          execute: async req => {
+            observedUrl = req['outbound.http.url'];
+            observedHeaders = req['outbound.http.headers'];
+            observedBody = req['outbound.http.body'];
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      pipeline,
+      {
         upstream: upstreamSnapshot,
         model: imageModel,
         payload: {
@@ -98,14 +112,8 @@ describe('chatgptOpenAIImagesEditsPrepareRequestStage', () => {
           ['x-codex-image-turn-id', 'edit-turn-7'],
         ],
       },
-      services: stubUpstreamServices(),
-      next: async childReq => {
-        observedUrl = childReq['outbound.http.url'];
-        observedHeaders = childReq['outbound.http.headers'];
-        observedBody = childReq['outbound.http.body'];
-        return { 'outbound.http.head': ok({ status: 200, headers: [] }) };
-      },
-    });
+      stubUpstreamServices(),
+    );
 
     expect(observedUrl).toBe(`${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_IMAGES_EDITS_PATH}`);
     expect(getHeader(observedHeaders, 'originator')).toBe('chatgpt_cca');

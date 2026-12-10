@@ -5,7 +5,7 @@ import {
   chatgptAuthenticateImageRequestStage,
   chatgptAuthenticateRequestStage,
 } from '../../../../src/pipelines/common/stages/authenticate-request.ts';
-import { chatgptOpSpaces } from '../../../../src/pipelines/space.ts';
+import { chatgptAccountSpace } from '../../../../src/pipelines/space.ts';
 import type {
   ChatGPTAccessTokenEntry,
   ChatGPTAccountCredential,
@@ -13,25 +13,36 @@ import type {
 } from '../../../../src/state.ts';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
 import {
+  compose,
+  defineTerminal,
   err,
   getHeader,
   isSecret,
   ok,
-  optional,
   required,
   unwrapSecret,
   type HttpHeaders,
+  type Result,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  runPipeline,
   stubUpstreamServices,
   testFetcher,
 } from '@floway-dev/test-utils';
 import {
   OAuthRefreshTimeoutError,
+  protocolOpSpaces,
   toUpstreamSnapshot,
+  UPSTREAM_PIPELINE_RESPONSE,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
+  type UpstreamServices,
 } from '@floway-dev/upstream';
 
 const upstreamId = 'up_chatgpt_auth';
@@ -89,27 +100,61 @@ const idToken = (planType = 'plus'): string => [
   Buffer.from('signature').toString('base64url'),
 ].join('.');
 
-const requestSpec = {
-  upstream: required,
-  'outbound.http.headers': required,
-  'chatgpt.account': required,
-} as const;
+type AuthNext<Op extends 'alphaSearch' | 'openaiImagesGenerations'> = (
+  req: { readonly 'outbound.http.headers': HttpHeaders },
+  scope: StageScope<unknown>,
+) => Promise<{
+  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+  response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
+}>;
 
-const childRequestSpec = {
-  upstream: required,
-  'outbound.http.headers': required,
-} as const;
+const makeAuthPipeline = (next: AuthNext<'alphaSearch'>) =>
+  compose({
+    name: 'test:chatgpt-authenticate-request',
+    spaces: [upstreamBaseSpace, protocolOpSpaces.alphaSearch, chatgptAccountSpace],
+    request: {
+      upstream: required,
+      'outbound.http.headers': required,
+      'chatgpt.account': required,
+    },
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      chatgptAuthenticateRequestStage,
+      defineTerminal({
+        name: 'test:next',
+        request: { 'outbound.http.headers': required<HttpHeaders>() },
+        response: {
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          response: required<Result<UpstreamProtocolResponse<'alphaSearch'>, UpstreamOperationError<'alphaSearch'>>>(),
+        },
+        execute: async (req, scope) => await next(req, scope),
+      }),
+    ],
+  });
 
-const responseSpec = {
-  response: required,
-  'outbound.http.head': required,
-  'outbound.http.dialStartedAt': optional,
-} as const;
-
-const childResponseSpec = {
-  response: required,
-  'outbound.http.head': required,
-} as const;
+const makeImageAuthPipeline = (next: AuthNext<'openaiImagesGenerations'>) =>
+  compose({
+    name: 'test:chatgpt-authenticate-image-request',
+    spaces: [upstreamBaseSpace, protocolOpSpaces.openaiImagesGenerations, chatgptAccountSpace],
+    request: {
+      upstream: required,
+      'outbound.http.headers': required,
+      'chatgpt.account': required,
+    },
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      chatgptAuthenticateImageRequestStage,
+      defineTerminal({
+        name: 'test:next-image',
+        request: { 'outbound.http.headers': required<HttpHeaders>() },
+        response: {
+          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          response: required<Result<UpstreamProtocolResponse<'openaiImagesGenerations'>, UpstreamOperationError<'openaiImagesGenerations'>>>(),
+        },
+        execute: async (req, scope) => await next(req, scope),
+      }),
+    ],
+  });
 
 let currentRecord: UpstreamRecord & { version: number };
 let repoStub: UpstreamStateRepoStub;
@@ -129,6 +174,13 @@ const seedAccount = (
 
 const currentState = (): ChatGPTUpstreamState => currentRecord.state as ChatGPTUpstreamState;
 
+const servicesWithFetcher = (overrides: Partial<UpstreamServices> = {}): UpstreamServices =>
+  stubUpstreamServices({
+    http: { fetcher: () => testFetcher },
+    repo: runtimeRepo,
+    ...overrides,
+  });
+
 beforeEach(() => {
   seedAccount();
   repoStub = createUpstreamStateRepoStub(() => currentRecord, state => {
@@ -144,28 +196,21 @@ describe('chatgptAuthenticateRequestStage', () => {
     const active = seedAccount();
     let seenHeaders: HttpHeaders = [];
 
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
-        upstream: toUpstreamSnapshot(currentRecord),
-        'outbound.http.headers': [['content-type', 'application/json']],
-        'chatgpt.account': active,
-      },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async childReq => {
+    const result = await runPipeline(
+      makeAuthPipeline(async childReq => {
         seenHeaders = childReq['outbound.http.headers'];
         return {
           'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
           response: ok({ kind: 'text' as const, text: 'done' }),
         };
+      }),
+      {
+        upstream: toUpstreamSnapshot(currentRecord),
+        'outbound.http.headers': [['content-type', 'application/json']],
+        'chatgpt.account': active,
       },
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(repoStub.getById).not.toHaveBeenCalled();
     const authHeader = seenHeaders.find(([name]) => name.toLowerCase() === 'authorization')?.[1];
@@ -177,28 +222,21 @@ describe('chatgptAuthenticateRequestStage', () => {
 
     const nullAccount = seedAccount({}, null);
     let seenNullHeaders: HttpHeaders = [];
-    await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
-        upstream: toUpstreamSnapshot(currentRecord),
-        'outbound.http.headers': [],
-        'chatgpt.account': nullAccount,
-      },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async childReq => {
+    await runPipeline(
+      makeAuthPipeline(async childReq => {
         seenNullHeaders = childReq['outbound.http.headers'];
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
           response: ok({ kind: 'text' as const, text: 'done' }),
         };
+      }),
+      {
+        upstream: toUpstreamSnapshot(currentRecord),
+        'outbound.http.headers': [],
+        'chatgpt.account': nullAccount,
       },
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
     expect(getHeader(seenNullHeaders, 'chatgpt-account-id')).toBeUndefined();
   });
 
@@ -214,21 +252,8 @@ describe('chatgptAuthenticateRequestStage', () => {
     const observedBearers: string[] = [];
     const childSignals: AbortSignal[] = [];
 
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
-        upstream: toUpstreamSnapshot(currentRecord),
-        'outbound.http.headers': [],
-        'chatgpt.account': active,
-      },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: async (childReq, childScope) => {
+    const result = await runPipeline(
+      makeAuthPipeline(async (childReq, childScope) => {
         const auth = childReq['outbound.http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         expect(isSecret(auth)).toBe(true);
         observedBearers.push(unwrapSecret(auth!));
@@ -249,8 +274,14 @@ describe('chatgptAuthenticateRequestStage', () => {
           'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
           response: ok({ kind: 'text' as const, text: 'retried' }),
         };
+      }),
+      {
+        upstream: toUpstreamSnapshot(currentRecord),
+        'outbound.http.headers': [],
+        'chatgpt.account': active,
       },
-    });
+      servicesWithFetcher(),
+    );
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_refreshed']);
@@ -268,22 +299,15 @@ describe('chatgptAuthenticateRequestStage', () => {
     }));
 
     const nextSpy = vi.fn();
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(nextSpy),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
         'chatgpt.account': active,
       },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: nextSpy,
-    });
+      servicesWithFetcher(),
+    );
 
     expect(nextSpy).not.toHaveBeenCalled();
     expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
@@ -313,34 +337,29 @@ describe('chatgptAuthenticateRequestStage', () => {
       });
     });
 
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      signal: controller.signal,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(vi.fn()),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
         'chatgpt.account': active,
       },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: vi.fn(),
-      onResponse: res => {
-        resolvedWhileRefreshInFlight = releaseFetch !== undefined;
-        expect(res['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
-        expect(res.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
-        releaseFetch?.(new Response(JSON.stringify({
-          access_token: 'at_bg_completed',
-          refresh_token: 'rt_v2',
-          id_token: idToken(),
-          expires_in: 3600,
-        }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      servicesWithFetcher(),
+      {
+        signal: controller.signal,
+        onResponse: res => {
+          resolvedWhileRefreshInFlight = releaseFetch !== undefined;
+          expect(res['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
+          expect(res.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
+          releaseFetch?.(new Response(JSON.stringify({
+            access_token: 'at_bg_completed',
+            refresh_token: 'rt_v2',
+            id_token: idToken(),
+            expires_in: 3600,
+          }), { status: 200, headers: { 'content-type': 'application/json' } }));
+        },
       },
-    });
+    );
 
     expect(resolvedWhileRefreshInFlight).toBe(true);
     expect(result.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
@@ -352,27 +371,20 @@ describe('chatgptAuthenticateRequestStage', () => {
     const active = seedAccount({ accessToken: null });
     const timeoutErr = new OAuthRefreshTimeoutError(15_000);
 
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(vi.fn()),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
         'chatgpt.account': active,
       },
-      services: stubUpstreamServices({
+      stubUpstreamServices({
         http: {
           fetcher: () => async () => { throw timeoutErr; },
         },
         repo: runtimeRepo,
       }),
-      next: vi.fn(),
-    });
+    );
 
     expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
     expect(result.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: timeoutErr }));
@@ -393,28 +405,21 @@ describe('chatgptAuthenticateRequestStage', () => {
   ])('401 token_invalidated (%s) cancels prior child call, persists session_terminated, and returns 503', async (_label, errorBody, msgPattern) => {
     const active = seedAccount();
     let childSignal!: AbortSignal;
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
-        upstream: toUpstreamSnapshot(currentRecord),
-        'outbound.http.headers': [],
-        'chatgpt.account': active,
-      },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async (_childReq, childScope) => {
+    const result = await runPipeline(
+      makeAuthPipeline(async (_childReq, childScope) => {
         childSignal = childScope.signal;
         return {
           'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
           response: err(errorBody),
         };
+      }),
+      {
+        upstream: toUpstreamSnapshot(currentRecord),
+        'outbound.http.headers': [],
+        'chatgpt.account': active,
       },
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(childSignal.aborted).toBe(true);
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
@@ -435,25 +440,18 @@ describe('chatgptAuthenticateRequestStage', () => {
     repoStub.saveState.mockRejectedValueOnce(new Error('state write failed'));
 
     const upstreamBody = { error: { code: 'token_invalidated', message: 're-import required' } };
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeAuthPipeline(async () => ({
+        'outbound.http.head': ok({ status: 401, headers: [['x-upstream-marker', 'kept']] as HttpHeaders }),
+        response: err({ kind: 'protocol' as const, error: upstreamBody }),
+      })),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
         'chatgpt.account': active,
       },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
-        'outbound.http.head': ok({ status: 401, headers: [['x-upstream-marker', 'kept']] as HttpHeaders }),
-        response: err({ kind: 'protocol' as const, error: upstreamBody }),
-      }),
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(result.response['outbound.http.head'].ok).toBe(true);
     if (result.response['outbound.http.head'].ok) {
@@ -469,7 +467,7 @@ describe('chatgptAuthenticateRequestStage', () => {
     const nearExpirySibling: ChatGPTAccessTokenEntry = {
       token: 'at_sibling_stale',
       expiresAt: Date.now() + 30_000,
-      refreshedAt: new Date().toISOString(),
+      refreshedAt: new Date(Date.now() - 60_000).toISOString(),
     };
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
       access_token: 'at_forced_fresh',
@@ -479,21 +477,8 @@ describe('chatgptAuthenticateRequestStage', () => {
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
     const observedBearers: string[] = [];
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
-        upstream: toUpstreamSnapshot(currentRecord),
-        'outbound.http.headers': [],
-        'chatgpt.account': active,
-      },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: async childReq => {
+    const result = await runPipeline(
+      makeAuthPipeline(async childReq => {
         const auth = childReq['outbound.http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         observedBearers.push(unwrapSecret(auth!));
         if (observedBearers.length === 1) {
@@ -510,8 +495,14 @@ describe('chatgptAuthenticateRequestStage', () => {
           'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
           response: ok({ kind: 'text' as const, text: 'forced' }),
         };
+      }),
+      {
+        upstream: toUpstreamSnapshot(currentRecord),
+        'outbound.http.headers': [],
+        'chatgpt.account': active,
       },
-    });
+      servicesWithFetcher(),
+    );
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_forced_fresh']);
@@ -541,22 +532,15 @@ describe('chatgptAuthenticateRequestStage', () => {
       };
     });
 
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.openaiImagesGenerations,
-      stage: chatgptAuthenticateImageRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
+    const result = await runPipeline(
+      makeImageAuthPipeline(nextSpy),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         'outbound.http.headers': [],
         'chatgpt.account': active,
       },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: nextSpy,
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(nextSpy).toHaveBeenCalledTimes(1);
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
@@ -589,21 +573,8 @@ describe('chatgptAuthenticateRequestStage', () => {
     };
     const observedBearers: string[] = [];
 
-    const result = await runStepStageContract({
-      space: chatgptOpSpaces.alphaSearch,
-      stage: chatgptAuthenticateRequestStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec,
-      childResponseSpec,
-      allowShortCircuit: true,
-      request: {
-        upstream: toUpstreamSnapshot(currentRecord),
-        'outbound.http.headers': [],
-        'chatgpt.account': active,
-      },
-      services: stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo: runtimeRepo }),
-      next: async childReq => {
+    const result = await runPipeline(
+      makeAuthPipeline(async childReq => {
         const auth = childReq['outbound.http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         observedBearers.push(unwrapSecret(auth!));
         if (observedBearers.length === 1) {
@@ -620,8 +591,14 @@ describe('chatgptAuthenticateRequestStage', () => {
           'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
           response: ok({ kind: 'text' as const, text: 'recovered' }),
         };
+      }),
+      {
+        upstream: toUpstreamSnapshot(currentRecord),
+        'outbound.http.headers': [],
+        'chatgpt.account': active,
       },
-    });
+      servicesWithFetcher(),
+    );
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cold_mint', 'Bearer at_sibling_winner']);

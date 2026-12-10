@@ -5,23 +5,25 @@ import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
   type ChatPeerBodies,
-} from '../../../../../src/data-plane/pipelines/chat/common/space.ts';
+} from '../../../../../src/data-plane/pipelines/chat/common/index.ts';
 import {
   createOpenAIResponsesEntries,
   type HostedToolsSubRequestEntries,
   type OpenAIResponsesEntries,
 } from '../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
 import { openaiResponsesPanicResponse } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/encode-http.ts';
-import { servePipelineHttp } from '../../../../../src/data-plane/pipelines/common/lib/http-host.ts';
 import {
+  GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
+  gatewayBodySpace,
+  modelRoutedSpace,
+  servePipelineHttp,
   type GatewayCoreResponse,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
-} from '../../../../../src/data-plane/pipelines/common/space.ts';
+} from '../../../../../src/data-plane/pipelines/common/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
@@ -33,6 +35,7 @@ import {
 import {
   carryResources,
   compile,
+  compose,
   createStream,
   defineTerminal,
   err,
@@ -59,10 +62,12 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type HttpResponseHead,
   type HttpTransportFailure,
@@ -245,10 +250,10 @@ export const makeSimpleResponseEvents = (options: {
 
 export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}): UpstreamPlugin => {
   const kind = handlers.kind ?? 'custom';
-  const genSpace = upstreamOpSpaces.openaiResponses;
-  const compactSpace = upstreamOpSpaces.openaiResponsesCompact;
 
-  const genPipeline = genSpace.compose(`test-plugin:${kind}:openaiResponses`, {
+  const genPipeline = compose({
+    name: `test-plugin:${kind}:openaiResponses`,
+    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiResponses],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -319,7 +324,9 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
     ],
   });
 
-  const compactPipeline = compactSpace.compose(`test-plugin:${kind}:openaiResponsesCompact`, {
+  const compactPipeline = compose({
+    name: `test-plugin:${kind}:openaiResponsesCompact`,
+    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiResponsesCompact],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -389,11 +396,9 @@ export interface StubPeerBodiesHandlers {
 export const createStubPeerBodies = (
   handlers: StubPeerBodiesHandlers = {},
 ): Omit<ChatPeerBodies, 'openaiResponses'> => {
-  const anthropicSpace = gatewayCoreSpaces.anthropicMessages;
-  const geminiSpace = gatewayCoreSpaces.geminiGenerateContent;
-  const chatSpace = gatewayCoreSpaces.openaiChatCompletions;
-
-  const anthropicPipeline = anthropicSpace.compose('test-peer:anthropicMessages', {
+  const anthropicPipeline = compose({
+    name: 'test-peer:anthropicMessages',
+    spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessages],
     request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -415,7 +420,9 @@ export const createStubPeerBodies = (
     ],
   });
 
-  const geminiPipeline = geminiSpace.compose('test-peer:geminiGenerateContent', {
+  const geminiPipeline = compose({
+    name: 'test-peer:geminiGenerateContent',
+    spaces: [gatewayBodySpace, protocolOpSpaces.geminiGenerateContent],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -437,7 +444,9 @@ export const createStubPeerBodies = (
     ],
   });
 
-  const chatPipeline = chatSpace.compose('test-peer:openaiChatCompletions', {
+  const chatPipeline = compose({
+    name: 'test-peer:openaiChatCompletions',
+    spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -527,11 +536,9 @@ export interface StubSubRequestHandlers {
 }
 
 export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): HostedToolsSubRequestEntries => {
-  const imgGenSpace = gatewayCoreSpaces.openaiImagesGenerations;
-  const imgEditSpace = gatewayCoreSpaces.openaiImagesEdits;
-  const alphaSpace = gatewayCoreSpaces.alphaSearch;
-
-  const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = compile(imgGenSpace.compose('test-subreq:imageGenerations', {
+  const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = compile(compose({
+    name: 'test-subreq:imageGenerations',
+    spaces: [gatewayBodySpace, modelRoutedSpace, protocolOpSpaces.openaiImagesGenerations],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -563,7 +570,9 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
     ],
   }));
 
-  const imageEdits: HostedToolsSubRequestEntries['imageEdits'] = compile(imgEditSpace.compose('test-subreq:imageEdits', {
+  const imageEdits: HostedToolsSubRequestEntries['imageEdits'] = compile(compose({
+    name: 'test-subreq:imageEdits',
+    spaces: [gatewayBodySpace, modelRoutedSpace, protocolOpSpaces.openaiImagesEdits],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -595,8 +604,10 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
     ],
   }));
 
-  const alphaSearch: HostedToolsSubRequestEntries['alphaSearch'] = compile(alphaSpace.compose('test-subreq:alphaSearch', {
-    request: { 'inbound.http.headers': required, payload: required },
+  const alphaSearch: HostedToolsSubRequestEntries['alphaSearch'] = compile(compose({
+    name: 'test-subreq:alphaSearch',
+    spaces: [gatewayBodySpace, protocolOpSpaces.alphaSearch],
+    request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       defineTerminal({

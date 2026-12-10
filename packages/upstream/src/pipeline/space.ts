@@ -41,13 +41,11 @@ export interface UpstreamServices {
   readonly imageProcessor?: ImageProcessor;
 }
 
-// Inbound client headers and outbound remote HTTP traffic are distinct
-// directional namespaces (`inbound.http.*` vs `outbound.http.*`) sharing
-// identical value primitives. Upstreams that inspect inbound client headers
-// declare `'inbound.http.headers': required` alongside `UPSTREAM_REQUEST`;
-// other upstreams declare `UPSTREAM_REQUEST` directly.
-interface UpstreamBaseRequest {
+interface InboundHttpHeadersRequest {
   'inbound.http.headers': HttpHeaders;
+}
+
+interface UpstreamBaseRequest {
   'outbound.http.url': string;
   'outbound.http.method': string;
   'outbound.http.headers': HttpHeaders;
@@ -63,13 +61,45 @@ interface UpstreamBaseResponse {
   'outbound.http.body': Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
 }
 
-type UpstreamRequest<Op extends UpstreamOp> =
-  UpstreamBaseRequest
-  & UpstreamOpMap[Op]['request'];
-
-interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
+interface ProtocolOpResponse<Op extends UpstreamOp> {
   response: Result<UpstreamProtocolResponse<Op>, UpstreamOperationError<Op>>;
 }
+
+// Inbound client headers vocabulary composed by upstreams that inspect client
+// headers (`custom`, `chatgpt`, `claude-code`) and by gateway pipelines.
+// Upstreams that ignore client headers omit this space so reading
+// `inbound.http.headers` is rejected at compile time.
+export const inboundHttpHeadersSpace: Space<InboundHttpHeadersRequest, Record<never, never>> =
+  defineSpace<InboundHttpHeadersRequest>();
+
+// Outbound upstream execution vocabulary carrying target snapshot/model,
+// outbound HTTP request/response transport keys, and `UpstreamServices`.
+export const upstreamBaseSpace: Space<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> =
+  defineSpace<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices>();
+
+type ProtocolOpSpaceMap = {
+  readonly [Op in UpstreamOp]: Space<UpstreamOpMap[Op]['request'], ProtocolOpResponse<Op>>;
+};
+
+// Pure service-free protocol op vocabularies (`payload`, optional
+// `anthropicBeta`, and `response`), shared by upstream and gateway pipelines.
+export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
+  openaiChatCompletions: defineSpace<UpstreamOpMap['openaiChatCompletions']['request'], ProtocolOpResponse<'openaiChatCompletions'>>(),
+  openaiResponses: defineSpace<UpstreamOpMap['openaiResponses']['request'], ProtocolOpResponse<'openaiResponses'>>(),
+  openaiResponsesCompact: defineSpace<UpstreamOpMap['openaiResponsesCompact']['request'], ProtocolOpResponse<'openaiResponsesCompact'>>(),
+  anthropicMessages: defineSpace<UpstreamOpMap['anthropicMessages']['request'], ProtocolOpResponse<'anthropicMessages'>>(),
+  anthropicMessagesCountTokens: defineSpace<UpstreamOpMap['anthropicMessagesCountTokens']['request'], ProtocolOpResponse<'anthropicMessagesCountTokens'>>(),
+  geminiGenerateContent: defineSpace<UpstreamOpMap['geminiGenerateContent']['request'], ProtocolOpResponse<'geminiGenerateContent'>>(),
+  geminiGenerateContentCountTokens: defineSpace<UpstreamOpMap['geminiGenerateContentCountTokens']['request'], ProtocolOpResponse<'geminiGenerateContentCountTokens'>>(),
+  openaiCompletions: defineSpace<UpstreamOpMap['openaiCompletions']['request'], ProtocolOpResponse<'openaiCompletions'>>(),
+  openaiEmbeddings: defineSpace<UpstreamOpMap['openaiEmbeddings']['request'], ProtocolOpResponse<'openaiEmbeddings'>>(),
+  openaiImagesGenerations: defineSpace<UpstreamOpMap['openaiImagesGenerations']['request'], ProtocolOpResponse<'openaiImagesGenerations'>>(),
+  openaiImagesEdits: defineSpace<UpstreamOpMap['openaiImagesEdits']['request'], ProtocolOpResponse<'openaiImagesEdits'>>(),
+  openaiAudioTranscriptions: defineSpace<UpstreamOpMap['openaiAudioTranscriptions']['request'], ProtocolOpResponse<'openaiAudioTranscriptions'>>(),
+  rerank: defineSpace<UpstreamOpMap['rerank']['request'], ProtocolOpResponse<'rerank'>>(),
+  decision: defineSpace<UpstreamOpMap['decision']['request'], ProtocolOpResponse<'decision'>>(),
+  alphaSearch: defineSpace<UpstreamOpMap['alphaSearch']['request'], ProtocolOpResponse<'alphaSearch'>>(),
+});
 
 export const UPSTREAM_REQUEST = {
   upstream: required,
@@ -89,10 +119,12 @@ export const UPSTREAM_PIPELINE_RESPONSE = {
 } as const;
 
 export type UpstreamPipelineRequest<Op extends UpstreamOp> =
-  Pick<UpstreamBaseRequest, 'upstream' | 'model' | 'inbound.http.headers'> & UpstreamOpMap[Op]['request'];
+  Pick<UpstreamBaseRequest, 'upstream' | 'model'>
+  & InboundHttpHeadersRequest
+  & UpstreamOpMap[Op]['request'];
 
 export type UpstreamPipelineResponse<Op extends UpstreamOp> = PickSpec<
-  UpstreamResponse<Op>,
+  UpstreamBaseResponse & ProtocolOpResponse<Op>,
   typeof UPSTREAM_PIPELINE_RESPONSE
 >;
 
@@ -104,25 +136,3 @@ export type UpstreamPipeline<
 export type UpstreamPipelineMap = {
   readonly [Op in UpstreamOp]?: UpstreamPipeline<Op, UpstreamServices>;
 };
-
-type UpstreamOpSpaceMap = {
-  readonly [Op in UpstreamOp]: Space<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
-};
-
-export const upstreamOpSpaces: UpstreamOpSpaceMap = Object.freeze({
-  openaiChatCompletions: defineSpace<UpstreamRequest<'openaiChatCompletions'>, UpstreamResponse<'openaiChatCompletions'>, UpstreamServices>(),
-  openaiResponses: defineSpace<UpstreamRequest<'openaiResponses'>, UpstreamResponse<'openaiResponses'>, UpstreamServices>(),
-  openaiResponsesCompact: defineSpace<UpstreamRequest<'openaiResponsesCompact'>, UpstreamResponse<'openaiResponsesCompact'>, UpstreamServices>(),
-  anthropicMessages: defineSpace<UpstreamRequest<'anthropicMessages'>, UpstreamResponse<'anthropicMessages'>, UpstreamServices>(),
-  anthropicMessagesCountTokens: defineSpace<UpstreamRequest<'anthropicMessagesCountTokens'>, UpstreamResponse<'anthropicMessagesCountTokens'>, UpstreamServices>(),
-  geminiGenerateContent: defineSpace<UpstreamRequest<'geminiGenerateContent'>, UpstreamResponse<'geminiGenerateContent'>, UpstreamServices>(),
-  geminiGenerateContentCountTokens: defineSpace<UpstreamRequest<'geminiGenerateContentCountTokens'>, UpstreamResponse<'geminiGenerateContentCountTokens'>, UpstreamServices>(),
-  openaiCompletions: defineSpace<UpstreamRequest<'openaiCompletions'>, UpstreamResponse<'openaiCompletions'>, UpstreamServices>(),
-  openaiEmbeddings: defineSpace<UpstreamRequest<'openaiEmbeddings'>, UpstreamResponse<'openaiEmbeddings'>, UpstreamServices>(),
-  openaiImagesGenerations: defineSpace<UpstreamRequest<'openaiImagesGenerations'>, UpstreamResponse<'openaiImagesGenerations'>, UpstreamServices>(),
-  openaiImagesEdits: defineSpace<UpstreamRequest<'openaiImagesEdits'>, UpstreamResponse<'openaiImagesEdits'>, UpstreamServices>(),
-  openaiAudioTranscriptions: defineSpace<UpstreamRequest<'openaiAudioTranscriptions'>, UpstreamResponse<'openaiAudioTranscriptions'>, UpstreamServices>(),
-  rerank: defineSpace<UpstreamRequest<'rerank'>, UpstreamResponse<'rerank'>, UpstreamServices>(),
-  decision: defineSpace<UpstreamRequest<'decision'>, UpstreamResponse<'decision'>, UpstreamServices>(),
-  alphaSearch: defineSpace<UpstreamRequest<'alphaSearch'>, UpstreamResponse<'alphaSearch'>, UpstreamServices>(),
-});

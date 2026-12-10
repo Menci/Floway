@@ -1,7 +1,7 @@
 import type { TokenUsage } from '../../../../repo/types.ts';
 import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import { tokenUsage } from '../../../shared/telemetry/usage.ts';
-import type { DecisionMeasuredUsage } from '../space.ts';
+import type { DecisionUsage } from '../space.ts';
 import {
   defineStep,
   err,
@@ -19,7 +19,7 @@ import {
   parseDecisionResponse,
   parseDecisionUsage,
   renderDecisionResponse,
-  type DecisionUsage,
+  type DecisionUsage as ProtocolDecisionUsage,
 } from '@floway-dev/protocols/decision';
 import type {
   HttpResponseHead,
@@ -31,7 +31,7 @@ import type {
 
 // Decision models bill disjoint input and prompt-caching tokens; output tokens
 // carry no charge and are omitted from the settled TokenUsage.
-const decisionTokenUsage = (usage: DecisionUsage): TokenUsage | null => {
+const decisionTokenUsage = (usage: ProtocolDecisionUsage): TokenUsage | null => {
   if (usage.inputTokens === undefined) return null;
   const { input, cacheRead, cacheWrite } = splitInclusiveInputTokens(
     usage.inputTokens,
@@ -67,7 +67,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
       provides: {
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
         response: required<Result<UpstreamProtocolResponse<'decision'>, UpstreamOperationError<'decision'>>>(),
-        decisionUsage: optional<DecisionMeasuredUsage>(),
+        decisionUsage: optional<DecisionUsage>(),
       },
     },
     execute: async (req, scope) => {
@@ -129,7 +129,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         };
       }
 
-      const decisionUsage: DecisionMeasuredUsage = { tokens: measuredTokens };
+      const decisionUsage: DecisionUsage = { tokens: measuredTokens };
       if (sameProtocol) {
         return { ...res, decisionUsage };
       }

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   carryResources,
   compile,
+  compose,
   createHostScope,
   defineBranch,
   defineSpace,
@@ -45,7 +46,9 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       execute: async req => ({ outcome: { value: { x: req.nested.count } } }),
     });
 
-    const scalarPipeline = compile(space.compose('scalar', {
+    const scalarPipeline = compile(compose({
+      name: 'scalar',
+      spaces: [space],
       request: { nested: required },
       response: { outcome: required },
       stages: [passStage, scalarEnd],
@@ -111,7 +114,9 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       },
     });
 
-    const resPipeline = compile(resSpace.compose('resource-prod', {
+    const resPipeline = compile(compose({
+      name: 'resource-prod',
+      spaces: [resSpace],
       request: { leak: required },
       response: { outcome: required, opaque: required },
       stages: [resEnd],
@@ -149,7 +154,9 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     const outerSpace = defineSpace<{ trigger: boolean; outerOnly: object }, { carrier: InnerCarrier; ok: boolean }>();
     const innerSpace = defineSpace<{ trigger: boolean }, { carrier: InnerCarrier; ok: boolean }>();
 
-    const innerPipe = innerSpace.compose('inner-pipe', {
+    const innerPipe = compose({
+      name: 'inner-pipe',
+      spaces: [innerSpace],
       request: { trigger: required },
       response: { carrier: required, ok: required },
       stages: [defineTerminal({
@@ -186,7 +193,9 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       execute: async (req, scope) => await scope.to.toInner(req),
     });
 
-    const crossProdPipeline = compile(outerSpace.compose('cross-prod', {
+    const crossProdPipeline = compile(compose({
+      name: 'cross-prod',
+      spaces: [outerSpace],
       request: { trigger: required, outerOnly: required },
       response: { carrier: required, ok: required },
       stages: [outerBridge.to({ toInner: innerPipe })],

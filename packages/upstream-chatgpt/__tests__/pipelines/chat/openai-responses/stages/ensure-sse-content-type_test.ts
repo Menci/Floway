@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  chatgptEnsureSseContentTypeStage,
+  chatgptOpenAIResponsesEnsureSseContentTypeStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/ensure-sse-content-type.ts';
 import {
   carryResources,
+  compose,
   createStream,
+  defineTerminal,
   err,
   getHeader,
   isStream,
@@ -14,11 +16,12 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
+import { runPipeline, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
   outboundHttpRawResponse,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type HttpTransportFailure,
+  type OutboundHttpRawResponse,
 } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
@@ -33,32 +36,40 @@ const runStage = async (args: {
   let observedHeaders: HttpHeaders | null = null;
   let observedStatus: number | null = null;
 
-  const result = await runStepStageContract({
-    space: upstreamOpSpaces.openaiResponses,
-    stage: chatgptEnsureSseContentTypeStage,
-    requestSpec: {},
-    responseSpec: { 'outbound.http.raw': required },
-    childRequestSpec: {},
-    childResponseSpec: { 'outbound.http.raw': required },
+  const pipeline = compose({
+    name: 'test:chatgpt-ensure-sse-content-type',
+    spaces: [upstreamBaseSpace],
     request: {},
-    services: stubUpstreamServices(),
-    next: async (_childReq, childScope) => {
-      if (args.transportFailure !== undefined) {
-        return { 'outbound.http.raw': err(args.transportFailure) };
-      }
-      const bodyStream = createStream<Result<Uint8Array, HttpTransportFailure>>(childScope, () => (async function* () {
-        yield ok(textEncoder.encode('data: ok\n\n'));
-      })());
-      return {
-        'outbound.http.raw': carryResources(
-          ok(outboundHttpRawResponse(
-            { status: args.status ?? 200, headers: args.headers ?? [] },
-            bodyStream,
-          )),
-          bodyStream,
-        ),
-      };
-    },
+    response: { 'outbound.http.raw': required },
+    stages: [
+      chatgptOpenAIResponsesEnsureSseContentTypeStage,
+      defineTerminal({
+        name: 'test:emit-raw',
+        response: {
+          'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>(),
+        },
+        execute: async (_req, scope) => {
+          if (args.transportFailure !== undefined) {
+            return { 'outbound.http.raw': err(args.transportFailure) };
+          }
+          const bodyStream = createStream<Result<Uint8Array, HttpTransportFailure>>(scope, () => (async function* () {
+            yield ok(textEncoder.encode('data: ok\n\n'));
+          })());
+          return {
+            'outbound.http.raw': carryResources(
+              ok(outboundHttpRawResponse(
+                { status: args.status ?? 200, headers: args.headers ?? [] },
+                bodyStream,
+              )),
+              bodyStream,
+            ),
+          };
+        },
+      }),
+    ],
+  });
+
+  const result = await runPipeline(pipeline, {}, stubUpstreamServices(), {
     onResponse: async (res, host) => {
       const raw = res['outbound.http.raw'];
       if (raw.ok) {
@@ -85,7 +96,7 @@ const runStage = async (args: {
   };
 };
 
-describe('chatgptEnsureSseContentTypeStage', () => {
+describe('chatgptOpenAIResponsesEnsureSseContentTypeStage', () => {
   test('synthesizes text/event-stream on 2xx responses when content-type is absent or blank and preserves body stream', async () => {
     const absent = await runStage({
       status: 200,

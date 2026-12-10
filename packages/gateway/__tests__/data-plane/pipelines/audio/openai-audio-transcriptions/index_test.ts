@@ -18,6 +18,7 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   carryResources,
+  compose,
   createStream,
   defineTerminal,
   err,
@@ -36,10 +37,12 @@ import type {
   OpenAIAudioTranscriptionStreamItem,
 } from '@floway-dev/protocols/openai-audio';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
@@ -116,8 +119,9 @@ const createMockAudioPlugin = (
     scope: StageScope<UpstreamServices>,
   ) => UpstreamPipelineResponse<'openaiAudioTranscriptions'>,
 ): UpstreamPlugin => {
-  const space = upstreamOpSpaces.openaiAudioTranscriptions;
-  const pipeline = space.compose('mock:openaiAudioTranscriptions', {
+  const pipeline = compose({
+    name: 'mock:openaiAudioTranscriptions',
+    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

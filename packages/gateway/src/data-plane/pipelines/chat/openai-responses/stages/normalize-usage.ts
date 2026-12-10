@@ -17,7 +17,7 @@ import {
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
-export const normalizeUsageStage = defineStep({
+export const normalizeOpenAIResponsesUsageStage = defineStep({
   name: 'gateway:openai-responses:normalize-usage',
   request: {
     needs: {

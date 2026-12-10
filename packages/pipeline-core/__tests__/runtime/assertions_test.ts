@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   carryResources,
   compile,
+  compose,
   createHostScope,
   defineBranch,
   defineSpace,
@@ -90,7 +91,9 @@ describe('Floway pipeline-core primitives, logging, and assertions mode', () => 
       },
     });
 
-    const handoffPipeline = compile(protoSpace.compose('proto-handoff', {
+    const handoffPipeline = compile(compose({
+      name: 'proto-handoff',
+      spaces: [protoSpace],
       request: { payload: required, toString: required, valueOf: required, constructor: required },
       response: { echoed: required, toString: required },
       stages: [passthrough, echoEnd],
@@ -112,7 +115,9 @@ describe('Floway pipeline-core primitives, logging, and assertions mode', () => 
     // Exercise live Resource custody transfer under `'constructor'` key via carryResources.
     let ctorDisposed = false;
     const ctorDriverSpace = defineSpace<Record<never, never>, { tag: string }>();
-    const ctorDriverPipeline = compile(ctorDriverSpace.compose('ctor-driver', {
+    const ctorDriverPipeline = compile(compose({
+      name: 'ctor-driver',
+      spaces: [ctorDriverSpace],
       request: {},
       response: { tag: required },
       stages: [defineTerminal({
@@ -162,7 +167,9 @@ describe('Floway pipeline-core primitives, logging, and assertions mode', () => 
       request: { needs: { keep: required<string>() }, provides: { keep: optional<string>() } },
       execute: async (_req, scope) => await scope.next({} as never),
     });
-    const dropPipeline = compile(dropSpace.compose('drop-check', {
+    const dropPipeline = compile(compose({
+      name: 'drop-check',
+      spaces: [dropSpace],
       request: { keep: required },
       response: { ok: required },
       stages: [
@@ -186,7 +193,9 @@ describe('Floway pipeline-core primitives, logging, and assertions mode', () => 
       { mode: 'undeclared' | 'phantom' },
       { box: { hidden?: Resource<number> } }
     >();
-    const checkPipeline = compile(checkSpace.compose('carrier-check', {
+    const checkPipeline = compile(compose({
+      name: 'carrier-check',
+      spaces: [checkSpace],
       request: { mode: required },
       response: { box: required },
       stages: [defineTerminal({
@@ -239,7 +248,9 @@ describe('Floway pipeline-core primitives, logging, and assertions mode', () => 
     freezeValue(setHolder);
 
     const probeSpace = defineSpace<Record<never, never>, { ok: boolean }>();
-    const probePipeline = compile(probeSpace.compose('collection-smuggle', {
+    const probePipeline = compile(compose({
+      name: 'collection-smuggle',
+      spaces: [probeSpace],
       request: {},
       response: { ok: required },
       stages: [defineTerminal({
@@ -275,7 +286,9 @@ describe('Floway pipeline-core primitives, logging, and assertions mode', () => 
     const space = defineSpace<{ n: number }, { out: number }>();
     const boom = new Error('sample-err');
 
-    const innerCompiled = compile(space.compose('inner-log', {
+    const innerCompiled = compile(compose({
+      name: 'inner-log',
+      spaces: [space],
       request: { n: required },
       response: { out: required },
       stages: [defineTerminal({
@@ -289,7 +302,9 @@ describe('Floway pipeline-core primitives, logging, and assertions mode', () => 
       })],
     }));
 
-    const branchTarget = space.compose('branch-log-target', {
+    const branchTarget = compose({
+      name: 'branch-log-target',
+      spaces: [space],
       request: { n: required },
       response: { out: required },
       stages: [defineTerminal({
@@ -337,7 +352,9 @@ describe('Floway pipeline-core primitives, logging, and assertions mode', () => 
       },
     });
 
-    const outerCompiled = compile(space.compose('outer-log', {
+    const outerCompiled = compile(compose({
+      name: 'outer-log',
+      spaces: [space],
       request: { n: required },
       response: { out: required },
       stages: [stepStage, branchStage.to({ go: branchTarget })],

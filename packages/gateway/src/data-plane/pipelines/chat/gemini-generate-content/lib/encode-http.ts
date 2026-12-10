@@ -63,7 +63,7 @@ export const geminiGenerateContentRpcErrorPayload = (
 // ProtoJSON Any encodes the well-known Struct's arbitrary JSON under value.
 // https://protobuf.dev/programming-guides/json/#any
 // https://github.com/googleapis/googleapis/blob/e09e85d32ca349e1b205514a412817a7692595c6/google/rpc/error_details.proto#L97-L104
-export const geminiGenerateContentInternalErrorPayload = (
+export const internalGeminiGenerateContentErrorPayload = (
   status: number,
   error: InternalDebugError,
 ): GeminiGenerateContentErrorResponse => {
@@ -85,7 +85,7 @@ export const geminiGenerateContentInternalErrorPayload = (
 };
 
 export const geminiGenerateContentPanicResponse = (error: unknown): Response => {
-  const payload = geminiGenerateContentInternalErrorPayload(500, toInternalDebugError(error));
+  const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error));
   return Response.json(payload, { status: payload.error.code });
 };
 

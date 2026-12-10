@@ -42,11 +42,11 @@ export const mountDataPlane = (
 
   const alphaSearchHandler = httpRoute(pipelines.alphaSearch);
   const openaiResponsesHandler = httpRoute(
-    pipelines.openaiResponses.httpEntry,
+    pipelines.openaiResponses.generate,
     pipelines.openaiResponses.panicResponse,
   );
   const openaiResponsesCompactHandler = httpRoute(
-    pipelines.openaiResponses.compactEntry,
+    pipelines.openaiResponses.compact,
     pipelines.openaiResponses.panicResponse,
   );
   const openaiResponsesWebSocketHandler = pipelines.openaiResponses.createWebSocketHandler({

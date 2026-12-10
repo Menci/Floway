@@ -1,6 +1,6 @@
 import { parseGeminiGenerateContentCountTokensHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentCountTokensTargetStage } from './stages/route-target.ts';
-import { shapeGeminiGenerateContentCountTokensAnthropicRequestStage } from './stages/shape-anthropic-request.ts';
+import { shapeGeminiGenerateContentCountTokensAnthropicEgressStage } from './stages/shape-anthropic-egress.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
@@ -11,10 +11,13 @@ import {
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -23,6 +26,7 @@ import {
   CHAT_ANTHROPIC_BODY_REQUEST,
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
+  chatAttemptTargetsSpaces,
   createResolveAffinityStage,
 } from '../../common/index.ts';
 import { analyzeGeminiGenerateContentAffinity } from '../lib/affinity.ts';
@@ -34,8 +38,8 @@ import {
   geminiGenerateContentUnsupportedModelError,
 } from '../lib/encode-http.ts';
 import { shapeGeminiGenerateContentEgressStage } from '../stages/shape-egress.ts';
-import type { Pipeline } from '@floway-dev/pipeline';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { compose, type Pipeline } from '@floway-dev/pipeline';
+import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:gemini-generate-content-count-tokens:encode-http',
@@ -48,7 +52,9 @@ const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStag
 export const createGeminiGenerateContentCountTokensPipeline = (deps: {
   readonly plugins: readonly UpstreamPlugin[];
 }): Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const nativeEgress = gatewayCoreSpaces.geminiGenerateContentCountTokens.compose('gateway:gemini-generate-content-count-tokens:native-egress', {
+  const nativeEgress = compose({
+    name: 'gateway:gemini-generate-content-count-tokens:native-egress',
+    spaces: [gatewayBodySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -62,11 +68,13 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     ],
   });
 
-  const translatedAnthropicEgress = gatewayCoreSpaces.anthropicMessagesCountTokens.compose('gateway:gemini-generate-content-count-tokens:anthropic-egress', {
+  const translatedAnthropicEgress = compose({
+    name: 'gateway:gemini-generate-content-count-tokens:translated-anthropic-egress',
+    spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: CHAT_ANTHROPIC_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      shapeGeminiGenerateContentCountTokensAnthropicRequestStage,
+      shapeGeminiGenerateContentCountTokensAnthropicEgressStage,
       createRecordMeteringStage('anthropicMessagesCountTokens', {
         operation: 'chat',
       }),
@@ -76,7 +84,15 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     ],
   });
 
-  const core = gatewayCoreSpaces.geminiGenerateContentCountTokens.compose('gateway:gemini-generate-content-count-tokens:core', {
+  const core = compose({
+    name: 'gateway:gemini-generate-content-count-tokens:core',
+    spaces: [
+      gatewayBodySpace,
+      modelRoutedSpace,
+      gatewayCandidatesSpace,
+      chatAttemptTargetsSpaces.geminiGenerateContentCountTokens,
+      protocolOpSpaces.geminiGenerateContentCountTokens,
+    ],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -98,7 +114,9 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     ],
   });
 
-  return gatewayHttpSpaces.geminiGenerateContentCountTokens.compose('gateway:gemini-generate-content-count-tokens:http', {
+  return compose({
+    name: 'gateway:gemini-generate-content-count-tokens:http',
+    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

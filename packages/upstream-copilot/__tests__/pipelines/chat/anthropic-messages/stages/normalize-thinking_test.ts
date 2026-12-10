@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { copilotAnthropicMessagesNormalizeThinkingStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/normalize-thinking.ts';
 import {
   carryResources,
+  compose,
   createStream,
   defineTerminal,
   ok,
@@ -17,9 +18,10 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -32,7 +34,9 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
     expect(copilotAnthropicMessagesNormalizeThinkingStage.name).toBe('copilot:anthropic-messages:normalize-thinking');
 
     let downstreamPayload: AnthropicMessagesPayload | undefined;
-    const pipeline = upstreamOpSpaces.anthropicMessages.compose('test:normalize-thinking', {
+    const pipeline = compose({
+      name: 'test:normalize-thinking',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

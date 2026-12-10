@@ -29,7 +29,7 @@ import type {
 // failover-eligible 400 error so failover can try a non-shimmed candidate or
 // return HTTP 400 when all candidates reject.
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
-export const collaborationShimStage = defineStep({
+export const shimOpenAIResponsesCollaborationStage = defineStep({
   name: 'gateway:openai-responses:shim-collaboration',
   request: {
     needs: {

@@ -8,7 +8,7 @@ import {
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const normalizeCompactUsageStage = defineStep({
+export const normalizeOpenAIResponsesCompactUsageStage = defineStep({
   name: 'gateway:openai-responses-compact:normalize-usage',
   request: {
     needs: {

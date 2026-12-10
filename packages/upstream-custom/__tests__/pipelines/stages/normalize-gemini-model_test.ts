@@ -1,15 +1,30 @@
 import { describe, expect, test } from 'vitest';
 
 import { customNormalizeGeminiModelStage } from '../../../src/pipelines/stages/normalize-gemini-model.ts';
-import { carryResources, createStream, err, ok, required } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  carryResources,
+  compose,
+  createStream,
+  defineTerminal,
+  err,
+  ok,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
+import {
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+  type UpstreamModel,
+  type UpstreamOperationError,
+  type UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 describe('customNormalizeGeminiModelStage', () => {
@@ -19,46 +34,64 @@ describe('customNormalizeGeminiModelStage', () => {
     const prefixedModel = stubUpstreamModel({ upstreamModelId: 'models/gemini-3-flash' });
     let downstreamModelId = '';
 
-    const okResult = await runStepStageContract({
-      space: upstreamOpSpaces.geminiGenerateContent,
-      stage: customNormalizeGeminiModelStage,
-      requestSpec: { model: required },
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: { model: required },
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: { model: prefixedModel },
-      services: stubUpstreamServices(),
-      next: async (req, scope) => {
-        downstreamModelId = req.model.upstreamModelId;
-        const stream = createStream(scope, () => (async function* () {})());
-        return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
-        };
-      },
+    const okPipeline = compose({
+      name: 'test:normalize-gemini-ok',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
+      request: { model: required },
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        customNormalizeGeminiModelStage,
+        defineTerminal({
+          name: 'test:emit-ok',
+          request: { model: required<UpstreamModel>() },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+          },
+          execute: async (req, scope) => {
+            downstreamModelId = req.model.upstreamModelId;
+            const stream = createStream(scope, () => (async function* () {})());
+            return {
+              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: carryResources(ok(stream), stream),
+            };
+          },
+        }),
+      ],
     });
+
+    const okResult = await runPipeline(okPipeline, { model: prefixedModel }, stubUpstreamServices());
 
     expect(downstreamModelId).toBe('gemini-3-flash');
     expect(okResult.response.response.ok).toBe(true);
 
     let errDownstreamModelId = '';
-    const errResult = await runStepStageContract({
-      space: upstreamOpSpaces.geminiGenerateContent,
-      stage: customNormalizeGeminiModelStage,
-      requestSpec: { model: required },
-      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      childRequestSpec: { model: required },
-      childResponseSpec: UPSTREAM_PIPELINE_RESPONSE,
-      request: { model: prefixedModel },
-      services: stubUpstreamServices(),
-      next: async req => {
-        errDownstreamModelId = req.model.upstreamModelId;
-        return {
-          'outbound.http.head': ok({ status: 429, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-        };
-      },
+    const errPipeline = compose({
+      name: 'test:normalize-gemini-err',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.geminiGenerateContent],
+      request: { model: required },
+      response: UPSTREAM_PIPELINE_RESPONSE,
+      stages: [
+        customNormalizeGeminiModelStage,
+        defineTerminal({
+          name: 'test:emit-err',
+          request: { model: required<UpstreamModel>() },
+          response: {
+            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<Result<UpstreamProtocolResponse<'geminiGenerateContent'>, UpstreamOperationError<'geminiGenerateContent'>>>(),
+          },
+          execute: async req => {
+            errDownstreamModelId = req.model.upstreamModelId;
+            return {
+              'outbound.http.head': ok({ status: 429, headers: [] }),
+              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+            };
+          },
+        }),
+      ],
     });
+
+    const errResult = await runPipeline(errPipeline, { model: prefixedModel }, stubUpstreamServices());
 
     expect(errDownstreamModelId).toBe('gemini-3-flash');
     expect(errResult.response.response.ok).toBe(false);
@@ -68,33 +101,32 @@ describe('customNormalizeGeminiModelStage', () => {
     const bareModel = stubUpstreamModel({ upstreamModelId: 'gemini-3-flash' });
     let downstreamModelId = '';
 
-    await runStepStageContract({
-      space: upstreamOpSpaces.geminiGenerateContent,
-      stage: customNormalizeGeminiModelStage,
-      requestSpec: { model: required },
-      responseSpec: {},
-      childRequestSpec: { model: required },
-      childResponseSpec: {},
-      request: { model: bareModel },
-      services: stubUpstreamServices(),
-      next: async req => {
-        downstreamModelId = req.model.upstreamModelId;
-        return {};
-      },
+    const pipeline = compose({
+      name: 'test:normalize-gemini-bare',
+      spaces: [upstreamBaseSpace],
+      request: { model: required },
+      response: {},
+      stages: [
+        customNormalizeGeminiModelStage,
+        defineTerminal({
+          name: 'test:capture-model',
+          request: { model: required<UpstreamModel>() },
+          response: {},
+          execute: async req => {
+            downstreamModelId = req.model.upstreamModelId;
+            return {};
+          },
+        }),
+      ],
     });
 
+    await runPipeline(pipeline, { model: bareModel }, stubUpstreamServices());
     expect(downstreamModelId).toBe('gemini-3-flash');
 
-    await expect(runStepStageContract({
-      space: upstreamOpSpaces.geminiGenerateContent,
-      stage: customNormalizeGeminiModelStage,
-      requestSpec: { model: required },
-      responseSpec: {},
-      childRequestSpec: { model: required },
-      childResponseSpec: {},
-      request: { model: stubUpstreamModel({ upstreamModelId: 'models/' }) },
-      services: stubUpstreamServices(),
-      next: async () => ({}),
-    })).rejects.toThrow('Invalid Gemini upstream model id');
+    await expect(runPipeline(
+      pipeline,
+      { model: stubUpstreamModel({ upstreamModelId: 'models/' }) },
+      stubUpstreamServices(),
+    )).rejects.toThrow('Invalid Gemini upstream model id');
   });
 });

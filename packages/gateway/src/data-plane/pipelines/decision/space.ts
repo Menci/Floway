@@ -1,11 +1,11 @@
 import type { TokenUsage } from '../../../repo/types.ts';
-import { gatewayCoreSpaces } from '../common/index.ts';
+import { defineSpace } from '@floway-dev/pipeline';
 
-export interface DecisionMeasuredUsage {
+export interface DecisionUsage {
   readonly tokens: TokenUsage | null;
 }
 
-export const decisionCoreSpace = gatewayCoreSpaces.decision.extend<
+export const decisionUsageSpace = defineSpace<
   Record<never, never>,
-  { decisionUsage: DecisionMeasuredUsage }
+  { decisionUsage: DecisionUsage }
 >();

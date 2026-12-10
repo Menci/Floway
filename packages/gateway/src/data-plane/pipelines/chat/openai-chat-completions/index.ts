@@ -16,6 +16,7 @@ import { shapeOpenAIChatCompletionsBodyStage } from './stages/shape-body.ts';
 import { shapeOpenAIChatCompletionsEgressStage } from './stages/shape-egress.ts';
 import {
   buildUpstreamTargetsForOp,
+  chatStreamDeliverySpace,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
@@ -23,10 +24,13 @@ import {
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
@@ -34,6 +38,7 @@ import {
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
+  chatAttemptTargetsSpaces,
   createResolveAffinityStage,
   enterChatBodyStage,
   isOpenAIChatCompletionsFirstOutputToken,
@@ -42,9 +47,11 @@ import {
 } from '../common/index.ts';
 import {
   compile,
+  compose,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const createOpenAIChatCompletionsBody = (
   deps: ChatBodyDeps,
@@ -52,7 +59,9 @@ export const createOpenAIChatCompletionsBody = (
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
   // `decodeOpenAIChatCompletionsStream`.
-  const egress = gatewayCoreSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:egress', {
+  const egress = compose({
+    name: 'gateway:openai-chat-completions:egress',
+    spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -70,7 +79,9 @@ export const createOpenAIChatCompletionsBody = (
     ],
   });
 
-  return gatewayCoreSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:body', {
+  return compose({
+    name: 'gateway:openai-chat-completions:body',
+    spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -99,7 +110,15 @@ export const createOpenAIChatCompletionsEntries = (
 ): OpenAIChatCompletionsEntries => {
   const body = deps.body ?? createOpenAIChatCompletionsBody(deps);
 
-  const core = gatewayCoreSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:core', {
+  const core = compose({
+    name: 'gateway:openai-chat-completions:core',
+    spaces: [
+      gatewayBodySpace,
+      modelRoutedSpace,
+      gatewayCandidatesSpace,
+      chatAttemptTargetsSpaces.openaiChatCompletions,
+      protocolOpSpaces.openaiChatCompletions,
+    ],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -119,7 +138,15 @@ export const createOpenAIChatCompletionsEntries = (
     ],
   });
 
-  const generatePipeline = gatewayHttpSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:http', {
+  const generatePipeline = compose({
+    name: 'gateway:openai-chat-completions:http',
+    spaces: [
+      inboundHttpSpace,
+      outboundHttpHeadSpace,
+      modelRoutedSpace,
+      chatStreamDeliverySpace,
+      protocolOpSpaces.openaiChatCompletions,
+    ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

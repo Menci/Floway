@@ -43,7 +43,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const turn1 = await invokeHttpEntry(entries.httpEntry, env, {
+    const turn1 = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-test',
         stream: false,
@@ -56,7 +56,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     expect(turn1Json.id).toMatch(/^resp_/);
 
     // Verify turn 2 hydrates full turn 1 input + output from per-request repo.
-    const turn2 = await invokeHttpEntry(entries.httpEntry, env, {
+    const turn2 = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-test',
         stream: false,
@@ -83,7 +83,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     await seedUpstreamModel(env.repo);
     const entries = buildTestResponsesEntries();
 
-    const missingPrev = await invokeHttpEntry(entries.httpEntry, env, {
+    const missingPrev = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-test',
         stream: false,
@@ -100,7 +100,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       },
     });
 
-    const missingItem = await invokeHttpEntry(entries.httpEntry, env, {
+    const missingItem = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-test',
         stream: false,
@@ -183,7 +183,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       ],
     };
 
-    const res = await invokeHttpEntry(entries.httpEntry, env, { body: encryptedRequest });
+    const res = await invokeHttpEntry(entries.generate, env, { body: encryptedRequest });
     expect(res.response.status, res.bodyText).toBe(200);
     expect(dialedUpstreams).toEqual(['up_native']);
     const parsed = JSON.parse(res.bodyText) as { output: { type: string; content?: { text: string }[] }[] };
@@ -201,7 +201,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     });
 
     const entries = buildTestResponsesEntries();
-    const res = await invokeHttpEntry(entries.httpEntry, env, {
+    const res = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-collab-only',
         stream: false,
@@ -301,7 +301,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     });
     const entries = buildTestResponsesEntries({ plugins: [plugin] });
 
-    const res = await invokeHttpEntry(entries.httpEntry, env, {
+    const res = await invokeHttpEntry(entries.generate, env, {
       body: {
         model: 'gpt-collab-plain',
         stream: false,

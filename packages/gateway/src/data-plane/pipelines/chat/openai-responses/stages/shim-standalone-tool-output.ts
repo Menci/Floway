@@ -20,7 +20,7 @@ import {
 // `openai-responses-standalone-tool-output-shim` is enabled.
 // https://github.com/openai/codex/blob/8011b92bc82d4cc1b6dc3f35c0cd28768c797c97/codex-rs/context-fragments/src/additional_context.rs#L35-L46
 // https://github.com/openai/codex/issues/42088
-export const standaloneToolOutputShimStage = defineStep({
+export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
   name: 'gateway:openai-responses:shim-standalone-tool-output',
   request: {
     needs: {

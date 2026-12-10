@@ -6,7 +6,7 @@ import {
   usageEntryFromTokenUsage,
 } from '../../../../../src/data-plane/pipelines/common/lib/metering.ts';
 import {
-  gatewayCoreSpaces,
+  gatewayBodySpace,
   type GatewayCoreResponse,
 } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createRecordMeteringStage } from '../../../../../src/data-plane/pipelines/common/stages/record-metering.ts';
@@ -21,6 +21,7 @@ import {
 import {
   carryResources,
   compile,
+  compose,
   createHostScope,
   createStream,
   defineTerminal,
@@ -33,7 +34,11 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import { openaiErrorBody } from '@floway-dev/protocols/common';
-import type { UpstreamStreamError, UpstreamStreamEvent } from '@floway-dev/upstream';
+import {
+  protocolOpSpaces,
+  type UpstreamStreamError,
+  type UpstreamStreamEvent,
+} from '@floway-dev/upstream';
 
 describe('egress metering stage', () => {
   it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], leaves dialStartedAt for failover, and feeds dump', async () => {
@@ -54,8 +59,9 @@ describe('egress metering stage', () => {
       dump,
     });
 
-    const space = gatewayCoreSpaces.openaiChatCompletions;
-    const pipeline = space.compose('test:metering-stream', {
+    const pipeline = compose({
+      name: 'test:metering-stream',
+      spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
       request: { upstream: required, model: required, payload: required },
       response: {
         response: required,
@@ -176,7 +182,6 @@ describe('egress metering stage', () => {
 
   it('excludes pre-dial and aborted errors from perf, records dialed errors, and preserves post-2xx extractFromError billing', async () => {
     const env = createTestPipelineEnv();
-    const space = gatewayCoreSpaces.openaiAudioTranscriptions;
     const upstream = makeTestUpstreamSnapshot({ id: 'up_audio' });
     const model = makeTestUpstreamModel({ id: 'whisper-1', kind: 'transcription', endpoints: { openaiAudioTranscriptions: {} } });
 
@@ -184,7 +189,9 @@ describe('egress metering stage', () => {
       await env.repo.performance.deleteAll();
       await env.repo.usage.deleteAll();
       const bg: Promise<unknown>[] = [];
-      const pipeline = space.compose(`test:audio-${mode}`, {
+      const pipeline = compose({
+        name: `test:audio-${mode}`,
+        spaces: [gatewayBodySpace, protocolOpSpaces.openaiAudioTranscriptions],
         request: { upstream: required, model: required, payload: required },
         response: {
           response: required,
@@ -290,13 +297,14 @@ describe('egress metering stage', () => {
 
   it('does not mark a mid-pull cancelled stream as completedNormally or succeeded, and resolves unopened dump metadata', async () => {
     const env = createTestPipelineEnv();
-    const space = gatewayCoreSpaces.openaiChatCompletions;
     const upstream = makeTestUpstreamSnapshot({ id: 'up_dispose' });
     const model = makeTestUpstreamModel();
 
     let finishStatus: { completedNormally: boolean; aborted: boolean; panicked: boolean } | null = null;
 
-    const pipeline = space.compose('test:metering-dispose', {
+    const pipeline = compose({
+      name: 'test:metering-dispose',
+      spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
       request: { upstream: required, model: required, payload: required },
       response: { response: required, 'outbound.http.head': required },
       stages: [
@@ -410,11 +418,12 @@ describe('egress metering stage', () => {
 
   it('applies the abort-first three-state rule on streaming completions', async () => {
     const env = createTestPipelineEnv();
-    const space = gatewayCoreSpaces.openaiChatCompletions;
     const upstream = makeTestUpstreamSnapshot();
     const model = makeTestUpstreamModel();
 
-    const makePipeline = (mode: 'aborted-err' | 'done-then-aborted' | 'inband-error') => space.compose(`test:metering-${mode}`, {
+    const makePipeline = (mode: 'aborted-err' | 'done-then-aborted' | 'inband-error') => compose({
+      name: `test:metering-${mode}`,
+      spaces: [gatewayBodySpace, protocolOpSpaces.openaiChatCompletions],
       request: { upstream: required, model: required, payload: required },
       response: { response: required, 'outbound.http.head': required },
       stages: [
@@ -501,8 +510,9 @@ describe('egress metering stage', () => {
 
   it('propagates foldsExclusiveCacheTokens RangeError loudly from scalar metering', async () => {
     const env = createTestPipelineEnv();
-    const space = gatewayCoreSpaces.openaiEmbeddings;
-    const pipeline = space.compose('test:metering-scalar', {
+    const pipeline = compose({
+      name: 'test:metering-scalar',
+      spaces: [gatewayBodySpace, protocolOpSpaces.openaiEmbeddings],
       request: { upstream: required, model: required, payload: required },
       response: { response: required, 'outbound.http.head': required },
       stages: [

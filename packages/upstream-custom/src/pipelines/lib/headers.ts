@@ -31,7 +31,7 @@ export const applyCustomProtocolHeaders = (
         headers = setHeader(headers, 'anthropic-version', ANTHROPIC_VERSION);
       }
     } else if (authStyle === 'bearer') {
-      headers = setHeader(headers, 'Authorization', secret(`Bearer ${config.apiKey}`));
+      headers = setHeader(headers, 'authorization', secret(`Bearer ${config.apiKey}`));
     } else {
       headers = setHeader(headers, 'x-goog-api-key', secret(config.apiKey));
     }
@@ -39,6 +39,6 @@ export const applyCustomProtocolHeaders = (
 
   const bodyKind = options.bodyKind ?? 'json';
   return bodyKind === 'json'
-    ? setHeader(headers, 'Content-Type', 'application/json')
+    ? setHeader(headers, 'content-type', 'application/json')
     : deleteHeader(headers, 'content-type');
 };

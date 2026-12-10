@@ -1,9 +1,9 @@
-import { applyVendorDeepSeekNormalize } from '../lib/shape.ts';
+import { normalizeOpenAIResponsesVendorDeepSeek } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const vendorDeepSeekNormalizeStage = defineStep({
+export const normalizeOpenAIResponsesVendorDeepSeekStage = defineStep({
   name: 'gateway:openai-responses:normalize-vendor-deepseek',
   request: {
     needs: {
@@ -15,7 +15,7 @@ export const vendorDeepSeekNormalizeStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const payload = applyVendorDeepSeekNormalize(req.payload, req.model.enabledFlags);
+    const payload = normalizeOpenAIResponsesVendorDeepSeek(req.payload, req.model.enabledFlags);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

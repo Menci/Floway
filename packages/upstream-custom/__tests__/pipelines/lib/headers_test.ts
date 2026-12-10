@@ -19,9 +19,10 @@ describe('applyCustomProtocolHeaders', () => {
     const baseHeaders: HttpHeaders = [['x-operator-tag', 'plain-value']];
 
     const bearerHeaders = applyCustomProtocolHeaders(config, 'bearer', baseHeaders);
-    const authValue = bearerHeaders.find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+    const authValue = bearerHeaders.find(([name]) => name === 'authorization')?.[1];
     expect(isSecret(authValue)).toBe(true);
     expect(unwrapSecret(authValue!)).toBe('Bearer sk-secret-key');
+    expect(bearerHeaders.map(([name]) => name)).toEqual(['x-operator-tag', 'authorization', 'content-type']);
     expect(getHeader(bearerHeaders, 'x-operator-tag')).toBe('plain-value');
     expect(getHeader(bearerHeaders, 'content-type')).toBe('application/json');
 

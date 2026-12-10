@@ -5,7 +5,7 @@ import {
   kimiCodeMapOpenAIChatCompletionsStreamStage,
   kimiCodeMapOpenAIResponsesStreamStage,
 } from '../../../src/pipelines/stages/map-stream.ts';
-import { carryResources, createStream, defineTerminal, ok, required, type Result } from '@floway-dev/pipeline';
+import { carryResources, compose, createStream, defineTerminal, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
@@ -16,10 +16,11 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  UPSTREAM_REQUEST,
+  upstreamBaseSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -31,7 +32,9 @@ describe('Kimi Code map-stream stages', () => {
   test('kimiCodeMapOpenAIChatCompletionsStreamStage stamps selected tier on fast requests while preserving error events', async () => {
     expect(kimiCodeMapOpenAIChatCompletionsStreamStage.name).toBe('kimi-code:openai-chat-completions:map-stream');
 
-    const pipeline = upstreamOpSpaces.openaiChatCompletions.compose('test:kimi-chat-map-stream', {
+    const pipeline = compose({
+      name: 'test:kimi-chat-map-stream',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiChatCompletions],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -93,7 +96,9 @@ describe('Kimi Code map-stream stages', () => {
   test('kimiCodeMapOpenAIResponsesStreamStage stamps default tier when fast request falls back to standard lane', async () => {
     expect(kimiCodeMapOpenAIResponsesStreamStage.name).toBe('kimi-code:openai-responses:map-stream');
 
-    const pipeline = upstreamOpSpaces.openaiResponses.compose('test:kimi-responses-map-stream', {
+    const pipeline = compose({
+      name: 'test:kimi-responses-map-stream',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.openaiResponses],
       request: UPSTREAM_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [
@@ -173,7 +178,9 @@ describe('Kimi Code map-stream stages', () => {
   test('kimiCodeMapAnthropicMessagesStreamStage stamps known speed on message_start only', async () => {
     expect(kimiCodeMapAnthropicMessagesStreamStage.name).toBe('kimi-code:anthropic-messages:map-stream');
 
-    const pipeline = upstreamOpSpaces.anthropicMessages.compose('test:kimi-anthropic-map-stream', {
+    const pipeline = compose({
+      name: 'test:kimi-anthropic-map-stream',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

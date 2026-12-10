@@ -4,6 +4,7 @@ import { azureUpstreamPlugin } from '../src/index.ts';
 import { azurePipelines } from '../src/pipelines/index.ts';
 import { directFetcher, type Fetcher } from '@floway-dev/http';
 import {
+  compose,
   defineBranch,
   dynamic,
   getHeader,
@@ -23,10 +24,12 @@ import {
 } from '@floway-dev/test-utils';
 import {
   hasFlag,
+  inboundHttpHeadersSpace,
+  protocolOpSpaces,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamOpMap,
@@ -171,7 +174,6 @@ describe('azureUpstreamPlugin', () => {
       manualModels: defaultAzureModels,
     });
 
-    const callerSpace = upstreamOpSpaces.openaiEmbeddings;
     const dispatchBranch = defineBranch({
       name: 'test:dispatch-upstream',
       request: {
@@ -183,7 +185,9 @@ describe('azureUpstreamPlugin', () => {
       to: dynamic({}),
       execute: async (req, scope) => await scope.to.azure!(req),
     });
-    const callerPipeline = callerSpace.compose('test:caller', {
+    const callerPipeline = compose({
+      name: 'test:caller',
+      spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [dispatchBranch.to({ azure: azureUpstreamPlugin.pipelines.openaiEmbeddings! })],

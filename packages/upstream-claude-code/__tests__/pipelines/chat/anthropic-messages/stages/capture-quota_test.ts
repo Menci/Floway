@@ -5,15 +5,25 @@ import type {
   ClaudeCodeAccountCredential,
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
-import { err, ok, required, type HttpHeaders } from '@floway-dev/pipeline';
 import {
-  runStepStageContract,
+  compose,
+  defineTerminal,
+  err,
+  ok,
+  required,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
+import {
+  runPipeline,
   stubUpstreamModel,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
+  type HttpResponseHead,
+  type HttpTransportFailure,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -56,14 +66,24 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
   version: 1,
 });
 
-const requestSpec = {
-  upstream: required,
-  model: required,
-} as const;
-
-const responseSpec = {
-  'outbound.http.head': required,
-} as const;
+const makeQuotaPipeline = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
+  compose({
+    name: 'test:claude-code-capture-quota',
+    spaces: [upstreamBaseSpace],
+    request: {
+      upstream: required,
+      model: required,
+    },
+    response: { 'outbound.http.head': required },
+    stages: [
+      claudeCodeCaptureQuotaStage,
+      defineTerminal({
+        name: 'test:emit-head',
+        response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
+        execute: async () => ({ 'outbound.http.head': head }),
+      }),
+    ],
+  });
 
 let currentRecord: UpstreamRecord & { version: number };
 let saveStateSpy: ReturnType<typeof vi.fn<UpstreamRuntimeRepo['upstreams']['saveState']>>;
@@ -89,28 +109,22 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('claudeCodeCaptureQuotaStage', () => {
   test('persists quota snapshot via detach on 2xx and 429 responses', async () => {
-    const res = await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: claudeCodeCaptureQuotaStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: {
+    expect(claudeCodeCaptureQuotaStage.name).toBe('claude-code:capture-quota');
+
+    const res = await runPipeline(
+      makeQuotaPipeline(ok({
+        status: 200,
+        headers: [
+          ['anthropic-ratelimit-unified-status', 'allowed'],
+          ['anthropic-ratelimit-unified-5h-utilization', '0.25'],
+        ] as HttpHeaders,
+      })),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
-        'outbound.http.head': ok({
-          status: 200,
-          headers: [
-            ['anthropic-ratelimit-unified-status', 'allowed'],
-            ['anthropic-ratelimit-unified-5h-utilization', '0.25'],
-          ] as HttpHeaders,
-        }),
-      }),
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(res.background.length).toBeGreaterThan(0);
     expect(currentState().accounts[0].quotaSnapshot?.modelId).toBe('claude-sonnet-4-5-20250929');
@@ -123,20 +137,14 @@ describe('claudeCodeCaptureQuotaStage', () => {
       ok({ status: 401, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders }),
       err({ kind: 'transport' as const, error: new Error('reset') }),
     ]) {
-      const res = await runStepStageContract({
-        space: upstreamOpSpaces.anthropicMessages,
-        stage: claudeCodeCaptureQuotaStage,
-        requestSpec,
-        responseSpec,
-        childRequestSpec: requestSpec,
-        childResponseSpec: responseSpec,
-        request: {
+      const res = await runPipeline(
+        makeQuotaPipeline(head),
+        {
           upstream: toUpstreamSnapshot(currentRecord),
           model: sonnetModel,
         },
-        services: stubUpstreamServices({ repo: runtimeRepo }),
-        next: async () => ({ 'outbound.http.head': head }),
-      });
+        stubUpstreamServices({ repo: runtimeRepo }),
+      );
 
       expect(res.background).toHaveLength(0);
     }
@@ -146,25 +154,17 @@ describe('claudeCodeCaptureQuotaStage', () => {
   test('catches detached persistence errors and logs via log.warn', async () => {
     saveStateSpy.mockRejectedValueOnce(new Error('D1 quota write conflict'));
 
-    const res = await runStepStageContract({
-      space: upstreamOpSpaces.anthropicMessages,
-      stage: claudeCodeCaptureQuotaStage,
-      requestSpec,
-      responseSpec,
-      childRequestSpec: requestSpec,
-      childResponseSpec: responseSpec,
-      request: {
+    const res = await runPipeline(
+      makeQuotaPipeline(ok({
+        status: 200,
+        headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders,
+      })),
+      {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
-      services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async () => ({
-        'outbound.http.head': ok({
-          status: 200,
-          headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders,
-        }),
-      }),
-    });
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
 
     expect(res.background.every(entry => entry.status === 'fulfilled')).toBe(true);
     expect(res.logs.some(entry => entry.level === 'warn' && entry.message.includes('quota'))).toBe(true);

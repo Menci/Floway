@@ -1,17 +1,15 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  INBOUND_HTTP_REQUEST,
-  INBOUND_HTTP_RESPONSE,
-  sseHttpBody,
-} from '../../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
+import { sseHttpBody } from '../../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
 import {
   servePipelineHttp,
   stripFlowayAuthHeaders,
 } from '../../../../../src/data-plane/pipelines/common/lib/http-host.ts';
 import {
-  gatewayHttpBaseSpace,
+  INBOUND_HTTP_REQUEST,
+  INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
   type GatewayServices,
   type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/space.ts';
@@ -22,6 +20,7 @@ import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../test-fixtures.ts';
 import {
   compile,
+  compose,
   createStream,
   defineTerminal,
   err,
@@ -74,7 +73,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     let observedHeaders: HttpHeaders = [];
     let observedBody: HttpRequestBody | null = null;
 
-    const entry = compile(gatewayHttpBaseSpace.compose('test:echo', {
+    const entry = compile(compose({
+      name: 'test:echo',
+      spaces: [inboundHttpSpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -144,7 +145,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
-    const entry = compile(gatewayHttpBaseSpace.compose('test:stream', {
+    const entry = compile(compose({
+      name: 'test:stream',
+      spaces: [inboundHttpSpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -195,7 +198,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
-    const noContentEntry = compile(gatewayHttpBaseSpace.compose('test:204', {
+    const noContentEntry = compile(compose({
+      name: 'test:204',
+      spaces: [inboundHttpSpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -216,7 +221,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(res204.status).toBe(204);
     expect(await res204.text()).toBe('');
 
-    const panicEntry = compile(gatewayHttpBaseSpace.compose('test:panic', {
+    const panicEntry = compile(compose({
+      name: 'test:panic',
+      spaces: [inboundHttpSpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -253,7 +260,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
     const abortController = new AbortController();
 
-    const entry = compile(gatewayHttpBaseSpace.compose('test:pre-header-abort', {
+    const entry = compile(compose({
+      name: 'test:pre-header-abort',
+      spaces: [inboundHttpSpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
@@ -294,7 +303,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     try {
-      const entry = compile(gatewayHttpBaseSpace.compose('test:ok', {
+      const entry = compile(compose({
+        name: 'test:ok',
+        spaces: [inboundHttpSpace],
         request: INBOUND_HTTP_REQUEST,
         response: INBOUND_HTTP_RESPONSE,
         stages: [defineTerminal({
@@ -376,7 +387,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
-    const entry = compile(gatewayHttpBaseSpace.compose('test:stream-err', {
+    const entry = compile(compose({
+      name: 'test:stream-err',
+      spaces: [inboundHttpSpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({

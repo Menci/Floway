@@ -4,9 +4,9 @@ import { collectStream } from '../../../../../src/data-plane/pipelines/chat/comm
 import { createEnforceStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/enforce-stream-completeness.ts';
 import {
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
+  gatewayBodySpace,
   renderOperationErrorResponse,
-  type GatewayCoreBaseRequest,
+  type GatewayBodyBaseRequest,
   type GatewayCoreResponse,
   type GatewayServices,
   type RenderedHttpError,
@@ -15,6 +15,7 @@ import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import {
   carryResources,
   compile,
+  compose,
   createHostScope,
   createStream,
   defineSpace,
@@ -29,13 +30,17 @@ import {
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { openaiErrorBody } from '@floway-dev/protocols/common';
 import { runStepStageContract } from '@floway-dev/test-utils';
-import type { UpstreamOpMap, UpstreamStreamError } from '@floway-dev/upstream';
+import {
+  protocolOpSpaces,
+  type UpstreamOpMap,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
     const env = createTestPipelineEnv();
     const collectSpace = defineSpace<
-      GatewayCoreBaseRequest & UpstreamOpMap['anthropicMessages']['request'] & { modelId: string },
+      GatewayBodyBaseRequest & UpstreamOpMap['anthropicMessages']['request'] & { modelId: string },
       GatewayCoreResponse<'anthropicMessages'> & {
         collected: Result<AnthropicMessagesResult, RenderedHttpError>;
       },
@@ -167,7 +172,11 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
 
   it('stream-completeness emits Err(incomplete) on truncated EOF, Err(aborted) when aborted, and does not synthesize Err(incomplete) when cancelled early', async () => {
     const env = createTestPipelineEnv();
-    const space = gatewayCoreSpaces.anthropicMessages;
+    const space = defineSpace<
+      Record<never, never>,
+      GatewayCoreResponse<'anthropicMessages'>,
+      GatewayServices
+    >();
     const completeness = createEnforceStreamCompletenessStage('anthropicMessages', {
       missingTerminalMessage: 'Missing message_stop',
       createTracker: () => {
@@ -264,7 +273,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     let markSecondPullStarted!: () => void;
     const secondPullStarted = new Promise<void>(resolve => { markSecondPullStarted = resolve; });
     const cancelledItems: Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>[] = [];
-    const cancelPipeline = space.compose('test:enforce-completeness-early-cancel', {
+    const cancelPipeline = compose({
+      name: 'test:enforce-completeness-early-cancel',
+      spaces: [gatewayBodySpace, protocolOpSpaces.anthropicMessages],
       request: {},
       response: { response: required },
       stages: [

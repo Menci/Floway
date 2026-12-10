@@ -45,8 +45,8 @@ export const OPTIONAL_SLOT = Object.freeze({ [SLOT_KIND]: 'optional' as const })
 export const SERVICE_MARKER = Object.freeze({ [SERVICE_BRAND]: true as const });
 
 // Call `required<T>()` / `optional<T>()` to declare typed key slots on stages;
-// pass the `required` / `optional` function references directly in
-// `space.compose()` where the Space already supplies every key's type.
+// pass the `required` / `optional` function references directly in `compose()`
+// where the composed Spaces already supply every key's type.
 export const required = <T = MissingTypeArg>(): RequiredSlot<T> =>
   REQUIRED_SLOT as unknown as RequiredSlot<T>;
 
@@ -139,12 +139,22 @@ declare const RESPONSE_PASSTHROUGH: unique symbol;
 export type PassthroughRequest<T> = Simplify<T & { readonly [REQUEST_PASSTHROUGH]: true }>;
 export type PassthroughResponse<T> = Simplify<T & { readonly [RESPONSE_PASSTHROUGH]: true }>;
 
+declare const SPACE_BRAND: unique symbol;
 declare const STEP_BRAND: unique symbol;
 declare const TAIL_BRAND: unique symbol;
 declare const PIPELINE_BRAND: unique symbol;
 declare const COMPILED_PIPELINE_BRAND: unique symbol;
 
 export const DYNAMIC_TARGET_BRAND: unique symbol = Symbol('dynamicTarget');
+
+// Pure schema/vocabulary token declaring a cohesive set of request/response
+// keys and optional service requirements; composed pairwise-disjointly at
+// `compose()`.
+export interface Space<Req, Res, S = unknown> {
+  readonly [SPACE_BRAND]: () => readonly [Req, Res, S];
+}
+
+export type AnySpace = Space<any, any, any>;
 
 // `Pipeline` is contravariant in `Req` and `S` and covariant in `Res` so
 // composed pipelines connect cleanly across branch boundaries.
@@ -165,8 +175,8 @@ export type PipelineTarget<Req, Res, S> = Pipeline<Req, Res, S> | (() => Pipelin
 
 // Stages carry only the exact key slices they read (`in`), write (`out`), and
 // touch (`out` key unions) alongside their contravariant service contract
-// (`in S`). `space.compose()` validates every stage's read/write slices against
-// the target Space schema with exact directional soundness.
+// (`in S`). `compose()` validates every stage's read/write slices against
+// the composed Space dictionary with exact directional soundness.
 export interface Step<
   in ReqRead,
   out ReqWrite,
@@ -189,6 +199,13 @@ export interface Tail<
 > {
   readonly name: string;
   readonly [TAIL_BRAND]: (reqRead: ReqRead, services: S) => [ReqKeys, ResWrite, ResKeys];
+}
+
+class SpaceHandle<Req, Res, S> implements Space<Req, Res, S> {
+  declare readonly [SPACE_BRAND]: () => readonly [Req, Res, S];
+  constructor() {
+    Object.freeze(this);
+  }
 }
 
 class StepHandle<
@@ -243,6 +260,9 @@ class CompiledPipelineHandle<in out Req, out Res, in S> implements CompiledPipel
     Object.freeze(this);
   }
 }
+
+export const createSpaceHandle = <Req, Res, S>(): Space<Req, Res, S> =>
+  new SpaceHandle();
 
 export const createStepHandle = <
   ReqRead,

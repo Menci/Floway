@@ -79,6 +79,7 @@ export interface CompiledPipelineInternal {
   readonly resolvedTargets: ReadonlyMap<PipelineInternal, ReadonlyMap<string, PipelineInternal>>;
 }
 
+export const knownSpaces = new WeakSet<object>();
 export const stepInternals = new WeakMap<object, StepInternal>();
 export const branchInternals = new WeakMap<object, BranchInternal>();
 export const tailInternals = new WeakMap<object, TailInternal>();

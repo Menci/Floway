@@ -24,6 +24,7 @@ import {
   makeTestUser,
 } from '../../common/test-fixtures.ts';
 import {
+  compose,
   createHostScope,
   defineTerminal,
   ok,
@@ -33,10 +34,12 @@ import {
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
+  inboundHttpHeadersSpace,
   OPTIONAL_FLAG_IDS,
+  protocolOpSpaces,
   UPSTREAM_PIPELINE_RESPONSE,
   UPSTREAM_REQUEST,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type FlagDefaults,
   type UpstreamPipelineResponse,
   type UpstreamPlugin,
@@ -136,8 +139,9 @@ const createMockAlphaSearchPlugin = (
     payload: Record<string, unknown>;
   }) => UpstreamPipelineResponse<'alphaSearch'>,
 ): UpstreamPlugin => {
-  const space = upstreamOpSpaces.alphaSearch;
-  const pipeline = space.compose('mock:alphaSearch', {
+  const pipeline = compose({
+    name: 'mock:alphaSearch',
+    spaces: [upstreamBaseSpace, inboundHttpHeadersSpace, protocolOpSpaces.alphaSearch],
     request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [defineTerminal({

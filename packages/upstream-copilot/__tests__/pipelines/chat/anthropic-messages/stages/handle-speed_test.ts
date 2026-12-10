@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { copilotAnthropicMessagesHandleSpeedStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/handle-speed.ts';
 import {
   carryResources,
+  compose,
   createStream,
   defineTerminal,
   ok,
@@ -20,9 +21,10 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
-  upstreamOpSpaces,
+  upstreamBaseSpace,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamOperationError,
@@ -35,7 +37,9 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
     expect(copilotAnthropicMessagesHandleSpeedStage.name).toBe('copilot:anthropic-messages:handle-speed');
 
     let observedSpeed: unknown;
-    const pipeline = upstreamOpSpaces.anthropicMessages.compose('test:handle-speed', {
+    const pipeline = compose({
+      name: 'test:handle-speed',
+      spaces: [upstreamBaseSpace, protocolOpSpaces.anthropicMessages],
       request: UPSTREAM_ANTHROPIC_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       stages: [

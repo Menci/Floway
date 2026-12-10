@@ -11,11 +11,14 @@ import {
   enterCoreStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreSpaces,
-  gatewayHttpSpaces,
+  gatewayBodySpace,
+  gatewayCandidatesSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpSpace,
   localApiError,
+  modelRoutedSpace,
+  outboundHttpHeadSpace,
   requestOnlyUsageEntry,
   runFailoverStage,
   type GatewayServices,
@@ -25,12 +28,13 @@ import {
 } from '../../common/index.ts';
 import {
   compile,
+  compose,
   getHeader,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import { isJsonMediaType } from '@floway-dev/protocols/common';
 import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import { protocolOpSpaces, type UpstreamPlugin } from '@floway-dev/upstream';
 
 const SOURCE_API = '/audio/transcriptions';
 
@@ -47,7 +51,9 @@ const usageEntryFromMeasurement = (
 export const createOpenAIAudioTranscriptionsEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const core = gatewayCoreSpaces.openaiAudioTranscriptions.compose('gateway:openai-audio-transcriptions:core', {
+  const core = compose({
+    name: 'gateway:openai-audio-transcriptions:core',
+    spaces: [gatewayBodySpace, modelRoutedSpace, gatewayCandidatesSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
@@ -110,7 +116,9 @@ export const createOpenAIAudioTranscriptionsEntry = (
     ],
   });
 
-  return compile(gatewayHttpSpaces.openaiAudioTranscriptions.compose('gateway:openai-audio-transcriptions:http', {
+  return compile(compose({
+    name: 'gateway:openai-audio-transcriptions:http',
+    spaces: [inboundHttpSpace, outboundHttpHeadSpace, modelRoutedSpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
