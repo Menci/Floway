@@ -131,7 +131,7 @@ export const executePairwiseTranslation = async <
           if (producer.signal.aborted) return;
           // Target translators for terminal-event protocols finish upon
           // `message_stop` / `response.completed` before pulling the final EOF
-          // step; finish reading to EOF so target egress metering settles as
+          // step; finish reading to EOF so target metering settles as
           // succeeded before host teardown aborts the call scope.
           while (!targetDrained && !producer.signal.aborted && !(await reader.next()).done) {
             // Drain remaining tail to native EOF.

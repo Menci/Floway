@@ -4,7 +4,7 @@ import {
   executePairwiseTranslation,
 } from '../../common/index.ts';
 import { openaiChatCompletionsInputError } from '../lib/encode-http.ts';
-import { openaiChatCompletionsTarget } from '../lib/shape.ts';
+import { openaiChatCompletionsTargetPicker } from '../lib/shape.ts';
 import {
   defineBranch,
   required,
@@ -70,7 +70,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = openaiChatCompletionsTarget.pick(req.model.endpoints);
+    const targetApi = openaiChatCompletionsTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'openaiChatCompletions') {
       return await scope.to.self(req);
     }

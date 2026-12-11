@@ -245,7 +245,7 @@ export const wrapSseStream = <TEvent>(
               for (const frame of handlers.onStreamError(streamError, producer)) {
                 yield ok(frame);
               }
-              // Read to native `{ done: true }` so egress metering and performance
+              // Read to native `{ done: true }` so target metering and performance
               // settle synchronously before host teardown aborts the call scope.
               while (!(await reader.next()).done) { /* drain terminal tail */ }
               reachedNativeDone = true;

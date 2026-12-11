@@ -9,7 +9,7 @@ import {
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
 } from './lib/encode-http.ts';
-import { anthropicMessagesGenerateTarget } from './lib/shape.ts';
+import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
 import {
   anthropicMessagesUsageOptions,
   createAnthropicMessagesStreamCompletenessTracker,
@@ -18,7 +18,7 @@ import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts
 import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
-import { shapeAnthropicMessagesEgressStage } from './stages/shape-egress.ts';
+import { shapeAnthropicMessagesTargetStage } from './stages/shape-target.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
 import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
@@ -32,13 +32,13 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  CHAT_ANTHROPIC_EGRESS_REQUEST,
+  CHAT_ANTHROPIC_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isAnthropicMessagesFirstOutputToken,
-  type ChatCountTokensEgressPipelines,
-  type ChatEgressPipelines,
+  type ChatCountTokensTargetPipelines,
+  type ChatTargetPipelines,
 } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import {
@@ -47,13 +47,13 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-export { createAnthropicMessagesCountTokensEgress } from './count-tokens/index.ts';
+export { createAnthropicMessagesCountTokensTarget } from './count-tokens/index.ts';
 
-export const createAnthropicMessagesEgress = () =>
+export const createAnthropicMessagesTarget = () =>
   compose({
-    name: 'gateway:anthropic-messages:egress',
+    name: 'gateway:anthropic-messages:target',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
-    request: CHAT_ANTHROPIC_EGRESS_REQUEST,
+    request: CHAT_ANTHROPIC_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessages', {
@@ -62,7 +62,7 @@ export const createAnthropicMessagesEgress = () =>
         isInBandError: isAnthropicMessagesErrorEvent,
         usage: anthropicMessagesUsageOptions,
       }),
-      shapeAnthropicMessagesEgressStage,
+      shapeAnthropicMessagesTargetStage,
       createEnforceStreamCompletenessStage('anthropicMessages', {
         missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
         createTracker: createAnthropicMessagesStreamCompletenessTracker,
@@ -72,8 +72,8 @@ export const createAnthropicMessagesEgress = () =>
   });
 
 export const buildAnthropicMessagesEntries = (
-  egresses: ChatEgressPipelines,
-  countTokensEgresses: ChatCountTokensEgressPipelines,
+  targets: ChatTargetPipelines,
+  countTokensTargets: ChatCountTokensTargetPipelines,
 ) => ({
   generate: compile(compose({
     name: 'gateway:anthropic-messages',
@@ -85,7 +85,7 @@ export const buildAnthropicMessagesEntries = (
       encodeAnthropicMessagesHttpStage,
       createResolveCandidatesStage({
         kind: 'chat',
-        supports: candidate => anthropicMessagesGenerateTarget.canServe(candidate.model.endpoints),
+        supports: candidate => anthropicMessagesGenerateTargetPicker.canServe(candidate.model.endpoints),
         missingModelError: anthropicMessagesMissingModelError,
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages'),
       }),
@@ -102,13 +102,13 @@ export const buildAnthropicMessagesEntries = (
       shimAnthropicMessagesWebSearchStage,
       stripAnthropicMessagesBillingAttributionStage,
       routeAnthropicMessagesTargetStage.to({
-        self: egresses.anthropicMessages,
-        openaiResponses: egresses.openaiResponses,
-        openaiChatCompletions: egresses.openaiChatCompletions,
-        geminiGenerateContent: egresses.geminiGenerateContent,
+        self: targets.anthropicMessages,
+        openaiResponses: targets.openaiResponses,
+        openaiChatCompletions: targets.openaiChatCompletions,
+        geminiGenerateContent: targets.geminiGenerateContent,
       }),
     ],
   })),
-  countTokens: createAnthropicMessagesCountTokensEntry(countTokensEgresses),
+  countTokens: createAnthropicMessagesCountTokensEntry(countTokensTargets),
   panicResponse: anthropicMessagesPanicResponse,
 });

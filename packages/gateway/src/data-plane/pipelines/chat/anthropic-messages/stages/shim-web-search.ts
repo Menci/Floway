@@ -4,7 +4,7 @@ import {
   type GatewayServices,
 } from '../../../common/index.ts';
 import { internalAnthropicMessagesErrorPayload } from '../lib/encode-http.ts';
-import { anthropicMessagesGenerateTarget } from '../lib/shape.ts';
+import { anthropicMessagesGenerateTargetPicker } from '../lib/shape.ts';
 import {
   buildWebSearchInvalidRequestError,
   prepareAnthropicMessagesWebSearchShimRequest,
@@ -60,7 +60,7 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
     response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = anthropicMessagesGenerateTarget.pick(req.model.endpoints);
+    const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model.endpoints);
     if (!shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
       return await scope.next(req);
     }

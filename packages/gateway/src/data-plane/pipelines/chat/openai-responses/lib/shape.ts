@@ -8,7 +8,7 @@ import { hasFlag, type FlagId } from '@floway-dev/upstream';
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.
-export const openaiResponsesTarget = chatTargetPicker([
+export const openaiResponsesTargetPicker = chatTargetPicker([
   'openaiResponses',
   'anthropicMessages',
   'openaiChatCompletions',

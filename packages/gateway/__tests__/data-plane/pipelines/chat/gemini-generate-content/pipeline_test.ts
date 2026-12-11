@@ -638,4 +638,91 @@ describe('chat/gemini-generate-content pipeline', () => {
     expect(JSON.parse(res.bodyText)).toEqual({ totalTokens: 33 });
     expect(await env.repo.usage.listAll()).toHaveLength(0);
   });
+
+  it('applies disable-reasoning-on-forced-tool-choice and empty-tools-tool-choice-none in Gemini target shaping', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord({ id: 'up_gem_shape' }), [
+      makeTestUpstreamModel({
+        id: 'gemini-2.5-pro-shaped',
+        endpoints: { geminiGenerateContent: {} },
+        enabledFlags: ['disable-reasoning-on-forced-tool-choice', 'empty-tools-tool-choice-none'],
+      }),
+    ]);
+
+    const observedPayloads: GeminiGenerateContentPayload[] = [];
+    const registration = makeTestUpstreamRegistration('custom', {
+      geminiGenerateContent: upstreamStagePipelines.geminiGenerateContent(async (req, scope) => {
+        observedPayloads.push(req.payload);
+        const stream = createStream<Result<GeminiGenerateContentStreamEvent, OperationStreamError>>(scope, () => (async function* () {
+          yield ok({
+            candidates: [{
+              index: 0,
+              content: { role: 'model', parts: [{ text: 'ok' }] },
+              finishReason: 'STOP',
+            }],
+          });
+        })());
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: carryResources(ok(stream), stream),
+        };
+      }),
+    });
+
+    const pipelines = withUpstreamRegistrations([registration], () => createDataPlanePipelines());
+
+    // 1. Native Gemini forced tool choice disables reasoning while keeping sibling generationConfig fields.
+    const forcedRes = await runHttpEntry(pipelines.geminiGenerateContent.action, env.services, {
+      url: 'http://localhost/v1beta/models/gemini-2.5-pro-shaped:generateContent',
+      body: jsonBody({
+        contents: [{ role: 'user', parts: [{ text: 'call a tool' }] }],
+        tools: [{ functionDeclarations: [{ name: 'lookup' }] }],
+        toolConfig: { functionCallingConfig: { mode: 'ANY' } },
+        generationConfig: { temperature: 0.2, thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } },
+      }),
+    });
+    expect(forcedRes.status).toBe(200);
+    expect(observedPayloads[0]?.generationConfig).toEqual({
+      temperature: 0.2,
+      thinkingConfig: { thinkingBudget: 0 },
+    });
+
+    // 2. Native Gemini empty tools rewrites functionCallingConfig to NONE while preserving sibling toolConfig fields.
+    const emptyToolsRes = await runHttpEntry(pipelines.geminiGenerateContent.action, env.services, {
+      url: 'http://localhost/v1beta/models/gemini-2.5-pro-shaped:generateContent',
+      body: jsonBody({
+        contents: [{ role: 'user', parts: [{ text: 'no tools' }] }],
+        tools: [],
+        toolConfig: {
+          includeServerSideToolInvocations: true,
+          functionCallingConfig: { mode: 'AUTO', allowedFunctionNames: ['stale'] },
+        },
+        generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } },
+      }),
+    });
+    expect(emptyToolsRes.status).toBe(200);
+    expect(observedPayloads[1]?.toolConfig).toEqual({
+      includeServerSideToolInvocations: true,
+      functionCallingConfig: { mode: 'NONE' },
+    });
+    expect(observedPayloads[1]?.generationConfig?.thinkingConfig).toEqual({
+      thinkingLevel: 'HIGH',
+      includeThoughts: true,
+    });
+
+    // 3. Cross-protocol OpenAI Responses -> Gemini applies disable-reasoning-on-forced-tool-choice on target.
+    const translatedRes = await runHttpEntry(pipelines.openaiResponses.generate, env.services, {
+      url: 'http://localhost/v1/responses',
+      body: jsonBody({
+        model: 'gemini-2.5-pro-shaped',
+        input: 'call lookup',
+        tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} }, strict: false }],
+        tool_choice: 'required',
+        reasoning: { effort: 'high' },
+      }),
+    });
+    expect(translatedRes.status).toBe(200);
+    expect(observedPayloads[2]?.toolConfig).toEqual({ functionCallingConfig: { mode: 'ANY' } });
+    expect(observedPayloads[2]?.generationConfig?.thinkingConfig).toEqual({ thinkingBudget: 0 });
+  });
 });

@@ -1,6 +1,6 @@
 import { parseAnthropicMessagesCountTokensHttpStage } from './stages/parse-http.ts';
 import {
-  anthropicMessagesCountTokensTarget,
+  anthropicMessagesCountTokensTargetPicker,
   routeAnthropicMessagesCountTokensTargetStage,
 } from './stages/route-target.ts';
 import {
@@ -14,10 +14,10 @@ import {
   runFailoverStage,
 } from '../../../common/index.ts';
 import {
-  CHAT_ANTHROPIC_EGRESS_REQUEST,
+  CHAT_ANTHROPIC_TARGET_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
-  type ChatCountTokensEgressPipelines,
+  type ChatCountTokensTargetPipelines,
 } from '../../common/index.ts';
 import {
   projectAnthropicMessagesAffinityIngress,
@@ -29,7 +29,7 @@ import {
   anthropicMessagesUnsupportedModelError,
   wrapNonJsonAnthropicMessagesError,
 } from '../lib/encode-http.ts';
-import { shapeAnthropicMessagesEgressStage } from '../stages/shape-egress.ts';
+import { shapeAnthropicMessagesTargetStage } from '../stages/shape-target.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -38,23 +38,23 @@ const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
 });
 
-export const createAnthropicMessagesCountTokensEgress = () =>
+export const createAnthropicMessagesCountTokensTarget = () =>
   compose({
-    name: 'gateway:anthropic-messages-count-tokens:egress',
+    name: 'gateway:anthropic-messages-count-tokens:target',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
-    request: CHAT_ANTHROPIC_EGRESS_REQUEST,
+    request: CHAT_ANTHROPIC_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessagesCountTokens', {
         operation: 'chat',
       }),
-      shapeAnthropicMessagesEgressStage,
+      shapeAnthropicMessagesTargetStage,
       createDispatchUpstreamStage('anthropicMessagesCountTokens'),
     ],
   });
 
 export const createAnthropicMessagesCountTokensEntry = (
-  countTokensEgresses: ChatCountTokensEgressPipelines,
+  countTokensTargets: ChatCountTokensTargetPipelines,
 ) =>
   compile(compose({
     name: 'gateway:anthropic-messages-count-tokens',
@@ -66,7 +66,7 @@ export const createAnthropicMessagesCountTokensEntry = (
       encodeAnthropicMessagesCountTokensHttpStage,
       createResolveCandidatesStage({
         kind: 'chat',
-        supports: candidate => anthropicMessagesCountTokensTarget.canServe(candidate.model.endpoints),
+        supports: candidate => anthropicMessagesCountTokensTargetPicker.canServe(candidate.model.endpoints),
         missingModelError: anthropicMessagesMissingModelError,
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages/count_tokens'),
       }),
@@ -79,8 +79,8 @@ export const createAnthropicMessagesCountTokensEntry = (
         project: projectAnthropicMessagesAffinityIngress,
       }),
       routeAnthropicMessagesCountTokensTargetStage.to({
-        self: countTokensEgresses.anthropicMessages,
-        geminiGenerateContent: countTokensEgresses.geminiGenerateContent,
+        self: countTokensTargets.anthropicMessages,
+        geminiGenerateContent: countTokensTargets.geminiGenerateContent,
       }),
     ],
   }));

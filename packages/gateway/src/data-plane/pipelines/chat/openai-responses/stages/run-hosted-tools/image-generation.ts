@@ -17,7 +17,7 @@ import {
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
 } from '../../lib/external-image-fetcher.ts';
-import { openaiResponsesTarget } from '../../lib/shape.ts';
+import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import {
   getHeader,
   isStream,
@@ -1229,7 +1229,7 @@ const expandImageGenerationCall = (
 };
 
 export const imageGenerationHostedTool: HostedToolRegistration = async ({ payload, model, scope }) => {
-  const targetApi = openaiResponsesTarget.pick(model.endpoints);
+  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
   if (targetApi === 'openaiResponses' && !hasFlag(model, 'openai-responses-image-generation-shim')) {
     return { type: 'inactive' };
   }

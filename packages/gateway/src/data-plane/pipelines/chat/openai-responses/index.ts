@@ -20,7 +20,7 @@ import {
   openaiResponsesRoutingUnavailableError,
   openaiResponsesUnsupportedModelError,
 } from './lib/encode-http.ts';
-import { openaiResponsesTarget } from './lib/shape.ts';
+import { openaiResponsesTargetPicker } from './lib/shape.ts';
 import {
   billableUsageFromOpenAIResponsesEvent,
   billableUsageFromOpenAIResponsesResult,
@@ -34,7 +34,7 @@ import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { createRunOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { serializeOpenAIResponsesStreamItemsStage } from './stages/serialize-stream-items.ts';
-import { shapeOpenAIResponsesEgressStage } from './stages/shape-egress.ts';
+import { shapeOpenAIResponsesTargetStage } from './stages/shape-target.ts';
 import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
 import { shimOpenAIResponsesCompactTriggerStage } from './stages/shim-compact-trigger.ts';
@@ -61,12 +61,12 @@ import {
   usageEntryFromTokenUsage,
 } from '../../common/index.ts';
 import {
-  CHAT_EGRESS_REQUEST,
+  CHAT_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isOpenAIResponsesFirstOutputToken,
-  type ChatEgressPipelines,
+  type ChatTargetPipelines,
 } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import type { BillableUsage } from '@floway-dev/protocols/common';
@@ -77,11 +77,11 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-export const createOpenAIResponsesEgress = () =>
+export const createOpenAIResponsesTarget = () =>
   compose({
-    name: 'gateway:openai-responses:egress',
+    name: 'gateway:openai-responses:target',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
-    request: CHAT_EGRESS_REQUEST,
+    request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       shimOpenAIResponsesCustomToolStage,
@@ -107,7 +107,7 @@ export const createOpenAIResponsesEgress = () =>
           },
         },
       }),
-      shapeOpenAIResponsesEgressStage,
+      shapeOpenAIResponsesTargetStage,
       forceOpenAIResponsesStoreFalseStage,
       normalizeOpenAIResponsesUsageStage,
       createEnforceStreamCompletenessStage('openaiResponses', {
@@ -128,11 +128,11 @@ export const createOpenAIResponsesEgress = () =>
     ],
   });
 
-const createOpenAIResponsesCompactEgress = () =>
+const createOpenAIResponsesCompactTarget = () =>
   compose({
-    name: 'gateway:openai-responses-compact:egress',
+    name: 'gateway:openai-responses-compact:target',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
-    request: CHAT_EGRESS_REQUEST,
+    request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       shimOpenAIResponsesCompactCollaborationStage,
@@ -148,19 +148,19 @@ const createOpenAIResponsesCompactEgress = () =>
           },
         },
       }),
-      shapeOpenAIResponsesEgressStage,
+      shapeOpenAIResponsesTargetStage,
       stripOpenAIResponsesCompactRequestFlagsStage,
       normalizeOpenAIResponsesCompactUsageStage,
       createDispatchUpstreamStage('openaiResponsesCompact'),
     ],
   });
 
-export const buildOpenAIResponsesEntries = (egresses: ChatEgressPipelines) => {
+export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
   const routingStages = (namePrefix?: string) => [
     createResolveCandidatesStage({
       ...(namePrefix !== undefined ? { name: `${namePrefix}:resolve-candidates` } : {}),
       kind: 'chat',
-      supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
+      supports: candidate => openaiResponsesTargetPicker.canServe(candidate.model.endpoints),
       missingModelError: openaiResponsesMissingModelError,
       unsupportedModelError: openaiResponsesUnsupportedModelError,
     }),
@@ -182,7 +182,7 @@ export const buildOpenAIResponsesEntries = (egresses: ChatEgressPipelines) => {
   const dispatchTail = compose({
     name: 'gateway:openai-responses:dispatch',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
-    request: CHAT_EGRESS_REQUEST,
+    request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       normalizeOpenAIResponsesAssistantInputStage,
@@ -192,10 +192,10 @@ export const buildOpenAIResponsesEntries = (egresses: ChatEgressPipelines) => {
       shimOpenAIResponsesCollaborationStage,
       createRunOpenAIResponsesHostedToolsStage(),
       routeOpenAIResponsesTargetStage.to({
-        self: egresses.openaiResponses,
-        anthropicMessages: egresses.anthropicMessages,
-        geminiGenerateContent: egresses.geminiGenerateContent,
-        openaiChatCompletions: egresses.openaiChatCompletions,
+        self: targets.openaiResponses,
+        anthropicMessages: targets.anthropicMessages,
+        geminiGenerateContent: targets.geminiGenerateContent,
+        openaiChatCompletions: targets.openaiChatCompletions,
       }),
     ],
   });
@@ -237,7 +237,7 @@ export const buildOpenAIResponsesEntries = (egresses: ChatEgressPipelines) => {
         manageOpenAIResponsesCompactSessionStage,
         createResolveCandidatesStage({
           kind: 'chat',
-          supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
+          supports: candidate => openaiResponsesTargetPicker.canServe(candidate.model.endpoints),
           missingModelError: openaiResponsesMissingModelError,
           unsupportedModelError: openaiResponsesUnsupportedModelError,
         }),
@@ -252,7 +252,7 @@ export const buildOpenAIResponsesEntries = (egresses: ChatEgressPipelines) => {
         }),
         stampOpenAIResponsesCompactAffinityEgressStage,
         routeOpenAIResponsesCompactTargetStage.to({
-          native: createOpenAIResponsesCompactEgress(),
+          native: createOpenAIResponsesCompactTarget(),
           generate: dispatchTail,
         }),
       ],

@@ -34,7 +34,7 @@ import {
   type WebSearchOperation,
 } from '../../../../../tools/web-search/operations.ts';
 import { truncatePreservingCodePoints } from '../../../../../tools/web-search/text.ts';
-import { openaiResponsesTarget } from '../../lib/shape.ts';
+import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
@@ -690,7 +690,7 @@ const planShimSlot = (args: {
 };
 
 export const webSearchHostedTool: HostedToolRegistration = async ({ payload, model, scope }) => {
-  const targetApi = openaiResponsesTarget.pick(model.endpoints);
+  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
   if (targetApi === 'openaiResponses' && !hasFlag(model, 'openai-responses-web-search-shim')) {
     return { type: 'inactive' };
   }

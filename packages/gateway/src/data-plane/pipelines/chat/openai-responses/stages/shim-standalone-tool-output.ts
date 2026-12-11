@@ -1,6 +1,6 @@
 import { openaiResponsesInputError } from '../lib/encode-http.ts';
 import { lowerStandaloneToolOutputContent } from '../lib/items.ts';
-import { openaiResponsesTarget } from '../lib/shape.ts';
+import { openaiResponsesTargetPicker } from '../lib/shape.ts';
 import { defineStep, required, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -36,7 +36,7 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
     response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'openaiResponses' && !hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
       return await scope.next(req);
     }

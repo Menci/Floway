@@ -758,7 +758,7 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(res.status).toBe(200);
     const body = JSON.parse(res.bodyText) as { content: Array<{ type: string; text?: string }> };
     expect(body.content.some(b => b.type === 'text' && b.text === 'translated reply')).toBe(true);
-    // Usage billed once in the target OpenAI Chat Completions egress.
+    // Usage billed once in the OpenAI Chat Completions target pipeline.
     const usage = await env.repo.usage.listAll();
     expect(usage).toHaveLength(1);
     expect(tokenCountsFromUsage(usage[0]!)).toEqual({ input: 8, output: 3 });

@@ -28,7 +28,7 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const geminiGenerateContentCountTokensTarget = chatTargetPicker([
+export const geminiGenerateContentCountTokensTargetPicker = chatTargetPicker([
   'geminiGenerateContent',
   'anthropicMessages',
 ]);
@@ -58,7 +58,7 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = geminiGenerateContentCountTokensTarget.pick(req.model.endpoints);
+    const targetApi = geminiGenerateContentCountTokensTargetPicker.pick(req.model.endpoints);
 
     if (targetApi === 'geminiGenerateContent') {
       return await scope.to.self(req);

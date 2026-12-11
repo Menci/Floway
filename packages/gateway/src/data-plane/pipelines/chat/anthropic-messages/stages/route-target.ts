@@ -4,7 +4,7 @@ import {
   executePairwiseTranslation,
 } from '../../common/index.ts';
 import { anthropicMessagesInputError } from '../lib/encode-http.ts';
-import { anthropicMessagesGenerateTarget } from '../lib/shape.ts';
+import { anthropicMessagesGenerateTargetPicker } from '../lib/shape.ts';
 import {
   defineBranch,
   required,
@@ -69,7 +69,7 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = anthropicMessagesGenerateTarget.pick(req.model.endpoints);
+    const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'anthropicMessages') {
       return await scope.to.self(req);
     }

@@ -10,7 +10,7 @@ import {
   type FlagId,
 } from '@floway-dev/upstream';
 
-export const anthropicMessagesGenerateTarget = chatTargetPicker([
+export const anthropicMessagesGenerateTargetPicker = chatTargetPicker([
   'anthropicMessages',
   'openaiResponses',
   'openaiChatCompletions',

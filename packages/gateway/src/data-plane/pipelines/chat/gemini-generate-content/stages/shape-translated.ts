@@ -1,5 +1,5 @@
 import {
-  geminiGenerateContentGenerateTarget,
+  geminiGenerateContentGenerateTargetPicker,
   shapeGeminiTranslatedPayload,
 } from '../lib/shape.ts';
 import {
@@ -88,7 +88,7 @@ export const shapeGeminiGenerateContentTranslatedStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = geminiGenerateContentGenerateTarget.pick(req.model.endpoints);
+    const targetApi = geminiGenerateContentGenerateTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'geminiGenerateContent') {
       return await scope.next(req);
     }

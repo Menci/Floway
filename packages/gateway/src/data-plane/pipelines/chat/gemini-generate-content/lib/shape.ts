@@ -4,8 +4,9 @@ import type {
   GeminiGenerateContentPayloadEx,
   GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
+import { hasFlag, type FlagId } from '@floway-dev/upstream';
 
-export const geminiGenerateContentGenerateTarget = chatTargetPicker([
+export const geminiGenerateContentGenerateTargetPicker = chatTargetPicker([
   'geminiGenerateContent',
   'openaiChatCompletions',
   'anthropicMessages',
@@ -133,3 +134,36 @@ export const shapeGeminiTranslatedPayload = (
       stripUnsupportedPartFieldsFromPayload(payload),
     ),
   );
+
+// GenerateContent rejects setting `thinkingBudget` and `thinkingLevel` simultaneously,
+// so disabling reasoning replaces `thinkingConfig` with `{ thinkingBudget: 0 }`.
+// https://ai.google.dev/api/generate-content#ThinkingConfig
+export const disableGeminiGenerateContentReasoningOnForcedToolChoice = (
+  payload: GeminiGenerateContentPayloadEx,
+  flags: readonly FlagId[],
+): GeminiGenerateContentPayloadEx => {
+  if (!hasFlag(flags, 'disable-reasoning-on-forced-tool-choice')) return payload;
+  if (payload.toolConfig?.functionCallingConfig?.mode !== 'ANY') return payload;
+  return {
+    ...payload,
+    generationConfig: {
+      ...payload.generationConfig,
+      thinkingConfig: { thinkingBudget: 0 },
+    },
+  };
+};
+
+export const normalizeGeminiGenerateContentEmptyToolsToolChoice = (
+  payload: GeminiGenerateContentPayloadEx,
+  flags: readonly FlagId[],
+): GeminiGenerateContentPayloadEx => {
+  if (!hasFlag(flags, 'empty-tools-tool-choice-none')) return payload;
+  if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
+  return {
+    ...payload,
+    toolConfig: {
+      ...payload.toolConfig,
+      functionCallingConfig: { mode: 'NONE' },
+    },
+  };
+};

@@ -38,7 +38,7 @@ import {
   type ProtocolStreamEvent,
 } from '@floway-dev/upstream';
 
-describe('egress metering stage', () => {
+describe('target metering stage', () => {
   it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], leaves dialStartedAt for failover, and feeds dump', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();

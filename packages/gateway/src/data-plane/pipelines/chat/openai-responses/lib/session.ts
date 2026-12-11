@@ -219,7 +219,7 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
             await committer.commitNormalTerminal(event.response);
             sawTerminal = true;
             yield ok(emitCompletedResource({ ...event, response: withResponseId(event.response) }));
-            // Keep draining `reader` to native `{ done: true }` so egress metering
+            // Keep draining `reader` to native `{ done: true }` so target metering
             // and performance settle cleanly before host teardown.
             continue;
           }

@@ -9,8 +9,8 @@ import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic
 import type { AliasRules } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeAnthropicMessagesEgressStage = defineStep({
-  name: 'gateway:anthropic-messages:shape-egress',
+export const shapeAnthropicMessagesTargetStage = defineStep({
+  name: 'gateway:anthropic-messages:shape-target',
   request: {
     needs: {
       model: required<UpstreamModel>(),

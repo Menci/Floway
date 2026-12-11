@@ -17,7 +17,7 @@ export interface StreamCollector<TEvent, TResult, TError = RenderedHttpError> {
 }
 
 // Reads a Stream incrementally, drains remaining frames on error so
-// egress metering/performance settle before teardown abort, discards any
+// target metering/performance settle before teardown abort, discards any
 // remaining source tail on early terminal completion via `reader.discard()`,
 // and lets live stream panics propagate directly as stage panics.
 export const collectStream = async <TEvent, TResult, TError = RenderedHttpError>(
@@ -32,7 +32,7 @@ export const collectStream = async <TEvent, TResult, TError = RenderedHttpError>
     for await (const item of reader) {
       if (!item.ok) {
         while (!(await reader.next()).done) {
-          // Drain past terminal Err to native EOF so egress settles synchronously.
+          // Drain past terminal Err to native EOF so target settles synchronously.
         }
         return err(collectedError ?? onStreamError(item.error));
       }

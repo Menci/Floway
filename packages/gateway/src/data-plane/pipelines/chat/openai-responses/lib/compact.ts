@@ -5,7 +5,7 @@ import {
   normalizeAssistantInputText,
 } from './items.ts';
 import { completeUsage } from './response-resource.ts';
-import { openaiResponsesTarget } from './shape.ts';
+import { openaiResponsesTargetPicker } from './shape.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
@@ -184,7 +184,7 @@ export const completeOpenAIResponsesCompaction = (
 const streamErrorMessage = (error: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>): string =>
   'message' in error ? error.message : error.error.message;
 
-// Drains a Stream to native `{ done: true }` so egress metering and
+// Drains a Stream to native `{ done: true }` so target metering and
 // performance settle cleanly before returning the collected OpenAI Responses result.
 const collectOpenAIResponsesStreamToResult = async (
   scope: Pick<Scope, 'open'>,
@@ -480,9 +480,9 @@ export const runDecryptCompactionOutput = async <
 
 export const lowerCompactInputShims = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: { readonly enabledFlags: readonly FlagId[]; readonly endpoints: Parameters<typeof openaiResponsesTarget.pick>[0] },
+  model: { readonly enabledFlags: readonly FlagId[]; readonly endpoints: Parameters<typeof openaiResponsesTargetPicker.pick>[0] },
 ): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> } => {
-  const targetApi = openaiResponsesTarget.pick(model.endpoints);
+  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
   let input = normalizeAssistantInputText(payload.input);
 
   if (

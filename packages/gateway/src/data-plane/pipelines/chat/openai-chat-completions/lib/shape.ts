@@ -12,14 +12,14 @@ import {
   type FlagId,
 } from '@floway-dev/upstream';
 
-export const openaiChatCompletionsTarget = chatTargetPicker([
+export const openaiChatCompletionsTargetPicker = chatTargetPicker([
   'openaiChatCompletions',
   'anthropicMessages',
   'openaiResponses',
   'geminiGenerateContent',
 ]);
 
-// ── Egress request shaping (shared by native and translated requests) ─────────
+// ── Target request shaping (shared by native and translated requests) ─────────
 
 const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx): boolean => {
   const toolChoice = payload.tool_choice;
@@ -28,7 +28,7 @@ const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx): boolean =
   return true;
 };
 
-export const shapeOpenAIChatCompletionsEgressPayload = (
+export const shapeOpenAIChatCompletionsTargetPayload = (
   sourcePayload: OpenAIChatCompletionsPayloadEx,
   flags: readonly FlagId[],
 ): OpenAIChatCompletionsPayloadEx => {
@@ -59,7 +59,7 @@ export const shapeOpenAIChatCompletionsEgressPayload = (
   return next;
 };
 
-// ── Egress role compatibility & vendor dialect normalizers ────────────────────
+// ── Target role compatibility & vendor dialect normalizers ────────────────────
 
 export const applyOpenAIChatRoleCompatibility = (
   payload: OpenAIChatCompletionsPayloadEx,

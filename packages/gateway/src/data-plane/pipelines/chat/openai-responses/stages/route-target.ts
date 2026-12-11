@@ -4,7 +4,7 @@ import {
   executePairwiseTranslation,
 } from '../../common/index.ts';
 import { openaiResponsesInputError } from '../lib/encode-http.ts';
-import { openaiResponsesTarget } from '../lib/shape.ts';
+import { openaiResponsesTargetPicker } from '../lib/shape.ts';
 import {
   defineBranch,
   required,
@@ -68,7 +68,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'openaiResponses') {
       return await scope.to.self(req);
     }

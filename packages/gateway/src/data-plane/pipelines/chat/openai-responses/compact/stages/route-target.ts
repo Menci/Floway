@@ -6,7 +6,7 @@ import {
   runSimulatedCompaction,
   toCompactErrorOutcome,
 } from '../../lib/compact.ts';
-import { openaiResponsesTarget } from '../../lib/shape.ts';
+import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import {
   defineBranch,
   ok,
@@ -58,7 +58,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     }
 
     const normalizedPayload = prepared.payload;
-    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     const flagOn = hasFlag(req.model, 'openai-responses-compact-shim');
     const decryptFlagOn = hasFlag(req.model, 'openai-responses-compact-decrypt');
     const structurallyRequired = targetApi !== 'openaiResponses';

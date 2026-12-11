@@ -1,6 +1,6 @@
 import { parseGeminiGenerateContentCountTokensHttpStage } from './stages/parse-http.ts';
 import {
-  geminiGenerateContentCountTokensTarget,
+  geminiGenerateContentCountTokensTargetPicker,
   routeGeminiGenerateContentCountTokensTargetStage,
 } from './stages/route-target.ts';
 import {
@@ -13,10 +13,10 @@ import {
   runFailoverStage,
 } from '../../../common/index.ts';
 import {
-  CHAT_EGRESS_REQUEST,
+  CHAT_TARGET_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
-  type ChatCountTokensEgressPipelines,
+  type ChatCountTokensTargetPipelines,
 } from '../../common/index.ts';
 import {
   projectGeminiGenerateContentAffinityIngress,
@@ -28,7 +28,7 @@ import {
   geminiGenerateContentRpcErrorPayload,
   geminiGenerateContentUnsupportedModelError,
 } from '../lib/encode-http.ts';
-import { shapeGeminiGenerateContentEgressStage } from '../stages/shape-egress.ts';
+import { shapeGeminiGenerateContentTargetStage } from '../stages/shape-target.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -40,23 +40,23 @@ const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStag
   ),
 });
 
-export const createGeminiGenerateContentCountTokensEgress = () =>
+export const createGeminiGenerateContentCountTokensTarget = () =>
   compose({
-    name: 'gateway:gemini-generate-content-count-tokens:egress',
+    name: 'gateway:gemini-generate-content-count-tokens:target',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
-    request: CHAT_EGRESS_REQUEST,
+    request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('geminiGenerateContentCountTokens', {
         operation: 'chat',
       }),
-      shapeGeminiGenerateContentEgressStage,
+      shapeGeminiGenerateContentTargetStage,
       createDispatchUpstreamStage('geminiGenerateContentCountTokens'),
     ],
   });
 
 export const createGeminiGenerateContentCountTokensPipeline = (
-  countTokensEgresses: ChatCountTokensEgressPipelines,
+  countTokensTargets: ChatCountTokensTargetPipelines,
 ) =>
   compose({
     name: 'gateway:gemini-generate-content-count-tokens',
@@ -72,7 +72,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (
       encodeGeminiGenerateContentCountTokensHttpStage,
       createResolveCandidatesStage({
         kind: 'chat',
-        supports: candidate => geminiGenerateContentCountTokensTarget.canServe(candidate.model.endpoints),
+        supports: candidate => geminiGenerateContentCountTokensTargetPicker.canServe(candidate.model.endpoints),
         missingModelError: geminiGenerateContentMissingModelError,
         unsupportedModelError: geminiGenerateContentUnsupportedModelError('countTokens'),
       }),
@@ -85,8 +85,8 @@ export const createGeminiGenerateContentCountTokensPipeline = (
         project: projectGeminiGenerateContentAffinityIngress,
       }),
       routeGeminiGenerateContentCountTokensTargetStage.to({
-        self: countTokensEgresses.geminiGenerateContent,
-        anthropicMessages: countTokensEgresses.anthropicMessages,
+        self: countTokensTargets.geminiGenerateContent,
+        anthropicMessages: countTokensTargets.anthropicMessages,
       }),
     ],
   });

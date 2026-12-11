@@ -5,7 +5,7 @@ import {
   normalizeVendorMistralOutbound,
   normalizeVendorQwenOutbound,
   rewriteDeepSeekInboundDeltas,
-  shapeOpenAIChatCompletionsEgressPayload,
+  shapeOpenAIChatCompletionsTargetPayload,
 } from '../lib/shape.ts';
 import {
   carryResources,
@@ -30,8 +30,8 @@ import {
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
-export const shapeOpenAIChatCompletionsEgressStage = defineStep({
-  name: 'gateway:openai-chat-completions:shape-egress',
+export const shapeOpenAIChatCompletionsTargetStage = defineStep({
+  name: 'gateway:openai-chat-completions:shape-target',
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -52,7 +52,7 @@ export const shapeOpenAIChatCompletionsEgressStage = defineStep({
   },
   execute: async (req, scope) => {
     const flags = req.model.enabledFlags;
-    let payload = shapeOpenAIChatCompletionsEgressPayload(req.payload, flags);
+    let payload = shapeOpenAIChatCompletionsTargetPayload(req.payload, flags);
     payload = applyOpenAIChatRoleCompatibility(payload, flags);
     if (req.aliasRules !== undefined) {
       payload = applyRulesToOpenAIChatCompletions(payload, req.aliasRules);

@@ -20,7 +20,7 @@ import {
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
-// Runs in egress below metering and above `shape-egress` so billing,
+// Runs in target below metering and above `shape-target` so billing,
 // translation, and client egress all observe canonical OpenAI usage chunks.
 export const normalizeOpenAIChatCompletionsUsageStage = defineStep({
   name: 'gateway:openai-chat-completions:normalize-usage',

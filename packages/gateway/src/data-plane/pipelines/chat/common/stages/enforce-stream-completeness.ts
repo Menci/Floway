@@ -23,7 +23,7 @@ export interface StreamCompletenessTracker<TEvent> {
   isComplete(): boolean;
 }
 
-// Mounted inside egress below metering for protocols whose completion is
+// Mounted inside target below metering for protocols whose completion is
 // signalled by in-stream terminal or wire-error events (Anthropic Messages,
 // Gemini GenerateContent, OpenAI Responses).
 export const createEnforceStreamCompletenessStage = <Op extends ProtocolStreamOp>(

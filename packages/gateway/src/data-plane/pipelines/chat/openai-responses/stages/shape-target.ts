@@ -13,8 +13,8 @@ import type { AliasRules } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeOpenAIResponsesEgressStage = defineStep({
-  name: 'gateway:openai-responses:shape-egress',
+export const shapeOpenAIResponsesTargetStage = defineStep({
+  name: 'gateway:openai-responses:shape-target',
   request: {
     needs: {
       model: required<UpstreamModel>(),

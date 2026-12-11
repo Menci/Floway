@@ -6,7 +6,7 @@ import {
   runSimulatedCompaction,
   syntheticStreamFromResult,
 } from '../lib/compact.ts';
-import { openaiResponsesTarget } from '../lib/shape.ts';
+import { openaiResponsesTargetPicker } from '../lib/shape.ts';
 import {
   carryResources,
   defineStep,
@@ -53,7 +53,7 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
       return await scope.next(expandedReq);
     }
 
-    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     const flagOn = hasFlag(req.model, 'openai-responses-compact-shim');
     const decryptFlagOn = hasFlag(req.model, 'openai-responses-compact-decrypt');
     const structurallyRequired = targetApi !== 'openaiResponses';

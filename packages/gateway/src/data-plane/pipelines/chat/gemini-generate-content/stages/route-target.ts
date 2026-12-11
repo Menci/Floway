@@ -4,7 +4,7 @@ import {
   executePairwiseTranslation,
 } from '../../common/index.ts';
 import { geminiGenerateContentInputError } from '../lib/encode-http.ts';
-import { geminiGenerateContentGenerateTarget } from '../lib/shape.ts';
+import { geminiGenerateContentGenerateTargetPicker } from '../lib/shape.ts';
 import {
   defineBranch,
   required,
@@ -70,7 +70,7 @@ export const routeGeminiGenerateContentTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = geminiGenerateContentGenerateTarget.pick(req.model.endpoints);
+    const targetApi = geminiGenerateContentGenerateTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'geminiGenerateContent') {
       return await scope.to.self(req);
     }

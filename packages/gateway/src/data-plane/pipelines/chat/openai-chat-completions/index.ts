@@ -8,13 +8,13 @@ import {
   openaiChatCompletionsRoutingUnavailableError,
   openaiChatCompletionsUnsupportedModelError,
 } from './lib/encode-http.ts';
-import { openaiChatCompletionsTarget } from './lib/shape.ts';
+import { openaiChatCompletionsTargetPicker } from './lib/shape.ts';
 import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAIChatCompletionsHttpStage } from './stages/encode-http.ts';
 import { normalizeOpenAIChatCompletionsUsageStage } from './stages/normalize-usage.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
-import { shapeOpenAIChatCompletionsEgressStage } from './stages/shape-egress.ts';
+import { shapeOpenAIChatCompletionsTargetStage } from './stages/shape-target.ts';
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
   createDispatchUpstreamStage,
@@ -26,24 +26,24 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  CHAT_EGRESS_REQUEST,
+  CHAT_TARGET_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isOpenAIChatCompletionsFirstOutputToken,
-  type ChatEgressPipelines,
+  type ChatTargetPipelines,
 } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-export const createOpenAIChatCompletionsEgress = () =>
+export const createOpenAIChatCompletionsTarget = () =>
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
   // `decodeOpenAIChatCompletionsStream`.
   compose({
-    name: 'gateway:openai-chat-completions:egress',
+    name: 'gateway:openai-chat-completions:target',
     spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
-    request: CHAT_EGRESS_REQUEST,
+    request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('openaiChatCompletions', {
@@ -53,12 +53,12 @@ export const createOpenAIChatCompletionsEgress = () =>
         usage: openaiChatCompletionsUsageOptions,
       }),
       normalizeOpenAIChatCompletionsUsageStage,
-      shapeOpenAIChatCompletionsEgressStage,
+      shapeOpenAIChatCompletionsTargetStage,
       createDispatchUpstreamStage('openaiChatCompletions'),
     ],
   });
 
-export const buildOpenAIChatCompletionsEntries = (egresses: ChatEgressPipelines) => ({
+export const buildOpenAIChatCompletionsEntries = (targets: ChatTargetPipelines) => ({
   generate: compile(compose({
     name: 'gateway:openai-chat-completions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
@@ -69,7 +69,7 @@ export const buildOpenAIChatCompletionsEntries = (egresses: ChatEgressPipelines)
       encodeOpenAIChatCompletionsHttpStage,
       createResolveCandidatesStage({
         kind: 'chat',
-        supports: candidate => openaiChatCompletionsTarget.canServe(candidate.model.endpoints),
+        supports: candidate => openaiChatCompletionsTargetPicker.canServe(candidate.model.endpoints),
         missingModelError: openaiChatCompletionsMissingModelError,
         unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
       }),
@@ -83,10 +83,10 @@ export const buildOpenAIChatCompletionsEntries = (egresses: ChatEgressPipelines)
       }),
       stampOpenAIChatCompletionsAffinityEgressStage,
       routeOpenAIChatCompletionsTargetStage.to({
-        self: egresses.openaiChatCompletions,
-        anthropicMessages: egresses.anthropicMessages,
-        openaiResponses: egresses.openaiResponses,
-        geminiGenerateContent: egresses.geminiGenerateContent,
+        self: targets.openaiChatCompletions,
+        anthropicMessages: targets.anthropicMessages,
+        openaiResponses: targets.openaiResponses,
+        geminiGenerateContent: targets.geminiGenerateContent,
       }),
     ],
   })),

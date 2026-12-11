@@ -9,7 +9,7 @@ import {
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
 } from './lib/encode-http.ts';
-import { geminiGenerateContentGenerateTarget } from './lib/shape.ts';
+import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import {
   createGeminiGenerateContentStreamCompletenessTracker,
   geminiGenerateContentUsageOptions,
@@ -18,7 +18,7 @@ import { encodeGeminiGenerateContentHttpStage } from './stages/encode-http.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
-import { shapeGeminiGenerateContentEgressStage } from './stages/shape-egress.ts';
+import { shapeGeminiGenerateContentTargetStage } from './stages/shape-target.ts';
 import { shapeGeminiGenerateContentTranslatedStage } from './stages/shape-translated.ts';
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
@@ -31,13 +31,13 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  CHAT_EGRESS_REQUEST,
+  CHAT_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isGeminiGenerateContentFirstOutputToken,
-  type ChatCountTokensEgressPipelines,
-  type ChatEgressPipelines,
+  type ChatCountTokensTargetPipelines,
+  type ChatTargetPipelines,
 } from '../common/index.ts';
 import { compile, compose, required } from '@floway-dev/pipeline';
 import {
@@ -46,13 +46,13 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-export { createGeminiGenerateContentCountTokensEgress } from './count-tokens/index.ts';
+export { createGeminiGenerateContentCountTokensTarget } from './count-tokens/index.ts';
 
-export const createGeminiGenerateContentEgress = () =>
+export const createGeminiGenerateContentTarget = () =>
   compose({
-    name: 'gateway:gemini-generate-content:egress',
+    name: 'gateway:gemini-generate-content:target',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
-    request: CHAT_EGRESS_REQUEST,
+    request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('geminiGenerateContent', {
@@ -61,7 +61,7 @@ export const createGeminiGenerateContentEgress = () =>
         isInBandError: isGeminiGenerateContentErrorEvent,
         usage: geminiGenerateContentUsageOptions,
       }),
-      shapeGeminiGenerateContentEgressStage,
+      shapeGeminiGenerateContentTargetStage,
       createEnforceStreamCompletenessStage('geminiGenerateContent', {
         missingTerminalMessage: GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
         createTracker: createGeminiGenerateContentStreamCompletenessTracker,
@@ -71,8 +71,8 @@ export const createGeminiGenerateContentEgress = () =>
   });
 
 export const buildGeminiGenerateContentEntries = (
-  egresses: ChatEgressPipelines,
-  countTokensEgresses: ChatCountTokensEgressPipelines,
+  targets: ChatTargetPipelines,
+  countTokensTargets: ChatCountTokensTargetPipelines,
 ) => {
   const generatePipeline = compose({
     name: 'gateway:gemini-generate-content',
@@ -89,7 +89,7 @@ export const buildGeminiGenerateContentEntries = (
       encodeGeminiGenerateContentHttpStage,
       createResolveCandidatesStage({
         kind: 'chat',
-        supports: candidate => geminiGenerateContentGenerateTarget.canServe(candidate.model.endpoints),
+        supports: candidate => geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints),
         missingModelError: geminiGenerateContentMissingModelError,
         unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
       }),
@@ -104,15 +104,15 @@ export const buildGeminiGenerateContentEntries = (
       stampGeminiGenerateContentAffinityEgressStage,
       shapeGeminiGenerateContentTranslatedStage,
       routeGeminiGenerateContentTargetStage.to({
-        self: egresses.geminiGenerateContent,
-        openaiChatCompletions: egresses.openaiChatCompletions,
-        anthropicMessages: egresses.anthropicMessages,
-        openaiResponses: egresses.openaiResponses,
+        self: targets.geminiGenerateContent,
+        openaiChatCompletions: targets.openaiChatCompletions,
+        anthropicMessages: targets.anthropicMessages,
+        openaiResponses: targets.openaiResponses,
       }),
     ],
   });
 
-  const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline(countTokensEgresses);
+  const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline(countTokensTargets);
 
   return {
     action: compile(compose({

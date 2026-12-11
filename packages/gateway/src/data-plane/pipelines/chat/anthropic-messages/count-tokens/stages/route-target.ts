@@ -33,7 +33,7 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const anthropicMessagesCountTokensTarget = chatTargetPicker([
+export const anthropicMessagesCountTokensTargetPicker = chatTargetPicker([
   'anthropicMessages',
   'geminiGenerateContent',
 ]);
@@ -68,7 +68,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const targetApi = anthropicMessagesCountTokensTarget.pick(req.model.endpoints);
+    const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.model.endpoints);
 
     let payload = req.payload;
     if (shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
