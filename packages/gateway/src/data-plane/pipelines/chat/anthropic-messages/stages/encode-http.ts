@@ -1,15 +1,7 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
-  jsonHttpBody,
-  jsonResponseHeaders,
-  sseHttpBody,
-  sseResponseHeaders,
-  operationStreamErrorToError,
-  wrapSseStream,
-  type GatewayServices,
-} from '../../../common/index.ts';
-import {
-  collectStream,
+  createEncodeDualModeChatHttpStage,
   type StreamCollector,
 } from '../../common/index.ts';
 import {
@@ -17,13 +9,7 @@ import {
   internalAnthropicMessagesErrorPayload,
   renderAnthropicMessagesError,
 } from '../lib/encode-http.ts';
-import {
-  defineStep,
-  ok,
-  required,
-  service,
-  type Result,
-} from '@floway-dev/pipeline';
+import { ok } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   anthropicMessagesProtocolFrameToSSEFrame,
@@ -37,13 +23,7 @@ import {
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
-import type {
-  HttpResponseBody,
-  HttpResponseHead,
-  HttpTransportFailure,
-  ProtocolOperationError,
-  ProtocolResponse,
-} from '@floway-dev/upstream';
+import type { HttpResponseHead } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
 
@@ -108,103 +88,31 @@ const createAnthropicMessagesCollector = (
   };
 };
 
-export const encodeAnthropicMessagesHttpStage = defineStep({
+export const encodeAnthropicMessagesHttpStage = createEncodeDualModeChatHttpStage('anthropicMessages', {
   name: 'gateway:anthropic-messages:encode-http',
-  services: service<GatewayServices>(),
-  request: {
-    needs: { stream: required<boolean>() },
-    consumes: ['stream'],
-  },
-  response: {
-    needs: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    },
-    consumes: ['response', 'outbound.http.head'],
-    provides: {
-      'inbound.http.head': required<HttpResponseHead>(),
-      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
-    },
-  },
-  execute: async (req, scope) => {
-    const { stream: wantsStream, ...nextReq } = req;
-    const res = await scope.next(nextReq);
-    const { response, 'outbound.http.head': headResult, ...restRes } = res;
-
-    if (!response.ok) {
-      const rendered = renderAnthropicMessagesError(headResult, response.error);
-      return {
-        ...restRes,
-        'inbound.http.head': rendered.head,
-        'inbound.http.body': rendered.body,
-      };
-    }
-
-    if (!headResult.ok) {
-      throw new Error('gateway:anthropic-messages:encode-http: successful response arrived without outbound.http.head');
-    }
-
-    const upstreamHead = headResult.value;
-    const stream = response.value;
-
-    if (!wantsStream) {
-      const collected = await collectStream(
-        scope,
-        stream,
-        createAnthropicMessagesCollector(upstreamHead, scope.services.dump),
-        streamError => {
-          const cause = operationStreamErrorToError(streamError);
-          scope.services.dump?.failed(cause);
-          return renderAnthropicMessagesError(
-            ok({ status: 502, headers: [] }),
-            { kind: 'protocol', error: internalAnthropicMessagesErrorPayload(toInternalDebugError(cause)) },
-          );
-        },
-      );
-      if (!collected.ok) {
-        return {
-          ...restRes,
-          'inbound.http.head': collected.error.head,
-          'inbound.http.body': collected.error.body,
-        };
+  renderError: renderAnthropicMessagesError,
+  createCollector: createAnthropicMessagesCollector,
+  renderStreamError: cause => renderAnthropicMessagesError(
+    ok({ status: 502, headers: [] }),
+    { kind: 'protocol', error: internalAnthropicMessagesErrorPayload(toInternalDebugError(cause)) },
+  ),
+  createSseHandlers: () => ({
+    keepAliveFrame: KEEP_ALIVE_FRAME,
+    panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
+    onEvent: (event, producer) => {
+      const frame = eventFrame(event);
+      producer.services.dump?.frame(frame);
+      if (event.type === 'error') {
+        producer.services.dump?.failed('Upstream SSE reported an error');
       }
-      return {
-        ...restRes,
-        'inbound.http.head': {
-          status: upstreamHead.status,
-          headers: jsonResponseHeaders(upstreamHead),
-        },
-        'inbound.http.body': jsonHttpBody(collected.value),
-      };
-    }
-
-    const sseStream = wrapSseStream(scope, stream, () => ({
-      keepAliveFrame: KEEP_ALIVE_FRAME,
-      panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
-      onEvent: (event, producer) => {
-        const frame = eventFrame(event);
-        producer.services.dump?.frame(frame);
-        if (event.type === 'error') {
-          producer.services.dump?.failed('Upstream SSE reported an error');
-        }
-        const sse = anthropicMessagesProtocolFrameToSSEFrame(frame);
-        return sse === null ? [] : [sse];
-      },
-      onStreamError: (streamError, producer) => [
-        encodeAnthropicSseFailure(streamError, frame => producer.services.dump?.frame(frame)),
-      ],
-      onPanic: (panic, producer) => [
-        encodeAnthropicSseFailure(panic, frame => producer.services.dump?.frame(frame)),
-      ],
-    }));
-
-    return {
-      ...restRes,
-      'inbound.http.head': {
-        status: upstreamHead.status,
-        headers: sseResponseHeaders(upstreamHead),
-      },
-      'inbound.http.body': sseHttpBody(sseStream),
-    };
-  },
+      const sse = anthropicMessagesProtocolFrameToSSEFrame(frame);
+      return sse === null ? [] : [sse];
+    },
+    onStreamError: (streamError, producer) => [
+      encodeAnthropicSseFailure(streamError, frame => producer.services.dump?.frame(frame)),
+    ],
+    onPanic: (panic, producer) => [
+      encodeAnthropicSseFailure(panic, frame => producer.services.dump?.frame(frame)),
+    ],
+  }),
 });

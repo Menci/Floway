@@ -40,6 +40,7 @@ export {
   type ChatTargetPipeline,
   type ChatTargetPipelines,
 } from './target.ts';
+export { createEncodeDualModeChatHttpStage } from './stages/encode-http.ts';
 export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,

@@ -8,24 +8,25 @@ export const forceOpenAICompletionsStreamUsageStage = defineStep({
   name: 'gateway:openai-completions:force-stream-usage',
   request: {
     needs: {
+      stream: required<boolean>(),
+      includeUsage: required<boolean>(),
       payload: required<OpenAICompletionsPayload>(),
     },
+    consumes: ['stream', 'includeUsage'],
     provides: {
       payload: required<OpenAICompletionsPayload>(),
     },
   },
   execute: async (req, scope) => {
-    if (req.payload.stream !== true) {
-      return await scope.next(req);
+    const { stream, includeUsage, ...rest } = req;
+    if (!stream || includeUsage) {
+      return await scope.next(rest);
     }
-    const streamOptions = req.payload.stream_options as Record<string, unknown> | null | undefined;
-    if (streamOptions?.include_usage === true) {
-      return await scope.next(req);
-    }
+    const streamOptions = rest.payload.stream_options as Record<string, unknown> | null | undefined;
     return await scope.next({
-      ...req,
+      ...rest,
       payload: {
-        ...req.payload,
+        ...rest.payload,
         stream_options: { ...(streamOptions ?? {}), include_usage: true },
       },
     });

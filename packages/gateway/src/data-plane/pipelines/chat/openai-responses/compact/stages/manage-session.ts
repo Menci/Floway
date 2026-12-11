@@ -1,8 +1,10 @@
 import type { GatewayServices } from '../../../../common/index.ts';
+import { completeOpenAIResponsesCompaction } from '../../lib/compact.ts';
 import { createOpenAIResponsesResponseId } from '../../lib/items.ts';
 import {
   persistCompactionOutput,
   resolveSessionInput,
+  sessionErrorToOperationResponse,
 } from '../../lib/session.ts';
 import { defineStep, ok, required, service, type Result } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -40,7 +42,7 @@ export const manageOpenAIResponsesCompactSessionStage = defineStep({
     const originalPayload = req.payload;
     const resolved = await resolveSessionInput(originalPayload, scope.services);
     if (!resolved.ok) {
-      return resolved.outcome;
+      return sessionErrorToOperationResponse(resolved.error);
     }
 
     const res = await scope.next({
@@ -54,9 +56,16 @@ export const manageOpenAIResponsesCompactSessionStage = defineStep({
       res.response.value,
       createOpenAIResponsesResponseId(),
     );
+    if ('status' in persisted && persisted.status === 'failed') {
+      scope.services.dump?.failed('compact envelope status=failed');
+    }
+    const completed = completeOpenAIResponsesCompaction(
+      persisted,
+      Math.floor(scope.services.startedAt / 1000),
+    );
     return {
       ...res,
-      response: ok(persisted),
+      response: ok(completed),
     };
   },
 });

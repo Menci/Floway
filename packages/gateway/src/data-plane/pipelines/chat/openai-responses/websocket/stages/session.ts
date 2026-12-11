@@ -20,6 +20,9 @@ import {
   type OpenAIResponsesWebSocketTurnPipeline,
 } from '../lib/turn.ts';
 
+// Owns strictly WebSocket connection multiplexing, `response.interrupt`
+// routing, and per-turn framing; payload canonicalization, session storage,
+// and target routing stay shared with HTTP in `../../lib/` and `turnPipeline`.
 export const createOpenAIResponsesWebSocketSessionStage = (
   turnPipeline: OpenAIResponsesWebSocketTurnPipeline,
 ) => createWebSocketSessionStage<GatewayWebSocketServices>({

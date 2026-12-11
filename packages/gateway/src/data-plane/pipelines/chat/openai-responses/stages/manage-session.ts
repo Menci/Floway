@@ -2,6 +2,7 @@ import type { GatewayServices } from '../../../common/index.ts';
 import { createOpenAIResponsesResponseId } from '../lib/items.ts';
 import {
   resolveSessionInput,
+  sessionErrorToOperationResponse,
   wrapOpenAIResponsesSessionOutputStream,
 } from '../lib/session.ts';
 import {
@@ -47,7 +48,7 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
     const originalPayload = req.payload;
     const resolved = await resolveSessionInput(originalPayload, scope.services);
     if (!resolved.ok) {
-      return resolved.outcome;
+      return sessionErrorToOperationResponse(resolved.error);
     }
 
     const res = await scope.next({

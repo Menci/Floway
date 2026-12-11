@@ -83,6 +83,7 @@ export interface InboundWebSocketResponse {
 
 export interface GatewayRequest extends InboundHttpRequest {
   stream: boolean;
+  includeUsage: boolean;
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
   upstream: UpstreamSnapshot;

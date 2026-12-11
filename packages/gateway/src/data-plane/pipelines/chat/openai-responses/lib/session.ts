@@ -2,18 +2,19 @@ import {
   hashOpenAIResponsesItem,
   openaiResponsesItemId,
 } from './items.ts';
-import { completeOpenAIResponsesEventResource } from './response-resource.ts';
+import {
+  completeOpenAIResponsesEventResource,
+  type ResponseResourceSources,
+} from './response-resource.ts';
 import {
   createOpenAIResponsesHttpStore,
   expandPreviousResponseId,
   hydrateOpenAIResponsesPayload,
-  itemNotFoundError,
-  previousResponseNotFoundError,
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWebSocketSession,
 } from './session-store.ts';
 import type { StoredOpenAIResponsesItem } from '../../../../../repo/types.ts';
-import type { GatewayServices } from '../../../common/index.ts';
+import { protocolErrorResponse, type GatewayServices } from '../../../common/index.ts';
 import {
   ok,
   transformStream,
@@ -21,15 +22,63 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
+import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
+  type ClientOpenAIResponsesStreamEvent,
   type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { OperationStreamError } from '@floway-dev/upstream';
+import type { OperationErrorResponse, OperationStreamError } from '@floway-dev/upstream';
+
+export type OpenAIResponsesSessionError =
+  | { readonly kind: 'previous_response_not_found'; readonly previousResponseId: string }
+  | { readonly kind: 'item_not_found'; readonly itemId: string };
+
+export interface DescribedSessionError {
+  readonly status: 400 | 404;
+  readonly error: OpenAIErrorBody['error'];
+}
+
+// Structured domain error descriptors matching OpenAI Responses wire status and
+// error fields byte-for-byte so HTTP and WebSocket render from one source.
+// - https://github.com/cline/cline/issues/9399
+// - https://github.com/microsoft/semantic-kernel/issues/13128
+// - https://github.com/router-for-me/CLIProxyAPI/issues/999
+// - https://github.com/openai/openai-agents-python/issues/2020
+export const describeOpenAIResponsesSessionError = (
+  error: OpenAIResponsesSessionError,
+): DescribedSessionError => (
+  error.kind === 'previous_response_not_found'
+    ? {
+        status: 400,
+        error: {
+          message: `Previous response with id '${error.previousResponseId}' not found.`,
+          type: 'invalid_request_error',
+          param: 'previous_response_id',
+          code: 'previous_response_not_found',
+        },
+      }
+    : {
+        status: 404,
+        error: {
+          message: `Item with id '${error.itemId}' not found.`,
+          type: 'invalid_request_error',
+          param: 'input',
+          code: null,
+        },
+      }
+);
+
+export const sessionErrorToOperationResponse = (
+  error: OpenAIResponsesSessionError,
+): OperationErrorResponse<OpenAIErrorBody> => {
+  const described = describeOpenAIResponsesSessionError(error);
+  return protocolErrorResponse(described.status, { error: described.error });
+};
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -58,7 +107,16 @@ export const resolveSessionInput = async <
   originalPayload: TPayload,
   services: GatewayServices,
   wsSession?: OpenAIResponsesWebSocketSession,
-) => {
+): Promise<
+  | {
+    readonly ok: true;
+    readonly session: {
+      readonly store: OpenAIResponsesStatefulStore;
+      readonly hydratedPayload: TPayload;
+    };
+  }
+  | { readonly ok: false; readonly error: OpenAIResponsesSessionError }
+> => {
   const store = wsSession !== undefined
     ? wsSession.createStore(
         services.gatewayRepo,
@@ -76,14 +134,20 @@ export const resolveSessionInput = async <
   const expanded = await expandPreviousResponseId(originalPayload, store);
   if (!expanded.ok) {
     services.dump?.error('gateway');
-    return { ok: false as const, outcome: previousResponseNotFoundError(expanded.previousResponseId) };
+    return {
+      ok: false,
+      error: { kind: 'previous_response_not_found', previousResponseId: expanded.previousResponseId },
+    };
   }
 
   await store.loadInputItems(expanded.payload.input, originalPayload.input);
   const hydrated = hydrateOpenAIResponsesPayload(expanded.payload, store);
   if (!hydrated.ok) {
     services.dump?.error('gateway');
-    return { ok: false as const, outcome: itemNotFoundError(hydrated.itemId) };
+    return {
+      ok: false,
+      error: { kind: 'item_not_found', itemId: hydrated.itemId },
+    };
   }
 
   // Stage user-supplied items from the original payload (not the expanded
@@ -91,7 +155,7 @@ export const resolveSessionInput = async <
   await store.stageInputItems(originalPayload.input);
 
   return {
-    ok: true as const,
+    ok: true,
     session: {
       store,
       hydratedPayload: hydrated.payload,
@@ -154,6 +218,69 @@ export const createOpenAIResponsesTurnCommitter = (
   };
 };
 
+export type OpenAIResponsesTurnCommitter = ReturnType<typeof createOpenAIResponsesTurnCommitter>;
+
+// Single shared stream-event persistence and resource-completion transition
+// used by both HTTP (`wrapOpenAIResponsesSessionOutputStream`) and WebSocket
+// (`deliverWebSocketTurnStream`).
+export const applyOpenAIResponsesSessionEvent = async (
+  rawEvent: OpenAIResponsesStreamEventEx,
+  options: {
+    readonly committer: OpenAIResponsesTurnCommitter;
+    readonly responseId: string;
+    readonly resourceSources: ResponseResourceSources;
+  },
+): Promise<{
+  readonly event: ClientOpenAIResponsesStreamEvent;
+  readonly terminal: boolean;
+}> => {
+  const { committer, responseId, resourceSources } = options;
+  const complete = (event: OpenAIResponsesStreamEventEx): ClientOpenAIResponsesStreamEvent =>
+    completeOpenAIResponsesEventResource(event, resourceSources);
+  const withResponseId = (response: OpenAIResponsesResultEx): OpenAIResponsesResultEx => ({
+    ...response,
+    id: responseId,
+  });
+
+  if (
+    rawEvent.type === 'response.queued'
+    || rawEvent.type === 'response.created'
+    || rawEvent.type === 'response.in_progress'
+  ) {
+    return {
+      event: complete({ ...rawEvent, response: withResponseId(rawEvent.response) }),
+      terminal: false,
+    };
+  }
+
+  if (rawEvent.type === 'response.output_item.added') {
+    committer.observeOutputItemAdded(rawEvent.item);
+    return { event: rawEvent as ClientOpenAIResponsesStreamEvent, terminal: false };
+  }
+
+  if (rawEvent.type === 'response.output_item.done') {
+    await committer.persistOutputItemDone(rawEvent.item, rawEvent.output_index);
+    return { event: rawEvent as ClientOpenAIResponsesStreamEvent, terminal: false };
+  }
+
+  if (rawEvent.type === 'response.completed' || rawEvent.type === 'response.incomplete') {
+    await committer.commitNormalTerminal(rawEvent.response);
+    return {
+      event: complete({ ...rawEvent, response: withResponseId(rawEvent.response) }),
+      terminal: true,
+    };
+  }
+
+  if (rawEvent.type === 'response.failed') {
+    return {
+      event: complete({ ...rawEvent, response: withResponseId(rawEvent.response) }),
+      terminal: true,
+    };
+  }
+
+  return { event: rawEvent as ClientOpenAIResponsesStreamEvent, terminal: false };
+};
+
 export const wrapOpenAIResponsesSessionOutputStream = <S>(
   scope: StageScope<S>,
   source: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
@@ -165,7 +292,7 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
   const { store, responseId, originalRequest, createdAt } = options;
-  const resourceSources = {
+  const resourceSources: ResponseResourceSources = {
     request: originalRequest,
     createdAt,
     stored: store.writesState,
@@ -176,14 +303,6 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
       const committer = createOpenAIResponsesTurnCommitter(store, responseId);
       let sawTerminal = false;
 
-      const withResponseId = (response: OpenAIResponsesResultEx): OpenAIResponsesResultEx => ({
-        ...response,
-        id: responseId,
-      });
-
-      const emitCompletedResource = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx =>
-        completeOpenAIResponsesEventResource(event, resourceSources) as OpenAIResponsesStreamEventEx;
-
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -192,45 +311,15 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
           }
           if (sawTerminal) continue;
 
-          const event = item.value;
-
-          if (
-            event.type === 'response.queued'
-            || event.type === 'response.created'
-            || event.type === 'response.in_progress'
-          ) {
-            yield ok(emitCompletedResource({ ...event, response: withResponseId(event.response) }));
-            continue;
-          }
-
-          if (event.type === 'response.output_item.added') {
-            committer.observeOutputItemAdded(event.item);
-            yield item;
-            continue;
-          }
-
-          if (event.type === 'response.output_item.done') {
-            await committer.persistOutputItemDone(event.item, event.output_index);
-            yield item;
-            continue;
-          }
-
-          if (event.type === 'response.completed' || event.type === 'response.incomplete') {
-            await committer.commitNormalTerminal(event.response);
-            sawTerminal = true;
-            yield ok(emitCompletedResource({ ...event, response: withResponseId(event.response) }));
-            // Keep draining `reader` to native `{ done: true }` so target metering
-            // and performance settle cleanly before host teardown.
-            continue;
-          }
-
-          if (event.type === 'response.failed') {
-            sawTerminal = true;
-            yield ok(emitCompletedResource({ ...event, response: withResponseId(event.response) }));
-            continue;
-          }
-
-          yield item;
+          const applied = await applyOpenAIResponsesSessionEvent(item.value, {
+            committer,
+            responseId,
+            resourceSources,
+          });
+          if (applied.terminal) sawTerminal = true;
+          yield ok(applied.event as OpenAIResponsesStreamEventEx);
+          // Keep draining `reader` past terminal frames to native `{ done: true }`
+          // so target metering and performance settle cleanly before teardown.
         }
       } finally {
         reader.discard();

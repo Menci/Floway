@@ -1,4 +1,6 @@
 import { filterResponseHeaders, protocolErrorResponse } from './errors.ts';
+import { toInternalDebugError } from '../../../shared/internal-error.ts';
+import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import type { GatewayServices, InboundHttpResponse } from '../space.ts';
 import {
   err,
@@ -12,8 +14,10 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
+  eventFrame,
   isJsonMediaType,
   openaiErrorBody,
+  sseFrame,
   type BufferedHttpBody,
   type OpenAIErrorBody,
   type OpenAIErrorExtra,
@@ -62,6 +66,17 @@ export const wrapNonJsonApiError = (text: string, status: number): OpenAIErrorBo
     type: 'api_error',
   },
 });
+
+// The OpenAI SDK throws on a top-level error object, including in unnamed SSE data.
+// https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/core/streaming.ts#L56-L73
+export const encodeOpenAISseFailure = (
+  error: unknown,
+  dump: GatewayServices['dump'],
+): SseWritableFrame => {
+  const payload = openaiInternalErrorPayload(toInternalDebugError(error));
+  dump?.frame(eventFrame(payload));
+  return sseFrame(JSON.stringify(payload));
+};
 
 export const isAbortedOperationStreamError = (error: OperationStreamError): boolean =>
   error.kind === 'aborted'

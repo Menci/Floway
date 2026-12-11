@@ -16,13 +16,10 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
 } from '../../../../../repo/types.ts';
-import { protocolErrorResponse } from '../../../common/index.ts';
-import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import type { OperationErrorResponse } from '@floway-dev/upstream';
 
 interface OpenAIResponsesStatefulItemLookup {
   readonly apiKeyId: string;
@@ -432,37 +429,6 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
 };
 
 // OpenAI's verbatim previous_response_not_found envelope. Codex compares this
-// body byte-for-byte against upstream.
-// - https://github.com/cline/cline/issues/9399
-// - https://github.com/microsoft/semantic-kernel/issues/13128
-// - https://github.com/router-for-me/CLIProxyAPI/issues/999
-// - https://github.com/openai/openai-agents-python/issues/2020
-export const previousResponseNotFoundError = (previousResponseId: string): OperationErrorResponse<OpenAIErrorBody> =>
-  protocolErrorResponse(
-    400,
-    {
-      error: {
-        message: `Previous response with id '${previousResponseId}' not found.`,
-        type: 'invalid_request_error',
-        param: 'previous_response_id',
-        code: 'previous_response_not_found',
-      },
-    },
-  );
-
-export const itemNotFoundError = (itemId: string): OperationErrorResponse<OpenAIErrorBody> =>
-  protocolErrorResponse(
-    404,
-    {
-      error: {
-        message: `Item with id '${itemId}' not found.`,
-        type: 'invalid_request_error',
-        param: 'input',
-        code: null,
-      },
-    },
-  );
-
 export const expandPreviousResponseId = async <
   TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id'>,
 >(

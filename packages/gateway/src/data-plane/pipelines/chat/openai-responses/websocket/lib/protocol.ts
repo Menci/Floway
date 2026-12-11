@@ -1,9 +1,11 @@
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
-import type {
-  ClientOpenAIResponsesStreamEvent,
-  OpenAIResponsesErrorBody,
-  OpenAIResponsesRequestPayloadEx,
+import {
+  canonicalizeOpenAIResponsesPayload,
+  type CanonicalOpenAIResponsesPayload,
+  type ClientOpenAIResponsesStreamEvent,
+  type OpenAIResponsesErrorBody,
+  type OpenAIResponsesRequestPayloadEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { OperationError } from '@floway-dev/upstream';
 
@@ -22,28 +24,102 @@ export type OpenAIResponsesWebSocketClientEvent = Partial<OpenAIResponsesRequest
   [key: string]: unknown;
 };
 
-export class WebSocketClientMessageError extends Error {}
-
-export const parseClientJsonText = (text: string): unknown => {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch (cause) {
-    throw new WebSocketClientMessageError(
-      `WebSocket message must be valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
+export type ParsedWebSocketCreateFrame =
+  | {
+    readonly ok: true;
+    readonly eventId: string | undefined;
+    readonly modelId: string;
+    readonly payload: CanonicalOpenAIResponsesPayload;
   }
-};
+  | {
+    readonly ok: false;
+    readonly eventId: string | undefined;
+    readonly status: number;
+    readonly error: Record<string, unknown>;
+  };
 
-export const extractEventId = (parsed: unknown): string | undefined =>
+const extractEventId = (parsed: unknown): string | undefined =>
   parsed && typeof parsed === 'object' && typeof (parsed as { event_id?: unknown }).event_id === 'string'
     ? (parsed as { event_id: string }).event_id
     : undefined;
 
-export const validateClientMessage = (parsed: unknown): OpenAIResponsesWebSocketClientEvent => {
-  if (!parsed || typeof parsed !== 'object' || typeof (parsed as { type?: unknown }).type !== 'string') {
-    throw new WebSocketClientMessageError('WebSocket message must be a JSON object with a string type.');
+const extractCreatePayloadSource = (
+  message: OpenAIResponsesWebSocketClientEvent,
+): Record<string, unknown> => (
+  message.response && typeof message.response === 'object'
+    ? message.response
+    : Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'type' && key !== 'event_id'))
+);
+
+export const parseWebSocketCreateFrame = (text: string): ParsedWebSocketCreateFrame => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch (cause) {
+    return {
+      ok: false,
+      eventId: undefined,
+      status: 400,
+      error: {
+        type: 'invalid_request_error',
+        code: 'invalid_request_error',
+        message: `WebSocket message must be valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
+      },
+    };
   }
-  return parsed as OpenAIResponsesWebSocketClientEvent;
+
+  const eventId = extractEventId(parsed);
+  if (!parsed || typeof parsed !== 'object' || typeof (parsed as { type?: unknown }).type !== 'string') {
+    return {
+      ok: false,
+      eventId,
+      status: 400,
+      error: {
+        type: 'invalid_request_error',
+        code: 'invalid_request_error',
+        message: 'WebSocket message must be a JSON object with a string type.',
+      },
+    };
+  }
+
+  const message = parsed as OpenAIResponsesWebSocketClientEvent;
+  if (message.type !== 'response.create') {
+    return {
+      ok: false,
+      eventId,
+      status: 400,
+      error: {
+        type: 'invalid_request_error',
+        code: 'invalid_request_error',
+        message: `Unsupported WebSocket event type '${message.type}'.`,
+      },
+    };
+  }
+
+  const canonical = canonicalizeOpenAIResponsesPayload({
+    ...extractCreatePayloadSource(message),
+    stream: true,
+  });
+  if ('error' in canonical) {
+    return {
+      ok: false,
+      eventId,
+      status: 400,
+      error: {
+        type: 'invalid_request_error',
+        code: canonical.error.code ?? 'invalid_request_error',
+        message: canonical.error.message,
+        param: canonical.error.param,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    eventId,
+    modelId: canonical.model,
+    payload: canonical.payload,
+  };
 };
 
 export const parseInterruptControlMessage = (text: string): OpenAIResponsesWebSocketClientEvent | undefined => {
@@ -58,14 +134,6 @@ export const parseInterruptControlMessage = (text: string): OpenAIResponsesWebSo
     return undefined;
   }
 };
-
-export const extractCreatePayloadSource = (
-  message: OpenAIResponsesWebSocketClientEvent,
-): Record<string, unknown> => (
-  message.response && typeof message.response === 'object'
-    ? message.response
-    : Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'type' && key !== 'event_id'))
-);
 
 const errorPayloadFromBufferedBody = (body: BufferedHttpBody): unknown => {
   switch (body.kind) {

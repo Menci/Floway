@@ -20,6 +20,8 @@ export const parseOpenAICompletionsHttpStage = defineStep({
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {
+      stream: required<boolean>(),
+      includeUsage: required<boolean>(),
       modelId: required<string>(),
       payload: required<OpenAICompletionsPayload>(),
     },
@@ -51,9 +53,12 @@ export const parseOpenAICompletionsHttpStage = defineStep({
       return invalid('OpenAI Completions request body must include a model string.');
     }
     const { model, ...bodyWithoutModel } = body;
+    const streamOptions = bodyWithoutModel.stream_options as { include_usage?: unknown } | null | undefined;
 
     return await scope.next({
       ...rest,
+      stream: bodyWithoutModel.stream === true,
+      includeUsage: streamOptions?.include_usage === true,
       modelId: model,
       payload: bodyWithoutModel,
     });

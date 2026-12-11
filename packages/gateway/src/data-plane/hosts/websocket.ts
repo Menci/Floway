@@ -1,6 +1,10 @@
 import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
 import { DumpAccumulator } from '../../dump/accumulator.ts';
-import { apiKeyFromContext, type AuthedContext } from '../../middleware/auth.ts';
+import {
+  apiKeyFromContext,
+  resolveAuthenticatedApiKey,
+  type AuthedContext,
+} from '../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { gatewayRuntimeBindingsFromContext } from '../../runtime/bindings.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
@@ -145,17 +149,13 @@ export const servePipelineWebSocket = async (
     bindings,
     runtimeLocation,
     reauthenticate: async (): Promise<GatewayAuth | null> => {
-      const apiKey = await bindings.repo.apiKeys.findByRawKey(authenticatedRawKey);
-      if (!apiKey) return null;
-      const user = await bindings.repo.users.getById(apiKey.userId);
-      if (!user) return null;
-      c.set('apiKey', apiKey);
-      c.set('user', user);
+      const resolved = await resolveAuthenticatedApiKey(bindings.repo, authenticatedRawKey);
+      if (resolved === null) return null;
       return {
-        user,
-        apiKey,
-        upstreamIds: apiKey.upstreamIds,
-        randomizeUpstreams: apiKey.randomizeUpstreams,
+        user: resolved.user,
+        apiKey: resolved.apiKey,
+        upstreamIds: resolved.apiKey.upstreamIds,
+        randomizeUpstreams: resolved.apiKey.randomizeUpstreams,
       };
     },
     createTurnDump: (auth, requestBytes, startedAt) => (

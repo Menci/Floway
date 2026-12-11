@@ -4,10 +4,6 @@ import { servePipelineHttp } from './hosts/http.ts';
 import { servePipelineWebSocket } from './hosts/websocket.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
 import { serveModels } from './models/http.ts';
-import {
-  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
-  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
-} from './pipelines/chat/openai-responses/lib/items.ts';
 import type {
   GatewayServices,
   InboundHttpRequest,
@@ -47,7 +43,7 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   );
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
     entry: pipelines.openaiResponses.webSocket,
-    upgradeHeaders: [[OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]],
+    upgradeHeaders: pipelines.openaiResponses.webSocketUpgradeHeaders,
   });
   const openaiImagesGenerationsHandler = httpRoute(pipelines.openaiImagesGenerations);
   const openaiImagesEditsHandler = httpRoute(pipelines.openaiImagesEdits);

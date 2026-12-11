@@ -1,7 +1,7 @@
 import type { Context, Next } from 'hono';
 
 import { getRepo } from '../repo/index.ts';
-import type { ApiKey, User } from '../repo/types.ts';
+import type { ApiKey, Repo, User } from '../repo/types.ts';
 import { getEnvOptional, timingSafeEqual } from '@floway-dev/platform';
 
 // The site name is branding the sign-in page needs before anyone authenticates.
@@ -68,15 +68,24 @@ export const authMiddleware = async (c: AuthedContext, next: Next) => {
   await next();
 };
 
+export const resolveAuthenticatedApiKey = async (
+  repo: Pick<Repo, 'apiKeys' | 'users'>,
+  rawKey: string,
+): Promise<{ readonly apiKey: ApiKey; readonly user: User } | null> => {
+  const apiKey = await repo.apiKeys.findByRawKey(rawKey);
+  if (!apiKey) return null;
+  const user = await repo.users.getById(apiKey.userId);
+  if (!user) return null;
+  return { apiKey, user };
+};
+
 // Re-resolving the presented credential at each logical WebSocket request
 // revokes rotated/deleted keys and applies the current key and user policies.
 export const authenticateApiKey = async (c: AuthedContext, rawKey: string): Promise<boolean> => {
-  const apiKey = await getRepo().apiKeys.findByRawKey(rawKey);
-  if (!apiKey) return false;
-  const user = await getRepo().users.getById(apiKey.userId);
-  if (!user) return false;
-  c.set('apiKey', apiKey);
-  c.set('user', user);
+  const resolved = await resolveAuthenticatedApiKey(getRepo(), rawKey);
+  if (resolved === null) return false;
+  c.set('apiKey', resolved.apiKey);
+  c.set('user', resolved.user);
   return true;
 };
 

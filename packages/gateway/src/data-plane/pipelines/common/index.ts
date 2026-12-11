@@ -10,6 +10,7 @@ export {
 } from './lib/errors.ts';
 export {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  encodeOpenAISseFailure,
   isAbortedOperationStreamError,
   jsonErrorHttpResponse,
   jsonHttpBody,
@@ -68,8 +69,12 @@ export {
 } from './space.ts';
 export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
+  bufferedScalarEncoder,
   createEncodeJsonHttpStage,
+  createEncodeStreamOrScalarHttpStage,
   encodeBufferedHttpStage,
+  jsonScalarEncoder,
+  type EncodedScalarHttpResponse,
 } from './stages/encode-scalar-http.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';

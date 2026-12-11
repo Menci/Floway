@@ -1,4 +1,3 @@
-import { encodeOpenAIResponsesCompactHttpStage } from './compact/stages/encode-http.ts';
 import { manageOpenAIResponsesCompactSessionStage } from './compact/stages/manage-session.ts';
 import { normalizeOpenAIResponsesCompactUsageStage } from './compact/stages/normalize-usage.ts';
 import { parseOpenAIResponsesCompactHttpStage } from './compact/stages/parse-http.ts';
@@ -20,7 +19,12 @@ import {
   openaiResponsesPanicResponse,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesUnsupportedModelError,
+  wrapNonJsonOpenAIResponsesError,
 } from './lib/encode-http.ts';
+import {
+  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+} from './lib/items.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
 import {
   billableUsageFromOpenAIResponsesEvent,
@@ -44,6 +48,7 @@ import { createOpenAIResponsesWebSocketSessionStage } from './websocket/stages/s
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
   createDispatchUpstreamStage,
+  createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   GATEWAY_CORE_REQUEST,
@@ -237,7 +242,10 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [
         parseOpenAIResponsesCompactHttpStage,
-        encodeOpenAIResponsesCompactHttpStage,
+        createEncodeJsonHttpStage({
+          name: 'gateway:openai-responses-compact:encode-http',
+          wrapNonJson: wrapNonJsonOpenAIResponsesError,
+        }),
         manageOpenAIResponsesCompactSessionStage,
         createResolveCandidatesStage({
           kind: 'chat',
@@ -268,6 +276,9 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
       response: INBOUND_WS_RESPONSE,
       stages: [createOpenAIResponsesWebSocketSessionStage(webSocketTurn)],
     })),
+    webSocketUpgradeHeaders: [
+      [OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE],
+    ] as const,
     panicResponse: openaiResponsesPanicResponse,
   };
 };
