@@ -1,10 +1,13 @@
 import {
   CHATGPT_ALPHA_SEARCH_PATH,
   CHATGPT_BACKEND_BASE,
+  CHATGPT_CLI_VERSION,
   CHATGPT_OPENAI_IMAGES_EDITS_PATH,
   CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH,
   CHATGPT_OPENAI_RESPONSES_COMPACT_PATH,
   CHATGPT_OPENAI_RESPONSES_PATH,
+  CHATGPT_ORIGINATOR,
+  CHATGPT_USER_AGENT,
 } from '../constants.ts';
 import { uuidV7 } from '../ids.ts';
 import {
@@ -36,10 +39,6 @@ import {
 } from './common/stages/authenticate-request.ts';
 import { chatgptCaptureQuotaStage } from './common/stages/capture-quota.ts';
 import { chatgptLoadAccountStage } from './common/stages/load-account.ts';
-import {
-  buildImageWireHeaders,
-  CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
-} from './image/openai-images/lib/headers.ts';
 import {
   chatgptAccountSpace,
   chatgptResponsesContextSpace,
@@ -75,6 +74,22 @@ import {
 const CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS = [
   'x-codex-turn-metadata',
 ] as const;
+
+// Image endpoints honor caller `originator` and `x-codex-image-turn-id`.
+// https://github.com/openai/codex/blob/646f7c0a91b8e327d263335da68ae8ef212895ce/codex-rs/ext/image-generation/src/backend.rs#L81-L89
+const CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS = [
+  'x-codex-image-turn-id',
+  'originator',
+] as const;
+
+const buildImageWireHeaders = (headers: HttpHeaders, turnId: string): HttpHeaders => [
+  ['originator', trimHeader(headers, 'originator') ?? CHATGPT_ORIGINATOR],
+  ['user-agent', CHATGPT_USER_AGENT],
+  ['version', CHATGPT_CLI_VERSION],
+  ['accept', 'application/json'],
+  ['content-type', 'application/json'],
+  ['x-codex-image-turn-id', turnId],
+];
 
 const buildChatGPTResponsesHttpRequest = <Op extends 'openaiResponses' | 'openaiResponsesCompact'>(
   op: Op,

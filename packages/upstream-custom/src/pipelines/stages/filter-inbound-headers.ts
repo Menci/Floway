@@ -1,4 +1,4 @@
-import { parseCustomConfigFromSnapshot } from '../lib/config.ts';
+import { parseCustomConfigFromSnapshot } from '../../config.ts';
 import {
   defineStep,
   getHeaders,

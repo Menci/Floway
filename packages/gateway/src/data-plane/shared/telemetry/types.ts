@@ -39,3 +39,5 @@ export interface PerformanceTelemetryContext {
   operation: PerformanceOperation;
   runtimeLocation: string;
 }
+
+export const currentHour = (): string => new Date().toISOString().slice(0, 13);

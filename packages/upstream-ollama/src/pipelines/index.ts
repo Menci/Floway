@@ -1,11 +1,10 @@
-import type { OllamaUpstreamConfig } from '../config.ts';
-import { parseOllamaConfigFromSnapshot } from './lib/config.ts';
-import { ollamaHeaders } from './lib/headers.ts';
-import { renameOutputCap } from './lib/output-cap.ts';
+import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../config.ts';
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
   attachAnthropicBetaHeaderStage,
@@ -25,6 +24,37 @@ import {
   type ProtocolOp,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
+
+const ollamaHeaders = (
+  config: OllamaUpstreamConfig,
+  bodyKind: HttpRequestBody['kind'] = 'json',
+): HttpHeaders => {
+  const headers: HttpHeaderEntry[] = [];
+  if (config.apiKey !== undefined) {
+    headers.push(['authorization', secret(`Bearer ${config.apiKey}`)]);
+  }
+  if (bodyKind === 'json') {
+    headers.push(['content-type', 'application/json']);
+  }
+  return headers;
+};
+
+// Ollama's Chat Completions shim reads the output cap from `max_tokens` alone
+// and drops `max_completion_tokens` on decode. Rename copy-on-write whenever
+// only the modern spelling is set, preserving explicit `max_tokens` (including
+// `null`) untouched.
+// https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L110-L125
+// https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L753-L755
+const renameOutputCap = (
+  payload: OpenAIChatCompletionsPayloadEx,
+): OpenAIChatCompletionsPayloadEx => {
+  const cap = payload.max_completion_tokens;
+  if (cap !== undefined && payload.max_tokens === undefined) {
+    const { max_completion_tokens: _modern, ...rest } = payload;
+    return { ...rest, max_tokens: cap };
+  }
+  return payload;
+};
 
 const buildOllamaHttpRequest = <Op extends ProtocolOp>(
   op: Op,

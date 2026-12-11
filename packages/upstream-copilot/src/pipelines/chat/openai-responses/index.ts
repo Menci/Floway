@@ -1,4 +1,3 @@
-import { decodeCopilotCompactionResult } from './lib/compact.ts';
 import { deriveOpenAIResponsesWireHeaders } from './lib/headers.ts';
 import {
   compressResponsesPayload,
@@ -15,23 +14,52 @@ import {
   copilotOpenAIResponsesCompactSelectVariantStage,
   copilotOpenAIResponsesSelectVariantStage,
 } from './stages/select-variant.ts';
-import { COMPACTION_TRIGGER } from '../../../compaction.ts';
+import { COMPACTION_TRIGGER, compactionResponse } from '../../../compaction.ts';
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
 import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
-import { compose } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { compose, getHeader } from '@floway-dev/pipeline';
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesCompactionResultEx,
+  OpenAIResponsesResultEx,
+} from '@floway-dev/protocols/openai-responses';
 import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
+  formatBufferedBodySnippet,
+  parseJsonObjectFromBufferedBody,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
+  UpstreamContractError,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
+  type DecodeProtocolScalarContext,
 } from '@floway-dev/upstream';
+
+const decodeCopilotCompactionResult = (
+  body: BufferedHttpBody,
+  { req, head }: DecodeProtocolScalarContext<'openaiResponsesCompact'>,
+): OpenAIResponsesCompactionResultEx => {
+  const raw = parseJsonObjectFromBufferedBody<OpenAIResponsesResultEx>(body, head);
+  if (!Array.isArray(raw.output)) {
+    const snippet = formatBufferedBodySnippet(body);
+    throw new UpstreamContractError(
+      `Copilot compaction response (${head.status}) missing output array: ${snippet}`,
+      {
+        status: head.status,
+        contentType: getHeader(head.headers, 'content-type') ?? null,
+        bodySnippet: snippet,
+        headers: head.headers,
+      },
+    );
+  }
+  return compactionResponse(req.payload.input, raw);
+};
 
 const copilotOpenAIResponsesCompressImagesStage = createCopilotCompressImagesStage({
   name: 'copilot:compress-openai-responses-images',

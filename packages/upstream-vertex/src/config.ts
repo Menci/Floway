@@ -5,6 +5,7 @@ import {
   modelsField,
   type UpstreamModelConfig,
   type UpstreamRecord,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export interface VertexUpstreamConfig {
@@ -64,6 +65,15 @@ export const parseVertexUpstreamRecord = (record: UpstreamRecord): { record: Ver
 
 export const assertVertexUpstreamRecord = (record: UpstreamRecord): VertexUpstreamRecord =>
   parseVertexUpstreamRecord(record).record;
+
+export const parseVertexUpstreamSnapshot = (
+  upstream: UpstreamSnapshot,
+): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
+  if (upstream.kind !== 'vertex') {
+    throw new Error(`Expected vertex upstream record, got ${upstream.kind}`);
+  }
+  return parseVertexUpstreamConfig(upstream.config);
+};
 
 // The cached OAuth access token belongs to the stored ADC document, not to
 // location or project overrides, so editing anything else preserves it.

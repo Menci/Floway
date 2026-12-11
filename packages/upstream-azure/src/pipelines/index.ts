@@ -1,11 +1,10 @@
-import type { AzureUpstreamConfig } from '../config.ts';
+import { parseAzureConfigFromSnapshot, type AzureUpstreamConfig } from '../config.ts';
 import {
   azureAnthropicBaseUrl,
   azureDeploymentScopedOpenAIAudioTranscriptionUrl,
   azureOpenAiV1Url,
   azureResourceRootUrl,
 } from '../endpoint.ts';
-import { parseAzureConfigFromSnapshot } from './lib/config.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
 import { fillEmptyNamespaceDescriptions } from './lib/namespace-descriptions.ts';
 import { compose } from '@floway-dev/pipeline';

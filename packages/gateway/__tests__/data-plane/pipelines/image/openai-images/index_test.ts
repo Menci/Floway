@@ -5,9 +5,11 @@ import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
 import {
   createOpenAIImagesEditsEntry,
   createOpenAIImagesEditsSubRequestEntry,
+} from '../../../../../src/data-plane/pipelines/image/openai-images/edits/index.ts';
+import {
   createOpenAIImagesGenerationsEntry,
   createOpenAIImagesGenerationsSubRequestEntry,
-} from '../../../../../src/data-plane/pipelines/image/openai-images/index.ts';
+} from '../../../../../src/data-plane/pipelines/image/openai-images/generations/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';

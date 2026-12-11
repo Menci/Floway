@@ -1,12 +1,9 @@
-import {
-  openaiCompletionsMissingModelError,
-  openaiCompletionsPanicResponse,
-  openaiCompletionsUnsupportedModelError,
-} from './lib/encode-http.ts';
 import { openaiCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAICompletionsHttpStage } from './stages/encode-http.ts';
 import { forceOpenAICompletionsStreamUsageStage } from './stages/force-stream-usage.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
+import { toInternalDebugError } from '../../../shared/internal-error.ts';
+import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -14,14 +11,27 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  jsonErrorHttpResponse,
+  protocolErrorResponse,
   runFailoverStage,
+  type InboundHttpResponse,
 } from '../../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
+import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import { protocolOpSpaces, type OperationErrorResponse } from '@floway-dev/upstream';
+
+const openaiCompletionsGatewayError = (
+  status: number,
+  message: string,
+): OperationErrorResponse<OpenAIErrorBody> =>
+  protocolErrorResponse(status, { error: { message, type: 'invalid_request_error' } });
+
+const openaiCompletionsPanicResponse = (error: unknown): InboundHttpResponse =>
+  jsonErrorHttpResponse(502, openaiInternalErrorPayload(toInternalDebugError(error)));
 
 // OpenAI Completions is never a cross-protocol translation target, so its
-// pipeline dispatches directly without a peer-body router.
+// pipeline dispatches directly to the upstream without target routing.
 export const createOpenAICompletionsEntries = () => ({
   generate: compile(compose({
     name: 'gateway:openai-completions',
@@ -34,8 +44,10 @@ export const createOpenAICompletionsEntries = () => ({
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => candidate.model.endpoints.openaiCompletions !== undefined,
-        missingModelError: openaiCompletionsMissingModelError,
-        unsupportedModelError: openaiCompletionsUnsupportedModelError,
+        missingModelError: modelId =>
+          openaiCompletionsGatewayError(404, `Model ${modelId} is not available on any configured upstream.`),
+        unsupportedModelError: modelId =>
+          openaiCompletionsGatewayError(400, `Model ${modelId} does not support the /completions endpoint.`),
       }),
       runFailoverStage,
       createRecordMeteringStage('openaiCompletions', {

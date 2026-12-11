@@ -1,8 +1,6 @@
-import type { KimiCodeUpstreamConfig } from '../config.ts';
+import { parseKimiCodeConfigFromSnapshot, type KimiCodeUpstreamConfig } from '../config.ts';
 import { kimiCodeUrl } from '../fetch.ts';
 import { selectKimiCodeModel } from '../model-selection.ts';
-import { parseKimiCodeConfigFromSnapshot } from './lib/config.ts';
-import { kimiCodeJsonHeaders } from './lib/headers.ts';
 import { kimiCodeArmProbesStage } from './stages/arm-probes.ts';
 import {
   kimiCodeMapAnthropicMessagesStreamStage,
@@ -13,7 +11,7 @@ import {
   kimiCodeSelectAnthropicModelStage,
   kimiCodeSelectOpenAIModelStage,
 } from './stages/select-model.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, secret, type HttpHeaders } from '@floway-dev/pipeline';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import {
   attachAnthropicBetaHeaderStage,
@@ -33,6 +31,15 @@ import {
   type ProtocolOp,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
+
+// Authoritative outbound headers carrying bearer credentials and JSON framing.
+// Official Kimi Code guidance specifies omitting spoofed client User-Agent
+// identifiers.
+// https://www.kimi.com/code/docs/en/
+const kimiCodeJsonHeaders = (config: KimiCodeUpstreamConfig): HttpHeaders => [
+  ['authorization', secret(`Bearer ${config.apiKey}`)],
+  ['content-type', 'application/json'],
+];
 
 const kimiCodeMessagesWireBody = <T extends { readonly speed?: unknown }>(body: T): Omit<T, 'speed'> | T => {
   if (body.speed !== 'fast' && body.speed !== 'standard') return body;

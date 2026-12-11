@@ -1,8 +1,7 @@
 import { isOllamaAccountProbeDue, refreshOllamaAccount } from '../../account-probe.ts';
-import type { OllamaUpstreamConfig } from '../../config.ts';
+import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../../config.ts';
 import { readOllamaUpstreamState } from '../../state.ts';
 import { isOllamaUsageEnabled, isOllamaUsageProbeDue, refreshOllamaUsageProbe } from '../../usage-probe.ts';
-import { parseOllamaConfigFromSnapshot } from '../lib/config.ts';
 import {
   defineStep,
   required,

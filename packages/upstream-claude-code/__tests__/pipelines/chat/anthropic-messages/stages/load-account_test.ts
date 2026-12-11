@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { claudeCodeLoadAccountStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/load-account.ts';
-import { claudeCodeAccountSpace } from '../../../../../src/pipelines/space.ts';
+import { claudeCodeAccountSpace } from '../../../../../src/pipelines/index.ts';
 import type {
   ClaudeCodeAccessTokenEntry,
   ClaudeCodeAccountCredential,

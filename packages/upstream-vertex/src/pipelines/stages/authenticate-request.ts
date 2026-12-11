@@ -1,4 +1,4 @@
-import type { VertexUpstreamConfig } from '../../config.ts';
+import { parseVertexUpstreamSnapshot, type VertexUpstreamConfig } from '../../config.ts';
 import {
   acquireVertexAccessToken,
   credentialsRequestHeaders,
@@ -6,7 +6,6 @@ import {
   type VertexAccessTokenLease,
   type VertexCredentials,
 } from '../../credentials.ts';
-import { parseVertexUpstreamSnapshot } from '../lib/config.ts';
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,

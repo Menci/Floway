@@ -20,10 +20,8 @@ import {
 } from './chat/openai-responses/index.ts';
 import { createDecisionEntry } from './decision/index.ts';
 import { createOpenAIEmbeddingsEntry } from './embeddings/openai-embeddings/index.ts';
-import {
-  createOpenAIImagesEditsEntry,
-  createOpenAIImagesGenerationsEntry,
-} from './image/openai-images/index.ts';
+import { createOpenAIImagesEditsEntry } from './image/openai-images/edits/index.ts';
+import { createOpenAIImagesGenerationsEntry } from './image/openai-images/generations/index.ts';
 import { createRerankEntry } from './rerank/index.ts';
 import { createAlphaSearchEntry } from './search/alpha-search/index.ts';
 

@@ -1,5 +1,6 @@
 import {
   assertKimiCodeUpstreamRecord,
+  parseKimiCodeConfigFromSnapshot,
   type KimiCodeUpstreamConfig,
 } from '../../config.ts';
 import {
@@ -9,7 +10,6 @@ import {
   refreshKimiCodeUsageProbe,
 } from '../../probe.ts';
 import { readKimiCodeUpstreamState } from '../../state.ts';
-import { parseKimiCodeConfigFromSnapshot } from '../lib/config.ts';
 import {
   defineStep,
   required,

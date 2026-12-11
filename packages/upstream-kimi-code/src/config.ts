@@ -1,5 +1,5 @@
 import { object, string } from './validation.ts';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
 
 export interface KimiCodeUpstreamConfig {
   region: 'china' | 'overseas';
@@ -20,6 +20,13 @@ export const parseKimiCodeUpstreamConfig = (value: unknown): KimiCodeUpstreamCon
 export const assertKimiCodeUpstreamRecord = (record: UpstreamRecord): KimiCodeUpstreamRecord => {
   if (record.kind !== 'kimi-code') throw new TypeError(`Expected kimi-code upstream record, got ${record.kind}`);
   return { ...record, kind: 'kimi-code', config: parseKimiCodeUpstreamConfig(record.config) };
+};
+
+export const parseKimiCodeConfigFromSnapshot = (upstream: UpstreamSnapshot): KimiCodeUpstreamConfig => {
+  if (upstream.kind !== 'kimi-code') {
+    throw new Error(`Expected kimi-code upstream record, got ${upstream.kind}`);
+  }
+  return parseKimiCodeUpstreamConfig(upstream.config);
 };
 
 // Account identity and quota belong to the credential; the regional coding

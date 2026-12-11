@@ -2,14 +2,14 @@ import {
   ALLOWED_PASSTHROUGH_HEADER_NAMES,
   ALLOWED_STAINLESS_HEADER_RE,
 } from '../headers.ts';
+import type { ClaudeCodeAccountCredential } from '../state.ts';
 import { decodeClaudeCodeAnthropicMessagesStream } from './chat/anthropic-messages/lib/decode-stream.ts';
 import { claudeCodeAuthenticateRequestStage } from './chat/anthropic-messages/stages/authenticate-request.ts';
 import { claudeCodeAnthropicMessagesBuildHttpRequestStage } from './chat/anthropic-messages/stages/build-http-request.ts';
 import { claudeCodeCaptureQuotaStage } from './chat/anthropic-messages/stages/capture-quota.ts';
 import { claudeCodeLoadAccountStage } from './chat/anthropic-messages/stages/load-account.ts';
 import { claudeCodeObserveTerminalSentinelStage } from './chat/anthropic-messages/stages/observe-terminal-sentinel.ts';
-import { claudeCodeAccountSpace } from './space.ts';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, defineSpace, required } from '@floway-dev/pipeline';
 import {
   attachAnthropicBetaHeaderStage,
   createDecodeProtocolResponseStage,
@@ -23,6 +23,10 @@ import {
   upstreamSpace,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
+
+export const claudeCodeAccountSpace = defineSpace<{
+  'claudeCode.account': ClaudeCodeAccountCredential;
+}>();
 
 // Claude Code exposes only `/v1/messages` in the catalog and data plane.
 export const claudeCodePipelines = {

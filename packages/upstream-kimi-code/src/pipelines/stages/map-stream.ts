@@ -1,13 +1,44 @@
 import { selectKimiCodeModel } from '../../model-selection.ts';
-import { mapStreamResponse } from '../lib/stream.ts';
-import { defineStep, required, type Result } from '@floway-dev/pipeline';
+import {
+  carryResources,
+  defineStep,
+  ok,
+  required,
+  transformStream,
+  type Result,
+  type StageScope,
+  type Stream,
+} from '@floway-dev/pipeline';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import type {
-  UpstreamModel,
+  OperationStreamError,
   ProtocolOperationError,
   ProtocolResponse,
+  UpstreamModel,
 } from '@floway-dev/upstream';
+
+const mapStreamResponse = <TEvent, TError>(
+  result: Result<Stream<TEvent, OperationStreamError>, TError>,
+  scope: StageScope,
+  mapEvent: (event: TEvent) => TEvent,
+): Result<Stream<TEvent, OperationStreamError>, TError> => {
+  if (!result.ok) return result;
+  const mapped = transformStream(scope, result.value, reader => (async function* () {
+    try {
+      for await (const item of reader) {
+        if (!item.ok) {
+          yield item;
+          return;
+        }
+        yield ok(mapEvent(item.value));
+      }
+    } finally {
+      reader.discard();
+    }
+  })());
+  return carryResources(ok(mapped), mapped);
+};
 
 // In observed chat requests Kimi accepts `priority` and omits a response tier
 // marker while rejecting `fast`. Expose the selected catalog lane on emitted

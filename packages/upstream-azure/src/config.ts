@@ -1,5 +1,5 @@
 import { azureEndpointField } from './endpoint.ts';
-import { type UpstreamModelConfig, type UpstreamRecord, isRecord, modelsField, nonEmptyStringField } from '@floway-dev/upstream';
+import { type UpstreamModelConfig, type UpstreamRecord, type UpstreamSnapshot, isRecord, modelsField, nonEmptyStringField } from '@floway-dev/upstream';
 
 export interface AzureUpstreamConfig {
   endpoint: string;
@@ -41,4 +41,11 @@ export const assertAzureUpstreamRecord = (record: UpstreamRecord): AzureUpstream
     kind: 'azure',
     config: parseAzureUpstreamConfig(record.config),
   };
+};
+
+export const parseAzureConfigFromSnapshot = (upstream: UpstreamSnapshot): AzureUpstreamConfig => {
+  if (upstream.kind !== 'azure') {
+    throw new Error(`Expected azure upstream record, got ${upstream.kind}`);
+  }
+  return parseAzureUpstreamConfig(upstream.config);
 };

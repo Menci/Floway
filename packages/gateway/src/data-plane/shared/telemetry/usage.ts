@@ -1,5 +1,4 @@
-import { currentHour } from './hour.ts';
-import type { TelemetryModelIdentity } from './types.ts';
+import { currentHour, type TelemetryModelIdentity } from './types.ts';
 import { getRepo } from '../../../repo/index.ts';
 import type { Repo, TokenUsage, UsageQuantities } from '../../../repo/types.ts';
 import { sumInputTokenQuantities, tokenUsageQuantities, usageMetrics } from '../../../repo/usage-metrics.ts';

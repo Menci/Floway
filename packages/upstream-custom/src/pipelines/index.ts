@@ -1,10 +1,9 @@
-import type { CustomUpstreamConfig } from '../config.ts';
+import { parseCustomConfigFromSnapshot, type CustomUpstreamConfig } from '../config.ts';
 import {
   derivedPathFor,
   geminiGenerateContentPath,
   pathOverrideFor,
 } from '../fetch.ts';
-import { parseCustomConfigFromSnapshot } from './lib/config.ts';
 import { applyCustomProtocolHeaders } from './lib/headers.ts';
 import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';

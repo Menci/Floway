@@ -8,10 +8,8 @@ import {
   operationStreamErrorToError,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import {
-  createOpenAIImagesEditsSubRequestEntry,
-  createOpenAIImagesGenerationsSubRequestEntry,
-} from '../../../../image/openai-images/index.ts';
+import { createOpenAIImagesEditsSubRequestEntry } from '../../../../image/openai-images/edits/index.ts';
+import { createOpenAIImagesGenerationsSubRequestEntry } from '../../../../image/openai-images/generations/index.ts';
 import { createAlphaSearchSubRequestEntry } from '../../../../search/alpha-search/index.ts';
 import { SidecarDomain } from '../../../common/index.ts';
 import {

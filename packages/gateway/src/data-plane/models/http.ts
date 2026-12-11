@@ -4,7 +4,6 @@
 // the client's own telemetry headers, while every other caller receives
 // Floway's public OpenAI/Anthropic superset.
 
-import { isGeminiClient } from './gemini-client.ts';
 import { serveGeminiModels } from './gemini.ts';
 import { loadModels } from './load.ts';
 import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
@@ -92,6 +91,20 @@ const toTypeSafeCatalog = (response: PublicModelsResponse) => ({
 
 const isTypeSafeUserAgent = (userAgent: string | undefined): boolean =>
   userAgent?.startsWith('typesafe-sdk/') ?? false;
+
+// Gemini's API accepts both `v1beta` and `v1` for the same REST surface, and
+// official SDKs write `google-genai-sdk/<version>` to both telemetry headers
+// while deprecated SDKs identify themselves via `genai-js` / `genai-py/<version>`.
+// https://github.com/googleapis/js-genai/blob/8892aeace095b90805890e0fd5cfa027d87bbc70/src/_api_client.ts#L18-L21
+// https://github.com/googleapis/js-genai/blob/8892aeace095b90805890e0fd5cfa027d87bbc70/src/_api_client.ts#L884-L894
+// https://github.com/googleapis/python-genai/blob/ccd5dd32b14b119f7d3a3254541add6db493222c/google/genai/_api_client.py#L145-L171
+// https://github.com/googleapis/go-genai/blob/9517de6ac48304ba9d0aa9914dbdc1373e7c0aae/api_client.go#L270-L323
+// https://github.com/google-gemini/deprecated-generative-ai-js/blob/22acc9cd0d75d677c70776e1542034f6a106677/src/requests/request.ts#L34-L73
+// https://github.com/google-gemini/deprecated-generative-ai-python/blob/7a7cc5474ddaa0255a4410e05361028a24400abd/google/generativeai/client.py#L34-L35
+const GEMINI_CLIENT_PATTERN = /(?:^|\s)(?:google-genai-sdk|genai-js|genai-py)\//;
+
+const isGeminiClient = (headers: Headers): boolean =>
+  GEMINI_CLIENT_PATTERN.test(`${headers.get('user-agent') ?? ''} ${headers.get('x-goog-api-client') ?? ''}`);
 
 export const serveModels = async (c: AuthedContext): Promise<Response> => {
   // Gemini SDKs parse `{ models: [{ name: 'models/…' }] }` and nothing else,

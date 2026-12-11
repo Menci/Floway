@@ -1,13 +1,11 @@
-import type { VertexUpstreamConfig } from '../config.ts';
+import { parseVertexUpstreamSnapshot, type VertexUpstreamConfig } from '../config.ts';
 import {
   vertexAnthropicCountTokensUrl,
   vertexAnthropicMessagesUrl,
   vertexGeminiUrl,
   vertexOpenAIChatCompletionsUrl,
 } from '../endpoints.ts';
-import { assertAnthropicPublisher } from '../model-id.ts';
-import { parseVertexUpstreamSnapshot } from './lib/config.ts';
-import { openAIModelField, stripModelField, VERTEX_ANTHROPIC_VERSION } from './lib/payload.ts';
+import { assertAnthropicPublisher, splitVertexModelId } from '../model-id.ts';
 import { vertexAuthenticateRequestStage } from './stages/authenticate-request.ts';
 import { compose, type HttpHeaders } from '@floway-dev/pipeline';
 import {
@@ -29,6 +27,25 @@ import {
 } from '@floway-dev/upstream';
 
 const JSON_HEADERS: HttpHeaders = [['content-type', 'application/json']];
+
+// The Messages wire version Vertex requires in the body, where the Claude API
+// takes a header.
+// https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed#making-requests
+const VERTEX_ANTHROPIC_VERSION = 'vertex-2023-10-16';
+
+// The OpenAI-compatible endpoint names a model `publisher/model`; a bare id
+// is a Gemini model, Google's own publisher.
+// https://docs.cloud.google.com/vertex-ai/generative-ai/docs/migrate/openai/auth-and-credentials
+const openAIModelField = (upstreamModelId: string): string =>
+  splitVertexModelId(upstreamModelId).publisher === undefined ? `google/${upstreamModelId}` : upstreamModelId;
+
+const stripModelField = (payload: object): Record<string, unknown> => {
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (key !== 'model') copy[key] = value;
+  }
+  return copy;
+};
 
 const buildVertexHttpRequest = <Op extends ProtocolOp>(
   op: Op,

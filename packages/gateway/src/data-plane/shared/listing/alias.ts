@@ -37,9 +37,23 @@
 import type { AddressableIdEntry } from './addressable.ts';
 import type { ModelAliasRecord } from '../../../repo/types.ts';
 import type { InternalAliasedFrom, InternalModel } from '../../upstreams/catalog.ts';
-import { unionEndpoints } from '../../upstreams/endpoint-union.ts';
 import { composeAliasDisplayName } from '@floway-dev/protocols/common';
-import type { AliasTarget, AnnouncedMetadata, ChatModelInfo, OpaqueBlobCompatibilityScope, PublicModelLimits } from '@floway-dev/protocols/common';
+import type { AliasTarget, AnnouncedMetadata, ChatModelInfo, ModelEndpointKey, ModelEndpoints, OpaqueBlobCompatibilityScope, PublicModelLimits } from '@floway-dev/protocols/common';
+
+// Merge N endpoint maps. Repeated keys shallow-spread prior and incoming
+// sub-capabilities (last-wins); these objects are empty today, so this is a
+// union by key presence across an alias's available targets.
+const unionEndpoints = (endpointsList: readonly ModelEndpoints[]): ModelEndpoints => {
+  const result: ModelEndpoints = {};
+  for (const endpoints of endpointsList) {
+    for (const key of Object.keys(endpoints) as ModelEndpointKey[]) {
+      const incoming = endpoints[key];
+      if (incoming === undefined) continue;
+      result[key] = { ...result[key], ...incoming };
+    }
+  }
+  return result;
+};
 
 export interface ListedAliasInputs {
   readonly aliases: readonly ModelAliasRecord[];
