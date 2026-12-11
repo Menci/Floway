@@ -24,7 +24,6 @@ import {
   defineStep,
   err,
   ok,
-  optional,
   required,
   secret,
   service,
@@ -93,7 +92,6 @@ const createChatGPTAuthenticateRequestStage = (options: {
     shortCircuit: {
       response: required<Err<OperationError<OpenAIErrorBody>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      'outbound.http.dialStartedAt': optional<number>(),
     },
     execute: async (req, scope) => {
       const { 'chatgpt.account': activeAccount, ...nextReq } = req;
@@ -123,7 +121,6 @@ const createChatGPTAuthenticateRequestStage = (options: {
 
       const classifyAuthError = async (
         error: unknown,
-        authStartedAt: number,
       ): Promise<OperationErrorResponse<OpenAIErrorBody> | null> => {
         if (scope.signal.aborted) {
           return abortedErrorResponse(scope.signal, error);
@@ -132,7 +129,6 @@ const createChatGPTAuthenticateRequestStage = (options: {
           return rawErrorResponse(
             { status: error.status, headers: error.headers },
             error.body,
-            error.dialStartedAt,
           );
         }
         if (error instanceof ChatGPTOAuthSessionTerminatedError) {
@@ -143,7 +139,7 @@ const createChatGPTAuthenticateRequestStage = (options: {
           return chatgptSynthetic503(error.message);
         }
         if (isFailoverTransportError(error)) {
-          return transportErrorResponse(error, authStartedAt);
+          return transportErrorResponse(error);
         }
         if (isAbortError(error)) {
           return abortedErrorResponse(scope.signal, error);
@@ -152,7 +148,6 @@ const createChatGPTAuthenticateRequestStage = (options: {
       };
 
       let initialLease: ChatGPTAccessTokenLease;
-      const initialAuthStartedAt = performance.now();
       try {
         initialLease = await acquireChatGPTAccessTokenLease(
           upstreamsRepo,
@@ -163,7 +158,7 @@ const createChatGPTAuthenticateRequestStage = (options: {
           { signal: scope.signal, detach, initialAccount: account },
         );
       } catch (error) {
-        const authOutcome = await classifyAuthError(error, initialAuthStartedAt);
+        const authOutcome = await classifyAuthError(error);
         if (authOutcome !== null) return authOutcome;
         throw error;
       }
@@ -230,7 +225,6 @@ const createChatGPTAuthenticateRequestStage = (options: {
         readonly entry: ChatGPTAccessTokenEntry;
         readonly authorizationHeader: Secret<string>;
       }, OperationErrorResponse<OpenAIErrorBody>>> => {
-        const retryAuthStartedAt = performance.now();
         try {
           const sibling = await initialLease.invalidateAndCheckSibling();
           if (scope.signal.aborted) {
@@ -258,7 +252,7 @@ const createChatGPTAuthenticateRequestStage = (options: {
           }
           return ok({ entry: retryLease.entry, authorizationHeader: retryLease.authorizationHeader });
         } catch (error) {
-          const authOutcome = await classifyAuthError(error, retryAuthStartedAt);
+          const authOutcome = await classifyAuthError(error);
           if (authOutcome !== null) return err(authOutcome);
           throw error;
         }

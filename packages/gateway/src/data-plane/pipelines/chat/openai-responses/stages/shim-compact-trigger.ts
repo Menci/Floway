@@ -1,3 +1,4 @@
+import { gatewayCoreResponseSlots } from '../../../common/index.ts';
 import {
   collectSummaryTurnFromStream,
   containsCompactionTrigger,
@@ -20,7 +21,6 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  operationResponseSlots,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
@@ -41,10 +41,10 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
     },
   },
   response: {
-    needs: operationResponseSlots<'openaiResponses'>(),
-    provides: operationResponseSlots<'openaiResponses'>(),
+    needs: gatewayCoreResponseSlots<'openaiResponses'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponses'>(),
   },
-  shortCircuit: operationResponseSlots<'openaiResponses'>(),
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
   execute: async (req, scope) => {
     const expanded = expandShimCompactionItems(req.payload);
     const expandedReq = expanded === req.payload ? req : { ...req, payload: expanded };
@@ -70,9 +70,6 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
       const stream = syntheticStreamFromResult(scope, simulated.result);
       return {
         'outbound.http.head': simulated.head,
-        ...(simulated.dialStartedAt !== undefined
-          ? { 'outbound.http.dialStartedAt': simulated.dialStartedAt }
-          : {}),
         response: carryResources(ok(stream), stream),
       };
     }
@@ -83,21 +80,16 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
 
     const nativeCall = scope.next(expandedReq);
     let nativeHead: Result<HttpResponseHead, HttpTransportFailure>;
-    let nativeDialStartedAt: number | undefined;
     let nativeResponse: OpenAIResponsesResultEx;
     try {
       const nativeRes = await nativeCall;
       if (!nativeRes.response.ok) {
         return {
           'outbound.http.head': nativeRes['outbound.http.head'],
-          ...(nativeRes['outbound.http.dialStartedAt'] !== undefined
-            ? { 'outbound.http.dialStartedAt': nativeRes['outbound.http.dialStartedAt'] }
-            : {}),
           response: nativeRes.response,
         };
       }
       nativeHead = nativeRes['outbound.http.head'];
-      nativeDialStartedAt = nativeRes['outbound.http.dialStartedAt'];
       nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.response.value).then(t => t.response);
     } finally {
       scope.cancel(nativeCall);
@@ -114,9 +106,6 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
     const stream = syntheticStreamFromResult(scope, decrypted.result);
     return {
       'outbound.http.head': nativeHead,
-      ...(nativeDialStartedAt !== undefined
-        ? { 'outbound.http.dialStartedAt': nativeDialStartedAt }
-        : {}),
       response: carryResources(ok(stream), stream),
     };
   },

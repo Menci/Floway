@@ -201,14 +201,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     >();
     const failover = runFailoverStage;
 
-    const failoverChildResponseSpec = {
-      response: required,
-      'outbound.http.head': required,
-      'outbound.http.dialStartedAt': optional,
-    } as const;
+    const failoverChildResponseSpec = GATEWAY_CORE_RESPONSE;
 
-    // 1. All fail with dialed errors -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins,
-    // consumes outbound.http.dialStartedAt, and stamps dump.error('upstream').
+    // 1. All fail -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins
+    // and stamps dump.error('upstream').
     const dumpTasks: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
@@ -240,26 +236,22 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         if (childReq.upstream.id === 'up_1') {
           return {
             'outbound.http.head': ok({ status: 429, headers: [['retry-after', '60']] satisfies HttpHeaders }),
-            'outbound.http.dialStartedAt': 100,
             response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
           };
         }
         if (childReq.upstream.id === 'up_2') {
           return {
             'outbound.http.head': ok({ status: 429, headers: [['retry-after', '5']] satisfies HttpHeaders }),
-            'outbound.http.dialStartedAt': 200,
             response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c2' } } }),
           };
         }
         return {
           'outbound.http.head': ok({ status: 503, headers: [] }),
-          'outbound.http.dialStartedAt': 300,
           response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c3' } } }),
         };
       },
     });
     expect(observedRules).toEqual([{ reasoning: { effort: 'high' } }, undefined, undefined]);
-    expect('outbound.http.dialStartedAt' in allFail.response).toBe(false);
     expect(allFail.response.response.ok).toBe(false);
     if (!allFail.response.response.ok && allFail.response.response.error.kind === 'raw') {
       expect(allFail.response.response.error.body).toEqual({ kind: 'json', value: { id: 'c2' } });
@@ -270,7 +262,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     await Promise.allSettled(dumpTasks);
     expect(baseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'upstream' });
 
-    // 2. Pre-dial rejections (no outbound.http.dialStartedAt) fail over and stamp 'gateway' on exhaustion.
+    // 2. Protocol rejections inside failover also fail over and stamp 'upstream' on exhaustion.
     const preDialDumpTasks: Promise<unknown>[] = [];
     const preDialBaseEnv = createTestPipelineEnv();
     const preDialDump = new DumpAccumulator(
@@ -307,7 +299,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }
     await preDialDump.writeCaptured({ status: 400, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
     await Promise.allSettled(preDialDumpTasks);
-    expect(preDialBaseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'gateway' });
+    expect(preDialBaseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'upstream' });
 
     // 3. Pre-head transport fails over; wins when no Retry-After HTTP winner and rethrows original error on exhaustion.
     const env = createTestPipelineEnv();
@@ -326,12 +318,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         childReq.upstream.id === 'up_1'
           ? {
               'outbound.http.head': ok({ status: 503, headers: [] }),
-              'outbound.http.dialStartedAt': 100,
               response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
             }
           : {
               'outbound.http.head': err({ kind: 'transport' as const, error: transportErr }),
-              'outbound.http.dialStartedAt': 101,
               response: err({ kind: 'transport' as const, error: transportErr }),
             }
       ),
@@ -353,12 +343,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         childReq.upstream.id === 'up_1'
           ? {
               'outbound.http.head': ok({ status: 429, headers: [['retry-after', '10']] }),
-              'outbound.http.dialStartedAt': 100,
               response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
             }
           : {
               'outbound.http.head': err({ kind: 'transport' as const, error: transportErr }),
-              'outbound.http.dialStartedAt': 101,
               response: err({ kind: 'transport' as const, error: transportErr }),
             }
       ),
@@ -386,7 +374,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         post2xxAttempted.push(childReq.upstream.id);
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
-          'outbound.http.dialStartedAt': 100,
           response: err({
             kind: 'transport' as const,
             error: midBodyErr,
@@ -440,7 +427,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         abortController.abort(abortReason);
         return {
           'outbound.http.head': ok({ status: 503, headers: [] }),
-          'outbound.http.dialStartedAt': 100,
           response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
         };
       },
@@ -490,7 +476,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         if (childReq.upstream.id === 'up_1') {
           return {
             'outbound.http.head': ok({ status: 502, headers: [] }),
-            'outbound.http.dialStartedAt': 100,
             response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
           };
         }
@@ -499,7 +484,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         })());
         return {
           'outbound.http.head': ok({ status: 200, headers: [] }),
-          'outbound.http.dialStartedAt': 200,
           response: carryResources(ok(stream), stream),
         };
       },

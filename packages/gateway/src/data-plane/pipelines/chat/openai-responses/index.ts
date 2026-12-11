@@ -75,14 +75,14 @@ import {
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
 } from '@floway-dev/protocols/openai-responses';
-import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const createOpenAIResponsesTarget = () =>
   compose({
     name: 'gateway:openai-responses:target',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_TARGET_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       shimOpenAIResponsesCollaborationStage,
       shimOpenAIResponsesCustomToolStage,
@@ -133,7 +133,7 @@ const createOpenAIResponsesCompactTarget = () =>
     name: 'gateway:openai-responses-compact:target',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
     request: CHAT_TARGET_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       shimOpenAIResponsesCompactInputStage,
       prepareOpenAIResponsesCompactHostedToolsStage,
@@ -189,7 +189,7 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
     name: 'gateway:openai-responses:dispatch',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_TARGET_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       shimOpenAIResponsesAgentMessageStage,
       shimOpenAIResponsesStandaloneToolOutputStage,

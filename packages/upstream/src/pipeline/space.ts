@@ -53,6 +53,9 @@ interface UpstreamRequest {
 
 interface UpstreamResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
+  // Monotonic `performance.now()` timestamp emitted solely by `send-http` when
+  // an inference HTTP response head arrives, and consumed solely by gateway
+  // metering to compute streaming TTFT.
   'outbound.http.dialStartedAt': number;
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.body': Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
@@ -111,12 +114,6 @@ export const OPERATION_RESPONSE = {
   'outbound.http.head': required,
   'outbound.http.dialStartedAt': optional,
 } as const;
-
-export const operationResponseSlots = <Op extends ProtocolOp>() => ({
-  response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
-  'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-  'outbound.http.dialStartedAt': optional<number>(),
-});
 
 export type UpstreamPipelineRequest<Op extends ProtocolOp> =
   Pick<UpstreamRequest, 'upstream' | 'model' | 'inbound.http.headers'>

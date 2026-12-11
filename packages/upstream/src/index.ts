@@ -129,7 +129,6 @@ export type {
 
 export {
   OPERATION_RESPONSE,
-  operationResponseSlots,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_REQUEST,

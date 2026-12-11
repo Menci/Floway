@@ -20,6 +20,7 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -34,7 +35,7 @@ import {
 } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const createOpenAIChatCompletionsTarget = () =>
   // OpenAI Chat Completions omits a separate stream-completeness stage because
@@ -44,7 +45,7 @@ export const createOpenAIChatCompletionsTarget = () =>
     name: 'gateway:openai-chat-completions:target',
     spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
     request: CHAT_TARGET_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       createRecordMeteringStage('openaiChatCompletions', {
         operation: 'chat',

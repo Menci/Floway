@@ -25,7 +25,6 @@ export class OAuthTokenRateLimitError extends Error {
   readonly body: BufferedHttpBody;
   readonly retryAfter: string | null;
   readonly headers: HttpHeaders;
-  readonly dialStartedAt?: number;
 
   constructor(args: {
     readonly status?: number;
@@ -33,7 +32,6 @@ export class OAuthTokenRateLimitError extends Error {
     readonly body?: BufferedHttpBody;
     readonly retryAfter?: string | null;
     readonly headers?: HttpHeaders;
-    readonly dialStartedAt?: number;
   }) {
     super(args.message);
     this.status = args.status ?? 429;
@@ -47,9 +45,6 @@ export class OAuthTokenRateLimitError extends Error {
     }
     this.headers = headers;
     this.body = args.body ?? { kind: 'none' };
-    if (args.dialStartedAt !== undefined) {
-      this.dialStartedAt = args.dialStartedAt;
-    }
   }
 }
 

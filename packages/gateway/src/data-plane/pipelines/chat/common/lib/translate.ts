@@ -25,7 +25,6 @@ import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@flow
 import type {
   OperationError,
   OperationErrorResponse,
-  OperationResponse,
   OperationStreamError,
   ProtocolError,
   ProtocolOpMap,
@@ -46,7 +45,7 @@ const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly ki
 export const executePairwiseTranslation = async <
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
-  TargetRes extends OperationResponse<TargetOp>,
+  TargetRes extends GatewayCoreOutput<TargetOp>,
 >(
   options: {
     readonly sourceApi: SourceOp;
@@ -174,32 +173,33 @@ export const executePairwiseTranslation = async <
   }
 
   const { status, headers: rawHeaders } = headResult.value;
-  if (targetRes['outbound.http.dialStartedAt'] !== undefined) {
-    scope.services.dump?.upstreamApiError({
-      status,
-      headers: headersToPlainEntries(rawHeaders),
-      body: dumpBytesForError(upstreamError),
-    });
+  // Every `protocol` or `raw` error returned by a target-protocol pipeline is
+  // in target-protocol shape and flows unconditionally through verbatim dump
+  // capture and `trip.error` translation.
+  scope.services.dump?.upstreamApiError({
+    status,
+    headers: headersToPlainEntries(rawHeaders),
+    body: dumpBytesForError(upstreamError),
+  });
 
-    const jsonBody = upstreamError.kind === 'protocol'
-      ? upstreamError.error
-      : upstreamError.body.kind === 'json'
-        ? upstreamError.body.value
-        : undefined;
-    if (jsonBody !== undefined) {
-      const rewritten = trip.error(status, jsonBody);
-      if (rewritten !== undefined) {
-        return {
-          ...targetRes,
-          'outbound.http.head': rewritten.status === status
-            ? headResult
-            : ok({ status: rewritten.status, headers: rawHeaders }),
-          response: err({
-            kind: 'protocol',
-            error: rewritten.body as ProtocolError<SourceOp>,
-          }),
-        };
-      }
+  const jsonBody = upstreamError.kind === 'protocol'
+    ? upstreamError.error
+    : upstreamError.body.kind === 'json'
+      ? upstreamError.body.value
+      : undefined;
+  if (jsonBody !== undefined) {
+    const rewritten = trip.error(status, jsonBody);
+    if (rewritten !== undefined) {
+      return {
+        ...targetRes,
+        'outbound.http.head': rewritten.status === status
+          ? headResult
+          : ok({ status: rewritten.status, headers: rawHeaders }),
+        response: err({
+          kind: 'protocol',
+          error: rewritten.body as ProtocolError<SourceOp>,
+        }),
+      };
     }
   }
 

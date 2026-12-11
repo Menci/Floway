@@ -321,7 +321,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     expect(currentState().accounts[0].accessToken?.token).toBe('at_fresh');
   });
 
-  test('OAuth /v1/oauth/token 429 + Retry-After returns failover-eligible raw OperationError with dialStartedAt', async () => {
+  test('OAuth /v1/oauth/token 429 + Retry-After returns failover-eligible raw OperationError without dialStartedAt', async () => {
     const account = seedAccount({ accessToken: null });
     const raw429 = { error: 'rate_limit_error', error_description: 'Token endpoint limited' };
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify(raw429), {
@@ -341,7 +341,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     );
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(result.response['outbound.http.head'].ok).toBe(true);
     if (result.response['outbound.http.head'].ok) {
       expect(result.response['outbound.http.head'].value.status).toBe(429);
@@ -398,7 +398,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     expect(result.background.every(entry => entry.status === 'fulfilled')).toBe(true);
   });
 
-  test('OAuth refresh timeout returns failover-eligible transport OperationError with dialStartedAt', async () => {
+  test('OAuth refresh timeout returns failover-eligible transport OperationError without dialStartedAt', async () => {
     const account = seedAccount({ accessToken: null });
     const timeoutErr = new OAuthRefreshTimeoutError(15_000);
 
@@ -417,7 +417,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       }),
     );
 
-    expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(result.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: timeoutErr }));
     expect(result.response.response).toEqual(err({ kind: 'transport', error: timeoutErr }));
   });

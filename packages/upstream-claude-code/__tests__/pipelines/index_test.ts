@@ -383,7 +383,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, { error: 'rate_limit_error' }, { 'retry-after': '120' }));
 
     const { response } = await runMessages();
-    expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
+    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(response['outbound.http.head'].ok).toBe(true);
     if (response['outbound.http.head'].ok) {
       expect(response['outbound.http.head'].value.status).toBe(429);

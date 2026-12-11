@@ -97,7 +97,6 @@ export interface MeteringUsageOptions<Op extends ProtocolOp> {
 export interface ScalarMeteringRecord {
   readonly telemetry: PerformanceTelemetryContext;
   readonly response: Result<unknown, OperationError<unknown>>;
-  readonly dialStartedAt: number | undefined;
   readonly entries: readonly UsageEntry[];
   readonly finishedAt: number;
 }
@@ -142,13 +141,13 @@ export const recordScalarMetering = (
   scope: Pick<StageScope<GatewayServices>, 'services' | 'signal' | 'detach'>,
   record: ScalarMeteringRecord,
 ): void => {
-  const { telemetry, response, dialStartedAt, entries, finishedAt } = record;
+  const { telemetry, response, entries, finishedAt } = record;
   emitUsageEntries(scope, entries);
 
   if (!response.ok) {
-    // Only dialed remote attempts record performance failure samples; pre-dial
-    // rejections and aborted calls are excluded.
-    if (dialStartedAt === undefined || response.error.kind === 'aborted' || scope.signal.aborted) return;
+    // Every non-aborted failure passing through the upstream attempt boundary
+    // records a failed attempt sample (`errorsNoOutput`).
+    if (response.error.kind === 'aborted' || scope.signal.aborted) return;
     scope.services.dump?.setTtftMs(null);
     scope.detach(async services => {
       await persistPerformanceSample(services.gatewayRepo, {

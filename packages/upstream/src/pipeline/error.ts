@@ -12,9 +12,9 @@ import {
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 
-// Pure 4-arm operation error payload. HTTP status and headers live on
-// `'outbound.http.head'` as the single source of truth, and
-// `'outbound.http.dialStartedAt'` marks dialed upstream attempts.
+// Minimal 4-arm semantic error union (`protocol | raw | transport | aborted`).
+// Variants carry error payloads only; HTTP status and headers reside on
+// `'outbound.http.head'` as the single source of truth.
 export type OperationError<TProtocolError = unknown> =
   | { readonly kind: 'protocol'; readonly error: TProtocolError }
   | { readonly kind: 'raw'; readonly body: BufferedHttpBody }
@@ -39,12 +39,11 @@ export const operationErrorFromTransportFailure = (
     : { kind: 'transport', error: failure.error };
 
 // Pipeline-boundary short-circuit envelope carrying dotted Space keys.
-// Construct and consume this shape inside pipeline modules; non-pipeline
-// domain, OAuth, and credential helpers return plain domain values or errors
-// that pipeline stages map here.
+// Pipeline modules construct and consume this shape; non-pipeline domain,
+// OAuth, and credential helpers return plain domain values or errors mapped
+// here at the owning stage boundary.
 export interface OperationErrorResponse<TProtocolError = unknown> {
   readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt'?: number;
   readonly response: Err<OperationError<TProtocolError>>;
 }
 
@@ -52,38 +51,30 @@ export const protocolErrorResponse = <TProtocolError>(
   status: number,
   error: TProtocolError,
   headers: HttpHeaders = [],
-  dialStartedAt?: number,
 ): OperationErrorResponse<TProtocolError> => ({
   'outbound.http.head': ok({ status, headers }),
-  ...(dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt }),
   response: err({ kind: 'protocol', error }),
 });
 
 export const rawErrorResponse = (
   head: HttpResponseHead,
   body: BufferedHttpBody,
-  dialStartedAt?: number,
 ): OperationErrorResponse<never> => ({
   'outbound.http.head': ok(head),
-  ...(dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt }),
   response: err({ kind: 'raw', body }),
 });
 
 export const transportErrorResponse = (
   error: Error,
-  dialStartedAt?: number,
 ): OperationErrorResponse<never> => ({
   'outbound.http.head': err({ kind: 'transport', error }),
-  ...(dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt }),
   response: err({ kind: 'transport', error }),
 });
 
 export const abortedErrorResponse = (
   signal?: AbortSignal,
   fallbackReason?: unknown,
-  dialStartedAt?: number,
 ): OperationErrorResponse<never> => ({
   'outbound.http.head': err(abortedHttpTransportFailure(signal, fallbackReason)),
-  ...(dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt }),
   response: err(abortedOperationError(signal, fallbackReason)),
 });

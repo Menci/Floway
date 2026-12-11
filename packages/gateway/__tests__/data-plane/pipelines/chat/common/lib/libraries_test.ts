@@ -300,7 +300,6 @@ describe('chat/common domain libraries', () => {
     const okCount = reshapeTranslatedCountTokens(
       {
         'outbound.http.head': ok({ status: 200, headers: [['x-req', '1']] }),
-        'outbound.http.dialStartedAt': 42,
         response: ok({ totalTokens: 123 }),
       },
       {
@@ -312,7 +311,6 @@ describe('chat/common domain libraries', () => {
     );
     expect(okCount).toEqual({
       'outbound.http.head': ok({ status: 200, headers: [['x-req', '1']] }),
-      'outbound.http.dialStartedAt': 42,
       response: ok({ input_tokens: 123 }),
     });
 
@@ -342,7 +340,6 @@ describe('chat/common domain libraries', () => {
     const translatedErr = reshapeTranslatedCountTokens(
       {
         'outbound.http.head': ok({ status: 400, headers: [['x-err', '1']] }),
-        'outbound.http.dialStartedAt': 10,
         response: err({ kind: 'protocol', error: { error: { message: 'bad' } } }),
       },
       {
@@ -359,7 +356,6 @@ describe('chat/common domain libraries', () => {
       },
     );
     expect(translatedErr['outbound.http.head']).toEqual(ok({ status: 400, headers: [['x-err', '1']] }));
-    expect(translatedErr['outbound.http.dialStartedAt']).toBe(10);
     expect(translatedErr.response).toEqual(err({
       kind: 'protocol',
       error: { type: 'error', error: { message: 'translated-bad' } },

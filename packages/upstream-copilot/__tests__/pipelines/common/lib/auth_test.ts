@@ -76,7 +76,6 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
   expect(attempts).toBe(1);
   expect(httpResult.ok).toBe(false);
   if (httpResult.ok) throw new Error('expected 429 OperationErrorResponse');
-  expect(typeof httpResult.error['outbound.http.dialStartedAt']).toBe('number');
   const httpHead = httpResult.error['outbound.http.head'];
   if (!httpHead.ok) throw new Error('expected ok outbound.http.head');
   expect(httpHead.value.status).toBe(429);
@@ -102,7 +101,6 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
 
   expect(transportResult.ok).toBe(false);
   if (transportResult.ok) throw new Error('expected transport OperationErrorResponse');
-  expect(typeof transportResult.error['outbound.http.dialStartedAt']).toBe('number');
   expect(transportResult.error['outbound.http.head']).toEqual({
     ok: false,
     error: { kind: 'transport', error: transportErr },
@@ -129,7 +127,6 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
   expect(dialedOnPreAbort).toBe(false);
   expect(preAbortedResult.ok).toBe(false);
   if (preAbortedResult.ok) throw new Error('expected aborted OperationErrorResponse');
-  expect(preAbortedResult.error['outbound.http.dialStartedAt']).toBeUndefined();
   expect(preAbortedResult.error['outbound.http.head']).toEqual({
     ok: false,
     error: { kind: 'aborted', reason: preAbortReason },
@@ -139,7 +136,7 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
     error: { kind: 'aborted', reason: preAbortReason },
   });
 
-  // Mid-flight caller abort returns value-based aborted outcome with dialStartedAt and never throws.
+  // Mid-flight caller abort returns value-based aborted outcome and never throws.
   const midAbortController = new AbortController();
   const midAbortReason = new DOMException('aborted mid-dial', 'AbortError');
   const midAbortedResult = await resolveCopilotToken(
@@ -153,7 +150,6 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
   );
   expect(midAbortedResult.ok).toBe(false);
   if (midAbortedResult.ok) throw new Error('expected mid-dial aborted OperationErrorResponse');
-  expect(typeof midAbortedResult.error['outbound.http.dialStartedAt']).toBe('number');
   expect(midAbortedResult.error['outbound.http.head']).toEqual({
     ok: false,
     error: { kind: 'aborted', reason: midAbortReason },

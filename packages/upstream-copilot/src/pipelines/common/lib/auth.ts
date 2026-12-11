@@ -56,23 +56,17 @@ export const resolveCopilotToken = async (
     return err(abortedErrorResponse(signal));
   }
 
-  let dialStartedAt: number | undefined;
-  const trackedFetcher: Fetcher = (url, init) => {
-    dialStartedAt = performance.now();
-    return fetcher(url, init);
-  };
-
   try {
-    return ok(await getCopilotToken(auth, trackedFetcher, repo, signal, log));
+    return ok(await getCopilotToken(auth, fetcher, repo, signal, log));
   } catch (error) {
     if (signal.aborted || isAbortError(error)) {
-      return err(abortedErrorResponse(signal, error, dialStartedAt));
+      return err(abortedErrorResponse(signal, error));
     }
     if (isCopilotTokenFetchError(error)) {
-      return err(rawErrorResponse(error.head, error.body, error.dialStartedAt));
+      return err(rawErrorResponse(error.head, error.body));
     }
     if (isFailoverTransportError(error)) {
-      return err(transportErrorResponse(error, dialStartedAt));
+      return err(transportErrorResponse(error));
     }
     throw error;
   }

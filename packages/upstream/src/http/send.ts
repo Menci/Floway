@@ -43,7 +43,6 @@ export type SendHttpResult =
   | {
     readonly ok: false;
     readonly error: HttpTransportFailure;
-    readonly dialStartedAt?: number;
   };
 
 // Converts caller aborts (checking `signal.aborted` first) and symbol-tagged
@@ -83,12 +82,11 @@ export const sendHttp = async (
       return {
         ok: false,
         error: abortedHttpTransportFailure(options.signal, error),
-        dialStartedAt,
       };
     }
     recorder?.fail(error);
     if (isFailoverTransportError(error)) {
-      return { ok: false, error: { kind: 'transport', error }, dialStartedAt };
+      return { ok: false, error: { kind: 'transport', error } };
     }
     throw error;
   }

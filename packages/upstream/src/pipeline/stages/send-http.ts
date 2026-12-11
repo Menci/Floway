@@ -55,7 +55,6 @@ export const sendHttpStage = defineTerminal({
     if (!sent.ok) {
       return {
         'outbound.http.raw': err(sent.error),
-        ...(sent.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': sent.dialStartedAt }),
       };
     }
 

@@ -41,11 +41,14 @@ import {
   type ProtocolStreamEvent,
 } from '@floway-dev/upstream';
 
-// Unified metering, TTFT, and performance stage. Stream-tail observation runs
-// in the same stage as `producer.detach(...)` persistence so completion data
-// stays local to the stream wrapper; `isInBandError` classifies protocol error
-// events delivered as `Ok` items, and usage accumulators return plain
-// `UsageEntry[]` ready for persistence.
+// Unified metering, TTFT, and performance stage sitting at the upstream
+// attempt boundary. Every non-aborted failure passing through this stage
+// records an upstream attempt failure (`errorsNoOutput`), and
+// `'outbound.http.dialStartedAt'` is consumed here solely to compute streaming
+// TTFT. Stream-tail observation runs in the same stage as `producer.detach(...)`
+// persistence so completion data stays local to the stream wrapper;
+// `isInBandError` classifies protocol error events delivered as `Ok` items, and
+// usage accumulators return plain `UsageEntry[]` ready for persistence.
 export const createRecordMeteringStage = <Op extends ProtocolOp>(
   op: Op,
   options: {
@@ -80,16 +83,15 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         'outbound.http.dialStartedAt': optional<number>(),
         usageEntries: optional<readonly UsageEntry[]>(),
       },
-      consumes: ['usageEntries'],
+      consumes: ['outbound.http.dialStartedAt', 'usageEntries'],
       provides: {
         response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { usageEntries, ...rest } = res;
+      const { 'outbound.http.dialStartedAt': dialStartedAt, usageEntries, ...rest } = res;
       const response = rest.response;
-      const dialStartedAt = rest['outbound.http.dialStartedAt'];
       const head = rest['outbound.http.head'].ok ? rest['outbound.http.head'].value : null;
 
       const telemetry = performanceTelemetry(
@@ -114,7 +116,6 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         recordScalarMetering(scope, {
           telemetry,
           response,
-          dialStartedAt,
           entries,
           finishedAt: performance.now(),
         });
@@ -135,7 +136,6 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         recordScalarMetering(scope, {
           telemetry,
           response,
-          dialStartedAt,
           entries,
           finishedAt: performance.now(),
         });

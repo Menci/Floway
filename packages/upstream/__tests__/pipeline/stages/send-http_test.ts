@@ -371,7 +371,7 @@ describe('sendHttpStage', () => {
     expect(errCaptureEvents).toEqual(['response:200', 'fail:raw-string-error']);
   });
 
-  test('returns E1 transport err with dialStartedAt on failover errors and rethrows non-failover errors', async () => {
+  test('returns E1 transport err without dialStartedAt on failover errors and rethrows non-failover errors', async () => {
     const failoverError = new HttpTransportError(new Error('ECONNREFUSED'));
     const failoverRun = await runTerminalStage({
       space: upstreamSpace,
@@ -392,7 +392,7 @@ describe('sendHttpStage', () => {
       }),
     });
 
-    expect(typeof failoverRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect('outbound.http.dialStartedAt' in failoverRun.response).toBe(false);
     expect(failoverRun.response['outbound.http.raw']).toEqual({
       ok: false,
       error: { kind: 'transport', error: failoverError },
@@ -422,7 +422,7 @@ describe('sendHttpStage', () => {
     })).rejects.toBe(configError);
   });
 
-  test('returns E1 aborted err without dialStartedAt on pre-dial abort and with dialStartedAt on mid-dial abort', async () => {
+  test('returns E1 aborted err without dialStartedAt on pre-dial and mid-dial aborts', async () => {
     const preController = new AbortController();
     const preReason = new Error('caller cancelled before dial');
     preController.abort(preReason);
@@ -492,7 +492,7 @@ describe('sendHttpStage', () => {
       signal: midController.signal,
     });
 
-    expect(typeof midRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect('outbound.http.dialStartedAt' in midRun.response).toBe(false);
     expect(midRun.response['outbound.http.raw']).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: midReason },

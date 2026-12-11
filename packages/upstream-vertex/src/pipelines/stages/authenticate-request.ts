@@ -49,7 +49,6 @@ const attachAuthHeaders = (
 interface AuthFailureShortCircuit {
   readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   readonly 'outbound.http.body'?: Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt'?: number;
 }
 
 type AcquireLeaseResult =
@@ -62,7 +61,6 @@ const acquireLease = async (
   scope: Pick<StageScope<UpstreamServices>, 'services' | 'signal' | 'detach' | 'log'>,
   forceRefresh: boolean,
 ): Promise<AcquireLeaseResult> => {
-  const dialStartedAt = performance.now();
   try {
     const lease = await acquireVertexAccessToken({
       upstreamId: upstream.id,
@@ -100,7 +98,6 @@ const acquireLease = async (
             headers: headersFromWebHeaders(error.headers),
           }),
           'outbound.http.body': ok(error.body),
-          ...(error.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': error.dialStartedAt }),
         },
       };
     }
@@ -109,7 +106,6 @@ const acquireLease = async (
         ok: false,
         response: {
           'outbound.http.head': err({ kind: 'transport', error }),
-          'outbound.http.dialStartedAt': dialStartedAt,
         },
       };
     }
@@ -136,13 +132,11 @@ export const vertexAuthenticateRequestStage = defineStep({
     needs: {
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
-      'outbound.http.dialStartedAt': optional<number>(),
     },
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {

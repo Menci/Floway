@@ -7,7 +7,6 @@ import {
 } from '../lib/codex-request.ts';
 import {
   defineStep,
-  optional,
   required,
   service,
   type Err,
@@ -50,7 +49,6 @@ export const chatgptLoadAccountStage = defineStep({
   shortCircuit: {
     response: required<Err<OperationError<OpenAIErrorBody>>>(),
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {

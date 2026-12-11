@@ -1,18 +1,18 @@
 import type { ChatTargetApi } from './lib/target-picker.ts';
-import type {
-  GatewayRequest,
-  GatewayServices,
+import {
+  gatewayCoreResponseSlots,
+  type GatewayCoreOutput,
+  type GatewayRequest,
+  type GatewayServices,
 } from '../../common/space.ts';
 import {
   optional,
   required,
   type Pipeline,
 } from '@floway-dev/pipeline';
-import {
-  operationResponseSlots,
-  type OperationResponse,
-  type ProtocolOp,
-  type ProtocolOpMap,
+import type {
+  ProtocolOp,
+  ProtocolOpMap,
 } from '@floway-dev/upstream';
 
 export type { ChatTargetApi };
@@ -34,8 +34,8 @@ export const chatTranslatedResponseEdge = <
   SourceOp extends ProtocolOp,
   TargetOp extends ProtocolOp,
 >() => ({
-  needs: operationResponseSlots<TargetOp>(),
-  provides: operationResponseSlots<SourceOp>(),
+  needs: gatewayCoreResponseSlots<TargetOp>(),
+  provides: gatewayCoreResponseSlots<SourceOp>(),
 });
 
 type ChatTargetOp =
@@ -50,7 +50,7 @@ type ChatTargetRequest<Op extends ChatTargetOp> =
 
 export type ChatTargetPipeline<Op extends ChatTargetOp> = Pipeline<
   ChatTargetRequest<Op>,
-  OperationResponse<Op>,
+  GatewayCoreOutput<Op>,
   GatewayServices
 >;
 

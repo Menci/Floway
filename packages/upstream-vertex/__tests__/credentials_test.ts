@@ -122,7 +122,7 @@ test('a service account signs an RS256 JWT bearer assertion with kid for the clo
   expect(verified).toBe(true);
 });
 
-test('a refused exchange preserves full Google status, headers, parsed body, and dialStartedAt without caching', async () => {
+test('a refused exchange preserves full Google status, headers, and parsed body without caching', async () => {
   const raw = userCredentials({ refresh_token: 'rt-revoked' });
   const record = vertexRecord({ projectId: 'quota-project', location: 'global', credentials: raw });
   const { repo } = vertexRuntimeRepo(record);
@@ -145,14 +145,8 @@ test('a refused exchange preserves full Google status, headers, parsed body, and
   expect(tokenError.status).toBe(400);
   expect(tokenError.headers.get('x-google-trace')).toBe('trace-1');
   expect(tokenError.body).toEqual({ kind: 'json', value: errorPayload });
-  expect(typeof tokenError.dialStartedAt).toBe('number');
   expect(tokenError.message).toContain('invalid_grant');
   expect(tokenError.message).toContain('Token has been expired or revoked.');
-
-  const withoutDial = new VertexTokenExchangeError(502, { kind: 'text', text: 'bad gateway' }, new Headers());
-  expect(withoutDial.status).toBe(502);
-  expect(withoutDial.body).toEqual({ kind: 'text', text: 'bad gateway' });
-  expect(withoutDial.dialStartedAt).toBeUndefined();
 
   await expect(acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach }))
     .rejects.toThrow(VertexTokenExchangeError);

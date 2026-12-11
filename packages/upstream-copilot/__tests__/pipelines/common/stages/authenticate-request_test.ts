@@ -196,7 +196,7 @@ describe('copilotAuthenticateRequestStage', () => {
     );
 
     expect(calledNext).toBe(false);
-    expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(result.response['outbound.http.head'].ok).toBe(true);
     if (result.response['outbound.http.head'].ok) {
       expect(result.response['outbound.http.head'].value.status).toBe(429);

@@ -37,7 +37,7 @@ describe('exchangeClaudeCodeAuthorizationCode', () => {
 });
 
 describe('refreshClaudeCodeAccessToken', () => {
-  test('429 JSON response → OAuthTokenRateLimitError preserving status, parsed JSON body, dialStartedAt, and Retry-After', async () => {
+  test('429 JSON response → OAuthTokenRateLimitError preserving status, parsed JSON body, and Retry-After', async () => {
     const rawBody = { error: 'rate_limit_error', error_description: 'Rate limit exceeded' };
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(errorResponse(429, rawBody, { 'retry-after': '90' }));
 
@@ -53,13 +53,12 @@ describe('refreshClaudeCodeAccessToken', () => {
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.status).toBe(429);
     expect(rateLimit.retryAfter).toBe('90');
-    expect(typeof rateLimit.dialStartedAt).toBe('number');
     expect(getHeader(rateLimit.headers, 'retry-after')).toBe('90');
     expect(getHeader(rateLimit.headers, 'content-type')).toBe('application/json');
     expect(rateLimit.body).toEqual({ kind: 'json', value: rawBody });
   });
 
-  test('429 non-JSON response → OAuthTokenRateLimitError preserving parsed text body, dialStartedAt, and Retry-After', async () => {
+  test('429 non-JSON response → OAuthTokenRateLimitError preserving parsed text body and Retry-After', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Too Many Requests', {
       status: 429,
       headers: { 'content-type': 'text/plain', 'retry-after': '15' },
@@ -75,7 +74,6 @@ describe('refreshClaudeCodeAccessToken', () => {
     expect(caught).toBeInstanceOf(OAuthTokenRateLimitError);
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.retryAfter).toBe('15');
-    expect(typeof rateLimit.dialStartedAt).toBe('number');
     expect(rateLimit.body).toEqual({ kind: 'text', text: 'Too Many Requests' });
   });
 });

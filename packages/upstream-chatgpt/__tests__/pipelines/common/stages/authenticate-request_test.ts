@@ -290,7 +290,7 @@ describe('chatgptAuthenticateRequestStage', () => {
     expect(currentState().accounts[0].accessToken?.token).toBe('at_refreshed');
   });
 
-  test('OAuth /token 429 + Retry-After converts to failover-eligible raw OperationError with dialStartedAt', async () => {
+  test('OAuth /token 429 + Retry-After converts to failover-eligible raw OperationError without dialStartedAt', async () => {
     const active = seedAccount({ accessToken: null });
     const raw429Body = { error: { code: 'rate_limit_exceeded', message: 'Slow down' } };
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify(raw429Body), {
@@ -310,7 +310,7 @@ describe('chatgptAuthenticateRequestStage', () => {
     );
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(result.response['outbound.http.head'].ok).toBe(true);
     if (result.response['outbound.http.head'].ok) {
       expect(result.response['outbound.http.head'].value.status).toBe(429);
@@ -367,7 +367,7 @@ describe('chatgptAuthenticateRequestStage', () => {
     expect(result.background.every(entry => entry.status === 'fulfilled')).toBe(true);
   });
 
-  test('OAuth refresh timeout returns failover-eligible transport OperationError with dialStartedAt', async () => {
+  test('OAuth refresh timeout returns failover-eligible transport OperationError without dialStartedAt', async () => {
     const active = seedAccount({ accessToken: null });
     const timeoutErr = new OAuthRefreshTimeoutError(15_000);
 
@@ -386,7 +386,7 @@ describe('chatgptAuthenticateRequestStage', () => {
       }),
     );
 
-    expect(typeof result.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(result.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: timeoutErr }));
     expect(result.response.response).toEqual(err({ kind: 'transport', error: timeoutErr }));
   });

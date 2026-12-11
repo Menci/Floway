@@ -4,7 +4,6 @@ import {
 } from '../../model-selection.ts';
 import {
   defineStep,
-  optional,
   required,
   type Err,
   type Result,
@@ -43,7 +42,6 @@ export const kimiCodeSelectOpenAIModelStage = defineStep({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
     response: required<Err<OperationError<OpenAIErrorBody>>>(),
   },
   execute: async (req, scope) => {
@@ -67,7 +65,6 @@ export const kimiCodeSelectAnthropicModelStage = defineStep({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
     response: required<Err<OperationError<AnthropicErrorBody>>>(),
   },
   execute: async (req, scope) => {

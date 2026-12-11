@@ -4,7 +4,6 @@ import {
   carryResources,
   defineStep,
   ok,
-  optional,
   required,
   transformStream,
   type Err,
@@ -45,7 +44,6 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
     response: required<Err<ProtocolOperationError<'anthropicMessages'>>>(),
   },
   execute: async (req, scope) => {

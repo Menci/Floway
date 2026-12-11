@@ -44,7 +44,6 @@ export const copilotAuthenticateRequestStage = defineStep({
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     const auth = parseCopilotSnapshotAuth(req.upstream);
@@ -62,9 +61,6 @@ export const copilotAuthenticateRequestStage = defineStep({
         ...(failure.response.error.kind === 'raw'
           ? { 'outbound.http.body': ok(failure.response.error.body) }
           : {}),
-        ...(failure['outbound.http.dialStartedAt'] === undefined
-          ? {}
-          : { 'outbound.http.dialStartedAt': failure['outbound.http.dialStartedAt'] }),
       };
     }
 

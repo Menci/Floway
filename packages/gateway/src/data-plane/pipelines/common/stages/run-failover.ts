@@ -45,15 +45,12 @@ const retryTimeForHead = (headResult: Result<HttpResponseHead, HttpTransportFail
   }
 };
 
-const stripDialStartedAt = <TRes extends { readonly 'outbound.http.dialStartedAt'?: number }>(
-  res: TRes,
-): Omit<TRes, 'outbound.http.dialStartedAt'> => {
-  const { 'outbound.http.dialStartedAt': _consumed, ...rest } = res;
-  return rest;
-};
-
 const RUN_FAILOVER_STAGE_NAME = 'gateway:run-failover';
 
+// Owns upstream candidate selection and exhaustion. Dump error attribution
+// follows pipeline boundary position: stages upstream of `run-failover` stamp
+// `'gateway'`, and exhausted attempts inside `run-failover` stamp `'upstream'`
+// with the winning candidate's `upstream.id`.
 export const runFailoverStage = defineStep({
   name: RUN_FAILOVER_STAGE_NAME,
   services: service<GatewayServices>(),
@@ -70,9 +67,7 @@ export const runFailoverStage = defineStep({
     needs: {
       response: required<Result<unknown, OperationError<unknown>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      'outbound.http.dialStartedAt': optional<number>(),
     },
-    consumes: ['outbound.http.dialStartedAt'],
   },
   shortCircuit: {
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
@@ -118,7 +113,7 @@ export const runFailoverStage = defineStep({
             selected = null;
           }
           scope.services.dump?.setUpstream(candidate.upstream.id);
-          return stripDialStartedAt(res);
+          return res;
         }
 
         const error = res.response.error;
@@ -184,10 +179,9 @@ export const runFailoverStage = defineStep({
         scope.services.dump?.restoreUpstreamTranslation(winner.translationSnapshot);
       }
       if (!winner.res.response.ok) {
-        const errorKind = winner.res['outbound.http.dialStartedAt'] !== undefined ? 'upstream' : 'gateway';
-        scope.services.dump?.error(errorKind, winner.candidate.upstream.id);
+        scope.services.dump?.error('upstream', winner.candidate.upstream.id);
       }
-      return stripDialStartedAt(winner.res);
+      return winner.res;
     } catch (error) {
       if (selected !== null) {
         scope.cancel(selected.call);

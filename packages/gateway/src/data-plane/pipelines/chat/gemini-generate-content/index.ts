@@ -25,6 +25,7 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -44,7 +45,7 @@ import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export { createGeminiGenerateContentCountTokensTarget } from './count-tokens/index.ts';
 
@@ -53,7 +54,7 @@ export const createGeminiGenerateContentTarget = () =>
     name: 'gateway:gemini-generate-content:target',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
     request: CHAT_TARGET_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       createRecordMeteringStage('geminiGenerateContent', {
         operation: 'chat',

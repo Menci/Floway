@@ -104,7 +104,6 @@ const claudeCodeTokenRequest = async (
   fetcher: Fetcher,
   signal?: AbortSignal,
 ): Promise<ClaudeCodeOAuthTokenResponse> => {
-  const dialStartedAt = performance.now();
   const response = await fetcher(CLAUDE_CODE_OAUTH_TOKEN_URL, {
     method: 'POST',
     headers: {
@@ -140,7 +139,6 @@ const claudeCodeTokenRequest = async (
       body: parseBufferedHttpBody(rawBytes, response.headers.get('content-type')),
       retryAfter: response.headers.get('retry-after'),
       headers: headersFromWebHeaders(response.headers),
-      dialStartedAt,
     });
   }
 

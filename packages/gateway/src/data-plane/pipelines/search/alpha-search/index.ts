@@ -11,10 +11,26 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
-import { compile, compose, required } from '@floway-dev/pipeline';
+import { compile, compose, defineStep, optional, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export { alphaSearchRequestSchema } from './lib/schema.ts';
+
+// `alphaSearch` is an unmetered passthrough op with no `record-metering` stage;
+// consume `outbound.http.dialStartedAt` at its dispatch boundary.
+const discardAlphaSearchDialStartedAtStage = defineStep({
+  name: 'gateway:alpha-search:discard-dial-started-at',
+  response: {
+    needs: {
+      'outbound.http.dialStartedAt': optional<number>(),
+    },
+    consumes: ['outbound.http.dialStartedAt'],
+  },
+  execute: async (req, scope) => {
+    const { 'outbound.http.dialStartedAt': _consumed, ...rest } = await scope.next(req);
+    return rest;
+  },
+});
 
 const createAlphaSearchDispatch = () =>
   compose({
@@ -28,6 +44,7 @@ const createAlphaSearchDispatch = () =>
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       runFailoverStage,
+      discardAlphaSearchDialStartedAtStage,
       createDispatchUpstreamStage('alphaSearch'),
     ],
   });

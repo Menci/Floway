@@ -22,7 +22,7 @@ describe('refreshChatGPTAccessToken', () => {
     await expect(refreshChatGPTAccessToken('rt_replayed', directFetcher)).rejects.toBeInstanceOf(ChatGPTOAuthSessionTerminatedError);
   });
 
-  test('429 → OAuthTokenRateLimitError preserving status, parsed body, dialStartedAt, and Retry-After header', async () => {
+  test('429 → OAuthTokenRateLimitError preserving status, parsed body, and Retry-After header', async () => {
     const rawBody = { error: { code: 'rate_limit_exceeded', message: 'Too many token refreshes' } };
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(errorResponse(429, rawBody, { 'retry-after': '42' }));
 
@@ -38,7 +38,6 @@ describe('refreshChatGPTAccessToken', () => {
     const rateLimit = caught as OAuthTokenRateLimitError;
     expect(rateLimit.status).toBe(429);
     expect(rateLimit.retryAfter).toBe('42');
-    expect(typeof rateLimit.dialStartedAt).toBe('number');
     expect(getHeader(rateLimit.headers, 'retry-after')).toBe('42');
     expect(getHeader(rateLimit.headers, 'content-type')).toBe('application/json');
     expect(rateLimit.body).toEqual({ kind: 'json', value: rawBody });

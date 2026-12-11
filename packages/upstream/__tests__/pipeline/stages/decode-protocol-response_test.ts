@@ -1497,7 +1497,7 @@ describe('createDecodeProtocolResponseStage', () => {
   test('propagates E1, E2, and E3 transport and abort failures across all three stages', async () => {
     const rerankPipeline = defaultPipelines.rerank;
 
-    // E1: failover transport error -> both head and response carry transport error; dialStartedAt present
+    // E1: failover transport error -> both head and response carry transport error; dialStartedAt absent
     const failoverError = new HttpTransportError(new Error('ECONNREFUSED'));
     const e1TransportRun = await runPipeline(
       rerankPipeline,
@@ -1512,7 +1512,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(typeof e1TransportRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect('outbound.http.dialStartedAt' in e1TransportRun.response).toBe(false);
     expect(e1TransportRun.response['outbound.http.head']).toEqual({
       ok: false,
       error: { kind: 'transport', error: failoverError },

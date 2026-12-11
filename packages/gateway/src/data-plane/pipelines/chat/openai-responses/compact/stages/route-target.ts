@@ -1,4 +1,4 @@
-import type { GatewayServices } from '../../../../common/index.ts';
+import { gatewayCoreResponseSlots, type GatewayServices } from '../../../../common/index.ts';
 import { chatTranslatedResponseEdge } from '../../../common/index.ts';
 import {
   runDecryptCompactionOutput,
@@ -19,7 +19,6 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  operationResponseSlots,
   type HttpResponseHead,
   type HttpTransportFailure,
   type UpstreamModel,
@@ -32,12 +31,12 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload>(),
   },
-  shortCircuit: operationResponseSlots<'openaiResponsesCompact'>(),
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   to: {
     native: {
       response: {
-        needs: operationResponseSlots<'openaiResponsesCompact'>(),
-        provides: operationResponseSlots<'openaiResponsesCompact'>(),
+        needs: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+        provides: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
       },
     },
     generate: {
@@ -64,9 +63,6 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
       }
       return {
         'outbound.http.head': simulated.head,
-        ...(simulated.dialStartedAt !== undefined
-          ? { 'outbound.http.dialStartedAt': simulated.dialStartedAt }
-          : {}),
         response: ok(simulated.result),
       };
     }
@@ -77,21 +73,16 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
 
     const nativeCall = scope.to.native(req);
     let nativeHead: Result<HttpResponseHead, HttpTransportFailure>;
-    let nativeDialStartedAt: number | undefined;
     let nativeResult: OpenAIResponsesCompactionResultEx;
     try {
       const nativeRes = await nativeCall;
       if (!nativeRes.response.ok) {
         return {
           'outbound.http.head': nativeRes['outbound.http.head'],
-          ...(nativeRes['outbound.http.dialStartedAt'] !== undefined
-            ? { 'outbound.http.dialStartedAt': nativeRes['outbound.http.dialStartedAt'] }
-            : {}),
           response: nativeRes.response,
         };
       }
       nativeHead = nativeRes['outbound.http.head'];
-      nativeDialStartedAt = nativeRes['outbound.http.dialStartedAt'];
       nativeResult = nativeRes.response.value;
     } finally {
       scope.cancel(nativeCall);
@@ -107,9 +98,6 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     }
     return {
       'outbound.http.head': nativeHead,
-      ...(nativeDialStartedAt !== undefined
-        ? { 'outbound.http.dialStartedAt': nativeDialStartedAt }
-        : {}),
       response: ok(decrypted.result),
     };
   },

@@ -10,7 +10,6 @@ import {
   defineStep,
   err,
   ok,
-  optional,
   required,
   service,
   setHeader,
@@ -59,7 +58,6 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
   shortCircuit: {
     response: required<Err<OperationError<AnthropicErrorBody>>>(),
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     const { 'claudeCode.account': account, ...nextReq } = req;
@@ -81,7 +79,6 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
     const acquireLease = async (
       initialAccount?: ClaudeCodeAccountCredential,
     ): Promise<Result<ClaudeCodeAccessTokenLease, OperationErrorResponse<AnthropicErrorBody>>> => {
-      const authStartedAt = performance.now();
       try {
         const lease = await acquireClaudeCodeAccessTokenLease({
           upstreamId: req.upstream.id,
@@ -100,14 +97,13 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
           return err(rawErrorResponse(
             { status: error.status, headers: error.headers },
             error.body,
-            error.dialStartedAt,
           ));
         }
         if (error instanceof ClaudeCodeOAuthSessionTerminatedError) {
           return err(claudeCodeSynthetic503(`Claude Code refresh failed: ${error.upstreamMessage}`));
         }
         if (isFailoverTransportError(error)) {
-          return err(transportErrorResponse(error, authStartedAt));
+          return err(transportErrorResponse(error));
         }
         if (isAbortError(error)) {
           return err(abortedErrorResponse(scope.signal, error));

@@ -8,6 +8,8 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreResponseSlots,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -39,8 +41,6 @@ import { stripAnthropicMessagesBillingAttributionStage } from '../stages/strip-b
 import { compile, compose, defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import {
-  OPERATION_RESPONSE,
-  operationResponseSlots,
   protocolOpSpaces,
   type UpstreamModel,
 } from '@floway-dev/upstream';
@@ -61,7 +61,7 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
       payload: required<AnthropicMessagesPayloadEx>(),
     },
   },
-  shortCircuit: operationResponseSlots<'anthropicMessagesCountTokens'>(),
+  shortCircuit: gatewayCoreResponseSlots<'anthropicMessagesCountTokens'>(),
   execute: async (req, scope) => {
     const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.model.endpoints);
     if (!shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
@@ -84,7 +84,7 @@ export const createAnthropicMessagesCountTokensTarget = () =>
     name: 'gateway:anthropic-messages-count-tokens:target',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: CHAT_ANTHROPIC_TARGET_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessagesCountTokens', {
         operation: 'chat',

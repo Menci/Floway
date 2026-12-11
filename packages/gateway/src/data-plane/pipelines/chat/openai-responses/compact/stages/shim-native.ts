@@ -1,4 +1,4 @@
-import type { GatewayServices } from '../../../../common/index.ts';
+import { gatewayCoreResponseSlots, type GatewayServices } from '../../../../common/index.ts';
 import {
   restoreCollaborationCompactionOutput,
   rewriteCollaborationShimPayload,
@@ -16,7 +16,7 @@ import {
   service,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { operationResponseSlots, type UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 export const shimOpenAIResponsesCompactInputStage = defineStep({
   name: 'gateway:openai-responses-compact:shim-input',
@@ -29,7 +29,7 @@ export const shimOpenAIResponsesCompactInputStage = defineStep({
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
-  shortCircuit: operationResponseSlots<'openaiResponsesCompact'>(),
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   execute: async (req, scope) => {
     const prepared = lowerCompactInputShims(req.payload, req.model);
     if (!prepared.ok) {
@@ -55,10 +55,10 @@ export const shimOpenAIResponsesCompactCollaborationStage = defineStep({
     },
   },
   response: {
-    needs: operationResponseSlots<'openaiResponsesCompact'>(),
-    provides: operationResponseSlots<'openaiResponsesCompact'>(),
+    needs: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   },
-  shortCircuit: operationResponseSlots<'openaiResponsesCompact'>(),
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   execute: async (req, scope) => {
     const collaboration = rewriteCollaborationShimPayload(req.payload, req.model);
     if (collaboration.kind === 'error') {
@@ -94,10 +94,10 @@ export const shimOpenAIResponsesCompactCustomToolStage = defineStep({
     },
   },
   response: {
-    needs: operationResponseSlots<'openaiResponsesCompact'>(),
-    provides: operationResponseSlots<'openaiResponsesCompact'>(),
+    needs: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   },
-  shortCircuit: operationResponseSlots<'openaiResponsesCompact'>(),
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   execute: async (req, scope) => {
     const customTool = rewriteCustomToolShimPayload(req.payload, req.model);
     if (customTool.kind === 'error') {
@@ -129,7 +129,7 @@ export const prepareOpenAIResponsesCompactHostedToolsStage = defineStep({
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
-  shortCircuit: operationResponseSlots<'openaiResponsesCompact'>(),
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   execute: async (req, scope) => {
     const hosted = await prepareHostedToolsRequest(req.payload, req.model, scope);
     if (hosted.kind === 'error') {

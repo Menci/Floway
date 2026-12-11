@@ -673,7 +673,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(token).toHaveLength(1);
     expect(api).toHaveLength(0);
     expect(captured).toHaveLength(0);
-    expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
+    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(response['outbound.http.head'].ok).toBe(true);
     if (response['outbound.http.head'].ok) {
       expect(response['outbound.http.head'].value.status).toBe(403);
@@ -696,7 +696,7 @@ describe('vertexUpstreamRegistration', () => {
       { upstream: transportSetup.snapshot(), model: transportSetup.model('gemini-2.5-pro'), payload: GEMINI_BODY },
       transportSetup.services(async () => { throw transportErr; }),
     );
-    expect(typeof transportRes.response['outbound.http.dialStartedAt']).toBe('number');
+    expect(transportRes.response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(transportRes.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: transportErr }));
     expect(transportRes.response.response).toEqual(err({ kind: 'transport', error: transportErr }));
 
@@ -883,7 +883,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(api).toHaveLength(1);
     expect(token).toHaveLength(1);
     expect((runtimeRepo.getState() as VertexUpstreamState).accessToken).toBeNull();
-    expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
+    expect(response['outbound.http.dialStartedAt']).toBeUndefined();
     expect(response['outbound.http.head'].ok).toBe(true);
     if (response['outbound.http.head'].ok) {
       expect(response['outbound.http.head'].value.status).toBe(503);

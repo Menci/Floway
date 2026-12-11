@@ -62,7 +62,7 @@ describe('readHttpResponseStage', () => {
       }),
     );
 
-    expect(typeof transportRun.response['outbound.http.dialStartedAt']).toBe('number');
+    expect('outbound.http.dialStartedAt' in transportRun.response).toBe(false);
     expect(transportRun.response['outbound.http.head']).toEqual({
       ok: false,
       error: { kind: 'transport', error: transportError },

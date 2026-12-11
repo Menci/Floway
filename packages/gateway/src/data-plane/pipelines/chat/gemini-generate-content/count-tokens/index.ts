@@ -8,6 +8,7 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
@@ -30,7 +31,7 @@ import {
 } from '../lib/encode-http.ts';
 import { shapeGeminiGenerateContentRequestStage } from '../stages/shape-request.ts';
 import { compose, required } from '@floway-dev/pipeline';
-import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:gemini-generate-content-count-tokens:encode-http',
@@ -45,7 +46,7 @@ export const createGeminiGenerateContentCountTokensTarget = () =>
     name: 'gateway:gemini-generate-content-count-tokens:target',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
     request: CHAT_TARGET_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       createRecordMeteringStage('geminiGenerateContentCountTokens', {
         operation: 'chat',

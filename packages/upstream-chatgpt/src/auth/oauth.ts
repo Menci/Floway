@@ -107,7 +107,6 @@ const chatgptTokenRequest = async (
   fetcher: Fetcher,
   signal?: AbortSignal,
 ): Promise<ChatGPTOAuthRefreshTokens> => {
-  const dialStartedAt = performance.now();
   const response = await fetcher(CHATGPT_OAUTH_TOKEN_URL, {
     method: 'POST',
     headers: {
@@ -151,7 +150,6 @@ const chatgptTokenRequest = async (
         body: parseBufferedHttpBody(rawBytes, response.headers.get('content-type')),
         retryAfter: response.headers.get('retry-after'),
         headers: headersFromWebHeaders(response.headers),
-        dialStartedAt,
       });
     }
     if (code && terminalCodes.has(code)) {

@@ -202,21 +202,16 @@ export class VertexTokenExchangeError extends Error {
   readonly status: number;
   readonly body: BufferedHttpBody;
   readonly headers: Headers;
-  readonly dialStartedAt?: number;
 
   constructor(
     status: number,
     body: BufferedHttpBody,
     headers: Headers,
-    dialStartedAt?: number,
   ) {
     super(`Google OAuth token exchange failed with HTTP ${status}: ${formatBufferedBodySnippet(body)}`);
     this.status = status;
     this.body = body;
     this.headers = headers;
-    if (dialStartedAt !== undefined) {
-      this.dialStartedAt = dialStartedAt;
-    }
   }
 }
 
@@ -251,7 +246,6 @@ const mintAccessToken = async (
 ): Promise<VertexAccessTokenEntry> => {
   const now = Date.now();
   const body = (await tokenRequestBody(credentials, Math.floor(now / 1000))).toString();
-  const dialStartedAt = performance.now();
   const response = await fetcher(credentials.tokenUri, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
@@ -261,7 +255,7 @@ const mintAccessToken = async (
   const rawBytes = new Uint8Array(await response.arrayBuffer());
   if (!response.ok) {
     const parsedBody = parseBufferedHttpBody(rawBytes, response.headers.get('content-type'));
-    throw new VertexTokenExchangeError(response.status, parsedBody, new Headers(response.headers), dialStartedAt);
+    throw new VertexTokenExchangeError(response.status, parsedBody, new Headers(response.headers));
   }
   const text = textDecoder.decode(rawBytes);
   let payload: unknown;

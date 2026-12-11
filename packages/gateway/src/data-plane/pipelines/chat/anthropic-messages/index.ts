@@ -26,6 +26,7 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -47,7 +48,7 @@ import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   isAnthropicMessagesErrorEvent,
 } from '@floway-dev/protocols/anthropic-messages';
-import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
+import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export { createAnthropicMessagesCountTokensTarget } from './count-tokens/index.ts';
 
@@ -56,7 +57,7 @@ export const createAnthropicMessagesTarget = () =>
     name: 'gateway:anthropic-messages:target',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
     request: CHAT_ANTHROPIC_TARGET_REQUEST,
-    response: OPERATION_RESPONSE,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessages', {
         operation: 'chat',

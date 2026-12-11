@@ -404,7 +404,7 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
     expect(isFailoverTransportError(new AggregateError([error]))).toBe(true);
   });
 
-  test('preserves OAuth /token 429, Retry-After, buffered body, and dialStartedAt for rawErrorResponse mapping', () => {
+  test('preserves OAuth /token 429, Retry-After, and buffered body for rawErrorResponse mapping', () => {
     const jsonBody = { kind: 'json' as const, value: { error: 'rate_limit_exceeded' } };
     const rateLimitError = new OAuthTokenRateLimitError({
       status: 429,
@@ -412,23 +412,19 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
       body: jsonBody,
       retryAfter: '45',
       headers: [['content-type', 'application/json']],
-      dialStartedAt: 1234.5,
     });
 
     expect(isOAuthTokenRateLimitError(rateLimitError)).toBe(true);
     expect(rateLimitError.status).toBe(429);
     expect(rateLimitError.retryAfter).toBe('45');
     expect(rateLimitError.body).toEqual(jsonBody);
-    expect(rateLimitError.dialStartedAt).toBe(1234.5);
     expect(getHeader(rateLimitError.headers, 'content-type')).toBe('application/json');
     expect(getHeader(rateLimitError.headers, 'retry-after')).toBe('45');
 
     const outcome = rawErrorResponse(
       { status: rateLimitError.status, headers: rateLimitError.headers },
       rateLimitError.body,
-      rateLimitError.dialStartedAt,
     );
-    expect(outcome['outbound.http.dialStartedAt']).toBe(1234.5);
     expect(outcome['outbound.http.head'].ok).toBe(true);
     if (outcome['outbound.http.head'].ok) {
       expect(outcome['outbound.http.head'].value.status).toBe(429);
@@ -450,15 +446,12 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
     expect(directError.status).toBe(429);
     expect(directError.retryAfter).toBe('12');
     expect(directError.body).toEqual(textBody);
-    expect(directError.dialStartedAt).toBeUndefined();
     expect(getHeader(directError.headers, 'retry-after')).toBe('12');
 
     const direct = rawErrorResponse(
       { status: directError.status, headers: directError.headers },
       directError.body,
-      directError.dialStartedAt,
     );
-    expect('outbound.http.dialStartedAt' in direct).toBe(false);
     expect(direct['outbound.http.head'].ok).toBe(true);
     if (direct['outbound.http.head'].ok) {
       expect(direct['outbound.http.head'].value.status).toBe(429);
@@ -474,14 +467,11 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
     expect(defaultError.retryAfter).toBeNull();
     expect(defaultError.headers).toEqual([]);
     expect(defaultError.body).toEqual({ kind: 'none' });
-    expect(defaultError.dialStartedAt).toBeUndefined();
 
     const defaults = rawErrorResponse(
       { status: defaultError.status, headers: defaultError.headers },
       defaultError.body,
-      defaultError.dialStartedAt,
     );
-    expect('outbound.http.dialStartedAt' in defaults).toBe(false);
     expect(defaults['outbound.http.head'].ok).toBe(true);
     if (defaults['outbound.http.head'].ok) {
       expect(defaults['outbound.http.head'].value.status).toBe(429);

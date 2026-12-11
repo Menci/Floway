@@ -7,7 +7,7 @@ import { completeUsage } from './response-resource.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
-import { operationStreamErrorToError } from '../../../common/index.ts';
+import { operationStreamErrorToError, type GatewayCoreOutput } from '../../../common/index.ts';
 import {
   createStream,
   err,
@@ -40,7 +40,6 @@ import {
   type HttpResponseHead,
   type HttpTransportFailure,
   type OperationErrorResponse,
-  type OperationResponse,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
@@ -251,17 +250,11 @@ export const toCompactErrorOutcome = (
   if (error.kind !== 'protocol') {
     return {
       'outbound.http.head': outcome['outbound.http.head'],
-      ...(outcome['outbound.http.dialStartedAt'] !== undefined
-        ? { 'outbound.http.dialStartedAt': outcome['outbound.http.dialStartedAt'] }
-        : {}),
       response: err(error),
     };
   }
   return {
     'outbound.http.head': outcome['outbound.http.head'],
-    ...(outcome['outbound.http.dialStartedAt'] !== undefined
-      ? { 'outbound.http.dialStartedAt': outcome['outbound.http.dialStartedAt'] }
-      : {}),
     response: err(isOpenAIErrorBody(error.error)
       ? { kind: 'protocol', error: error.error }
       : { kind: 'raw', body: { kind: 'json', value: error.error } }),
@@ -290,12 +283,11 @@ export const syntheticStreamFromResult = <S>(
 export const runSimulatedCompaction = async (args: {
   readonly originalPayload: CanonicalOpenAIResponsesPayload;
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
-  readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<OperationResponse<'openaiResponses'>>;
+  readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<GatewayCoreOutput<'openaiResponses'>>;
 }): Promise<
   | {
     readonly kind: 'ok';
     readonly head: Result<HttpResponseHead, HttpTransportFailure>;
-    readonly dialStartedAt?: number;
     readonly result: OpenAIResponsesResultEx;
   }
   | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }
@@ -309,7 +301,6 @@ export const runSimulatedCompaction = async (args: {
     | {
       readonly kind: 'turn';
       readonly head: Result<HttpResponseHead, HttpTransportFailure>;
-      readonly dialStartedAt?: number;
       readonly response: OpenAIResponsesResultEx;
       readonly text: string;
     }
@@ -323,9 +314,6 @@ export const runSimulatedCompaction = async (args: {
           kind: 'error',
           outcome: {
             'outbound.http.head': res['outbound.http.head'],
-            ...(res['outbound.http.dialStartedAt'] !== undefined
-              ? { 'outbound.http.dialStartedAt': res['outbound.http.dialStartedAt'] }
-              : {}),
             response: res.response,
           },
         };
@@ -334,9 +322,6 @@ export const runSimulatedCompaction = async (args: {
       return {
         kind: 'turn',
         head: res['outbound.http.head'],
-        ...(res['outbound.http.dialStartedAt'] !== undefined
-          ? { dialStartedAt: res['outbound.http.dialStartedAt'] }
-          : {}),
         response: turn.response,
         text: turn.text,
       };
@@ -354,7 +339,6 @@ export const runSimulatedCompaction = async (args: {
     return {
       kind: 'ok',
       head: turn1.head,
-      ...(turn1.dialStartedAt !== undefined ? { dialStartedAt: turn1.dialStartedAt } : {}),
       result: buildCompactionEnvelope(
         createRandomOpenAIResponsesItemId('compaction'),
         turn1.text,
@@ -388,7 +372,6 @@ export const runSimulatedCompaction = async (args: {
   return {
     kind: 'ok',
     head: turn2.head,
-    ...(turn2.dialStartedAt !== undefined ? { dialStartedAt: turn2.dialStartedAt } : {}),
     result: buildCompactionEnvelope(
       createRandomOpenAIResponsesItemId('compaction'),
       turn2.text,
@@ -406,7 +389,7 @@ export const runDecryptCompactionOutput = async <
 >(args: {
   readonly nativeResult: TResult & { readonly output: readonly TItem[] };
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
-  readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<OperationResponse<'openaiResponses'>>;
+  readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<GatewayCoreOutput<'openaiResponses'>>;
 }): Promise<
   | { readonly kind: 'ok'; readonly result: Omit<TResult, 'output'> & { output: (TItem | OpenAIResponsesCompactionItem)[] } }
   | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }
@@ -440,9 +423,6 @@ export const runDecryptCompactionOutput = async <
           kind: 'error',
           outcome: {
             'outbound.http.head': res['outbound.http.head'],
-            ...(res['outbound.http.dialStartedAt'] !== undefined
-              ? { 'outbound.http.dialStartedAt': res['outbound.http.dialStartedAt'] }
-              : {}),
             response: res.response,
           },
         };

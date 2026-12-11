@@ -1059,7 +1059,7 @@ test('Copilot Chat Completions honors payload.n expectedChoices stream completen
   );
 });
 
-test('Copilot token endpoint 429 + Retry-After surfaces as raw OperationError with dialStartedAt and without quota capture or http.capture', async () => {
+test('Copilot token endpoint 429 + Retry-After surfaces as raw OperationError without dialStartedAt, quota capture, or http.capture', async () => {
   const harness = await setupCopilotTest();
   const model: UpstreamModel = {
     id: 'gpt-chat',
@@ -1098,7 +1098,7 @@ test('Copilot token endpoint 429 + Retry-After surfaces as raw OperationError wi
         { payload: { messages: [{ role: 'user', content: 'hi' }] } },
         { capturedRequests },
       );
-      expect(typeof response['outbound.http.dialStartedAt']).toBe('number');
+      expect(response['outbound.http.dialStartedAt']).toBeUndefined();
       const head = response['outbound.http.head'];
       if (!head.ok) throw new Error('expected ok outbound.http.head');
       assertEquals(head.value.status, 429);

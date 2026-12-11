@@ -21,7 +21,9 @@ import type {
   HttpTransportFailure,
   OperationResponse,
   ProtocolOp,
+  ProtocolOperationError,
   ProtocolOpMap,
+  ProtocolResponse,
   UpstreamModel,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -143,3 +145,8 @@ export const GATEWAY_CORE_RESPONSE = {
   response: required,
   'outbound.http.head': required,
 } as const;
+
+export const gatewayCoreResponseSlots = <Op extends ProtocolOp>() => ({
+  response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
+  'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+});

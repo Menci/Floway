@@ -39,7 +39,7 @@ import {
 } from '@floway-dev/upstream';
 
 describe('target metering stage', () => {
-  it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], leaves dialStartedAt for failover, and feeds dump', async () => {
+  it('computes streaming usage, reads TTFT from res["outbound.http.dialStartedAt"], consumes dialStartedAt, and feeds dump', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
@@ -64,7 +64,6 @@ describe('target metering stage', () => {
       response: {
         response: required,
         'outbound.http.head': required,
-        'outbound.http.dialStartedAt': optional,
       },
       stages: [
         createRecordMeteringStage('openaiChatCompletions', {
@@ -139,7 +138,7 @@ describe('target metering stage', () => {
     }, env.services);
     const res = await call;
 
-    expect(typeof res['outbound.http.dialStartedAt']).toBe('number');
+    expect('outbound.http.dialStartedAt' in res).toBe(false);
     expect(res.response.ok).toBe(true);
     if (res.response.ok && isStream(res.response.value)) {
       for await (const _item of host.open(res.response.value)) {
@@ -178,7 +177,7 @@ describe('target metering stage', () => {
     expect(baseEnv.dumpStubs.stored[0]!.record.meta.ttftMs).toBeGreaterThanOrEqual(40);
   });
 
-  it('excludes pre-dial and aborted errors from perf, records dialed errors, and preserves post-2xx extractFromError billing', async () => {
+  it('records all non-aborted upstream attempt errors in perf, excludes aborted errors, and preserves post-2xx extractFromError billing', async () => {
     const env = createTestPipelineEnv();
     const upstream = makeTestUpstreamSnapshot({ id: 'up_audio' });
     const model = makeTestUpstreamModel({ id: 'whisper-1', kind: 'transcription', endpoints: { openaiAudioTranscriptions: {} } });
@@ -269,7 +268,8 @@ describe('target metering stage', () => {
     };
 
     const preDial = await runAudioError('pre-dial');
-    expect(preDial.perf).toHaveLength(0);
+    expect(preDial.perf).toHaveLength(1);
+    expect(preDial.perf[0]!.errorsNoOutput).toBe(1);
     expect(preDial.usage).toHaveLength(0);
 
     const dialedHttp = await runAudioError('dialed-http');

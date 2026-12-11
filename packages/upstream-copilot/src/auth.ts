@@ -82,21 +82,16 @@ const inProcessTokenCache = new Map<
 export class CopilotTokenFetchError extends Error {
   readonly status: number;
   readonly bodyText: string;
-  readonly dialStartedAt?: number;
 
   constructor(
     readonly head: HttpResponseHead,
     readonly body: BufferedHttpBody,
-    dialStartedAt?: number,
   ) {
     const bodyText = formatBufferedBodySnippet(body);
     super(`Copilot token fetch failed: ${head.status} ${bodyText}`);
     this.name = 'CopilotTokenFetchError';
     this.status = head.status;
     this.bodyText = bodyText;
-    if (dialStartedAt !== undefined) {
-      this.dialStartedAt = dialStartedAt;
-    }
   }
 }
 
@@ -288,7 +283,6 @@ export async function exchangeCopilotToken(
     throw new Error('Copilot githubToken must be a non-empty string');
   }
 
-  const dialStartedAt = performance.now();
   const resp = await fetcher(`${githubApiOrigin(githubHost)}/copilot_internal/v2/token`, {
     method: 'GET',
     headers: githubHeaders(trimmedToken),
@@ -300,7 +294,6 @@ export async function exchangeCopilotToken(
     throw new CopilotTokenFetchError(
       { status: resp.status, headers: headersFromWebHeaders(resp.headers) },
       parseBufferedHttpBody(bytes, resp.headers.get('content-type')),
-      dialStartedAt,
     );
   }
 

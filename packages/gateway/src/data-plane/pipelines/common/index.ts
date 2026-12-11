@@ -44,6 +44,7 @@ export {
   GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
+  gatewayCoreResponseSlots,
   gatewaySpace,
   gatewayWebSocketSpace,
   INBOUND_HTTP_REQUEST,

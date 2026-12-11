@@ -21,14 +21,13 @@ import {
 
 interface TranslatedCountTokensResult<TError = unknown> {
   readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.dialStartedAt'?: number;
   readonly response: Result<Record<string, unknown>, OperationError<TError>>;
 }
 
 // Shared response reshaper for cross-protocol `count_tokens` (Anthropic
-// Messages <-> Gemini GenerateContent): translates target error envelopes
-// while capturing verbatim upstream errors onto the dump, and extracts/re-encodes
-// the token count on success.
+// Messages <-> Gemini GenerateContent): every `protocol` or `raw` error from
+// the target pipeline is in target-protocol shape and flows unconditionally
+// through verbatim dump capture and error translation.
 export const reshapeTranslatedCountTokens = <TSourceError>(
   target: TranslatedCountTokensResult,
   options: {
@@ -40,15 +39,13 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
     readonly dump?: DumpAccumulator | null;
   },
 ): TranslatedCountTokensResult<TSourceError> => {
-  const { 'outbound.http.head': headResult, 'outbound.http.dialStartedAt': dialStartedAt, response: targetResponse } = target;
-  const dialFields = dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt };
+  const { 'outbound.http.head': headResult, response: targetResponse } = target;
 
   if (!targetResponse.ok) {
     const upstreamError = targetResponse.error;
     if (upstreamError.kind === 'transport' || upstreamError.kind === 'aborted') {
       return {
         'outbound.http.head': headResult,
-        ...dialFields,
         response: err(upstreamError),
       };
     }
@@ -59,15 +56,13 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
 
     const { status, headers: rawHeaders } = headResult.value;
 
-    if (dialStartedAt !== undefined) {
-      options.dump?.upstreamApiError({
-        status,
-        headers: headersToPlainEntries(rawHeaders),
-        body: upstreamError.kind === 'protocol'
-          ? encodeJsonBody(upstreamError.error)
-          : serializeBufferedHttpResponseBody(upstreamError.body),
-      });
-    }
+    options.dump?.upstreamApiError({
+      status,
+      headers: headersToPlainEntries(rawHeaders),
+      body: upstreamError.kind === 'protocol'
+        ? encodeJsonBody(upstreamError.error)
+        : serializeBufferedHttpResponseBody(upstreamError.body),
+    });
 
     const jsonBody = upstreamError.kind === 'protocol'
       ? upstreamError.error
@@ -81,7 +76,6 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
           'outbound.http.head': translated.status === status
             ? headResult
             : ok({ status: translated.status, headers: rawHeaders }),
-          ...dialFields,
           response: err({
             kind: 'protocol',
             error: translated.body as TSourceError,
@@ -96,7 +90,6 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
         : JSON.stringify(upstreamError.error);
       return {
         'outbound.http.head': headResult,
-        ...dialFields,
         response: err({
           kind: 'protocol',
           error: options.fallbackErrorBody(status, text || 'Upstream token counting request failed.'),
@@ -106,7 +99,6 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
 
     return {
       'outbound.http.head': headResult,
-      ...dialFields,
       response: err(upstreamError.kind === 'raw'
         ? upstreamError
         : { kind: 'raw', body: { kind: 'json', value: upstreamError.error } }),
@@ -122,7 +114,6 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
   if (typeof count !== 'number') {
     return {
       'outbound.http.head': ok({ status: 502, headers: headResult.value.headers }),
-      ...dialFields,
       response: err({
         kind: 'protocol',
         error: options.invalidResponseError('Invalid upstream token counting response.'),
@@ -132,7 +123,6 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
 
   return {
     'outbound.http.head': headResult,
-    ...dialFields,
     response: ok(options.encodeCount(count)),
   };
 };

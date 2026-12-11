@@ -6,7 +6,6 @@ import {
 import { claudeCodeSynthetic429, claudeCodeSynthetic503 } from '../lib/errors.ts';
 import {
   defineStep,
-  optional,
   required,
   service,
   type Err,
@@ -40,7 +39,6 @@ export const claudeCodeLoadAccountStage = defineStep({
   shortCircuit: {
     response: required<Err<OperationError<AnthropicErrorBody>>>(),
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
