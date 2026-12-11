@@ -31,9 +31,9 @@ vi.mock('../../../src/interceptors/openai-responses/index.ts', async () => {
 // against the mocked chain on first import.
 const { clearInProcessCopilotTokenCache } = await import('../../../src/auth.ts');
 const { createCopilotUpstream } = await import('../../../src/upstream.ts');
-const { createInMemoryImageProcessor, initImageProcessor } = await import('@floway-dev/platform');
+const { initImageProcessor } = await import('@floway-dev/platform');
 const { directFetcher } = await import('@floway-dev/upstream');
-const { jsonResponse, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } = await import('@floway-dev/test-utils');
+const { createInMemoryImageProcessor, jsonResponse, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } = await import('@floway-dev/test-utils');
 type UpstreamRecord = import('@floway-dev/upstream').UpstreamRecord;
 
 test('Copilot provider terminal dispatches on post-chain ctx.action (interceptor flip compact→generate routes to the streaming generate path)', async () => {

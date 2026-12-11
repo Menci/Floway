@@ -4,10 +4,10 @@ import { clearInProcessCopilotTokenCache } from '../src/auth.ts';
 import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
 import { createCopilotUpstream } from '../src/upstream.ts';
-import { createInMemoryImageProcessor, initImageProcessor } from '@floway-dev/platform';
+import { initImageProcessor } from '@floway-dev/platform';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
-import { assertEquals, assertRejects, jsonResponse, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, assertRejects, createInMemoryImageProcessor, jsonResponse, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {

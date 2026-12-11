@@ -7,8 +7,9 @@ import { initBackgroundSchedulerResolver } from '../../src/runtime/background.ts
 import { refreshModels } from '../../src/upstreams/models-refresh.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
-import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initImageProcessor, initSocketDial, MemoryFileStore } from '@floway-dev/platform';
+import { initEnv, initExternalResourceFetcher, initFileStore, initImageProcessor, initSocketDial } from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
+import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 

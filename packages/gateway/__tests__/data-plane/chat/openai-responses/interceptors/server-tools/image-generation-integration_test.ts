@@ -5,11 +5,11 @@ import { initRepo } from '../../../../../../src/repo/index.ts';
 import { InMemoryRepo } from '../../../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../../../repo/upstreams.ts';
 import { mockChatGatewayCtx } from '../../../../../test-utils/gateway-ctx.ts';
-import { createInMemoryImageProcessor, initExternalResourceFetcher, initImageProcessor } from '@floway-dev/platform';
+import { initExternalResourceFetcher, initImageProcessor } from '@floway-dev/platform';
 import { eventFrame } from '@floway-dev/protocols/common';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx, OpenAIResponsesToolChoice } from '@floway-dev/protocols/openai-responses';
-import { assert, assertEquals, assertStringIncludes, stubModelCandidate } from '@floway-dev/test-utils';
+import { assert, assertEquals, assertStringIncludes, createInMemoryImageProcessor, stubModelCandidate } from '@floway-dev/test-utils';
 import { type EventResult, type ExecuteResult, type FlagId, type OpenAIImagesEditsRequest } from '@floway-dev/upstream';
 
 // Dirty integration harness: mock the model registry so the image backend is a

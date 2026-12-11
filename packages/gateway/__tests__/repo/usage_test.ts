@@ -3,9 +3,9 @@ import { expect, test } from 'vitest';
 import { InMemoryRepo } from './memory.ts';
 import { type CompletedStatement, recordCompletedStatements } from './recording-sql.ts';
 import { assertD1CompoundSelectLimit, createSqliteTestDb } from './test-sqlite.ts';
+import { tokenRatesFromUsage, tokenUsageMetrics } from './usage-metrics.ts';
 import { SqlRepo } from '../../src/repo/sql.ts';
 import type { ApiKey, Repo, UsageOverviewQueryOptions, UsageRecord } from '../../src/repo/types.ts';
-import { tokenRatesFromUsage, tokenUsageMetrics } from '../../src/repo/usage-metrics.ts';
 import type { PriceVector } from '@floway-dev/protocols/common';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 

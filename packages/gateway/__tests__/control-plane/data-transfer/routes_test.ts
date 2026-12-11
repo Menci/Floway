@@ -10,11 +10,11 @@ import { zValidator } from '../../../src/middleware/zod-validator.ts';
 import { initRepo } from '../../../src/repo/index.ts';
 import { SqlRepo } from '../../../src/repo/sql.ts';
 import type { ApiKey, GroupWithMembers, Repo, PerformanceTelemetryRecord, WebSearchUsageRecord, StoredOpenAIResponsesItem, StoredUpstreamRecord, UsageRecord, User } from '../../../src/repo/types.ts';
-import { tokenUsageMetrics } from '../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../repo/memory.ts';
 import { createSqliteTestDb } from '../../repo/test-sqlite.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
+import { tokenUsageMetrics } from '../../repo/usage-metrics.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const KEY_A: ApiKey = {

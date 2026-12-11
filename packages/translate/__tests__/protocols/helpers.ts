@@ -10,6 +10,11 @@ import { readOpenAIResponsesEvents as readOpenAIResponsesEventsProduction } from
 import type { RoundTripReader } from '../../src/round-trip/reader.ts';
 import { createReferenceBuilder } from '../../src/round-trip/reference/reference-builder.ts';
 import type { RoundTripWriter } from '../../src/round-trip/writer.ts';
+import {
+  toOpenAIResponsesInputItem,
+  type CanonicalOpenAIResponsesInputItem,
+  type OpenAIResponsesOutputItemEx,
+} from '@floway-dev/protocols/openai-responses';
 
 const reader = <Protocol extends 'anthropicMessages' | 'geminiGenerateContent' | 'openaiChatCompletions' | 'openaiResponses'>(): RoundTripReader<Protocol> => ({
   builder: createReferenceBuilder(),
@@ -49,3 +54,9 @@ export const writeOpenAIResponsesEvents = (records: Parameters<typeof writeOpenA
   writeOpenAIResponsesEventsProduction(records, { ...options, roundTrip: writer<'openaiResponses'>() });
 export const writeGeminiGenerateContentEvents = (records: Parameters<typeof writeGeminiGenerateContentEventsProduction>[0], options: Omit<Parameters<typeof writeGeminiGenerateContentEventsProduction>[1], 'roundTrip'> = {}) =>
   writeGeminiGenerateContentEventsProduction(records, { ...options, roundTrip: writer<'geminiGenerateContent'>() });
+
+export const toOpenAIResponsesInputItems = (output: readonly OpenAIResponsesOutputItemEx[]): CanonicalOpenAIResponsesInputItem[] =>
+  output.flatMap(item => {
+    const input = toOpenAIResponsesInputItem(item);
+    return input === null ? [] : [input];
+  });

@@ -9,7 +9,8 @@ import { SqlRepo } from '../../src/repo/sql.ts';
 import type { ApiKey, StoredOpenAIResponsesItem } from '../../src/repo/types.ts';
 import { sweepExpirations } from '../../src/scheduled/expiration-sweeps.ts';
 import { createSqliteTestDb, createSqlJsDatabase, migrationSqlByFilename, wrapSqlJsDatabase } from '../repo/test-sqlite.ts';
-import { initFileStore, MemoryFileStore } from '@floway-dev/platform';
+import { initFileStore } from '@floway-dev/platform';
+import { MemoryFileStore } from '@floway-dev/test-utils';
 
 afterEach(() => vi.useRealTimers());
 

@@ -9,7 +9,8 @@ import { quantizeOpenAIResponsesRefreshedAt, openaiResponsesStateCutoff } from '
 import { SqlRepo } from '../../src/repo/sql.ts';
 import type { ApiKey, Repo, StoredOpenAIResponsesItem } from '../../src/repo/types.ts';
 import { collectSpilledFiles } from '../../src/scheduled/spilled-files.ts';
-import { initFileStore, MemoryFileStore } from '@floway-dev/platform';
+import { initFileStore } from '@floway-dev/platform';
+import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const RETENTION_SECONDS = 24 * 60 * 60;
 const DAY_MS = RETENTION_SECONDS * 1000;

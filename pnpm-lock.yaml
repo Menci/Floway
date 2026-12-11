@@ -553,6 +553,9 @@ importers:
 
   packages/test-utils:
     dependencies:
+      '@floway-dev/platform':
+        specifier: workspace:*
+        version: link:../platform
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../upstream
