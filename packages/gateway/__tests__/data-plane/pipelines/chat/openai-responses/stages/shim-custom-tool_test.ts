@@ -154,21 +154,16 @@ const runCustomToolShim = async (args: {
   return { downstreamPayload, downstreamCalled, status, errorBody, events };
 };
 
-test('leaves requests untouched when the flag is off, targetApi is translated, or no custom surface exists', async () => {
+test('leaves requests untouched when the flag is off or no custom surface exists', async () => {
   const payloadWithCustom: CanonicalOpenAIResponsesPayload = {
     input: [{ type: 'message', role: 'user', content: 'hi' }],
     tools: [execCustomTool()],
   };
-  for (const modelOverrides of [
-    { enabledFlags: [] as readonly FlagId[], endpoints: { openaiResponses: {} } },
-    { enabledFlags: FLAG, endpoints: { anthropicMessages: {} } },
-  ]) {
-    const result = await runCustomToolShim({
-      payload: payloadWithCustom,
-      model: modelOverrides,
-    });
-    assert(result.downstreamPayload === payloadWithCustom);
-  }
+  const flagOffResult = await runCustomToolShim({
+    payload: payloadWithCustom,
+    model: { enabledFlags: [] as readonly FlagId[], endpoints: { openaiResponses: {} } },
+  });
+  assert(flagOffResult.downstreamPayload === payloadWithCustom);
 
   const plainPayload: CanonicalOpenAIResponsesPayload = {
     input: [{ type: 'message', role: 'user', content: 'hi' }],

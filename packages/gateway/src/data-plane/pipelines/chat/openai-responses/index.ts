@@ -7,6 +7,7 @@ import {
   prepareOpenAIResponsesCompactHostedToolsStage,
   shimOpenAIResponsesCompactCollaborationStage,
   shimOpenAIResponsesCompactCustomToolStage,
+  shimOpenAIResponsesCompactInputStage,
 } from './compact/stages/shim-native.ts';
 import { stampOpenAIResponsesCompactAffinityEgressStage } from './compact/stages/stamp-affinity-egress.ts';
 import { stripOpenAIResponsesCompactRequestFlagsStage } from './compact/stages/strip-request-flags.ts';
@@ -26,14 +27,12 @@ import {
   billableUsageFromOpenAIResponsesResult,
 } from './lib/usage.ts';
 import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
-import { forceOpenAIResponsesStoreFalseStage } from './stages/force-store-false.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
 import { normalizeOpenAIResponsesAssistantInputStage } from './stages/normalize-assistant-input.ts';
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { createRunOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
-import { serializeOpenAIResponsesStreamItemsStage } from './stages/serialize-stream-items.ts';
 import { shapeOpenAIResponsesTargetStage } from './stages/shape-target.ts';
 import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
@@ -64,8 +63,10 @@ import {
   CHAT_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
+  createSerializeStreamItemsStage,
   createUnwrapAffinityStage,
   isOpenAIResponsesFirstOutputToken,
+  serializeOpenAIResponsesStream,
   type ChatTargetPipelines,
 } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
@@ -84,6 +85,7 @@ export const createOpenAIResponsesTarget = () =>
     request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
+      shimOpenAIResponsesCollaborationStage,
       shimOpenAIResponsesCustomToolStage,
       createRecordMeteringStage('openaiResponses', {
         operation: 'chat',
@@ -108,7 +110,6 @@ export const createOpenAIResponsesTarget = () =>
         },
       }),
       shapeOpenAIResponsesTargetStage,
-      forceOpenAIResponsesStoreFalseStage,
       normalizeOpenAIResponsesUsageStage,
       createEnforceStreamCompletenessStage('openaiResponses', {
         missingTerminalMessage: OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
@@ -135,9 +136,10 @@ const createOpenAIResponsesCompactTarget = () =>
     request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
+      shimOpenAIResponsesCompactInputStage,
+      prepareOpenAIResponsesCompactHostedToolsStage,
       shimOpenAIResponsesCompactCollaborationStage,
       shimOpenAIResponsesCompactCustomToolStage,
-      prepareOpenAIResponsesCompactHostedToolsStage,
       createRecordMeteringStage('openaiResponsesCompact', {
         operation: 'chat',
         usage: {
@@ -156,6 +158,11 @@ const createOpenAIResponsesCompactTarget = () =>
   });
 
 export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
+  const serializeStreamItemsStage = createSerializeStreamItemsStage(
+    'openaiResponses',
+    serializeOpenAIResponsesStream,
+  );
+
   const routingStages = (namePrefix?: string) => [
     createResolveCandidatesStage({
       ...(namePrefix !== undefined ? { name: `${namePrefix}:resolve-candidates` } : {}),
@@ -176,7 +183,7 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
       project: projectOpenAIResponsesAffinityIngress,
     }),
     stampOpenAIResponsesAffinityEgressStage,
-    serializeOpenAIResponsesStreamItemsStage,
+    serializeStreamItemsStage,
   ] as const;
 
   const dispatchTail = compose({
@@ -189,7 +196,6 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
       shimOpenAIResponsesAgentMessageStage,
       shimOpenAIResponsesStandaloneToolOutputStage,
       shimOpenAIResponsesCompactTriggerStage,
-      shimOpenAIResponsesCollaborationStage,
       createRunOpenAIResponsesHostedToolsStage(),
       routeOpenAIResponsesTargetStage.to({
         self: targets.openaiResponses,

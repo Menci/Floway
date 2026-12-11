@@ -5,7 +5,6 @@ import {
   normalizeAssistantInputText,
 } from './items.ts';
 import { completeUsage } from './response-resource.ts';
-import { openaiResponsesTargetPicker } from './shape.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
@@ -480,13 +479,12 @@ export const runDecryptCompactionOutput = async <
 
 export const lowerCompactInputShims = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: { readonly enabledFlags: readonly FlagId[]; readonly endpoints: Parameters<typeof openaiResponsesTargetPicker.pick>[0] },
+  model: { readonly enabledFlags: readonly FlagId[] },
 ): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> } => {
-  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
   let input = normalizeAssistantInputText(payload.input);
 
   if (
-    (targetApi !== 'openaiResponses' || hasFlag(model, 'openai-responses-agent-message-shim'))
+    hasFlag(model, 'openai-responses-agent-message-shim')
     && input.some(item => item.type === 'agent_message')
   ) {
     const lowered: CanonicalOpenAIResponsesInputItem[] = [];
@@ -505,7 +503,7 @@ export const lowerCompactInputShims = (
   }
 
   if (
-    (targetApi !== 'openaiResponses' || hasFlag(model, 'openai-responses-standalone-tool-output-shim'))
+    hasFlag(model, 'openai-responses-standalone-tool-output-shim')
     && input.some(item => item.type === 'function_call_output' && item.call_id == null)
   ) {
     const lowered: CanonicalOpenAIResponsesInputItem[] = [];

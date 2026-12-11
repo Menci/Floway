@@ -144,3 +144,12 @@ export const normalizeOpenAIResponsesVendorQwen = (
   const next = { ...restPayload, enable_thinking: false };
   return next;
 };
+
+export const forceOpenAIResponsesStoreFalse = (
+  payload: CanonicalOpenAIResponsesPayload,
+  flags: readonly FlagId[],
+): CanonicalOpenAIResponsesPayload => {
+  if (!hasFlag(flags, 'openai-responses-store-false')) return payload;
+  if (payload.store === false) return payload;
+  return { ...payload, store: false };
+};

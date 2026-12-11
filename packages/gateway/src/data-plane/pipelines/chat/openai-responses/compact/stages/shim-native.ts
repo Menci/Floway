@@ -3,6 +3,7 @@ import {
   restoreCollaborationCompactionOutput,
   rewriteCollaborationShimPayload,
 } from '../../lib/collaboration-shim.ts';
+import { lowerCompactInputShims } from '../../lib/compact.ts';
 import {
   restoreCustomToolCompactionOutput,
   rewriteCustomToolShimPayload,
@@ -16,6 +17,31 @@ import {
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { operationResponseSlots, type UpstreamModel } from '@floway-dev/upstream';
+
+export const shimOpenAIResponsesCompactInputStage = defineStep({
+  name: 'gateway:openai-responses-compact:shim-input',
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+    },
+    provides: {
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+    },
+  },
+  shortCircuit: operationResponseSlots<'openaiResponsesCompact'>(),
+  execute: async (req, scope) => {
+    const prepared = lowerCompactInputShims(req.payload, req.model);
+    if (!prepared.ok) {
+      return prepared.outcome;
+    }
+    return await scope.next(
+      prepared.payload === req.payload
+        ? req
+        : { ...req, payload: prepared.payload },
+    );
+  },
+});
 
 export const shimOpenAIResponsesCompactCollaborationStage = defineStep({
   name: 'gateway:openai-responses-compact:shim-collaboration',

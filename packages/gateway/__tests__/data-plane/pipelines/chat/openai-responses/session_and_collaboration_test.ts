@@ -338,4 +338,67 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       encrypted_function_args: [],
     });
   });
+
+  it('does not rewrite the collaboration namespace when translating to a non-Responses target', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-collab-chat-target',
+        endpoints: { openaiChatCompletions: {} },
+        enabledFlags: ['openai-responses-collaboration-shim'],
+      },
+    });
+
+    const capturedTools: unknown[] = [];
+    const registration = createStubResponsesRegistration({
+      onChatCompletions: async ({ payload }) => {
+        capturedTools.push(payload.tools);
+        return [
+          {
+            id: 'chatcmpl_collab_1',
+            object: 'chat.completion.chunk' as const,
+            created: 1,
+            model: 'gpt-collab-chat-target',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          },
+          {
+            id: 'chatcmpl_collab_1',
+            object: 'chat.completion.chunk' as const,
+            created: 1,
+            model: 'gpt-collab-chat-target',
+            choices: [],
+            usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+          },
+        ];
+      },
+    });
+    const entries = buildTestResponsesEntries([registration]);
+
+    const res = await invokeHttpEntry(entries.generate, env, {
+      body: {
+        model: 'gpt-collab-chat-target',
+        stream: false,
+        tools: [{
+          type: 'namespace',
+          name: 'collaboration',
+          description: 'Agent collaboration',
+          tools: [{
+            type: 'function',
+            name: 'send_message',
+            description: 'Send a message',
+            parameters: {
+              type: 'object',
+              properties: { message: { type: 'string' } },
+            },
+          }],
+        }],
+        input: 'Tell peer hello',
+      },
+    });
+
+    expect(res.response.status, res.bodyText).toBe(200);
+    expect(capturedTools).toHaveLength(1);
+    expect(JSON.stringify(capturedTools[0])).toContain('collaboration');
+    expect(JSON.stringify(capturedTools[0])).not.toContain('collaboration-optimize');
+  });
 });

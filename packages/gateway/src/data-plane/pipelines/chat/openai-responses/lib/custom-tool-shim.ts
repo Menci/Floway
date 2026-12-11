@@ -1,5 +1,4 @@
 import { openaiResponsesInputError } from './encode-http.ts';
-import { openaiResponsesTargetPicker } from './shape.ts';
 import {
   buildCustomToolInputSchema,
   unwrapCustomToolInput,
@@ -656,11 +655,8 @@ export const createCustomToolStreamRestorer = (plan: CustomToolLoweringPlan) => 
 
 export const rewriteCustomToolShimPayload = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: Pick<UpstreamModel, 'endpoints' | 'enabledFlags'>,
+  model: Pick<UpstreamModel, 'enabledFlags'>,
 ) => {
-  if (openaiResponsesTargetPicker.pick(model.endpoints) !== 'openaiResponses') {
-    return { kind: 'unchanged' as const };
-  }
   if (!hasFlag(model, 'openai-responses-custom-tool-shim')) {
     return { kind: 'unchanged' as const };
   }

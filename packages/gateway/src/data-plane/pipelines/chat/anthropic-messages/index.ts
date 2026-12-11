@@ -35,8 +35,10 @@ import {
   CHAT_ANTHROPIC_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
+  createSerializeStreamItemsStage,
   createUnwrapAffinityStage,
   isAnthropicMessagesFirstOutputToken,
+  serializeAnthropicMessagesStream,
   type ChatCountTokensTargetPipelines,
   type ChatTargetPipelines,
 } from '../common/index.ts';
@@ -98,6 +100,7 @@ export const buildAnthropicMessagesEntries = (
         project: projectAnthropicMessagesAffinityIngress,
       }),
       stampAnthropicMessagesAffinityEgressStage,
+      createSerializeStreamItemsStage('anthropicMessages', serializeAnthropicMessagesStream),
       answerClaudeCodeProbeStage,
       shimAnthropicMessagesWebSearchStage,
       stripAnthropicMessagesBillingAttributionStage,

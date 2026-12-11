@@ -1,7 +1,6 @@
 import type { GatewayServices } from '../../../../common/index.ts';
 import { chatTranslatedResponseEdge } from '../../../common/index.ts';
 import {
-  lowerCompactInputShims,
   runDecryptCompactionOutput,
   runSimulatedCompaction,
   toCompactErrorOutcome,
@@ -36,9 +35,6 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
   shortCircuit: operationResponseSlots<'openaiResponsesCompact'>(),
   to: {
     native: {
-      request: {
-        provides: { payload: required<CanonicalOpenAIResponsesPayload>() },
-      },
       response: {
         needs: operationResponseSlots<'openaiResponsesCompact'>(),
         provides: operationResponseSlots<'openaiResponsesCompact'>(),
@@ -52,12 +48,6 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     },
   },
   execute: async (req, scope) => {
-    const prepared = lowerCompactInputShims(req.payload, req.model);
-    if (!prepared.ok) {
-      return prepared.outcome;
-    }
-
-    const normalizedPayload = prepared.payload;
     const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     const flagOn = hasFlag(req.model, 'openai-responses-compact-shim');
     const decryptFlagOn = hasFlag(req.model, 'openai-responses-compact-decrypt');
@@ -65,7 +55,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
 
     if (flagOn || structurallyRequired) {
       const simulated = await runSimulatedCompaction({
-        originalPayload: normalizedPayload,
+        originalPayload: req.payload,
         scope,
         runGenerate: payload => scope.to.generate({ ...req, payload }),
       });
@@ -82,16 +72,10 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     }
 
     if (!decryptFlagOn) {
-      return await scope.to.native({
-        ...req,
-        payload: normalizedPayload,
-      });
+      return await scope.to.native(req);
     }
 
-    const nativeCall = scope.to.native({
-      ...req,
-      payload: normalizedPayload,
-    });
+    const nativeCall = scope.to.native(req);
     let nativeHead: Result<HttpResponseHead, HttpTransportFailure>;
     let nativeDialStartedAt: number | undefined;
     let nativeResult: OpenAIResponsesCompactionResultEx;

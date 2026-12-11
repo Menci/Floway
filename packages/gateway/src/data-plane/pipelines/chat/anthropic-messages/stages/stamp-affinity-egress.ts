@@ -1,20 +1,16 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityIdentity,
-  serializeAnthropicMessagesStream,
-  shouldSerializeStreamItems,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
   carryResources,
   defineStep,
-  getHeader,
   ok,
   optional,
   required,
   service,
   transformStream,
-  type HttpHeaders,
   type Result,
   type StageScope,
   type Stream,
@@ -207,15 +203,11 @@ export const wrapAnthropicMessagesAffinityEgress = <S>(
     }
   })());
 
-// Mounted directly below failover on the client-facing Anthropic Messages path
-// so both native and translated turns apply client stream serialization before
-// affinity sidecar stamping.
 export const stampAnthropicMessagesAffinityEgressStage = defineStep({
   name: 'gateway:anthropic-messages:stamp-affinity-egress',
   services: service<GatewayServices>(),
   request: {
     needs: {
-      'inbound.http.headers': required<HttpHeaders>(),
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
       aliasRules: optional<AliasRules>(),
@@ -233,14 +225,7 @@ export const stampAnthropicMessagesAffinityEgressStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const userAgent = getHeader(req['inbound.http.headers'], 'user-agent') ?? null;
-    const serializeEnabled = shouldSerializeStreamItems(
-      req.model.enabledFlags,
-      'anthropicMessages',
-      userAgent,
-    );
-    const serialized = serializeAnthropicMessagesStream(scope, res.response.value, serializeEnabled);
-    const wrapped = wrapAnthropicMessagesAffinityEgress(scope, serialized, {
+    const wrapped = wrapAnthropicMessagesAffinityEgress(scope, res.response.value, {
       codec: scope.services.affinityCodec,
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });

@@ -2,6 +2,7 @@ import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import {
   applyOpenAIResponsesRoleCompatibility,
   disableOpenAIResponsesReasoningOnForcedToolChoice,
+  forceOpenAIResponsesStoreFalse,
   normalizeOpenAIResponsesEmptyToolsToolChoice,
   normalizeOpenAIResponsesVendorDeepSeek,
   normalizeOpenAIResponsesVendorQwen,
@@ -37,6 +38,7 @@ export const shapeOpenAIResponsesTargetStage = defineStep({
     payload = applyOpenAIResponsesRoleCompatibility(payload, flags);
     payload = normalizeOpenAIResponsesVendorDeepSeek(payload, flags);
     payload = normalizeOpenAIResponsesVendorQwen(payload, flags);
+    payload = forceOpenAIResponsesStoreFalse(payload, flags);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

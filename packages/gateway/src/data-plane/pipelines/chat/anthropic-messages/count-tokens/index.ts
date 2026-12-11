@@ -29,13 +29,54 @@ import {
   anthropicMessagesUnsupportedModelError,
   wrapNonJsonAnthropicMessagesError,
 } from '../lib/encode-http.ts';
+import {
+  buildWebSearchInvalidRequestError,
+  prepareAnthropicMessagesWebSearchShimRequest,
+  shouldRunWebSearchShim,
+} from '../lib/web-search-shim.ts';
 import { shapeAnthropicMessagesTargetStage } from '../stages/shape-target.ts';
-import { compile, compose } from '@floway-dev/pipeline';
-import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
+import { stripAnthropicMessagesBillingAttributionStage } from '../stages/strip-billing-attribution.ts';
+import { compile, compose, defineStep, required } from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import {
+  OPERATION_RESPONSE,
+  operationResponseSlots,
+  protocolOpSpaces,
+  type UpstreamModel,
+} from '@floway-dev/upstream';
 
 const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:anthropic-messages-count-tokens:encode-http',
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
+});
+
+const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
+  name: 'gateway:anthropic-messages-count-tokens:prepare-web-search',
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<AnthropicMessagesPayloadEx>(),
+    },
+    provides: {
+      payload: required<AnthropicMessagesPayloadEx>(),
+    },
+  },
+  shortCircuit: operationResponseSlots<'anthropicMessagesCountTokens'>(),
+  execute: async (req, scope) => {
+    const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.model.endpoints);
+    if (!shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
+      return await scope.next(req);
+    }
+    const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload);
+    if (prepared.type === 'invalid-request') {
+      return buildWebSearchInvalidRequestError(prepared.message);
+    }
+    return await scope.next(
+      prepared.payload === req.payload
+        ? req
+        : { ...req, payload: prepared.payload },
+    );
+  },
 });
 
 export const createAnthropicMessagesCountTokensTarget = () =>
@@ -78,6 +119,8 @@ export const createAnthropicMessagesCountTokensEntry = (
       createProjectAffinityIngressStage('anthropicMessagesCountTokens', {
         project: projectAnthropicMessagesAffinityIngress,
       }),
+      prepareAnthropicMessagesCountTokensWebSearchStage,
+      stripAnthropicMessagesBillingAttributionStage,
       routeAnthropicMessagesCountTokensTargetStage.to({
         self: countTokensTargets.anthropicMessages,
         geminiGenerateContent: countTokensTargets.geminiGenerateContent,
