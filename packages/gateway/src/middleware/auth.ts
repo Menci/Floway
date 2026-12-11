@@ -72,7 +72,7 @@ export const authMiddleware = async (c: AuthedContext, next: Next) => {
 // revokes rotated/deleted keys and applies the current key and user policies.
 export const authenticateApiKey = async (c: AuthedContext, rawKey: string): Promise<boolean> => {
   const apiKey = await getRepo().apiKeys.findByRawKey(rawKey);
-  if (!apiKey) return false;
+  if (!apiKey?.enabled) return false;
   const user = await getRepo().users.getById(apiKey.userId);
   if (!user) return false;
   c.set('apiKey', apiKey);

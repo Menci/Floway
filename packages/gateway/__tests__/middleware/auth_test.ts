@@ -94,3 +94,22 @@ test('empty x-api-key does not shadow a valid Authorization: Bearer', async () =
   assertEquals(response.status, 200);
   assertEquals(await response.text(), 'ok');
 });
+
+test('disabled API key is rejected until re-enabled', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  await repo.apiKeys.update(apiKey.id, { enabled: false });
+  const app = authTestApp();
+
+  const rejected = await app.request('/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'x-api-key': apiKey.key },
+  });
+  assertEquals(rejected.status, 401);
+
+  await repo.apiKeys.update(apiKey.id, { enabled: true });
+  const accepted = await app.request('/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'x-api-key': apiKey.key },
+  });
+  assertEquals(accepted.status, 200);
+});

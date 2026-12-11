@@ -47,6 +47,7 @@ export interface ApiKey {
   // null = do not narrow the user's Model.Use grants; an array limits them to
   // these upstreams in this priority order.
   upstreamIds: string[] | null;
+  enabled: boolean;
   // Shuffle the effective upstream order once per model resolution.
   randomizeUpstreams: boolean;
   deletedAt: string | null;
@@ -322,7 +323,7 @@ export interface ApiKeyRepo {
 
 export type ApiKeyUpdate = Partial<Pick<
   ApiKey,
-  'name' | 'key' | 'upstreamIds' | 'randomizeUpstreams' | 'dumpRetentionSeconds' | 'openaiResponsesRetentionSeconds'
+  'name' | 'key' | 'enabled' | 'upstreamIds' | 'randomizeUpstreams' | 'dumpRetentionSeconds' | 'openaiResponsesRetentionSeconds'
 >>;
 
 export interface UserPreferencesRepo {

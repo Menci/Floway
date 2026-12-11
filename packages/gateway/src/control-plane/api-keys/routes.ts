@@ -25,6 +25,7 @@ const apiKeyToJson = (key: ApiKey, knownUpstreamIds: ReadonlySet<string>) => ({
   id: key.id,
   name: key.name,
   key: key.key,
+  enabled: key.enabled,
   created_at: key.createdAt,
   last_used_at: key.lastUsedAt ?? null,
   upstream_ids: pruneUnknownUpstreamIds(key.upstreamIds, knownUpstreamIds),
@@ -105,6 +106,13 @@ export const listKeys = async (c: AuthedContext) => {
   return c.json(keys.map(key => apiKeyToJson(key, knownUpstreamIds)));
 };
 
+export const getKey = async (c: AuthedContext) => {
+  const id = c.req.param('id')!;
+  const owned = await ownedKeyForUser(c, id);
+  if (!owned) return c.json({ error: 'Key not found' }, 404);
+  return c.json(apiKeyToJson(owned, await loadKnownUpstreamIds()));
+};
+
 export const createKey = async (c: CtxWithJson<typeof createKeyBody>) => {
   const userId = userFromContext(c).id;
   const body = c.req.valid('json');
@@ -119,6 +127,7 @@ export const createKey = async (c: CtxWithJson<typeof createKeyBody>) => {
     name: body.name,
     serverSecret: generateServerSecret(),
     createdAt: new Date().toISOString(),
+    enabled: body.enabled ?? true,
     upstreamIds: body.upstream_ids ?? null,
     randomizeUpstreams: body.randomize_upstreams ?? false,
     deletedAt: null,
@@ -157,8 +166,8 @@ export const updateKey = async (c: CtxWithJson<typeof updateKeyBody>) => {
   const id = c.req.param('id')!;
   const body = c.req.valid('json');
 
-  if (body.name === undefined && body.upstream_ids === undefined && body.randomize_upstreams === undefined && body.dump_retention_seconds === undefined && body.responses_retention_seconds === undefined) {
-    return c.json({ error: 'Provide a new name, upstream selection, upstream order, dump retention, or Stateful OpenAI Responses retention to update.' }, 400);
+  if (body.name === undefined && body.enabled === undefined && body.upstream_ids === undefined && body.randomize_upstreams === undefined && body.dump_retention_seconds === undefined && body.responses_retention_seconds === undefined) {
+    return c.json({ error: 'Provide a new name, enabled state, upstream selection, upstream order, dump retention, or Stateful OpenAI Responses retention to update.' }, 400);
   }
 
   const owned = await ownedKeyForUser(c, id);
@@ -172,6 +181,7 @@ export const updateKey = async (c: CtxWithJson<typeof updateKeyBody>) => {
 
   const updated = await getRepo().apiKeys.update(id, {
     ...(body.name !== undefined ? { name: body.name } : {}),
+    ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
     ...(body.upstream_ids !== undefined ? { upstreamIds: body.upstream_ids } : {}),
     ...(body.randomize_upstreams !== undefined ? { randomizeUpstreams: body.randomize_upstreams } : {}),
     ...(body.dump_retention_seconds !== undefined ? { dumpRetentionSeconds: body.dump_retention_seconds } : {}),

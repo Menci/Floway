@@ -54,7 +54,6 @@ interface SetupSessionState {
   confirmedGeneration: number;
   terminated: boolean;
   expired: boolean;
-  noSelectableKey: boolean;
   createError: string | null;
   saveError: string | null;
   heartbeatError: string | null;
@@ -67,7 +66,6 @@ export interface AgentSetupSession {
   createError: string | null;
   dismissError: () => void;
   terminated: boolean;
-  noSelectableKey: boolean;
   syncing: boolean;
   canCopy: boolean;
   updateDraft: (update: (current: AgentSetupConfiguration) => AgentSetupConfiguration) => void;
@@ -75,7 +73,7 @@ export interface AgentSetupSession {
 }
 
 export const useAgentSetup = (
-  apiKeyId: string | null,
+  apiKeyId: string,
   initialLease: AgentSetupLease | null = null,
   initialCreateError: string | null = null,
   initialApiKeyId: string | null = null,
@@ -97,7 +95,6 @@ export const useAgentSetup = (
       confirmedGeneration: 0,
       terminated: false,
       expired: false,
-      noSelectableKey: false,
       createError: initialResource?.error ?? null,
       saveError: null,
       heartbeatError: null,
@@ -295,7 +292,6 @@ export const useAgentSetup = (
       confirmedGeneration: 0,
       terminated: false,
       expired: false,
-      noSelectableKey: false,
       createError: loaded?.error ?? null,
       saveError: null,
       heartbeatError: null,
@@ -304,7 +300,6 @@ export const useAgentSetup = (
       lifecycleRef.current += 1;
       abortRequests();
     };
-    if (!apiKeyId) return cleanup;
     if (loaded?.lease) {
       adoptLease(loaded.lease);
       seedDraft(loaded.lease.configuration);
@@ -318,9 +313,7 @@ export const useAgentSetup = (
       }, { init: { signal } }));
       if (lifecycle !== lifecycleRef.current) return;
       if (result.error) {
-        const failure = result.error.raw;
-        if (failure && 'status' in failure && failure.status === 'no-selectable-key') store.setState({ noSelectableKey: true });
-        else store.setState({ createError: result.error.message });
+        store.setState({ createError: result.error.message });
         return;
       }
       adoptLease(result.data);
@@ -377,17 +370,17 @@ export const useAgentSetup = (
   }, [store]);
 
   const retryCreate = useCallback(() => {
-    if (!apiKeyId || store.getState().lease) return;
+    if (store.getState().lease) return;
     abortRequests();
-    store.setState({ createError: null, noSelectableKey: false });
+    store.setState({ createError: null });
     setCreateAttempt(value => value + 1);
-  }, [abortRequests, apiKeyId, store]);
+  }, [abortRequests, store]);
 
   const dismissError = useCallback(() => {
     store.setState({ saveError: null, heartbeatError: null, createError: null });
   }, [store]);
 
-  const { createError, draft, lease, noSelectableKey } = session;
+  const { createError, draft, lease } = session;
   const syncing = generation !== confirmedGeneration;
   const canCopy = !!lease && !syncing && !terminated && !session.expired && draft.apiKeyId === apiKeyId;
   const error = session.saveError ?? session.heartbeatError ?? createError;
@@ -398,10 +391,9 @@ export const useAgentSetup = (
     createError,
     dismissError,
     terminated,
-    noSelectableKey,
     syncing,
     canCopy,
     updateDraft,
     retryCreate,
-  }), [canCopy, createError, dismissError, draft, error, lease, noSelectableKey, retryCreate, syncing, terminated, updateDraft]);
+  }), [canCopy, createError, dismissError, draft, error, lease, retryCreate, syncing, terminated, updateDraft]);
 };

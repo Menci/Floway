@@ -150,3 +150,34 @@ test('PATCH /api/keys/:id positive→null closes the channel', async () => {
   assertEquals(response.status, 200);
   assertEquals(stubs.closedChannels.some(c => c.keyId === apiKey.id), true);
 });
+
+test('GET /api/keys/:id returns the owned key and hides other users\' keys', async () => {
+  const { adminSession, apiKey } = await setupAppTest();
+  const owned = await requestApp(`/api/keys/${apiKey.id}`, { headers: { 'x-api-key': apiKey.key } });
+  assertEquals(owned.status, 200);
+  const body = (await owned.json()) as { id: string; enabled: boolean } & Record<string, unknown>;
+  assertEquals(body.id, apiKey.id);
+  assertEquals(body.enabled, true);
+  assertEquals(Object.hasOwn(body, 'serverSecret'), false);
+
+  const foreign = await requestApp(`/api/keys/${apiKey.id}`, { headers: { 'x-floway-session': adminSession } });
+  assertEquals(foreign.status, 404);
+});
+
+test('POST /api/keys and PATCH /api/keys/:id persist the enabled state', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  const created = await requestApp('/api/keys', {
+    method: 'POST',
+    headers: { 'x-api-key': apiKey.key, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'paused-key', enabled: false }),
+  });
+  assertEquals(created.status, 201);
+  const createdBody = (await created.json()) as { id: string; enabled: boolean };
+  assertEquals(createdBody.enabled, false);
+  assertEquals((await repo.apiKeys.getById(createdBody.id))?.enabled, false);
+
+  const reenabled = await ownerPatch(createdBody.id, { enabled: true }, apiKey.key);
+  assertEquals(reenabled.status, 200);
+  assertEquals(((await reenabled.json()) as { enabled: boolean }).enabled, true);
+  assertEquals((await repo.apiKeys.getById(createdBody.id))?.enabled, true);
+});

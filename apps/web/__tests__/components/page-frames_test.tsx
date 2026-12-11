@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useOutlet } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
-import { usePageFrames } from '../../src/components/page-frames';
-import { pageNavigation } from '../../src/lib/page-navigation';
+import { pageFrameTransitionClass, usePageFrames } from '../../src/components/page-frames';
+import { drillInNavigation, drillOutNavigation, pageNavigation } from '../../src/lib/page-navigation';
 import { renderInApp } from '../render';
 
 // A page is held on screen while it leaves, and it is held so that what the
@@ -21,7 +21,7 @@ const Page = () => {
 
 const Shell = () => {
   const frames = usePageFrames(useOutlet());
-  return <>{frames.map(frame => <div data-leaving={frame.leaving} key={frame.id} onAnimationEnd={frame.onAnimationEnd}>{frame.node}</div>)}</>;
+  return <>{frames.map(frame => <div className={pageFrameTransitionClass(frame)} data-leaving={frame.leaving} data-transition={frame.transition} key={frame.id} onAnimationEnd={frame.onAnimationEnd}>{frame.node}</div>)}</>;
 };
 
 const renderRouter = () => {
@@ -44,5 +44,17 @@ describe('page frames', () => {
     const leaving = container.querySelector('[data-leaving="true"]');
     expect(leaving?.querySelector('button')).toBe(held);
     expect(leaving?.textContent).toBe('second');
+  });
+
+  it('applies DrillIn forward and DrillOut back classes for hierarchical transitions', async () => {
+    const { router, container } = renderRouter();
+
+    await act(async () => { await router.navigate('/next', drillInNavigation); });
+    expect(container.querySelector('[data-leaving="true"]')?.className).toContain('floway-page-drill-in-leaving');
+    expect(container.querySelector('[data-leaving="false"]')?.className).toContain('floway-page-drill-in-entering');
+
+    await act(async () => { await router.navigate('/', drillOutNavigation); });
+    expect(container.querySelector('[data-leaving="true"]')?.className).toContain('floway-page-drill-out-leaving');
+    expect(container.querySelector('[data-leaving="false"]')?.className).toContain('floway-page-drill-out-entering');
   });
 });

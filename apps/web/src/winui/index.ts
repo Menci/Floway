@@ -1,6 +1,7 @@
 import { accordionCss } from './controls/accordion.css';
 import { avatarCss } from './controls/avatar.css';
 import { badgeTagCss } from './controls/badge-tag.css';
+import { breadcrumbCss } from './controls/breadcrumb.css';
 import { buttonCss } from './controls/button.css';
 import { calendarRangeCss } from './controls/calendar-range.css';
 import { cardCss } from './controls/card.css';
@@ -43,6 +44,7 @@ export const winuiCss = [
   accordionCss,
   avatarCss,
   badgeTagCss,
+  breadcrumbCss,
   buttonCss,
   cardCss,
   calendarRangeCss,

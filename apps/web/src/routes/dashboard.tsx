@@ -16,13 +16,13 @@ import { requireDashboardSession } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import type { AuthUser } from '../api/auth';
 import { FlowayLogo } from '../components/logo';
-import { usePageFrames } from '../components/page-frames';
+import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
 import { SCROLLPORT_FILL_CLASS } from '../components/ui/layout';
 import { OutcomeToastProvider } from '../components/ui/outcome-toast';
 import { ScrollArea } from '../components/ui/scroll-area';
 import { fluentComponents } from '../fluent';
-import { isDashboardWorkspaceHandle } from '../lib/dashboard-route-handle';
+import { isDashboardSubpageHostHandle, isDashboardWorkspaceHandle } from '../lib/dashboard-route-handle';
 import { prefersReducedMotion } from '../lib/reduced-motion';
 import { readRestoredScrollTop, saveScrollPosition } from '../lib/scroll-restoration';
 import { useAuthStore } from '../stores/auth-store';
@@ -79,16 +79,20 @@ function DashboardShell({ user }: { user: AuthUser }) {
       { duration: PAGE_ENTER_MS, easing: PAGE_ENTER_EASING, fill: 'forwards' },
     );
   }, []);
-  const workspace = useMatches().some(match => isDashboardWorkspaceHandle(match.handle));
+  const matches = useMatches();
+  const workspace = matches.some(match => isDashboardWorkspaceHandle(match.handle));
+  const subpageHostMatch = matches.find(match => isDashboardSubpageHostHandle(match.handle));
   // `useOutlet` keys its element on the context object, so a new context every
   // render remounts the held page.
   const outletContext = useMemo(() => ({ user } satisfies DashboardOutletContext), [user]);
   const outlet = useOutlet(outletContext);
   // The scroller belongs to the page, not the shell, so a held page keeps its
-  // own scroll position while it leaves. Its content box is the one box in this
-  // chain whose parent has a height for the workspace percentage to resolve.
-  const page = <DashboardPageScroller workspace={workspace}>{outlet}</DashboardPageScroller>;
-  const frames = usePageFrames(page);
+  // own scroll position while it leaves. A subpage host owns its own stationary
+  // breadcrumb header and per-subpage scroller instead of nesting inside this one.
+  const page = subpageHostMatch
+    ? <div className="h-full min-h-0">{outlet}</div>
+    : <DashboardPageScroller workspace={workspace}>{outlet}</DashboardPageScroller>;
+  const frames = usePageFrames(page, { hostId: subpageHostMatch?.id ?? null });
 
   return (
     <OutcomeToastProvider>
@@ -111,10 +115,10 @@ function DashboardShell({ user }: { user: AuthUser }) {
           />
           <FlowayLogo />
         </header>
-        <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] min-h-0">
+        <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] min-h-0 overflow-hidden">
           {frames.map(frame => <div
             aria-hidden={frame.leaving || undefined}
-            className={`col-start-1 row-start-1 min-h-0 ${frame.leaving ? 'floway-page-leaving' : frame.id > 0 ? 'floway-page-entering' : ''}`}
+            className={`col-start-1 row-start-1 min-h-0 ${pageFrameTransitionClass(frame)}`}
             id={frame.leaving ? undefined : 'dashboard-main'}
             role={frame.leaving ? undefined : 'main'}
             inert={frame.leaving}

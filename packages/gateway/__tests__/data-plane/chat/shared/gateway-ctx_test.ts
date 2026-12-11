@@ -14,7 +14,7 @@ const user: User = {
 test('signs sidecars with the authenticated key secret', async () => {
   const apiKey: ApiKey = {
     id: 'key', userId: 1, name: 'test', key: 'test-key', serverSecret: '11'.repeat(32),
-    createdAt: '2026-01-01T00:00:00.000Z', upstreamIds: null, randomizeUpstreams: false, deletedAt: null,
+    createdAt: '2026-01-01T00:00:00.000Z', enabled: true, upstreamIds: null, randomizeUpstreams: false, deletedAt: null,
     dumpRetentionSeconds: null, openaiResponsesRetentionSeconds: 0,
   };
   const app = new Hono<{
