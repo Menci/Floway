@@ -21,7 +21,7 @@ import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema
 import { normalizeDisabledPublicModelIds } from '../repo/disabled-public-models.ts';
 import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES } from '../shared/api-key-tokens.ts';
 import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '../shared/retention.ts';
-import { isTelemetryBucketGranularity, kindForEndpoints, MODEL_KINDS, parseNonNegativeDecimalString, QUOTA_DISPLAYS, RERANK_PROTOCOLS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
+import { isTelemetryBucketGranularity, kindForEndpoints, MODEL_KINDS, normalizeClientSettingsOverrides, parseNonNegativeDecimalString, QUOTA_DISPLAYS, RERANK_PROTOCOLS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
 import { ALL_UPSTREAM_KINDS, type FlagOverrides, MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, parseFlagOverridesWire, UPSTREAM_HUE_DEGREES } from '@floway-dev/upstream';
 
 // --- shared atoms ---
@@ -360,12 +360,37 @@ const keySourceShape = {
 const apiKeyUpstreamIdsSchema = z.array(z.string().min(1))
   .refine(ids => new Set(ids).size === ids.length, { message: 'upstream_ids contains duplicates' }).nullable().exactOptional();
 
+const streamingHttpProtocolBooleansSchema = z.object({
+  openaiResponses: z.boolean().exactOptional(),
+  openaiChatCompletions: z.boolean().exactOptional(),
+  anthropicMessages: z.boolean().exactOptional(),
+  geminiGenerateContent: z.boolean().exactOptional(),
+  openaiCompletions: z.boolean().exactOptional(),
+  openaiAudioTranscriptions: z.boolean().exactOptional(),
+}).strict();
+
+const earlyStreamResponseOverrideSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('all'),
+    value: z.boolean(),
+  }).strict(),
+  z.object({
+    mode: z.literal('per-protocol'),
+    protocols: streamingHttpProtocolBooleansSchema,
+  }).strict(),
+]);
+
+export const clientSettingsOverridesBody = z.object({
+  randomizeUpstreams: z.boolean().exactOptional(),
+  openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
+  earlyStreamResponse: earlyStreamResponseOverrideSchema.exactOptional(),
+}).strict().transform(normalizeClientSettingsOverrides);
+
 export const createKeyBody = z.object({
   name: z.string().min(1),
   upstream_ids: apiKeyUpstreamIdsSchema,
-  randomize_upstreams: z.boolean().exactOptional(),
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
-  responses_retention_seconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
+  client_settings: clientSettingsOverridesBody.exactOptional(),
   ...keySourceShape,
 });
 
@@ -374,9 +399,8 @@ export const rotateKeyBody = z.object(keySourceShape);
 export const updateKeyBody = z.object({
   name: z.string().min(1).exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
-  randomize_upstreams: z.boolean().exactOptional(),
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
-  responses_retention_seconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
+  client_settings: clientSettingsOverridesBody.exactOptional(),
 });
 
 // --- upstreams ---
@@ -819,7 +843,7 @@ export const siteSettingsBody = z.object({
 // --- data transfer ---
 
 export const importBody = z.object({
-  version: z.literal(28, { error: 'version must be 28 — older export formats are not supported; re-export from the current deployment' }),
+  version: z.literal(29, { error: 'version must be 29 — older export formats are not supported; re-export from the current deployment' }),
   mode: z.enum(['merge', 'replace'], { error: "mode must be 'merge' or 'replace'" }),
   data: z.unknown().exactOptional(),
 });

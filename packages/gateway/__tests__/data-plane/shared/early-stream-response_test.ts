@@ -1,0 +1,391 @@
+import { afterEach, expect, test, vi } from 'vitest';
+
+import { saveUpstreamForTest } from '../../repo/upstreams.ts';
+import {
+  buildCustomUpstreamRecord,
+  requestApp,
+  setupAppTest,
+  sseAnthropicMessagesResponse,
+  sseOpenAIChatCompletionsResponse,
+  sseOpenAIResponsesResponse,
+  sseResponse,
+  warmModelsForTest,
+} from '../../test-utils/app.ts';
+import { flushBackground } from '../../test-utils/background-tracker.ts';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
+
+const setupAllProtocolUpstream = async () => {
+  const ctx = await setupAppTest({ clientSettings: {} });
+  await ctx.repo.upstreams.deleteAll();
+  await saveUpstreamForTest(
+    ctx.repo.upstreams,
+    buildCustomUpstreamRecord({
+      id: 'up_all',
+      name: 'All Protocols',
+      config: {
+        baseUrl: 'https://all.example.com/v1',
+        ingressHeadersRules: [],
+        apiKey: 'sk-all',
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        endpoints: {
+          openaiResponses: {},
+          openaiChatCompletions: {},
+          anthropicMessages: {},
+          geminiGenerateContent: {},
+          openaiCompletions: {},
+          openaiAudioTranscriptions: {},
+        },
+      },
+    }),
+    {
+      manualModels: [
+        {
+          upstreamModelId: 'omni-chat',
+          kind: 'chat',
+          endpoints: {
+            openaiResponses: {},
+            openaiChatCompletions: {},
+            anthropicMessages: {},
+            geminiGenerateContent: {},
+            openaiCompletions: {},
+          },
+        },
+        {
+          upstreamModelId: 'omni-whisper',
+          kind: 'transcription',
+          endpoints: {
+            openaiAudioTranscriptions: {},
+          },
+        },
+      ],
+    },
+  );
+  await warmModelsForTest();
+  return ctx;
+};
+
+const decode = (bytes: Uint8Array | undefined): string => new TextDecoder().decode(bytes);
+
+const readAllRemaining = async (reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> => {
+  const parts: string[] = [];
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    parts.push(decode(chunk.value));
+  }
+  return parts.join('');
+};
+
+const audioMultipartBody = (): FormData => {
+  const form = new FormData();
+  form.set('model', 'omni-whisper');
+  form.set('stream', 'true');
+  form.set('file', new File([new Uint8Array([1, 2, 3])], 'clip.wav', { type: 'audio/wav' }));
+  return form;
+};
+
+interface ProtocolCase {
+  readonly protocol:
+    | 'openaiResponses'
+    | 'openaiChatCompletions'
+    | 'anthropicMessages'
+    | 'geminiGenerateContent'
+    | 'openaiCompletions'
+    | 'openaiAudioTranscriptions';
+  readonly path: string;
+  readonly makeInit: (apiKey: string) => RequestInit;
+  readonly expectedKeepalive: string;
+  readonly makeUpstreamSuccess: () => Response;
+  readonly expectedSuccessSnippet: string;
+  readonly expectedErrorSnippet: string;
+}
+
+const PROTOCOL_CASES: readonly ProtocolCase[] = [
+  {
+    protocol: 'openaiResponses',
+    path: '/v1/responses',
+    makeInit: apiKey => ({
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
+    }),
+    expectedKeepalive: ': keepalive\n\n',
+    makeUpstreamSuccess: () => sseOpenAIResponsesResponse({
+      id: 'resp_early_1',
+      object: 'response',
+      status: 'completed',
+      model: 'omni-chat',
+      output: [{ type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'hello responses', annotations: [] }] }],
+      usage: { input_tokens: 1, output_tokens: 2, total_tokens: 3 },
+    }),
+    expectedSuccessSnippet: 'hello responses',
+    expectedErrorSnippet: 'event: error',
+  },
+  {
+    protocol: 'openaiChatCompletions',
+    path: '/v1/chat/completions',
+    makeInit: apiKey => ({
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-chat', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    }),
+    expectedKeepalive: ': keepalive\n\n',
+    makeUpstreamSuccess: () => sseOpenAIChatCompletionsResponse({
+      id: 'chatcmpl_early_1',
+      model: 'omni-chat',
+      created: 1,
+      choices: [{ index: 0, message: { role: 'assistant', content: 'hello chat' }, finish_reason: 'stop' }],
+    }),
+    expectedSuccessSnippet: 'hello chat',
+    expectedErrorSnippet: '"error"',
+  },
+  {
+    protocol: 'anthropicMessages',
+    path: '/v1/messages',
+    makeInit: apiKey => ({
+      method: 'POST',
+      headers: { 'x-api-key': apiKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-chat', max_tokens: 32, messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    }),
+    expectedKeepalive: 'event: ping\ndata: {"type":"ping"}\n\n',
+    makeUpstreamSuccess: () => sseAnthropicMessagesResponse({
+      id: 'msg_early_1',
+      model: 'omni-chat',
+      content: [{ type: 'text', text: 'hello anthropic' }],
+      usage: { input_tokens: 1, output_tokens: 2 },
+    }),
+    expectedSuccessSnippet: 'hello anthropic',
+    expectedErrorSnippet: 'event: error',
+  },
+  {
+    protocol: 'geminiGenerateContent',
+    path: '/v1beta/models/omni-chat:streamGenerateContent?alt=sse',
+    makeInit: apiKey => ({
+      method: 'POST',
+      headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+    }),
+    expectedKeepalive: '\n\n',
+    makeUpstreamSuccess: () => sseResponse([
+      {
+        data: {
+          candidates: [{ content: { role: 'model', parts: [{ text: 'hello gemini' }] }, finishReason: 'STOP', index: 0 }],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 2, totalTokenCount: 3 },
+        },
+      },
+    ]),
+    expectedSuccessSnippet: 'hello gemini',
+    expectedErrorSnippet: '"error"',
+  },
+  {
+    protocol: 'openaiCompletions',
+    path: '/v1/completions',
+    makeInit: apiKey => ({
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-chat', prompt: 'hi', stream: true }),
+    }),
+    expectedKeepalive: ': keepalive\n\n',
+    makeUpstreamSuccess: () => sseResponse([
+      { data: { id: 'cmpl_early_1', object: 'text_completion', created: 1, model: 'omni-chat', choices: [{ text: 'hello completions', index: 0, finish_reason: 'stop' }] } },
+      { data: '[DONE]' },
+    ]),
+    expectedSuccessSnippet: 'hello completions',
+    expectedErrorSnippet: '"error"',
+  },
+  {
+    protocol: 'openaiAudioTranscriptions',
+    path: '/v1/audio/transcriptions',
+    makeInit: apiKey => ({
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}` },
+      body: audioMultipartBody(),
+    }),
+    expectedKeepalive: ': keepalive\n\n',
+    makeUpstreamSuccess: () => sseResponse([
+      { event: 'transcript.text.delta', data: { type: 'transcript.text.delta', delta: 'hello audio' } },
+      { event: 'transcript.text.done', data: { type: 'transcript.text.done', text: 'hello audio' } },
+    ]),
+    expectedSuccessSnippet: 'hello audio',
+    expectedErrorSnippet: '"error"',
+  },
+];
+
+test.each(PROTOCOL_CASES)(
+  '$protocol commits SSE early with protocol-safe keepalive before upstream resolves and renders upstream failures in-band',
+  async testCase => {
+    const { repo, apiKey } = await setupAllProtocolUpstream();
+    await repo.clientSettings.save('global', 'global', {
+      earlyStreamResponse: { mode: 'per-protocol', protocols: { [testCase.protocol]: true } },
+    });
+
+    // 1. Happy path: headers + initial keepalive flush BEFORE upstream fetch resolves.
+    const pendingUpstream = deferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingUpstream.promise);
+
+    const response = await requestApp(testCase.path, testCase.makeInit(apiKey.key));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(response.headers.get('x-accel-buffering')).toBe('no');
+
+    const reader = response.body!.getReader();
+    const prelude = await reader.read();
+    expect(decode(prelude.value)).toBe(testCase.expectedKeepalive);
+
+    pendingUpstream.resolve(testCase.makeUpstreamSuccess());
+    const rest = await readAllRemaining(reader);
+    expect(rest).toContain(testCase.expectedSuccessSnippet);
+    await flushBackground();
+
+    // 2. Upstream failure path: HTTP 200 already committed -> protocol-native in-band SSE error.
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ error: { message: 'rate limited', type: 'rate_limit_error' } }, { status: 429 }),
+    );
+    const failedResponse = await requestApp(testCase.path, testCase.makeInit(apiKey.key));
+    expect(failedResponse.status).toBe(200);
+    const failedText = await failedResponse.text();
+    expect(failedText.startsWith(testCase.expectedKeepalive)).toBe(true);
+    expect(failedText).toContain(testCase.expectedErrorSnippet);
+    await flushBackground();
+  },
+);
+
+test('local validation and unknown-model errors still return real HTTP 4xx when early streaming is enabled', async () => {
+  const { repo, apiKey } = await setupAllProtocolUpstream();
+  await repo.clientSettings.save('global', 'global', {
+    earlyStreamResponse: { mode: 'all', value: true },
+  });
+
+  const unknownModel = await requestApp('/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'does-not-exist', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+  });
+  expect(unknownModel.status).toBe(404);
+
+  const badJson = await requestApp('/v1/responses', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: '{bad json',
+  });
+  expect(badJson.status).toBe(502);
+
+  const missingPrevious = await requestApp('/v1/responses', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'omni-chat', input: 'hi', previous_response_id: 'resp_missing', stream: true }),
+  });
+  expect(missingPrevious.status).toBe(400);
+});
+
+test('multi-level inheritance (global -> user -> key) controls early streaming and preserves upstream HTTP errors when off', async () => {
+  const { repo, apiKey } = await setupAllProtocolUpstream();
+
+  // Global enables per-protocol for openaiResponses; user leaves empty -> key inherits On for openaiResponses, Off for openaiChatCompletions.
+  await repo.clientSettings.save('global', 'global', {
+    earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+  });
+
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({ error: { message: 'upstream failed' } }, { status: 429 }),
+  );
+  const chatDisabled = await requestApp('/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'omni-chat', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+  });
+  expect(chatDisabled.status).toBe(429);
+
+  // User overrides uniformly to Off -> key inherits Off even for openaiResponses.
+  await repo.clientSettings.save('user', String(apiKey.userId), {
+    earlyStreamResponse: { mode: 'all', value: false },
+  });
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({ error: { message: 'upstream failed' } }, { status: 429 }),
+  );
+  const responsesOverriddenOff = await requestApp('/v1/responses', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
+  });
+  expect(responsesOverriddenOff.status).toBe(429);
+
+  // Key overrides openaiResponses back to On -> commits early 200 SSE.
+  await repo.clientSettings.save('key', apiKey.id, {
+    earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+  });
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({ error: { message: 'upstream failed' } }, { status: 429 }),
+  );
+  const responsesOverriddenOn = await requestApp('/v1/responses', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
+  });
+  expect(responsesOverriddenOn.status).toBe(200);
+  expect(await responsesOverriddenOn.text()).toContain('event: error');
+  await flushBackground();
+});
+
+test('multi-level inheritance governs OpenAI Responses retention on HTTP requests', async () => {
+  const { repo, apiKey } = await setupAllProtocolUpstream();
+  await repo.clientSettings.save('global', 'global', {
+    openaiResponsesRetentionSeconds: 7 * 86400,
+  });
+
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    sseOpenAIResponsesResponse({
+      id: 'resp_inherit_1',
+      object: 'response',
+      status: 'completed',
+      model: 'omni-chat',
+      output: [{ type: 'message', id: 'msg_inherit_1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'remembered', annotations: [] }] }],
+      usage: { input_tokens: 1, output_tokens: 2, total_tokens: 3 },
+    }),
+  );
+  const first = await requestApp('/v1/responses', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'omni-chat', input: 'remember this', stream: false }),
+  });
+  expect(first.status).toBe(200);
+  const firstBody = (await first.json()) as { id: string };
+  expect(await repo.openaiResponsesSnapshots.lookup(apiKey.id, firstBody.id, 0)).not.toBeNull();
+
+  // Overriding retention to 0 at user scope disables durable writes for the key.
+  await repo.clientSettings.save('user', String(apiKey.userId), {
+    openaiResponsesRetentionSeconds: 0,
+  });
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    sseOpenAIResponsesResponse({
+      id: 'resp_inherit_2',
+      object: 'response',
+      status: 'completed',
+      model: 'omni-chat',
+      output: [{ type: 'message', id: 'msg_inherit_2', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'ephemeral', annotations: [] }] }],
+      usage: { input_tokens: 1, output_tokens: 2, total_tokens: 3 },
+    }),
+  );
+  const second = await requestApp('/v1/responses', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'omni-chat', input: 'do not store', stream: false }),
+  });
+  expect(second.status).toBe(200);
+  const secondBody = (await second.json()) as { id: string };
+  expect(await repo.openaiResponsesSnapshots.lookup(apiKey.id, secondBody.id, 0)).toBeNull();
+  await flushBackground();
+});

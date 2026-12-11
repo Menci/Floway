@@ -16,8 +16,12 @@ export interface OpenAIChatCompletionsServeGenerateArgs {
   readonly headers: Headers;
 }
 
+export type PreparedOpenAIChatCompletionsGenerate =
+  | { readonly kind: 'failure'; readonly result: ExecuteResult<ProtocolFrame<OpenAIChatCompletionsStreamEvent>> }
+  | { readonly kind: 'ready'; readonly execute: () => Promise<ExecuteResult<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>> };
+
 export const openaiChatCompletionsServe = {
-  generate: async (args: OpenAIChatCompletionsServeGenerateArgs): Promise<ExecuteResult<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>> => {
+  prepareGenerate: async (args: OpenAIChatCompletionsServeGenerateArgs): Promise<PreparedOpenAIChatCompletionsGenerate> => {
     const { payload, ctx, headers } = args;
     const { candidates: enumerated, sawModel } = await enumerateModelCandidates({
       subject: ctx.user,
@@ -30,8 +34,8 @@ export const openaiChatCompletionsServe = {
     const affinity = await analyzeOpenAIChatCompletionsAffinity(payload, ctx.affinity.codec);
     const viable = enumerated.filter(c => openaiChatCompletionsTarget.canServe(c.model.endpoints));
     const selection = selectAffinityCandidates(viable, affinity);
-    if ('kind' in selection) return renderOpenAIChatCompletionsFailure(selection);
-    if (selection.candidates.length === 0) return renderOpenAIChatCompletionsFailure(noViableCandidateFailure(sawModel, payload.model));
+    if ('kind' in selection) return { kind: 'failure', result: renderOpenAIChatCompletionsFailure(selection) };
+    if (selection.candidates.length === 0) return { kind: 'failure', result: renderOpenAIChatCompletionsFailure(noViableCandidateFailure(sawModel, payload.model)) };
 
     // Try each affinity-selected candidate in order. A successful attempt (SSE
     // stream opened) is the final answer; an api-error or internal-error
@@ -41,16 +45,24 @@ export const openaiChatCompletionsServe = {
     // still sees real upstream telemetry rather than a synthetic envelope. Each attempt
     // stamps its private payload clone with the candidate's canonical model id
     // so aliases and prefixed ids resolve without mutating the caller payload.
-    return await iterateCandidates(
-      selection.candidates,
-      'openaiChatCompletionsServe.generate',
-      ctx,
-      'chat',
-      async candidate => {
-        const result = await openaiChatCompletionsAttempt.generate({ payload: selection.payloadFor(candidate), ctx, candidate, headers });
-        if (result.type === 'events') ctx.affinity.select(candidate);
-        return result;
-      },
-    );
+    return {
+      kind: 'ready',
+      execute: async () => await iterateCandidates(
+        selection.candidates,
+        'openaiChatCompletionsServe.generate',
+        ctx,
+        'chat',
+        async candidate => {
+          const result = await openaiChatCompletionsAttempt.generate({ payload: selection.payloadFor(candidate), ctx, candidate, headers });
+          if (result.type === 'events') ctx.affinity.select(candidate);
+          return result;
+        },
+      ),
+    };
+  },
+
+  generate: async (args: OpenAIChatCompletionsServeGenerateArgs): Promise<ExecuteResult<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>> => {
+    const prepared = await openaiChatCompletionsServe.prepareGenerate(args);
+    return prepared.kind === 'failure' ? prepared.result : await prepared.execute();
   },
 };

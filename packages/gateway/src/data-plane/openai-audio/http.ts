@@ -6,7 +6,7 @@
 
 import type { Context } from 'hono';
 
-import { respondOpenAIAudioTranscription } from './respond.ts';
+import { respondOpenAIAudioTranscription, respondOpenAIAudioTranscriptionEarlySse } from './respond.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { createGatewayCtxFromHono, finalizeGatewayResponse } from '../shared/gateway-ctx.ts';
 import { passthroughApiError, passthroughServe } from '../shared/passthrough-serve.ts';
@@ -79,7 +79,18 @@ export const openaiAudioTranscriptions = async (c: Context): Promise<Response> =
     kind: 'transcription',
     modelServesEndpoint: model => model.endpoints.openaiAudioTranscriptions !== undefined,
     call: (upstream, model, opts) => upstream.instance.callOpenAIAudioTranscriptions(model, { entries: request.entries }, ctx.abortSignal, opts),
-    response: { format: 'strategy', respond: respondOpenAIAudioTranscription },
+    response: {
+      format: 'strategy',
+      respond: respondOpenAIAudioTranscription,
+      ...(request.wantsStream
+        ? {
+            earlySse: {
+              protocol: 'openaiAudioTranscriptions' as const,
+              respond: respondOpenAIAudioTranscriptionEarlySse,
+            },
+          }
+        : {}),
+    },
   });
   return finalizeGatewayResponse(ctx, response);
 };

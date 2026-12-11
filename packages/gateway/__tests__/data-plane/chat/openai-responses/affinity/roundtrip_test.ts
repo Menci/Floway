@@ -29,9 +29,9 @@ test('affinity selects the route while item storage preserves the exact emitted 
   void repo.apiKeys.save({
     id: 'key-a', userId: 1, name: 'OpenAI Responses test key', key: 'raw-responses-test',
     serverSecret: '99'.repeat(32), createdAt: '2026-01-01T00:00:00.000Z',
-    upstreamIds: null, randomizeUpstreams: false, deletedAt: null, dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: TEST_OPENAI_RESPONSES_RETENTION_SECONDS,
+    upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null,
   });
+  void repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: TEST_OPENAI_RESPONSES_RETENTION_SECONDS });
   const candidateA = modelCandidate('upstream-a');
   const candidateB = modelCandidate('upstream-b');
   const codec = new AffinityCodec('22'.repeat(32));

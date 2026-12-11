@@ -35,6 +35,31 @@ interface SseStreamOptions<T> {
   settle: (outcome: SseOutcome) => void | Promise<void>;
 }
 
+export interface EarlySseErrorOutcome {
+  readonly frames: readonly string[];
+  readonly settle: () => void | Promise<void>;
+}
+
+export type EarlySseResolution<T> =
+  | {
+    readonly type: 'stream';
+    readonly events: AsyncIterable<T>;
+    readonly protocol: SseProtocol<T>;
+    readonly settle: (outcome: SseOutcome) => void | Promise<void>;
+  }
+  | ({ readonly type: 'error' } & EarlySseErrorOutcome);
+
+export interface EarlySseStreamOptions<T, TSource> {
+  http?: HttpHead | undefined;
+  keepAlive: SseWritableFrame;
+  downstreamAbortController: AbortController | undefined;
+  open: () => Promise<TSource>;
+  resolve: (source: TSource) => EarlySseResolution<T> | Promise<EarlySseResolution<T>>;
+  onOpenError: (error: unknown) => EarlySseErrorOutcome;
+  onCancelledBeforeOpen?: (source: TSource) => void | Promise<void>;
+  onCancelledDuringOpen?: () => void | Promise<void>;
+}
+
 type NextFrame<T> = { type: 'frame'; result: IteratorResult<T> } | { type: 'source-error'; error: unknown };
 
 export const serializeSseFrame = (frame: SseWritableFrame): string => {
@@ -168,5 +193,123 @@ export const serveSse = <T>(c: Context, options: SseStreamOptions<T>): Response 
   return streamSSE(c, async stream => {
     const outcome = await drainSse(stream, options, keepAliveWire);
     await options.settle(outcome);
+  });
+};
+
+// Commits HTTP 200 SSE immediately before awaiting upstream I/O so clients and
+// edge proxies never time out waiting for response headers during slow prefill,
+// thinking, or candidate failover. Writes one protocol-safe keep-alive frame
+// immediately (forcing proxies and Cloudflare Workers to flush headers even
+// before the first upstream byte) and repeats it on the standard idle interval
+// until the upstream opens or fails.
+export const serveEarlySse = <T, TSource>(
+  c: Context,
+  options: EarlySseStreamOptions<T, TSource>,
+): Response => {
+  const keepAliveWire = serializeSseFrame(options.keepAlive);
+  prepareSseResponse(c, options.http);
+  c.header('X-Accel-Buffering', 'no');
+  return streamSSE(c, async stream => {
+    let wake: (() => void) | undefined;
+    const disconnected = () => stream.aborted || stream.closed;
+    const write = async (wire: string): Promise<void> => {
+      if (!disconnected()) await stream.write(wire);
+    };
+    stream.onAbort(() => {
+      options.downstreamAbortController?.abort();
+      wake?.();
+    });
+
+    if (disconnected()) {
+      await options.onCancelledDuringOpen?.();
+      return;
+    }
+
+    try {
+      await write(keepAliveWire);
+    } catch (error) {
+      options.downstreamAbortController?.abort(error);
+      console.error('SSE early prelude write failed:', error);
+      await options.onCancelledDuringOpen?.();
+      return;
+    }
+
+    type OpenOutcome = { type: 'ok'; source: TSource } | { type: 'error'; error: unknown };
+    let opened: OpenOutcome | undefined;
+    const openPromise = Promise.resolve().then(() => options.open()).then(
+      source => ({ type: 'ok' as const, source }),
+      error => ({ type: 'error' as const, error }),
+    );
+    void openPromise.then(result => {
+      opened = result;
+      wake?.();
+    });
+
+    while (!opened && !disconnected()) {
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      wake = undefined;
+      if (!opened && !disconnected()) {
+        try {
+          await write(keepAliveWire);
+        } catch (error) {
+          options.downstreamAbortController?.abort(error);
+          console.error('SSE early keepalive write failed:', error);
+          break;
+        }
+      }
+    }
+
+    if (disconnected()) {
+      void openPromise.then(async result => {
+        if (result.type === 'ok') await options.onCancelledBeforeOpen?.(result.source);
+      }).catch(error => {
+        console.error('Failed to release cancelled early SSE source:', error);
+      });
+      await options.onCancelledDuringOpen?.();
+      return;
+    }
+
+    const renderEarlyFailure = async (failure: EarlySseErrorOutcome): Promise<void> => {
+      try {
+        for (const wire of failure.frames) await write(wire);
+      } catch (egressError) {
+        options.downstreamAbortController?.abort(egressError);
+        console.error('SSE early error write failed:', egressError);
+      }
+      await failure.settle();
+    };
+
+    if (opened!.type === 'error') {
+      await renderEarlyFailure(options.onOpenError(opened!.error));
+      return;
+    }
+
+    let resolved: EarlySseResolution<T>;
+    try {
+      resolved = await options.resolve(opened!.source);
+    } catch (error) {
+      await renderEarlyFailure(options.onOpenError(error));
+      return;
+    }
+
+    if (resolved.type === 'error') {
+      await renderEarlyFailure(resolved);
+      return;
+    }
+
+    const outcome = await drainSse(stream, {
+      events: resolved.events,
+      protocol: resolved.protocol,
+      keepAlive: options.keepAlive,
+      downstreamAbortController: options.downstreamAbortController,
+      settle: resolved.settle,
+    }, keepAliveWire);
+    await resolved.settle(outcome);
   });
 };

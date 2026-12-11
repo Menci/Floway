@@ -1,7 +1,8 @@
-import { respondAnthropicMessages } from './respond.ts';
+import { respondAnthropicMessages, respondAnthropicMessagesEarlySse } from './respond.ts';
 import { anthropicMessagesServe } from './serve.ts';
 import type { AuthedContext } from '../../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
+import { shouldEarlyRespondStream } from '../../shared/client-settings.ts';
 import { createGatewayCtxFromHono, finalizeGatewayResponse, type GatewayCtx } from '../../shared/gateway-ctx.ts';
 import { inboundHeaders } from '../../shared/inbound-headers.ts';
 import { readRequestBody, takeRequestBody, type RequestBody } from '../../shared/request-body.ts';
@@ -61,7 +62,16 @@ export const anthropicMessagesHttp = {
 
       const wantsStream = payload.stream === true;
       ctx = createChatGatewayCtxFromHono(c, { wantsStream, requestBody: takeRequestBody(requestBody), model: payload.model, backgroundScheduler: backgroundSchedulerFromContext(c) }, apiKey => createNonOpenAIResponsesSourceStore(apiKey.id));
-      const result = await anthropicMessagesServe.generate({ payload, ctx, headers: inboundHeaders(c) });
+      const headers = inboundHeaders(c);
+      if (shouldEarlyRespondStream(ctx, 'anthropicMessages')) {
+        const prepared = await anthropicMessagesServe.prepareGenerate({ payload, ctx, headers });
+        if (prepared.kind === 'failure') {
+          const response = await respondAnthropicMessages(c, prepared.result, true, ctx);
+          return finalizeGatewayResponse(ctx, response);
+        }
+        return finalizeGatewayResponse(ctx, respondAnthropicMessagesEarlySse(c, prepared.execute, ctx));
+      }
+      const result = await anthropicMessagesServe.generate({ payload, ctx, headers });
       const response = await respondAnthropicMessages(c, result, wantsStream, ctx);
       return finalizeGatewayResponse(ctx, response);
     } catch (error) {

@@ -8,7 +8,7 @@ import type { ApiKey, User } from '../../../../src/repo/types.ts';
 import { installDumpStubs } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { flushBackground } from '../../../test-utils/background-tracker.ts';
-import { doneFrame, eventFrame, type ModelEndpoints, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { doneFrame, eventFrame, type ModelEndpoints, type ProtocolFrame, resolveClientSettings } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { assert, assertEquals, stubUpstream, stubUpstreamModel } from '@floway-dev/test-utils';
 import { type ModelCandidate, directFetcher, type UpstreamStreamResult, type UpstreamCallOptions } from '@floway-dev/upstream';
@@ -48,10 +48,8 @@ const buildApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   serverSecret: '00'.repeat(32),
   createdAt: '2026-01-01T00:00:00.000Z',
   upstreamIds: null,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
   ...overrides,
 });
 
@@ -70,6 +68,7 @@ const makeApp = (middleware?: (c: Context) => void, apiKeyOverrides: Partial<Api
   app.use('*', async (c, next) => {
     c.set('apiKey', buildApiKey(apiKeyOverrides));
     c.set('user', buildUser());
+    c.set('clientSettings', resolveClientSettings({}));
     middleware?.(c);
     await next();
   });

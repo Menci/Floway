@@ -1,10 +1,11 @@
 import type { AttemptTiming } from './attempt-timing.ts';
 import type { RequestBody } from './request-body.ts';
 import { type DumpAccumulator, openDumpAccumulator } from '../../dump/accumulator.ts';
-import { apiKeyFromContext, type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
+import { apiKeyFromContext, type AuthedContext, clientSettingsFromContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import type { User } from '../../repo/types.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
+import type { ResolvedClientSettings } from '@floway-dev/protocols/common';
 import type { PerformanceTelemetryContext } from '@floway-dev/upstream';
 
 // Per-attempt timing and performance attribution. `timing` keeps its identity
@@ -20,6 +21,7 @@ export interface GatewayCtx {
   readonly user: User;
   readonly requestStartedAt: number;
   readonly upstreamIds: readonly string[] | null;
+  readonly clientSettings: ResolvedClientSettings;
   readonly randomizeUpstreams: boolean;
   readonly abortSignal?: AbortSignal | undefined;
   readonly wantsStream: boolean;
@@ -73,6 +75,7 @@ export interface CreateGatewayCtxOptions {
 export const createGatewayCtxFromHono = (c: AuthedContext, opts: CreateGatewayCtxOptions): GatewayCtx => {
   const controller = opts.downstreamAbortController ?? (opts.wantsStream ? new AbortController() : undefined);
   const apiKey = apiKeyFromContext(c);
+  const clientSettings = clientSettingsFromContext(c);
   const upstreamIds = effectiveUpstreamIdsFromContext(c);
   const attempt: AttemptState = { timing: { firstOutputTokenAt: null, upstreamCallStartedAt: null }, telemetry: undefined };
   const dump = openDumpAccumulator(c, opts.method ?? c.req.method, apiKey, opts.requestBody, opts.backgroundScheduler, opts.wantsStream, attempt.timing);
@@ -82,7 +85,8 @@ export const createGatewayCtxFromHono = (c: AuthedContext, opts: CreateGatewayCt
     user: userFromContext(c),
     requestStartedAt: Date.now(),
     upstreamIds,
-    randomizeUpstreams: apiKey.randomizeUpstreams,
+    clientSettings,
+    randomizeUpstreams: clientSettings.randomizeUpstreams.value,
     abortSignal: controller?.signal,
     wantsStream: opts.wantsStream,
     downstreamAbortController: controller,

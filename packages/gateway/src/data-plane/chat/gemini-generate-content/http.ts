@@ -1,7 +1,8 @@
-import { geminiGenerateContentInternalRpcErrorResponse, geminiGenerateContentRpcErrorResponse, respondGeminiGenerateContent } from './respond.ts';
+import { geminiGenerateContentInternalRpcErrorResponse, geminiGenerateContentRpcErrorResponse, respondGeminiGenerateContent, respondGeminiGenerateContentEarlySse } from './respond.ts';
 import { geminiGenerateContentServe } from './serve.ts';
 import type { AuthedContext } from '../../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
+import { shouldEarlyRespondStream } from '../../shared/client-settings.ts';
 import { finalizeGatewayResponse } from '../../shared/gateway-ctx.ts';
 import { inboundHeaders } from '../../shared/inbound-headers.ts';
 import { readRequestBody, takeRequestBody, type RequestBody } from '../../shared/request-body.ts';
@@ -85,7 +86,16 @@ const runGeminiGenerateContentGenerate = async (c: AuthedContext, model: string,
 
   const ctx = createChatGatewayCtxFromHono(c, { wantsStream, requestBody: takeRequestBody(requestBody), model, backgroundScheduler: backgroundSchedulerFromContext(c) }, apiKey => createNonOpenAIResponsesSourceStore(apiKey.id));
   try {
-    const result = await geminiGenerateContentServe.generate({ payload, ctx, model, headers: inboundHeaders(c) });
+    const headers = inboundHeaders(c);
+    if (shouldEarlyRespondStream(ctx, 'geminiGenerateContent')) {
+      const prepared = await geminiGenerateContentServe.prepareGenerate({ payload, ctx, model, headers });
+      if (prepared.kind === 'failure') {
+        const response = await respondGeminiGenerateContent(c, prepared.result, true, ctx);
+        return finalizeGatewayResponse(ctx, response);
+      }
+      return finalizeGatewayResponse(ctx, respondGeminiGenerateContentEarlySse(c, prepared.execute, ctx));
+    }
+    const result = await geminiGenerateContentServe.generate({ payload, ctx, model, headers });
     const response = await respondGeminiGenerateContent(c, result, wantsStream, ctx);
     return finalizeGatewayResponse(ctx, response);
   } catch (error) {

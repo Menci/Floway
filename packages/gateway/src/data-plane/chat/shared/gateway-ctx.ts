@@ -4,6 +4,7 @@ import { apiKeyFromContext, type AuthedContext } from '../../../middleware/auth.
 import type { ApiKey } from '../../../repo/types.ts';
 import { createGatewayCtxFromHono, type CreateGatewayCtxOptions, type GatewayCtx } from '../../shared/gateway-ctx.ts';
 import type { OpenAIResponsesStatefulStore } from '../openai-responses/items/store.ts';
+import type { ResolvedClientSettings } from '@floway-dev/protocols/common';
 
 // Chat-protocol ctx adds affinity, signed sidecars, and the OpenAI Responses item store.
 // The store is present on every chat ctx: native OpenAI Responses entries supply a
@@ -25,7 +26,7 @@ export interface ChatGatewayCtx extends GatewayCtx {
 export const createChatGatewayCtxFromHono = (
   c: AuthedContext,
   opts: CreateGatewayCtxOptions,
-  storeFactory: (apiKey: ApiKey, requestStartedAt: number) => OpenAIResponsesStatefulStore,
+  storeFactory: (apiKey: ApiKey, requestStartedAt: number, clientSettings: ResolvedClientSettings) => OpenAIResponsesStatefulStore,
 ): ChatGatewayCtx => {
   const base = createGatewayCtxFromHono(c, opts);
   const apiKey = apiKeyFromContext(c);
@@ -33,6 +34,6 @@ export const createChatGatewayCtxFromHono = (
     ...base,
     affinity: new AffinityRequestContext(apiKey.serverSecret),
     sidecarCodecFactory: createSidecarCodecFactory(apiKey.serverSecret),
-    store: storeFactory(apiKey, base.requestStartedAt),
+    store: storeFactory(apiKey, base.requestStartedAt, base.clientSettings),
   };
 };

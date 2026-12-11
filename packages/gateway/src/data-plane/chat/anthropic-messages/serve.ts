@@ -23,8 +23,12 @@ export interface AnthropicMessagesServeCountTokensArgs {
   readonly headers: Headers;
 }
 
+export type PreparedAnthropicMessagesGenerate =
+  | { readonly kind: 'failure'; readonly result: ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>> }
+  | { readonly kind: 'ready'; readonly execute: () => Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>>> };
+
 export const anthropicMessagesServe = {
-  generate: async (args: AnthropicMessagesServeGenerateArgs): Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>>> => {
+  prepareGenerate: async (args: AnthropicMessagesServeGenerateArgs): Promise<PreparedAnthropicMessagesGenerate> => {
     const { payload, ctx, headers } = args;
     const anthropicBeta = parseAnthropicBetaHeader(headers.get('anthropic-beta'));
     const { candidates: enumerated, sawModel } = await enumerateModelCandidates({
@@ -38,8 +42,8 @@ export const anthropicMessagesServe = {
     const affinity = await analyzeAnthropicMessagesAffinity(payload, ctx.affinity.codec);
     const viable = enumerated.filter(c => anthropicMessagesGenerateTarget.canServe(c.model.endpoints));
     const selection = selectAffinityCandidates(viable, affinity);
-    if ('kind' in selection) return renderAnthropicMessagesFailure(selection, 'generate');
-    if (selection.candidates.length === 0) return renderAnthropicMessagesFailure(noViableCandidateFailure(sawModel, payload.model), 'generate');
+    if ('kind' in selection) return { kind: 'failure', result: renderAnthropicMessagesFailure(selection, 'generate') };
+    if (selection.candidates.length === 0) return { kind: 'failure', result: renderAnthropicMessagesFailure(noViableCandidateFailure(sawModel, payload.model), 'generate') };
 
     // Try each affinity-selected candidate in order. A successful attempt (SSE
     // stream opened) is the final answer; an api-error or internal-error
@@ -47,19 +51,27 @@ export const anthropicMessagesServe = {
     // transient 5xx/429/network failures. On exhaustion, the selected failure
     // is forwarded verbatim, preferring the earliest retry hint. Each attempt
     // stamps its private payload clone with the candidate's canonical model id.
-    return await iterateCandidates(
-      selection.candidates,
-      'anthropicMessagesServe.generate',
-      ctx,
-      'chat',
-      async candidate => {
-        const result = await anthropicMessagesAttempt.generate({ payload: selection.payloadFor(candidate), ctx, candidate, headers, anthropicBeta });
-        if (result.type !== 'events') return result;
-        ctx.affinity.select(candidate);
-        const enabled = shouldSerializeStreamItems(candidate.model.enabledFlags, 'anthropicMessages', headers.get('user-agent'));
-        return { ...result, events: serializeAnthropicMessagesStream(result.events, enabled) };
-      },
-    );
+    return {
+      kind: 'ready',
+      execute: async () => await iterateCandidates(
+        selection.candidates,
+        'anthropicMessagesServe.generate',
+        ctx,
+        'chat',
+        async candidate => {
+          const result = await anthropicMessagesAttempt.generate({ payload: selection.payloadFor(candidate), ctx, candidate, headers, anthropicBeta });
+          if (result.type !== 'events') return result;
+          ctx.affinity.select(candidate);
+          const enabled = shouldSerializeStreamItems(candidate.model.enabledFlags, 'anthropicMessages', headers.get('user-agent'));
+          return { ...result, events: serializeAnthropicMessagesStream(result.events, enabled) };
+        },
+      ),
+    };
+  },
+
+  generate: async (args: AnthropicMessagesServeGenerateArgs): Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>>> => {
+    const prepared = await anthropicMessagesServe.prepareGenerate(args);
+    return prepared.kind === 'failure' ? prepared.result : await prepared.execute();
   },
 
   countTokens: async (args: AnthropicMessagesServeCountTokensArgs): Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>> | PlainResult> => {

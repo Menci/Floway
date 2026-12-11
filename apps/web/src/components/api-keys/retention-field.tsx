@@ -1,11 +1,11 @@
 import { useCallback, useId } from 'react';
 import type { ReactNode } from 'react';
 
-import { RetentionCombobox, type RetentionComboboxValue, type RetentionPreset } from './retention-combobox';
-import { durationPartsForSeconds, type DurationUnit, type FormatDuration, type MaskedRetentionValue } from './retention-mask';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { useDangerTextClass } from '../ui/danger';
+import { RetentionCombobox, type RetentionComboboxValue, type RetentionPreset } from '../ui/retention-combobox';
+import { durationPartsForSeconds, type DurationUnit, type FormatDuration, type MaskedRetentionValue } from '../ui/retention-mask';
 import { SettingsCard } from '../ui/settings-card';
 
 const { Text } = fluentComponents;

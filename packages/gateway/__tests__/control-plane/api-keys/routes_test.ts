@@ -150,3 +150,53 @@ test('PATCH /api/keys/:id positive→null closes the channel', async () => {
   assertEquals(response.status, 200);
   assertEquals(stubs.closedChannels.some(c => c.keyId === apiKey.id), true);
 });
+
+test('API key CRUD and rotation persist and expose client_settings overrides', async () => {
+  const { apiKey } = await setupAppTest();
+
+  const created = await requestApp('/api/keys', {
+    method: 'POST',
+    headers: { 'x-api-key': apiKey.key, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'early-key',
+      client_settings: {
+        earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+      },
+    }),
+  });
+  assertEquals(created.status, 201);
+  const createdBody = (await created.json()) as { id: string; client_settings: unknown };
+  assertEquals(createdBody.client_settings, {
+    earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+  });
+
+  const listed = await requestApp('/api/keys', { headers: { 'x-api-key': apiKey.key } });
+  const listedBody = (await listed.json()) as Array<{ id: string; client_settings: unknown }>;
+  assertEquals(listedBody.find(row => row.id === createdBody.id)?.client_settings, {
+    earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+  });
+
+  const patched = await ownerPatch(
+    createdBody.id,
+    { client_settings: { earlyStreamResponse: { mode: 'all', value: false } } },
+    apiKey.key,
+  );
+  assertEquals(patched.status, 200);
+  assertEquals(((await patched.json()) as { client_settings: unknown }).client_settings, {
+    earlyStreamResponse: { mode: 'all', value: false },
+  });
+
+  const rotated = await requestApp(`/api/keys/${createdBody.id}/rotate`, {
+    method: 'POST',
+    headers: { 'x-api-key': apiKey.key, 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assertEquals(rotated.status, 200);
+  assertEquals(((await rotated.json()) as { client_settings: unknown }).client_settings, {
+    earlyStreamResponse: { mode: 'all', value: false },
+  });
+
+  const cleared = await ownerPatch(createdBody.id, { client_settings: {} }, apiKey.key);
+  assertEquals(cleared.status, 200);
+  assertEquals(((await cleared.json()) as { client_settings: unknown }).client_settings, {});
+});

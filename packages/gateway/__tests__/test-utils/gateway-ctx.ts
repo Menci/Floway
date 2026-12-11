@@ -4,6 +4,7 @@ import type { ChatGatewayCtx } from '../../src/data-plane/chat/shared/gateway-ct
 import { createSidecarCodecFactory } from '../../src/data-plane/chat/shared/sidecar-codec.ts';
 import type { GatewayCtx } from '../../src/data-plane/shared/gateway-ctx.ts';
 import type { User } from '../../src/repo/types.ts';
+import { resolveClientSettings } from '@floway-dev/protocols/common';
 import { stubModelCandidate } from '@floway-dev/test-utils';
 
 const testUser: User = {
@@ -26,6 +27,7 @@ export const mockGatewayCtx = (overrides: Partial<GatewayCtx> = {}): GatewayCtx 
   user: testUser,
   requestStartedAt: 0,
   upstreamIds: null,
+  clientSettings: resolveClientSettings({}),
   randomizeUpstreams: false,
   wantsStream: false,
   runtimeLocation: 'TEST',

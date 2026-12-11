@@ -1,10 +1,11 @@
 import { inputErrorResult } from './errors.ts';
 import { createOpenAIResponsesHttpStore } from './items/store.ts';
-import { respondOpenAIResponses, respondOpenAIResponsesFailure } from './respond.ts';
+import { respondOpenAIResponses, respondOpenAIResponsesEarlySse, respondOpenAIResponsesFailure } from './respond.ts';
 import { PreviousResponseNotFoundError } from './serve-prep.ts';
 import { openaiResponsesServe } from './serve.ts';
 import type { AuthedContext } from '../../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
+import { shouldEarlyRespondStream } from '../../shared/client-settings.ts';
 import { createGatewayCtxFromHono, finalizeGatewayResponse, type GatewayCtx } from '../../shared/gateway-ctx.ts';
 import { inboundHeaders } from '../../shared/inbound-headers.ts';
 import { readRequestBody, takeRequestBody, type RequestBody } from '../../shared/request-body.ts';
@@ -69,8 +70,17 @@ export const openaiResponsesHttp = {
         return finalizeGatewayResponse(errorCtx, respondOpenAIResponsesFailure(inputErrorResult(payload.error), errorCtx));
       }
       const wantsStream = payload.stream === true;
-      ctx = createChatGatewayCtxFromHono(c, { wantsStream, requestBody: takeRequestBody(requestBody), model: payload.model, backgroundScheduler: backgroundSchedulerFromContext(c) }, (apiKey, requestStartedAt) => createOpenAIResponsesHttpStore(apiKey, requestStartedAt, payload.store ?? undefined));
-      const result = await openaiResponsesServe.generate({ payload, ctx, headers: inboundHeaders(c) });
+      ctx = createChatGatewayCtxFromHono(c, { wantsStream, requestBody: takeRequestBody(requestBody), model: payload.model, backgroundScheduler: backgroundSchedulerFromContext(c) }, (apiKey, requestStartedAt, clientSettings) => createOpenAIResponsesHttpStore({ id: apiKey.id, openaiResponsesRetentionSeconds: clientSettings.openaiResponsesRetentionSeconds.value }, requestStartedAt, payload.store ?? undefined));
+      const headers = inboundHeaders(c);
+      if (shouldEarlyRespondStream(ctx, 'openaiResponses')) {
+        const prepared = await openaiResponsesServe.prepareGenerate({ payload, ctx, headers });
+        if (prepared.kind === 'failure') {
+          const response = await respondOpenAIResponses(c, prepared.result, true, ctx, payload);
+          return finalizeGatewayResponse(ctx, response);
+        }
+        return finalizeGatewayResponse(ctx, respondOpenAIResponsesEarlySse(c, prepared.execute, ctx, payload));
+      }
+      const result = await openaiResponsesServe.generate({ payload, ctx, headers });
       const response = await respondOpenAIResponses(c, result, wantsStream, ctx, payload);
       return finalizeGatewayResponse(ctx, response);
     } catch (error) {
@@ -87,7 +97,7 @@ export const openaiResponsesHttp = {
         const errorCtx = createGatewayCtxFromHono(c, { wantsStream: false, requestBody: takeRequestBody(requestBody), backgroundScheduler: backgroundSchedulerFromContext(c) });
         return finalizeGatewayResponse(errorCtx, respondOpenAIResponsesFailure(inputErrorResult(payload.error), errorCtx));
       }
-      ctx = createChatGatewayCtxFromHono(c, { wantsStream: false, requestBody: takeRequestBody(requestBody), model: payload.model, backgroundScheduler: backgroundSchedulerFromContext(c) }, (apiKey, requestStartedAt) => createOpenAIResponsesHttpStore(apiKey, requestStartedAt, payload.store ?? undefined));
+      ctx = createChatGatewayCtxFromHono(c, { wantsStream: false, requestBody: takeRequestBody(requestBody), model: payload.model, backgroundScheduler: backgroundSchedulerFromContext(c) }, (apiKey, requestStartedAt, clientSettings) => createOpenAIResponsesHttpStore({ id: apiKey.id, openaiResponsesRetentionSeconds: clientSettings.openaiResponsesRetentionSeconds.value }, requestStartedAt, payload.store ?? undefined));
       const result = await openaiResponsesServe.compact({ payload, ctx, headers: inboundHeaders(c) });
       if (result.type === 'result') {
         // Compact drains the upstream stream into a single compaction

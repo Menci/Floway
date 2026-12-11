@@ -7,7 +7,7 @@ import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import { initRepo } from '../../../../src/repo/index.ts';
 import type { ApiKey, User } from '../../../../src/repo/types.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import { type AliasRules, doneFrame, eventFrame, type ModelEndpoints, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { type AliasRules, doneFrame, eventFrame, type ModelEndpoints, type ProtocolFrame, resolveClientSettings } from '@floway-dev/protocols/common';
 import { openaiResponsesResultToEvents, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals, assertStringIncludes, stubUpstream, stubUpstreamModel } from '@floway-dev/test-utils';
 import { type FlagId, type ModelCandidate, directFetcher, type UpstreamOpenAIResponsesResult, type OpenAIResponsesAction, type UpstreamCallOptions } from '@floway-dev/upstream';
@@ -63,10 +63,8 @@ const buildApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   serverSecret: '00'.repeat(32),
   createdAt: '2026-01-01T00:00:00.000Z',
   upstreamIds: null,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: TEST_OPENAI_RESPONSES_RETENTION_SECONDS,
   ...overrides,
 });
 
@@ -87,6 +85,7 @@ const makeApp = (): Hono<{ Variables: AuthVars }> => {
   app.use('*', async (c, next) => {
     c.set('apiKey', buildApiKey());
     c.set('user', buildUser());
+    c.set('clientSettings', resolveClientSettings({ key: { openaiResponsesRetentionSeconds: TEST_OPENAI_RESPONSES_RETENTION_SECONDS } }));
     await next();
   });
   app.post('/v1/responses', openaiResponsesHttp.generate);

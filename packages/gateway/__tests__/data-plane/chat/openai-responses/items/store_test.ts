@@ -17,9 +17,9 @@ const installRepo = (): InMemoryRepo => {
   void repo.apiKeys.save({
     id: 'key-a', userId: 1, name: 'OpenAI Responses test key', key: 'raw-responses-test',
     serverSecret: '99'.repeat(32), createdAt: '2026-01-01T00:00:00.000Z',
-    upstreamIds: null, randomizeUpstreams: false, deletedAt: null, dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: TEST_OPENAI_RESPONSES_RETENTION_SECONDS,
+    upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null,
   });
+  void repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: TEST_OPENAI_RESPONSES_RETENTION_SECONDS });
   return repo;
 };
 
@@ -127,7 +127,7 @@ describe('OpenAIResponsesStatefulStore', () => {
     const requestStartedAt = TEST_DAY + 2 * DAY_MS - 1_000;
     vi.setSystemTime(requestStartedAt);
     const repo = installRepo();
-    await repo.apiKeys.update('key-a', { openaiResponsesRetentionSeconds: retentionSeconds });
+    await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: retentionSeconds });
     const item = {
       id: 'msg_cutoff_edge',
       apiKeyId: 'key-a',
@@ -159,7 +159,7 @@ describe('OpenAIResponsesStatefulStore', () => {
       refreshedAt: Date.now(),
     };
     await store.persistOutputItem(output);
-    await repo.apiKeys.update('key-a', { openaiResponsesRetentionSeconds: 0 });
+    await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: 0 });
     await store.commitSnapshot('resp-after-disable', 'append', [output.id]);
 
     expect(await repo.openaiResponsesSnapshots.lookup('key-a', 'resp-after-disable', 0)).not.toBeNull();

@@ -72,10 +72,8 @@ export const createUser = async (c: CtxWithJson<typeof createUserBody>) => {
     serverSecret: generateServerSecret(),
     createdAt: new Date().toISOString(),
     upstreamIds: null,
-    randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 0,
   };
   // A new user holds no rule of their own: access comes from the groups picked
   // below and rules an operator writes, never from a grant nobody chose.

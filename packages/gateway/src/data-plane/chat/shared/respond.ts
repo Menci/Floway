@@ -54,3 +54,14 @@ export const settleChatSse = async <TEvent>(
   const failed = recordSseOutcome(ctx, outcome, metadata.modelIdentity, usage);
   settle(ctx, metadata.performance, metadata.modelIdentity, usage, failed);
 };
+
+export const closeUnusedChatEventStream = async <TEvent>(
+  result: ExecuteResult<ProtocolFrame<TEvent>> | PlainResult,
+): Promise<void> => {
+  if (result.type !== 'events') return;
+  try {
+    await result.events[Symbol.asyncIterator]().return?.();
+  } catch (error) {
+    console.warn('Floway: failed to close unused upstream event stream after early cancel', error);
+  }
+};

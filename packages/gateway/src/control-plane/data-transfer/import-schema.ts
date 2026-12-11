@@ -5,10 +5,9 @@ import type { AccessRecordInput } from '../../access-control/types.ts';
 import { parseWebSearchConfigStrict } from '../../data-plane/tools/web-search/config.ts';
 import type { WebSearchConfig } from '../../data-plane/tools/web-search/types.ts';
 import { parseDisabledPublicModelIdsWire } from '../../repo/disabled-public-models.ts';
-import { isOpenAIResponsesRetentionSeconds, OPENAI_RESPONSES_RETENTION_MAX_SECONDS, OPENAI_RESPONSES_RETENTION_MIN_SECONDS } from '../../repo/openai-responses-retention.ts';
 import { isDirectFallbackId, normalizeProxyFallbackList } from '../../repo/proxy-fallback-list.ts';
 import { SEED_ADMIN_USER_ID } from '../../repo/seed-admin.ts';
-import type { ApiKey, Group, SiteSettings, UpstreamMetricRecord, PerformanceMetric, PerformanceTelemetryRecord, UsageRecord, User, WebSearchUsageRecord } from '../../repo/types.ts';
+import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, UpstreamMetricRecord, PerformanceMetric, PerformanceTelemetryRecord, UsageRecord, User, WebSearchUsageRecord } from '../../repo/types.ts';
 import { PASSWORD_HASH_SCHEME } from '../../shared/passwords.ts';
 import { RETENTION_MAX_SECONDS } from '../../shared/retention.ts';
 import { parseServerSecret } from '../../shared/server-secret.ts';
@@ -18,7 +17,7 @@ import { USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';
 import { validateManualModels } from '../shared/manual-models.ts';
 import { parseUpstreamIdsValue } from '../shared/upstream-ids.ts';
-import { BILLING_METRICS, canonicalizePricingSelector, type BillingMetric, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
+import { BILLING_METRICS, canonicalizePricingSelector, CLIENT_SETTINGS_OVERRIDE_SCOPES, type BillingMetric, parseClientSettingsOverrides, parseNonNegativeDecimalString, parseUserPreferences, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { parseProxyUri } from '@floway-dev/proxy';
 import { ALL_UPSTREAM_KINDS, normalizeModelPrefix, normalizeUpstreamHue, normalizeUpstreamMetricIdentity, parseFlagOverridesWire, parsePerformanceOperation, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
 import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
@@ -52,6 +51,7 @@ export interface ParsedImportData {
   performanceIncluded: boolean;
   searchConfig: WebSearchConfig;
   siteSettings: SiteSettings;
+  clientSettings: ClientSettingsRecord[];
 }
 
 export type ImportDataParseResult = { type: 'ok'; data: ParsedImportData } | { type: 'invalid'; error: string };
@@ -221,17 +221,10 @@ const dumpRetentionSchema = parsedBy((value): number | null => {
   }
   return value;
 });
-const openaiResponsesRetentionSchema = parsedBy((value): number => {
-  if (!isOpenAIResponsesRetentionSeconds(value)) {
-    throw new Error(`openaiResponsesRetentionSeconds must be 0 or a whole-day integer from ${OPENAI_RESPONSES_RETENTION_MIN_SECONDS} to ${OPENAI_RESPONSES_RETENTION_MAX_SECONDS}`);
-  }
-  return value;
-});
 
 const apiKeySchema = parsedBy((value): ApiKey => {
   const wire = parseRecord(value, 'record must be an object');
   const upstreamIds = parseValue(upstreamIdsSchema, wire.upstreamIds);
-  const randomizeUpstreams = parseValue(z.boolean({ error: 'randomizeUpstreams must be a boolean' }), wire.randomizeUpstreams);
   const userId = parseValue(positiveIntegerSchema('userId'), wire.userId);
   const deletedAt = parseValue(nullableStringSchema('deletedAt'), wire.deletedAt);
   const id = parseValue(nonEmptyStringSchema('id'), wire.id);
@@ -243,7 +236,6 @@ const apiKeySchema = parsedBy((value): ApiKey => {
     ? {}
     : { lastUsedAt: parseValue(nonEmptyStringSchema('lastUsedAt'), wire.lastUsedAt) };
   const dumpRetentionSeconds = parseValue(dumpRetentionSchema.optional().default(null), wire.dumpRetentionSeconds);
-  const openaiResponsesRetentionSeconds = parseValue(openaiResponsesRetentionSchema, wire.openaiResponsesRetentionSeconds);
   return {
     id,
     userId,
@@ -253,10 +245,8 @@ const apiKeySchema = parsedBy((value): ApiKey => {
     createdAt,
     ...lastUsedAt,
     upstreamIds,
-    randomizeUpstreams,
     deletedAt,
     dumpRetentionSeconds,
-    openaiResponsesRetentionSeconds,
   };
 });
 
@@ -278,6 +268,21 @@ const userSchema = z.object({
 const userPreferencesSchema = z.object({
   userId: positiveIntegerSchema('userId'),
   preferences: parsedBy(parseUserPreferences),
+});
+
+const clientSettingsRecordSchema = z.object({
+  scope: z.enum(CLIENT_SETTINGS_OVERRIDE_SCOPES, {
+    error: `scope must be one of ${CLIENT_SETTINGS_OVERRIDE_SCOPES.join(', ')}`,
+  }),
+  scopeId: nonEmptyStringSchema('scopeId'),
+  settings: parsedBy(parseClientSettingsOverrides),
+}).strict().superRefine((record, ctx) => {
+  if (record.scope === 'global' && record.scopeId !== 'global') {
+    addIssue(ctx, "global clientSettings scopeId must be 'global'");
+  }
+  if (record.scope === 'user' && !/^[1-9]\d*$/.test(record.scopeId)) {
+    addIssue(ctx, 'user clientSettings scopeId must be a positive integer string');
+  }
 });
 
 const groupTransferSchema = z.object({
@@ -582,6 +587,26 @@ export const parseImportData = (value: unknown): ImportDataParseResult => {
       return { type: 'invalid', error: `invalid apiKeys at index ${index}: user_id ${apiKeys.records[index].userId} does not match any user in the payload` };
     }
   }
+  const apiKeyIds = new Set(apiKeys.records.map(key => key.id));
+  const clientSettings = parseCollection('clientSettings', clientSettingsRecordSchema, value.clientSettings, {
+    arrayError: 'clientSettings must be an array',
+    optional: true,
+    validateInput: (input, _index, prior) => {
+      const parsed = clientSettingsRecordSchema.safeParse(input);
+      if (!parsed.success) return parsed.error.issues[0].message;
+      const { scope, scopeId } = parsed.data;
+      if (scope === 'user' && !userIds.has(Number(scopeId))) {
+        return `user ${scopeId} does not match any user in the payload`;
+      }
+      if (scope === 'key' && !apiKeyIds.has(scopeId)) {
+        return `api key ${scopeId} does not match any api key in the payload`;
+      }
+      return prior.some(candidate => candidate.scope === scope && candidate.scopeId === scopeId)
+        ? `duplicate clientSettings for ${scope}:${scopeId}`
+        : null;
+    },
+  });
+  if (clientSettings.type === 'invalid') return clientSettings;
 
   const usage = parseCollection('usage', usageSchema, value.usage, { arrayError: 'usage must be an array' });
   if (usage.type === 'invalid') return usage;
@@ -658,6 +683,7 @@ export const parseImportData = (value: unknown): ImportDataParseResult => {
       performanceIncluded: value.performanceIncluded,
       searchConfig,
       siteSettings,
+      clientSettings: clientSettings.records,
     },
   };
 };

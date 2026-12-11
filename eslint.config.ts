@@ -25,6 +25,7 @@ const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
   './apps/web/src/components/api-keys',
   './apps/web/src/components/backup-restore',
   './apps/web/src/components/charts',
+  './apps/web/src/components/client-settings',
   './apps/web/src/components/model-alias',
   './apps/web/src/components/models',
   './apps/web/src/components/performance',
