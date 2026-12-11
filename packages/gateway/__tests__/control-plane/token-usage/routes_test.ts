@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { tokenUsageMetrics } from '../../../src/repo/usage-metrics.ts';
+import { tokenUsageMetrics } from '../../repo/usage-metrics.ts';
 import { requestApp, setupAppTest } from '../../test-utils/app.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 

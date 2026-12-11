@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { toOpenAIResponsesInputItems, type OpenAIResponsesOutputItemEx } from '../../src/openai-responses/index.ts';
+import { toOpenAIResponsesInputItem, type OpenAIResponsesOutputItemEx } from '../../src/openai-responses/index.ts';
 
 test('normalizes Responses output into native history while preserving replayable fields', () => {
   const imageCall: Extract<OpenAIResponsesOutputItemEx, { type: 'image_generation_call' }> = {
@@ -24,7 +24,10 @@ test('normalizes Responses output into native history while preserving replayabl
     { type: 'image_generation_call', id: 'ig-null', result: null, status: 'completed' },
     imageCall,
   ];
-  expect(toOpenAIResponsesInputItems(outputHistory)).toEqual([
+  expect(outputHistory.flatMap(item => {
+    const input = toOpenAIResponsesInputItem(item);
+    return input === null ? [] : [input];
+  })).toEqual([
     { type: 'message', id: 'message-a', role: 'assistant', status: 'completed', phase: 'final_answer', content: [{ type: 'output_text', text: 'answer', annotations: [{ type: 'url_citation', url: 'https://example.test', title: 'source', start_index: 0, end_index: 6 }], logprobs: [] }] },
     { type: 'function_call', id: 'function-a', call_id: 'call-a', name: 'lookup', arguments: '{"q":"a"}', status: 'completed' },
     { type: 'shell_call_output', id: 'shell-output', call_id: 'shell-call', output: [{ stdout: 'ok', stderr: '', outcome: { type: 'exit', exit_code: 0 } }], status: 'completed' },

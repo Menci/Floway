@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
-import { tokenCountsFromUsage } from '../../../src/repo/usage-metrics.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
+import { tokenCountsFromUsage } from '../../repo/usage-metrics.ts';
 import { buildCustomUpstreamRecord, copilotModels, flushAsyncWork, MOCKED_FETCH_EGRESS, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import { jsonResponse, withMockedFetch, assertEquals, assertExists } from '@floway-dev/test-utils';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';

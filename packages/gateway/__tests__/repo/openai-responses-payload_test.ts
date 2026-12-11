@@ -5,7 +5,8 @@ import {
   prepareStoredOpenAIResponsesPayload,
   writePreparedStoredOpenAIResponsesPayload,
 } from '../../src/repo/openai-responses-payload.ts';
-import { initFileStore, MemoryFileStore } from '@floway-dev/platform';
+import { initFileStore } from '@floway-dev/platform';
+import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const payload = (content: string) => ({
   item: { type: 'message', id: 'msg_payload', role: 'assistant', content },
