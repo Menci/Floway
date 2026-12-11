@@ -28,21 +28,19 @@ const makeSnapshot = () => ({
   streamError: null,
 });
 
-test('DumpAccumulator stamps TTFT on a streamed record when first token arrived', async () => {
+test('DumpAccumulator stamps TTFT only when writeCaptured or finalize marks the response streamed', async () => {
   const stubs = installDumpStubs(initDumpStore, initDumpBroker);
   const tasks: Promise<unknown>[] = [];
   const scheduler = (p: Promise<unknown>) => { tasks.push(p); };
 
-  const attempt = { upstreamCallStartedAt: 100, firstOutputTokenAt: 250 };
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
     new Uint8Array([123, 125]),
     Date.now(),
     scheduler,
-    true, // wantsStream
-    attempt,
   );
+  dump.setTtftMs(150);
 
   dump.finalize(200, []);
   await Promise.all(tasks);
@@ -51,23 +49,29 @@ test('DumpAccumulator stamps TTFT on a streamed record when first token arrived'
   expect(stubs.stored[0]!.record.meta.ttftMs).toBe(150);
 });
 
-test('DumpAccumulator leaves TTFT absent on a non-streaming record', async () => {
+test('DumpAccumulator leaves TTFT absent on a non-streaming response even when upstream recorded a TTFT', async () => {
   const stubs = installDumpStubs(initDumpStore, initDumpBroker);
   const tasks: Promise<unknown>[] = [];
   const scheduler = (p: Promise<unknown>) => { tasks.push(p); };
 
-  const attempt = { upstreamCallStartedAt: 100, firstOutputTokenAt: 250 };
   const dump = new DumpAccumulator(
     buildApiKey(),
     makeSnapshot(),
     new Uint8Array([123, 125]),
     Date.now(),
     scheduler,
-    false, // wantsStream: false
-    attempt,
   );
+  dump.setTtftMs(150);
 
-  dump.finalize(200, []);
+  await dump.writeCaptured({
+    status: 200,
+    headers: [['content-type', 'application/json']],
+    rawCaptured: true,
+    streamed: false,
+    bytes: new Uint8Array(),
+    payloadBytes: 0,
+    streamError: null,
+  });
   await Promise.all(tasks);
 
   expect(stubs.stored).toHaveLength(1);

@@ -4,7 +4,6 @@
 // configured, opening returns null and the data plane pays no per-request
 // cost.
 
-import { attemptTtftMs, type AttemptTiming } from './attempt-timing.ts';
 import type { DumpBroker } from './broker.ts';
 import { createHttpCapture } from './http-capture.ts';
 import { getDumpBroker, getDumpStore } from './registry.ts';
@@ -46,6 +45,7 @@ export interface DumpResponseCaptureInput {
   readonly status: number;
   readonly headers: ReadonlyArray<readonly [string, string]>;
   readonly rawCaptured: boolean;
+  readonly streamed?: boolean;
   readonly bytes: Uint8Array;
   readonly payloadBytes: number;
   readonly streamError: string | null;
@@ -55,16 +55,6 @@ export interface DumpAccumulatorBindings {
   readonly repo?: Repo;
   readonly dumpStore?: DumpStore;
   readonly dumpBroker?: DumpBroker;
-}
-
-export interface DumpTranslationSnapshot {
-  readonly upstreamTargetApi: DumpTargetApi | null;
-  readonly upstreamEvents: readonly DumpStreamEvent[];
-  readonly upstreamApiErrorEnvelope: {
-    readonly status: number;
-    readonly headers: Array<[string, string]>;
-    readonly body: Uint8Array | null;
-  } | null;
 }
 
 const textEncoder = new TextEncoder();
@@ -93,6 +83,10 @@ const resolveUpstreamRef = async (repo: Repo, id: string | null): Promise<DumpUp
   return { id: upstream.id, name: upstream.name, kind: upstream.kind, hue: upstream.hue };
 };
 
+// Per-request dump archive collector. Translation target metadata and upstream
+// API error envelopes are stamped solely after failover selects a winning
+// candidate, and `ttftMs` is retained solely when the host archives a streamed
+// response (`streamed: true`).
 export class DumpAccumulator {
   readonly exchanges: DumpCapture['exchanges'] = [];
   readonly httpCapture: HttpCapture = createHttpCapture(this.exchanges);
@@ -102,10 +96,9 @@ export class DumpAccumulator {
   private upstreamId: string | null = null;
   private inputTokens: number | null = null;
   private outputTokens: number | null = null;
-  private explicitTtftMs: number | null | undefined = undefined;
+  private ttftMs: number | null = null;
   private errorMeta: DumpErrorMeta | null = null;
   private readonly preparedRequestBody: Promise<PreparedDumpRequestBody>;
-  private readonly pendingMetadata: Promise<unknown>[] = [];
   // Pre-translation (target-protocol) view. Populated only on translated turns;
   // stays empty on native turns.
   private readonly upstreamEvents: DumpStreamEvent[] = [];
@@ -118,8 +111,6 @@ export class DumpAccumulator {
     requestBody: Uint8Array,
     private readonly startedAt: number,
     private readonly backgroundScheduler: BackgroundScheduler,
-    private wantsStream: boolean = false,
-    private readonly timing?: AttemptTiming,
     private readonly bindings: DumpAccumulatorBindings = {},
   ) {
     this.preparedRequestBody = this.store().prepareRequestBody(requestBody);
@@ -151,36 +142,8 @@ export class DumpAccumulator {
     this.upstreamId = upstreamId;
   }
 
-  setWantsStream(wantsStream: boolean): void {
-    this.wantsStream = wantsStream;
-  }
-
   setTtftMs(ms: number | null): void {
-    this.explicitTtftMs = ms;
-  }
-
-  clearUpstreamTranslation(): void {
-    this.upstreamTargetApi = null;
-    this.upstreamEvents.length = 0;
-    this.upstreamApiErrorEnvelope = null;
-  }
-
-  snapshotUpstreamTranslation(): DumpTranslationSnapshot {
-    return {
-      upstreamTargetApi: this.upstreamTargetApi,
-      upstreamEvents: [...this.upstreamEvents],
-      upstreamApiErrorEnvelope: this.upstreamApiErrorEnvelope,
-    };
-  }
-
-  restoreUpstreamTranslation(snapshot: DumpTranslationSnapshot): void {
-    this.upstreamTargetApi = snapshot.upstreamTargetApi;
-    this.upstreamEvents.splice(0, this.upstreamEvents.length, ...snapshot.upstreamEvents);
-    this.upstreamApiErrorEnvelope = snapshot.upstreamApiErrorEnvelope;
-  }
-
-  trackMetadata(promise: Promise<unknown>): void {
-    this.pendingMetadata.push(promise);
+    this.ttftMs = ms;
   }
 
   error(kind: 'upstream' | 'gateway', upstream?: string): void {
@@ -202,8 +165,8 @@ export class DumpAccumulator {
 
   // --- pre-translation upstream hooks ---
 
-  // Stamped eagerly when a turn translates so `meta.targetApi` is set even
-  // when the upstream stream produces zero frames (e.g. immediate done).
+  // Stamped when a translated attempt wins failover so `meta.targetApi` is set
+  // even when the upstream stream produces zero frames (e.g. immediate done).
   setUpstreamTargetApi(api: DumpTargetApi): void {
     this.upstreamTargetApi = api;
   }
@@ -246,6 +209,7 @@ export class DumpAccumulator {
       status,
       headers: headers.map(([k, v]) => [k, v]),
       rawCaptured: this.requestSnapshot.method !== 'WS',
+      streamed: true,
       bytes: new Uint8Array(),
       payloadBytes: this.sentPayloadBytes,
       streamError: null,
@@ -291,10 +255,6 @@ export class DumpAccumulator {
   }
 
   private async write(response: DumpResponseCaptureInput): Promise<void> {
-    if (this.pendingMetadata.length > 0) {
-      await Promise.allSettled(this.pendingMetadata);
-    }
-
     // ULID-from-completedAt keeps ids increasing with row creation time; the
     // random tail provides the deterministic tie-breaker for one millisecond.
     const completedAt = Date.now();
@@ -309,11 +269,7 @@ export class DumpAccumulator {
         ? { type: 'bytes', body: response.bytes }
         : { type: 'none' };
 
-    const ttftMs = !this.wantsStream
-      ? null
-      : this.explicitTtftMs !== undefined
-        ? this.explicitTtftMs
-        : attemptTtftMs(this.timing);
+    const ttftMs = response.streamed === true ? this.ttftMs : null;
 
     const resolvedUpstreamId = this.upstreamId ?? this.exchanges.at(-1)?.upstreamId ?? null;
     const meta: DumpMetadata = {

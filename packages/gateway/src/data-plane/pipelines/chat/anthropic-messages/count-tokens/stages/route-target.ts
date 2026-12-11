@@ -24,7 +24,6 @@ import type {
   UpstreamModel,
   ProtocolOperationError,
   ProtocolResponse,
-  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const anthropicMessagesCountTokensTargetPicker = chatTargetPicker([
@@ -36,7 +35,6 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
   name: 'gateway:anthropic-messages-count-tokens:route-target',
   services: service<GatewayServices>(),
   request: {
-    upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
     payload: required<AnthropicMessagesPayloadEx>(),
   },
@@ -68,22 +66,20 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
       },
     );
     if (trip.type === 'input-error') {
-      scope.services.dump?.error('gateway', req.upstream.id);
       return anthropicMessagesInputError(trip);
     }
 
-    scope.services.dump?.setUpstreamTargetApi('geminiGenerateContent');
     const targetRes = await scope.to.geminiGenerateContent({
       ...req,
       payload: trip.target,
     });
 
     const reshaped = reshapeTranslatedCountTokens(targetRes, {
+      targetApi: 'geminiGenerateContent',
       translateError: trip.error,
       invalidResponseError: message => anthropicMessagesErrorBody('api_error', message),
       extractCount: decoded => decoded.totalTokens,
       encodeCount: input_tokens => ({ input_tokens }),
-      dump: scope.services.dump,
     });
     return {
       ...targetRes,

@@ -26,14 +26,12 @@ import type {
   UpstreamModel,
   ProtocolOperationError,
   ProtocolResponse,
-  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const routeAnthropicMessagesTargetStage = defineBranch({
   name: 'gateway:anthropic-messages:route-target',
   services: service<GatewayServices>(),
   request: {
-    upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
     payload: required<AnthropicMessagesPayloadEx>(),
   },
@@ -78,7 +76,6 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
       return await executePairwiseTranslation({
         sourceApi: 'anthropicMessages',
         targetApi: 'openaiResponses',
-        upstream: req.upstream,
         model: req.model,
         payload: req.payload,
         scope,
@@ -95,7 +92,6 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
       return await executePairwiseTranslation({
         sourceApi: 'anthropicMessages',
         targetApi: 'openaiChatCompletions',
-        upstream: req.upstream,
         model: req.model,
         payload: req.payload,
         scope,
@@ -111,7 +107,6 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
     return await executePairwiseTranslation({
       sourceApi: 'anthropicMessages',
       targetApi: 'geminiGenerateContent',
-      upstream: req.upstream,
       model: req.model,
       payload: req.payload,
       scope,

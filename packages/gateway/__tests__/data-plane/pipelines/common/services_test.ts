@@ -163,8 +163,6 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
       new Uint8Array([123, 125]),
       1_700_000_000_000,
       () => {},
-      false,
-      undefined,
       { repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
     );
 

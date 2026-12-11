@@ -4,6 +4,7 @@ import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body
 import type {
   GatewayCoreOutput,
   GatewayServices,
+  UpstreamTranslationMeta,
 } from '../../../common/space.ts';
 import {
   carryResources,
@@ -31,7 +32,6 @@ import type {
   ProtocolResponse,
   ProtocolStreamEvent,
   UpstreamModel,
-  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly kind: 'protocol' | 'raw' }>): Uint8Array | null =>
@@ -39,9 +39,12 @@ const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly ki
     ? encodeJsonBody(error.error)
     : serializeBufferedHttpResponseBody(error.body);
 
-// Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip directly across
-// a cross-space branch boundary, capturing target-protocol upstream frames and
-// error envelopes onto the per-run dump collector only on translated turns.
+// Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip across a
+// cross-space branch boundary. Per-attempt translation metadata (`targetApi`
+// and verbatim target-protocol error envelopes) returns through Space as
+// `upstreamTranslation` so `runFailoverStage` stamps the dump collector solely
+// for the winning candidate; lazy `upstreamFrame()` recording runs only when
+// the winning stream is opened.
 export const executePairwiseTranslation = async <
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
@@ -50,7 +53,6 @@ export const executePairwiseTranslation = async <
   options: {
     readonly sourceApi: SourceOp;
     readonly targetApi: TargetOp;
-    readonly upstream: UpstreamSnapshot;
     readonly model: UpstreamModel;
     readonly payload: ProtocolOpMap[SourceOp]['request']['payload'];
     readonly scope: StageScope<GatewayServices>;
@@ -70,9 +72,11 @@ export const executePairwiseTranslation = async <
   },
 ): Promise<
   | OperationErrorResponse<ProtocolError<SourceOp>>
-  | (Omit<TargetRes, 'response' | 'outbound.http.head'> & GatewayCoreOutput<SourceOp>)
+  | (Omit<TargetRes, 'response' | 'outbound.http.head'>
+    & GatewayCoreOutput<SourceOp>
+    & { readonly upstreamTranslation?: UpstreamTranslationMeta })
 > => {
-  const { scope, upstream, model, targetApi } = options;
+  const { scope, model, targetApi } = options;
   const translateOptions: TranslateOptions = {
     sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
     fallbackModel: model.id,
@@ -83,11 +87,9 @@ export const executePairwiseTranslation = async <
 
   const trip = await options.translate(options.payload, translateOptions);
   if (trip.type === 'input-error') {
-    scope.services.dump?.error('gateway', upstream.id);
     return options.renderInputError(trip);
   }
 
-  scope.services.dump?.setUpstreamTargetApi(targetApi);
   const targetRes = await options.callTarget(trip.target);
 
   if (targetRes.response.ok) {
@@ -152,6 +154,7 @@ export const executePairwiseTranslation = async <
 
     return {
       ...targetRes,
+      upstreamTranslation: { targetApi },
       response: carryResources(
         ok(translatedStream as ProtocolResponse<SourceOp>),
         translatedStream,
@@ -163,6 +166,7 @@ export const executePairwiseTranslation = async <
   if (upstreamError.kind === 'transport' || upstreamError.kind === 'aborted') {
     return {
       ...targetRes,
+      upstreamTranslation: { targetApi },
       response: err(upstreamError),
     };
   }
@@ -174,13 +178,16 @@ export const executePairwiseTranslation = async <
 
   const { status, headers: rawHeaders } = headResult.value;
   // Every `protocol` or `raw` error returned by a target-protocol pipeline is
-  // in target-protocol shape and flows unconditionally through verbatim dump
-  // capture and `trip.error` translation.
-  scope.services.dump?.upstreamApiError({
-    status,
-    headers: headersToPlainEntries(rawHeaders),
-    body: dumpBytesForError(upstreamError),
-  });
+  // in target-protocol shape and flows unconditionally through verbatim error
+  // envelope capture and `trip.error` translation.
+  const upstreamTranslation: UpstreamTranslationMeta = {
+    targetApi,
+    errorEnvelope: {
+      status,
+      headers: headersToPlainEntries(rawHeaders),
+      body: dumpBytesForError(upstreamError),
+    },
+  };
 
   const jsonBody = upstreamError.kind === 'protocol'
     ? upstreamError.error
@@ -199,6 +206,7 @@ export const executePairwiseTranslation = async <
           kind: 'protocol',
           error: rewritten.body as ProtocolError<SourceOp>,
         }),
+        upstreamTranslation,
       };
     }
   }
@@ -208,5 +216,6 @@ export const executePairwiseTranslation = async <
     response: err(upstreamError.kind === 'raw'
       ? upstreamError
       : { kind: 'raw', body: { kind: 'json', value: upstreamError.error } }),
+    upstreamTranslation,
   };
 };

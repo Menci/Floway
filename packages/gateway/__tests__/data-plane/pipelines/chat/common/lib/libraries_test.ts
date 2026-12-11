@@ -303,6 +303,7 @@ describe('chat/common domain libraries', () => {
         response: ok({ totalTokens: 123 }),
       },
       {
+        targetApi: 'geminiGenerateContent',
         translateError: () => undefined,
         invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
         extractCount: decoded => decoded.totalTokens,
@@ -312,6 +313,7 @@ describe('chat/common domain libraries', () => {
     expect(okCount).toEqual({
       'outbound.http.head': ok({ status: 200, headers: [['x-req', '1']] }),
       response: ok({ input_tokens: 123 }),
+      upstreamTranslation: { targetApi: 'geminiGenerateContent' },
     });
 
     const badCount = reshapeTranslatedCountTokens(
@@ -320,6 +322,7 @@ describe('chat/common domain libraries', () => {
         response: ok({ totalTokens: 'oops' }),
       },
       {
+        targetApi: 'geminiGenerateContent',
         translateError: () => undefined,
         invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
         extractCount: decoded => decoded.totalTokens,
@@ -327,6 +330,7 @@ describe('chat/common domain libraries', () => {
       },
     );
     expect(badCount['outbound.http.head']).toEqual(ok({ status: 502, headers: [] }));
+    expect(badCount.upstreamTranslation).toEqual({ targetApi: 'geminiGenerateContent' });
     expect(badCount.response.ok).toBe(false);
     if (!badCount.response.ok && badCount.response.error.kind === 'protocol') {
       expect(badCount.response.error.error).toEqual({
@@ -343,6 +347,7 @@ describe('chat/common domain libraries', () => {
         response: err({ kind: 'protocol', error: { error: { message: 'bad' } } }),
       },
       {
+        targetApi: 'geminiGenerateContent',
         translateError: (status, body) => {
           expect(body).toEqual({ error: { message: 'bad' } });
           return {
@@ -360,6 +365,8 @@ describe('chat/common domain libraries', () => {
       kind: 'protocol',
       error: { type: 'error', error: { message: 'translated-bad' } },
     }));
+    expect(translatedErr.upstreamTranslation?.targetApi).toBe('geminiGenerateContent');
+    expect(translatedErr.upstreamTranslation?.errorEnvelope?.status).toBe(400);
 
     const transportCause = new Error('socket hangup');
     const transportPassthrough = reshapeTranslatedCountTokens(
@@ -368,6 +375,7 @@ describe('chat/common domain libraries', () => {
         response: err({ kind: 'transport', error: transportCause }),
       },
       {
+        targetApi: 'geminiGenerateContent',
         translateError: () => {
           throw new Error('translateError must not run on transport errors');
         },
@@ -379,6 +387,7 @@ describe('chat/common domain libraries', () => {
     expect(transportPassthrough).toEqual({
       'outbound.http.head': err({ kind: 'transport', error: transportCause }),
       response: err({ kind: 'transport', error: transportCause }),
+      upstreamTranslation: { targetApi: 'geminiGenerateContent' },
     });
   });
 });

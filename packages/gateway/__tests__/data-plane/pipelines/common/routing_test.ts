@@ -23,6 +23,7 @@ import {
   type GatewayRequest,
   type GatewayServices,
   type InboundHttpResponse,
+  type UpstreamTranslationMeta,
 } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { createDispatchUpstreamStage } from '../../../../src/data-plane/pipelines/common/stages/dispatch-upstream.ts';
 import { createEncodeJsonHttpStage } from '../../../../src/data-plane/pipelines/common/stages/encode-scalar-http.ts';
@@ -196,15 +197,19 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     const space = defineSpace<
       GatewayRequest & ProtocolOpMap['openaiChatCompletions']['request'],
-      OperationResponse<'openaiChatCompletions'>,
+      OperationResponse<'openaiChatCompletions'> & { upstreamTranslation: UpstreamTranslationMeta },
       GatewayServices
     >();
     const failover = runFailoverStage;
 
-    const failoverChildResponseSpec = GATEWAY_CORE_RESPONSE;
+    const failoverChildResponseSpec = {
+      ...GATEWAY_CORE_RESPONSE,
+      upstreamTranslation: optional,
+    } as const;
 
     // 1. All fail -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins
-    // and stamps dump.error('upstream').
+    // and stamps dump.error('upstream') plus strictly the winning candidate's
+    // `upstreamTranslation` metadata.
     const dumpTasks: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
@@ -213,8 +218,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       new Uint8Array([123, 125]),
       Date.now(),
       p => { dumpTasks.push(p); },
-      false,
-      undefined,
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const envWithDump = createTestPipelineEnv({ repo: baseEnv.repo, dump });
@@ -237,12 +240,28 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           return {
             'outbound.http.head': ok({ status: 429, headers: [['retry-after', '60']] satisfies HttpHeaders }),
             response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
+            upstreamTranslation: {
+              targetApi: 'anthropicMessages' as const,
+              errorEnvelope: {
+                status: 429,
+                headers: [['x-candidate', 'c1']] as const,
+                body: new TextEncoder().encode('{"from":"c1"}'),
+              },
+            },
           };
         }
         if (childReq.upstream.id === 'up_2') {
           return {
             'outbound.http.head': ok({ status: 429, headers: [['retry-after', '5']] satisfies HttpHeaders }),
             response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c2' } } }),
+            upstreamTranslation: {
+              targetApi: 'openaiResponses' as const,
+              errorEnvelope: {
+                status: 429,
+                headers: [['x-candidate', 'c2']] as const,
+                body: new TextEncoder().encode('{"from":"c2"}'),
+              },
+            },
           };
         }
         return {
@@ -252,6 +271,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       },
     });
     expect(observedRules).toEqual([{ reasoning: { effort: 'high' } }, undefined, undefined]);
+    expect('upstreamTranslation' in allFail.response).toBe(false);
     expect(allFail.response.response.ok).toBe(false);
     if (!allFail.response.response.ok && allFail.response.response.error.kind === 'raw') {
       expect(allFail.response.response.error.body).toEqual({ kind: 'json', value: { id: 'c2' } });
@@ -261,6 +281,63 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     await dump.writeCaptured({ status: 429, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
     await Promise.allSettled(dumpTasks);
     expect(baseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'upstream' });
+    expect(baseEnv.dumpStubs.stored[0]?.record.meta.targetApi).toBe('openaiResponses');
+    expect(baseEnv.dumpStubs.stored[0]?.record.response.upstream?.headers).toEqual([['x-candidate', 'c2']]);
+
+    // 1b. Failed translated candidate followed by a native success keeps dump native and error-free.
+    const nativeWinTasks: Promise<unknown>[] = [];
+    const nativeWinBaseEnv = createTestPipelineEnv();
+    const nativeWinDump = new DumpAccumulator(
+      makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
+      new Uint8Array([123, 125]),
+      Date.now(),
+      p => { nativeWinTasks.push(p); },
+      { repo: nativeWinBaseEnv.repo, dumpStore: nativeWinBaseEnv.bindings.dumpStore, dumpBroker: nativeWinBaseEnv.bindings.dumpBroker },
+    );
+    const nativeWinEnv = createTestPipelineEnv({ repo: nativeWinBaseEnv.repo, dump: nativeWinDump });
+    await runStepStageContract({
+      space,
+      stage: failover,
+      requestSpec: { candidates: required },
+      responseSpec: GATEWAY_CORE_RESPONSE,
+      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
+      childResponseSpec: failoverChildResponseSpec,
+      request: { candidates: [c1, c2] },
+      services: nativeWinEnv.services,
+      allowShortCircuit: true,
+      next: async (childReq, childScope) => {
+        if (childReq.upstream.id === 'up_1') {
+          return {
+            'outbound.http.head': ok({ status: 429, headers: [] }),
+            response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
+            upstreamTranslation: {
+              targetApi: 'openaiResponses' as const,
+              errorEnvelope: { status: 429, headers: [], body: new TextEncoder().encode('{"from":"c1"}') },
+            },
+          };
+        }
+        const stream = createStream(childScope, () => (async function* () {
+          yield ok({ id: 'c2', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
+        })());
+        return {
+          'outbound.http.head': ok({ status: 200, headers: [] }),
+          response: carryResources(ok(stream), stream),
+        };
+      },
+      onResponse: async (res, host) => {
+        if (res.response.ok && isStream(res.response.value)) {
+          for await (const _item of host.open(res.response.value)) {
+            // drain
+          }
+        }
+      },
+    });
+    await nativeWinDump.writeCaptured({ status: 200, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
+    await Promise.allSettled(nativeWinTasks);
+    expect(nativeWinBaseEnv.dumpStubs.stored[0]?.record.meta.error).toBeNull();
+    expect(nativeWinBaseEnv.dumpStubs.stored[0]?.record.meta.targetApi).toBeNull();
+    expect(nativeWinBaseEnv.dumpStubs.stored[0]?.record.response.upstream).toBeUndefined();
 
     // 2. Protocol rejections inside failover also fail over and stamp 'upstream' on exhaustion.
     const preDialDumpTasks: Promise<unknown>[] = [];
@@ -271,8 +348,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       new Uint8Array([123, 125]),
       Date.now(),
       p => { preDialDumpTasks.push(p); },
-      false,
-      undefined,
       { repo: preDialBaseEnv.repo, dumpStore: preDialBaseEnv.bindings.dumpStore, dumpBroker: preDialBaseEnv.bindings.dumpBroker },
     );
     const preDialEnv = createTestPipelineEnv({ repo: preDialBaseEnv.repo, dump: preDialDump });

@@ -1,5 +1,6 @@
-import type { DumpAccumulator } from '../../../../../dump/accumulator.ts';
+import type { DumpTargetApi } from '../../../../../dump/types.ts';
 import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body.ts';
+import type { UpstreamTranslationMeta } from '../../../common/space.ts';
 import {
   err,
   headersToPlainEntries,
@@ -22,24 +23,26 @@ import {
 interface TranslatedCountTokensResult<TError = unknown> {
   readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   readonly response: Result<Record<string, unknown>, OperationError<TError>>;
+  readonly upstreamTranslation?: UpstreamTranslationMeta;
 }
 
 // Shared response reshaper for cross-protocol `count_tokens` (Anthropic
 // Messages <-> Gemini GenerateContent): every `protocol` or `raw` error from
-// the target pipeline is in target-protocol shape and flows unconditionally
-// through verbatim dump capture and error translation.
+// the target pipeline is in target-protocol shape and returns verbatim error
+// envelope metadata via `upstreamTranslation` alongside translated errors.
 export const reshapeTranslatedCountTokens = <TSourceError>(
   target: TranslatedCountTokensResult,
   options: {
+    readonly targetApi: DumpTargetApi;
     readonly translateError: TranslateTrip<unknown, unknown, unknown>['error'];
     readonly fallbackErrorBody?: (status: number, message: string) => TSourceError;
     readonly invalidResponseError: (message: string) => TSourceError;
     readonly extractCount: (decoded: JsonObject) => unknown;
     readonly encodeCount: (count: number) => Record<string, unknown>;
-    readonly dump?: DumpAccumulator | null;
   },
 ): TranslatedCountTokensResult<TSourceError> => {
   const { 'outbound.http.head': headResult, response: targetResponse } = target;
+  const { targetApi } = options;
 
   if (!targetResponse.ok) {
     const upstreamError = targetResponse.error;
@@ -47,6 +50,7 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
       return {
         'outbound.http.head': headResult,
         response: err(upstreamError),
+        upstreamTranslation: { targetApi },
       };
     }
 
@@ -55,14 +59,16 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
     }
 
     const { status, headers: rawHeaders } = headResult.value;
-
-    options.dump?.upstreamApiError({
-      status,
-      headers: headersToPlainEntries(rawHeaders),
-      body: upstreamError.kind === 'protocol'
-        ? encodeJsonBody(upstreamError.error)
-        : serializeBufferedHttpResponseBody(upstreamError.body),
-    });
+    const upstreamTranslation: UpstreamTranslationMeta = {
+      targetApi,
+      errorEnvelope: {
+        status,
+        headers: headersToPlainEntries(rawHeaders),
+        body: upstreamError.kind === 'protocol'
+          ? encodeJsonBody(upstreamError.error)
+          : serializeBufferedHttpResponseBody(upstreamError.body),
+      },
+    };
 
     const jsonBody = upstreamError.kind === 'protocol'
       ? upstreamError.error
@@ -80,6 +86,7 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
             kind: 'protocol',
             error: translated.body as TSourceError,
           }),
+          upstreamTranslation,
         };
       }
     }
@@ -94,6 +101,7 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
           kind: 'protocol',
           error: options.fallbackErrorBody(status, text || 'Upstream token counting request failed.'),
         }),
+        upstreamTranslation,
       };
     }
 
@@ -102,6 +110,7 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
       response: err(upstreamError.kind === 'raw'
         ? upstreamError
         : { kind: 'raw', body: { kind: 'json', value: upstreamError.error } }),
+      upstreamTranslation,
     };
   }
 
@@ -118,11 +127,13 @@ export const reshapeTranslatedCountTokens = <TSourceError>(
         kind: 'protocol',
         error: options.invalidResponseError('Invalid upstream token counting response.'),
       }),
+      upstreamTranslation: { targetApi },
     };
   }
 
   return {
     'outbound.http.head': headResult,
     response: ok(options.encodeCount(count)),
+    upstreamTranslation: { targetApi },
   };
 };

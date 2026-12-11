@@ -48,8 +48,6 @@ describe('target metering stage', () => {
       new Uint8Array([123, 125]),
       Date.now(),
       p => { bg.push(p); },
-      true,
-      undefined,
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const env = createTestPipelineEnv({
@@ -152,6 +150,7 @@ describe('target metering stage', () => {
       status: 200,
       headers: [['content-type', 'text/event-stream']],
       rawCaptured: true,
+      streamed: true,
       bytes: new Uint8Array(),
       payloadBytes: 0,
       streamError: null,
@@ -392,8 +391,6 @@ describe('target metering stage', () => {
       new Uint8Array([123, 125]),
       Date.now(),
       p => { dumpTasks.push(p); },
-      true,
-      undefined,
       { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
     );
     const envWithDump = createTestPipelineEnv({ repo: env.repo, dump });

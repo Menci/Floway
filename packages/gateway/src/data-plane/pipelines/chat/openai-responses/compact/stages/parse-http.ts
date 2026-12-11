@@ -38,8 +38,6 @@ export const parseOpenAIResponsesCompactHttpStage = defineStep({
       return jsonErrorHttpResponse(400, parsed.error);
     }
 
-    scope.services.dump?.setWantsStream(false);
-
     return await scope.next({
       ...rest,
       modelId: parsed.modelId,

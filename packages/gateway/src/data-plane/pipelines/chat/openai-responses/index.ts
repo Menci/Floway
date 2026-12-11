@@ -68,7 +68,7 @@ import {
   serializeOpenAIResponsesStream,
   type ChatTargetPipelines,
 } from '../common/index.ts';
-import { compile, compose } from '@floway-dev/pipeline';
+import { compile, compose, optional } from '@floway-dev/pipeline';
 import type { BillableUsage } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesErrorEvent,
@@ -189,7 +189,7 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
     name: 'gateway:openai-responses:dispatch',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_TARGET_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
+    response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
     stages: [
       shimOpenAIResponsesAgentMessageStage,
       shimOpenAIResponsesStandaloneToolOutputStage,

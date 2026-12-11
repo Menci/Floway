@@ -329,8 +329,6 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         textEncoder.encode('{}'),
         Date.now(),
         p => { tasks.push(p); },
-        false,
-        undefined,
         { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
       );
       if (translated) dump.setUpstreamTargetApi('openaiResponses');

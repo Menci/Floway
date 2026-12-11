@@ -173,8 +173,6 @@ export const servePipelineWebSocket = async (
             requestBytes,
             startedAt,
             sessionScheduler,
-            true,
-            undefined,
             {
               repo: bindings.repo,
               dumpStore: bindings.dumpStore,

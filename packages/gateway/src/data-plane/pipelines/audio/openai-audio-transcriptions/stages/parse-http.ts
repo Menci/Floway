@@ -63,11 +63,6 @@ export const parseOpenAIAudioTranscriptionsHttpStage = defineStep({
       return invalid('OpenAI Audio Transcriptions request body must include a file upload.');
     }
 
-    const streamPart = body.parts.find(part => part.name === 'stream');
-    if (streamPart?.value === 'true') {
-      scope.services.dump?.setWantsStream(true);
-    }
-
     return await scope.next({
       ...rest,
       modelId: modelPart.value,

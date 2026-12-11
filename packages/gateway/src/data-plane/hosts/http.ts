@@ -157,9 +157,13 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
 const submitDumpWrite = (
   dump: DumpAccumulator,
   snapshot: Parameters<DumpAccumulator['writeCaptured']>[0],
+  drainHost: () => Promise<void>,
   waitUntil: BackgroundScheduler,
 ): void => {
-  const tracked = dump.writeCaptured(snapshot).catch(error => {
+  const tracked = (async () => {
+    await drainHost();
+    await dump.writeCaptured(snapshot);
+  })().catch(error => {
     console.error('[dump] archive write failed:', error);
     throw error;
   });
@@ -202,8 +206,6 @@ export const servePipelineHttp = async (
         requestBody.bytes,
         startedAt,
         waitUntil,
-        false,
-        undefined,
         {
           repo: bindings.repo,
           dumpStore: bindings.dumpStore,
@@ -220,9 +222,21 @@ export const servePipelineHttp = async (
   });
 
   const inboundSignal = c.req.raw.signal;
+  const hostTasks = new Set<Promise<unknown>>();
+  const hostWaitUntil: BackgroundScheduler = promise => {
+    const tracked = Promise.resolve(promise).finally(() => { hostTasks.delete(tracked); });
+    tracked.then(undefined, () => {});
+    hostTasks.add(tracked);
+    waitUntil(promise);
+  };
+  const drainHostTasks = async (): Promise<void> => {
+    while (hostTasks.size > 0) {
+      await Promise.allSettled([...hostTasks]);
+    }
+  };
   const host = createHostScope({
     signal: inboundSignal,
-    waitUntil,
+    waitUntil: hostWaitUntil,
   });
 
   const rawBytes: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
@@ -276,10 +290,11 @@ export const servePipelineHttp = async (
         status: panicHead.status,
         headers: panicHeaders,
         rawCaptured: true,
+        streamed: false,
         bytes: capturedBytes,
         payloadBytes: capturedBytes.byteLength,
         streamError: null,
-      }, waitUntil);
+      }, drainHostTasks, waitUntil);
     }
 
     return new Response(allowedBytes, {
@@ -312,10 +327,11 @@ export const servePipelineHttp = async (
         status,
         headers: wireLines,
         rawCaptured: true,
+        streamed: false,
         bytes: capturedBytes,
         payloadBytes: capturedBytes.byteLength,
         streamError: null,
-      }, waitUntil);
+      }, drainHostTasks, waitUntil);
     }
     return new Response(allowedBytes, { status, headers: responseHeaders });
   }
@@ -329,15 +345,15 @@ export const servePipelineHttp = async (
         status,
         headers: wireLines,
         rawCaptured: true,
+        streamed: false,
         bytes: new Uint8Array(0),
         payloadBytes: 0,
         streamError: null,
-      }, waitUntil);
+      }, drainHostTasks, waitUntil);
     }
     return new Response(null, { status, headers: responseHeaders });
   }
 
-  dump?.setWantsStream(true);
   const reader = host.open(body.stream);
   const capturedChunks: Uint8Array[] = [];
   let totalBytes = 0;
@@ -359,10 +375,11 @@ export const servePipelineHttp = async (
         status,
         headers: wireLines,
         rawCaptured: true,
+        streamed: true,
         bytes,
         payloadBytes: totalBytes,
         streamError,
-      }, waitUntil);
+      }, drainHostTasks, waitUntil);
     }
   };
 

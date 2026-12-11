@@ -4,6 +4,7 @@ import {
   type GatewayCoreOutput,
   type GatewayRequest,
   type GatewayServices,
+  type UpstreamTranslationMeta,
 } from '../../common/space.ts';
 import {
   optional,
@@ -35,7 +36,10 @@ export const chatTranslatedResponseEdge = <
   TargetOp extends ProtocolOp,
 >() => ({
   needs: gatewayCoreResponseSlots<TargetOp>(),
-  provides: gatewayCoreResponseSlots<SourceOp>(),
+  provides: {
+    ...gatewayCoreResponseSlots<SourceOp>(),
+    upstreamTranslation: optional<UpstreamTranslationMeta>(),
+  },
 });
 
 type ChatTargetOp =

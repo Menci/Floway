@@ -1,4 +1,5 @@
 import type { GatewayAuth, GatewayServices, GatewayWebSocketServices } from './services.ts';
+import type { DumpTargetApi } from '../../../dump/types.ts';
 import type { UsageQuantities } from '../../../repo/types.ts';
 import type { TelemetryModelIdentity } from '../../shared/telemetry/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
@@ -34,6 +35,17 @@ export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;
   readonly quantities: UsageQuantities;
   readonly serviceTier?: string | null;
+}
+
+// Per-attempt cross-protocol translation metadata returned through Space and
+// consumed exclusively by `runFailoverStage` once a winning candidate settles.
+export interface UpstreamTranslationMeta {
+  readonly targetApi: DumpTargetApi;
+  readonly errorEnvelope?: {
+    readonly status: number;
+    readonly headers: ReadonlyArray<readonly [string, string]>;
+    readonly body: Uint8Array | null;
+  };
 }
 
 // Inbound client HTTP traffic and outbound remote HTTP traffic are separate
@@ -82,6 +94,7 @@ export interface GatewayResponse extends InboundHttpResponse {
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
   usageEntries: readonly UsageEntry[];
+  upstreamTranslation: UpstreamTranslationMeta;
 }
 
 export type GatewayCoreRequest<Op extends ProtocolOp> =

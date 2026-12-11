@@ -154,22 +154,10 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         | undefined;
       const accumulator = createAccumulator !== undefined ? createAccumulator(context) : null;
 
-      const dump = scope.services.dump;
-      let resolveDumpMeta: (() => void) | null = null;
-      if (dump !== null) {
-        dump.trackMetadata(new Promise<void>(resolve => {
-          resolveDumpMeta = resolve;
-        }));
-      }
-
       const upstreamCallStartedAt = dialStartedAt ?? null;
       let firstOutputTokenAt: number | null = null;
 
       const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
-        const settleDumpMeta = (): void => {
-          resolveDumpMeta?.();
-          resolveDumpMeta = null;
-        };
         let reachedNativeDone = false;
         let sawErr = false;
         let sawNonAbortErr = false;
@@ -210,25 +198,21 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
           let hasUsageFinishError = false;
           let usageFinishError: unknown = null;
 
-          try {
-            if (accumulator !== null) {
-              try {
-                entries = accumulator.finish({
-                  completedNormally: reachedNativeDone,
-                  aborted: !sawNonAbortErr && producer.signal.aborted,
-                  panicked,
-                });
-              } catch (finishError) {
-                hasUsageFinishError = true;
-                usageFinishError = finishError;
-              }
-              emitUsageEntries(producer, entries);
+          if (accumulator !== null) {
+            try {
+              entries = accumulator.finish({
+                completedNormally: reachedNativeDone,
+                aborted: !sawNonAbortErr && producer.signal.aborted,
+                panicked,
+              });
+            } catch (finishError) {
+              hasUsageFinishError = true;
+              usageFinishError = finishError;
             }
-            if (firstOutputTokenAt === null) {
-              producer.services.dump?.setTtftMs(null);
-            }
-          } finally {
-            settleDumpMeta();
+            emitUsageEntries(producer, entries);
+          }
+          if (firstOutputTokenAt === null) {
+            producer.services.dump?.setTtftMs(null);
           }
 
           if (!panicked) {

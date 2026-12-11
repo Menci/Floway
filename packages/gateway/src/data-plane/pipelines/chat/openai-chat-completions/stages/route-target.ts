@@ -26,14 +26,12 @@ import type {
   UpstreamModel,
   ProtocolOperationError,
   ProtocolResponse,
-  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const routeOpenAIChatCompletionsTargetStage = defineBranch({
   name: 'gateway:openai-chat-completions:route-target',
   services: service<GatewayServices>(),
   request: {
-    upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
     payload: required<OpenAIChatCompletionsPayloadEx>(),
   },
@@ -79,7 +77,6 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
       return await executePairwiseTranslation({
         sourceApi: 'openaiChatCompletions',
         targetApi: 'anthropicMessages',
-        upstream: req.upstream,
         model: req.model,
         payload: req.payload,
         scope,
@@ -100,7 +97,6 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
       return await executePairwiseTranslation({
         sourceApi: 'openaiChatCompletions',
         targetApi: 'openaiResponses',
-        upstream: req.upstream,
         model: req.model,
         payload: req.payload,
         scope,
@@ -116,7 +112,6 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     return await executePairwiseTranslation({
       sourceApi: 'openaiChatCompletions',
       targetApi: 'geminiGenerateContent',
-      upstream: req.upstream,
       model: req.model,
       payload: req.payload,
       scope,

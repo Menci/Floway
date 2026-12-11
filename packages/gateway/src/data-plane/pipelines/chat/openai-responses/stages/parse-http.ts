@@ -40,14 +40,12 @@ export const parseOpenAIResponsesHttpStage = defineStep({
     }
 
     const { modelId, payload } = parsed;
-    const wantsStream = payload.stream === true;
-    scope.services.dump?.setWantsStream(wantsStream);
 
     return await scope.next({
       ...rest,
       modelId,
       payload,
-      stream: wantsStream,
+      stream: payload.stream === true,
     });
   },
 });

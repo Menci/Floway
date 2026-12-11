@@ -171,10 +171,6 @@ export const parseOpenAIImagesEditsHttpStage = defineStep({
       return invalid(parsed.message);
     }
 
-    if (parsed.request.parameters.stream === true || parsed.request.parameters.stream === 'true') {
-      scope.services.dump?.setWantsStream(true);
-    }
-
     return await scope.next({
       ...rest,
       modelId: parsed.model,

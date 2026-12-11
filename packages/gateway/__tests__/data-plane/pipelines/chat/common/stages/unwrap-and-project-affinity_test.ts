@@ -108,8 +108,6 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       new Uint8Array([123, 125]),
       Date.now(),
       p => { bg.push(p); },
-      false,
-      undefined,
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });

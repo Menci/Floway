@@ -29,6 +29,7 @@ import {
   defineTerminal,
   err,
   ok,
+  optional,
   required,
   service,
 } from '@floway-dev/pipeline';
@@ -53,7 +54,6 @@ import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/tran
 import {
   protocolOpSpaces,
   type UpstreamModel,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 describe('chat/common/translate (pairwise cross-space branch)', () => {
@@ -66,8 +66,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       new Uint8Array([123, 125]),
       Date.now(),
       p => { bg.push(p); },
-      true,
-      undefined,
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
@@ -118,12 +116,11 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         name: 'source:chat-dispatch',
         spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
         request: CHAT_TARGET_REQUEST,
-        response: GATEWAY_CORE_RESPONSE,
+        response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
         stages: [defineBranch({
           name: 'source:chat-dispatch',
           services: service<GatewayServices>(),
           request: {
-            upstream: required<UpstreamSnapshot>(),
             model: required<UpstreamModel>(),
             payload: required<OpenAIChatCompletionsPayloadEx>(),
           },
@@ -141,7 +138,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           execute: async (req, scope) => await executePairwiseTranslation({
             sourceApi: 'openaiChatCompletions',
             targetApi: 'openaiResponses',
-            upstream: req.upstream,
             model: req.model,
             payload: req.payload,
             scope,
@@ -214,10 +210,12 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       kind: 'protocol',
       error: openaiErrorBody('bad input', 'invalid_request_error'),
     }));
+    expect(inputErrRes.response.upstreamTranslation).toBeUndefined();
 
     const okRes = await runScenario('ok');
     expect(okRes.response.response.ok).toBe(true);
     expect(okRes.response['outbound.http.head']).toEqual(ok({ status: 200, headers: [['x-target', 'responses']] }));
+    expect(okRes.response.upstreamTranslation).toEqual({ targetApi: 'openaiResponses' });
     expect(okRes.items.every(i => i.ok)).toBe(true);
     expect(okRes.items).toHaveLength(2);
 
@@ -232,11 +230,19 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       kind: 'protocol',
       error: openaiErrorBody('rewritten for chat', 'rate_limit_error'),
     }));
+    expect(apiErrRes.response.upstreamTranslation?.targetApi).toBe('openaiResponses');
+    expect(apiErrRes.response.upstreamTranslation?.errorEnvelope?.status).toBe(429);
+    expect(apiErrRes.response.upstreamTranslation?.errorEnvelope?.body).toBeInstanceOf(Uint8Array);
+    expect(JSON.parse(new TextDecoder().decode(apiErrRes.response.upstreamTranslation!.errorEnvelope!.body!))).toEqual(
+      openaiErrorBody('target rate limit', 'rate_limit_error'),
+    );
 
+    // Input errors and pre-failover attempts never pollute dump error metadata directly.
     await dump.writeCaptured({
-      status: 429,
+      status: 200,
       headers: [['content-type', 'application/json']],
       rawCaptured: true,
+      streamed: false,
       bytes: new Uint8Array(),
       payloadBytes: 0,
       streamError: null,
@@ -245,14 +251,8 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     expect(baseEnv.dumpStubs.stored).toHaveLength(1);
     const stored = baseEnv.dumpStubs.stored[0]!.record;
-    expect(stored.meta.targetApi).toBe('openaiResponses');
-    expect(stored.response.upstream?.status).toBe(429);
-    expect(stored.response.upstream?.body.type).toBe('bytes');
-    if (stored.response.upstream?.body.type === 'bytes') {
-      expect(JSON.parse(new TextDecoder().decode(stored.response.upstream.body.body))).toEqual(
-        openaiErrorBody('target rate limit', 'rate_limit_error'),
-      );
-    }
+    expect(stored.meta.error).toBeNull();
+    expect(stored.meta.targetApi).toBeNull();
   });
 
   it('never emits doneFrame() or synthetic EOF events when the translated stream is cancelled early', async () => {
@@ -264,8 +264,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       new Uint8Array([123, 125]),
       Date.now(),
       p => { bg.push(p); },
-      true,
-      undefined,
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
@@ -312,12 +310,11 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       name: 'source:chat-dispose',
       spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: CHAT_TARGET_REQUEST,
-      response: GATEWAY_CORE_RESPONSE,
+      response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
         name: 'source:chat-dispose',
         services: service<GatewayServices>(),
         request: {
-          upstream: required<UpstreamSnapshot>(),
           model: required<UpstreamModel>(),
           payload: required<OpenAIChatCompletionsPayloadEx>(),
         },
@@ -335,7 +332,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         execute: async (req, scope) => await executePairwiseTranslation({
           sourceApi: 'openaiChatCompletions',
           targetApi: 'openaiResponses',
-          upstream: req.upstream,
           model: req.model,
           payload: req.payload,
           scope,
@@ -384,6 +380,9 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       const res = await call;
       expect(res.response.ok).toBe(true);
       if (!res.response.ok) throw new Error('expected stream');
+      if (res.upstreamTranslation !== undefined) {
+        dump.setUpstreamTargetApi(res.upstreamTranslation.targetApi);
+      }
 
       const reader = host.open(res.response.value);
       const first = await reader.next();
@@ -463,12 +462,11 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       name: 'source:anthropic',
       spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
       request: CHAT_ANTHROPIC_TARGET_REQUEST,
-      response: GATEWAY_CORE_RESPONSE,
+      response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
         name: 'source:anthropic',
         services: service<GatewayServices>(),
         request: {
-          upstream: required<UpstreamSnapshot>(),
           model: required<UpstreamModel>(),
           payload: required<AnthropicMessagesPayload>(),
         },
@@ -486,7 +484,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         execute: async (req, scope) => await executePairwiseTranslation({
           sourceApi: 'anthropicMessages',
           targetApi: 'geminiGenerateContent',
-          upstream: req.upstream,
           model: req.model,
           payload: req.payload,
           scope,
@@ -556,12 +553,11 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       name: 'source:chat-to-anthropic',
       spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: CHAT_TARGET_REQUEST,
-      response: GATEWAY_CORE_RESPONSE,
+      response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
         name: 'source:chat-to-anthropic',
         services: service<GatewayServices>(),
         request: {
-          upstream: required<UpstreamSnapshot>(),
           model: required<UpstreamModel>(),
           payload: required<OpenAIChatCompletionsPayloadEx>(),
         },
@@ -580,7 +576,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         execute: async (req, scope) => await executePairwiseTranslation({
           sourceApi: 'openaiChatCompletions',
           targetApi: 'anthropicMessages',
-          upstream: req.upstream,
           model: req.model,
           payload: req.payload,
           scope,

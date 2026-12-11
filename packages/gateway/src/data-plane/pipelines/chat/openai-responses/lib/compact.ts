@@ -7,7 +7,11 @@ import { completeUsage } from './response-resource.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
-import { operationStreamErrorToError, type GatewayCoreOutput } from '../../../common/index.ts';
+import {
+  operationStreamErrorToError,
+  type GatewayCoreOutput,
+  type UpstreamTranslationMeta,
+} from '../../../common/index.ts';
 import {
   createStream,
   err,
@@ -240,17 +244,29 @@ export const collectSummaryTurnFromStream = async (
   return { response, text: summaryTextFrom(response.output) };
 };
 
+type OpenAIResponsesCompactAttemptOutput = GatewayCoreOutput<'openaiResponses'> & {
+  readonly upstreamTranslation?: UpstreamTranslationMeta;
+};
+
 export const toCompactErrorOutcome = (
-  outcome: OperationErrorResponse<OpenAIResponsesErrorBody>,
-): OperationErrorResponse<OpenAIErrorBody> => {
+  outcome: OperationErrorResponse<OpenAIResponsesErrorBody> & {
+    readonly upstreamTranslation?: UpstreamTranslationMeta;
+  },
+): OperationErrorResponse<OpenAIErrorBody> & {
+  readonly upstreamTranslation?: UpstreamTranslationMeta;
+} => {
   if (outcome.response.ok) {
     throw new Error('Invariant broken: OperationErrorResponse carried an ok Result');
   }
+  const translation = outcome.upstreamTranslation === undefined
+    ? {}
+    : { upstreamTranslation: outcome.upstreamTranslation };
   const error = outcome.response.error;
   if (error.kind !== 'protocol') {
     return {
       'outbound.http.head': outcome['outbound.http.head'],
       response: err(error),
+      ...translation,
     };
   }
   return {
@@ -258,6 +274,7 @@ export const toCompactErrorOutcome = (
     response: err(isOpenAIErrorBody(error.error)
       ? { kind: 'protocol', error: error.error }
       : { kind: 'raw', body: { kind: 'json', value: error.error } }),
+    ...translation,
   };
 };
 
@@ -283,14 +300,20 @@ export const syntheticStreamFromResult = <S>(
 export const runSimulatedCompaction = async (args: {
   readonly originalPayload: CanonicalOpenAIResponsesPayload;
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
-  readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<GatewayCoreOutput<'openaiResponses'>>;
+  readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<OpenAIResponsesCompactAttemptOutput>;
 }): Promise<
   | {
     readonly kind: 'ok';
     readonly head: Result<HttpResponseHead, HttpTransportFailure>;
     readonly result: OpenAIResponsesResultEx;
+    readonly upstreamTranslation?: UpstreamTranslationMeta;
   }
-  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }
+  | {
+    readonly kind: 'error';
+    readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> & {
+      readonly upstreamTranslation?: UpstreamTranslationMeta;
+    };
+  }
 > => {
   const { originalPayload, scope, runGenerate } = args;
   const historyItems = originalPayload.input.filter(item => item.type !== 'compaction_trigger');
@@ -303,18 +326,28 @@ export const runSimulatedCompaction = async (args: {
       readonly head: Result<HttpResponseHead, HttpTransportFailure>;
       readonly response: OpenAIResponsesResultEx;
       readonly text: string;
+      readonly upstreamTranslation?: UpstreamTranslationMeta;
     }
-    | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }
+    | {
+      readonly kind: 'error';
+      readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> & {
+        readonly upstreamTranslation?: UpstreamTranslationMeta;
+      };
+    }
   > => {
     const call = runGenerate({ ...originalPayload, input, store: false });
     try {
       const res = await call;
+      const translation = res.upstreamTranslation === undefined
+        ? {}
+        : { upstreamTranslation: res.upstreamTranslation };
       if (!res.response.ok) {
         return {
           kind: 'error',
           outcome: {
             'outbound.http.head': res['outbound.http.head'],
             response: res.response,
+            ...translation,
           },
         };
       }
@@ -324,6 +357,7 @@ export const runSimulatedCompaction = async (args: {
         head: res['outbound.http.head'],
         response: turn.response,
         text: turn.text,
+        ...translation,
       };
     } finally {
       scope.cancel(call);
@@ -344,6 +378,7 @@ export const runSimulatedCompaction = async (args: {
         turn1.text,
         turn1.response,
       ),
+      ...(turn1.upstreamTranslation === undefined ? {} : { upstreamTranslation: turn1.upstreamTranslation }),
     };
   }
 
@@ -377,6 +412,7 @@ export const runSimulatedCompaction = async (args: {
       turn2.text,
       combinedResponse,
     ),
+    ...(turn2.upstreamTranslation === undefined ? {} : { upstreamTranslation: turn2.upstreamTranslation }),
   };
 };
 
@@ -389,14 +425,24 @@ export const runDecryptCompactionOutput = async <
 >(args: {
   readonly nativeResult: TResult & { readonly output: readonly TItem[] };
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
-  readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<GatewayCoreOutput<'openaiResponses'>>;
+  readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<OpenAIResponsesCompactAttemptOutput>;
 }): Promise<
-  | { readonly kind: 'ok'; readonly result: Omit<TResult, 'output'> & { output: (TItem | OpenAIResponsesCompactionItem)[] } }
-  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }
+  | {
+    readonly kind: 'ok';
+    readonly result: Omit<TResult, 'output'> & { output: (TItem | OpenAIResponsesCompactionItem)[] };
+    readonly upstreamTranslation?: UpstreamTranslationMeta;
+  }
+  | {
+    readonly kind: 'error';
+    readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> & {
+      readonly upstreamTranslation?: UpstreamTranslationMeta;
+    };
+  }
 > => {
   const { nativeResult, scope, runReplay } = args;
   let usage = nativeResult.usage;
   let sawCompaction = false;
+  let lastTranslation: UpstreamTranslationMeta | undefined;
   const output: (TItem | OpenAIResponsesCompactionItem)[] = [];
 
   for (const item of nativeResult.output) {
@@ -418,12 +464,14 @@ export const runDecryptCompactionOutput = async <
     let text: string;
     try {
       const res = await call;
+      if (res.upstreamTranslation !== undefined) lastTranslation = res.upstreamTranslation;
       if (!res.response.ok) {
         return {
           kind: 'error',
           outcome: {
             'outbound.http.head': res['outbound.http.head'],
             response: res.response,
+            ...(res.upstreamTranslation === undefined ? {} : { upstreamTranslation: res.upstreamTranslation }),
           },
         };
       }
@@ -453,6 +501,7 @@ export const runDecryptCompactionOutput = async <
       output,
       ...(usage === undefined ? {} : { usage }),
     },
+    ...(lastTranslation === undefined ? {} : { upstreamTranslation: lastTranslation }),
   };
 };
 

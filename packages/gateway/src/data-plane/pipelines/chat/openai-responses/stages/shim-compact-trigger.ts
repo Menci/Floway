@@ -1,4 +1,7 @@
-import { gatewayCoreResponseSlots } from '../../../common/index.ts';
+import {
+  gatewayCoreResponseSlots,
+  type UpstreamTranslationMeta,
+} from '../../../common/index.ts';
 import {
   collectSummaryTurnFromStream,
   containsCompactionTrigger,
@@ -12,6 +15,7 @@ import {
   carryResources,
   defineStep,
   ok,
+  optional,
   required,
   type Result,
 } from '@floway-dev/pipeline';
@@ -25,6 +29,11 @@ import {
   type HttpTransportFailure,
   type UpstreamModel,
 } from '@floway-dev/upstream';
+
+const compactTriggerResponseSlots = () => ({
+  ...gatewayCoreResponseSlots<'openaiResponses'>(),
+  upstreamTranslation: optional<UpstreamTranslationMeta>(),
+});
 
 // Unconditionally expands portable gateway-owned compaction containers, and
 // handles `compaction_trigger` RemoteCompactionV2 turns when the compact shim
@@ -41,10 +50,10 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
     },
   },
   response: {
-    needs: gatewayCoreResponseSlots<'openaiResponses'>(),
-    provides: gatewayCoreResponseSlots<'openaiResponses'>(),
+    needs: compactTriggerResponseSlots(),
+    provides: compactTriggerResponseSlots(),
   },
-  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
+  shortCircuit: compactTriggerResponseSlots(),
   execute: async (req, scope) => {
     const expanded = expandShimCompactionItems(req.payload);
     const expandedReq = expanded === req.payload ? req : { ...req, payload: expanded };
@@ -71,6 +80,7 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
       return {
         'outbound.http.head': simulated.head,
         response: carryResources(ok(stream), stream),
+        ...(simulated.upstreamTranslation === undefined ? {} : { upstreamTranslation: simulated.upstreamTranslation }),
       };
     }
 
@@ -87,6 +97,7 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
         return {
           'outbound.http.head': nativeRes['outbound.http.head'],
           response: nativeRes.response,
+          ...(nativeRes.upstreamTranslation === undefined ? {} : { upstreamTranslation: nativeRes.upstreamTranslation }),
         };
       }
       nativeHead = nativeRes['outbound.http.head'];
@@ -107,6 +118,7 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
     return {
       'outbound.http.head': nativeHead,
       response: carryResources(ok(stream), stream),
+      ...(decrypted.upstreamTranslation === undefined ? {} : { upstreamTranslation: decrypted.upstreamTranslation }),
     };
   },
 });

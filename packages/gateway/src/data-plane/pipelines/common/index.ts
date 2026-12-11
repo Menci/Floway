@@ -62,6 +62,7 @@ export {
   type InboundHttpResponse,
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
+  type UpstreamTranslationMeta,
   type UsageEntry,
   type WebSocketMessage,
 } from './space.ts';

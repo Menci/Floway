@@ -1,5 +1,8 @@
-import { gatewayCoreResponseSlots, type GatewayServices } from '../../../../common/index.ts';
-import { chatTranslatedResponseEdge } from '../../../common/index.ts';
+import {
+  gatewayCoreResponseSlots,
+  type GatewayServices,
+  type UpstreamTranslationMeta,
+} from '../../../../common/index.ts';
 import {
   runDecryptCompactionOutput,
   runSimulatedCompaction,
@@ -9,6 +12,7 @@ import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import {
   defineBranch,
   ok,
+  optional,
   required,
   service,
   type Result,
@@ -31,7 +35,10 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload>(),
   },
-  shortCircuit: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+  shortCircuit: {
+    ...gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+    upstreamTranslation: optional<UpstreamTranslationMeta>(),
+  },
   to: {
     native: {
       response: {
@@ -43,7 +50,16 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
       request: {
         provides: { payload: required<CanonicalOpenAIResponsesPayload>() },
       },
-      response: chatTranslatedResponseEdge<'openaiResponsesCompact', 'openaiResponses'>(),
+      response: {
+        needs: {
+          ...gatewayCoreResponseSlots<'openaiResponses'>(),
+          upstreamTranslation: optional<UpstreamTranslationMeta>(),
+        },
+        provides: {
+          ...gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+          upstreamTranslation: optional<UpstreamTranslationMeta>(),
+        },
+      },
     },
   },
   execute: async (req, scope) => {
@@ -64,6 +80,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
       return {
         'outbound.http.head': simulated.head,
         response: ok(simulated.result),
+        ...(simulated.upstreamTranslation === undefined ? {} : { upstreamTranslation: simulated.upstreamTranslation }),
       };
     }
 
@@ -99,6 +116,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     return {
       'outbound.http.head': nativeHead,
       response: ok(decrypted.result),
+      ...(decrypted.upstreamTranslation === undefined ? {} : { upstreamTranslation: decrypted.upstreamTranslation }),
     };
   },
 });

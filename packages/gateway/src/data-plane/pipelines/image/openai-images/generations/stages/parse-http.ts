@@ -46,9 +46,6 @@ export const parseOpenAIImagesGenerationsHttpStage = defineStep({
       return invalid('OpenAI Images Generations request body must include a model string.');
     }
     const { model, ...payloadRest } = body;
-    if (body.stream === true) {
-      scope.services.dump?.setWantsStream(true);
-    }
     return await scope.next({
       ...rest,
       modelId: model,
