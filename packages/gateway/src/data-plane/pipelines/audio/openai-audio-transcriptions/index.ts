@@ -13,16 +13,12 @@ import {
   localApiError,
   requestOnlyUsageEntry,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
   type UsageEntry,
 } from '../../common/index.ts';
 import {
   compile,
   compose,
   getHeader,
-  type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import { isJsonMediaType } from '@floway-dev/protocols/common';
 import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';
@@ -38,7 +34,7 @@ const usageEntryFromMeasurement = (
   ...measurement,
 });
 
-export const createOpenAIAudioTranscriptionsEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createOpenAIAudioTranscriptionsEntry = () =>
   compile(compose({
     name: 'gateway:openai-audio-transcriptions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiAudioTranscriptions],

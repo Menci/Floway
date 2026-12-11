@@ -105,17 +105,6 @@ export type AnthropicMessagesWebSearchShimState =
     readonly userLocation: WebSearchBackendRequest['userLocation'];
   } & ReplayAwareAnthropicMessagesWebSearchShimState);
 
-export type PrepareAnthropicMessagesWebSearchShimRequestResult =
-  | {
-    readonly type: 'ok';
-    readonly payload: AnthropicMessagesPayloadEx;
-    readonly state: AnthropicMessagesWebSearchShimState;
-  }
-  | {
-    readonly type: 'invalid-request';
-    readonly message: string;
-  };
-
 // Official Anthropic API exposes native web_search to the model with this
 // description and query-only input schema, and requires the native tool name to
 // be exactly `web_search` when present.
@@ -503,16 +492,16 @@ const buildAnthropicMessagesWebSearchShimState = (
 
 export const prepareAnthropicMessagesWebSearchShimRequest = (
   payload: AnthropicMessagesPayloadEx,
-): PrepareAnthropicMessagesWebSearchShimRequestResult => {
+) => {
   const validated = validateNativeWebSearchToolDefinitions(payload);
   if (validated.type !== 'ok') return validated;
 
   const replay = prepareAnthropicMessagesWebSearchReplay(payload.messages);
   const state = buildAnthropicMessagesWebSearchShimState(validated.nativeTool, replay);
-  if (state.mode === 'inactive') return { type: 'ok', payload, state };
+  if (state.mode === 'inactive') return { type: 'ok' as const, payload, state };
 
   return {
-    type: 'ok',
+    type: 'ok' as const,
     payload: {
       ...payload,
       ...(payload.tools

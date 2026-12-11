@@ -6,13 +6,13 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/lib/web-search-shim.ts';
 import { createAnthropicMessagesEntries } from '../../../../../src/data-plane/pipelines/chat/index.ts';
 import {
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   protocolErrorResponse,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/shared/sse.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';

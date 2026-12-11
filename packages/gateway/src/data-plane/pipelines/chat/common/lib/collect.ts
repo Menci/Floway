@@ -8,13 +8,11 @@ import {
 } from '@floway-dev/pipeline';
 import type { OperationStreamError } from '@floway-dev/upstream';
 
-export type CollectStep<TResult, TError = RenderedHttpError> =
-  | { readonly kind: 'continue' }
-  | { readonly kind: 'done'; readonly value: TResult }
-  | { readonly kind: 'error'; readonly error: TError };
-
 export interface StreamCollector<TEvent, TResult, TError = RenderedHttpError> {
-  push(event: TEvent): CollectStep<TResult, TError>;
+  push(event: TEvent):
+    | { readonly kind: 'continue' }
+    | { readonly kind: 'done'; readonly value: TResult }
+    | { readonly kind: 'error'; readonly error: TError };
   finish(): { readonly kind: 'done'; readonly value: TResult } | { readonly kind: 'error'; readonly error: TError };
 }
 

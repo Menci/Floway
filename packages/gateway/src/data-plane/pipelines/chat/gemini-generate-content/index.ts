@@ -29,9 +29,6 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -42,18 +39,14 @@ import {
   type ChatBodyPipeline,
   type ChatPeerBodies,
 } from '../common/index.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-} from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
   isGeminiGenerateContentErrorEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-const createGeminiGenerateContentBodyStages = (peerBodies: ChatPeerBodies) => {
+export const assembleGeminiGenerateContent = (peerBodies: ChatPeerBodies) => {
   const egress = compose({
     name: 'gateway:gemini-generate-content:egress',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
@@ -75,7 +68,7 @@ const createGeminiGenerateContentBodyStages = (peerBodies: ChatPeerBodies) => {
     ],
   });
 
-  return [
+  const bodyStages = [
     shapeGeminiGenerateContentBodyStage,
     routeGeminiGenerateContentBodyStage.to({
       self: egress,
@@ -84,20 +77,6 @@ const createGeminiGenerateContentBodyStages = (peerBodies: ChatPeerBodies) => {
       openaiResponses: peerBodies.openaiResponses,
     }),
   ] as const;
-};
-
-export interface GeminiGenerateContentEntries {
-  readonly action: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly countTokens: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
-}
-
-export const assembleGeminiGenerateContent = (peerBodies: ChatPeerBodies): {
-  readonly body: ChatBodyPipeline<'geminiGenerateContent'>;
-  readonly compileEntries: () => GeminiGenerateContentEntries;
-} => {
-  const bodyStages = createGeminiGenerateContentBodyStages(peerBodies);
 
   const body: ChatBodyPipeline<'geminiGenerateContent'> = compose({
     name: 'gateway:gemini-generate-content:body',

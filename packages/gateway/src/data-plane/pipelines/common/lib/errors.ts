@@ -35,13 +35,9 @@ const BLOCKED_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
   'set-cookie2',
 ]);
 
-export interface FilterResponseHeadersOptions {
-  readonly stripContentType?: boolean;
-}
-
 export const filterResponseHeaders = (
   headers: HttpHeaders,
-  options: FilterResponseHeadersOptions = {},
+  options: { readonly stripContentType?: boolean } = {},
 ): HttpHeaders =>
   filterHeaders(headers, name => {
     const lower = name.toLowerCase();
@@ -49,10 +45,6 @@ export const filterResponseHeaders = (
     if (options.stripContentType === true && lower === 'content-type') return false;
     return true;
   });
-
-export interface RenderOperationErrorOptions {
-  readonly wrapNonJson: (text: string, status: number) => unknown;
-}
 
 export interface RenderedHttpError {
   readonly head: HttpResponseHead;
@@ -64,7 +56,7 @@ export interface RenderedHttpError {
 export const renderOperationErrorResponse = (
   headResult: Result<HttpResponseHead, HttpTransportFailure>,
   error: OperationError<unknown>,
-  options: RenderOperationErrorOptions,
+  options: { readonly wrapNonJson: (text: string, status: number) => unknown },
 ): RenderedHttpError => {
   if (error.kind === 'transport') {
     throw error.error;

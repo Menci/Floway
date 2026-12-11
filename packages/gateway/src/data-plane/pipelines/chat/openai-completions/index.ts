@@ -15,26 +15,14 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../common/index.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-} from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export interface OpenAICompletionsEntries {
-  readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
-}
-
 // OpenAI Completions is never a cross-protocol translation target, so its
 // pipeline dispatches directly without a peer-body router.
-export const createOpenAICompletionsEntries = (): OpenAICompletionsEntries => ({
+export const createOpenAICompletionsEntries = () => ({
   generate: compile(compose({
     name: 'gateway:openai-completions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions],

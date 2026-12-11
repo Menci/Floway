@@ -1,6 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { serializeSseFrame, sseCommentFrame, sseFrame, sseRawFrame } from '@floway-dev/protocols/common';
+import {
+  serializeSseFrame,
+  sseCommentFrame,
+  sseFrame,
+  sseRawFrame,
+} from '../../src/common/sse.ts';
 
 test('SSE serialization emits a data field for every line of a named event', () => {
   const wire = serializeSseFrame(sseFrame('first\r\nsecond\r\n\nlast', 'message'));

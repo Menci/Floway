@@ -21,9 +21,7 @@ import type {
   OpenAIChatCompletionsPayloadEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 
-export type EncryptedReasoningDetail = OpenAIChatCompletionsEncryptedReasoningDetailEx;
-
-export const isEncryptedReasoningDetail = (value: unknown): value is EncryptedReasoningDetail => {
+export const isEncryptedReasoningDetail = (value: unknown): value is OpenAIChatCompletionsEncryptedReasoningDetailEx => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   return 'type' in value && value.type === 'reasoning.encrypted' && 'data' in value && typeof value.data === 'string';
 };

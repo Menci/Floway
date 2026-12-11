@@ -9,12 +9,14 @@ import {
   type WebSearchFilters,
 } from '../../../../tools/web-search/operations.ts';
 import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
-import type { GatewayServices } from '../../../common/index.ts';
+import type {
+  GatewayCoreOutput,
+  GatewayServices,
+} from '../../../common/index.ts';
 import {
   resolvePassthroughCandidates,
   searchModelNotFoundError,
 } from '../lib/passthrough.ts';
-import type { AlphaSearchSubRequestOutput } from '../lib/schema.ts';
 import {
   defineStep,
   filterHeaders,
@@ -53,7 +55,7 @@ const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): We
   return filters;
 };
 
-const jsonOkResponse = (body: Record<string, unknown>): AlphaSearchSubRequestOutput => ({
+const jsonOkResponse = (body: Record<string, unknown>): GatewayCoreOutput<'alphaSearch'> => ({
   'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
   response: ok({ kind: 'json', value: body }),
 });

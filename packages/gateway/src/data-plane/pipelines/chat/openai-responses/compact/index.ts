@@ -21,9 +21,6 @@ import {
   requestOnlyUsageEntry,
   runFailoverStage,
   usageEntryFromTokenUsage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -51,11 +48,13 @@ import { normalizeOpenAIResponsesVendorDeepSeekStage } from '../stages/normalize
 import { normalizeOpenAIResponsesVendorQwenStage } from '../stages/normalize-vendor-qwen.ts';
 import { nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage } from '../stages/null-unresolved-function-call-namespace.ts';
 import { stripOpenAIResponsesPromptCacheKeyStage } from '../stages/strip-prompt-cache-key.ts';
-import { compose, type Pipeline } from '@floway-dev/pipeline';
+import { compose } from '@floway-dev/pipeline';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-const createCompactNativeEgress = () =>
-  compose({
+export const createOpenAIResponsesCompactPipeline = (
+  generateBody: ChatBodyPipeline<'openaiResponses'>,
+) => {
+  const nativeEgress = compose({
     name: 'gateway:openai-responses-compact:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
     request: CHAT_BODY_REQUEST,
@@ -88,11 +87,6 @@ const createCompactNativeEgress = () =>
       createDispatchUpstreamStage('openaiResponsesCompact'),
     ],
   });
-
-export const createOpenAIResponsesCompactPipeline = (
-  generateBody: ChatBodyPipeline<'openaiResponses'>,
-): Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
-  const nativeEgress = createCompactNativeEgress();
 
   return compose({
     name: 'gateway:openai-responses-compact',

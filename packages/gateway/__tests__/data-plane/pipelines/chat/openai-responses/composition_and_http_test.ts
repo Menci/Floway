@@ -18,12 +18,12 @@ import { rewriteOpenAIResponsesInboundUsageEvent } from '../../../../../src/data
 import { encodeOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/encode-http.ts';
 import { parseOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/stages/parse-http.ts';
 import {
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   type GatewayCoreOutput,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/shared/sse.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';

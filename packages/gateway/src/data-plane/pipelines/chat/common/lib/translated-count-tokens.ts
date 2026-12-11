@@ -19,16 +19,7 @@ import {
   type OperationError,
 } from '@floway-dev/upstream';
 
-export interface ReshapeTranslatedCountTokensOptions<TSourceError> {
-  readonly translateError: TranslateTrip<unknown, unknown, unknown>['error'];
-  readonly fallbackErrorBody?: (status: number, message: string) => TSourceError;
-  readonly invalidResponseError: (message: string) => TSourceError;
-  readonly extractCount: (decoded: JsonObject) => unknown;
-  readonly encodeCount: (count: number) => Record<string, unknown>;
-  readonly dump?: DumpAccumulator | null;
-}
-
-export interface TranslatedCountTokensResult<TError = unknown> {
+interface TranslatedCountTokensResult<TError = unknown> {
   readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   readonly 'outbound.http.dialStartedAt'?: number;
   readonly response: Result<Record<string, unknown>, OperationError<TError>>;
@@ -40,7 +31,14 @@ export interface TranslatedCountTokensResult<TError = unknown> {
 // the token count on success.
 export const reshapeTranslatedCountTokens = <TSourceError>(
   target: TranslatedCountTokensResult,
-  options: ReshapeTranslatedCountTokensOptions<TSourceError>,
+  options: {
+    readonly translateError: TranslateTrip<unknown, unknown, unknown>['error'];
+    readonly fallbackErrorBody?: (status: number, message: string) => TSourceError;
+    readonly invalidResponseError: (message: string) => TSourceError;
+    readonly extractCount: (decoded: JsonObject) => unknown;
+    readonly encodeCount: (count: number) => Record<string, unknown>;
+    readonly dump?: DumpAccumulator | null;
+  },
 ): TranslatedCountTokensResult<TSourceError> => {
   const { 'outbound.http.head': headResult, 'outbound.http.dialStartedAt': dialStartedAt, response: targetResponse } = target;
   const dialFields = dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': dialStartedAt };

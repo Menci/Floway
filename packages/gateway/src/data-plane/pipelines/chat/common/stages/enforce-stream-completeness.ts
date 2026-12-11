@@ -23,18 +23,16 @@ export interface StreamCompletenessTracker<TEvent> {
   isComplete(): boolean;
 }
 
-export interface EnforceStreamCompletenessStageOptions<Op extends ProtocolStreamOp> {
-  readonly name?: string;
-  readonly missingTerminalMessage: string;
-  readonly createTracker: () => StreamCompletenessTracker<ProtocolStreamEvent<Op>>;
-}
-
 // Mounted inside egress below metering for protocols whose completion is
 // signalled by in-stream terminal or wire-error events (Anthropic Messages,
 // Gemini GenerateContent, OpenAI Responses).
 export const createEnforceStreamCompletenessStage = <Op extends ProtocolStreamOp>(
   op: Op,
-  options: EnforceStreamCompletenessStageOptions<Op>,
+  options: {
+    readonly name?: string;
+    readonly missingTerminalMessage: string;
+    readonly createTracker: () => StreamCompletenessTracker<ProtocolStreamEvent<Op>>;
+  },
 ) => {
   const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:enforce-stream-completeness`;
 

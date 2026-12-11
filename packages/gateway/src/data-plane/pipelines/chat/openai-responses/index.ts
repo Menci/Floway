@@ -34,11 +34,8 @@ import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts
 import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripOpenAIResponsesPromptCacheKeyStage } from './stages/strip-prompt-cache-key.ts';
-import {
-  createOpenAIResponsesWebSocketEntry,
-  type OpenAIResponsesWebSocketEntry,
-} from './websocket/index.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from './websocket/stages/answer-websocket-warmup.ts';
+import { createOpenAIResponsesWebSocketSessionStage } from './websocket/stages/session.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
   createDispatchUpstreamStage,
@@ -47,14 +44,14 @@ import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
+  gatewayWebSocketSpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  INBOUND_WS_REQUEST,
+  INBOUND_WS_RESPONSE,
   requestOnlyUsageEntry,
   runFailoverStage,
   usageEntryFromTokenUsage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -65,7 +62,7 @@ import {
   type ChatBodyPipeline,
   type ChatPeerBodies,
 } from '../common/index.ts';
-import { compile, compose, type CompiledPipeline } from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import type { BillableUsage } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesErrorEvent,
@@ -74,38 +71,31 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-export interface OpenAIResponsesEntries {
-  readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly compact: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly webSocket: OpenAIResponsesWebSocketEntry;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
-}
+export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies) => {
+  const routingStages = (namePrefix?: string) => [
+    createResolveCandidatesStage({
+      ...(namePrefix !== undefined ? { name: `${namePrefix}:resolve-candidates` } : {}),
+      kind: 'chat',
+      supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
+      missingModelError: openaiResponsesMissingModelError,
+      unsupportedModelError: openaiResponsesUnsupportedModelError,
+    }),
+    createUnwrapAffinityStage('openaiResponses', {
+      ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
+      unwrap: async (payload, scope) =>
+        await unwrapOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
+      routingUnavailableError: openaiResponsesRoutingUnavailableError,
+    }),
+    runFailoverStage,
+    createProjectAffinityIngressStage('openaiResponses', {
+      ...(namePrefix !== undefined ? { name: `${namePrefix}:project-affinity-ingress` } : {}),
+      project: projectOpenAIResponsesAffinityIngress,
+    }),
+    stampOpenAIResponsesAffinityEgressStage,
+    serializeOpenAIResponsesStreamItemsStage,
+  ] as const;
 
-const createOpenAIResponsesRoutingStages = (namePrefix?: string) => [
-  createResolveCandidatesStage({
-    ...(namePrefix !== undefined ? { name: `${namePrefix}:resolve-candidates` } : {}),
-    kind: 'chat',
-    supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
-    missingModelError: openaiResponsesMissingModelError,
-    unsupportedModelError: openaiResponsesUnsupportedModelError,
-  }),
-  createUnwrapAffinityStage('openaiResponses', {
-    ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
-    unwrap: async (payload, scope) =>
-      await unwrapOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
-    routingUnavailableError: openaiResponsesRoutingUnavailableError,
-  }),
-  runFailoverStage,
-  createProjectAffinityIngressStage('openaiResponses', {
-    ...(namePrefix !== undefined ? { name: `${namePrefix}:project-affinity-ingress` } : {}),
-    project: projectOpenAIResponsesAffinityIngress,
-  }),
-  stampOpenAIResponsesAffinityEgressStage,
-  serializeOpenAIResponsesStreamItemsStage,
-] as const;
-
-const createOpenAIResponsesEgress = (): ChatBodyPipeline<'openaiResponses'> =>
-  compose({
+  const egress = compose({
     name: 'gateway:openai-responses:egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: CHAT_BODY_REQUEST,
@@ -158,10 +148,7 @@ const createOpenAIResponsesEgress = (): ChatBodyPipeline<'openaiResponses'> =>
     ],
   });
 
-const createOpenAIResponsesBodyStages = (peerBodies: ChatPeerBodies) => {
-  const egress = createOpenAIResponsesEgress();
-
-  return [
+  const bodyStages = [
     normalizeOpenAIResponsesAssistantInputStage,
     shimOpenAIResponsesAgentMessageStage,
     shimOpenAIResponsesStandaloneToolOutputStage,
@@ -179,13 +166,6 @@ const createOpenAIResponsesBodyStages = (peerBodies: ChatPeerBodies) => {
       openaiChatCompletions: peerBodies.openaiChatCompletions,
     }),
   ] as const;
-};
-
-export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies): {
-  readonly body: ChatBodyPipeline<'openaiResponses'>;
-  readonly compileEntries: () => OpenAIResponsesEntries;
-} => {
-  const bodyStages = createOpenAIResponsesBodyStages(peerBodies);
 
   const body: ChatBodyPipeline<'openaiResponses'> = compose({
     name: 'gateway:openai-responses:body',
@@ -204,7 +184,7 @@ export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies): {
       parseOpenAIResponsesHttpStage,
       encodeOpenAIResponsesHttpStage,
       manageOpenAIResponsesHttpSessionStage,
-      ...createOpenAIResponsesRoutingStages(),
+      ...routingStages(),
       ...bodyStages,
     ],
   });
@@ -215,7 +195,7 @@ export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies): {
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      ...createOpenAIResponsesRoutingStages('gateway:openai-responses-websocket'),
+      ...routingStages('gateway:openai-responses-websocket'),
       answerOpenAIResponsesWebSocketWarmupStage,
       ...bodyStages,
     ],
@@ -228,7 +208,13 @@ export const assembleOpenAIResponses = (peerBodies: ChatPeerBodies): {
     compileEntries: () => ({
       generate: compile(generate),
       compact: compile(compact),
-      webSocket: createOpenAIResponsesWebSocketEntry(compile(webSocketTurn)),
+      webSocket: compile(compose({
+        name: 'gateway:openai-responses-websocket',
+        spaces: [gatewayWebSocketSpace],
+        request: INBOUND_WS_REQUEST,
+        response: INBOUND_WS_RESPONSE,
+        stages: [createOpenAIResponsesWebSocketSessionStage(compile(webSocketTurn))],
+      })),
       panicResponse: openaiResponsesPanicResponse,
     }),
   };

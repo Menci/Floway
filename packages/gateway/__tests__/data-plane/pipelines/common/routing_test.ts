@@ -10,6 +10,7 @@ import {
 } from './test-fixtures.ts';
 import { protocolErrorResponse } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import {
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   sseHttpBody,
   wrapSseStream,
 } from '../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
@@ -27,7 +28,6 @@ import { createDispatchUpstreamStage } from '../../../../src/data-plane/pipeline
 import { createEncodeJsonHttpStage } from '../../../../src/data-plane/pipelines/common/stages/encode-scalar-http.ts';
 import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/stages/resolve-candidates.ts';
 import { runFailoverStage } from '../../../../src/data-plane/pipelines/common/stages/run-failover.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/data-plane/shared/sse.ts';
 import type { GatewayModelCandidate } from '../../../../src/data-plane/upstreams/resolution.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';

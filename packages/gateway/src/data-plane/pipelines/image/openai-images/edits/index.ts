@@ -12,32 +12,12 @@ import {
   localApiError,
   runFailoverStage,
   usageEntryFromTokenUsage,
-  type GatewayCoreOutput,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import { createOpenAIImagesStreamUsageAccumulator } from '../lib/usage.ts';
 import { encodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-  type HttpHeaders,
-} from '@floway-dev/pipeline';
-import {
-  isOpenAIImagesErrorEvent,
-  type OpenAIImagesEditsRequest,
-} from '@floway-dev/protocols/openai-images';
+import { compile, compose } from '@floway-dev/pipeline';
+import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
-
-export interface OpenAIImagesEditsSubRequestInput {
-  'inbound.http.headers': HttpHeaders;
-  modelId: string;
-  payload: OpenAIImagesEditsRequest;
-}
-
-export type OpenAIImagesEditsSubRequestOutput = GatewayCoreOutput<'openaiImagesEdits'>;
 
 const createEditsDispatchStages = () => [
   createResolveCandidatesStage({
@@ -62,7 +42,7 @@ const createEditsDispatchStages = () => [
   createDispatchUpstreamStage('openaiImagesEdits'),
 ] as const;
 
-export const createOpenAIImagesEditsSubRequestEntry = (): CompiledPipeline<OpenAIImagesEditsSubRequestInput, OpenAIImagesEditsSubRequestOutput, GatewayServices> =>
+export const createOpenAIImagesEditsSubRequestEntry = () =>
   compile(compose({
     name: 'gateway:openai-images-edits:sub-request',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
@@ -71,7 +51,7 @@ export const createOpenAIImagesEditsSubRequestEntry = (): CompiledPipeline<OpenA
     stages: createEditsDispatchStages(),
   }));
 
-export const createOpenAIImagesEditsEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createOpenAIImagesEditsEntry = () =>
   compile(compose({
     name: 'gateway:openai-images-edits',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],

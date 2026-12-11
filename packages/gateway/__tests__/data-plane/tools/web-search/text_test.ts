@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { truncatePreservingCodePoints } from '../../../src/data-plane/shared/text.ts';
+import { truncatePreservingCodePoints } from '../../../../src/data-plane/tools/web-search/text.ts';
 import { assertEquals, assertFalse } from '@floway-dev/test-utils';
 
 test('truncatePreservingCodePoints: high surrogate at position max-1 walks back to drop the orphan', () => {

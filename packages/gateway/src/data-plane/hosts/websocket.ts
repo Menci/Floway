@@ -42,15 +42,6 @@ declare const WebSocketPair: {
   };
 };
 
-export interface ServePipelineWebSocketOptions {
-  readonly entry: CompiledPipeline<
-    InboundWebSocketRequest,
-    InboundWebSocketResponse,
-    GatewayWebSocketServices
-  >;
-  readonly upgradeHeaders?: readonly (readonly [string, string])[];
-}
-
 const rawDataToWebSocketMessage = (data: unknown): WebSocketMessage => {
   if (typeof data === 'string') return wsTextMessage(data);
   if (data instanceof ArrayBuffer) return wsBinaryMessage(new Uint8Array(data));
@@ -73,7 +64,14 @@ const toOwnedUint8Array = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
 // call with `inbound.ws.messages` in both directions.
 export const servePipelineWebSocket = async (
   c: AuthedContext,
-  options: ServePipelineWebSocketOptions,
+  options: {
+    readonly entry: CompiledPipeline<
+      InboundWebSocketRequest,
+      InboundWebSocketResponse,
+      GatewayWebSocketServices
+    >;
+    readonly upgradeHeaders?: readonly (readonly [string, string])[];
+  },
 ): Promise<Response> => {
   if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') {
     return Response.json({ error: 'Expected Upgrade: websocket' }, { status: 426 });

@@ -4,6 +4,7 @@
 // configured, opening returns null and the data plane pays no per-request
 // cost.
 
+import { attemptTtftMs, type AttemptTiming } from './attempt-timing.ts';
 import type { DumpBroker } from './broker.ts';
 import { createHttpCapture } from './http-capture.ts';
 import { getDumpBroker, getDumpStore } from './registry.ts';
@@ -22,7 +23,6 @@ import type {
   StoredDumpUpstreamResponse,
 } from './types.ts';
 import { encodeBodyForWire } from './wire.ts';
-import { attemptTtftMs, type AttemptTiming } from '../data-plane/shared/attempt-timing.ts';
 import type { TelemetryModelIdentity } from '../data-plane/shared/telemetry/types.ts';
 import { getRepo } from '../repo/index.ts';
 import type { ApiKey, Repo, UsageQuantities } from '../repo/types.ts';

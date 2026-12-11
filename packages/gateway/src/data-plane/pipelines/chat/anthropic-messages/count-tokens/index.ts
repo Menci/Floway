@@ -9,9 +9,6 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import {
   CHAT_ANTHROPIC_BODY_REQUEST,
@@ -32,11 +29,7 @@ import {
   wrapNonJsonAnthropicMessagesError,
 } from '../lib/encode-http.ts';
 import { shapeAnthropicMessagesEgressStage } from '../stages/shape-egress.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-} from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
@@ -44,7 +37,7 @@ const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
 });
 
-export const createAnthropicMessagesCountTokensEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
+export const createAnthropicMessagesCountTokensEntry = () => {
   const nativeEgress = compose({
     name: 'gateway:anthropic-messages-count-tokens:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],

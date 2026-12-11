@@ -12,21 +12,19 @@ import {
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export interface ProjectAffinityIngressStageOptions<Op extends ProtocolOp> {
-  readonly name?: string;
-  readonly project: (
-    payload: ProtocolOpMap[Op]['request']['payload'],
-    target: OpaqueBlobCompatibilityIdentity,
-  ) => ProtocolOpMap[Op]['request']['payload'];
-}
-
 // Runs inside each failover attempt right after `run-failover` selects a
 // candidate. Reads `[OPAQUE_BLOB_AFFINITY]` annotations stamped by
 // `unwrap-affinity` to restore compatible blobs or strip incompatible ones
 // immutably without mutating the shared retry input.
 export const createProjectAffinityIngressStage = <Op extends ProtocolOp>(
   op: Op,
-  options: ProjectAffinityIngressStageOptions<Op>,
+  options: {
+    readonly name?: string;
+    readonly project: (
+      payload: ProtocolOpMap[Op]['request']['payload'],
+      target: OpaqueBlobCompatibilityIdentity,
+    ) => ProtocolOpMap[Op]['request']['payload'];
+  },
 ) => {
   const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:project-affinity-ingress`;
 

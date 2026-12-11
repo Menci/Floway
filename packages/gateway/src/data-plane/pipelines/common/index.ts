@@ -6,11 +6,10 @@ export {
   filterResponseHeaders,
   protocolErrorResponse,
   renderOperationErrorResponse,
-  type FilterResponseHeadersOptions,
   type RenderedHttpError,
-  type RenderOperationErrorOptions,
 } from './lib/errors.ts';
 export {
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   isAbortedOperationStreamError,
   jsonErrorHttpResponse,
   jsonHttpBody,
@@ -39,7 +38,6 @@ export {
 } from './lib/metering.ts';
 export {
   createGatewayServices,
-  type CreateGatewayServicesOptions,
   type SubRequestServicesOverrides,
 } from './services.ts';
 export {
@@ -71,16 +69,9 @@ export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
   createEncodeJsonHttpStage,
   encodeBufferedHttpStage,
-  type EncodeJsonHttpStageOptions,
 } from './stages/encode-scalar-http.ts';
-export {
-  createRecordMeteringStage,
-  type RecordMeteringStageOptions,
-} from './stages/record-metering.ts';
-export {
-  createResolveCandidatesStage,
-  type ResolveCandidatesStageOptions,
-} from './stages/resolve-candidates.ts';
+export { createRecordMeteringStage } from './stages/record-metering.ts';
+export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
 export { runFailoverStage } from './stages/run-failover.ts';
 export {
   createWebSocketSessionStage,
@@ -89,6 +80,4 @@ export {
   wsBinaryMessage,
   wsTextMessage,
   type WebSocketSessionContext,
-  type WebSocketSessionHandler,
-  type WebSocketSessionStageOptions,
 } from './stages/websocket-session.ts';

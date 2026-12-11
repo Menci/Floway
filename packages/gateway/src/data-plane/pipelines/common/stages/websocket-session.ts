@@ -33,28 +33,24 @@ export interface WebSocketSessionContext<S = GatewayWebSocketServices> {
   readonly close: () => void;
 }
 
-export interface WebSocketSessionHandler {
-  // Invoked for every inbound frame as soon as it arrives so control frames
-  // (e.g. interrupts) execute without waiting behind long-running turns.
-  readonly onMessage: (message: WebSocketMessage) => void | Promise<void>;
-  // Invoked once when the inbound stream ends or the connection aborts; awaited
-  // before the outbound stream finishes so child sub-pipeline calls cancel
-  // cleanly within the producer scope.
-  readonly onClose?: () => void | Promise<void>;
-}
-
-export interface WebSocketSessionStageOptions<S = GatewayWebSocketServices> {
-  readonly name: string;
-  readonly createSession: (ctx: WebSocketSessionContext<S>) => WebSocketSessionHandler;
-}
-
 // Generic full-duplex WebSocket state-machine stage factory: consumes the
 // connection's inbound `inbound.ws.messages` stream and produces the outbound
 // `inbound.ws.messages` stream, bridging concurrent inbound frames and
 // asynchronous outbound emissions while keeping child `scope.run()` /
 // `scope.cancel()` custody bounded to the connection's producer scope.
 export const createWebSocketSessionStage = <S = GatewayWebSocketServices>(
-  options: WebSocketSessionStageOptions<S>,
+  options: {
+    readonly name: string;
+    readonly createSession: (ctx: WebSocketSessionContext<S>) => {
+      // Invoked for every inbound frame as soon as it arrives so control frames
+      // (e.g. interrupts) execute without waiting behind long-running turns.
+      readonly onMessage: (message: WebSocketMessage) => void | Promise<void>;
+      // Invoked once when the inbound stream ends or the connection aborts; awaited
+      // before the outbound stream finishes so child sub-pipeline calls cancel
+      // cleanly within the producer scope.
+      readonly onClose?: () => void | Promise<void>;
+    };
+  },
 ) => defineTerminal({
   name: options.name,
   services: service<S>(),

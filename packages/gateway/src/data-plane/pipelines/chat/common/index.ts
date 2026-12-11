@@ -43,15 +43,8 @@ export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
 } from './stages/enforce-stream-completeness.ts';
-export {
-  createProjectAffinityIngressStage,
-  type ProjectAffinityIngressStageOptions,
-} from './stages/project-affinity-ingress.ts';
-export {
-  createUnwrapAffinityStage,
-  type AffinityUnwrapScope,
-  type UnwrapAffinityStageOptions,
-} from './stages/unwrap-affinity.ts';
+export { createProjectAffinityIngressStage } from './stages/project-affinity-ingress.ts';
+export { createUnwrapAffinityStage } from './stages/unwrap-affinity.ts';
 export {
   serializeAnthropicMessagesStream,
   serializeOpenAIResponsesStream,

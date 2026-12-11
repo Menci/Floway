@@ -4,7 +4,6 @@ import {
   buildCustomToolInputSchema,
   unwrapCustomToolInput,
   type CustomToolFormatSpec,
-  type OpenAIErrorBody,
 } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
@@ -25,7 +24,6 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type OperationErrorResponse,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -69,21 +67,12 @@ interface LoweredCustomTool {
   originalTool?: OpenAIResponsesCustomTool;
 }
 
-export interface CustomToolLoweringPlan {
+interface CustomToolLoweringPlan {
   readonly loweredByOriginal: Map<string, LoweredCustomTool>;
   readonly originalByWire: Map<string, LoweredCustomTool>;
   readonly flatFunctionNames: Set<string>;
   readonly undeclaredChoiceNames: Set<string>;
 }
-
-export type CustomToolShimPayloadRewrite =
-  | { readonly kind: 'unchanged' }
-  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
-  | {
-    readonly kind: 'rewritten';
-    readonly payload: CanonicalOpenAIResponsesPayload;
-    readonly plan: CustomToolLoweringPlan;
-  };
 
 const toolListsOf = (
   payload: CanonicalOpenAIResponsesPayload,
@@ -668,15 +657,15 @@ export const createCustomToolStreamRestorer = (plan: CustomToolLoweringPlan) => 
 export const rewriteCustomToolShimPayload = (
   payload: CanonicalOpenAIResponsesPayload,
   model: Pick<UpstreamModel, 'endpoints' | 'enabledFlags'>,
-): CustomToolShimPayloadRewrite => {
+) => {
   if (openaiResponsesTarget.pick(model.endpoints) !== 'openaiResponses') {
-    return { kind: 'unchanged' };
+    return { kind: 'unchanged' as const };
   }
   if (!hasFlag(model, 'openai-responses-custom-tool-shim')) {
-    return { kind: 'unchanged' };
+    return { kind: 'unchanged' as const };
   }
   if (!hasCustomToolSurface(payload)) {
-    return { kind: 'unchanged' };
+    return { kind: 'unchanged' as const };
   }
 
   const plan = buildLoweringPlan(payload);
@@ -688,11 +677,11 @@ export const rewriteCustomToolShimPayload = (
       ...(toolChoice === undefined ? {} : { tool_choice: lowerToolChoice(toolChoice, plan) }),
       input: payload.input.map((item, index) => lowerInputItem(item, index, plan)),
     };
-    return { kind: 'rewritten', payload: rewrittenPayload, plan };
+    return { kind: 'rewritten' as const, payload: rewrittenPayload, plan };
   } catch (error) {
     if (error instanceof CustomToolInputError) {
       return {
-        kind: 'error',
+        kind: 'error' as const,
         outcome: openaiResponsesInputError({ message: error.message, param: error.param }),
       };
     }

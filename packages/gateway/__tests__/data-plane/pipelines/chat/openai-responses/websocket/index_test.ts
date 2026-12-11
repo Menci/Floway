@@ -2,8 +2,8 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineWebSocket } from '../../../../../../src/data-plane/hosts/websocket.ts';
-import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/websocket/index.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../../src/data-plane/shared/sse.ts';
+import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import type { AuthVars } from '../../../../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../../src/runtime/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../../../../../src/runtime/bindings.ts';

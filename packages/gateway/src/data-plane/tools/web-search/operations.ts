@@ -7,9 +7,9 @@
 import { normalizeDomainList } from './domain-normalize.ts';
 import { fetchPageAndRecordUsage } from './fetch-page.ts';
 import { runWebSearchAndRecordUsage } from './search.ts';
+import { truncatePreservingCodePoints } from './text.ts';
 import type { ConfiguredWebSearchBackend, WebSearchBackend, WebSearchBackendName } from './types.ts';
 import type { Repo } from '../../../repo/types.ts';
-import { truncatePreservingCodePoints } from '../../shared/text.ts';
 import { isAbortError } from '@floway-dev/http';
 import {
   isOpenAIAlphaSearchContextSize,

@@ -30,9 +30,6 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   CHAT_ANTHROPIC_BODY_REQUEST,
@@ -43,18 +40,14 @@ import {
   type ChatBodyPipeline,
   type ChatPeerBodies,
 } from '../common/index.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-} from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   isAnthropicMessagesErrorEvent,
 } from '@floway-dev/protocols/anthropic-messages';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-const createAnthropicMessagesBodyStages = (peerBodies: ChatPeerBodies) => {
+export const assembleAnthropicMessages = (peerBodies: ChatPeerBodies) => {
   const egress = compose({
     name: 'gateway:anthropic-messages:egress',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
@@ -76,7 +69,7 @@ const createAnthropicMessagesBodyStages = (peerBodies: ChatPeerBodies) => {
     ],
   });
 
-  return [
+  const bodyStages = [
     answerClaudeCodeProbeStage,
     shimAnthropicMessagesWebSearchStage,
     shapeAnthropicMessagesBodyStage,
@@ -87,19 +80,6 @@ const createAnthropicMessagesBodyStages = (peerBodies: ChatPeerBodies) => {
       geminiGenerateContent: peerBodies.geminiGenerateContent,
     }),
   ] as const;
-};
-
-export interface AnthropicMessagesEntries {
-  readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly countTokens: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
-}
-
-export const assembleAnthropicMessages = (peerBodies: ChatPeerBodies): {
-  readonly body: ChatBodyPipeline<'anthropicMessages'>;
-  readonly compileEntries: () => AnthropicMessagesEntries;
-} => {
-  const bodyStages = createAnthropicMessagesBodyStages(peerBodies);
 
   const body: ChatBodyPipeline<'anthropicMessages'> = compose({
     name: 'gateway:anthropic-messages:body',

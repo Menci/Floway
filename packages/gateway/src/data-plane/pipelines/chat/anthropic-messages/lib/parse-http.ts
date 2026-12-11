@@ -10,21 +10,6 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import { isJsonObject, type HttpRequestBody } from '@floway-dev/protocols/common';
 
-export type ParsedAnthropicHttpRequest =
-  | {
-    readonly ok: true;
-    readonly modelId: string;
-    readonly stream: boolean;
-    readonly headers: HttpHeaders;
-    readonly payload: AnthropicMessagesPayloadEx;
-    readonly anthropicBeta: readonly string[];
-  }
-  | {
-    readonly ok: false;
-    readonly status: number;
-    readonly body: Record<string, unknown>;
-  };
-
 // Reject `anthropic_beta` / `betas` in the body; the Anthropic Messages protocol
 // carries them via the `anthropic-beta` HTTP header.
 const bodyBetaRejection = (record: Record<string, unknown>): Record<string, unknown> | null => {
@@ -46,10 +31,10 @@ const bodyBetaRejection = (record: Record<string, unknown>): Record<string, unkn
 export const parseAnthropicMessagesHttpBody = (
   rawBody: HttpRequestBody,
   headers: HttpHeaders,
-): ParsedAnthropicHttpRequest => {
+) => {
   if (rawBody.kind !== 'json') {
     return {
-      ok: false,
+      ok: false as const,
       status: 400,
       body: anthropicMessagesErrorBody('invalid_request_error', 'Request body must be valid JSON.'),
     };
@@ -58,7 +43,7 @@ export const parseAnthropicMessagesHttpBody = (
   const parsed = rawBody.value;
   if (!isJsonObject(parsed)) {
     return {
-      ok: false,
+      ok: false as const,
       status: 400,
       body: anthropicMessagesErrorBody('invalid_request_error', 'Request body must be a JSON object.'),
     };
@@ -66,12 +51,12 @@ export const parseAnthropicMessagesHttpBody = (
 
   const betaRejected = bodyBetaRejection(parsed);
   if (betaRejected !== null) {
-    return { ok: false, status: 400, body: betaRejected };
+    return { ok: false as const, status: 400, body: betaRejected };
   }
 
   if (typeof parsed.model !== 'string' || parsed.model.length === 0) {
     return {
-      ok: false,
+      ok: false as const,
       status: 400,
       body: anthropicMessagesErrorBody('invalid_request_error', 'Request body must include a model string.'),
     };
@@ -85,7 +70,7 @@ export const parseAnthropicMessagesHttpBody = (
   const payload = bodyWithoutModel as unknown as AnthropicMessagesPayloadEx;
 
   return {
-    ok: true,
+    ok: true as const,
     modelId,
     stream: payload.stream === true,
     headers: deleteHeader(headers, 'anthropic-beta'),

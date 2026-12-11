@@ -6,19 +6,13 @@ import { internalDebugErrorFields, toInternalDebugError } from '../../../../../s
 import {
   isAbortedOperationStreamError,
   operationStreamErrorToError,
-  type GatewayCoreOutput,
   type GatewayServices,
 } from '../../../../common/index.ts';
 import {
   createOpenAIImagesEditsSubRequestEntry,
   createOpenAIImagesGenerationsSubRequestEntry,
-  type OpenAIImagesEditsSubRequestInput,
-  type OpenAIImagesGenerationsSubRequestInput,
 } from '../../../../image/openai-images/index.ts';
-import {
-  createAlphaSearchSubRequestEntry,
-  type AlphaSearchSubRequestInput,
-} from '../../../../search/alpha-search/index.ts';
+import { createAlphaSearchSubRequestEntry } from '../../../../search/alpha-search/index.ts';
 import { SidecarDomain } from '../../../common/index.ts';
 import {
   openaiResponsesInputError,
@@ -73,23 +67,11 @@ import type {
   OperationStreamError,
 } from '@floway-dev/upstream';
 
-export interface HostedToolsSubRequestEntries {
-  readonly imageGenerations: CompiledPipeline<
-    OpenAIImagesGenerationsSubRequestInput,
-    GatewayCoreOutput<'openaiImagesGenerations'>,
-    GatewayServices
-  >;
-  readonly imageEdits: CompiledPipeline<
-    OpenAIImagesEditsSubRequestInput,
-    GatewayCoreOutput<'openaiImagesEdits'>,
-    GatewayServices
-  >;
-  readonly alphaSearch: CompiledPipeline<
-    AlphaSearchSubRequestInput,
-    GatewayCoreOutput<'alphaSearch'>,
-    GatewayServices
-  >;
-}
+const createHostedToolsSubRequests = () => ({
+  imageGenerations: createOpenAIImagesGenerationsSubRequestEntry(),
+  imageEdits: createOpenAIImagesEditsSubRequestEntry(),
+  alphaSearch: createAlphaSearchSubRequestEntry(),
+});
 
 interface HostedToolSubRequestHandle<O> {
   readonly response: O;
@@ -98,7 +80,7 @@ interface HostedToolSubRequestHandle<O> {
 
 export interface HostedToolProducerContext {
   readonly producer: StageScope<GatewayServices>;
-  readonly subRequests: HostedToolsSubRequestEntries;
+  readonly subRequests: ReturnType<typeof createHostedToolsSubRequests>;
   readonly openSubRequest: <I, O>(
     entry: CompiledPipeline<I, O, GatewayServices>,
     req: I,
@@ -1331,11 +1313,7 @@ export const prepareHostedToolsRequest = async (
 };
 
 export const createRunOpenAIResponsesHostedToolsStage = () => {
-  const subRequests: HostedToolsSubRequestEntries = {
-    imageGenerations: createOpenAIImagesGenerationsSubRequestEntry(),
-    imageEdits: createOpenAIImagesEditsSubRequestEntry(),
-    alphaSearch: createAlphaSearchSubRequestEntry(),
-  };
+  const subRequests = createHostedToolsSubRequests();
 
   return defineStep({
     name: 'gateway:openai-responses:run-hosted-tools',

@@ -1,7 +1,5 @@
 import { z } from 'zod';
 
-import type { GatewayCoreOutput } from '../../../common/index.ts';
-import type { HttpHeaders } from '@floway-dev/pipeline';
 import {
   OPENAI_ALPHA_SEARCH_CONTEXT_SIZES,
   type OpenAIAlphaSearchPayload,
@@ -44,10 +42,3 @@ export const alphaSearchRequestSchema = z.looseObject({
   commands: z.looseObject({}).exactOptional(),
   settings: searchSettingsSchema.exactOptional(),
 }) satisfies z.ZodType<OpenAIAlphaSearchPayload>;
-
-export interface AlphaSearchSubRequestInput {
-  'inbound.http.headers': HttpHeaders;
-  payload: OpenAIAlphaSearchPayload;
-}
-
-export type AlphaSearchSubRequestOutput = GatewayCoreOutput<'alphaSearch'>;

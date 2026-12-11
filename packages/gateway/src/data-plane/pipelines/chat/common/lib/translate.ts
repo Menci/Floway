@@ -35,39 +35,6 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export interface PairwiseTranslationOptions<
-  SourceOp extends ChatTargetApi,
-  TargetOp extends ChatTargetApi,
-  TargetRes extends OperationResponse<TargetOp>,
-> {
-  readonly sourceApi: SourceOp;
-  readonly targetApi: TargetOp;
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModel;
-  readonly payload: ProtocolOpMap[SourceOp]['request']['payload'];
-  readonly scope: StageScope<GatewayServices>;
-  readonly translate: (
-    payload: ProtocolOpMap[SourceOp]['request']['payload'],
-    options: TranslateOptions,
-  ) => Promise<
-    | TranslateTrip<
-      ProtocolOpMap[TargetOp]['request']['payload'],
-      ProtocolStreamEvent<SourceOp>,
-      ProtocolStreamEvent<TargetOp>
-    >
-    | TranslateInputError
-  >;
-  readonly renderInputError: (error: TranslateInputError) => OperationErrorResponse<ProtocolError<SourceOp>>;
-  readonly callTarget: (targetPayload: ProtocolOpMap[TargetOp]['request']['payload']) => Promise<TargetRes>;
-}
-
-export type PairwiseTranslationResponse<
-  SourceOp extends ChatTargetApi,
-  TargetRes,
-> =
-  | OperationErrorResponse<ProtocolError<SourceOp>>
-  | (Omit<TargetRes, 'response' | 'outbound.http.head'> & GatewayCoreOutput<SourceOp>);
-
 const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly kind: 'protocol' | 'raw' }>): Uint8Array | null =>
   error.kind === 'protocol'
     ? encodeJsonBody(error.error)
@@ -81,8 +48,31 @@ export const executePairwiseTranslation = async <
   TargetOp extends ChatTargetApi,
   TargetRes extends OperationResponse<TargetOp>,
 >(
-  options: PairwiseTranslationOptions<SourceOp, TargetOp, TargetRes>,
-): Promise<PairwiseTranslationResponse<SourceOp, TargetRes>> => {
+  options: {
+    readonly sourceApi: SourceOp;
+    readonly targetApi: TargetOp;
+    readonly upstream: UpstreamSnapshot;
+    readonly model: UpstreamModel;
+    readonly payload: ProtocolOpMap[SourceOp]['request']['payload'];
+    readonly scope: StageScope<GatewayServices>;
+    readonly translate: (
+      payload: ProtocolOpMap[SourceOp]['request']['payload'],
+      options: TranslateOptions,
+    ) => Promise<
+      | TranslateTrip<
+        ProtocolOpMap[TargetOp]['request']['payload'],
+        ProtocolStreamEvent<SourceOp>,
+        ProtocolStreamEvent<TargetOp>
+      >
+      | TranslateInputError
+    >;
+    readonly renderInputError: (error: TranslateInputError) => OperationErrorResponse<ProtocolError<SourceOp>>;
+    readonly callTarget: (targetPayload: ProtocolOpMap[TargetOp]['request']['payload']) => Promise<TargetRes>;
+  },
+): Promise<
+  | OperationErrorResponse<ProtocolError<SourceOp>>
+  | (Omit<TargetRes, 'response' | 'outbound.http.head'> & GatewayCoreOutput<SourceOp>)
+> => {
   const { scope, upstream, model, targetApi } = options;
   const translateOptions: TranslateOptions = {
     sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),

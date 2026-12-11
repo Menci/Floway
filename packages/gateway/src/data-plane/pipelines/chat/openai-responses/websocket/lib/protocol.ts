@@ -136,24 +136,19 @@ export const buildWsErrorFrame = (
   headers: retryAfter === undefined ? undefined : { 'retry-after': retryAfter },
 });
 
-export interface DownstreamSequence {
-  renumber(event: ClientOpenAIResponsesStreamEvent): ClientOpenAIResponsesStreamEvent;
-  take(): number;
-}
-
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L117
 // https://github.com/openai/openai-python/blob/3844843c277f42b0b18beaa58152cfda61df524a/src/openai/lib/streaming/responses/_responses.py#L59
-export const createDownstreamSequence = (): DownstreamSequence => {
+export const createDownstreamSequence = () => {
   let shift = 0;
   let next = 0;
   return {
-    renumber: event => {
+    renumber: (event: ClientOpenAIResponsesStreamEvent): ClientOpenAIResponsesStreamEvent => {
       if (event.sequence_number === undefined) return event;
       const sequenceNumber = event.sequence_number + shift;
       next = sequenceNumber + 1;
       return { ...event, sequence_number: sequenceNumber };
     },
-    take: () => {
+    take: (): number => {
       shift += 1;
       const taken = next;
       next += 1;

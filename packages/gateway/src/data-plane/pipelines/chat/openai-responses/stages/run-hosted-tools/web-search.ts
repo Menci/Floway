@@ -8,7 +8,6 @@ import type {
   HostedToolRegistration,
 } from './index.ts';
 import { shortId } from '../../../../../../shared/short-id.ts';
-import { truncatePreservingCodePoints } from '../../../../../shared/text.ts';
 import { normalizeDomainEntry } from '../../../../../tools/web-search/domain-normalize.ts';
 import {
   actionSearchQueries,
@@ -34,6 +33,7 @@ import {
   type WebSearchFilters,
   type WebSearchOperation,
 } from '../../../../../tools/web-search/operations.ts';
+import { truncatePreservingCodePoints } from '../../../../../tools/web-search/text.ts';
 import { openaiResponsesTarget } from '../../lib/shape.ts';
 import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {

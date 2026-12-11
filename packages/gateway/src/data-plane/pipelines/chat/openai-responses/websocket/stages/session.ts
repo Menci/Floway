@@ -20,8 +20,6 @@ import {
   type OpenAIResponsesWebSocketTurnPipeline,
 } from '../lib/turn.ts';
 
-export type { OpenAIResponsesWebSocketTurnPipeline };
-
 export const createOpenAIResponsesWebSocketSessionStage = (
   turnPipeline: OpenAIResponsesWebSocketTurnPipeline,
 ) => createWebSocketSessionStage<GatewayWebSocketServices>({

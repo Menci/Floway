@@ -10,9 +10,6 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import {
   CHAT_ANTHROPIC_BODY_REQUEST,
@@ -32,7 +29,7 @@ import {
   geminiGenerateContentUnsupportedModelError,
 } from '../lib/encode-http.ts';
 import { shapeGeminiGenerateContentEgressStage } from '../stages/shape-egress.ts';
-import { compose, type Pipeline } from '@floway-dev/pipeline';
+import { compose } from '@floway-dev/pipeline';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStage({
@@ -43,7 +40,7 @@ const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStag
   ),
 });
 
-export const createGeminiGenerateContentCountTokensPipeline = (): Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> => {
+export const createGeminiGenerateContentCountTokensPipeline = () => {
   const nativeEgress = compose({
     name: 'gateway:gemini-generate-content-count-tokens:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],

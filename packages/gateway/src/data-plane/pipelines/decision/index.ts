@@ -10,21 +10,12 @@ import {
   INBOUND_HTTP_RESPONSE,
   localApiError,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../common/index.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-} from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export const createDecisionEntry = (
-  sourceProtocol: DecisionProtocol,
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createDecisionEntry = (sourceProtocol: DecisionProtocol) =>
   compile(compose({
     name: `gateway:decision:${sourceProtocol}`,
     spaces: [gatewaySpace, protocolOpSpaces.decision],

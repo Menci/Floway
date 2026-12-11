@@ -68,7 +68,7 @@ export interface GatewayWebSocketServices {
   }) => GatewayServices;
 }
 
-export interface CreateGatewayServicesOptions {
+export const createGatewayServices = (options: {
   readonly auth: GatewayAuth;
   readonly startedAt: number;
   readonly runtimeLocation: string;
@@ -79,9 +79,7 @@ export interface CreateGatewayServicesOptions {
   readonly localWebSearch?: LocalWebSearchService;
   readonly sidecarCodecFactory?: SidecarCodecFactory;
   readonly affinityCodec?: AffinityCodec;
-}
-
-export const createGatewayServices = (options: CreateGatewayServicesOptions): GatewayServices => {
+}): GatewayServices => {
   const { auth, startedAt, runtimeLocation, bindings, dump } = options;
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
 

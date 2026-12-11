@@ -9,11 +9,6 @@ import type {
   OperationError,
 } from '@floway-dev/upstream';
 
-export interface EncodeJsonHttpStageOptions {
-  readonly name?: string;
-  readonly wrapNonJson?: (text: string, status: number) => unknown;
-}
-
 const ENCODE_BUFFERED_HTTP_STAGE_NAME = 'gateway:encode-buffered-http';
 
 export const encodeBufferedHttpStage = defineStep({
@@ -63,7 +58,10 @@ export const encodeBufferedHttpStage = defineStep({
   },
 });
 
-export const createEncodeJsonHttpStage = (options?: EncodeJsonHttpStageOptions) => {
+export const createEncodeJsonHttpStage = (options?: {
+  readonly name?: string;
+  readonly wrapNonJson?: (text: string, status: number) => unknown;
+}) => {
   const stageName = options?.name ?? 'gateway:encode-json-http';
   const wrapNonJson = options?.wrapNonJson ?? wrapNonJsonApiError;
 

@@ -12,15 +12,8 @@ import {
   localApiError,
   runFailoverStage,
   usageEntryFromTokenUsage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../common/index.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-} from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
@@ -35,7 +28,7 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:openai-embeddings:encode-http',
 });
 
-export const createOpenAIEmbeddingsEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createOpenAIEmbeddingsEntry = () =>
   compile(compose({
     name: 'gateway:openai-embeddings',
     spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],

@@ -1,5 +1,4 @@
 import { filterResponseHeaders, protocolErrorResponse } from './errors.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
 import type { GatewayServices, InboundHttpResponse } from '../space.ts';
 import {
   err,
@@ -27,6 +26,8 @@ import {
   type OperationErrorResponse,
   type OperationStreamError,
 } from '@floway-dev/upstream';
+
+export const DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS = 15_000;
 
 export { sseHttpBody };
 

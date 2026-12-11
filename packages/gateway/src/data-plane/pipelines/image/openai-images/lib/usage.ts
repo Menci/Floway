@@ -9,9 +9,7 @@ import {
   type OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 
-export type OpenAIImagesOp = 'openaiImagesGenerations' | 'openaiImagesEdits';
-
-export const createOpenAIImagesStreamUsageAccumulator = <Op extends OpenAIImagesOp>(
+export const createOpenAIImagesStreamUsageAccumulator = <Op extends 'openaiImagesGenerations' | 'openaiImagesEdits'>(
   ctx: MeteringUsageContext<Op>,
 ): StreamUsageAccumulator<OpenAIImagesStreamItem> => {
   let sawCompleted = false;

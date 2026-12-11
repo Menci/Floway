@@ -1,10 +1,7 @@
 import { Hono } from 'hono';
 
 import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
-import {
-  createOpenAIResponsesEntries,
-  type OpenAIResponsesEntries,
-} from '../../../../../src/data-plane/pipelines/chat/index.ts';
+import { createOpenAIResponsesEntries } from '../../../../../src/data-plane/pipelines/chat/index.ts';
 import { openaiResponsesPanicResponse } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/encode-http.ts';
 import type {
   GatewayServices,
@@ -563,7 +560,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
 
 export const buildTestResponsesEntries = (
   registrations: readonly UpstreamRegistration[] = [createStubResponsesRegistration()],
-): OpenAIResponsesEntries =>
+) =>
   withUpstreamRegistrations(registrations, () => createOpenAIResponsesEntries());
 
 export const mountHttpEntryApp = (

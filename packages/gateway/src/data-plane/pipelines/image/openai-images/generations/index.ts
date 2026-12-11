@@ -12,32 +12,12 @@ import {
   localApiError,
   runFailoverStage,
   usageEntryFromTokenUsage,
-  type GatewayCoreOutput,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../../common/index.ts';
 import { createOpenAIImagesStreamUsageAccumulator } from '../lib/usage.ts';
 import { encodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-  type HttpHeaders,
-} from '@floway-dev/pipeline';
-import {
-  isOpenAIImagesErrorEvent,
-  type OpenAIImagesGenerationsPayload,
-} from '@floway-dev/protocols/openai-images';
+import { compile, compose } from '@floway-dev/pipeline';
+import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
-
-export interface OpenAIImagesGenerationsSubRequestInput {
-  'inbound.http.headers': HttpHeaders;
-  modelId: string;
-  payload: OpenAIImagesGenerationsPayload;
-}
-
-export type OpenAIImagesGenerationsSubRequestOutput = GatewayCoreOutput<'openaiImagesGenerations'>;
 
 const createGenerationsDispatchStages = () => [
   createResolveCandidatesStage({
@@ -62,7 +42,7 @@ const createGenerationsDispatchStages = () => [
   createDispatchUpstreamStage('openaiImagesGenerations'),
 ] as const;
 
-export const createOpenAIImagesGenerationsSubRequestEntry = (): CompiledPipeline<OpenAIImagesGenerationsSubRequestInput, OpenAIImagesGenerationsSubRequestOutput, GatewayServices> =>
+export const createOpenAIImagesGenerationsSubRequestEntry = () =>
   compile(compose({
     name: 'gateway:openai-images-generations:sub-request',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
@@ -71,7 +51,7 @@ export const createOpenAIImagesGenerationsSubRequestEntry = (): CompiledPipeline
     stages: createGenerationsDispatchStages(),
   }));
 
-export const createOpenAIImagesGenerationsEntry = (): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createOpenAIImagesGenerationsEntry = () =>
   compile(compose({
     name: 'gateway:openai-images-generations',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
 import { createOpenAIAudioTranscriptionsEntry } from '../../../../../src/data-plane/pipelines/audio/openai-audio-transcriptions/index.ts';
 import { openaiAudioTranscriptionUsageMeasurement } from '../../../../../src/data-plane/pipelines/audio/openai-audio-transcriptions/lib/usage.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/shared/sse.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';

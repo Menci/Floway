@@ -25,9 +25,6 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../../common/index.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -37,15 +34,11 @@ import {
   type ChatBodyPipeline,
   type ChatPeerBodies,
 } from '../common/index.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-} from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-const createOpenAIChatCompletionsBodyStages = (peerBodies: ChatPeerBodies) => {
+export const assembleOpenAIChatCompletions = (peerBodies: ChatPeerBodies) => {
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
   // `decodeOpenAIChatCompletionsStream`.
@@ -67,7 +60,7 @@ const createOpenAIChatCompletionsBodyStages = (peerBodies: ChatPeerBodies) => {
     ],
   });
 
-  return [
+  const bodyStages = [
     shapeOpenAIChatCompletionsBodyStage,
     routeOpenAIChatCompletionsBodyStage.to({
       self: egress,
@@ -76,18 +69,6 @@ const createOpenAIChatCompletionsBodyStages = (peerBodies: ChatPeerBodies) => {
       geminiGenerateContent: peerBodies.geminiGenerateContent,
     }),
   ] as const;
-};
-
-export interface OpenAIChatCompletionsEntries {
-  readonly generate: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
-}
-
-export const assembleOpenAIChatCompletions = (peerBodies: ChatPeerBodies): {
-  readonly body: ChatBodyPipeline<'openaiChatCompletions'>;
-  readonly compileEntries: () => OpenAIChatCompletionsEntries;
-} => {
-  const bodyStages = createOpenAIChatCompletionsBodyStages(peerBodies);
 
   const body: ChatBodyPipeline<'openaiChatCompletions'> = compose({
     name: 'gateway:openai-chat-completions:body',

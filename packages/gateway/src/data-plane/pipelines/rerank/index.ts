@@ -9,21 +9,12 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
-  type GatewayServices,
-  type InboundHttpRequest,
-  type InboundHttpResponse,
 } from '../common/index.ts';
-import {
-  compile,
-  compose,
-  type CompiledPipeline,
-} from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export const createRerankEntry = (
-  sourceProtocol: RerankSourceProtocol,
-): CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> =>
+export const createRerankEntry = (sourceProtocol: RerankSourceProtocol) =>
   compile(compose({
     name: `gateway:rerank:${sourceProtocol}`,
     spaces: [gatewaySpace, protocolOpSpaces.rerank],

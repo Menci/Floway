@@ -25,16 +25,11 @@ const CLAUDE_CODE_BETA = 'claude-code-20250219';
 const stripBillingText = (text: string): string =>
   text.replace(BILLING_HEADER_LINE_RE, '').replace(CCH_HASH_RE, '').trim();
 
-export interface ShapedAnthropicMessagesPayload {
-  readonly payload: AnthropicMessagesPayloadEx;
-  readonly anthropicBeta: readonly string[];
-}
-
 export const stripBillingAttributionFromPayload = (
   payload: AnthropicMessagesPayloadEx,
   anthropicBeta: readonly string[],
   flags: readonly FlagId[],
-): ShapedAnthropicMessagesPayload => {
+) => {
   if (!hasFlag(flags, 'strip-billing-attribution')) return { payload, anthropicBeta };
   const nextBeta = anthropicBeta.filter(beta => beta !== CLAUDE_CODE_BETA);
 
@@ -158,7 +153,7 @@ export const shapeAnthropicMessagesSharedPayload = (
   payload: AnthropicMessagesPayloadEx,
   anthropicBeta: readonly string[],
   flags: readonly FlagId[],
-): ShapedAnthropicMessagesPayload => {
+) => {
   const stripped = stripBillingAttributionFromPayload(payload, anthropicBeta, flags);
   const withoutReasoning = disableReasoningOnForcedToolChoice(stripped.payload, flags);
   const normalizedTools = normalizeEmptyToolsToolChoice(withoutReasoning, flags);

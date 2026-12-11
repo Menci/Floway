@@ -23,26 +23,22 @@ import {
   type ProtocolResponse,
 } from '@floway-dev/upstream';
 
-export type AffinityUnwrapScope = Pick<Scope, 'signal'> & { readonly services: GatewayServices };
-
-export interface UnwrapAffinityStageOptions<Op extends ProtocolOp> {
-  readonly name?: string;
-  readonly unwrap: (
-    payload: ProtocolOpMap[Op]['request']['payload'],
-    scope: AffinityUnwrapScope,
-  ) =>
-    | Promise<AffinityUnwrapResult<ProtocolOpMap[Op]['request']['payload']>>
-    | AffinityUnwrapResult<ProtocolOpMap[Op]['request']['payload']>;
-  readonly routingUnavailableError: (message: string) => OperationErrorResponse<ProtocolError<Op>>;
-}
-
 // Decodes client-carried opaque affinity blobs once per request, attaches
 // `[OPAQUE_BLOB_AFFINITY]` metadata directly onto Floway-owned carrier objects
 // in `payload`, and narrows/reorders `candidates` by compatibility preference
 // while leaving per-attempt payload projection to `project-affinity-ingress`.
 export const createUnwrapAffinityStage = <Op extends ProtocolOp>(
   op: Op,
-  options: UnwrapAffinityStageOptions<Op>,
+  options: {
+    readonly name?: string;
+    readonly unwrap: (
+      payload: ProtocolOpMap[Op]['request']['payload'],
+      scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
+    ) =>
+      | Promise<AffinityUnwrapResult<ProtocolOpMap[Op]['request']['payload']>>
+      | AffinityUnwrapResult<ProtocolOpMap[Op]['request']['payload']>;
+    readonly routingUnavailableError: (message: string) => OperationErrorResponse<ProtocolError<Op>>;
+  },
 ) => {
   const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:unwrap-affinity`;
 

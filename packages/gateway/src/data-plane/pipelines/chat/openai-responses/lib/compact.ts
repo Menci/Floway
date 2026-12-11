@@ -243,8 +243,6 @@ export const collectSummaryTurnFromStream = async (
   return { response, text: summaryTextFrom(response.output) };
 };
 
-export type GenerateCallResult = OperationResponse<'openaiResponses'>;
-
 export const toCompactErrorOutcome = (
   outcome: OperationErrorResponse<OpenAIResponsesErrorBody>,
 ): OperationErrorResponse<OpenAIErrorBody> => {
@@ -294,7 +292,7 @@ export const syntheticStreamFromResult = <S>(
 export const runSimulatedCompaction = async (args: {
   readonly originalPayload: CanonicalOpenAIResponsesPayload;
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
-  readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallResult>;
+  readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<OperationResponse<'openaiResponses'>>;
 }): Promise<
   | {
     readonly kind: 'ok';
@@ -410,7 +408,7 @@ export const runDecryptCompactionOutput = async <
 >(args: {
   readonly nativeResult: TResult & { readonly output: readonly TItem[] };
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
-  readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallResult>;
+  readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<OperationResponse<'openaiResponses'>>;
 }): Promise<
   | { readonly kind: 'ok'; readonly result: Omit<TResult, 'output'> & { output: (TItem | OpenAIResponsesCompactionItem)[] } }
   | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> }

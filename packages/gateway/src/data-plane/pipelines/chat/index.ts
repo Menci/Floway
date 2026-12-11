@@ -1,38 +1,12 @@
-import {
-  assembleAnthropicMessages,
-  type AnthropicMessagesEntries,
-} from './anthropic-messages/index.ts';
+import { assembleAnthropicMessages } from './anthropic-messages/index.ts';
 import type { ChatPeerBodies } from './common/index.ts';
-import {
-  assembleGeminiGenerateContent,
-  type GeminiGenerateContentEntries,
-} from './gemini-generate-content/index.ts';
-import {
-  assembleOpenAIChatCompletions,
-  type OpenAIChatCompletionsEntries,
-} from './openai-chat-completions/index.ts';
-import {
-  assembleOpenAIResponses,
-  type OpenAIResponsesEntries,
-} from './openai-responses/index.ts';
+import { assembleGeminiGenerateContent } from './gemini-generate-content/index.ts';
+import { assembleOpenAIChatCompletions } from './openai-chat-completions/index.ts';
+import { assembleOpenAIResponses } from './openai-responses/index.ts';
 
-export type { AnthropicMessagesEntries } from './anthropic-messages/index.ts';
-export type { GeminiGenerateContentEntries } from './gemini-generate-content/index.ts';
-export type { OpenAIChatCompletionsEntries } from './openai-chat-completions/index.ts';
-export {
-  createOpenAICompletionsEntries,
-  type OpenAICompletionsEntries,
-} from './openai-completions/index.ts';
-export type { OpenAIResponsesEntries } from './openai-responses/index.ts';
+export { createOpenAICompletionsEntries } from './openai-completions/index.ts';
 
-export interface ChatPipelines {
-  readonly anthropicMessages: AnthropicMessagesEntries;
-  readonly geminiGenerateContent: GeminiGenerateContentEntries;
-  readonly openaiChatCompletions: OpenAIChatCompletionsEntries;
-  readonly openaiResponses: OpenAIResponsesEntries;
-}
-
-export const createChatPipelines = (): ChatPipelines => {
+export const createChatPipelines = () => {
   const peerBodies: ChatPeerBodies = {
     anthropicMessages: () => anthropicMessages.body,
     geminiGenerateContent: () => geminiGenerateContent.body,
@@ -54,14 +28,14 @@ export const createChatPipelines = (): ChatPipelines => {
   };
 };
 
-export const createAnthropicMessagesEntries = (): AnthropicMessagesEntries =>
+export const createAnthropicMessagesEntries = () =>
   createChatPipelines().anthropicMessages;
 
-export const createGeminiGenerateContentEntries = (): GeminiGenerateContentEntries =>
+export const createGeminiGenerateContentEntries = () =>
   createChatPipelines().geminiGenerateContent;
 
-export const createOpenAIChatCompletionsEntries = (): OpenAIChatCompletionsEntries =>
+export const createOpenAIChatCompletionsEntries = () =>
   createChatPipelines().openaiChatCompletions;
 
-export const createOpenAIResponsesEntries = (): OpenAIResponsesEntries =>
+export const createOpenAIResponsesEntries = () =>
   createChatPipelines().openaiResponses;

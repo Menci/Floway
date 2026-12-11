@@ -17,16 +17,14 @@ import type {
   OperationErrorResponse,
 } from '@floway-dev/upstream';
 
-export interface ResolveCandidatesStageOptions<TError = unknown> {
-  readonly name?: string;
-  readonly kind: ModelKind;
-  readonly supports?: (candidate: GatewayModelCandidate) => boolean;
-  readonly missingModelError: (modelId: string) => OperationErrorResponse<TError>;
-  readonly unsupportedModelError: (modelId: string) => OperationErrorResponse<TError>;
-}
-
 export const createResolveCandidatesStage = <TError>(
-  options: ResolveCandidatesStageOptions<TError>,
+  options: {
+    readonly name?: string;
+    readonly kind: ModelKind;
+    readonly supports?: (candidate: GatewayModelCandidate) => boolean;
+    readonly missingModelError: (modelId: string) => OperationErrorResponse<TError>;
+    readonly unsupportedModelError: (modelId: string) => OperationErrorResponse<TError>;
+  },
 ) => {
   const stageName = options.name ?? 'gateway:resolve-candidates';
 

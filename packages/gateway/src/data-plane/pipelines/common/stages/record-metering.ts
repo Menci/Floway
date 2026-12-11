@@ -41,18 +41,6 @@ import {
   type ProtocolStreamEvent,
 } from '@floway-dev/upstream';
 
-export interface RecordMeteringStageOptions<Op extends ProtocolOp> {
-  readonly name?: string;
-  readonly operation: PerformanceOperation;
-  readonly isFirstOutputToken?: [ProtocolStreamEvent<Op>] extends [never]
-    ? never
-    : (event: ProtocolStreamEvent<Op>) => boolean;
-  readonly isInBandError?: [ProtocolStreamEvent<Op>] extends [never]
-    ? never
-    : (event: ProtocolStreamEvent<Op>) => boolean;
-  readonly usage?: MeteringUsageOptions<Op>;
-}
-
 // Unified metering, TTFT, and performance stage. Stream-tail observation runs
 // in the same stage as `producer.detach(...)` persistence so completion data
 // stays local to the stream wrapper; `isInBandError` classifies protocol error
@@ -60,7 +48,17 @@ export interface RecordMeteringStageOptions<Op extends ProtocolOp> {
 // `UsageEntry[]` ready for persistence.
 export const createRecordMeteringStage = <Op extends ProtocolOp>(
   op: Op,
-  options: RecordMeteringStageOptions<Op>,
+  options: {
+    readonly name?: string;
+    readonly operation: PerformanceOperation;
+    readonly isFirstOutputToken?: [ProtocolStreamEvent<Op>] extends [never]
+      ? never
+      : (event: ProtocolStreamEvent<Op>) => boolean;
+    readonly isInBandError?: [ProtocolStreamEvent<Op>] extends [never]
+      ? never
+      : (event: ProtocolStreamEvent<Op>) => boolean;
+    readonly usage?: MeteringUsageOptions<Op>;
+  },
 ) => {
   const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:record-metering`;
   const usageOptions = options.usage;

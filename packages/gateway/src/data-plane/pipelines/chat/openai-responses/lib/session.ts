@@ -21,7 +21,6 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
@@ -30,7 +29,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { OperationErrorResponse, OperationStreamError } from '@floway-dev/upstream';
+import type { OperationStreamError } from '@floway-dev/upstream';
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -53,23 +52,13 @@ const finalizedRowForItem = async (
   };
 };
 
-export interface ResolvedSessionInput<
-  TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id' | 'store'>,
-> {
-  readonly store: OpenAIResponsesStatefulStore;
-  readonly hydratedPayload: TPayload;
-}
-
 export const resolveSessionInput = async <
   TPayload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'previous_response_id' | 'store'>,
 >(
   originalPayload: TPayload,
   services: GatewayServices,
   wsSession?: OpenAIResponsesWebSocketSession,
-): Promise<
-  | { readonly ok: true; readonly session: ResolvedSessionInput<TPayload> }
-  | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
-> => {
+) => {
   const store = wsSession !== undefined
     ? wsSession.createStore(
         services.gatewayRepo,
@@ -87,14 +76,14 @@ export const resolveSessionInput = async <
   const expanded = await expandPreviousResponseId(originalPayload, store);
   if (!expanded.ok) {
     services.dump?.error('gateway');
-    return { ok: false, outcome: previousResponseNotFoundError(expanded.previousResponseId) };
+    return { ok: false as const, outcome: previousResponseNotFoundError(expanded.previousResponseId) };
   }
 
   await store.loadInputItems(expanded.payload.input, originalPayload.input);
   const hydrated = hydrateOpenAIResponsesPayload(expanded.payload, store);
   if (!hydrated.ok) {
     services.dump?.error('gateway');
-    return { ok: false, outcome: itemNotFoundError(hydrated.itemId) };
+    return { ok: false as const, outcome: itemNotFoundError(hydrated.itemId) };
   }
 
   // Stage user-supplied items from the original payload (not the expanded
@@ -102,21 +91,13 @@ export const resolveSessionInput = async <
   await store.stageInputItems(originalPayload.input);
 
   return {
-    ok: true,
+    ok: true as const,
     session: {
       store,
       hydratedPayload: hydrated.payload,
     },
   };
 };
-
-export interface OpenAIResponsesTurnCommitter {
-  readonly writesState: boolean;
-  observeOutputItemAdded(item: OpenAIResponsesOutputItemEx): void;
-  persistOutputItemDone(item: OpenAIResponsesOutputItemEx, outputIndex: number): Promise<void>;
-  commitNormalTerminal(response: OpenAIResponsesResultEx): Promise<void>;
-  commitInterrupted(): Promise<void>;
-}
 
 // Shared per-turn output item & snapshot committer used by both the HTTP
 // session stream wrapper and the WebSocket session state machine. Complete
@@ -126,7 +107,7 @@ export interface OpenAIResponsesTurnCommitter {
 export const createOpenAIResponsesTurnCommitter = (
   store: OpenAIResponsesStatefulStore,
   responseId: string,
-): OpenAIResponsesTurnCommitter => {
+) => {
   const finalizedOutputIds = new Map<number, string>();
   let sawCompactionItem = false;
   let committedTerminal = false;
@@ -138,10 +119,10 @@ export const createOpenAIResponsesTurnCommitter = (
 
   return {
     writesState: store.writesState,
-    observeOutputItemAdded: item => {
+    observeOutputItemAdded: (item: OpenAIResponsesOutputItemEx): void => {
       requireMessageId(item);
     },
-    persistOutputItemDone: async (item, outputIndex) => {
+    persistOutputItemDone: async (item: OpenAIResponsesOutputItemEx, outputIndex: number): Promise<void> => {
       requireMessageId(item);
       if (!store.writesState) return;
       if (isOpenAIResponsesCompactionItem(item)) sawCompactionItem = true;
@@ -150,7 +131,7 @@ export const createOpenAIResponsesTurnCommitter = (
       await store.persistOutputItem(row);
       finalizedOutputIds.set(outputIndex, row.id);
     },
-    commitNormalTerminal: async response => {
+    commitNormalTerminal: async (response: OpenAIResponsesResultEx): Promise<void> => {
       response.output.forEach(requireMessageId);
       if (!store.writesState || committedTerminal) return;
       const finalizedIds = new Set(finalizedOutputIds.values());

@@ -1,5 +1,4 @@
 import { openaiResponsesInputError } from './encode-http.ts';
-import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -13,7 +12,6 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type OperationErrorResponse,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -359,25 +357,15 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
   };
 };
 
-export type CollaborationShimPayloadRewrite =
-  | { readonly kind: 'unchanged' }
-  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
-  | {
-    readonly kind: 'rewritten';
-    readonly payload: CanonicalOpenAIResponsesPayload;
-    readonly targetNamespace: string;
-    readonly names: ReadonlySet<string>;
-  };
-
 export const rewriteCollaborationShimPayload = (
   payload: CanonicalOpenAIResponsesPayload,
   model: Pick<UpstreamModel, 'enabledFlags'>,
-): CollaborationShimPayloadRewrite => {
+) => {
   if (!hasFlag(model, 'openai-responses-collaboration-shim')) {
-    return { kind: 'unchanged' };
+    return { kind: 'unchanged' as const };
   }
   if (!hasCollaborationNamespace(payload)) {
-    return { kind: 'unchanged' };
+    return { kind: 'unchanged' as const };
   }
 
   const toolLists = toolInventories(payload);
@@ -404,7 +392,7 @@ export const rewriteCollaborationShimPayload = (
     const projected = projectRequestItem(item, targetNamespace, names, flatNames);
     if (!projected.ok) {
       return {
-        kind: 'error',
+        kind: 'error' as const,
         outcome: openaiResponsesInputError({
           message: projected.message,
           param: 'input',
@@ -425,7 +413,7 @@ export const rewriteCollaborationShimPayload = (
     input: projectedInput,
   };
 
-  return { kind: 'rewritten', payload: rewrittenPayload, targetNamespace, names };
+  return { kind: 'rewritten' as const, payload: rewrittenPayload, targetNamespace, names };
 };
 
 export const restoreCollaborationCompactionOutput = (
