@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ApiKey, UpstreamOption } from '../../../src/api/types';
 import { ApiKeysList } from '../../../src/components/api-keys/list';
-import { useApiKeysVariants } from '../../../src/components/api-keys/variants';
 import { i18n } from '../../../src/i18n';
 import { renderInApp } from '../../render';
 
@@ -46,7 +45,6 @@ const keys: ApiKey[] = [
 const clipboard = { copy: vi.fn(), outcomeFor: () => 'idle' as const };
 
 afterEach(() => {
-  useApiKeysVariants.getState().reset();
   vi.clearAllMocks();
 });
 
@@ -122,6 +120,6 @@ describe('API keys card list', () => {
     );
 
     expect(screen.getByRole('link', { name: i18n.t('apiKeys.newItem.title') })).toBeTruthy();
-    expect(screen.getByText(i18n.t('apiKeys.emptyTitle'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('apiKeys.empty'))).toBeTruthy();
   });
 });

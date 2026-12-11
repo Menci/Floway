@@ -165,16 +165,6 @@ const useStyles = makeStyles({
       outlineWidth: '2px',
     },
   },
-  danger: {
-    [`&:hover:not(:has([${ACTION_MARKER}]:hover)), &:has([${TRIGGER_MARKER}]:active), &:has(> [${TRIGGER_MARKER}]:focus-visible)`]: {
-      color: 'var(--winui-system-fill-critical)',
-    },
-    '@media (forced-colors: active)': {
-      [`&:hover:not(:has([${ACTION_MARKER}]:hover)), &:has([${TRIGGER_MARKER}]:active), &:has(> [${TRIGGER_MARKER}]:focus-visible)`]: {
-        color: 'Highlight',
-      },
-    },
-  },
   // HeaderPanel's own trailing margin of 24, which the wrapped states drop; the
   // auto margin stays because on an expander it holds the chevron against the
   // trailing edge.
@@ -482,7 +472,6 @@ export function SettingsCard({
   actionIcon,
   ariaLabel,
   className,
-  danger = false,
   description,
   header,
   icon,
@@ -496,7 +485,6 @@ export function SettingsCard({
   actionIcon?: ReactNode | null | undefined;
   ariaLabel?: string | undefined;
   className?: string | undefined;
-  danger?: boolean | undefined;
   description?: ReactNode | undefined;
   header: ReactNode;
   icon?: ReactNode | undefined;
@@ -517,7 +505,6 @@ export function SettingsCard({
       styles.card,
       isClickable && styles.interactive,
       isClickable && styles.clickable,
-      isClickable && danger && styles.danger,
     )}>
       {to !== undefined
         ? <CardRouteTrigger ariaLabel={resolvedLabel} className={styles.expanderDisclosure} navigationOptions={navigationOptions} onClick={onClick} to={to} />

@@ -2,12 +2,11 @@ import { Add24Regular, DeleteRegular, MoreHorizontalRegular } from '@fluentui/re
 import { useMemo, useState } from 'react';
 
 import { KeyIcon } from './key-icons';
-import { useApiKeysVariants } from './variants';
 import type { ApiKey, UpstreamOption } from '../../api/types';
 import { fluentComponents } from '../../fluent';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { dateTime, relativeTime, shortDate } from '../../lib/format-time';
-import { drillInNavigation } from '../../lib/page-navigation';
+import { slideForwardNavigation } from '../../lib/page-navigation';
 import { useLocale } from '../../lib/use-locale';
 import { useNow } from '../../lib/use-now';
 import { ConfirmFlyoutPopover } from '../ui/confirm-flyout';
@@ -15,7 +14,7 @@ import { useDangerActionClasses } from '../ui/danger';
 import { Switch } from '../ui/fluent-form-controls';
 import { SETTINGS_PAGE_CLASS } from '../ui/layout';
 import { useRouteAddress } from '../ui/route-link';
-import { SettingsCard, SettingsSwitch } from '../ui/settings-card';
+import { SettingsCard } from '../ui/settings-card';
 import { copyOutcomeIcon, useCopyLabel, type ClipboardCopy } from '../ui/use-copy-to-clipboard';
 
 const {
@@ -34,9 +33,6 @@ const {
 const RELATIVE_REFRESH_MS = 30_000;
 
 const useStyles = makeStyles({
-  accentIcon: {
-    color: 'var(--winui-accent-text-fill-primary)',
-  },
   disabledIcon: {
     color: 'var(--winui-text-fill-secondary)',
   },
@@ -85,17 +81,6 @@ const useStyles = makeStyles({
     display: 'grid',
     gap: '1px',
   },
-  // PowerToys CmdPal ExtensionsPage empty list container (48px padding, 8px
-  // vertical spacing, bare on canvas with no card chrome).
-  // https://github.com/microsoft/PowerToys/blob/166f1ea31c01e825ffdf6fc790072bd3e0107937/src/modules/cmdpal/Microsoft.CmdPal.UI/Settings/ExtensionsPage.xaml#L115-L133
-  emptyCentered: {
-    alignItems: 'center',
-    display: 'grid',
-    gap: '8px',
-    justifyItems: 'center',
-    padding: '48px 16px',
-    textAlign: 'center',
-  },
   // DevHome ExperimentalFeaturesPage bare flush-left empty list message.
   // https://github.com/microsoft/devhome/blob/d52734ce0e33a82af3313d24c3c2979c37b68bab/settings/DevHome.Settings/Views/ExperimentalFeaturesPage.xaml#L62-L64
   emptyInline: {
@@ -122,45 +107,29 @@ export function ApiKeysList({
   const styles = useStyles();
   const locale = useLocale();
   const now = useNow(RELATIVE_REFRESH_MS);
-  const {
-    emptyStateStyle,
-    listSwitchStyle,
-    newItemStyle,
-    simulateEmpty,
-  } = useApiKeysVariants();
   const upstreamById = useMemo(
     () => new Map(upstreams.map(upstream => [upstream.id, upstream])),
     [upstreams],
   );
-  const visibleKeys = simulateEmpty ? [] : keys;
 
   return <div aria-label={t('apiKeys.list.ariaLabel')} className={SETTINGS_PAGE_CLASS} role="region">
     <SettingsCard
-      className={newItemStyle === 'detailed' ? 'mb-1' : undefined}
-      description={newItemStyle === 'compact' ? undefined : t('apiKeys.newItem.description')}
       header={t('apiKeys.newItem.title')}
       icon={<Add24Regular />}
-      iconClassName={newItemStyle === 'accent' ? styles.accentIcon : undefined}
-      navigationOptions={drillInNavigation}
+      navigationOptions={slideForwardNavigation}
       to="/dashboard/services/api-keys/new"
     />
 
-    {visibleKeys.length === 0
-      ? emptyStateStyle === 'centered'
-        ? <div className={styles.emptyCentered}>
-            <Text weight="semibold">{t('apiKeys.emptyTitle')}</Text>
-            <Text className="text-fui-fg2">{t('apiKeys.emptyDescription')}</Text>
-          </div>
-        : <div className={styles.emptyInline}>
-            <Text block className="text-fui-fg2">{t('apiKeys.empty')}</Text>
-          </div>
-      : visibleKeys.map(apiKey => (
+    {keys.length === 0
+      ? <div className={styles.emptyInline}>
+          <Text block className="text-fui-fg2">{t('apiKeys.empty')}</Text>
+        </div>
+      : keys.map(apiKey => (
           <ApiKeyCardRow
             apiKey={apiKey}
             busy={busyIds.has(apiKey.id)}
             clipboard={clipboard}
             key={apiKey.id}
-            listSwitchStyle={listSwitchStyle}
             locale={locale}
             now={now}
             onDelete={onDelete}
@@ -176,7 +145,6 @@ function ApiKeyCardRow({
   apiKey,
   busy,
   clipboard,
-  listSwitchStyle,
   locale,
   now,
   onDelete,
@@ -187,7 +155,6 @@ function ApiKeyCardRow({
   apiKey: ApiKey;
   busy: boolean;
   clipboard: ClipboardCopy;
-  listSwitchStyle: 'compact' | 'labeled';
   locale: string;
   now: number;
   onDelete: (key: ApiKey) => Promise<string | null>;
@@ -203,7 +170,7 @@ function ApiKeyCardRow({
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const detailPath = `/dashboard/services/api-keys/${encodeURIComponent(apiKey.id)}`;
-  const metaAddress = useRouteAddress(detailPath, undefined, drillInNavigation);
+  const metaAddress = useRouteAddress(detailPath, undefined, slideForwardNavigation);
   const copyTag = `key-${apiKey.id}`;
   const upstreamsSummary = formatUpstreamsSummary(apiKey, upstreamById, t);
   const lastUsedSummary = formatLastUsedSummary(apiKey, locale, now, t);
@@ -222,19 +189,12 @@ function ApiKeyCardRow({
 
   return <SettingsCard
     action={<div className={styles.trailing}>
-      {listSwitchStyle === 'labeled'
-        ? <SettingsSwitch
-            checked={apiKey.enabled}
-            disabled={busy}
-            label={t('apiKeys.list.toggleNamed', { name: apiKey.name })}
-            onChange={checked => void onToggleEnabled(apiKey, checked)}
-          />
-        : <Switch
-            aria-label={t('apiKeys.list.toggleNamed', { name: apiKey.name })}
-            checked={apiKey.enabled}
-            disabled={busy}
-            onChange={(_, data) => void onToggleEnabled(apiKey, data.checked)}
-          />}
+      <Switch
+        aria-label={t('apiKeys.list.toggleNamed', { name: apiKey.name })}
+        checked={apiKey.enabled}
+        disabled={busy}
+        onChange={(_, data) => void onToggleEnabled(apiKey, data.checked)}
+      />
       <Menu>
         <MenuTrigger disableButtonEnhancement>
           <Button
@@ -294,7 +254,7 @@ function ApiKeyCardRow({
     header={<Text block truncate wrap={false}>{apiKey.name}</Text>}
     icon={<KeyIcon enabled={apiKey.enabled} />}
     iconClassName={mergeClasses(!apiKey.enabled && styles.disabledIcon)}
-    navigationOptions={drillInNavigation}
+    navigationOptions={slideForwardNavigation}
     to={detailPath}
   />;
 }

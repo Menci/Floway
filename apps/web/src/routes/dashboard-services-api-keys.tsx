@@ -6,16 +6,16 @@ import { api, callApi } from '../api/client';
 import { mergeResults } from '../api/partial-results';
 import type { ApiKey, UpstreamOption } from '../api/types';
 import { ApiKeysList } from '../components/api-keys/list';
-import { useApiKeysVariants } from '../components/api-keys/variants';
+import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { EmptyStateLine } from '../components/ui/empty-state';
 import { OutcomeMessageBar } from '../components/ui/outcome-message-bar';
 import { useOutcomeToasts } from '../components/ui/outcome-toast';
 import { Panel } from '../components/ui/panel';
 import { useCopyToClipboard } from '../components/ui/use-copy-to-clipboard';
-import { fluentComponents } from '../fluent';
 import { useTranslation } from '../i18n/translation';
+import { dashboardSubpageHandle } from '../lib/dashboard-route-handle';
 
-const { Text } = fluentComponents;
+export const handle = dashboardSubpageHandle('/dashboard/services/api-keys');
 
 // `null` is a fetch that failed, distinct from a deployment that genuinely holds
 // no keys: an empty list invites a second copy of a key that already exists.
@@ -44,7 +44,6 @@ export default function DashboardServicesApiKeys({ loaderData }: Route.Component
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const clipboard = useCopyToClipboard();
-  const { headerMode } = useApiKeysVariants();
   const [syncedLoader, setSyncedLoader] = useState(loaderData);
   const [keys, setKeys] = useState<ApiKey[] | null>(loaderData.keys);
   const [pageError, setPageError] = useState<string | null>(loaderData.error);
@@ -100,12 +99,8 @@ export default function DashboardServicesApiKeys({ loaderData }: Route.Component
   const upstreams = loaderData.upstreams;
   const loaded = keys !== null && upstreams !== null;
 
-  return <section className="grid gap-3 min-w-0">
-    {headerMode === 'pinned' && (
-      <Text size={200} className="text-fui-fg2 max-w-[760px]">
-        {t('apiKeys.description')}
-      </Text>
-    )}
+  return <section className="grid gap-3 min-w-0 max-w-[960px]">
+    <DashboardPageHeader title={t('apiKeys.title')} />
 
     {pageError && (
       <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>

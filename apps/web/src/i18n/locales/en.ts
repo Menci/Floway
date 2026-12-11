@@ -137,7 +137,6 @@ const en = {
     },
     upstreams: {
       title: 'Upstreams',
-      description: 'Manage upstream routing priority, availability, model catalogs, and connection settings',
       kinds: {
         custom: {
           label: 'Custom',
@@ -761,7 +760,6 @@ const en = {
       },
       aliases: {
         title: 'Model Aliases',
-        description: 'Create virtual model IDs that route to one or more target models with optional locked request rules',
         listTitle: 'Aliases',
         empty: 'No aliases configured.',
         columns: {
@@ -1054,7 +1052,6 @@ const en = {
     },
     playground: {
       title: 'Playground',
-      description: 'Send test messages to configured chat models across protocols and API keys',
       system: 'Custom system prompt',
       systemPlaceholder: 'Optional instructions for the model',
       key: 'API Key',
@@ -1109,7 +1106,6 @@ const en = {
     },
     proxies: {
       title: 'Proxy',
-      description: 'Outbound proxies used by upstream proxy routing',
       listTitle: 'Proxies',
       empty: 'No proxies configured. Add a proxy to route outbound traffic.',
       unknownAddress: 'Unrecognized address',
@@ -1230,7 +1226,6 @@ const en = {
     },
     search: {
       title: 'Search',
-      description: 'Web search backends and OpenAI hosted search routing',
       backendLabel: 'Backend',
       backendHint: 'External backend for Anthropic Messages and OpenAI Responses web search tool calls',
       backend: {
@@ -1270,11 +1265,9 @@ const en = {
     },
     apiKeys: {
       title: 'API Keys',
-      description: 'Keys for clients calling Floway',
       breadcrumbLabel: 'API keys navigation',
       newItem: {
         title: 'New API key',
-        description: 'Create a new key for clients calling Floway',
       },
       upstreamAccess: {
         title: 'Limit available upstreams',
@@ -1289,8 +1282,6 @@ const en = {
         emptyWarning: 'No upstreams are selected.',
       },
       empty: 'No API keys yet. Create one to call Floway.',
-      emptyTitle: 'No API keys yet',
-      emptyDescription: 'Select New API key above to create one for calling Floway.',
       actions: {
         create: 'Create',
         createAndReturn: 'Create and return',
@@ -1354,8 +1345,6 @@ const en = {
         name: 'Name',
         nameHint: 'Label used to identify this key in the dashboard and usage views',
         namePlaceholder: 'Enter API key name',
-        keySource: 'API key value',
-        keySourceHint: 'Generate a random token automatically or provide your own custom key',
         customKey: 'Custom API key',
         customKeyPlaceholder: 'Paste custom API key',
         retention: 'Request capture retention',
@@ -1460,7 +1449,6 @@ const en = {
     },
     apiDocs: {
       title: 'API Docs',
-      description: 'Base URL, API key authentication, and supported endpoints',
       endpointsTitle: 'API Endpoints',
       endpointsDescription: 'Short paths are aliases of their /v1 counterparts unless a protocol prefix is shown. The model list returns the OpenAI/Anthropic format by default and Gemini’s models list format for Gemini SDK clients.',
       docsLink: 'Docs',
@@ -1513,7 +1501,6 @@ const en = {
     },
     requests: {
       title: 'Requests',
-      description: 'Captured request records, routing outcomes, and error details',
       apiKey: 'API key for the request list',
       listLabel: 'Captured requests',
       empty: 'No requests recorded yet',
@@ -1628,7 +1615,6 @@ const en = {
       },
       usage: {
         title: 'Usage',
-        description: 'Track token usage and traffic volume across users, keys, models, and upstreams',
         empty: 'No usage records in this range',
         callout: {
           requests: 'Req',
@@ -1688,7 +1674,6 @@ const en = {
       },
       performance: {
         title: 'Performance',
-        description: 'Inspect time to first token, output speed, and errors across models, upstreams, and operations',
         empty: 'No performance records in this range',
         actions: {
           refresh: 'Refresh performance',
@@ -1816,7 +1801,6 @@ const en = {
     },
     directory: {
       title: 'Users & Groups',
-      description: 'Manage user accounts, administrator roles, and group memberships',
       users: {
         search: 'Search users',
         tabs: {
@@ -1951,7 +1935,6 @@ const en = {
     },
     permissions: {
       title: 'Permissions',
-      description: 'Resource access for users and groups',
       tableLabel: 'Permission rules',
       search: 'Search rules',
       noMatches: 'No matching rules',
@@ -2081,7 +2064,6 @@ const en = {
     },
     backupRestore: {
       title: 'Backup / Restore',
-      description: 'Download a full copy of everything this gateway holds, or restore it from an earlier export',
       export: {
         heading: 'Export',
         cardTitle: 'Download backup',
@@ -2150,7 +2132,6 @@ const en = {
     settings: {
       account: {
         title: 'Settings',
-        description: 'Quota display, language, password, and developer tools',
         appearance: 'Appearance',
         security: 'Security',
         developer: 'Developer',
@@ -2189,7 +2170,6 @@ const en = {
       },
       site: {
         title: 'Site settings',
-        description: 'Set the display name shown across this deployment',
         name: 'Site name',
         nameHint: 'Shown beside the mark and in the browser title. Leave blank to use the built-in name.',
         namePlaceholder: 'Floway',

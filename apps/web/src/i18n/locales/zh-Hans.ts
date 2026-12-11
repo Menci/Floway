@@ -133,7 +133,6 @@ const zhHansCN = {
     },
     upstreams: {
       title: '上游',
-      description: '管理上游的路由优先级、可用状态、模型目录和连接配置',
       kinds: {
         custom: {
           label: '自定义',
@@ -748,7 +747,6 @@ const zhHansCN = {
       },
       aliases: {
         title: '模型别名',
-        description: '创建虚拟模型 ID，将请求路由到一个或多个目标模型，并可锁定请求规则',
         listTitle: '别名',
         empty: '尚未配置别名。',
         columns: {
@@ -1040,7 +1038,6 @@ const zhHansCN = {
     },
     playground: {
       title: '对话',
-      description: '使用已配置的 API 密钥和协议向对话模型发送测试消息',
       system: '自定义系统提示词',
       systemPlaceholder: '可选的模型指令',
       key: 'API 密钥',
@@ -1095,7 +1092,6 @@ const zhHansCN = {
     },
     proxies: {
       title: '代理',
-      description: '供上游代理路由使用的出口代理',
       listTitle: '代理列表',
       empty: '暂无代理。添加代理后即可路由出口流量。',
       unknownAddress: '无法识别的地址',
@@ -1214,7 +1210,6 @@ const zhHansCN = {
     },
     search: {
       title: '搜索',
-      description: '网络搜索后端与 OpenAI 托管搜索路由',
       backendLabel: '后端',
       backendHint: '处理 Anthropic Messages 与 OpenAI Responses 网络搜索工具调用的外部后端',
       backend: {
@@ -1254,11 +1249,9 @@ const zhHansCN = {
     },
     apiKeys: {
       title: 'API 密钥',
-      description: '客户端调用 Floway 使用的密钥',
       breadcrumbLabel: 'API 密钥导航',
       newItem: {
         title: '新建 API 密钥',
-        description: '创建供客户端调用 Floway 的新密钥',
       },
       upstreamAccess: {
         title: '限制可用上游',
@@ -1272,8 +1265,6 @@ const zhHansCN = {
         emptyWarning: '未选择任何上游。',
       },
       empty: '还没有 API 密钥。创建一个后即可调用 Floway。',
-      emptyTitle: '还没有 API 密钥',
-      emptyDescription: '点击上方“新建 API 密钥”创建一个供客户端使用的密钥。',
       actions: {
         create: '创建',
         createAndReturn: '创建并返回',
@@ -1337,8 +1328,6 @@ const zhHansCN = {
         name: '名称',
         nameHint: '用于在控制台和用量视图中识别该密钥的名称',
         namePlaceholder: '输入 API 密钥名称',
-        keySource: 'API 密钥值',
-        keySourceHint: '自动生成随机密钥，或提供自定义密钥',
         customKey: '自定义 API 密钥',
         customKeyPlaceholder: '粘贴自定义 API 密钥',
         retention: '请求捕获保留',
@@ -1443,7 +1432,6 @@ const zhHansCN = {
     },
     apiDocs: {
       title: 'API 文档',
-      description: '基础 URL、API 密钥认证与支持的端点',
       endpointsTitle: 'API 端点',
       endpointsDescription: '除非路径中另有协议前缀，短路径均为对应 /v1 路径的别名。模型列表默认返回 OpenAI/Anthropic 格式，对 Gemini SDK 客户端返回 Gemini 的模型列表格式。',
       docsLink: '文档',
@@ -1496,7 +1484,6 @@ const zhHansCN = {
     },
     requests: {
       title: '请求记录',
-      description: '已捕获请求记录、路由结果和错误详情',
       apiKey: '请求列表使用的 API 密钥',
       listLabel: '已捕获的请求',
       empty: '尚未记录任何请求',
@@ -1609,7 +1596,6 @@ const zhHansCN = {
       },
       usage: {
         title: '使用量',
-        description: '按用户、API 密钥、模型和上游查看 token 用量与流量',
         empty: '此时间范围内没有使用记录',
         callout: {
           requests: '请求',
@@ -1668,7 +1654,6 @@ const zhHansCN = {
       },
       performance: {
         title: '性能',
-        description: '按模型、上游和操作等维度查看首 Token 时间、输出速度与错误数',
         empty: '此时间范围内没有性能记录',
         actions: {
           refresh: '刷新性能数据',
@@ -1795,7 +1780,6 @@ const zhHansCN = {
     },
     directory: {
       title: '用户与用户组',
-      description: '管理用户账号、管理员角色和用户组成员',
       users: {
         search: '搜索用户',
         tabs: {
@@ -1928,7 +1912,6 @@ const zhHansCN = {
     },
     permissions: {
       title: '权限',
-      description: '用户与用户组的资源访问权限',
       tableLabel: '权限规则',
       search: '搜索规则',
       noMatches: '没有匹配的规则',
@@ -2058,7 +2041,6 @@ const zhHansCN = {
     },
     backupRestore: {
       title: '备份 / 恢复',
-      description: '下载此网关全部数据的完整副本，或从此前的导出中恢复',
       export: {
         heading: '导出',
         cardTitle: '下载备份',
@@ -2116,7 +2098,6 @@ const zhHansCN = {
     settings: {
       account: {
         title: '设置',
-        description: '额度展示、语言、密码与开发者工具',
         appearance: '外观',
         security: '安全',
         developer: '开发者',
@@ -2155,7 +2136,6 @@ const zhHansCN = {
       },
       site: {
         title: '站点设置',
-        description: '设置此部署对外显示的名称',
         name: '站点名称',
         nameHint: '显示在图标旁和浏览器标题中。留空则使用内置名称。',
         namePlaceholder: 'Floway',

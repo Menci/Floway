@@ -1,17 +1,20 @@
 import { redirect, type ShouldRevalidateFunctionArgs } from 'react-router';
 
 import type { Route } from './+types/dashboard-services-api-keys-detail';
-import { useApiKeysLayoutContext } from './dashboard-services-api-keys-layout';
 import { requireDashboardSession } from './guards';
 import { api, callApi } from '../api/client';
 import { mapResult, mergeResults } from '../api/partial-results';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../api/types';
 import type { AgentSetupLease } from '../components/api-keys/agent-setup';
 import { ApiKeyDetailPage } from '../components/api-keys/detail-page';
+import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { EmptyStateLine } from '../components/ui/empty-state';
 import { OutcomeMessageBar } from '../components/ui/outcome-message-bar';
 import { Panel } from '../components/ui/panel';
 import { useTranslation } from '../i18n/translation';
+import { dashboardSubpageHandle } from '../lib/dashboard-route-handle';
+
+export const handle = dashboardSubpageHandle('/dashboard/services/api-keys');
 
 interface DetailLoaderData {
   mode: 'create' | 'edit';
@@ -116,16 +119,22 @@ export const shouldRevalidate = ({
 
 export default function DashboardServicesApiKeysDetail({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const { setDetailTitle } = useApiKeysLayoutContext();
   const { apiKey, mode, models, upstreams } = loaderData;
   if (upstreams === null || models === null || (mode === 'edit' && apiKey === null)) {
-    return <section className="grid gap-3 min-w-0">
+    return <section className="grid gap-3 min-w-0 max-w-[960px]">
+      <DashboardPageHeader
+        breadcrumbAriaLabel={t('apiKeys.breadcrumbLabel')}
+        segments={[
+          { label: t('apiKeys.title'), to: '/dashboard/services/api-keys' },
+          { label: t(mode === 'create' ? 'apiKeys.detail.documentTitleNew' : 'apiKeys.detail.documentTitleEdit') },
+        ]}
+      />
       {loaderData.error && <OutcomeMessageBar>{loaderData.error}</OutcomeMessageBar>}
       <Panel><EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine></Panel>
     </section>;
   }
 
-  return <section className="grid gap-3 min-w-0">
+  return <section className="grid gap-3 min-w-0 max-w-[960px]">
     {loaderData.error && <OutcomeMessageBar>{loaderData.error}</OutcomeMessageBar>}
     <ApiKeyDetailPage
       initialKey={apiKey}
@@ -133,7 +142,6 @@ export default function DashboardServicesApiKeysDetail({ loaderData }: Route.Com
       initialSetupLease={loaderData.setupLease}
       key={mode === 'create' ? 'create' : apiKey!.id}
       models={models}
-      onBreadcrumbTitle={setDetailTitle}
       onCreatedInPlace={markCreatedKeyInPlace}
       upstreams={upstreams}
     />

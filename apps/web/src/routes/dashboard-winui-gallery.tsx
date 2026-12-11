@@ -1144,10 +1144,7 @@ function ColorPickerSection() {
 
 export default function DashboardWinuiGallery() {
   return <section className="grid gap-7 min-w-0">
-    <DashboardPageHeader
-      description="Every control the WinUI override layer restyles, with each appearance variant and the states that props can force. Hover, press, or press Tab across controls to inspect hover, pressed, and focus-visible states. This page follows the operating system colour scheme like the rest of Floway does, so switch light and dark in your OS or browser appearance settings to review the other theme."
-      title="WinUI gallery"
-    />
+    <DashboardPageHeader title="WinUI gallery" />
     <ButtonSection />
     <TextInputSection />
     <ChoiceSection />

@@ -3,9 +3,9 @@ import type { ReactNode } from 'react';
 import { useRouteAddress } from './route-link';
 import { TruncationTooltip } from './truncation-tooltip';
 import { fluentComponents } from '../../fluent';
-import { drillOutNavigation } from '../../lib/page-navigation';
+import { slideBackNavigation } from '../../lib/page-navigation';
 
-const { Text, mergeClasses } = fluentComponents;
+const { mergeClasses } = fluentComponents;
 
 export interface BreadcrumbSegment {
   label: string;
@@ -26,7 +26,7 @@ function BreadcrumbChevron() {
 }
 
 function AncestorSegment({ label, to }: { label: string; to: string }) {
-  const address = useRouteAddress(to, undefined, drillOutNavigation);
+  const address = useRouteAddress(to, undefined, slideBackNavigation);
   return <a {...address} className="floway-breadcrumb-link">{label}</a>;
 }
 
@@ -34,18 +34,16 @@ export function BreadcrumbHeader({
   actions,
   ariaLabel,
   className,
-  description,
   segments,
 }: {
   actions?: ReactNode | undefined;
   ariaLabel: string;
   className?: string | undefined;
-  description?: string | undefined;
   segments: readonly BreadcrumbSegment[];
 }) {
   if (segments.length === 0) return null;
   return <header className={mergeClasses('flex items-center justify-between gap-[18px] min-w-0 max-[900px]:flex-col max-[900px]:items-stretch', className)}>
-    <div className="grid gap-1.5 min-w-0 flex-1">
+    <div className="min-w-0 flex-1">
       {segments.length === 1
         ? <h1 className="floway-breadcrumb-current">{segments[0]!.label}</h1>
         : <nav aria-label={ariaLabel} className="min-w-0">
@@ -70,9 +68,6 @@ export function BreadcrumbHeader({
               })}
             </ol>
           </nav>}
-      {description !== undefined && <Text size={200} className="text-fui-fg2 max-w-[760px]">
-        {description}
-      </Text>}
     </div>
     {actions !== undefined && <div className="flex items-center gap-2 flex-none max-[900px]:justify-start">
       {actions}

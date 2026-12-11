@@ -4,7 +4,7 @@ import { createMemoryRouter, RouterProvider, useOutlet } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { pageFrameTransitionClass, usePageFrames } from '../../src/components/page-frames';
-import { drillInNavigation, drillOutNavigation, pageNavigation } from '../../src/lib/page-navigation';
+import { slideBackNavigation, slideForwardNavigation, pageNavigation } from '../../src/lib/page-navigation';
 import { renderInApp } from '../render';
 
 // A page is held on screen while it leaves, and it is held so that what the
@@ -46,15 +46,15 @@ describe('page frames', () => {
     expect(leaving?.textContent).toBe('second');
   });
 
-  it('applies DrillIn forward and DrillOut back classes for hierarchical transitions', async () => {
+  it('applies Slide forward and Slide back classes for hierarchical transitions', async () => {
     const { router, container } = renderRouter();
 
-    await act(async () => { await router.navigate('/next', drillInNavigation); });
-    expect(container.querySelector('[data-leaving="true"]')?.className).toContain('floway-page-drill-in-leaving');
-    expect(container.querySelector('[data-leaving="false"]')?.className).toContain('floway-page-drill-in-entering');
+    await act(async () => { await router.navigate('/next', slideForwardNavigation); });
+    expect(container.querySelector('[data-leaving="true"]')?.className).toContain('floway-page-slide-forward-leaving');
+    expect(container.querySelector('[data-leaving="false"]')?.className).toContain('floway-page-slide-forward-entering');
 
-    await act(async () => { await router.navigate('/', drillOutNavigation); });
-    expect(container.querySelector('[data-leaving="true"]')?.className).toContain('floway-page-drill-out-leaving');
-    expect(container.querySelector('[data-leaving="false"]')?.className).toContain('floway-page-drill-out-entering');
+    await act(async () => { await router.navigate('/', slideBackNavigation); });
+    expect(container.querySelector('[data-leaving="true"]')?.className).toContain('floway-page-slide-back-leaving');
+    expect(container.querySelector('[data-leaving="false"]')?.className).toContain('floway-page-slide-back-entering');
   });
 });

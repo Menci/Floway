@@ -14,8 +14,6 @@ const PAGE_TRANSITION = 'flowayPageTransition';
 
 export type PageTransitionKind =
   | 'entrance'
-  | 'drill-in'
-  | 'drill-out'
   | 'slide-forward'
   | 'slide-back';
 
@@ -24,8 +22,8 @@ export const pageNavigation = { state: { [PAGE_CHANGE]: true } } as const;
 // carries its own mark to tell the destination page frame to restore the
 // scroll position the user left on that route.
 export const backNavigation = { state: { [PAGE_CHANGE]: true, [RESTORE_SCROLL]: true } } as const;
-export const drillInNavigation = { state: { [PAGE_CHANGE]: true, [PAGE_TRANSITION]: 'drill-in' } } as const;
-export const drillOutNavigation = { state: { [PAGE_CHANGE]: true, [RESTORE_SCROLL]: true, [PAGE_TRANSITION]: 'drill-out' } } as const;
+export const slideForwardNavigation = { state: { [PAGE_CHANGE]: true, [PAGE_TRANSITION]: 'slide-forward' } } as const;
+export const slideBackNavigation = { state: { [PAGE_CHANGE]: true, [RESTORE_SCROLL]: true, [PAGE_TRANSITION]: 'slide-back' } } as const;
 
 export const isPageChange = (state: unknown): boolean =>
   typeof state === 'object' && state !== null && PAGE_CHANGE in state;
@@ -34,15 +32,10 @@ export const shouldRestoreScroll = (state: unknown): boolean =>
   typeof state === 'object' && state !== null && RESTORE_SCROLL in state;
 
 export const readPageTransition = (state: unknown): PageTransitionKind | null => {
-  if (typeof state !== 'object' || state === null || !(PAGE_TRANSITION in state)) return null;
+  if (typeof state !== 'object' || state !== null && !(PAGE_TRANSITION in state)) return null;
+  if (state === null) return null;
   const value = (state as Record<string, unknown>)[PAGE_TRANSITION];
-  if (
-    value === 'entrance'
-    || value === 'drill-in'
-    || value === 'drill-out'
-    || value === 'slide-forward'
-    || value === 'slide-back'
-  ) {
+  if (value === 'entrance' || value === 'slide-forward' || value === 'slide-back') {
     return value;
   }
   return null;

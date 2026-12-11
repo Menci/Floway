@@ -22,7 +22,6 @@ const savedKey: ApiKey = {
 };
 
 const renderDetail = (initialKey: ApiKey | null, initialPath = initialKey ? `/dashboard/services/api-keys/${initialKey.id}` : '/dashboard/services/api-keys/new') => {
-  const onBreadcrumbTitle = vi.fn();
   const router = createMemoryRouter([
     { path: '/dashboard/services/api-keys', Component: () => <div>Keys list</div> },
     {
@@ -34,14 +33,13 @@ const renderDetail = (initialKey: ApiKey | null, initialPath = initialKey ? `/da
             initialSetupError={null}
             initialSetupLease={null}
             models={[]}
-            onBreadcrumbTitle={onBreadcrumbTitle}
             upstreams={[]}
           />
         </OutcomeToastProvider>
       ),
     },
   ], { initialEntries: [initialPath] });
-  return { onBreadcrumbTitle, router, ...renderInApp(<RouterProvider router={router} />) };
+  return { router, ...renderInApp(<RouterProvider router={router} />) };
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -55,10 +53,11 @@ describe('API key detail subpage', () => {
     });
     vi.stubGlobal('fetch', fetch);
 
-    const { onBreadcrumbTitle, router } = renderDetail(null);
+    const { router } = renderDetail(null);
 
     expect(screen.queryByText(i18n.t('apiKeys.actions.rotate'))).toBeNull();
     expect(screen.queryByText(i18n.t('apiKeys.configuration.title'))).toBeNull();
+    expect(screen.queryByText(i18n.t('apiKeys.form.customKey'))).toBeNull();
 
     await act(async () => {
       fireEvent.change(screen.getByLabelText(i18n.t('apiKeys.form.name')), { target: { value: 'Created key' } });
@@ -67,9 +66,12 @@ describe('API key detail subpage', () => {
       screen.getByRole('button', { name: i18n.t('apiKeys.actions.create') }).click();
     });
 
-    expect(fetch).toHaveBeenCalledWith('/api/keys', expect.objectContaining({ method: 'POST' }));
+    expect(fetch).toHaveBeenCalledWith('/api/keys', expect.objectContaining({
+      method: 'POST',
+      body: expect.stringContaining('"key_source":"generate"'),
+    }));
     expect(router.state.location.pathname).toBe('/dashboard/services/api-keys/key-new');
-    expect(onBreadcrumbTitle).toHaveBeenCalledWith('Created key');
+    expect(screen.getByRole('navigation', { name: i18n.t('apiKeys.breadcrumbLabel') }).textContent).toContain('Created key');
     expect(screen.getByText(i18n.t('apiKeys.actions.rotate'))).toBeTruthy();
     expect(screen.getByText(i18n.t('apiKeys.configuration.title'))).toBeTruthy();
   });

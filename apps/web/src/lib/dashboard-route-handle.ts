@@ -2,20 +2,23 @@ interface DashboardWorkspaceHandle {
   contentLayout: 'workspace';
 }
 
-interface DashboardSubpageHostHandle {
-  contentLayout: 'subpage-host';
+interface DashboardSubpageHandle {
+  subpageRoot: string;
 }
 
 export const dashboardWorkspaceHandle = {
   contentLayout: 'workspace',
 } as const satisfies DashboardWorkspaceHandle;
 
-export const dashboardSubpageHostHandle = {
-  contentLayout: 'subpage-host',
-} as const satisfies DashboardSubpageHostHandle;
+export const dashboardSubpageHandle = (subpageRoot: string): DashboardSubpageHandle => ({
+  subpageRoot,
+});
 
 export const isDashboardWorkspaceHandle = (value: unknown): value is DashboardWorkspaceHandle =>
   !!value && typeof value === 'object' && (value as { contentLayout?: unknown }).contentLayout === 'workspace';
 
-export const isDashboardSubpageHostHandle = (value: unknown): value is DashboardSubpageHostHandle =>
-  !!value && typeof value === 'object' && (value as { contentLayout?: unknown }).contentLayout === 'subpage-host';
+export const readDashboardSubpageRoot = (value: unknown): string | null => {
+  if (!value || typeof value !== 'object') return null;
+  const root = (value as { subpageRoot?: unknown }).subpageRoot;
+  return typeof root === 'string' ? root : null;
+};

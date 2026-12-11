@@ -3,9 +3,7 @@ import {
   Database24Regular,
   Delete24Regular,
   History24Regular,
-  Key24Regular,
   KeyReset24Regular,
-  Open16Regular,
   TextEditStyle24Regular,
 } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -19,36 +17,32 @@ import { AgentSetupCard } from './agent-setup-card';
 import { KeyIcon } from './key-icons';
 import { RetentionField, parsedRetention, type RetentionValue } from './retention-field';
 import { RotateKeyDialog } from './rotate-dialog';
-import { keySourceFields, keyWriteBody, refineKeySource, type KeySource } from './source';
-import { useApiKeysVariants } from './variants';
 import { api, callApi } from '../../api/client';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
 import { fluentComponents } from '../../fluent';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { canonicalJson } from '../../lib/canonical-json';
-import { drillOutNavigation, pageNavigation, useEntryRewrite } from '../../lib/page-navigation';
+import { pageNavigation, slideBackNavigation, useEntryRewrite } from '../../lib/page-navigation';
 import { reachableModels } from '../models/reachability';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { ConfirmFlyoutPopover } from '../ui/confirm-flyout';
-import { useDangerActionClasses } from '../ui/danger';
-import { Dropdown, Input } from '../ui/fluent-form-controls';
+import { DashboardPageHeader } from '../ui/dashboard-page-header';
+import { Input } from '../ui/fluent-form-controls';
 import { SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS } from '../ui/layout';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { useOutcomeToasts } from '../ui/outcome-toast';
 import { Panel } from '../ui/panel';
 import { SectionHeader } from '../ui/section-header';
-import { SettingsCard, SettingsExpander, SettingsSwitch } from '../ui/settings-card';
+import { SettingsCard, SettingsSwitch } from '../ui/settings-card';
 import { useCopyToClipboard } from '../ui/use-copy-to-clipboard';
 import { useDialogInvocation } from '../ui/use-dialog-invocation';
 import { UpstreamAccessControl } from '../upstreams/access-control';
 
-const { Button, Field, Option } = fluentComponents;
+const { Button, Field } = fluentComponents;
 
 interface KeyFormValues {
   enabled: boolean;
   name: string;
-  keySource: KeySource;
-  customKey: string;
   upstreamOverride: boolean;
   upstreamIds: string[];
   randomizeUpstreams: boolean;
@@ -72,12 +66,33 @@ const OPENAI_RESPONSES_RETENTION_PRESETS = [
 
 const capturedRequestsPath = (keyId: string) => `/dashboard/monitor/requests?key=${encodeURIComponent(keyId)}`;
 
+const keyFormSchema = z
+  .object({
+    enabled: z.boolean(),
+    name: z.string().trim().min(1, 'apiKeys.validation.nameRequired'),
+    upstreamOverride: z.boolean(),
+    upstreamIds: z.array(z.string()),
+    randomizeUpstreams: z.boolean(),
+    dumpRetention: z.union([z.number(), z.null(), z.literal('invalid')]),
+    openaiResponsesRetention: z.union([z.number(), z.literal('invalid')]),
+  })
+  .superRefine((value, ctx) => {
+    for (const field of ['dumpRetention', 'openaiResponsesRetention'] as const) {
+      if (value[field] === 'invalid') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'apiKeys.retention.invalid',
+          path: [field],
+        });
+      }
+    }
+  });
+
 export function ApiKeyDetailPage({
   initialKey,
   initialSetupError,
   initialSetupLease,
   models,
-  onBreadcrumbTitle,
   onCreatedInPlace,
   upstreams,
 }: {
@@ -85,7 +100,6 @@ export function ApiKeyDetailPage({
   initialSetupError: string | null;
   initialSetupLease: AgentSetupLease | null;
   models: ControlPlaneModel[];
-  onBreadcrumbTitle?: ((title: string | null, pathname?: string) => void) | undefined;
   onCreatedInPlace?: ((id: string) => void) | undefined;
   upstreams: UpstreamOption[];
 }) {
@@ -95,8 +109,6 @@ export function ApiKeyDetailPage({
   const rewrite = useEntryRewrite();
   const toasts = useOutcomeToasts();
   const clipboard = useCopyToClipboard();
-  const dangerClasses = useDangerActionClasses();
-  const { editActionsStyle, editGrouping } = useApiKeysVariants();
 
   const [savedKey, setSavedKey] = useState<ApiKey | null>(initialKey);
   const isCreate = savedKey === null;
@@ -109,37 +121,9 @@ export function ApiKeyDetailPage({
   // Holds the canonical JSON of the last persisted (or initial) form snapshot
   // so dirtiness stays accurate even when fields write through setValue.
   const [baseline, setBaseline] = useState(() => canonicalJson(keyFormDefaults(initialKey)));
-  // Set before navigating away after Save & Return or Delete so the unsaved
-  // navigation blocker never prompts on a committed exit.
+  // Set before navigating away after Save & Return, in-place Create, or Delete
+  // so the unsaved navigation blocker never prompts on a committed exit.
   const bypassBlockerRef = useRef(false);
-
-  const schema = useMemo(
-    () =>
-      z
-        .object({
-          enabled: z.boolean(),
-          name: z.string().trim().min(1, 'apiKeys.validation.nameRequired'),
-          ...keySourceFields,
-          upstreamOverride: z.boolean(),
-          upstreamIds: z.array(z.string()),
-          randomizeUpstreams: z.boolean(),
-          dumpRetention: z.union([z.number(), z.null(), z.literal('invalid')]),
-          openaiResponsesRetention: z.union([z.number(), z.literal('invalid')]),
-        })
-        .superRefine((value, ctx) => {
-          if (isCreate) refineKeySource(value, ctx);
-          for (const field of ['dumpRetention', 'openaiResponsesRetention'] as const) {
-            if (value[field] === 'invalid') {
-              ctx.addIssue({
-                code: 'custom',
-                message: 'apiKeys.retention.invalid',
-                path: [field],
-              });
-            }
-          }
-        }),
-    [isCreate],
-  );
 
   const {
     control,
@@ -148,7 +132,7 @@ export function ApiKeyDetailPage({
     setValue,
     formState: { errors },
   } = useForm<KeyFormValues>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(keyFormSchema),
     defaultValues: keyFormDefaults(initialKey),
   });
   const values = useWatch({ control }) as KeyFormValues;
@@ -158,11 +142,6 @@ export function ApiKeyDetailPage({
   useEffect(() => {
     bypassBlockerRef.current = false;
   }, [location.pathname]);
-
-  // Report the active key's title up to the shared BreadcrumbBar header.
-  useEffect(() => {
-    onBreadcrumbTitle?.(savedKey ? savedKey.name : t('apiKeys.detail.documentTitleNew'));
-  }, [onBreadcrumbTitle, savedKey, t]);
 
   const blocker = useBlocker(useCallback<BlockerFunction>(
     ({ currentLocation, nextLocation }) =>
@@ -230,7 +209,7 @@ export function ApiKeyDetailPage({
       const handle = toasts.start(t(`apiKeys.toast.${mutationKind}.pending`, { name: common.name }));
       const result = savedKey === null
         ? await callApi(() => api.api.keys.$post({
-            json: { ...common, ...keyWriteBody(submitted.keySource, submitted.customKey) },
+            json: { ...common, key_source: 'generate' },
           }))
         : await callApi(() => api.api.keys[':id'].$patch({
             param: { id: savedKey.id },
@@ -249,17 +228,13 @@ export function ApiKeyDetailPage({
       setBaseline(canonicalJson(nextValues));
       handle.succeed(t(`apiKeys.toast.${mutationKind}.success`, { name: nextKey.name }));
       if (returnAfterSave) {
-        onBreadcrumbTitle?.(nextKey.name);
         bypassBlockerRef.current = true;
-        void navigate('/dashboard/services/api-keys', drillOutNavigation);
+        void navigate('/dashboard/services/api-keys', slideBackNavigation);
       } else if (wasCreate) {
         const nextPath = `/dashboard/services/api-keys/${encodeURIComponent(nextKey.id)}`;
-        onBreadcrumbTitle?.(nextKey.name, nextPath);
         onCreatedInPlace?.(nextKey.id);
         bypassBlockerRef.current = true;
         void navigate(nextPath, rewrite);
-      } else {
-        onBreadcrumbTitle?.(nextKey.name);
       }
     } finally {
       setSaving(false);
@@ -271,7 +246,7 @@ export function ApiKeyDetailPage({
   };
 
   const handleCancel = () => {
-    void navigate('/dashboard/services/api-keys', drillOutNavigation);
+    void navigate('/dashboard/services/api-keys', slideBackNavigation);
   };
 
   const handleDelete = async (): Promise<string | null> => {
@@ -284,16 +259,19 @@ export function ApiKeyDetailPage({
     }
     handle.succeed(t('apiKeys.toast.delete.success', { name: savedKey.name }));
     bypassBlockerRef.current = true;
-    void navigate('/dashboard/services/api-keys', drillOutNavigation);
+    void navigate('/dashboard/services/api-keys', slideBackNavigation);
     return null;
   };
 
-  const keySourceLabels: Record<KeySource, string> = {
-    generate: t('apiKeys.source.generate'),
-    custom: t('apiKeys.source.custom'),
-  };
-
   return <div className="grid min-w-0">
+    <DashboardPageHeader
+      breadcrumbAriaLabel={t('apiKeys.breadcrumbLabel')}
+      segments={[
+        { label: t('apiKeys.title'), to: '/dashboard/services/api-keys' },
+        { label: savedKey ? savedKey.name : t('apiKeys.detail.documentTitleNew') },
+      ]}
+    />
+
     <form
       className={SETTINGS_PAGE_CLASS}
       onSubmit={event => {
@@ -301,11 +279,9 @@ export function ApiKeyDetailPage({
         submitForm(false);
       }}
     >
-      {editGrouping === 'grouped' && (
-        <div className={SETTINGS_SECTION_HEADER_CLASS}>
-          <SectionHeader level={4} title={t('apiKeys.detail.sectionSettings')} />
-        </div>
-      )}
+      <div className={SETTINGS_SECTION_HEADER_CLASS}>
+        <SectionHeader level={4} title={t('apiKeys.detail.sectionSettings')} />
+      </div>
 
       <SettingsCard
         action={<SettingsSwitch
@@ -417,43 +393,6 @@ export function ApiKeyDetailPage({
         )}
       />
 
-      {isCreate && (
-        <SettingsExpander
-          action={<Dropdown
-            aria-label={t('apiKeys.form.keySource')}
-            disabled={saving}
-            onOptionSelect={(_, data) => {
-              if (data.optionValue !== 'generate' && data.optionValue !== 'custom') return;
-              setValue('keySource', data.optionValue, { shouldValidate: true });
-            }}
-            selectedOptions={[values.keySource]}
-            value={keySourceLabels[values.keySource]}
-          >
-            <Option value="generate">{keySourceLabels.generate}</Option>
-            <Option value="custom">{keySourceLabels.custom}</Option>
-          </Dropdown>}
-          description={t('apiKeys.form.keySourceHint')}
-          disclosureDisabled={values.keySource !== 'custom'}
-          header={t('apiKeys.form.keySource')}
-          icon={<Key24Regular />}
-          revealOn={Boolean(errors.customKey)}
-          toggledOn={values.keySource === 'custom'}
-        >
-          <Field
-            label={t('apiKeys.form.customKey')}
-            validationMessage={errors.customKey?.message ? t(errors.customKey.message) : undefined}
-            validationState={errors.customKey ? 'error' : 'none'}
-          >
-            <Input
-              disabled={saving || values.keySource !== 'custom'}
-              onChange={(_, data) => setValue('customKey', data.value, { shouldValidate: true })}
-              placeholder={t('apiKeys.form.customKeyPlaceholder')}
-              value={values.customKey}
-            />
-          </Field>
-        </SettingsExpander>
-      )}
-
       {error && (
         <div className="mt-2">
           <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>
@@ -486,11 +425,9 @@ export function ApiKeyDetailPage({
     {savedKey !== null && (
       <>
         <div className={`${SETTINGS_PAGE_CLASS} mt-[30px]`}>
-          {editGrouping === 'grouped' && (
-            <div className={SETTINGS_SECTION_HEADER_CLASS}>
-              <SectionHeader level={4} title={t('apiKeys.detail.sectionActions')} />
-            </div>
-          )}
+          <div className={SETTINGS_SECTION_HEADER_CLASS}>
+            <SectionHeader level={4} title={t('apiKeys.detail.sectionActions')} />
+          </div>
 
           <SettingsCard
             description={t('apiKeys.detail.rotateDescription')}
@@ -501,7 +438,6 @@ export function ApiKeyDetailPage({
 
           {showCapturedRequestsCard && (
             <SettingsCard
-              actionIcon={editActionsStyle === 'semantic-button' ? <Open16Regular /> : undefined}
               description={t('apiKeys.detail.viewCapturedRequestsDescription')}
               header={t('apiKeys.actions.viewCapturedRequests')}
               icon={<History24Regular />}
@@ -510,51 +446,27 @@ export function ApiKeyDetailPage({
             />
           )}
 
-          {editActionsStyle === 'semantic-button'
-            ? <SettingsCard
-                action={<ConfirmFlyoutPopover
-                  actionLabel={t('apiKeys.actions.delete')}
-                  disabled={saving}
-                  message={t('apiKeys.delete.message', { name: savedKey.name })}
-                  onConfirm={handleDelete}
-                  onOpenChange={setDeleteOpen}
-                  open={deleteOpen}
-                  title={t('apiKeys.delete.title')}
-                >
-                  <Button
-                    className={dangerClasses.button}
-                    disabled={saving}
-                    onClick={() => setDeleteOpen(true)}
-                  >
-                    {t('apiKeys.actions.delete')}
-                  </Button>
-                </ConfirmFlyoutPopover>}
-                description={t('apiKeys.detail.deleteDescription')}
-                header={t('apiKeys.actions.delete')}
-                icon={<Delete24Regular />}
-              />
-            : <div ref={setDeleteAnchor}>
-                <SettingsCard
-                  danger
-                  description={t('apiKeys.detail.deleteDescription')}
-                  header={t('apiKeys.actions.delete')}
-                  icon={<Delete24Regular />}
-                  onClick={() => setDeleteOpen(true)}
-                />
-                <ConfirmFlyoutPopover
-                  actionLabel={t('apiKeys.actions.delete')}
-                  disabled={saving}
-                  message={t('apiKeys.delete.message', { name: savedKey.name })}
-                  onConfirm={handleDelete}
-                  onOpenChange={setDeleteOpen}
-                  open={deleteOpen}
-                  positioning={{ target: deleteAnchor, position: 'below', align: 'end' }}
-                  title={t('apiKeys.delete.title')}
-                />
-              </div>}
+          <div ref={setDeleteAnchor}>
+            <SettingsCard
+              description={t('apiKeys.detail.deleteDescription')}
+              header={t('apiKeys.actions.delete')}
+              icon={<Delete24Regular />}
+              onClick={() => setDeleteOpen(true)}
+            />
+            <ConfirmFlyoutPopover
+              actionLabel={t('apiKeys.actions.delete')}
+              disabled={saving}
+              message={t('apiKeys.delete.message', { name: savedKey.name })}
+              onConfirm={handleDelete}
+              onOpenChange={setDeleteOpen}
+              open={deleteOpen}
+              positioning={{ target: deleteAnchor, position: 'below', align: 'end' }}
+              title={t('apiKeys.delete.title')}
+            />
+          </div>
         </div>
 
-        <div className={editGrouping === 'grouped' ? 'mt-[30px] min-w-0' : 'mt-7 min-w-0'}>
+        <div className="mt-[30px] min-w-0">
           <Panel className="min-w-0">
             <AgentSetupCard
               clipboard={clipboard}
@@ -597,8 +509,6 @@ export function ApiKeyDetailPage({
 const keyFormDefaults = (apiKey: ApiKey | null): KeyFormValues => ({
   enabled: apiKey?.enabled ?? true,
   name: apiKey?.name ?? '',
-  keySource: 'generate',
-  customKey: '',
   upstreamOverride: apiKey?.upstream_ids !== null && apiKey?.upstream_ids !== undefined,
   upstreamIds: apiKey?.upstream_ids ?? [],
   randomizeUpstreams: apiKey?.randomize_upstreams ?? false,

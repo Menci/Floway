@@ -63,8 +63,6 @@ function FrozenRoute({ contexts, children }: { contexts: RouterContexts; childre
 
 const FRAME_CLASSES: Record<PageTransitionKind, { enter: string; leave: string }> = {
   entrance: { enter: 'floway-page-entering', leave: 'floway-page-leaving' },
-  'drill-in': { enter: 'floway-page-drill-in-entering', leave: 'floway-page-drill-in-leaving' },
-  'drill-out': { enter: 'floway-page-drill-out-entering', leave: 'floway-page-drill-out-leaving' },
   'slide-forward': { enter: 'floway-page-slide-forward-entering', leave: 'floway-page-slide-forward-leaving' },
   'slide-back': { enter: 'floway-page-slide-back-entering', leave: 'floway-page-slide-back-leaving' },
 };
@@ -91,18 +89,21 @@ export interface PageFrame {
 
 export interface PageFramesOptions {
   /**
-   * Optional scope key for the currently active host. When both the previous
-   * and next locations carry the same non-null host id, the navigation belongs
-   * to an inner subpage frame rather than this outer frame.
+   * Optional hierarchical section root (e.g. `/dashboard/services/api-keys`).
+   * Passed as `fromSubpageRoot` / `toSubpageRoot` into `resolveTransition` so
+   * parent-child navigations inside one hierarchy can pick a horizontal Slide
+   * while cross-section navigations stay on Entrance.
    */
-  hostId?: string | null | undefined;
+  subpageRoot?: string | null | undefined;
   /**
    * Optional classifier that picks the WinUI transition kind between two
-   * pathnames inside the same frame host (e.g. DrillIn forward vs DrillOut back).
+   * locations inside the frame host.
    */
   resolveTransition?: ((info: {
     fromPathname: string;
     toPathname: string;
+    fromSubpageRoot: string | null;
+    toSubpageRoot: string | null;
     navigationType: NavigationType;
     state: unknown;
   }) => PageTransitionKind) | undefined;
@@ -126,12 +127,12 @@ export const usePageFrames = (outlet: ReactNode, options?: PageFramesOptions): P
   const location = useLocation();
   const navigationType = useNavigationType();
   const contexts = useRouterContexts();
-  const hostId = options?.hostId ?? null;
+  const subpageRoot = options?.subpageRoot ?? null;
   const [current, setCurrent] = useState<{
     id: number;
     key: string;
     pathname: string;
-    hostId: string | null;
+    subpageRoot: string | null;
     node: ReactNode;
     contexts: RouterContexts;
     transition: PageTransitionKind;
@@ -139,7 +140,7 @@ export const usePageFrames = (outlet: ReactNode, options?: PageFramesOptions): P
     id: 0,
     key: location.key,
     pathname: location.pathname,
-    hostId,
+    subpageRoot,
     node: outlet,
     contexts,
     transition: 'entrance',
@@ -160,15 +161,16 @@ export const usePageFrames = (outlet: ReactNode, options?: PageFramesOptions): P
     // so the mark alone no longer separates arriving at a page from restating
     // its URL; what separates them is that a rewrite replaces the entry it is
     // already on, while entering and going back push and pop.
-    const sameSubpageHost = hostId !== null && current.hostId === hostId;
     const samePathname = current.pathname === location.pathname;
-    const pageChange = !sameSubpageHost
-      && navigationType !== NavigationType.Replace
-      && (isPageChange(location.state) || (options?.resolveTransition !== undefined && !samePathname));
+    const sameSubpageTree = subpageRoot !== null && current.subpageRoot === subpageRoot;
+    const pageChange = navigationType !== NavigationType.Replace
+      && (isPageChange(location.state) || (sameSubpageTree && !samePathname));
     const transition: PageTransitionKind = pageChange
       ? (options?.resolveTransition?.({
           fromPathname: current.pathname,
           toPathname: location.pathname,
+          fromSubpageRoot: current.subpageRoot,
+          toSubpageRoot: subpageRoot,
           navigationType,
           state: location.state,
         }) ?? readPageTransition(location.state) ?? 'entrance')
@@ -179,7 +181,7 @@ export const usePageFrames = (outlet: ReactNode, options?: PageFramesOptions): P
       id: pageChange ? current.id + 1 : current.id,
       key: location.key,
       pathname: location.pathname,
-      hostId,
+      subpageRoot,
       node: outlet,
       contexts,
       transition,

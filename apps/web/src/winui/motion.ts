@@ -128,22 +128,6 @@ export const PAGE_ENTER_OFFSET_PX = 140;
 export const PAGE_LEAVE_EASING = 'cubic-bezier(0.7, 0, 1, 0.5)';
 export const PAGE_ENTER_EASING = 'cubic-bezier(0.1, 0.9, 0.2, 1)';
 
-// DrillInNavigationTransitionInfo. Both frames start together at t = 0 around
-// transform-origin 50% 50%: forward drill-in scales the outgoing frame 1 -> 1.04
-// over 100ms while the incoming frame enters from 0.94 -> 1 over 783ms and fades
-// in over 333ms; backward drill-out scales the outgoing frame 1 -> 0.96 over
-// 100ms while the incoming frame settles from 1.06 -> 1 over 333ms on its own
-// spline and fades in over 333ms.
-// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/phone/lib/ThemeTransitions.h#L326-L333
-// https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/phone/lib/ThemeTransitions.cpp#L2829-L3031
-export const DRILL_LEAVE_MS = 100;
-export const DRILL_IN_ENTER_SCALE_MS = 783;
-export const DRILL_ENTER_OPACITY_MS = 333;
-export const DRILL_OUT_ENTER_SCALE_MS = 333;
-export const DRILL_SCALE_EASING = 'cubic-bezier(0.1, 0.9, 0.2, 1)';
-export const DRILL_OPACITY_EASING = 'cubic-bezier(0.17, 0.17, 0, 1)';
-export const DRILL_OUT_SCALE_EASING = 'cubic-bezier(0.12, 0, 0, 1)';
-
 // SlideNavigationTransitionInfo (horizontal FromRight / FromLeft). Sequential
 // like Entrance: the outgoing frame slides away for 150ms then drops cleanly to
 // zero opacity while the incoming frame appears whole at 150ms and slides in

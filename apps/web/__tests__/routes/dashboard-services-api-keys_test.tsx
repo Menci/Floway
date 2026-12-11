@@ -1,7 +1,9 @@
 import { act, fireEvent, screen } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { useState } from 'react';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DashboardHeaderHostContext } from '../../src/components/ui/dashboard-page-header';
 import { OutcomeToastProvider } from '../../src/components/ui/outcome-toast';
 import { i18n } from '../../src/i18n';
 import DashboardServicesApiKeys from '../../src/routes/dashboard-services-api-keys';
@@ -9,7 +11,6 @@ import DashboardServicesApiKeysDetail, {
   markCreatedKeyInPlace,
   shouldRevalidate,
 } from '../../src/routes/dashboard-services-api-keys-detail';
-import DashboardServicesApiKeysLayout from '../../src/routes/dashboard-services-api-keys-layout';
 import { renderInApp } from '../render';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -153,14 +154,20 @@ describe('API key detail route in-place create transition', () => {
       error: null,
     };
 
+    function Shell() {
+      const [host, setHost] = useState<HTMLDivElement | null>(null);
+      return <OutcomeToastProvider>
+        <DashboardHeaderHostContext.Provider value={{ host }}>
+          <div data-pinned-header="" ref={setHost} />
+          <Outlet />
+        </DashboardHeaderHostContext.Provider>
+      </OutcomeToastProvider>;
+    }
+
     const router = createMemoryRouter([
       {
         path: '/dashboard/services/api-keys',
-        Component: () => (
-          <OutcomeToastProvider>
-            <DashboardServicesApiKeysLayout />
-          </OutcomeToastProvider>
-        ),
+        Component: Shell,
         children: [
           {
             path: ':keyId',
@@ -178,9 +185,7 @@ describe('API key detail route in-place create transition', () => {
       },
     ], { initialEntries: ['/dashboard/services/api-keys/new'] });
 
-    await act(async () => {
-      renderInApp(<RouterProvider router={router} />);
-    });
+    const { container } = await act(async () => renderInApp(<RouterProvider router={router} />));
 
     const nameInput = screen.getByLabelText(i18n.t('apiKeys.form.name'));
     fireEvent.change(nameInput, { target: { value: 'In-Place Key' } });
@@ -192,6 +197,6 @@ describe('API key detail route in-place create transition', () => {
     expect(router.state.location.pathname).toBe('/dashboard/services/api-keys/created-in-place-1');
     expect(screen.queryByText(i18n.t('common.errors.viewUnavailable'))).toBeNull();
     expect(screen.getByText(i18n.t('apiKeys.actions.rotate'))).toBeTruthy();
-    expect(screen.getByRole('navigation', { name: i18n.t('apiKeys.breadcrumbLabel') }).textContent).toContain('In-Place Key');
+    expect(container.querySelector('[data-pinned-header]')?.textContent).toContain('In-Place Key');
   });
 });
