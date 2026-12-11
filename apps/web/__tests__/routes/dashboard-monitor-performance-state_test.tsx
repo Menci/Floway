@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { dashboardBucketFrames } from '../../src/components/charts/dashboard-time';
+import { dashboardFixedBucketFrames } from '../../src/components/charts/dashboard-time';
 import { buildPerformanceQuery, type PerformanceDataset } from '../../src/components/performance/data';
 import { parsePerformanceUrlState, type PerformanceDisplayRecord, type PerformanceOverviewView } from '../../src/components/performance/overview';
 import { OutcomeToastProvider } from '../../src/components/ui/outcome-toast';
@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 const loadedAt = Date.UTC(2026, 7, 5, 12);
-const bucket = dashboardBucketFrames('today', loadedAt).at(-2)!.key;
+const bucket = dashboardFixedBucketFrames('today', loadedAt).at(-2)!.key;
 
 const record = (group: string, values: Partial<PerformanceDisplayRecord> = {}): PerformanceDisplayRecord => ({
   bucket,

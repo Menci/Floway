@@ -11,7 +11,6 @@ import { installDumpStubs } from '../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import {
-  createInMemoryImageProcessor,
   getExternalResourceFetcher,
   getImageProcessor,
   initEnv,
@@ -20,10 +19,10 @@ import {
   initImageCacheStore,
   initImageProcessor,
   initSocketDial,
-  MemoryFileStore,
   type ImageCacheStore,
 } from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
+import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 

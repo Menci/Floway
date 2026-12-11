@@ -6,7 +6,7 @@ import { FileDumpStore } from '../../src/repo/dump-store.ts';
 import { initRepo } from '../../src/repo/index.ts';
 import { SqlRepo } from '../../src/repo/sql.ts';
 import { sweepExpirations } from '../../src/scheduled/expiration-sweeps.ts';
-import { MemoryFileStore } from '@floway-dev/platform';
+import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const integrityMigration = (): string => {
   const migration = migrationSqlByFilename.find(([filename]) => filename === '0082_expiration_sweep_integrity.sql');

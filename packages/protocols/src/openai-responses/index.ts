@@ -1022,7 +1022,7 @@ export { reassembleOpenAIResponsesEvents } from './reassemble.ts';
 export { openaiResponsesProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './canonicalize-payload.ts';
-export { toOpenAIResponsesInputItem, toOpenAIResponsesInputItems } from './history.ts';
+export { toOpenAIResponsesInputItem } from './history.ts';
 export {
   decodeOpenAIResponsesError,
   type OpenAIResponsesErrorBody,

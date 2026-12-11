@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 
+import { toOpenAIResponsesInputItems } from './helpers.ts';
 import { computeAnthropicMessagesTurnDigest, createAnthropicMessagesSidecarBlock } from '../../src/protocols/anthropic-messages/as-source/round-trip.ts';
 import { openaiChatCompletionsTargetProtocol } from '../../src/protocols/openai-chat-completions/as-target.ts';
 import { encodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
@@ -11,7 +12,7 @@ import { collectAnthropicMessagesProtocolEventsToResult, type AnthropicMessagesP
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { collectOpenAIResponsesProtocolEventsToResult, toOpenAIResponsesInputItems, type CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { collectOpenAIResponsesProtocolEventsToResult, type CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { routeAnthropicMessagesViaOpenAIChatCompletions, routeGeminiGenerateContentViaOpenAIChatCompletions, routeOpenAIResponsesViaOpenAIChatCompletions } from '@floway-dev/translate';
 
 const nativeFrames = (mode: 'legacy' | 'modern' | 'mixed', name: string, arguments_ = '{"x":1}'): ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] => {

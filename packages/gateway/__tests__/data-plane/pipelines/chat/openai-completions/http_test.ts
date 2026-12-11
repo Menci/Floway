@@ -1,9 +1,9 @@
 import { test } from 'vitest';
 
 import { initDumpBroker, initDumpStore } from '../../../../../src/dump/registry.ts';
-import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../../../test-utils/app.ts';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';

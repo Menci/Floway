@@ -12,7 +12,7 @@ import {
 } from '../../../../../src/data-plane/pipelines/image/openai-images/generations/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
-import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
+import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';

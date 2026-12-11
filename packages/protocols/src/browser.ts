@@ -148,7 +148,6 @@ export {
   usageUpstreamDimensionValue,
   usageUpstreamFromDimensionValue,
   billableServiceTier,
-  splitCacheWriteTokens,
   splitInclusiveInputTokens,
   splitInclusiveOutputTokens,
 } from './common/usage.ts';

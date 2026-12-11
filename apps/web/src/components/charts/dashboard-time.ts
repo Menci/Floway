@@ -1,12 +1,9 @@
 import { calendarDate, nextCalendarDate, parseCalendarDate, validateCalendarRange, type CalendarDateRange } from '../../lib/calendar-date';
 import { numericDateTime, numericTime } from '../../lib/format-time';
 import {
-  createTelemetryBucket,
-  isTelemetryHourlyBucket,
   parseTelemetryHour,
   TELEMETRY_HOUR_MS,
   telemetryBucketHours,
-  telemetryDayOrdinal,
   telemetryHourBucketSizes,
   telemetryHourKey,
   type TelemetryBucketGranularity,
@@ -30,7 +27,6 @@ const local4hStart = (date: Date) => {
   aligned.setHours(aligned.getHours() - aligned.getHours() % 4, 0, 0, 0);
   return aligned;
 };
-const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const AUTO_BUCKET_TARGET = 48;
 const AUTO_GRANULARITIES: DashboardGranularity[] = [...Object.keys(telemetryHourBucketSizes) as Array<keyof typeof telemetryHourBucketSizes>, 'day'];
 
@@ -70,95 +66,14 @@ export const sameDashboardRange = (left: DashboardRange, right: DashboardRange):
     ? left === right
     : left.start === right.start && left.end === right.end;
 
-const floorCalendarBucket = (ms: number, granularity: DashboardGranularity): Date => {
-  const date = new Date(ms);
-  if (granularity === 'hour') return new Date(Math.floor(ms / TELEMETRY_HOUR_MS) * TELEMETRY_HOUR_MS);
-  if (isTelemetryHourlyBucket(granularity)) {
-    const hours = telemetryHourBucketSizes[granularity];
-    date.setHours(date.getHours() - date.getHours() % hours, 0, 0, 0);
-  } else {
-    date.setHours(0, 0, 0, 0);
-  }
-  return date;
-};
-
-const nextCalendarBucket = (date: Date, granularity: DashboardGranularity, origin: Date): Date => {
-  const next = new Date(date);
-  if (granularity === 'hour') return new Date(date.getTime() + TELEMETRY_HOUR_MS);
-  if (isTelemetryHourlyBucket(granularity)) {
-    const hours = telemetryHourBucketSizes[granularity];
-    // A skipped wall-clock boundary may normalize forward; resume at the next
-    // aligned boundary rather than carrying that normalized hour/minute offset.
-    next.setHours((Math.floor(next.getHours() / hours) + 1) * hours, 0, 0, 0);
-  } else {
-    const days = granularity === 'day' ? 1 : Number(granularity.slice(0, -1));
-    const offset = telemetryDayOrdinal(calendarDate(date)) - telemetryDayOrdinal(calendarDate(origin));
-    // Anchor every boundary so an entirely skipped civil date cannot shift
-    // the following multi-day buckets.
-    next.setFullYear(origin.getFullYear(), origin.getMonth(), origin.getDate() + (Math.floor(offset / days) + 1) * days);
-    next.setHours(0, 0, 0, 0);
-  }
-  return next;
-};
-
-const framesForInterval = (
-  interval: { start: number; end: number },
-  granularity: DashboardGranularity,
-  limit = Infinity,
-): DashboardBucketFrame[] => {
-  const keyForHour = createTelemetryBucket({
-    bucket: granularity,
-    timeZone: granularity === 'hour' ? 'UTC' : timeZone(),
-    timezoneOffsetMinutes: 0,
-    start: telemetryHourKey(interval.start),
-  });
-  const frames: DashboardBucketFrame[] = [];
-  const origin = floorCalendarBucket(interval.start, granularity);
-  let date = origin;
-  while (date.getTime() < interval.end) {
-    const next = nextCalendarBucket(date, granularity, origin);
-    const start = Math.max(interval.start, Math.ceil(date.getTime() / TELEMETRY_HOUR_MS) * TELEMETRY_HOUR_MS);
-    const end = Math.min(interval.end, Math.ceil(next.getTime() / TELEMETRY_HOUR_MS) * TELEMETRY_HOUR_MS);
-    if (start < end) {
-      frames.push({ date: new Date(start), key: keyForHour(telemetryHourKey(start)), start, end });
-      if (frames.length > limit) break;
-    }
-    date = next;
-  }
-  return frames;
-};
-
-export const dashboardGranularity = (range: DashboardRange, nowMs: number): DashboardGranularity => {
-  if (typeof range === 'string') return range === 'today' ? 'hour' : range === '7d' ? '4h' : 'day';
-  const interval = dashboardInterval(range, nowMs);
-  for (const granularity of AUTO_GRANULARITIES) {
-    if (framesForInterval(interval, granularity, AUTO_BUCKET_TARGET).length <= AUTO_BUCKET_TARGET) return granularity;
-  }
-  const days = telemetryDayOrdinal(range.end) - telemetryDayOrdinal(range.start) + 1;
-  return `${Math.ceil(days / AUTO_BUCKET_TARGET)}d`;
-};
-
-export const dashboardBucketFrames = (range: DashboardRange, nowMs: number): DashboardBucketFrame[] =>
-  framesForInterval(dashboardInterval(range, nowMs), dashboardGranularity(range, nowMs));
-
-export const dashboardRangeQuery = (range: DashboardRange, nowMs: number) => {
-  const interval = dashboardInterval(range, nowMs);
-  const bucket = dashboardGranularity(range, nowMs);
-  const utcHours = bucket === 'hour';
-  return {
-    start: telemetryHourKey(interval.start),
-    end: telemetryHourKey(interval.end),
-    bucket,
-    timezone: utcHours ? 'UTC' : timeZone(),
-    timezone_offset_minutes: utcHours ? '0' : String(new Date(nowMs).getTimezoneOffset()),
-  };
-};
+const presetGranularity = (range: DashboardPreset): DashboardGranularity =>
+  range === 'today' ? 'hour' : range === '7d' ? '4h' : 'day';
 
 export const dashboardFixedRangeQuery = (range: DashboardRange, nowMs: number) => {
   const { start, end } = dashboardInterval(range, nowMs);
   const hours = (end - start) / TELEMETRY_HOUR_MS;
   const bucket: DashboardGranularity = typeof range === 'string'
-    ? dashboardGranularity(range, nowMs)
+    ? presetGranularity(range)
     : AUTO_GRANULARITIES.find(candidate => hours <= telemetryBucketHours(candidate) * AUTO_BUCKET_TARGET)
       ?? `${Math.ceil(hours / (24 * AUTO_BUCKET_TARGET))}d`;
   return { start: telemetryHourKey(start), end: telemetryHourKey(end), bucket };

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { dashboardBucketFrames } from '../../src/components/charts/dashboard-time';
+import { dashboardFixedBucketFrames } from '../../src/components/charts/dashboard-time';
 import { OutcomeToastProvider } from '../../src/components/ui/outcome-toast';
 import { createUsageOverviewLoader } from '../../src/components/usage/data';
 import { i18n } from '../../src/i18n';
@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 const loadedAt = Date.UTC(2026, 7, 5, 12);
-const bucket = dashboardBucketFrames('today', loadedAt).at(-2)!.key;
+const bucket = dashboardFixedBucketFrames('today', loadedAt).at(-2)!.key;
 const usageRecord = { bucket, group: 'gpt-5', requests: 1, metrics: { input_tokens: '10' as const }, cost: null };
 const loaderData = {
   loadOverview: createUsageOverviewLoader(),

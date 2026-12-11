@@ -7,12 +7,12 @@ import { copilotPipelines } from '../src/pipelines/index.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
 import { directFetcher } from '@floway-dev/http';
 import { getHeader, isStream, type Pipeline, type Result, type Stream } from '@floway-dev/pipeline';
-import { createInMemoryImageProcessor } from '@floway-dev/platform';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import {
   assertEquals,
   assertRejects,
+  createInMemoryImageProcessor,
   jsonResponse,
   runPipeline,
   sseResponse,

@@ -5,7 +5,7 @@ import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
 import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '../../../../src/runtime/bindings.ts';
 import { installDumpStubs, type DumpStubHandle } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import { createInMemoryImageProcessor } from '@floway-dev/platform';
+import { createInMemoryImageProcessor } from '@floway-dev/test-utils';
 import {
   OPTIONAL_FLAG_IDS,
   upstreamRegistry,

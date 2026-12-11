@@ -45,8 +45,3 @@ export const toOpenAIResponsesInputItem = (item: OpenAIResponsesOutputItemEx): C
   }
   return asInputItem(historyItem);
 };
-
-export const toOpenAIResponsesInputItems = (output: readonly OpenAIResponsesOutputItemEx[]): CanonicalOpenAIResponsesInputItem[] => output.flatMap(item => {
-  const input = toOpenAIResponsesInputItem(item);
-  return input === null ? [] : [input];
-});

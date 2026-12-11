@@ -9,7 +9,8 @@ import type { ApiKey } from '../src/repo/types.ts';
 import { runScheduledMaintenance } from '../src/scheduled.ts';
 import { createSqliteTestDb } from './repo/test-sqlite.ts';
 import { setupAppTest } from './test-utils/app.ts';
-import { initFileStore, initImageCacheStore, MemoryFileStore } from '@floway-dev/platform';
+import { initFileStore, initImageCacheStore } from '@floway-dev/platform';
+import { MemoryFileStore } from '@floway-dev/test-utils';
 
 afterEach(() => {
   vi.restoreAllMocks();

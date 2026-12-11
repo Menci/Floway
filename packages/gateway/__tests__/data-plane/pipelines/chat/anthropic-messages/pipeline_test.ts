@@ -15,7 +15,7 @@ import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane
 import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
-import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
+import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import {
