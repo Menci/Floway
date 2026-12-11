@@ -1,19 +1,17 @@
 import {
-  carryResources,
   defineStep,
   err,
   isStream,
-  ok,
   required,
   transformStream,
-  type Result,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
+  operationOk,
   PROTOCOL_OPS,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
+  type ProtocolResponse,
   type ProtocolStreamEvent,
   type ProtocolStreamOp,
 } from '@floway-dev/upstream';
@@ -40,17 +38,19 @@ export const createEnforceStreamCompletenessStage = <Op extends ProtocolStreamOp
     name: stageName,
     response: {
       needs: {
-        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
+        response: required<ProtocolOperationResult<Op>>(),
       },
       provides: {
-        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
+        response: required<ProtocolOperationResult<Op>>(),
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      if (!res.response.ok || !isStream(res.response.value)) return res;
+      if (!res.response.ok) return res;
+      const { head, value } = res.response.value;
+      if (!isStream(value)) return res;
 
-      const stream = res.response.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
+      const stream = value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
       const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
         const tracker = options.createTracker();
         try {
@@ -83,7 +83,7 @@ export const createEnforceStreamCompletenessStage = <Op extends ProtocolStreamOp
 
       return {
         ...res,
-        response: carryResources(ok(wrappedStream as ProtocolResponse<Op>), wrappedStream),
+        response: operationOk(head, wrappedStream as ProtocolResponse<Op>),
       };
     },
   });

@@ -1,18 +1,11 @@
-import { toInternalDebugError } from '../../../../shared/internal-error.ts';
-import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import {
-  jsonErrorHttpResponse,
   protocolErrorResponse,
   renderOperationErrorResponse,
-  type InboundHttpResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
-import type { Result } from '@floway-dev/pipeline';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
   OperationError,
   OperationErrorResponse,
 } from '@floway-dev/upstream';
@@ -58,13 +51,9 @@ export const openaiChatCompletionsRoutingUnavailableError = (
     code: 'responses_item_routing_unavailable',
   });
 
-export const openaiChatCompletionsPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(502, openaiInternalErrorPayload(toInternalDebugError(error)));
-
 export const renderOpenAIChatCompletionsError = (
-  headResult: Result<HttpResponseHead, HttpTransportFailure>,
   error: OperationError<unknown>,
-): RenderedHttpError => renderOperationErrorResponse(headResult, error, {
+): RenderedHttpError => renderOperationErrorResponse(error, {
   wrapNonJson: (text, status) => ({
     error: {
       message: text.trim() || `Upstream returned HTTP ${status}.`,

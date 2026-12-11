@@ -25,7 +25,7 @@ const isImageUrlPart = (part: unknown): part is OpenAIChatCompletionsImagePart =
 export const compressChatCompletionsInlineImages = async (
   payload: OpenAIChatCompletionsPayloadEx,
   upstreamModelId: string,
-  imageProcessor?: ImageProcessor,
+  imageProcessor: ImageProcessor,
 ): Promise<OpenAIChatCompletionsPayloadEx> => {
   const targets: OpenAIChatCompletionsImagePart[] = [];
   for (const message of payload.messages) {

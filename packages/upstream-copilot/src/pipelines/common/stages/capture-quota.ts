@@ -12,8 +12,8 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type {
-  HttpResponseHead,
   HttpTransportFailure,
+  OutboundHttpFramedResponse,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -57,14 +57,14 @@ export const copilotCaptureQuotaStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const head = res['outbound.http.head'];
-    if (head.ok) {
-      detachCopilotQuotaCapture(req.upstream.id, head.value.headers, scope);
+    const framed = res['outbound.http.framed'];
+    if (framed.ok) {
+      detachCopilotQuotaCapture(req.upstream.id, framed.value.head.headers, scope);
     }
     return res;
   },

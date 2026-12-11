@@ -1,4 +1,8 @@
-import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
+import {
+  jsonErrorHttpResponse,
+  type GatewayServices,
+  type InboundHttpResponseValue,
+} from '../../../common/index.ts';
 import { parseAnthropicMessagesHttpBody } from '../lib/parse-http.ts';
 import {
   defineStep,
@@ -7,8 +11,7 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
-import type { HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/common';
-import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 export const parseAnthropicMessagesHttpStage = defineStep({
   name: 'gateway:anthropic-messages:parse-http',
@@ -30,8 +33,7 @@ export const parseAnthropicMessagesHttpStage = defineStep({
     },
   },
   shortCircuit: {
-    'inbound.http.head': required<HttpResponseHead>(),
-    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+    'inbound.http.response': required<InboundHttpResponseValue>(),
   },
   execute: async (req, scope) => {
     const {

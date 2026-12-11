@@ -15,8 +15,6 @@ import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-message
 import {
   formatBufferedBodySnippet,
   PROTOCOL_OPS,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationError,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -80,7 +78,6 @@ export const claudeCodeObserveTerminalSentinelStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       response: required<Result<unknown, OperationError<AnthropicErrorBody>>>(),
     },
   },
@@ -88,10 +85,10 @@ export const claudeCodeObserveTerminalSentinelStage = defineStep({
     const res = await scope.next(req);
     if (
       !res.response.ok
-      && res['outbound.http.head'].ok
-      && (res['outbound.http.head'].value.status === 400 || res['outbound.http.head'].value.status === 403)
+      && (res.response.error.kind === 'protocol' || res.response.error.kind === 'raw')
+      && (res.response.error.head.status === 400 || res.response.error.head.status === 403)
     ) {
-      const status = res['outbound.http.head'].value.status;
+      const status = res.response.error.head.status;
       const bodyText = extractErrorBodyText(res.response.error);
       const sentinel = bodyText === null ? null : detectClaudeCodeTerminalSentinel(status, bodyText);
       if (sentinel !== null) {

@@ -28,6 +28,7 @@ import {
   createHostScope,
   createStream,
   headersFromWebHeaders,
+  headersToPlainEntries,
   ok,
   type CompiledPipeline,
   type Result,
@@ -65,7 +66,8 @@ const toOwnedUint8Array = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
 };
 
 // Protocol-agnostic WebSocket host: one upgrade maps to one `host.run(...)`
-// call with `inbound.ws.messages` in both directions.
+// call returning handshake headers and the outbound message stream on
+// `inbound.ws.response`.
 export const servePipelineWebSocket = async (
   c: AuthedContext,
   options: {
@@ -74,15 +76,10 @@ export const servePipelineWebSocket = async (
       InboundWebSocketResponse,
       GatewayWebSocketServices
     >;
-    readonly upgradeHeaders?: readonly (readonly [string, string])[];
   },
 ): Promise<Response> => {
   if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') {
     return Response.json({ error: 'Expected Upgrade: websocket' }, { status: 426 });
-  }
-
-  for (const [name, value] of options.upgradeHeaders ?? []) {
-    c.header(name, value);
   }
 
   const authenticatedRawKey = apiKeyFromContext(c).key;
@@ -146,8 +143,6 @@ export const servePipelineWebSocket = async (
   };
 
   const wsServices: GatewayWebSocketServices = {
-    bindings,
-    runtimeLocation,
     reauthenticate: async (): Promise<GatewayAuth | null> => {
       const resolved = await resolveAuthenticatedApiKey(bindings.repo, authenticatedRawKey);
       if (resolved === null) return null;
@@ -158,8 +153,8 @@ export const servePipelineWebSocket = async (
         randomizeUpstreams: resolved.apiKey.randomizeUpstreams,
       };
     },
-    createTurnDump: (auth, requestBytes, startedAt) => (
-      auth.apiKey.dumpRetentionSeconds === null
+    createTurnServices: ({ auth, requestBytes, startedAt }) => {
+      const dump = auth.apiKey.dumpRetentionSeconds === null
         ? null
         : new DumpAccumulator(
             auth.apiKey,
@@ -178,15 +173,15 @@ export const servePipelineWebSocket = async (
               dumpStore: bindings.dumpStore,
               dumpBroker: bindings.dumpBroker,
             },
-          )
-    ),
-    createTurnServices: ({ auth, startedAt, dump }) => createGatewayServices({
-      auth,
-      startedAt,
-      runtimeLocation,
-      bindings,
-      dump,
-    }),
+          );
+      return createGatewayServices({
+        auth,
+        startedAt,
+        runtimeLocation,
+        bindings,
+        dump,
+      });
+    },
   };
 
   const host = createHostScope({
@@ -213,11 +208,27 @@ export const servePipelineWebSocket = async (
     wsServices,
   );
 
+  let wsResponse: InboundWebSocketResponse;
+  try {
+    wsResponse = await wsCall;
+  } catch (error) {
+    closeConnection();
+    host.cancel(wsCall);
+    host.close();
+    sessionClosedResolve();
+    throw error;
+  }
+
+  const { headers: upgradeHeaders, messages: outboundMessages } = wsResponse['inbound.ws.response'];
+  const plainUpgradeHeaders = headersToPlainEntries(upgradeHeaders);
+  for (const [name, value] of plainUpgradeHeaders) {
+    c.header(name, value);
+  }
+
   const outboundPump = (async () => {
     let outReader: StreamReader<WebSocketMessage, never> | null = null;
     try {
-      const res = await wsCall;
-      outReader = host.open(res['inbound.ws.messages']);
+      outReader = host.open(outboundMessages);
 
       for await (const item of outReader) {
         if (closed || !item.ok) break;
@@ -291,8 +302,8 @@ export const servePipelineWebSocket = async (
 
   return new Response(null, {
     status: 101,
-    ...(options.upgradeHeaders !== undefined && options.upgradeHeaders.length > 0
-      ? { headers: new Headers(options.upgradeHeaders.map(([name, value]) => [name, value] as [string, string])) }
+    ...(plainUpgradeHeaders.length > 0
+      ? { headers: new Headers(plainUpgradeHeaders) }
       : {}),
     webSocket: client,
   } as ResponseInit & { readonly webSocket: WebSocket });

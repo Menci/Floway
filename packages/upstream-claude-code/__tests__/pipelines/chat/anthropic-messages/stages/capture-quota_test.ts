@@ -22,8 +22,8 @@ import {
 import {
   toUpstreamSnapshot,
   upstreamSpace,
-  type HttpResponseHead,
   type HttpTransportFailure,
+  type OutboundHttpFramedResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -66,7 +66,7 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
   version: 1,
 });
 
-const makeQuotaPipeline = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
+const makeQuotaPipeline = (framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>) =>
   compose({
     name: 'test:claude-code-capture-quota',
     spaces: [upstreamSpace],
@@ -74,13 +74,13 @@ const makeQuotaPipeline = (head: Result<HttpResponseHead, HttpTransportFailure>)
       upstream: required,
       model: required,
     },
-    response: { 'outbound.http.head': required },
+    response: { 'outbound.http.framed': required },
     stages: [
       claudeCodeCaptureQuotaStage,
       defineTerminal({
-        name: 'test:emit-head',
-        response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
-        execute: async () => ({ 'outbound.http.head': head }),
+        name: 'test:emit-framed',
+        response: { 'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>() },
+        execute: async () => ({ 'outbound.http.framed': framed }),
       }),
     ],
   });
@@ -113,11 +113,15 @@ describe('claudeCodeCaptureQuotaStage', () => {
 
     const res = await runPipeline(
       makeQuotaPipeline(ok({
-        status: 200,
-        headers: [
-          ['anthropic-ratelimit-unified-status', 'allowed'],
-          ['anthropic-ratelimit-unified-5h-utilization', '0.25'],
-        ] as HttpHeaders,
+        kind: 'ok',
+        head: {
+          status: 200,
+          headers: [
+            ['anthropic-ratelimit-unified-status', 'allowed'],
+            ['anthropic-ratelimit-unified-5h-utilization', '0.25'],
+          ] as HttpHeaders,
+        },
+        body: { kind: 'none' },
       })),
       {
         upstream: toUpstreamSnapshot(currentRecord),
@@ -132,13 +136,21 @@ describe('claudeCodeCaptureQuotaStage', () => {
   });
 
   test('skips detach on headerless 200, 401/500 responses, and transport failures', async () => {
-    for (const head of [
-      ok({ status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders }),
-      ok({ status: 401, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders }),
-      err({ kind: 'transport' as const, error: new Error('reset') }),
+    for (const framed of [
+      ok<OutboundHttpFramedResponse>({
+        kind: 'ok',
+        head: { status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders },
+        body: { kind: 'none' },
+      }),
+      ok<OutboundHttpFramedResponse>({
+        kind: 'error-body',
+        head: { status: 401, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders },
+        body: { kind: 'none' },
+      }),
+      err<HttpTransportFailure>({ kind: 'transport' as const, error: new Error('reset') }),
     ]) {
       const res = await runPipeline(
-        makeQuotaPipeline(head),
+        makeQuotaPipeline(framed),
         {
           upstream: toUpstreamSnapshot(currentRecord),
           model: sonnetModel,
@@ -156,8 +168,12 @@ describe('claudeCodeCaptureQuotaStage', () => {
 
     const res = await runPipeline(
       makeQuotaPipeline(ok({
-        status: 200,
-        headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders,
+        kind: 'ok',
+        head: {
+          status: 200,
+          headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders,
+        },
+        body: { kind: 'none' },
       })),
       {
         upstream: toUpstreamSnapshot(currentRecord),

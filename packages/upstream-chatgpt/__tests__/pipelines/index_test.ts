@@ -181,8 +181,8 @@ const runOp = async <Op extends ChatGPTOp>(
     }),
     {
       onResponse: async (res, host) => {
-        if (res.response.ok && isStream(res.response.value)) {
-          for await (const item of host.open(res.response.value)) {
+        if (res.response.ok && isStream(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (!item.ok) throw new Error(`Stream failed: ${JSON.stringify(item.error)}`);
             events.push(item.value as OpenAIResponsesStreamEventEx);
           }
@@ -250,13 +250,12 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       payload: { input: [], stream: true },
     });
     expect(response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(503);
-    }
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
       expect(response.response.error.kind).toBe('protocol');
+      if (response.response.error.kind === 'protocol') {
+        expect(response.response.error.head.status).toBe(503);
+      }
     }
   });
 
@@ -273,11 +272,10 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       payload: { input: [], stream: true },
     });
     expect(inactive.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(inactive.response['outbound.http.head'].ok).toBe(true);
-    if (inactive.response['outbound.http.head'].ok) {
-      expect(inactive.response['outbound.http.head'].value.status).toBe(503);
-    }
     expect(inactive.response.response.ok).toBe(false);
+    if (!inactive.response.response.ok && inactive.response.response.error.kind === 'protocol') {
+      expect(inactive.response.response.error.head.status).toBe(503);
+    }
 
     seedAccount({
       refresh_token: null,
@@ -288,11 +286,10 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       payload: { input: [] },
     });
     expect(expiredAccessOnly.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(expiredAccessOnly.response['outbound.http.head'].ok).toBe(true);
-    if (expiredAccessOnly.response['outbound.http.head'].ok) {
-      expect(expiredAccessOnly.response['outbound.http.head'].value.status).toBe(503);
-    }
     expect(expiredAccessOnly.response.response.ok).toBe(false);
+    if (!expiredAccessOnly.response.response.ok && expiredAccessOnly.response.response.error.kind === 'protocol') {
+      expect(expiredAccessOnly.response.response.error.head.status).toBe(503);
+    }
   });
 
   test('reads session_id hint header into canonical session-id without leaking underscore header onto the wire', async () => {
@@ -408,9 +405,8 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     });
 
     expect(response.response.ok).toBe(true);
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(getHeader(response['outbound.http.head'].value.headers, CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
+    if (response.response.ok) {
+      expect(getHeader(response.response.value.head.headers, CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
     }
     expect(events[2]).toMatchObject({
       type: 'response.completed',
@@ -602,11 +598,10 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       model,
       payload: { input: [], stream: true },
     });
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(429);
-    }
     expect(response.response.ok).toBe(false);
+    if (!response.response.ok && (response.response.error.kind === 'protocol' || response.response.error.kind === 'raw')) {
+      expect(response.response.error.head.status).toBe(429);
+    }
     const stored = readQuotaEntry();
     expect(stored?.premium.data.ratelimited_until).toBe(
       new Date(Date.parse(stored!.premium.data.observed_at) + 3600 * 1000).toISOString(),
@@ -628,12 +623,9 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     });
 
     expect(response.response.ok).toBe(true);
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(200);
-    }
     if (response.response.ok) {
-      expect(response.response.value).toEqual({
+      expect(response.response.value.head.status).toBe(200);
+      expect(response.response.value.value).toEqual({
         kind: 'json',
         value: { encrypted_output: null, output: 'Search result', results: [] },
       });
@@ -745,13 +737,12 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     });
 
     expect(response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(403);
-    }
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
       expect(response.response.error.kind).toBe('protocol');
+      if (response.response.error.kind === 'protocol') {
+        expect(response.response.error.head.status).toBe(403);
+      }
     }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]![0])).toContain('/oauth/token');

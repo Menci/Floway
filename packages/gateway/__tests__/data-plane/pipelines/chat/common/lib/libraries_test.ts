@@ -46,7 +46,7 @@ import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesPayloadEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type { OperationStreamError } from '@floway-dev/upstream';
+import { operationOk, type OperationStreamError } from '@floway-dev/upstream';
 
 describe('chat/common domain libraries', () => {
   it('affinity codec wraps/unwraps blobs and selectAffinityCandidates orders preferred -> compatible -> degrading', async () => {
@@ -299,8 +299,7 @@ describe('chat/common domain libraries', () => {
 
     const okCount = reshapeTranslatedCountTokens(
       {
-        'outbound.http.head': ok({ status: 200, headers: [['x-req', '1']] }),
-        response: ok({ totalTokens: 123 }),
+        response: operationOk({ status: 200, headers: [['x-req', '1']] }, { totalTokens: 123 }),
       },
       {
         targetApi: 'geminiGenerateContent',
@@ -311,15 +310,13 @@ describe('chat/common domain libraries', () => {
       },
     );
     expect(okCount).toEqual({
-      'outbound.http.head': ok({ status: 200, headers: [['x-req', '1']] }),
-      response: ok({ input_tokens: 123 }),
+      response: operationOk({ status: 200, headers: [['x-req', '1']] }, { input_tokens: 123 }),
       upstreamTranslation: { targetApi: 'geminiGenerateContent' },
     });
 
     const badCount = reshapeTranslatedCountTokens(
       {
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: ok({ totalTokens: 'oops' }),
+        response: operationOk({ status: 200, headers: [] }, { totalTokens: 'oops' }),
       },
       {
         targetApi: 'geminiGenerateContent',
@@ -329,10 +326,10 @@ describe('chat/common domain libraries', () => {
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(badCount['outbound.http.head']).toEqual(ok({ status: 502, headers: [] }));
     expect(badCount.upstreamTranslation).toEqual({ targetApi: 'geminiGenerateContent' });
     expect(badCount.response.ok).toBe(false);
     if (!badCount.response.ok && badCount.response.error.kind === 'protocol') {
+      expect(badCount.response.error.head).toEqual({ status: 502, headers: [] });
       expect(badCount.response.error.error).toEqual({
         type: 'error',
         error: { type: 'api_error', message: 'Invalid upstream token counting response.' },
@@ -343,8 +340,11 @@ describe('chat/common domain libraries', () => {
 
     const translatedErr = reshapeTranslatedCountTokens(
       {
-        'outbound.http.head': ok({ status: 400, headers: [['x-err', '1']] }),
-        response: err({ kind: 'protocol', error: { error: { message: 'bad' } } }),
+        response: err({
+          kind: 'protocol',
+          head: { status: 400, headers: [['x-err', '1']] },
+          error: { error: { message: 'bad' } },
+        }),
       },
       {
         targetApi: 'geminiGenerateContent',
@@ -360,9 +360,9 @@ describe('chat/common domain libraries', () => {
         encodeCount: count => ({ input_tokens: count }),
       },
     );
-    expect(translatedErr['outbound.http.head']).toEqual(ok({ status: 400, headers: [['x-err', '1']] }));
     expect(translatedErr.response).toEqual(err({
       kind: 'protocol',
+      head: { status: 400, headers: [['x-err', '1']] },
       error: { type: 'error', error: { message: 'translated-bad' } },
     }));
     expect(translatedErr.upstreamTranslation?.targetApi).toBe('geminiGenerateContent');
@@ -371,7 +371,6 @@ describe('chat/common domain libraries', () => {
     const transportCause = new Error('socket hangup');
     const transportPassthrough = reshapeTranslatedCountTokens(
       {
-        'outbound.http.head': err({ kind: 'transport', error: transportCause }),
         response: err({ kind: 'transport', error: transportCause }),
       },
       {
@@ -385,7 +384,6 @@ describe('chat/common domain libraries', () => {
       },
     );
     expect(transportPassthrough).toEqual({
-      'outbound.http.head': err({ kind: 'transport', error: transportCause }),
       response: err({ kind: 'transport', error: transportCause }),
       upstreamTranslation: { targetApi: 'geminiGenerateContent' },
     });

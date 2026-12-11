@@ -26,7 +26,7 @@ type CompressibleImagePart = OpenAIResponsesInputImage & { image_url: string; [c
 export const compressResponsesInlineImages = async (
   input: CanonicalOpenAIResponsesInputItem[],
   upstreamModelId: string,
-  imageProcessor?: ImageProcessor,
+  imageProcessor: ImageProcessor,
 ): Promise<CanonicalOpenAIResponsesInputItem[]> => {
   const targets: Array<{ part: CompressibleImagePart; imageUrl: string }> = [];
   for (const item of input) {
@@ -92,7 +92,7 @@ export const compressResponsesInlineImages = async (
 export const compressResponsesPayload = async (
   payload: CanonicalOpenAIResponsesPayload,
   upstreamModelId: string,
-  imageProcessor?: ImageProcessor,
+  imageProcessor: ImageProcessor,
 ): Promise<CanonicalOpenAIResponsesPayload> => {
   const compressedInput = await compressResponsesInlineImages(
     payload.input,

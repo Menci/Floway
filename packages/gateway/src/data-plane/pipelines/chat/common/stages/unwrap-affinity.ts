@@ -8,19 +8,15 @@ import {
   defineStep,
   required,
   service,
-  type Result,
   type Scope,
 } from '@floway-dev/pipeline';
 import {
   PROTOCOL_OPS,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationErrorResponse,
-  type ProtocolOp,
-  type ProtocolOperationError,
-  type ProtocolOpMap,
   type ProtocolError,
-  type ProtocolResponse,
+  type ProtocolOp,
+  type ProtocolOperationResult,
+  type ProtocolOpMap,
 } from '@floway-dev/upstream';
 
 // Decodes client-carried opaque affinity blobs once per request, attaches
@@ -56,8 +52,7 @@ export const createUnwrapAffinityStage = <Op extends ProtocolOp>(
       },
     },
     shortCircuit: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
+      response: required<ProtocolOperationResult<Op>>(),
     },
     execute: async (req, scope) => {
       const unwrapped = await options.unwrap(req.payload, scope);

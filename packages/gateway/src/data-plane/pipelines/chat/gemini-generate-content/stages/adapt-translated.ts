@@ -3,7 +3,6 @@ import {
   shapeGeminiTranslatedPayload,
 } from '../lib/shape.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
@@ -17,11 +16,11 @@ import {
   type GeminiGenerateContentPayloadEx,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type {
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
-  OperationStreamError,
+import {
+  operationOk,
+  type OperationStreamError,
+  type ProtocolOperationResult,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
@@ -81,10 +80,10 @@ export const adaptGeminiGenerateContentTranslatedStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
+      response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
+      response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
     },
   },
   execute: async (req, scope) => {
@@ -101,10 +100,11 @@ export const adaptGeminiGenerateContentTranslatedStage = defineStep({
       return res;
     }
 
-    const suppressed = suppressThoughtPartsStream(scope, res.response.value);
+    const { head, value } = res.response.value;
+    const suppressed = suppressThoughtPartsStream(scope, value);
     return {
       ...res,
-      response: carryResources(ok(suppressed), suppressed),
+      response: operationOk(head, suppressed),
     };
   },
 });

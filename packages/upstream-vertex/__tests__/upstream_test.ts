@@ -18,11 +18,9 @@ import {
   err,
   getHeader,
   isSecret,
-  ok,
   optional,
   required,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
@@ -35,20 +33,19 @@ import {
 } from '@floway-dev/test-utils';
 import {
   hasFlag,
-  protocolOpSpaces,
-  toUpstreamSnapshot,
+  operationOk,
   OPERATION_RESPONSE,
+  protocolOpSpaces,
+  rawErrorResponse,
+  toUpstreamSnapshot,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpCapture,
   type HttpCaptureRequest,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type ProtocolOperationResult,
+  type ProtocolOpMap,
   type UpstreamModel,
   type UpstreamModelConfig,
-  type ProtocolOpMap,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -145,10 +142,10 @@ describe('vertexUpstreamRegistration', () => {
       services(fetcher),
       {
         onResponse: async (res, host) => {
-          expect(res['outbound.http.head'].ok).toBe(true);
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          expect(res.response.value.head.status).toBe(200);
+          for await (const item of host.open(res.response.value.value)) {
             expect(item.ok).toBe(true);
             if (item.ok && 'candidates' in item.value) {
               const part = item.value.candidates?.[0]?.content?.parts?.[0];
@@ -185,7 +182,7 @@ describe('vertexUpstreamRegistration', () => {
         services(fetcher),
         {
           onResponse: async (res, scope) => {
-            if (res.response.ok) scope.discard(res.response.value);
+            if (res.response.ok) scope.discard(res.response.value.value);
           },
         },
       );
@@ -203,13 +200,10 @@ describe('vertexUpstreamRegistration', () => {
       services(fetcher),
     );
 
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(200);
-    }
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
-      expect(response.response.value).toEqual({ totalTokens: 7 });
+      expect(response.response.value.head.status).toBe(200);
+      expect(response.response.value.value).toEqual({ totalTokens: 7 });
     }
     expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-2.5-pro:countTokens');
     expect(JSON.parse(api[0]!.body)).toEqual({
@@ -246,7 +240,7 @@ describe('vertexUpstreamRegistration', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             expect(item.ok).toBe(true);
             if (item.ok) eventTypes.push(item.value.type);
           }
@@ -280,13 +274,10 @@ describe('vertexUpstreamRegistration', () => {
       services(fetcher),
     );
 
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(200);
-    }
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
-      expect(response.response.value).toEqual({ input_tokens: 3 });
+      expect(response.response.value.head.status).toBe(200);
+      expect(response.response.value.value).toEqual({ input_tokens: 3 });
     }
     expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/anthropic/models/count-tokens:rawPredict');
     expect(api[0]!.headers.get('anthropic-beta')).toBe('context-1m-2025-08-07,interleaved-thinking-2025-05-14');
@@ -350,7 +341,7 @@ describe('vertexUpstreamRegistration', () => {
           onResponse: async (res, host) => {
             expect(res.response.ok).toBe(true);
             if (!res.response.ok) return;
-            for await (const item of host.open(res.response.value)) {
+            for await (const item of host.open(res.response.value.value)) {
               expect(item.ok).toBe(true);
               if (item.ok && 'choices' in item.value && item.value.choices[0]?.delta.content) {
                 deltas.push(item.value.choices[0].delta.content);
@@ -498,13 +489,10 @@ describe('vertexUpstreamRegistration', () => {
       services(fetcher),
     );
 
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(200);
-    }
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
-      expect(response.response.value).toEqual({ totalTokens: 7 });
+      expect(response.response.value.head.status).toBe(200);
+      expect(response.response.value.value).toEqual({ totalTokens: 7 });
     }
     expect(token).toHaveLength(1);
     expect(api.map(request => request.headers.get('authorization'))).toEqual([
@@ -537,24 +525,21 @@ describe('vertexUpstreamRegistration', () => {
             'outbound.http.headers': required<HttpHeaders>(),
           },
           response: {
-            response: required<Result<ProtocolResponse<'geminiGenerateContentCountTokens'>, ProtocolOperationError<'geminiGenerateContentCountTokens'>>>(),
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+            response: required<ProtocolOperationResult<'geminiGenerateContentCountTokens'>>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async (_childReq, childScope) => {
             childSignals.push(childScope.signal);
             if (childSignals.length === 1) {
               return {
-                response: err({ kind: 'raw' as const, body: { kind: 'text' as const, text: 'unauthorized' } }),
-                'outbound.http.head': ok({ status: 401, headers: [] }),
+                ...rawErrorResponse({ status: 401, headers: [] }, { kind: 'text', text: 'unauthorized' }),
                 'outbound.http.dialStartedAt': 10,
               };
             }
             // Attempt 1's child scope must already be cancelled via scope.cancel(firstCall).
             expect(childSignals[0]!.aborted).toBe(true);
             return {
-              response: ok({ totalTokens: 7 }),
-              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: operationOk({ status: 200, headers: [] }, { totalTokens: 7 }),
               'outbound.http.dialStartedAt': 20,
             };
           },
@@ -573,8 +558,7 @@ describe('vertexUpstreamRegistration', () => {
 
     expect(childSignals).toHaveLength(2);
     expect(token).toHaveLength(1);
-    expect(response['outbound.http.head'].ok).toBe(true);
-    expect(response.response).toEqual(ok({ totalTokens: 7 }));
+    expect(response.response).toEqual(operationOk({ status: 200, headers: [] }, { totalTokens: 7 }));
     expect(response['outbound.http.dialStartedAt']).toBe(20);
   });
 
@@ -587,11 +571,12 @@ describe('vertexUpstreamRegistration', () => {
       { upstream: snapshot(), model: model('gemini-2.5-pro'), payload: GEMINI_BODY },
       services(fetcher),
     );
-    expect(first.response['outbound.http.head'].ok).toBe(true);
-    if (first.response['outbound.http.head'].ok) {
-      expect(first.response['outbound.http.head'].value.status).toBe(401);
-    }
     expect(first.response.response.ok).toBe(false);
+    if (!first.response.response.ok && (first.response.response.error.kind === 'protocol' || first.response.response.error.kind === 'raw')) {
+      expect(first.response.response.error.head.status).toBe(401);
+    } else {
+      throw new Error('Expected 401 protocol or raw error');
+    }
     expect(token).toHaveLength(1);
     expect(api).toHaveLength(1);
     expect((runtimeRepo.getState() as VertexUpstreamState).accessToken).toBeNull();
@@ -617,23 +602,20 @@ describe('vertexUpstreamRegistration', () => {
       { upstream: doubleReject.snapshot(), model: doubleReject.model('gemini-2.5-pro'), payload: GEMINI_BODY },
       doubleReject.services(doubleNet.fetcher),
     );
-    expect(res.response['outbound.http.head'].ok).toBe(true);
-    if (res.response['outbound.http.head'].ok) {
-      expect(res.response['outbound.http.head'].value.status).toBe(401);
-    }
     expect(res.response.response.ok).toBe(false);
     if (!res.response.response.ok) {
-      expect(res.response.response.error).toEqual({
-        kind: 'raw',
-        body: { kind: 'json', value: { error: 'still-401' } },
-      });
+      expect(res.response.response.error.kind).toBe('raw');
+      if (res.response.response.error.kind === 'raw') {
+        expect(res.response.response.error.head.status).toBe(401);
+        expect(res.response.response.error.body).toEqual({ kind: 'json', value: { error: 'still-401' } });
+      }
     }
     expect(doubleNet.token).toHaveLength(1);
     expect(doubleNet.api).toHaveLength(2);
     expect((doubleReject.runtimeRepo.getState() as VertexUpstreamState).accessToken).toBeNull();
   });
 
-  test('OAuth HTTP non-2xx error returns raw OperationError with parsed body and outbound head and never enters capture', async () => {
+  test('OAuth HTTP non-2xx error returns raw OperationError with parsed body and head and never enters capture', async () => {
     const { model, snapshot, services } = setup();
     const oauthErrorBody = {
       error: 'invalid_grant',
@@ -670,17 +652,14 @@ describe('vertexUpstreamRegistration', () => {
     expect(api).toHaveLength(0);
     expect(captured).toHaveLength(0);
     expect(response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(403);
-      expect(getHeader(response['outbound.http.head'].value.headers, 'x-google-trace')).toBe('sts-trace-42');
-    }
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
-      expect(response.response.error).toEqual({
-        kind: 'raw',
-        body: { kind: 'json', value: oauthErrorBody },
-      });
+      expect(response.response.error.kind).toBe('raw');
+      if (response.response.error.kind === 'raw') {
+        expect(response.response.error.head.status).toBe(403);
+        expect(getHeader(response.response.error.head.headers, 'x-google-trace')).toBe('sts-trace-42');
+        expect(response.response.error.body).toEqual({ kind: 'json', value: oauthErrorBody });
+      }
     }
   });
 
@@ -693,7 +672,6 @@ describe('vertexUpstreamRegistration', () => {
       transportSetup.services(async () => { throw transportErr; }),
     );
     expect(transportRes.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(transportRes.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: transportErr }));
     expect(transportRes.response.response).toEqual(err({ kind: 'transport', error: transportErr }));
 
     const configSetup = setup();
@@ -715,7 +693,6 @@ describe('vertexUpstreamRegistration', () => {
       { signal: controller.signal },
     );
     expect(abortRes.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(abortRes.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
     expect(abortRes.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
 
     const badJsonSetup = setup();
@@ -811,7 +788,6 @@ describe('vertexUpstreamRegistration', () => {
 
     const resultA = await callA;
     expect(resultA.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(resultA.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
     expect(resultA.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
     const resultB = await callB;
     expect(resultB.response.response.ok).toBe(true);
@@ -852,7 +828,6 @@ describe('vertexUpstreamRegistration', () => {
     expect(api).toHaveLength(1);
     expect(token).toHaveLength(0);
     expect(response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
     expect(response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
   });
 
@@ -880,17 +855,14 @@ describe('vertexUpstreamRegistration', () => {
     expect(token).toHaveLength(1);
     expect((runtimeRepo.getState() as VertexUpstreamState).accessToken).toBeNull();
     expect(response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(response['outbound.http.head'].ok).toBe(true);
-    if (response['outbound.http.head'].ok) {
-      expect(response['outbound.http.head'].value.status).toBe(503);
-      expect(getHeader(response['outbound.http.head'].value.headers, 'retry-after')).toBe('15');
-    }
     expect(response.response.ok).toBe(false);
     if (!response.response.ok) {
-      expect(response.response.error).toEqual({
-        kind: 'raw',
-        body: { kind: 'json', value: oauthOutageBody },
-      });
+      expect(response.response.error.kind).toBe('raw');
+      if (response.response.error.kind === 'raw') {
+        expect(response.response.error.head.status).toBe(503);
+        expect(getHeader(response.response.error.head.headers, 'retry-after')).toBe('15');
+        expect(response.response.error.body).toEqual({ kind: 'json', value: oauthOutageBody });
+      }
     }
   });
 
@@ -922,16 +894,18 @@ describe('vertexUpstreamRegistration', () => {
     expect(token).toHaveLength(0);
     expect(api).toHaveLength(2);
     expect((runtimeRepo.getState() as VertexUpstreamState).accessToken?.token).toBe('ya29.valid-cached');
-    expect(first.response['outbound.http.head'].ok).toBe(true);
-    if (first.response['outbound.http.head'].ok) {
-      expect(first.response['outbound.http.head'].value.status).toBe(403);
-    }
     expect(first.response.response.ok).toBe(false);
-    expect(second.response['outbound.http.head'].ok).toBe(true);
-    if (second.response['outbound.http.head'].ok) {
-      expect(second.response['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(second.response['outbound.http.head'].value.headers, 'retry-after')).toBe('30');
+    if (!first.response.response.ok && first.response.response.error.kind === 'raw') {
+      expect(first.response.response.error.head.status).toBe(403);
+    } else {
+      throw new Error('Expected 403 raw error');
     }
     expect(second.response.response.ok).toBe(false);
+    if (!second.response.response.ok && second.response.response.error.kind === 'raw') {
+      expect(second.response.response.error.head.status).toBe(429);
+      expect(getHeader(second.response.response.error.head.headers, 'retry-after')).toBe('30');
+    } else {
+      throw new Error('Expected 429 raw error');
+    }
   });
 });

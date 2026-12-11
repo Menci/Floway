@@ -14,9 +14,9 @@ import {
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
-import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
@@ -24,7 +24,6 @@ import {
   withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import {
-  carryResources,
   compose,
   createHostScope,
   createStream,
@@ -43,7 +42,6 @@ import {
 import {
   serializeSseFrame,
   type HttpRequestBody,
-  type SseReadableFrame,
 } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
@@ -52,14 +50,14 @@ import type {
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
   createDecodeProtocolResponseStage,
+  operationOk,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type HttpResponseBody,
-  type HttpResponseHead,
   type HttpTransportFailure,
+  type OutboundHttpFramedResponse,
   type UpstreamModel,
   type ProtocolOpMap,
   type UpstreamPipeline,
@@ -133,7 +131,6 @@ const makeStandardUpstreamTerminal = <
   },
   response: {
     response: required<OperationResponse<Op>['response']>(),
-    'outbound.http.head': required<OperationResponse<Op>['outbound.http.head']>(),
     'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => await handler(req, scope),
@@ -203,7 +200,6 @@ const upstreamStagePipelines = {
           },
           response: {
             response: required<OperationResponse<'anthropicMessagesCountTokens'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'anthropicMessagesCountTokens'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async (req, scope) => await handler(req, scope),
@@ -238,7 +234,7 @@ const runHttpEntry = async (
 
   const res = await call;
   let bodyText: string;
-  const body = res['inbound.http.body'];
+  const { head, body } = res['inbound.http.response'];
   if (body.kind === 'sse') {
     const parts: string[] = [];
     for await (const item of host.open(body.stream)) {
@@ -252,8 +248,8 @@ const runHttpEntry = async (
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['inbound.http.head'].status,
-    headers: res['inbound.http.head'].headers,
+    status: head.status,
+    headers: head.headers,
     bodyText,
   };
 };
@@ -280,15 +276,13 @@ describe('chat/gemini-generate-content pipeline', () => {
           });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['x-goog-request-id', 'r_gem_1']] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [['x-goog-request-id', 'r_gem_1']] }, stream),
         };
       }),
       geminiGenerateContentCountTokens: upstreamStagePipelines.geminiGenerateContentCountTokens(async req => {
         observedCountPayload = req.payload;
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ totalTokens: 19 }),
+          response: operationOk({ status: 200, headers: [] }, { totalTokens: 19 }),
         };
       }),
     });
@@ -312,9 +306,9 @@ describe('chat/gemini-generate-content pipeline', () => {
     expect(JSON.parse(badJsonRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
 
     // Pre-header panic response -> HTTP 500 Google RPC
-    const panicResp = entries.panicResponse(new Error('gemini pre-header panic'));
-    expect(panicResp['inbound.http.head'].status).toBe(500);
-    expect(panicResp['inbound.http.body']).toMatchObject({
+    const panicResp = entries.panicResponse(new Error('gemini pre-header panic'))['inbound.http.response'];
+    expect(panicResp.head.status).toBe(500);
+    expect(panicResp.body).toMatchObject({
       kind: 'json',
       value: {
         error: { code: 500, status: 'INTERNAL', message: 'gemini pre-header panic' },
@@ -385,9 +379,9 @@ describe('chat/gemini-generate-content pipeline', () => {
         dialed.push(req.upstream.id);
         if (failA && req.upstream.id === 'up_gem_a') {
           return {
-            'outbound.http.head': ok({ status: 503, headers: [['content-type', 'text/plain']] }),
             response: err({
               kind: 'raw',
+              head: { status: 503, headers: [['content-type', 'text/plain']] },
               body: { kind: 'text', text: 'overloaded' },
             }),
           };
@@ -413,8 +407,7 @@ describe('chat/gemini-generate-content pipeline', () => {
           });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -474,17 +467,19 @@ describe('chat/gemini-generate-content pipeline', () => {
           defineTerminal({
             name: 'test:upstream:gemini-rpc-array-error:wire',
             response: {
-              'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-              'outbound.http.body': required<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
+              'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
             },
             execute: async () => ({
-              'outbound.http.head': ok({
-                status: 400,
-                headers: [['content-type', 'application/json'], ['request-id', 'req_rpc_412']] as HttpHeaders,
-              }),
-              'outbound.http.body': ok({
-                kind: 'json' as const,
-                value: [{ error: { code: 412, status: 'FAILED_PRECONDITION', message: 'not ready' } }],
+              'outbound.http.framed': ok({
+                kind: 'error-body' as const,
+                head: {
+                  status: 400,
+                  headers: [['content-type', 'application/json'], ['request-id', 'req_rpc_412']] as HttpHeaders,
+                },
+                body: {
+                  kind: 'json' as const,
+                  value: [{ error: { code: 412, status: 'FAILED_PRECONDITION', message: 'not ready' } }],
+                },
               }),
             }),
           }),
@@ -512,8 +507,7 @@ describe('chat/gemini-generate-content pipeline', () => {
           if (mode === 'panic') throw new Error('gemini stream panic');
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -592,8 +586,7 @@ describe('chat/gemini-generate-content pipeline', () => {
           });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -621,8 +614,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       anthropicMessagesCountTokens: upstreamStagePipelines.anthropicMessagesCountTokens(async req => {
         observedAnthropicBeta = req.anthropicBeta;
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ total_tokens: 33 }),
+          response: operationOk({ status: 200, headers: [] }, { total_tokens: 33 }),
         };
       }),
     });
@@ -663,8 +655,7 @@ describe('chat/gemini-generate-content pipeline', () => {
           });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });

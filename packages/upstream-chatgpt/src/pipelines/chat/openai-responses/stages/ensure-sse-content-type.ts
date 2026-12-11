@@ -7,10 +7,9 @@ import {
   setHeader,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  outboundHttpRawResponse,
-  type HttpTransportFailure,
-  type OutboundHttpRawResponse,
+import type {
+  HttpTransportFailure,
+  OutboundHttpRawResponse,
 } from '@floway-dev/upstream';
 
 // Codex backend can omit `content-type` on 2xx SSE responses (sending only
@@ -39,18 +38,15 @@ export const chatgptOpenAIResponsesEnsureSseContentTypeStage = defineStep({
     const existing = getHeader(raw.head.headers, 'content-type');
     if (existing !== undefined && existing.trim() !== '') return res;
 
+    const head = {
+      status: raw.head.status,
+      headers: setHeader(raw.head.headers, 'content-type', 'text/event-stream'),
+    };
     return {
       ...res,
-      'outbound.http.raw': carryResources(
-        ok(outboundHttpRawResponse(
-          {
-            status: raw.head.status,
-            headers: setHeader(raw.head.headers, 'content-type', 'text/event-stream'),
-          },
-          raw.body,
-        )),
-        raw.body,
-      ),
+      'outbound.http.raw': raw.body === null
+        ? ok({ head, body: null })
+        : carryResources(ok({ head, body: raw.body }), raw.body),
     };
   },
 });

@@ -9,10 +9,8 @@ import {
   compose,
   defineTerminal,
   err,
-  ok,
   required,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   runPipeline,
@@ -22,10 +20,7 @@ import {
   protocolOpSpaces,
   toUpstreamSnapshot,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type ProtocolOperationResult,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -68,8 +63,7 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
 
 const makeSentinelPipeline = (
   outcome: {
-    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>;
+    response: ProtocolOperationResult<'anthropicMessages'>;
   },
 ) =>
   compose({
@@ -77,7 +71,6 @@ const makeSentinelPipeline = (
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: { upstream: required },
     response: {
-      'outbound.http.head': required,
       response: required,
     },
     stages: [
@@ -85,8 +78,7 @@ const makeSentinelPipeline = (
       defineTerminal({
         name: 'test:emit-response',
         response: {
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+          response: required<ProtocolOperationResult<'anthropicMessages'>>(),
         },
         execute: async () => outcome,
       }),
@@ -129,8 +121,11 @@ describe('claudeCodeObserveTerminalSentinelStage', () => {
     };
     const disabledRes = await runPipeline(
       makeSentinelPipeline({
-        'outbound.http.head': ok({ status: 400, headers: [['content-type', 'application/json']] as HttpHeaders }),
-        response: err({ kind: 'protocol' as const, error: disabledBody }),
+        response: err({
+          kind: 'protocol' as const,
+          head: { status: 400, headers: [['content-type', 'application/json']] as HttpHeaders },
+          error: disabledBody,
+        }),
       }),
       { upstream: toUpstreamSnapshot(currentRecord) },
       stubUpstreamServices({ repo: runtimeRepo }),
@@ -147,8 +142,11 @@ describe('claudeCodeObserveTerminalSentinelStage', () => {
     };
     await runPipeline(
       makeSentinelPipeline({
-        'outbound.http.head': ok({ status: 403, headers: [['content-type', 'application/json']] as HttpHeaders }),
-        response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: bannedBody } }),
+        response: err({
+          kind: 'raw' as const,
+          head: { status: 403, headers: [['content-type', 'application/json']] as HttpHeaders },
+          body: { kind: 'json' as const, value: bannedBody },
+        }),
       }),
       { upstream: toUpstreamSnapshot(currentRecord) },
       stubUpstreamServices({ repo: runtimeRepo }),
@@ -161,9 +159,9 @@ describe('claudeCodeObserveTerminalSentinelStage', () => {
     saveStateSpy.mockClear();
     await runPipeline(
       makeSentinelPipeline({
-        'outbound.http.head': ok({ status: 400, headers: [['content-type', 'application/json']] as HttpHeaders }),
         response: err({
           kind: 'protocol' as const,
+          head: { status: 400, headers: [['content-type', 'application/json']] as HttpHeaders },
           error: {
             type: 'error' as const,
             error: { type: 'invalid_request_error', message: 'max_tokens invalid' },
@@ -187,8 +185,11 @@ describe('claudeCodeObserveTerminalSentinelStage', () => {
 
     const res = await runPipeline(
       makeSentinelPipeline({
-        'outbound.http.head': ok({ status: 400, headers: [['content-type', 'application/json']] as HttpHeaders }),
-        response: err({ kind: 'protocol' as const, error: disabledBody }),
+        response: err({
+          kind: 'protocol' as const,
+          head: { status: 400, headers: [['content-type', 'application/json']] as HttpHeaders },
+          error: disabledBody,
+        }),
       }),
       { upstream: toUpstreamSnapshot(currentRecord) },
       stubUpstreamServices({ repo: runtimeRepo }),

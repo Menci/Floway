@@ -12,7 +12,7 @@ import {
 
 export const encodeOpenAIResponsesHttpStage = createEncodeDualModeChatHttpStage('openaiResponses', {
   name: 'gateway:openai-responses:encode-http',
-  renderError: (headResult, error) => renderOperationErrorResponse(headResult, error, {
+  renderError: error => renderOperationErrorResponse(error, {
     wrapNonJson: wrapNonJsonOpenAIResponsesError,
   }),
   createCollector: (_head, dump) => createOpenAIResponsesCollector(dump),

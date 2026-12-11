@@ -37,7 +37,7 @@ export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}):
 export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}): UpstreamServices => ({
   http: overrides.http ?? { fetcher: () => directFetcher },
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
-  ...(overrides.imageProcessor === undefined ? {} : { imageProcessor: overrides.imageProcessor }),
+  imageProcessor: overrides.imageProcessor ?? { compressToWebp: input => Promise.resolve(input) },
 });
 
 export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({

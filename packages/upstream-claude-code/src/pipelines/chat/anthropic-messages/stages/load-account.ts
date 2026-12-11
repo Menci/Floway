@@ -9,13 +9,10 @@ import {
   required,
   service,
   type Err,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import {
   abortedErrorResponse,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationError,
   type UpstreamModel,
   type UpstreamServices,
@@ -38,7 +35,6 @@ export const claudeCodeLoadAccountStage = defineStep({
   },
   shortCircuit: {
     response: required<Err<OperationError<AnthropicErrorBody>>>(),
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {

@@ -1,9 +1,12 @@
-import { jsonErrorHttpResponse, type GatewayServices } from '../../../../common/index.ts';
+import {
+  jsonErrorHttpResponse,
+  type GatewayServices,
+  type InboundHttpResponseValue,
+} from '../../../../common/index.ts';
 import { parseOpenAIResponsesJsonBody } from '../../lib/parse-http.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
-import type { HttpRequestBody, SseWritableFrame } from '@floway-dev/protocols/common';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 export const parseOpenAIResponsesCompactHttpStage = defineStep({
   name: 'gateway:openai-responses-compact:parse-http',
@@ -21,8 +24,7 @@ export const parseOpenAIResponsesCompactHttpStage = defineStep({
     },
   },
   shortCircuit: {
-    'inbound.http.head': required<HttpResponseHead>(),
-    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+    'inbound.http.response': required<InboundHttpResponseValue>(),
   },
   execute: async (req, scope) => {
     const {

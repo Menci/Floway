@@ -12,39 +12,25 @@ import {
   required,
   type HttpHeaders,
   type OptionalSlot,
+  type PickTypedSpec,
   type RequiredSlot,
+  type TypedKeySpec,
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
-export type BuildHttpRequestExtraSlot = RequiredSlot<any> | OptionalSlot<any>;
-export type BuildHttpRequestExtraNeeds = { readonly [K: string]: BuildHttpRequestExtraSlot };
-
-type ExtraSlotValue<Slot> =
-  Slot extends RequiredSlot<infer T>
-    ? T
-    : Slot extends OptionalSlot<infer T>
-      ? T
-      : never;
-
-type PickBuildHttpRequestExtra<Extra extends BuildHttpRequestExtraNeeds> = {
-  readonly [K in keyof Extra as Extra[K] extends RequiredSlot<any> ? K : never]: ExtraSlotValue<Extra[K]>;
-} & {
-  readonly [K in keyof Extra as Extra[K] extends OptionalSlot<any> ? K : never]?: ExtraSlotValue<Extra[K]>;
-};
-
 export type BuildHttpRequestInput<
   Op extends ProtocolOp,
-  ExtraNeeds extends BuildHttpRequestExtraNeeds = Record<never, never>,
+  ExtraNeeds extends TypedKeySpec = Record<never, never>,
 > = {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly payload: ProtocolOpMap[Op]['request']['payload'];
   readonly headers: HttpHeaders;
-} & PickBuildHttpRequestExtra<ExtraNeeds>;
+} & PickTypedSpec<ExtraNeeds>;
 
 export interface BuildHttpRequestStageOptions<
   Op extends ProtocolOp,
-  ExtraNeeds extends BuildHttpRequestExtraNeeds = Record<never, never>,
+  ExtraNeeds extends TypedKeySpec = Record<never, never>,
   ExtraConsumes extends readonly (keyof ExtraNeeds & string)[] = readonly [],
 > {
   readonly name?: string;
@@ -68,7 +54,7 @@ interface BuildHttpRequestBaseNeeds<Op extends ProtocolOp> {
 // transforms compose as separate atomic stages.
 export const createBuildHttpRequestStage = <
   Op extends ProtocolOp,
-  const ExtraNeeds extends BuildHttpRequestExtraNeeds = Record<never, never>,
+  const ExtraNeeds extends TypedKeySpec = Record<never, never>,
   const ExtraConsumes extends readonly (keyof ExtraNeeds & string)[] = readonly [],
 >(
   op: Op,

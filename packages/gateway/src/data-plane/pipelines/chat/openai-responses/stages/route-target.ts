@@ -1,4 +1,7 @@
-import type { GatewayServices } from '../../../common/index.ts';
+import {
+  gatewayCoreResponseSlots,
+  type GatewayServices,
+} from '../../../common/index.ts';
 import {
   chatTranslatedResponseEdge,
   executePairwiseTranslation,
@@ -9,7 +12,6 @@ import {
   defineBranch,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -18,12 +20,8 @@ import {
   routeOpenAIResponsesViaOpenAIChatCompletions,
 } from '@floway-dev/translate';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  UpstreamModel,
-  ProtocolOperationError,
   ProtocolOpMap,
-  ProtocolResponse,
+  UpstreamModel,
 } from '@floway-dev/upstream';
 
 export const routeOpenAIResponsesTargetStage = defineBranch({
@@ -33,10 +31,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload>(),
   },
-  shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-  },
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
   to: {
     self: {},
     anthropicMessages: {

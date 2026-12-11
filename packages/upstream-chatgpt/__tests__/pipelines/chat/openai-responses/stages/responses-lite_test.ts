@@ -9,7 +9,6 @@ import {
   type ChatGPTResponsesRequestContext,
 } from '../../../../../src/pipelines/space.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -29,10 +28,10 @@ import {
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 const makeContext = (responsesLite: boolean): ChatGPTResponsesRequestContext => ({
@@ -84,7 +83,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
           name: 'test:emit-responses',
           request: { payload: required<CanonicalOpenAIResponsesPayload>() },
           response: {
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
@@ -94,7 +93,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
                 yield ok({ type: 'response.completed', response: baseResult });
               })(),
             );
-            return { response: carryResources(ok(stream), stream) };
+            return { response: operationOk({ status: 200, headers: [] }, stream) };
           },
         }),
       ],
@@ -116,7 +115,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (res.response.ok) {
-            for await (const item of host.open(res.response.value)) {
+            for await (const item of host.open(res.response.value.value)) {
               if (item.ok) observed.push(item.value);
             }
           }
@@ -155,7 +154,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
           name: 'test:emit-responses',
           request: { payload: required<CanonicalOpenAIResponsesPayload>() },
           response: {
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
@@ -165,7 +164,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
                 yield ok({ type: 'response.completed', response: baseResult });
               })(),
             );
-            return { response: carryResources(ok(stream), stream) };
+            return { response: operationOk({ status: 200, headers: [] }, stream) };
           },
         }),
       ],
@@ -185,7 +184,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const item of host.open(res.response.value)) {
+            for await (const item of host.open(res.response.value.value)) {
               if (item.ok) observed.push(item.value);
             }
           }
@@ -206,11 +205,12 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
         defineTerminal({
           name: 'test:emit-error',
           response: {
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async () => ({
             response: err({
               kind: 'protocol' as const,
+              head: { status: 500, headers: [] },
               error: { error: { type: 'server_error', message: 'boom' } },
             }),
           }),

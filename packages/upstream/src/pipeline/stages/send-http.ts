@@ -4,7 +4,7 @@ import {
   type HttpTransportFailure,
 } from '../../http/types.ts';
 import type { UpstreamSnapshot } from '../../record.ts';
-import { outboundHttpRawResponse, type OutboundHttpRawResponse } from '../http.ts';
+import type { OutboundHttpRawResponse } from '../http.ts';
 import type { UpstreamServices } from '../space.ts';
 import { HttpTransportError, isAbortError } from '@floway-dev/http';
 import {
@@ -61,7 +61,7 @@ export const sendHttpStage = defineTerminal({
     if (sent.body === null) {
       sent.recorder?.finish();
       return {
-        'outbound.http.raw': ok(outboundHttpRawResponse(sent.head, null)),
+        'outbound.http.raw': ok({ head: sent.head, body: null }),
         'outbound.http.dialStartedAt': sent.dialStartedAt,
       };
     }
@@ -156,7 +156,7 @@ export const sendHttpStage = defineTerminal({
     })());
 
     return {
-      'outbound.http.raw': carryResources(ok(outboundHttpRawResponse(sent.head, body)), body),
+      'outbound.http.raw': carryResources(ok({ head: sent.head, body }), body),
       'outbound.http.dialStartedAt': sent.dialStartedAt,
     };
   },

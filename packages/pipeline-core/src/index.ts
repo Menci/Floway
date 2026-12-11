@@ -26,12 +26,17 @@ export type {
 } from './scope.ts';
 export { dynamic, optional, required, service } from './spec.ts';
 export type {
+  AnyTypedSlot,
   CompiledPipeline,
   KeySpec,
   OptionalSlot,
   PickSpec,
+  PickTypedSpec,
   Pipeline,
   PipelineTarget,
   RequiredSlot,
+  SlotValue,
   Space,
+  TypedHandoff,
+  TypedKeySpec,
 } from './spec.ts';

@@ -76,11 +76,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const error = outcome.response.error;
     if (error.kind === 'aborted') return;
     if (error.kind === 'transport') throw error.error;
-    const headResult = outcome['outbound.http.head'];
-    if (!headResult.ok) {
-      throw new Error(`Invariant broken: ${error.kind} WebSocket operation error arrived without outbound.http.head`);
-    }
-    const { status, headers } = headResult.value;
+    const { status, headers } = error.head;
     const retryAfter = getHeader(headers, 'retry-after');
     const errorBody = normalizeErrorBody(errorPayloadFromOperationError(error), status);
     failTurn(status, errorBody, retryAfter);
@@ -111,12 +107,12 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     previousResponseId = payload.previous_response_id ?? undefined;
     const startedAt = Date.now();
     const createdAt = Math.floor(startedAt / 1000);
-    dump = ctx.scope.services.createTurnDump(authed, requestBytes, startedAt);
     const turnServices = ctx.scope.services.createTurnServices({
       auth: authed,
+      requestBytes,
       startedAt,
-      dump,
     });
+    dump = turnServices.dump;
 
     const resolvedSession = await resolveSessionInput(payload, turnServices, wsSession);
     if (!resolvedSession.ok) {
@@ -179,7 +175,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       return;
     }
 
-    reader = ctx.scope.open(res.response.value);
+    reader = ctx.scope.open(res.response.value.value);
     await deliverWebSocketTurnStream({
       ctx,
       reader,

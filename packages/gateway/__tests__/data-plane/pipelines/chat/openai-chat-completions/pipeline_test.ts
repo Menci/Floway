@@ -13,9 +13,9 @@ import type {
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
-import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
@@ -23,7 +23,6 @@ import {
   withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import {
-  carryResources,
   compose,
   createHostScope,
   createStream,
@@ -47,6 +46,7 @@ import type {
   OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
+  operationOk,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   OPERATION_RESPONSE,
@@ -125,7 +125,6 @@ const upstreamStagePipelines = {
           },
           response: {
             response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'openaiChatCompletions'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async (req, scope) => await handler(req, scope),
@@ -156,7 +155,6 @@ const upstreamStagePipelines = {
           },
           response: {
             response: required<OperationResponse<'anthropicMessages'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'anthropicMessages'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async (req, scope) => await handler(req, scope),
@@ -189,7 +187,7 @@ const runHttpEntry = async (
 
   const res = await call;
   let bodyText: string;
-  const body = res['inbound.http.body'];
+  const { head, body } = res['inbound.http.response'];
   if (body.kind === 'sse') {
     const parts: string[] = [];
     for await (const item of host.open(body.stream)) {
@@ -203,8 +201,8 @@ const runHttpEntry = async (
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['inbound.http.head'].status,
-    headers: res['inbound.http.head'].headers,
+    status: head.status,
+    headers: head.headers,
     bodyText,
   };
 };
@@ -239,8 +237,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -322,8 +319,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -344,8 +340,8 @@ describe('chat/openai-chat-completions pipeline', () => {
     expect(sseRes.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
     expect(logs.some(entry => entry.level === 'error')).toBe(true);
 
-    const panicResp = entries.panicResponse(new RangeError('exclusive mismatch'));
-    expect(panicResp['inbound.http.head'].status).toBe(502);
+    const panicResp = entries.panicResponse(new RangeError('exclusive mismatch'))['inbound.http.response'];
+    expect(panicResp.head.status).toBe(502);
   });
 
   it('applies vendor normalizers (DeepSeek, Qwen, Mistral), role compatibility, prompt_cache_key strip, and affinity round-trip', async () => {
@@ -421,8 +417,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -502,8 +497,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           yield ok({ type: 'message_stop' });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });

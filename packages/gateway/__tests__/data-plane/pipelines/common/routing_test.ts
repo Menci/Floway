@@ -10,6 +10,7 @@ import {
 } from './test-fixtures.ts';
 import { protocolErrorResponse } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import {
+  inboundHttpResponse,
   openaiUnsupportedUpstreamError,
   sseHttpBody,
 } from '../../../../src/data-plane/pipelines/common/lib/http-response.ts';
@@ -35,7 +36,6 @@ import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import {
-  carryResources,
   compile,
   compose,
   createHostScope,
@@ -55,6 +55,7 @@ import { openaiErrorBody, sseCommentFrame, sseFrame, type HttpRequestBody } from
 import { ProxyDialError } from '@floway-dev/proxy';
 import { runStepStageContract } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   OPERATION_RESPONSE,
@@ -138,8 +139,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async () => { throw new Error('should not call next'); },
     });
     expect(missingResult.response.response.ok).toBe(false);
-    expect(missingResult.response['outbound.http.head']).toEqual(ok({ status: 404, headers: [] }));
     if (!missingResult.response.response.ok && missingResult.response.response.error.kind === 'protocol') {
+      expect(missingResult.response.response.error.head).toEqual({ status: 404, headers: [] });
       expect(missingResult.response.response.error.error.error.message).toBe('missing:unknown-model');
     } else {
       throw new Error('expected protocol error');
@@ -158,8 +159,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async () => { throw new Error('should not call next'); },
     });
     expect(unsupportedResult.response.response.ok).toBe(false);
-    expect(unsupportedResult.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     if (!unsupportedResult.response.response.ok && unsupportedResult.response.response.error.kind === 'protocol') {
+      expect(unsupportedResult.response.response.error.head).toEqual({ status: 400, headers: [] });
       expect(unsupportedResult.response.response.error.error.error.message).toBe('unsupported:embed-1');
     } else {
       throw new Error('expected protocol error');
@@ -181,8 +182,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         expect(childReq.candidates).toHaveLength(1);
         expect(childReq.candidates[0]!.upstream.version).toBe(refreshed.version);
         return {
-          'outbound.http.head': ok({ status: 503, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+          response: err({
+            kind: 'raw' as const,
+            head: { status: 503, headers: [] },
+            body: { kind: 'none' as const },
+          }),
         };
       },
     });
@@ -239,8 +243,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         observedRules.push(childReq.aliasRules);
         if (childReq.upstream.id === 'up_1') {
           return {
-            'outbound.http.head': ok({ status: 429, headers: [['retry-after', '60']] satisfies HttpHeaders }),
-            response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
+            response: err({
+              kind: 'raw' as const,
+              head: { status: 429, headers: [['retry-after', '60']] satisfies HttpHeaders },
+              body: { kind: 'json' as const, value: { id: 'c1' } },
+            }),
             upstreamTranslation: {
               targetApi: 'anthropicMessages' as const,
               errorEnvelope: {
@@ -253,8 +260,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         }
         if (childReq.upstream.id === 'up_2') {
           return {
-            'outbound.http.head': ok({ status: 429, headers: [['retry-after', '5']] satisfies HttpHeaders }),
-            response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c2' } } }),
+            response: err({
+              kind: 'raw' as const,
+              head: { status: 429, headers: [['retry-after', '5']] satisfies HttpHeaders },
+              body: { kind: 'json' as const, value: { id: 'c2' } },
+            }),
             upstreamTranslation: {
               targetApi: 'openaiResponses' as const,
               errorEnvelope: {
@@ -266,8 +276,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           };
         }
         return {
-          'outbound.http.head': ok({ status: 503, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c3' } } }),
+          response: err({
+            kind: 'raw' as const,
+            head: { status: 503, headers: [] },
+            body: { kind: 'json' as const, value: { id: 'c3' } },
+          }),
         };
       },
     });
@@ -275,6 +288,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect('upstreamTranslation' in allFail.response).toBe(false);
     expect(allFail.response.response.ok).toBe(false);
     if (!allFail.response.response.ok && allFail.response.response.error.kind === 'raw') {
+      expect(allFail.response.response.error.head).toEqual({ status: 429, headers: [['retry-after', '5']] });
       expect(allFail.response.response.error.body).toEqual({ kind: 'json', value: { id: 'c2' } });
     } else {
       throw new Error('expected raw error winner');
@@ -310,8 +324,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async (childReq, childScope) => {
         if (childReq.upstream.id === 'up_1') {
           return {
-            'outbound.http.head': ok({ status: 429, headers: [] }),
-            response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
+            response: err({
+              kind: 'raw' as const,
+              head: { status: 429, headers: [] },
+              body: { kind: 'json' as const, value: { id: 'c1' } },
+            }),
             upstreamTranslation: {
               targetApi: 'openaiResponses' as const,
               errorEnvelope: { status: 429, headers: [], body: new TextEncoder().encode('{"from":"c1"}') },
@@ -322,13 +339,12 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           yield ok({ id: 'c2', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       },
       onResponse: async (res, host) => {
-        if (res.response.ok && isStream(res.response.value)) {
-          for await (const _item of host.open(res.response.value)) {
+        if (res.response.ok && isStream(res.response.value.value)) {
+          for await (const _item of host.open(res.response.value.value)) {
             // drain
           }
         }
@@ -369,6 +385,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     });
     expect(rejectedExhausted.response.response.ok).toBe(false);
     if (!rejectedExhausted.response.response.ok && rejectedExhausted.response.response.error.kind === 'protocol') {
+      expect(rejectedExhausted.response.response.error.head).toEqual({ status: 400, headers: [] });
       expect(rejectedExhausted.response.response.error.error.error.message).toBe('rejectedBy:up_2');
     } else {
       throw new Error('expected protocol error winner');
@@ -393,11 +410,13 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async childReq => (
         childReq.upstream.id === 'up_1'
           ? {
-              'outbound.http.head': ok({ status: 503, headers: [] }),
-              response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
+              response: err({
+                kind: 'raw' as const,
+                head: { status: 503, headers: [] },
+                body: { kind: 'json' as const, value: { id: 'c1' } },
+              }),
             }
           : {
-              'outbound.http.head': err({ kind: 'transport' as const, error: transportErr }),
               response: err({ kind: 'transport' as const, error: transportErr }),
             }
       ),
@@ -418,20 +437,26 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async childReq => (
         childReq.upstream.id === 'up_1'
           ? {
-              'outbound.http.head': ok({ status: 429, headers: [['retry-after', '10']] }),
-              response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { id: 'c1' } } }),
+              response: err({
+                kind: 'raw' as const,
+                head: { status: 429, headers: [['retry-after', '10']] },
+                body: { kind: 'json' as const, value: { id: 'c1' } },
+              }),
             }
           : {
-              'outbound.http.head': err({ kind: 'transport' as const, error: transportErr }),
               response: err({ kind: 'transport' as const, error: transportErr }),
             }
       ),
     });
     expect(retryAfterBeatsTransport.response.response.ok).toBe(false);
-    expect(retryAfterBeatsTransport.response['outbound.http.head']).toEqual(ok({
-      status: 429,
-      headers: [['retry-after', '10']],
-    }));
+    if (!retryAfterBeatsTransport.response.response.ok && retryAfterBeatsTransport.response.response.error.kind === 'raw') {
+      expect(retryAfterBeatsTransport.response.response.error.head).toEqual({
+        status: 429,
+        headers: [['retry-after', '10']],
+      });
+    } else {
+      throw new Error('expected raw retry-after winner');
+    }
 
     // 5. Post-2xx transport HALTS failover immediately and rethrows original error.
     const midBodyErr = new Error('mid-body socket reset');
@@ -449,9 +474,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async childReq => {
         post2xxAttempted.push(childReq.upstream.id);
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
           response: err({
             kind: 'transport' as const,
+            head: { status: 200, headers: [] },
             error: midBodyErr,
           }),
         };
@@ -502,8 +527,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         abortAttempted.push(childReq.upstream.id);
         abortController.abort(abortReason);
         return {
-          'outbound.http.head': ok({ status: 503, headers: [] }),
-          response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+          response: err({
+            kind: 'raw' as const,
+            head: { status: 503, headers: [] },
+            body: { kind: 'none' as const },
+          }),
         };
       },
     });
@@ -526,7 +554,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       next: async () => { throw new Error('must not attempt after pre-abort'); },
     });
     expect(preAbortResult.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
-    expect(preAbortResult.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
 
     // 8. Unified runFailoverStage retries candidates while passing payload untouched and delivers streaming winners.
     let drainedEvents = 0;
@@ -551,22 +578,24 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         retryAttempted.push(childReq.upstream.id);
         if (childReq.upstream.id === 'up_1') {
           return {
-            'outbound.http.head': ok({ status: 502, headers: [] }),
-            response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+            response: err({
+              kind: 'raw' as const,
+              head: { status: 502, headers: [] },
+              body: { kind: 'none' as const },
+            }),
           };
         }
         const stream = createStream(childScope, () => (async function* () {
           yield ok({ id: '1', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       },
       onResponse: async (res, host) => {
         expect(res.response.ok).toBe(true);
-        if (res.response.ok && isStream(res.response.value)) {
-          for await (const item of host.open(res.response.value)) {
+        if (res.response.ok && isStream(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) drainedEvents += 1;
           }
         }
@@ -595,14 +624,12 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           },
           response: {
             response: required<OperationResponse<'anthropicMessagesCountTokens'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'anthropicMessagesCountTokens'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async req => {
             receivedBeta = req.anthropicBeta;
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: ok({ input_tokens: 42 }),
+              response: operationOk({ status: 200, headers: [] }, { input_tokens: 42 }),
               'outbound.http.dialStartedAt': 100,
             };
           },
@@ -617,12 +644,13 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           name: 'mock:compact',
           response: {
             response: required<OperationResponse<'openaiResponsesCompact'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async () => ({
-            'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: ok({ id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] }),
+            response: operationOk(
+              { status: 200, headers: [] },
+              { id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] },
+            ),
             'outbound.http.dialStartedAt': 200,
           }),
         })],
@@ -678,7 +706,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(receivedBeta).toEqual(['context-1m-2025-08-07']);
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
-      expect(res.response.value).toEqual({ input_tokens: 42 });
+      expect(res.response.value.head).toEqual({ status: 200, headers: [] });
+      expect(res.response.value.value).toEqual({ input_tokens: 42 });
     }
     expect(res['outbound.http.dialStartedAt']).toBe(100);
 
@@ -750,8 +779,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     compactHost.cancel(compactCall);
     compactHost.close();
 
-    expect(compactRes['inbound.http.head'].status).toBe(200);
-    expect(compactRes['inbound.http.body']).toEqual({
+    expect(compactRes['inbound.http.response'].head.status).toBe(200);
+    expect(compactRes['inbound.http.response'].body).toEqual({
       kind: 'json',
       value: { id: 'cmp_1', object: 'response.compaction', created_at: 1, output: [] },
     });
@@ -777,9 +806,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     emptyHost.cancel(emptyCall);
     emptyHost.close();
     expect(emptyResult.response.ok).toBe(false);
-    expect(emptyResult['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     if (!emptyResult.response.ok) {
       expect(emptyResult.response.error.kind).toBe('protocol');
+      if (emptyResult.response.error.kind === 'protocol') {
+        expect(emptyResult.response.error.head).toEqual({ status: 400, headers: [] });
+      }
     }
   });
 
@@ -798,8 +829,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         name: 'test:sse-stream',
         services: service<GatewayServices>(),
         response: {
-          'inbound.http.head': required<InboundHttpResponse['inbound.http.head']>(),
-          'inbound.http.body': required<InboundHttpResponse['inbound.http.body']>(),
+          'inbound.http.response': required<InboundHttpResponse['inbound.http.response']>(),
         },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const upstreamStream = createStream<ReturnType<typeof ok<string>>, typeof scope>(scope, producer => (async function* () {
@@ -826,10 +856,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
               return [];
             },
           }));
-          return {
-            'inbound.http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
-            'inbound.http.body': sseHttpBody(wrapped),
-          };
+          return inboundHttpResponse(
+            { status: 200, headers: [['content-type', 'text/event-stream']] },
+            sseHttpBody(wrapped),
+          );
         },
       })],
     });
@@ -842,8 +872,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       'inbound.http.body': { kind: 'none' },
     }, env.services);
     const res = await call;
-    if (res['inbound.http.body'].kind !== 'sse') throw new Error('expected sse body');
-    const reader = host.open(res['inbound.http.body'].stream);
+    const { body } = res['inbound.http.response'];
+    if (body.kind !== 'sse') throw new Error('expected sse body');
+    const reader = host.open(body.stream);
 
     const first = await reader.next();
     expect(first.done).toBe(false);

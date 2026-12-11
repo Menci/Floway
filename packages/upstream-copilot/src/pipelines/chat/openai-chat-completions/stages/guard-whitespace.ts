@@ -1,21 +1,18 @@
 import { checkWhitespaceOverflow } from '../../common/lib/whitespace-overflow.ts';
 import {
-  carryResources,
   defineStep,
   err,
-  ok,
   required,
   transformStream,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   isOpenAIChatCompletionsErrorEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import type {
-  ProtocolOperationError,
-  ProtocolResponse,
-  OperationStreamError,
+import {
+  operationOk,
+  type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 const WHITESPACE_ABORT_MESSAGE = 'Copilot tool call arguments contained excessive consecutive whitespace, indicating a degenerate response.';
@@ -47,17 +44,18 @@ export const copilotOpenAIChatCompletionsGuardWhitespaceStage = defineStep({
   name: 'copilot:openai-chat-completions:guard-whitespace',
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const guarded = transformStream(scope, res.response.value, reader => (async function* () {
+    const { head, value } = res.response.value;
+    const guarded = transformStream(scope, value, reader => (async function* () {
       const whitespaceByToolCall = new Map<string, number>();
       try {
         for await (const item of reader) {
@@ -82,7 +80,7 @@ export const copilotOpenAIChatCompletionsGuardWhitespaceStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(guarded), guarded),
+      response: operationOk(head, guarded),
     };
   },
 });

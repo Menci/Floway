@@ -7,7 +7,6 @@ import {
   defineSpace,
   required,
   type HttpHeaders,
-  type Result,
   type Space,
   type Stream,
 } from '@floway-dev/pipeline';
@@ -17,14 +16,13 @@ import type {
   SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
+  AbortedFailure,
   HttpResponseBody,
   HttpResponseHead,
-  HttpTransportFailure,
   OperationResponse,
   ProtocolOp,
-  ProtocolOperationError,
+  ProtocolOperationResult,
   ProtocolOpMap,
-  ProtocolResponse,
   UpstreamModel,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -48,9 +46,9 @@ export interface UpstreamTranslationMeta {
   };
 }
 
-// Inbound client HTTP traffic and outbound remote HTTP traffic are separate
-// directional namespaces (`inbound.http.*` and `outbound.http.*`) sharing
-// identical value primitives.
+// Inbound client HTTP traffic and outbound remote HTTP traffic share symmetrical
+// 4-key request shapes (`url`/`method`/`headers`/`body`) and single-key response
+// shapes (`inbound.http.response` vs `outbound.http.{raw,framed}` / `response`).
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
@@ -58,9 +56,13 @@ export interface InboundHttpRequest {
   'inbound.http.body': HttpRequestBody;
 }
 
+export interface InboundHttpResponseValue {
+  readonly head: HttpResponseHead;
+  readonly body: HttpResponseBody<SseWritableFrame, AbortedFailure>;
+}
+
 export interface InboundHttpResponse {
-  'inbound.http.head': HttpResponseHead;
-  'inbound.http.body': HttpResponseBody<SseWritableFrame>;
+  'inbound.http.response': InboundHttpResponseValue;
 }
 
 // Protocol-agnostic RFC 6455 WebSocket message payload (text or binary).
@@ -69,21 +71,26 @@ export type WebSocketMessage =
   | { readonly kind: 'binary'; readonly bytes: Uint8Array };
 
 // Full-duplex WebSocket connection boundary: one upgrade maps to one pipeline
-// run whose request and response share the same `inbound.ws.messages` stream
-// shape alongside the HTTP upgrade handshake metadata.
+// run whose request carries the HTTP upgrade handshake metadata plus inbound
+// `inbound.ws.messages` stream, and whose single-key response carries the 101
+// handshake headers plus outbound `messages` stream.
 export interface InboundWebSocketRequest {
   'inbound.http.url': string;
   'inbound.http.headers': HttpHeaders;
   'inbound.ws.messages': Stream<WebSocketMessage>;
 }
 
+export interface InboundWebSocketResponseValue {
+  readonly headers: HttpHeaders;
+  readonly messages: Stream<WebSocketMessage>;
+}
+
 export interface InboundWebSocketResponse {
-  'inbound.ws.messages': Stream<WebSocketMessage>;
+  'inbound.ws.response': InboundWebSocketResponseValue;
 }
 
 export interface GatewayRequest extends InboundHttpRequest {
   stream: boolean;
-  includeUsage: boolean;
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
   upstream: UpstreamSnapshot;
@@ -92,7 +99,6 @@ export interface GatewayRequest extends InboundHttpRequest {
 }
 
 export interface GatewayResponse extends InboundHttpResponse {
-  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
   upstreamTranslation: UpstreamTranslationMeta;
 }
@@ -102,19 +108,20 @@ export type GatewayCoreRequest<Op extends ProtocolOp> =
   & ProtocolOpMap[Op]['request'];
 
 export type GatewayCoreOutput<Op extends ProtocolOp> =
-  Pick<OperationResponse<Op>, 'outbound.http.head' | 'response'>;
+  Pick<OperationResponse<Op>, 'response'>;
 
 // Unified gateway infrastructure vocabulary: inbound HTTP boundaries,
 // streaming delivery intent, candidate routing, failover attempt state,
-// outbound HTTP head/timing, metering entries, and `GatewayServices`.
-// Key presence for each pipeline (HTTP entry, sub-request, shared target) is governed by `compose({ request, response })` and verified
-// by `compile()`. Additional Space tokens composed alongside `gatewaySpace`
-// and `protocolOpSpaces[op]` are reserved strictly for protocol-private keys.
+// outbound dial timing, translation metadata, and `GatewayServices`.
+// Key presence for each pipeline (HTTP entry, sub-request, shared target) is
+// governed by `compose({ request, response })` and verified by `compile()`.
+// Additional Space tokens composed alongside `gatewaySpace` and
+// `protocolOpSpaces[op]` are reserved strictly for protocol-private keys.
 export const gatewaySpace: Space<GatewayRequest, GatewayResponse, GatewayServices> =
   defineSpace<GatewayRequest, GatewayResponse, GatewayServices>();
 
 // Connection-scoped WebSocket vocabulary: HTTP upgrade URL/headers plus
-// bidirectional `inbound.ws.messages` stream with `GatewayWebSocketServices`.
+// bidirectional WebSocket streams with `GatewayWebSocketServices`.
 export const gatewayWebSocketSpace: Space<
   InboundWebSocketRequest,
   InboundWebSocketResponse,
@@ -129,8 +136,7 @@ export const INBOUND_HTTP_REQUEST = {
 } as const;
 
 export const INBOUND_HTTP_RESPONSE = {
-  'inbound.http.head': required,
-  'inbound.http.body': required,
+  'inbound.http.response': required,
 } as const;
 
 export const INBOUND_WS_REQUEST = {
@@ -140,7 +146,7 @@ export const INBOUND_WS_REQUEST = {
 } as const;
 
 export const INBOUND_WS_RESPONSE = {
-  'inbound.ws.messages': required,
+  'inbound.ws.response': required,
 } as const;
 
 export const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
@@ -156,10 +162,8 @@ export const GATEWAY_CORE_REQUEST = {
 
 export const GATEWAY_CORE_RESPONSE = {
   response: required,
-  'outbound.http.head': required,
 } as const;
 
 export const gatewayCoreResponseSlots = <Op extends ProtocolOp>() => ({
-  response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
-  'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+  response: required<ProtocolOperationResult<Op>>(),
 });

@@ -1,4 +1,5 @@
-import type { HttpResponseBody, OutboundHttpRawResponse } from './http.ts';
+import type { OperationOk } from './error.ts';
+import type { OutboundHttpFramedResponse, OutboundHttpRawResponse } from './http.ts';
 import type {
   ProtocolOp,
   ProtocolOperationError,
@@ -7,7 +8,6 @@ import type {
 } from './ops.ts';
 import type {
   HttpCapture,
-  HttpResponseHead,
   HttpTransportFailure,
 } from '../http/types.ts';
 import type { UpstreamModel } from '../model.ts';
@@ -25,7 +25,7 @@ import {
   type Space,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
-import type { HttpRequestBody, SseReadableFrame } from '@floway-dev/protocols/common';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 // Direct HTTP service composition: `fetcher(upstream)` provides pure
 // proxy-routed transport (also usable directly by OAuth and probe helpers),
@@ -38,7 +38,7 @@ export interface UpstreamHttpService {
 export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly repo: UpstreamRuntimeRepo;
-  readonly imageProcessor?: ImageProcessor;
+  readonly imageProcessor: ImageProcessor;
 }
 
 interface UpstreamRequest {
@@ -53,16 +53,18 @@ interface UpstreamRequest {
 
 interface UpstreamResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
+  'outbound.http.framed': Result<OutboundHttpFramedResponse, HttpTransportFailure>;
   // Monotonic `performance.now()` timestamp emitted solely by `send-http` when
   // an inference HTTP response head arrives, and consumed solely by gateway
   // metering to compute streaming TTFT.
   'outbound.http.dialStartedAt': number;
-  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  'outbound.http.body': Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
 }
 
+export type ProtocolOperationResult<Op extends ProtocolOp> =
+  Result<OperationOk<ProtocolResponse<Op>>, ProtocolOperationError<Op>>;
+
 interface ProtocolOpResponseSlot<Op extends ProtocolOp> {
-  response: Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>;
+  response: ProtocolOperationResult<Op>;
 }
 
 // Unified upstream infrastructure vocabulary: target snapshot/model, inbound
@@ -78,8 +80,9 @@ type ProtocolOpSpaceMap = {
   readonly [Op in ProtocolOp]: Space<ProtocolOpMap[Op]['request'], ProtocolOpResponseSlot<Op>>;
 };
 
-// Pure service-free protocol op vocabularies (`payload`, optional
-// `anthropicBeta`, and `response`), shared by upstream and gateway pipelines.
+// Pure service-free protocol op vocabularies (`payload`, op-specific sibling
+// fields such as `anthropicBeta` / `decisionTarget` / `rerankTarget`, and
+// `response`), shared by upstream and gateway pipelines.
 export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
   openaiChatCompletions: defineSpace<ProtocolOpMap['openaiChatCompletions']['request'], ProtocolOpResponseSlot<'openaiChatCompletions'>>(),
   openaiResponses: defineSpace<ProtocolOpMap['openaiResponses']['request'], ProtocolOpResponseSlot<'openaiResponses'>>(),
@@ -109,9 +112,18 @@ export const UPSTREAM_ANTHROPIC_REQUEST = {
   anthropicBeta: required,
 } as const;
 
+export const UPSTREAM_DECISION_REQUEST = {
+  ...UPSTREAM_REQUEST,
+  decisionTarget: required,
+} as const;
+
+export const UPSTREAM_RERANK_REQUEST = {
+  ...UPSTREAM_REQUEST,
+  rerankTarget: required,
+} as const;
+
 export const OPERATION_RESPONSE = {
   response: required,
-  'outbound.http.head': required,
   'outbound.http.dialStartedAt': optional,
 } as const;
 

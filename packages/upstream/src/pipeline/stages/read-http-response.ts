@@ -1,8 +1,8 @@
 import { parseBufferedHttpBody } from '../../http/body.ts';
-import type { HttpResponseHead, HttpTransportFailure } from '../../http/types.ts';
+import type { HttpTransportFailure } from '../../http/types.ts';
 import {
   sseHttpBody,
-  type HttpResponseBody,
+  type OutboundHttpFramedResponse,
   type OutboundHttpRawResponse,
 } from '../http.ts';
 import {
@@ -11,7 +11,6 @@ import {
   err,
   getHeader,
   ok,
-  optional,
   required,
   transformStream,
   type Result,
@@ -35,9 +34,10 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
 };
 
 // Pure HTTP framing step: selects SSE or buffered decoding strictly from the
-// HTTP response (`status` + `content-type`) and available decoders. Vendor
-// header quirks (such as missing SSE `content-type`) compose as upstream-owned
-// steps between `send-http` and `read-http-response`.
+// HTTP response (`status` + `content-type`) and emits a single sum key
+// `'outbound.http.framed'` where non-2xx SSE is statically unrepresentable.
+// Vendor header quirks (such as missing SSE `content-type`) compose as
+// upstream-owned steps between `send-http` and `read-http-response`.
 export const readHttpResponseStage = defineStep({
   name: 'upstream:read-http-response',
   response: {
@@ -46,8 +46,7 @@ export const readHttpResponseStage = defineStep({
     },
     consumes: ['outbound.http.raw'],
     provides: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
+      'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {
@@ -57,7 +56,7 @@ export const readHttpResponseStage = defineStep({
     if (!raw.ok) {
       return {
         ...rest,
-        'outbound.http.head': err(raw.error),
+        'outbound.http.framed': err(raw.error),
       };
     }
 
@@ -69,8 +68,11 @@ export const readHttpResponseStage = defineStep({
     if (body === null) {
       return {
         ...rest,
-        'outbound.http.head': ok(head),
-        'outbound.http.body': ok({ kind: 'none' }),
+        'outbound.http.framed': ok(
+          is2xx
+            ? { kind: 'ok', head, body: { kind: 'none' } }
+            : { kind: 'error-body', head, body: { kind: 'none' } },
+        ),
       };
     }
 
@@ -83,8 +85,10 @@ export const readHttpResponseStage = defineStep({
 
       return {
         ...rest,
-        'outbound.http.head': ok(head),
-        'outbound.http.body': carryResources(ok(sseHttpBody(stream)), stream),
+        'outbound.http.framed': carryResources(
+          ok({ kind: 'ok', head, body: sseHttpBody(stream) }),
+          stream,
+        ),
       };
     }
 
@@ -96,8 +100,7 @@ export const readHttpResponseStage = defineStep({
         if (!chunk.ok) {
           return {
             ...rest,
-            'outbound.http.head': ok(head),
-            'outbound.http.body': err(chunk.error),
+            'outbound.http.framed': ok({ kind: 'body-error', head, error: chunk.error }),
           };
         }
         if (chunk.value.byteLength > 0) {
@@ -109,10 +112,14 @@ export const readHttpResponseStage = defineStep({
       reader.discard();
     }
 
+    const buffered = parseBufferedHttpBody(concatChunks(chunks, totalBytes), contentType);
     return {
       ...rest,
-      'outbound.http.head': ok(head),
-      'outbound.http.body': ok(parseBufferedHttpBody(concatChunks(chunks, totalBytes), contentType)),
+      'outbound.http.framed': ok(
+        is2xx
+          ? { kind: 'ok', head, body: buffered }
+          : { kind: 'error-body', head, body: buffered },
+      ),
     };
   },
 });

@@ -10,7 +10,6 @@ import {
   type InboundHttpResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
-import type { Result } from '@floway-dev/pipeline';
 import {
   generateAnthropicId,
   type AnthropicErrorBody,
@@ -18,8 +17,6 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
   OperationError,
   OperationErrorResponse,
 } from '@floway-dev/upstream';
@@ -126,8 +123,7 @@ export const wrapNonJsonAnthropicMessagesError = (
 );
 
 export const renderAnthropicMessagesError = (
-  headResult: Result<HttpResponseHead, HttpTransportFailure>,
   error: OperationError<unknown>,
-): RenderedHttpError => renderOperationErrorResponse(headResult, error, {
+): RenderedHttpError => renderOperationErrorResponse(error, {
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
 });

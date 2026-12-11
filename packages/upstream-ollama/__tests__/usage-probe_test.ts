@@ -133,7 +133,7 @@ const callChat = async (
     {
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
         }
       },
     },
@@ -218,9 +218,13 @@ describe('Ollama usage probe', () => {
     const run = await callChat(cloudRecord(), withStateRepo(null).repo, path => { probes.push(path); }, {
       transportError: new HttpTransportError(new Error('dial reset')),
     });
-    expect(run.response['outbound.http.head'].ok).toBe(false);
     expect(run.response.response.ok).toBe(false);
-    if (!run.response.response.ok) expect(run.response.response.error.kind).toBe('transport');
+    if (!run.response.response.ok) {
+      expect(run.response.response.error.kind).toBe('transport');
+      if (run.response.response.error.kind === 'transport') {
+        expect(run.response.response.error.head).toBeUndefined();
+      }
+    }
     expect(probes).toEqual([]);
     expect(run.background).toHaveLength(0);
   });
@@ -263,7 +267,7 @@ describe('Ollama usage probe', () => {
 
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
-      expect(run.response.response.value).toEqual({ input_tokens: 5 });
+      expect(run.response.response.value.value).toEqual({ input_tokens: 5 });
     }
     expect(seenPaths).toEqual(['/v1/messages/count_tokens']);
     expect(run.background).toHaveLength(0);

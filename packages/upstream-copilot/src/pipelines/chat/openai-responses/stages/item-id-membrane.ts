@@ -5,18 +5,16 @@ import {
   restoreInputItemIds,
 } from '../lib/item-id-membrane.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
   transformStream,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
+  operationOk,
   PROTOCOL_OPS,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
@@ -31,10 +29,10 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
   },
   execute: async (req, scope) => {
@@ -44,7 +42,8 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
     });
     if (!res.response.ok) return res;
 
-    const normalized = transformStream(scope, res.response.value, reader => (async function* () {
+    const { head, value } = res.response.value;
+    const normalized = transformStream(scope, value, reader => (async function* () {
       const itemIdState = createStreamItemIdState();
       try {
         for await (const item of reader) {
@@ -61,7 +60,7 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(normalized), normalized),
+      response: operationOk(head, normalized),
     };
   },
 });
@@ -78,10 +77,10 @@ export const copilotOpenAIResponsesCompactItemIdMembraneStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
     },
   },
   execute: async (req, scope) => {
@@ -91,9 +90,10 @@ export const copilotOpenAIResponsesCompactItemIdMembraneStage = defineStep({
     });
     if (!res.response.ok) return res;
 
+    const { head, value } = res.response.value;
     return {
       ...res,
-      response: ok(normalizeCompactionResult(res.response.value)),
+      response: operationOk(head, normalizeCompactionResult(value)),
     };
   },
 });

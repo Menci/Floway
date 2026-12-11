@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 
 import { chatgptOpenAIResponsesRestoreResponsesOutputStage } from '../../../../../src/pipelines/chat/openai-responses/stages/restore-responses-output.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -18,10 +17,10 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
@@ -52,7 +51,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
         defineTerminal({
           name: 'test:emit-responses',
           response: {
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(
@@ -63,7 +62,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
                 yield ok({ type: 'response.completed', response: terminal });
               })(),
             );
-            return { response: carryResources(ok(stream), stream) };
+            return { response: operationOk({ status: 200, headers: [] }, stream) };
           },
         }),
       ],
@@ -72,7 +71,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
     await runPipeline(pipeline, {}, undefined, {
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const chunk of host.open(res.response.value)) {
+          for await (const chunk of host.open(res.response.value.value)) {
             if (chunk.ok) observed.push(chunk.value);
           }
         }
@@ -96,11 +95,12 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
         defineTerminal({
           name: 'test:emit-error',
           response: {
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async () => ({
             response: err({
               kind: 'protocol' as const,
+              head: { status: 500, headers: [] },
               error: { error: { type: 'server_error', message: 'fail' } },
             }),
           }),

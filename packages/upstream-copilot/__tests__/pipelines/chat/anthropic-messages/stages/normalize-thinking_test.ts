@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesNormalizeThinkingStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/normalize-thinking.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -18,15 +17,13 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   OPERATION_RESPONSE,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
@@ -47,8 +44,7 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
             payload: required<AnthropicMessagesPayload>(),
           },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+            response: required<ProtocolOperationResult<'anthropicMessages'>>(),
           },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
@@ -70,8 +66,7 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
               });
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -95,7 +90,7 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) events.push(item.value);
           }
         },

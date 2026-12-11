@@ -109,7 +109,7 @@ const runMessages = async (args: {
     {
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value)) {
+          for await (const _item of host.open(res.response.value.value)) {
             // Drain stream to completion.
           }
         }

@@ -1,7 +1,7 @@
 import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../config.ts';
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
-import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import { compose, required, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
+import type { DecisionTarget, HttpRequestBody } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -15,6 +15,7 @@ import {
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_DECISION_REQUEST,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -231,19 +232,22 @@ export const ollamaPipelines = {
   decision: compose({
     name: `ollama:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_DECISION_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      buildOllamaHttpRequest('decision', ({ model, payload }, config) => {
-        const target = model.decisionTarget;
-        if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
-        const path = target.path ?? DEFAULT_DECISION_PATHS[target.protocol];
-        return {
-          url: joinBaseAndPath(config.baseUrl, path),
-          method: 'POST',
-          headers: ollamaHeaders(config),
-          body: { kind: 'json', value: serializeDecisionRequest(target.protocol, model.upstreamModelId, payload) },
-        };
+      createBuildHttpRequestStage('decision', {
+        name: `ollama:${PROTOCOL_OPS.decision.slug}:build-http-request`,
+        needs: { decisionTarget: required<DecisionTarget>() },
+        build: ({ upstream, model, payload, decisionTarget }) => {
+          const config = parseOllamaConfigFromSnapshot(upstream);
+          const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
+          return {
+            url: joinBaseAndPath(config.baseUrl, path),
+            method: 'POST',
+            headers: ollamaHeaders(config),
+            body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+          };
+        },
       }),
       ollamaArmProbesStage,
       createDecodeProtocolResponseStage('decision'),

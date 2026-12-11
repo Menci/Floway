@@ -80,7 +80,7 @@ type PassthroughTargetOut<Edge, TOut> = DistributiveOmit<TOut, EdgeGuaranteedRes
 // the outer target slot (outside contravariant `Pipeline<in Req>`) otherwise.
 type ValidTargetForEdge<Edge, TIn, Target> =
   TypedKeySlice<EdgeSpec<Edge, 'request', 'provides'>> extends KeySlice<Pick<TIn, keyof EdgeSpec<Edge, 'request', 'provides'> & keyof TIn>>
-    ? (Exclude<EdgeConsumes<Edge, 'request'>[number], keyof EdgeSpec<Edge, 'request', 'provides'> & string> & RequiredKeysOf<TIn> extends never
+    ? (Exclude<EdgeConsumes<Edge, 'request'>[number], RequiredTypedKeys<EdgeSpec<Edge, 'request', 'provides'>> & string> & RequiredKeysOf<TIn> extends never
         ? Target
         : never)
     : never;
@@ -173,12 +173,13 @@ export type SpaceTail<Req, Res, S> = Tail<
 
 // Validates either a regular `Tail` stage (terminal or bound branch) or a
 // composed `Pipeline` used directly as an unconditional tail continuation.
-// Every key in the sub-pipeline's `request` and `response` (required or
-// optional) must exist in the enclosing composed Space dictionary with
+// Required request keys and every response key (required or optional) of the
+// sub-pipeline must exist in the enclosing composed Space dictionary; every
+// shared key (including optional request keys present in both) must have
 // `KeySlice`-compatible value types and a compatible service contract.
 export type SpaceComposeTail<Req, Res, S, Candidate> =
   [Candidate] extends [Pipeline<infer SubReq, infer SubRes, any>]
-    ? (Exclude<keyof SubReq & string, keyof Req & string> extends never
+    ? (Exclude<RequiredKeysOf<SubReq>, keyof Req & string> extends never
         ? (Exclude<keyof SubRes & string, keyof Res & string> extends never
             ? ([KeySlice<Req>] extends [KeySlice<SubReq>]
                 ? ([KeySlice<SubRes>] extends [KeySlice<Res>]

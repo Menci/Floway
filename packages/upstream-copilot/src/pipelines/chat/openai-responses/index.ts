@@ -20,11 +20,9 @@ import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-ht
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
 import { copilotAuthSpace } from '../../space.ts';
 import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
-import { compose, getHeader } from '@floway-dev/pipeline';
-import type { BufferedHttpBody } from '@floway-dev/protocols/common';
+import { compose, getHeader, ok } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesCompactionResultEx,
   OpenAIResponsesResultEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
@@ -39,13 +37,13 @@ import {
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type DecodeProtocolScalarContext,
+  type DecodeProtocolScalarFn,
 } from '@floway-dev/upstream';
 
-const decodeCopilotCompactionResult = (
-  body: BufferedHttpBody,
-  { req, head }: DecodeProtocolScalarContext<'openaiResponsesCompact'>,
-): OpenAIResponsesCompactionResultEx => {
+const decodeCopilotCompactionResult: DecodeProtocolScalarFn<'openaiResponsesCompact'> = (
+  body,
+  { req, head },
+) => {
   const raw = parseJsonObjectFromBufferedBody<OpenAIResponsesResultEx>(body, head);
   if (!Array.isArray(raw.output)) {
     const snippet = formatBufferedBodySnippet(body);
@@ -59,7 +57,7 @@ const decodeCopilotCompactionResult = (
       },
     );
   }
-  return compactionResponse(req.payload.input, raw);
+  return ok(compactionResponse(req.payload.input, raw));
 };
 
 const copilotOpenAIResponsesCompressImagesStage = createCopilotCompressImagesStage({

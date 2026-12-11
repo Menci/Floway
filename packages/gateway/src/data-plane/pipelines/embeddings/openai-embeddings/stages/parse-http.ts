@@ -1,13 +1,15 @@
-import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
+import {
+  jsonErrorHttpResponse,
+  type GatewayServices,
+  type InboundHttpResponseValue,
+} from '../../../common/index.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   isJsonObject,
   openaiErrorBody,
   type HttpRequestBody,
-  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
-import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 export const parseOpenAIEmbeddingsHttpStage = defineStep({
   name: 'gateway:openai-embeddings:parse-http',
@@ -25,8 +27,7 @@ export const parseOpenAIEmbeddingsHttpStage = defineStep({
     },
   },
   shortCircuit: {
-    'inbound.http.head': required<HttpResponseHead>(),
-    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+    'inbound.http.response': required<InboundHttpResponseValue>(),
   },
   execute: async (req, scope) => {
     const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': rawBody, ...rest } = req;

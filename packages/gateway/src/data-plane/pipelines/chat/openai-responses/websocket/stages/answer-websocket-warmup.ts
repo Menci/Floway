@@ -1,11 +1,11 @@
 import {
+  gatewayCoreResponseSlots,
   requestOnlyUsageEntry,
   telemetryIdentity,
   type GatewayServices,
 } from '../../../../common/index.ts';
 import { emitUsageEntries } from '../../../../common/lib/metering.ts';
 import {
-  carryResources,
   createStream,
   defineStep,
   ok,
@@ -19,14 +19,11 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
-  UpstreamSnapshot,
-  OperationStreamError,
+import {
+  operationOk,
+  type OperationStreamError,
+  type UpstreamModel,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Codex opens every WebSocket session with a `generate: false` prewarm. Answer
@@ -44,10 +41,7 @@ export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
-  shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-  },
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
   execute: async (req, scope) => {
     if (req.payload.generate !== false) return await scope.next(req);
 
@@ -74,8 +68,7 @@ export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
       })());
 
     return {
-      'outbound.http.head': ok({ status: 200, headers: [] }),
-      response: carryResources(ok(stream), stream),
+      response: operationOk({ status: 200, headers: [] }, stream),
     };
   },
 });

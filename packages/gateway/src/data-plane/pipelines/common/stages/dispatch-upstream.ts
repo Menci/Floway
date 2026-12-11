@@ -4,19 +4,15 @@ import {
   optional,
   required,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   PROTOCOL_OPS,
   upstreamRegistry,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationErrorResponse,
   type ProtocolError,
   type ProtocolOp,
-  type ProtocolOperationError,
+  type ProtocolOperationResult,
   type ProtocolOpMap,
-  type ProtocolResponse,
   type UpstreamModel,
   type UpstreamPipeline,
   type UpstreamServices,
@@ -55,14 +51,12 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
       'inbound.http.headers': required<HttpHeaders>(),
     },
     shortCircuit: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
+      response: required<ProtocolOperationResult<Op>>(),
     },
     to: dynamic({
       response: {
         needs: {
-          response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+          response: required<ProtocolOperationResult<Op>>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
       },

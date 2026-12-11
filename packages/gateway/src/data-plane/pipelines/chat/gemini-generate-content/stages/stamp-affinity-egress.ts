@@ -5,7 +5,6 @@ import {
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   optional,
@@ -28,12 +27,12 @@ import {
   type GeminiGenerateContentResult as WireResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type {
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
-  UpstreamSnapshot,
-  OperationStreamError,
+import {
+  operationOk,
+  type OperationStreamError,
+  type ProtocolOperationResult,
+  type UpstreamModel,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 interface GeminiGenerateContentCandidateWithParts extends WireCandidate {
@@ -487,23 +486,24 @@ export const stampGeminiGenerateContentAffinityEgressStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
+      response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
+      response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, res.response.value, {
+    const { head, value } = res.response.value;
+    const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, value, {
       codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {
       ...res,
-      response: carryResources(ok(wrapped), wrapped),
+      response: operationOk(head, wrapped),
     };
   },
 });

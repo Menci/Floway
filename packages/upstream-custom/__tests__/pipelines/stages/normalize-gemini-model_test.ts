@@ -2,14 +2,10 @@ import { describe, expect, test } from 'vitest';
 
 import { customNormalizeGeminiModelStage } from '../../../src/pipelines/stages/normalize-gemini-model.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
-  err,
-  ok,
   required,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   runPipeline,
@@ -17,14 +13,13 @@ import {
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
-  protocolOpSpaces,
+  operationOk,
   OPERATION_RESPONSE,
+  protocolOpSpaces,
+  rawErrorResponse,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
+  type ProtocolOperationResult,
   type UpstreamModel,
-  type ProtocolOperationError,
-  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 describe('customNormalizeGeminiModelStage', () => {
@@ -45,15 +40,13 @@ describe('customNormalizeGeminiModelStage', () => {
           name: 'test:emit-ok',
           request: { model: required<UpstreamModel>() },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
+            response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
           },
           execute: async (req, scope) => {
             downstreamModelId = req.model.upstreamModelId;
             const stream = createStream(scope, () => (async function* () {})());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -77,15 +70,11 @@ describe('customNormalizeGeminiModelStage', () => {
           name: 'test:emit-err',
           request: { model: required<UpstreamModel>() },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
+            response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
           },
           execute: async req => {
             errDownstreamModelId = req.model.upstreamModelId;
-            return {
-              'outbound.http.head': ok({ status: 429, headers: [] }),
-              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-            };
+            return rawErrorResponse({ status: 429, headers: [] }, { kind: 'none' });
           },
         }),
       ],

@@ -18,7 +18,6 @@ import {
 } from '@floway-dev/pipeline';
 import { runPipeline, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
-  outboundHttpRawResponse,
   upstreamSpace,
   type HttpTransportFailure,
   type OutboundHttpRawResponse,
@@ -57,10 +56,10 @@ const runStage = async (args: {
           })());
           return {
             'outbound.http.raw': carryResources(
-              ok(outboundHttpRawResponse(
-                { status: args.status ?? 200, headers: args.headers ?? [] },
-                bodyStream,
-              )),
+              ok({
+                head: { status: args.status ?? 200, headers: args.headers ?? [] },
+                body: bodyStream,
+              }),
               bodyStream,
             ),
           };

@@ -16,7 +16,7 @@ import {
   makeTestUser,
   withUpstreamRegistrations,
 } from '../common/test-fixtures.ts';
-import { compose, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
+import { compose, defineTerminal, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   encodeJsonBody,
@@ -28,17 +28,19 @@ import {
   type ModelPricing,
 } from '@floway-dev/protocols/common';
 import {
+  parseDecisionResponse,
   serializeDecisionRequest,
   type CanonicalDecisionRequest,
 } from '@floway-dev/protocols/decision';
 import {
   OPTIONAL_FLAG_IDS,
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
-  UPSTREAM_REQUEST,
+  rawErrorResponse,
+  UPSTREAM_DECISION_REQUEST,
   upstreamSpace,
   type FlagDefaults,
-  type UpstreamModel,
   type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
@@ -98,24 +100,23 @@ const createMockDecisionRegistration = (
   const pipeline = compose({
     name: 'mock:decision',
     spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    request: { ...UPSTREAM_DECISION_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [defineTerminal({
       name: 'mock:decision',
       request: {
-        model: required<UpstreamModel>(),
         payload: required<CanonicalDecisionRequest>(),
+        decisionTarget: required<DecisionTarget>(),
       },
       response: {
         response: required<OperationResponse<'decision'>['response']>(),
-        'outbound.http.head': required<OperationResponse<'decision'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async req => ({
         'outbound.http.dialStartedAt': performance.now(),
         ...handler({
           payload: req.payload,
-          target: req.model.decisionTarget!,
+          target: req.decisionTarget,
         }),
       }),
     })],
@@ -139,7 +140,7 @@ const mountDecisionApp = (
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
-  const entry = withUpstreamRegistrations(registrations, () => createDecisionEntry(sourceProtocol));
+  const decision = withUpstreamRegistrations(registrations, () => createDecisionEntry(sourceProtocol));
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -147,7 +148,7 @@ const mountDecisionApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/decision', c => servePipelineHttp(c, { entry }));
+  app.post('/decision', c => servePipelineHttp(c, decision));
   return app;
 };
 
@@ -171,14 +172,14 @@ describe('pipelines/decision', () => {
         encodeJsonBody(serializeDecisionRequest(target.protocol, 'raw-decision', payload)),
       );
       // Trailing zeroes on probability (`0.500000`) would be stripped by standard JSON.parse.
+      const rawResponse = parseJSONWithRawNumbers(
+        '{"model":"s1","answers":{"is_bug":{"type":"noul","noul":0.500000}},"usage":{"input_tokens":56,"output_tokens":1}}',
+      ) as Record<string, unknown>;
       return {
-        'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-        response: ok({
-          kind: 'json',
-          value: parseJSONWithRawNumbers(
-            '{"model":"s1","answers":{"is_bug":{"type":"noul","noul":0.500000}},"usage":{"input_tokens":56,"output_tokens":1}}',
-          ),
-        }),
+        response: operationOk(
+          { status: 200, headers: [['content-type', 'application/json']] },
+          parseDecisionResponse(target.protocol, rawResponse),
+        ),
       };
     });
 
@@ -223,16 +224,15 @@ describe('pipelines/decision', () => {
       { input_tokens: 272001, input_tokens_details: { cached_tokens: 200000, cache_write_tokens: 50000 }, output_tokens: 0 },
     ];
     let index = 0;
-    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionRegistration(() => ({
-      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-      response: ok({
-        kind: 'json',
-        value: {
+    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionRegistration(({ target }) => ({
+      response: operationOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        parseDecisionResponse(target.protocol, {
           model: 'gpt-6-luna',
           answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
           usage: usages[index++]!,
-        },
-      }),
+        }),
+      ),
     }))], bg);
 
     for (const _usage of usages) {
@@ -272,22 +272,15 @@ describe('pipelines/decision', () => {
     ]);
   });
 
-  it('rejects upstream usage whose cache counts exceed input_tokens with 502, failed perf, and no usage row', async () => {
+  it('leaves malformed 2xx decode errors unbilled with 502, failed perf, and upstream dump attribution', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     await seedDecisionModel(env, { protocol: 'openai-decisions' });
 
-    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionRegistration(() => ({
-      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-      response: ok({
-        kind: 'json',
-        value: {
-          model: 'gpt-6-luna',
-          answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
-          usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 80, cache_write_tokens: 30 }, output_tokens: 0 },
-        },
-      }),
-    }))], bg);
+    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionRegistration(() => rawErrorResponse(
+      { status: 502, headers: [['content-type', 'application/json'], ['x-decision-trace', 'bad-usage']] },
+      { kind: 'text', text: 'Cached tokens (110) exceed input_tokens (100)' },
+    ))], bg);
 
     const res = await app.request('http://localhost/decision', {
       method: 'POST',
@@ -298,6 +291,13 @@ describe('pipelines/decision', () => {
       }),
     });
     expect(res.status).toBe(502);
+    expect(res.headers.get('x-decision-trace')).toBe('bad-usage');
+    expect(await res.json()).toEqual({
+      error: {
+        message: 'Cached tokens (110) exceed input_tokens (100)',
+        type: 'api_error',
+      },
+    });
     await Promise.all(bg);
 
     expect(await env.repo.usage.listAll()).toHaveLength(0);
@@ -305,17 +305,24 @@ describe('pipelines/decision', () => {
     expect(env.dumpStubs.stored[0]!.record.meta).toMatchObject({ status: 502, error: { kind: 'upstream' } });
   });
 
-  it('forwards same-protocol bytes verbatim including malformed 2xx JSON fallback', async () => {
+  it('forwards same-protocol canonical.raw verbatim including vendor extensions and settles request-only without usage', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     await seedDecisionModel(env, { protocol: 'typesafe-systemone' });
 
-    const malformedApp = mountDecisionApp(env, 'typesafe-systemone', [createMockDecisionRegistration(() => ({
-      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-      response: ok({ kind: 'text', text: 'not-json-same-dialect' }),
+    const rawBody = {
+      model: 's1',
+      answers: { flag: { type: 'noul', noul: 0.75 } },
+      vendor_ext: 'kept',
+    };
+    const app = mountDecisionApp(env, 'typesafe-systemone', [createMockDecisionRegistration(({ target }) => ({
+      response: operationOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        parseDecisionResponse(target.protocol, rawBody),
+      ),
     }))], bg);
 
-    const res = await malformedApp.request('http://localhost/decision', {
+    const res = await app.request('http://localhost/decision', {
       method: 'POST',
       body: JSON.stringify({
         model: 'public-decision',
@@ -324,55 +331,32 @@ describe('pipelines/decision', () => {
       }),
     });
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe('not-json-same-dialect');
+    expect(await res.json()).toEqual(rawBody);
     await Promise.all(bg);
 
     expect((await env.repo.usage.listAll())[0]!.metrics).toEqual([]);
     expect((await env.repo.performance.listAll())[0]!.errorsNoOutput).toBe(0);
   });
 
-  it('converts cross-dialect parse and render failures into ordinary 502 upstream errors with failed perf, usage, and dump', async () => {
-    const envParse = createTestPipelineEnv();
-    const bgParse: Promise<unknown>[] = [];
-    await seedDecisionModel(envParse, { protocol: 'typesafe-systemone' });
+  it('formats 502 render errors and panics as OpenAI internal errors on openai-decisions and flat internal errors on typesafe-systemone', async () => {
+    // 1. Cross-dialect render failure on typesafe-systemone (OpenAI refusal cannot render to System One):
+    // target metering bills the valid 2xx canonical input_tokens; translate-response returns flat internal_error 502.
+    const envS1Render = createTestPipelineEnv();
+    const bgS1Render: Promise<unknown>[] = [];
+    await seedDecisionModel(envS1Render, { protocol: 'openai-decisions' });
 
-    const unparseableApp = mountDecisionApp(envParse, 'openai-decisions', [createMockDecisionRegistration(() => ({
-      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/plain']] }),
-      response: ok({ kind: 'text', text: 'upstream is unavailable' }),
-    }))], bgParse);
-
-    const parseRes = await unparseableApp.request('http://localhost/decision', {
-      method: 'POST',
-      body: JSON.stringify({
-        model: 'public-decision',
-        input: 'The API returns 500.',
-        questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
-      }),
-    });
-    expect(parseRes.status).toBe(502);
-    await Promise.all(bgParse);
-    expect((await envParse.repo.performance.listAll())[0]!.errorsNoOutput).toBe(1);
-    expect(envParse.dumpStubs.stored[0]!.record.meta).toMatchObject({ status: 502, error: { kind: 'upstream' } });
-
-    // Cross-dialect render failure (OpenAI refusal cannot render to System One):
-    // still bills already-parsed input_tokens and settles failed performance!
-    const envRender = createTestPipelineEnv();
-    const bgRender: Promise<unknown>[] = [];
-    await seedDecisionModel(envRender, { protocol: 'openai-decisions' });
-
-    const renderFailApp = mountDecisionApp(envRender, 'typesafe-systemone', [createMockDecisionRegistration(() => ({
-      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-      response: ok({
-        kind: 'json',
-        value: {
+    const s1RenderApp = mountDecisionApp(envS1Render, 'typesafe-systemone', [createMockDecisionRegistration(({ target }) => ({
+      response: operationOk(
+        { status: 200, headers: [['content-type', 'application/json'], ['x-upstream-trace', 's1-refusal']] },
+        parseDecisionResponse(target.protocol, {
           model: 'raw-decision',
           answers: [{ type: 'refusal', name: 'flag' }],
           usage: { input_tokens: 33, output_tokens: 1 },
-        },
-      }),
-    }))], bgRender);
+        }),
+      ),
+    }))], bgS1Render);
 
-    const renderRes = await renderFailApp.request('http://localhost/decision', {
+    const s1RenderRes = await s1RenderApp.request('http://localhost/decision', {
       method: 'POST',
       body: JSON.stringify({
         model: 'public-decision',
@@ -380,20 +364,134 @@ describe('pipelines/decision', () => {
         questions: { flag: { type: 'noul', instructions: 'check?' } },
       }),
     });
-    expect(renderRes.status).toBe(502);
-    const body = await renderRes.json() as { error: { message: string } };
-    expect(body.error.message).toContain('System One cannot express');
+    expect(s1RenderRes.status).toBe(502);
+    expect(s1RenderRes.headers.get('x-upstream-trace')).toBe('s1-refusal');
+    const s1RenderBody = await s1RenderRes.json() as { error: Record<string, unknown> };
+    expect(s1RenderBody).toMatchObject({
+      error: {
+        type: 'internal_error',
+        name: 'Error',
+        message: expect.stringContaining('System One cannot express'),
+        stack: expect.any(String),
+      },
+    });
+    expect('provider_specific_fields' in s1RenderBody.error).toBe(false);
 
-    await Promise.all(bgRender);
-    const [usage] = await envRender.repo.usage.listAll();
-    expect(usage!.requests).toBe(1);
-    expect(usage!.metrics).toEqual([{ metric: 'input_tokens', quantity: '33', unitPrice: null }]);
-    const [perf] = await envRender.repo.performance.listAll();
-    expect(perf).toMatchObject({ operation: 'decision', requests: 1, errorsNoOutput: 1 });
-    expect(envRender.dumpStubs.stored[0]!.record.meta).toMatchObject({
+    await Promise.all(bgS1Render);
+    const [s1Usage] = await envS1Render.repo.usage.listAll();
+    expect(s1Usage!.requests).toBe(1);
+    expect(s1Usage!.metrics).toEqual([{ metric: 'input_tokens', quantity: '33', unitPrice: null }]);
+    const [s1Perf] = await envS1Render.repo.performance.listAll();
+    expect(s1Perf).toMatchObject({ operation: 'decision', requests: 1, errorsNoOutput: 0 });
+    expect(envS1Render.dumpStubs.stored[0]!.record.meta).toMatchObject({
       status: 502,
       model: 'public-decision',
       error: { kind: 'upstream' },
     });
+
+    // 2. Cross-dialect render failure on openai-decisions:
+    // target metering bills the valid 2xx canonical input_tokens; translate-response returns OpenAI internal_error envelope.
+    const envOpenAIRender = createTestPipelineEnv();
+    const bgOpenAIRender: Promise<unknown>[] = [];
+    await seedDecisionModel(envOpenAIRender, { protocol: 'typesafe-systemone' });
+
+    const openaiRenderApp = mountDecisionApp(envOpenAIRender, 'openai-decisions', [createMockDecisionRegistration(() => ({
+      response: operationOk(
+        { status: 200, headers: [['content-type', 'application/json'], ['x-upstream-trace', 'oai-render']] },
+        {
+          raw: { usage: { input_tokens: 19, output_tokens: 1 } },
+          get answers(): never {
+            throw new Error('render exploded');
+          },
+        },
+      ),
+    }))], bgOpenAIRender);
+
+    const openaiRenderRes = await openaiRenderApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'public-decision',
+        input: 'The API returns 500.',
+        questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+      }),
+    });
+    expect(openaiRenderRes.status).toBe(502);
+    expect(openaiRenderRes.headers.get('x-upstream-trace')).toBe('oai-render');
+    const openaiRenderBody = await openaiRenderRes.json() as { error: Record<string, unknown> };
+    expect(openaiRenderBody).toMatchObject({
+      error: {
+        type: 'internal_error',
+        message: 'render exploded',
+        provider_specific_fields: {
+          name: 'Error',
+          stack: expect.any(String),
+        },
+      },
+    });
+    expect('name' in openaiRenderBody.error).toBe(false);
+
+    await Promise.all(bgOpenAIRender);
+    const [openaiUsage] = await envOpenAIRender.repo.usage.listAll();
+    expect(openaiUsage!.requests).toBe(1);
+    expect(openaiUsage!.metrics).toEqual([{ metric: 'input_tokens', quantity: '19', unitPrice: null }]);
+    expect((await envOpenAIRender.repo.performance.listAll())[0]).toMatchObject({
+      operation: 'decision',
+      requests: 1,
+      errorsNoOutput: 0,
+    });
+
+    // 3. Unhandled stage panics use openaiPanicResponse for openai-decisions and internalDebugPanicResponse for typesafe-systemone.
+    const envPanic = createTestPipelineEnv();
+    const bgPanic: Promise<unknown>[] = [];
+    await seedDecisionModel(envPanic, { protocol: 'openai-decisions' });
+    const throwingPlugin = createMockDecisionRegistration(() => {
+      throw new Error('decision boom');
+    });
+
+    const openaiPanicApp = mountDecisionApp(envPanic, 'openai-decisions', [throwingPlugin], bgPanic);
+    const openaiPanicRes = await openaiPanicApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'public-decision',
+        input: 'The API returns 500.',
+        questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+      }),
+    });
+    expect(openaiPanicRes.status).toBe(502);
+    const openaiPanicBody = await openaiPanicRes.json() as { error: Record<string, unknown> };
+    expect(openaiPanicBody).toMatchObject({
+      error: {
+        type: 'internal_error',
+        message: 'decision boom',
+        provider_specific_fields: {
+          name: 'Error',
+          stack: expect.any(String),
+        },
+      },
+    });
+    expect('name' in openaiPanicBody.error).toBe(false);
+
+    const s1PanicApp = mountDecisionApp(envPanic, 'typesafe-systemone', [throwingPlugin], bgPanic);
+    const s1PanicRes = await s1PanicApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'public-decision',
+        state: 'ok',
+        questions: { flag: { type: 'noul', instructions: 'yes?' } },
+      }),
+    });
+    expect(s1PanicRes.status).toBe(502);
+    const s1PanicBody = await s1PanicRes.json() as { error: Record<string, unknown> };
+    expect(s1PanicBody).toMatchObject({
+      error: {
+        type: 'internal_error',
+        name: 'Error',
+        message: 'decision boom',
+        stack: expect.any(String),
+      },
+    });
+    expect('provider_specific_fields' in s1PanicBody.error).toBe(false);
+
+    await Promise.all(bgPanic);
   });
 });

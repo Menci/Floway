@@ -18,8 +18,8 @@ import {
 } from '@floway-dev/pipeline';
 import {
   recordUpstreamMetrics,
-  type HttpResponseHead,
   type HttpTransportFailure,
+  type OutboundHttpFramedResponse,
   type UpstreamModel,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
@@ -72,14 +72,15 @@ export const claudeCodeCaptureQuotaStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (!res['outbound.http.head'].ok) return res;
+    const framed = res['outbound.http.framed'];
+    if (!framed.ok) return res;
 
-    const head = res['outbound.http.head'].value;
+    const { head } = framed.value;
     if ((head.status >= 200 && head.status < 300) || head.status === 429) {
       const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToPlainEntries(head.headers)));
       if (Object.keys(snapshot.raw).length > 0) {

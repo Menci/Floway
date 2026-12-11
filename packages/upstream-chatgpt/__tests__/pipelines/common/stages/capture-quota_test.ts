@@ -23,8 +23,8 @@ import {
 import {
   toUpstreamSnapshot,
   upstreamSpace,
-  type HttpResponseHead,
   type HttpTransportFailure,
+  type OutboundHttpFramedResponse,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -60,18 +60,18 @@ const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord & { version: nu
   version: 1,
 });
 
-const makeQuotaPipeline = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
+const makeQuotaPipeline = (framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>) =>
   compose({
     name: 'test:chatgpt-capture-quota',
     spaces: [upstreamSpace],
     request: { upstream: required },
-    response: { 'outbound.http.head': required },
+    response: { 'outbound.http.framed': required },
     stages: [
       chatgptCaptureQuotaStage,
       defineTerminal({
-        name: 'test:emit-head',
-        response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
-        execute: async () => ({ 'outbound.http.head': head }),
+        name: 'test:emit-framed',
+        response: { 'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>() },
+        execute: async () => ({ 'outbound.http.framed': framed }),
       }),
     ],
   });
@@ -100,13 +100,17 @@ describe('chatgptCaptureQuotaStage', () => {
   test('persists x-codex-* quota snapshot via detach on 2xx and 429', async () => {
     await runPipeline(
       makeQuotaPipeline(ok({
-        status: 200,
-        headers: [
-          ['x-codex-active-limit', 'premium'],
-          ['x-codex-primary-used-percent', '42'],
-          ['x-codex-primary-window-minutes', '300'],
-          ['x-codex-primary-reset-after-seconds', '18000'],
-        ] as HttpHeaders,
+        kind: 'ok',
+        head: {
+          status: 200,
+          headers: [
+            ['x-codex-active-limit', 'premium'],
+            ['x-codex-primary-used-percent', '42'],
+            ['x-codex-primary-window-minutes', '300'],
+            ['x-codex-primary-reset-after-seconds', '18000'],
+          ] as HttpHeaders,
+        },
+        body: { kind: 'none' },
       })),
       { upstream: toUpstreamSnapshot(currentRecord) },
       stubUpstreamServices({ repo: runtimeRepo }),
@@ -124,13 +128,21 @@ describe('chatgptCaptureQuotaStage', () => {
     };
     seedAccount({ quotaSnapshot: existingQuota });
 
-    for (const head of [
-      ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
-      ok({ status: 401, headers: [['x-codex-primary-used-percent', '90']] as HttpHeaders }),
-      err({ kind: 'transport' as const, error: new Error('reset') }),
+    for (const framed of [
+      ok<OutboundHttpFramedResponse>({
+        kind: 'ok',
+        head: { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
+        body: { kind: 'none' },
+      }),
+      ok<OutboundHttpFramedResponse>({
+        kind: 'error-body',
+        head: { status: 401, headers: [['x-codex-primary-used-percent', '90']] as HttpHeaders },
+        body: { kind: 'none' },
+      }),
+      err<HttpTransportFailure>({ kind: 'transport' as const, error: new Error('reset') }),
     ]) {
       const res = await runPipeline(
-        makeQuotaPipeline(head),
+        makeQuotaPipeline(framed),
         { upstream: toUpstreamSnapshot(currentRecord) },
         stubUpstreamServices({ repo: runtimeRepo }),
       );
@@ -146,8 +158,12 @@ describe('chatgptCaptureQuotaStage', () => {
 
     const res = await runPipeline(
       makeQuotaPipeline(ok({
-        status: 200,
-        headers: [['x-codex-primary-used-percent', '15']] as HttpHeaders,
+        kind: 'ok',
+        head: {
+          status: 200,
+          headers: [['x-codex-primary-used-percent', '15']] as HttpHeaders,
+        },
+        body: { kind: 'none' },
       })),
       { upstream: toUpstreamSnapshot(currentRecord) },
       stubUpstreamServices({ repo: runtimeRepo }),

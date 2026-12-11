@@ -188,7 +188,7 @@ describe('ollamaUpstreamRegistration', () => {
 
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
-      expect(run.response.response.value).toEqual({ kind: 'json', value: { text: 'hello' } });
+      expect(run.response.response.value.value).toEqual({ kind: 'json', value: { text: 'hello' } });
     }
     expect(observedForm?.get('model')).toBe('qwen-audio:latest');
     expect(observedHeaders?.get('authorization')).toBe('Bearer ollama_test');
@@ -229,7 +229,7 @@ describe('ollamaUpstreamRegistration', () => {
         onResponse: async (result, host) => {
           expect(result.response.ok).toBe(true);
           if (!result.response.ok) return;
-          for await (const item of host.open(result.response.value)) {
+          for await (const item of host.open(result.response.value.value)) {
             if (!item.ok) errors.push(item.error.kind);
           }
         },
@@ -289,7 +289,7 @@ describe('ollamaUpstreamRegistration', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const _item of host.open(res.response.value)) { /* drain */ }
+            for await (const _item of host.open(res.response.value.value)) { /* drain */ }
           }
         },
       },
@@ -300,7 +300,7 @@ describe('ollamaUpstreamRegistration', () => {
     for (const key of absent) expect(key in (sentBody ?? {})).toBe(false);
   });
 
-  test('decision returns buffered JSON over System One and arms probes when cloud usage is enabled', async () => {
+  test('decision decodes canonical System One response and arms probes when cloud usage is enabled', async () => {
     const record = buildRecord({
       id: 'up_ollama_decision',
       config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
@@ -313,7 +313,7 @@ describe('ollamaUpstreamRegistration', () => {
         manualModels: [{ upstreamModelId: 'decision-m', kind: 'decision', endpoints: { decision: {} } }],
       }),
     );
-    const rawBody = '{"answers":[{"type":"noul","name":"ok","noul":0.95}]}';
+    const rawBody = '{"answers":{"ok":{"type":"noul","noul":0.95}}}';
     const seenUrls: string[] = [];
     let state: unknown = null;
     const repo: UpstreamRuntimeRepo = {
@@ -329,6 +329,7 @@ describe('ollamaUpstreamRegistration', () => {
       {
         upstream: toUpstreamSnapshot({ ...record, version: 1 }),
         model: models[0]!,
+        decisionTarget: models[0]!.decisionTarget!,
         payload: parseDecisionRequest('typesafe-systemone', {
           model: 'decision-m',
           state: 'evidence',
@@ -360,10 +361,10 @@ describe('ollamaUpstreamRegistration', () => {
     expect(run.background[0]!.status).toBe('fulfilled');
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
-      expect(run.response.response.value.kind).toBe('json');
-      if (run.response.response.value.kind === 'json') {
-        expect(JSON.stringify(run.response.response.value.value)).toBe(rawBody);
-      }
+      expect(run.response.response.value.head.status).toBe(200);
+      expect(JSON.stringify(run.response.response.value.value.raw)).toBe(rawBody);
+      expect(run.response.response.value.value.answers).toHaveLength(1);
+      expect(run.response.response.value.value.answers[0]).toMatchObject({ type: 'noul', name: 'ok' });
     }
   });
 
@@ -393,8 +394,8 @@ describe('ollamaUpstreamRegistration', () => {
 
     const services = stubUpstreamServices({ http: { fetcher: () => fetcher } });
     const drain = async <Op extends ProtocolOp>(res: OperationResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value)) {
-        for await (const item of host.open(res.response.value)) expect(item.ok).toBe(true);
+      if (res.response.ok && isStream(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.value)) expect(item.ok).toBe(true);
       }
     };
 

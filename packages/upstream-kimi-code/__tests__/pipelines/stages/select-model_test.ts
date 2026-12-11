@@ -4,7 +4,7 @@ import {
   kimiCodeSelectAnthropicModelStage,
   kimiCodeSelectOpenAIModelStage,
 } from '../../../src/pipelines/stages/select-model.ts';
-import { compose, defineTerminal, err, ok, required, type Result } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamModel,
@@ -12,16 +12,15 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  protocolOpSpaces,
-  UPSTREAM_ANTHROPIC_REQUEST,
+  operationOk,
   OPERATION_RESPONSE,
+  protocolOpSpaces,
+  rawErrorResponse,
+  UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
+  type ProtocolOperationResult,
   type UpstreamModel,
-  type ProtocolOperationError,
-  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 describe('Kimi Code select-model stages', () => {
@@ -45,15 +44,11 @@ describe('Kimi Code select-model stages', () => {
           name: 'test:capture-openai-chat-model',
           request: { model: required<UpstreamModel>() },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+            response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
           },
           execute: async req => {
             downstreamModelId = req.model.upstreamModelId;
-            return {
-              'outbound.http.head': ok({ status: 400, headers: [] }),
-              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-            };
+            return rawErrorResponse({ status: 400, headers: [] }, { kind: 'none' });
           },
         }),
       ],
@@ -87,15 +82,11 @@ describe('Kimi Code select-model stages', () => {
           name: 'test:capture-openai-responses-short-circuit',
           request: { model: required<UpstreamModel>() },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async () => {
             calledNext = true;
-            return {
-              'outbound.http.head': ok({ status: 500, headers: [] }),
-              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-            };
+            return rawErrorResponse({ status: 500, headers: [] }, { kind: 'none' });
           },
         }),
       ],
@@ -112,10 +103,12 @@ describe('Kimi Code select-model stages', () => {
 
     expect(calledNext).toBe(false);
     expect(shortRes.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(shortRes.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     expect(shortRes.response.response.ok).toBe(false);
     if (!shortRes.response.response.ok) {
       expect(shortRes.response.response.error.kind).toBe('protocol');
+      if (shortRes.response.response.error.kind === 'protocol') {
+        expect(shortRes.response.response.error.head).toEqual({ status: 400, headers: [] });
+      }
     }
   });
 
@@ -139,14 +132,12 @@ describe('Kimi Code select-model stages', () => {
           name: 'test:capture-anthropic-model',
           request: { model: required<UpstreamModel>() },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'anthropicMessagesCountTokens'>, ProtocolOperationError<'anthropicMessagesCountTokens'>>>(),
+            response: required<ProtocolOperationResult<'anthropicMessagesCountTokens'>>(),
           },
           execute: async req => {
             downstreamModelId = req.model.upstreamModelId;
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: ok({ input_tokens: 4 }),
+              response: operationOk({ status: 200, headers: [] }, { input_tokens: 4 }),
             };
           },
         }),
@@ -182,15 +173,11 @@ describe('Kimi Code select-model stages', () => {
           name: 'test:capture-anthropic-short-circuit',
           request: { model: required<UpstreamModel>() },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+            response: required<ProtocolOperationResult<'anthropicMessages'>>(),
           },
           execute: async () => {
             calledNext = true;
-            return {
-              'outbound.http.head': ok({ status: 500, headers: [] }),
-              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
-            };
+            return rawErrorResponse({ status: 500, headers: [] }, { kind: 'none' });
           },
         }),
       ],
@@ -207,11 +194,11 @@ describe('Kimi Code select-model stages', () => {
     );
 
     expect(calledNext).toBe(false);
-    expect(rejectedRes.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     expect(rejectedRes.response.response).toMatchObject({
       ok: false,
       error: {
         kind: 'protocol',
+        head: { status: 400, headers: [] },
         error: { type: 'error', error: { type: 'invalid_request_error' } },
       },
     });

@@ -15,9 +15,9 @@ import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane
 import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
-import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -26,7 +26,6 @@ import {
   withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import {
-  carryResources,
   compose,
   createHostScope,
   createStream,
@@ -48,6 +47,7 @@ import type {
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
+  operationOk,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   OPERATION_RESPONSE,
@@ -181,7 +181,6 @@ const makeAnthropicUpstreamTerminal = <Op extends 'anthropicMessages' | 'anthrop
   },
   response: {
     response: required<OperationResponse<Op>['response']>(),
-    'outbound.http.head': required<OperationResponse<Op>['outbound.http.head']>(),
     'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => await handler(req, scope),
@@ -209,7 +208,6 @@ const makeStandardUpstreamTerminal = <Op extends 'geminiGenerateContentCountToke
   },
   response: {
     response: required<OperationResponse<Op>['response']>(),
-    'outbound.http.head': required<OperationResponse<Op>['outbound.http.head']>(),
     'outbound.http.dialStartedAt': optional<number>(),
   },
   execute: async (req, scope) => await handler(req, scope),
@@ -296,7 +294,7 @@ const runHttpEntry = async (
 
   const res = await call;
   let bodyText: string;
-  const body = res['inbound.http.body'];
+  const { head, body } = res['inbound.http.response'];
   if (body.kind === 'sse') {
     const parts: string[] = [];
     for await (const item of host.open(body.stream)) {
@@ -310,8 +308,8 @@ const runHttpEntry = async (
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['inbound.http.head'].status,
-    headers: res['inbound.http.head'].headers,
+    status: head.status,
+    headers: head.headers,
     bodyText,
   };
 };
@@ -335,8 +333,7 @@ describe('chat/anthropic-messages pipeline', () => {
           for (const event of makeAnthropicEvents('ok')) yield ok(event);
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -427,8 +424,7 @@ describe('chat/anthropic-messages pipeline', () => {
         })());
         return {
           'outbound.http.dialStartedAt': dialStartedAt,
-          'outbound.http.head': ok({ status: 200, headers: [['x-request-id', 'req_1']] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [['x-request-id', 'req_1']] }, stream),
         };
       }),
     });
@@ -490,8 +486,7 @@ describe('chat/anthropic-messages pipeline', () => {
           // truncated: ends without message_stop
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -516,9 +511,9 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(truncRes.bodyText).toContain('event: error');
     expect(truncRes.bodyText).toContain('message_stop');
 
-    const preHeaderPanic = entries.panicResponse(new Error('pre-header crash'));
-    expect(preHeaderPanic['inbound.http.head'].status).toBe(502);
-    expect(preHeaderPanic['inbound.http.body']).toMatchObject({
+    const preHeaderPanic = entries.panicResponse(new Error('pre-header crash'))['inbound.http.response'];
+    expect(preHeaderPanic.head.status).toBe(502);
+    expect(preHeaderPanic.body).toMatchObject({
       kind: 'json',
       value: { type: 'error', error: { message: 'pre-header crash' } },
     });
@@ -595,8 +590,7 @@ describe('chat/anthropic-messages pipeline', () => {
           yield ok({ type: 'message_stop' });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -677,12 +671,10 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const registration = makeTestUpstreamRegistration('custom', {
       anthropicMessagesCountTokens: upstreamStagePipelines.anthropicMessagesCountTokens(async () => ({
-        'outbound.http.head': ok({ status: 200, headers: [['x-count', 'native']] }),
-        response: ok({ input_tokens: 42 }),
+        response: operationOk({ status: 200, headers: [['x-count', 'native']] }, { input_tokens: 42 }),
       })),
       geminiGenerateContentCountTokens: upstreamStagePipelines.geminiGenerateContentCountTokens(async () => ({
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: ok({ totalTokens: 77 }),
+        response: operationOk({ status: 200, headers: [] }, { totalTokens: 77 }),
       })),
     });
 
@@ -741,8 +733,7 @@ describe('chat/anthropic-messages pipeline', () => {
           });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -796,8 +787,7 @@ describe('chat/anthropic-messages pipeline', () => {
           yield ok({ type: 'message_stop' });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });
@@ -856,8 +846,7 @@ describe('chat/anthropic-messages pipeline', () => {
           yield ok({ type: 'message_stop' });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       }),
     });

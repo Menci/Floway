@@ -32,7 +32,6 @@ import {
   defineSpace,
   defineTerminal,
   err,
-  ok,
   required,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
@@ -152,9 +151,9 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       },
     });
 
-    expect(out.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     expect(out.response.response.ok).toBe(false);
     if (!out.response.response.ok && out.response.response.error.kind === 'protocol') {
+      expect(out.response.response.error.head).toEqual({ status: 400, headers: [] });
       expect(out.response.response.error.error.error.message).toContain('up_missing/claude-2');
     } else {
       throw new Error('expected protocol 400 response');
@@ -209,14 +208,16 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
             payload: required<AnthropicMessagesPayloadEx>(),
           },
           response: {
-            'outbound.http.head': required<OperationResponse<'anthropicMessages'>['outbound.http.head']>(),
             response: required<OperationResponse<'anthropicMessages'>['response']>(),
           },
           execute: async req => {
             seenByAttempt.push({ upstreamId: req.upstream.id, payload: req.payload });
             return {
-              'outbound.http.head': ok({ status: 502, headers: [] }),
-              response: err({ kind: 'raw' as const, body: { kind: 'none' as const } }),
+              response: err({
+                kind: 'raw' as const,
+                head: { status: 502, headers: [] },
+                body: { kind: 'none' as const },
+              }),
             };
           },
         }),

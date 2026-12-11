@@ -1,6 +1,5 @@
 import { selectKimiCodeModel } from '../../model-selection.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
@@ -11,20 +10,22 @@ import {
 } from '@floway-dev/pipeline';
 import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
-import type {
-  OperationStreamError,
-  ProtocolOperationError,
-  ProtocolResponse,
-  UpstreamModel,
+import {
+  operationOk,
+  type OperationOk,
+  type OperationStreamError,
+  type ProtocolOperationResult,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 const mapStreamResponse = <TEvent, TError>(
-  result: Result<Stream<TEvent, OperationStreamError>, TError>,
+  result: Result<OperationOk<Stream<TEvent, OperationStreamError>>, TError>,
   scope: StageScope,
   mapEvent: (event: TEvent) => TEvent,
-): Result<Stream<TEvent, OperationStreamError>, TError> => {
+): Result<OperationOk<Stream<TEvent, OperationStreamError>>, TError> => {
   if (!result.ok) return result;
-  const mapped = transformStream(scope, result.value, reader => (async function* () {
+  const { head, value: stream } = result.value;
+  const mapped = transformStream(scope, stream, reader => (async function* () {
     try {
       for await (const item of reader) {
         if (!item.ok) {
@@ -37,7 +38,7 @@ const mapStreamResponse = <TEvent, TError>(
       reader.discard();
     }
   })());
-  return carryResources(ok(mapped), mapped);
+  return operationOk(head, mapped);
 };
 
 // In observed chat requests Kimi accepts `priority` and omits a response tier
@@ -55,10 +56,10 @@ export const kimiCodeMapOpenAIChatCompletionsStreamStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
     },
   },
   execute: async (req, scope) => {
@@ -92,10 +93,10 @@ export const kimiCodeMapOpenAIResponsesStreamStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
   },
   execute: async (req, scope) => {
@@ -129,10 +130,10 @@ export const kimiCodeMapAnthropicMessagesStreamStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
   },
   execute: async (req, scope) => {

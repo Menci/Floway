@@ -15,17 +15,16 @@ import {
   defineBranch,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
+import type {
+  GeminiGenerateContentCountTokensResult,
+  GeminiGenerateContentPayloadEx,
+} from '@floway-dev/protocols/gemini-generate-content';
 import { routeGeminiGenerateContentViaAnthropicMessages } from '@floway-dev/translate';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
+  ProtocolOperationResult,
   UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const geminiGenerateContentCountTokensTargetPicker = chatTargetPicker([
@@ -41,8 +40,7 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
     payload: required<GeminiGenerateContentPayloadEx>(),
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'geminiGenerateContentCountTokens'>, ProtocolOperationError<'geminiGenerateContentCountTokens'>>>(),
+    response: required<ProtocolOperationResult<'geminiGenerateContentCountTokens'>>(),
   },
   to: {
     self: {},
@@ -92,7 +90,7 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
       invalidResponseError: message => geminiGenerateContentRpcErrorPayload(502, message),
       // Anthropic emits `{ input_tokens }`; Copilot's translated count emits `{ total_tokens }`.
       extractCount: decoded => (typeof decoded.input_tokens === 'number' ? decoded.input_tokens : decoded.total_tokens),
-      encodeCount: totalTokens => ({ totalTokens }),
+      encodeCount: (totalTokens): GeminiGenerateContentCountTokensResult => ({ totalTokens }),
     });
     return {
       ...targetRes,

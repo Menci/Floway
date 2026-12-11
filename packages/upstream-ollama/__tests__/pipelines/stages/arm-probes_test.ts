@@ -3,16 +3,19 @@ import { describe, expect, test } from 'vitest';
 import { ollamaArmProbesStage } from '../../../src/pipelines/stages/arm-probes.ts';
 import { CREDIT_BALANCE, USAGE_TOTALS } from '../../usage-fixture.ts';
 import { HttpTransportError } from '@floway-dev/http';
-import { compose, defineTerminal, err, ok, required, type Result } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
+  protocolOpSpaces,
+  rawErrorResponse,
+  transportErrorResponse,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
+  type ProtocolOperationResult,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -56,21 +59,26 @@ const probeRepo = (id = 'up_ollama_arm_probes'): UpstreamRuntimeRepo => {
   };
 };
 
-const composeArmProbes = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
+const composeArmProbes = (response: ProtocolOperationResult<'openaiEmbeddings'>) =>
   compose({
     name: 'test:ollama-arm-probes',
-    spaces: [upstreamSpace],
+    spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
     request: { upstream: required },
-    response: { 'outbound.http.head': required },
+    response: { response: required },
     stages: [
       ollamaArmProbesStage,
       defineTerminal({
-        name: 'test:emit-head',
-        response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
-        execute: async () => ({ 'outbound.http.head': head }),
+        name: 'test:emit-response',
+        response: { response: required<ProtocolOperationResult<'openaiEmbeddings'>>() },
+        execute: async () => ({ response }),
       }),
     ],
   });
+
+const statusResponse = (status: number): ProtocolOperationResult<'openaiEmbeddings'> =>
+  status >= 200 && status < 300
+    ? operationOk({ status, headers: [] }, { object: 'list', data: [], model: 'm' })
+    : rawErrorResponse({ status, headers: [] }, { kind: 'none' }).response;
 
 describe('ollamaArmProbesStage', () => {
   test.each([200, 429])('arms detached usage and account probes on HTTP %i when cloud usage is enabled', async status => {
@@ -78,7 +86,7 @@ describe('ollamaArmProbesStage', () => {
     const seenPaths: string[] = [];
 
     const run = await runPipeline(
-      composeArmProbes(ok({ status, headers: [] })),
+      composeArmProbes(statusResponse(status)),
       { upstream: cloudUpstream({ id: `up_ollama_arm_${status}` }) },
       stubUpstreamServices({
         repo: probeRepo(`up_ollama_arm_${status}`),
@@ -102,33 +110,33 @@ describe('ollamaArmProbesStage', () => {
   test('skips detached probes on non-429 errors, transport failures, disabled cloud usage, and empty upstream id', async () => {
     const runProbeCheck = async (
       upstream: ReturnType<typeof cloudUpstream>,
-      head: Result<HttpResponseHead, HttpTransportFailure>,
+      response: ProtocolOperationResult<'openaiEmbeddings'>,
     ) =>
       await runPipeline(
-        composeArmProbes(head),
+        composeArmProbes(response),
         { upstream },
         stubUpstreamServices({ repo: probeRepo() }),
       );
 
-    expect((await runProbeCheck(cloudUpstream(), ok({ status: 400, headers: [] }))).background).toHaveLength(0);
-    expect((await runProbeCheck(cloudUpstream(), ok({ status: 500, headers: [] }))).background).toHaveLength(0);
+    expect((await runProbeCheck(cloudUpstream(), statusResponse(400))).background).toHaveLength(0);
+    expect((await runProbeCheck(cloudUpstream(), statusResponse(500))).background).toHaveLength(0);
     expect((await runProbeCheck(
       cloudUpstream(),
-      err({ kind: 'transport', error: new HttpTransportError(new Error('dial reset')) }),
+      transportErrorResponse(new HttpTransportError(new Error('dial reset'))).response,
     )).background).toHaveLength(0);
     expect((await runProbeCheck(
       cloudUpstream({ config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test' } }),
-      ok({ status: 200, headers: [] }),
+      statusResponse(200),
     )).background).toHaveLength(0);
     expect((await runProbeCheck(
       cloudUpstream({ id: '' }),
-      ok({ status: 200, headers: [] }),
+      statusResponse(200),
     )).background).toHaveLength(0);
   });
 
   test('rejects non-ollama upstream snapshots', async () => {
     await expect(runPipeline(
-      composeArmProbes(ok({ status: 200, headers: [] })),
+      composeArmProbes(statusResponse(200)),
       { upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }) },
       stubUpstreamServices(),
     )).rejects.toThrow('Expected ollama upstream record, got custom');

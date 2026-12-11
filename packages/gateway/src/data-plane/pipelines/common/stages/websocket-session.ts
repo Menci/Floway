@@ -1,5 +1,10 @@
 import { createAsyncMessageQueue } from '../lib/async-queue.ts';
-import type { GatewayWebSocketServices, WebSocketMessage } from '../space.ts';
+import { inboundWebSocketResponseValue } from '../lib/http-response.ts';
+import type {
+  GatewayWebSocketServices,
+  InboundWebSocketResponseValue,
+  WebSocketMessage,
+} from '../space.ts';
 import {
   defineTerminal,
   ok,
@@ -34,13 +39,14 @@ export interface WebSocketSessionContext<S = GatewayWebSocketServices> {
 }
 
 // Generic full-duplex WebSocket state-machine stage factory: consumes the
-// connection's inbound `inbound.ws.messages` stream and produces the outbound
-// `inbound.ws.messages` stream, bridging concurrent inbound frames and
-// asynchronous outbound emissions while keeping child `scope.run()` /
-// `scope.cancel()` custody bounded to the connection's producer scope.
+// connection's inbound `inbound.ws.messages` stream and produces the single-key
+// `inbound.ws.response` carrying 101 handshake headers and the outbound stream,
+// keeping child `scope.run()` / `scope.cancel()` custody bounded to the
+// connection's producer scope.
 export const createWebSocketSessionStage = <S = GatewayWebSocketServices>(
   options: {
     readonly name: string;
+    readonly headers?: HttpHeaders;
     readonly createSession: (ctx: WebSocketSessionContext<S>) => {
       // Invoked for every inbound frame as soon as it arrives so control frames
       // (e.g. interrupts) execute without waiting behind long-running turns.
@@ -60,7 +66,7 @@ export const createWebSocketSessionStage = <S = GatewayWebSocketServices>(
     'inbound.ws.messages': required<Stream<WebSocketMessage>>(),
   },
   response: {
-    'inbound.ws.messages': required<Stream<WebSocketMessage>>(),
+    'inbound.ws.response': required<InboundWebSocketResponseValue>(),
   },
   execute: async (req, scope) => {
     const outboundStream = transformStream(
@@ -130,7 +136,7 @@ export const createWebSocketSessionStage = <S = GatewayWebSocketServices>(
     );
 
     return {
-      'inbound.ws.messages': outboundStream,
+      'inbound.ws.response': inboundWebSocketResponseValue(options.headers ?? [], outboundStream),
     };
   },
 });

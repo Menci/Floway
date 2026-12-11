@@ -4,7 +4,6 @@ import {
 } from './lib/affinity.ts';
 import {
   openaiChatCompletionsMissingModelError,
-  openaiChatCompletionsPanicResponse,
   openaiChatCompletionsRoutingUnavailableError,
   openaiChatCompletionsUnsupportedModelError,
 } from './lib/encode-http.ts';
@@ -24,6 +23,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  openaiPanicResponse,
   openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../../common/index.ts';
@@ -33,6 +33,7 @@ import {
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isOpenAIChatCompletionsFirstOutputToken,
+  openaiStreamUsageSpace,
   type ChatTargetPipelines,
 } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
@@ -66,7 +67,7 @@ export const createOpenAIChatCompletionsTarget = () =>
 export const buildOpenAIChatCompletionsEntries = (targets: ChatTargetPipelines) => ({
   generate: compile(compose({
     name: 'gateway:openai-chat-completions',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, openaiStreamUsageSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -95,5 +96,5 @@ export const buildOpenAIChatCompletionsEntries = (targets: ChatTargetPipelines) 
       }),
     ],
   })),
-  panicResponse: openaiChatCompletionsPanicResponse,
+  panicResponse: openaiPanicResponse,
 });

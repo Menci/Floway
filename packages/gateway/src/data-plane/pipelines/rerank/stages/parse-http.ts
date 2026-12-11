@@ -1,17 +1,19 @@
-import { jsonErrorHttpResponse, type GatewayServices } from '../../common/index.ts';
-import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
-  openaiErrorBody,
-  type HttpRequestBody,
-  type RerankSourceProtocol,
-  type SseWritableFrame,
+  jsonErrorHttpResponse,
+  type GatewayServices,
+  type InboundHttpResponseValue,
+} from '../../common/index.ts';
+import { rerankProtocolErrorBody } from '../lib/errors.ts';
+import { defineStep, required, service } from '@floway-dev/pipeline';
+import type {
+  HttpRequestBody,
+  RerankSourceProtocol,
 } from '@floway-dev/protocols/common';
 import {
   parseRerankRequest,
   type CanonicalRerankRequest,
   type ParsedRerankRequest,
 } from '@floway-dev/protocols/rerank';
-import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 export const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
   defineStep({
@@ -30,8 +32,7 @@ export const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol)
       },
     },
     shortCircuit: {
-      'inbound.http.head': required<HttpResponseHead>(),
-      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+      'inbound.http.response': required<InboundHttpResponseValue>(),
     },
     execute: async (req, scope) => {
       const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': body, ...rest } = req;
@@ -44,7 +45,7 @@ export const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol)
       } catch (error) {
         scope.services.dump?.error('gateway');
         const message = error instanceof Error ? error.message : String(error);
-        return jsonErrorHttpResponse(400, openaiErrorBody(message, 'api_error'));
+        return jsonErrorHttpResponse(400, rerankProtocolErrorBody(sourceProtocol, message));
       }
 
       return await scope.next({

@@ -19,7 +19,8 @@ import {
 } from '@floway-dev/pipeline';
 import type {
   HttpResponseHead,
-  HttpTransportFailure,
+  OperationError,
+  OperationOk,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -63,25 +64,33 @@ export const detachKimiCodeProbes = (
   });
 };
 
+const responseHeadOf = (
+  response: Result<OperationOk<unknown>, OperationError<unknown>>,
+): HttpResponseHead | undefined => {
+  if (response.ok) return response.value.head;
+  return response.error.kind === 'aborted' ? undefined : response.error.head;
+};
+
 // Arm active quota/account probes strictly on 2xx completions and 403/429
 // plan/quota refusals (forcing /usages on 403/429); unrelated 4xx/5xx and
 // transport failures leave probes idle.
 // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
-const armKimiCodeProbesForHead = (
+const armKimiCodeProbesForResponse = (
   upstream: UpstreamSnapshot,
   config: KimiCodeUpstreamConfig,
-  head: Result<HttpResponseHead, HttpTransportFailure>,
+  response: Result<OperationOk<unknown>, OperationError<unknown>>,
   scope: Pick<StageScope<UpstreamServices>, 'detach'>,
 ): void => {
-  if (!head.ok) return;
-  const { status } = head.value;
+  const head = responseHeadOf(response);
+  if (head === undefined) return;
+  const { status } = head;
   if ((status >= 200 && status < 300) || status === 403 || status === 429) {
     detachKimiCodeProbes(upstream, config, scope, status === 403 || status === 429);
   }
 };
 
 // Mounted on billable Kimi Code operations to schedule detached usage and
-// account refreshes from the observed HTTP response head.
+// account refreshes from the decoded operation response head.
 export const kimiCodeArmProbesStage = defineStep({
   name: 'kimi-code:arm-probes',
   services: service<UpstreamServices>(),
@@ -92,13 +101,13 @@ export const kimiCodeArmProbesStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
     },
   },
   execute: async (req, scope) => {
     const config = parseKimiCodeConfigFromSnapshot(req.upstream);
     const res = await scope.next(req);
-    armKimiCodeProbesForHead(req.upstream, config, res['outbound.http.head'], scope);
+    armKimiCodeProbesForResponse(req.upstream, config, res.response, scope);
     return res;
   },
 });

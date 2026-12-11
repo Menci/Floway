@@ -3,18 +3,16 @@ import {
   promoteAnthropicThinkingDisplay,
 } from '../lib/payload.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
   transformStream,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type {
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
+import {
+  operationOk,
+  type ProtocolOperationResult,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
@@ -30,10 +28,10 @@ export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
   },
   execute: async (req, scope) => {
@@ -48,7 +46,8 @@ export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
     });
     if (!shouldExposeOmitted || !res.response.ok) return res;
 
-    const filtered = transformStream(scope, res.response.value, reader => (async function* () {
+    const { head, value } = res.response.value;
+    const filtered = transformStream(scope, value, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -66,7 +65,7 @@ export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(filtered), filtered),
+      response: operationOk(head, filtered),
     };
   },
 });

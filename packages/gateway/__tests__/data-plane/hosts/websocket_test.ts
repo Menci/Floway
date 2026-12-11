@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe('servePipelineWebSocket (protocol-agnostic host)', () => {
-  it('returns 426 for non-WebSocket requests, forwards upgradeHeaders, and relays text and binary frames over one host.run()', async () => {
+  it('returns 426 for non-WebSocket requests, forwards inbound.ws.response headers on upgrade, and relays text and binary frames over one host.run()', async () => {
     const apiKey = makeTestApiKey();
     const env = createTestPipelineEnv({ auth: { apiKey } });
     await env.repo.apiKeys.save(apiKey);
@@ -64,6 +64,7 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
       stages: [
         createWebSocketSessionStage({
           name: 'test:generic-ws-echo:session',
+          headers: [['x-custom-ws', '1']],
           createSession: ctx => {
             for (const [k, v] of ctx.headers) {
               if (typeof v === 'string') seenHeaders.push([k, v]);
@@ -92,7 +93,6 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
     });
     app.get('/ws', c => servePipelineWebSocket(c, {
       entry: echoEntry,
-      upgradeHeaders: [['x-custom-ws', '1']],
     }));
 
     const nonUpgrade = await app.fetch(new Request('https://gateway.test/ws', { method: 'GET' }));

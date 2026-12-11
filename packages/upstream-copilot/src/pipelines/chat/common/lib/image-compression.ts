@@ -1,15 +1,12 @@
-import { compressBytesToWebp, dimensionsFromBytes, type ImageProcessor, type ImageSizeCalculator } from '@floway-dev/platform';
+import { dimensionsFromBytes, type ImageProcessor, type ImageSizeCalculator } from '@floway-dev/platform';
 import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from '@floway-dev/protocols/common';
 
 const compressBase64ImageToWebp = async (
   base64: string,
   calculator: ImageSizeCalculator,
-  imageProcessor?: ImageProcessor,
+  imageProcessor: ImageProcessor,
 ): Promise<string> => {
   const bytes = base64ToBytes(base64);
-  if (imageProcessor === undefined) {
-    return bytesToBase64(await compressBytesToWebp(bytes, calculator));
-  }
   const source = dimensionsFromBytes(bytes);
   const target = source ? calculator(source) : null;
   return bytesToBase64(await imageProcessor.compressToWebp(bytes, target));
@@ -21,7 +18,7 @@ const compressBase64ImageToWebp = async (
 const compressImageDataUrlToWebp = async (
   url: string,
   calculator: ImageSizeCalculator,
-  imageProcessor?: ImageProcessor,
+  imageProcessor: ImageProcessor,
 ): Promise<string> => {
   const parsed = parseBase64ImageDataUrl(url);
   if (parsed === null) return url;
@@ -51,12 +48,12 @@ const memoize = <TInput extends string, TOutput>(
 
 export const memoizedDataUrlCompressor = (
   calculator: ImageSizeCalculator,
-  imageProcessor?: ImageProcessor,
+  imageProcessor: ImageProcessor,
 ): ((url: string) => Promise<string>) =>
   memoize(url => compressImageDataUrlToWebp(url, calculator, imageProcessor));
 
 export const memoizedBase64Compressor = (
   calculator: ImageSizeCalculator,
-  imageProcessor?: ImageProcessor,
+  imageProcessor: ImageProcessor,
 ): ((base64: string) => Promise<string>) =>
   memoize(base64 => compressBase64ImageToWebp(base64, calculator, imageProcessor));

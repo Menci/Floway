@@ -16,7 +16,6 @@ import {
   makeTestUpstreamSnapshot,
 } from '../test-fixtures.ts';
 import {
-  carryResources,
   compile,
   compose,
   createHostScope,
@@ -32,6 +31,7 @@ import {
 } from '@floway-dev/pipeline';
 import { openaiErrorBody } from '@floway-dev/protocols/common';
 import {
+  operationOk,
   protocolOpSpaces,
   type OperationResponse,
   type OperationStreamError,
@@ -61,7 +61,6 @@ describe('target metering stage', () => {
       request: { upstream: required, model: required, payload: required },
       response: {
         response: required,
-        'outbound.http.head': required,
       },
       stages: [
         createRecordMeteringStage('openaiChatCompletions', {
@@ -70,6 +69,7 @@ describe('target metering stage', () => {
             'choices' in event && event.choices.some(c => typeof c.delta.content === 'string' && c.delta.content.length > 0),
           usage: {
             createStreamAccumulator: ctx => {
+              expect(ctx.head).toEqual({ status: 200, headers: [['x-upstream-head', 'ok']] });
               let input = 0;
               let output = 0;
               let sawUsage = false;
@@ -93,7 +93,6 @@ describe('target metering stage', () => {
           name: 'test:mock-upstream',
           response: {
             response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'openaiChatCompletions'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': required<number>(),
           },
           execute: async (_req, scope) => {
@@ -116,8 +115,7 @@ describe('target metering stage', () => {
               });
             })());
             return {
-              response: carryResources(ok(stream), stream),
-              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: operationOk({ status: 200, headers: [['x-upstream-head', 'ok']] }, stream),
               'outbound.http.dialStartedAt': dialStartedAt,
             };
           },
@@ -138,9 +136,12 @@ describe('target metering stage', () => {
 
     expect('outbound.http.dialStartedAt' in res).toBe(false);
     expect(res.response.ok).toBe(true);
-    if (res.response.ok && isStream(res.response.value)) {
-      for await (const _item of host.open(res.response.value)) {
-        // drain to native done
+    if (res.response.ok) {
+      expect(res.response.value.head).toEqual({ status: 200, headers: [['x-upstream-head', 'ok']] });
+      if (isStream(res.response.value.value)) {
+        for await (const _item of host.open(res.response.value.value)) {
+          // drain to native done
+        }
       }
     }
     host.cancel(call);
@@ -191,7 +192,6 @@ describe('target metering stage', () => {
         request: { upstream: required, model: required, payload: required },
         response: {
           response: required,
-          'outbound.http.head': required,
           'outbound.http.dialStartedAt': optional,
         },
         stages: [
@@ -209,7 +209,6 @@ describe('target metering stage', () => {
             name: `test:${mode}`,
             response: {
               response: required<OperationResponse<'openaiAudioTranscriptions'>['response']>(),
-              'outbound.http.head': required<OperationResponse<'openaiAudioTranscriptions'>['outbound.http.head']>(),
               'outbound.http.dialStartedAt': optional<number>(),
             },
             execute: async () => {
@@ -218,14 +217,16 @@ describe('target metering stage', () => {
               }
               if (mode === 'dialed-http') {
                 return {
-                  'outbound.http.head': ok({ status: 503, headers: [] }),
                   'outbound.http.dialStartedAt': performance.now(),
-                  response: err({ kind: 'raw' as const, body: { kind: 'json' as const, value: { error: { message: 'busy' } } } }),
+                  response: err({
+                    kind: 'raw' as const,
+                    head: { status: 503, headers: [] },
+                    body: { kind: 'json' as const, value: { error: { message: 'busy' } } },
+                  }),
                 };
               }
               if (mode === 'aborted') {
                 return {
-                  'outbound.http.head': err({ kind: 'aborted' as const }),
                   'outbound.http.dialStartedAt': performance.now(),
                   response: err({ kind: 'aborted' as const }),
                 };
@@ -233,19 +234,18 @@ describe('target metering stage', () => {
               if (mode === 'transport-pre') {
                 const dialErr = new Error('dial refused');
                 return {
-                  'outbound.http.head': err({ kind: 'transport' as const, error: dialErr }),
                   'outbound.http.dialStartedAt': performance.now(),
                   response: err({ kind: 'transport' as const, error: dialErr }),
                 };
               }
               return {
-                'outbound.http.head': ok({
-                  status: 200,
-                  headers: [['content-type', 'application/json']] satisfies HttpHeaders,
-                }),
                 'outbound.http.dialStartedAt': performance.now(),
                 response: err({
                   kind: 'transport' as const,
+                  head: {
+                    status: 200,
+                    headers: [['content-type', 'application/json']] satisfies HttpHeaders,
+                  },
                   error: new Error('mid-body reset'),
                 }),
               };
@@ -303,7 +303,7 @@ describe('target metering stage', () => {
       name: 'test:metering-dispose',
       spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: { upstream: required, model: required, payload: required },
-      response: { response: required, 'outbound.http.head': required },
+      response: { response: required },
       stages: [
         createRecordMeteringStage('openaiChatCompletions', {
           operation: 'chat',
@@ -321,7 +321,6 @@ describe('target metering stage', () => {
           name: 'test:stalled-stream',
           response: {
             response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'openaiChatCompletions'>['outbound.http.head']>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream<
@@ -351,8 +350,7 @@ describe('target metering stage', () => {
               }
             })());
             return {
-              response: carryResources(ok(stream), stream),
-              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -364,9 +362,9 @@ describe('target metering stage', () => {
     const call = host.run(compile(pipeline), { upstream, model, payload: { messages: [] } }, env.services);
     const res = await call;
     expect(res.response.ok).toBe(true);
-    if (!res.response.ok || !isStream(res.response.value)) throw new Error('expected stream');
+    if (!res.response.ok || !isStream(res.response.value.value)) throw new Error('expected stream');
 
-    const reader = host.open(res.response.value);
+    const reader = host.open(res.response.value.value);
     const first = await reader.next();
     expect(first.done).toBe(false);
 
@@ -397,7 +395,7 @@ describe('target metering stage', () => {
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { dumpTasks.push(p); } });
     const call2 = host2.run(compile(pipeline), { upstream, model, payload: { messages: [] } }, envWithDump.services);
     const res2 = await call2;
-    expect(res2.response.ok && isStream(res2.response.value)).toBe(true);
+    expect(res2.response.ok && isStream(res2.response.value.value)).toBe(true);
     host2.cancel(call2);
     host2.close();
     await dump.writeCaptured({
@@ -420,7 +418,7 @@ describe('target metering stage', () => {
       name: `test:metering-${mode}`,
       spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
       request: { upstream: required, model: required, payload: required },
-      response: { response: required, 'outbound.http.head': required },
+      response: { response: required },
       stages: [
         createRecordMeteringStage('openaiChatCompletions', {
           operation: 'chat',
@@ -436,7 +434,6 @@ describe('target metering stage', () => {
           name: `test:${mode}`,
           response: {
             response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'openaiChatCompletions'>['outbound.http.head']>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream(scope, () => (async function* () {
@@ -451,8 +448,7 @@ describe('target metering stage', () => {
               yield ok({ id: 'ok', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
             })());
             return {
-              response: carryResources(ok(stream), stream),
-              'outbound.http.head': ok({ status: 200, headers: [] }),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -472,8 +468,8 @@ describe('target metering stage', () => {
       const call = host.run(compile(makePipeline(mode)), { upstream, model, payload: { messages: [] } }, env.services);
       const res = await call;
       if (abortTiming === 'before-read') controller.abort();
-      if (res.response.ok && isStream(res.response.value)) {
-        for await (const _item of host.open(res.response.value)) {
+      if (res.response.ok && isStream(res.response.value.value)) {
+        for await (const _item of host.open(res.response.value.value)) {
           // drain
         }
       }
@@ -509,12 +505,13 @@ describe('target metering stage', () => {
       name: 'test:metering-scalar',
       spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
       request: { upstream: required, model: required, payload: required },
-      response: { response: required, 'outbound.http.head': required },
+      response: { response: required },
       stages: [
         createRecordMeteringStage('openaiEmbeddings', {
           operation: 'embeddings',
           usage: {
-            extractFromResult: () => {
+            extractFromResult: (_result, ctx) => {
+              expect(ctx.head).toEqual({ status: 200, headers: [] });
               foldsExclusiveCacheTokens(
                 true,
                 { inputTokens: 100, outputTokens: 20, totalTokens: 120, cacheRead: 40, cacheWrite: 0 },
@@ -528,11 +525,9 @@ describe('target metering stage', () => {
           name: 'test:scalar',
           response: {
             response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'openaiEmbeddings'>['outbound.http.head']>(),
           },
           execute: async () => ({
-            response: ok({ data: [] }),
-            'outbound.http.head': ok({ status: 200, headers: [] }),
+            response: operationOk({ status: 200, headers: [] }, { data: [] }),
           }),
         }),
       ],

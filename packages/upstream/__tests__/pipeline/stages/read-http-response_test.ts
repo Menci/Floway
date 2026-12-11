@@ -27,8 +27,7 @@ const buildReadHttpPipeline = () =>
       'outbound.http.body': required,
     },
     response: {
-      'outbound.http.head': required,
-      'outbound.http.body': optional,
+      'outbound.http.framed': required,
       'outbound.http.dialStartedAt': optional,
     },
     stages: [
@@ -46,7 +45,7 @@ const baseRequest = () => ({
 });
 
 describe('readHttpResponseStage', () => {
-  test('passes through E1 transport and pre-dial abort failures on outbound.http.head with outbound.http.body absent', async () => {
+  test('passes through E1 transport and pre-dial abort failures on outbound.http.framed with outbound.http.raw consumed', async () => {
     expect(readHttpResponseStage.name).toBe('upstream:read-http-response');
 
     const pipeline = buildReadHttpPipeline();
@@ -63,11 +62,10 @@ describe('readHttpResponseStage', () => {
     );
 
     expect('outbound.http.dialStartedAt' in transportRun.response).toBe(false);
-    expect(transportRun.response['outbound.http.head']).toEqual({
+    expect(transportRun.response['outbound.http.framed']).toEqual({
       ok: false,
       error: { kind: 'transport', error: transportError },
     });
-    expect('outbound.http.body' in transportRun.response).toBe(false);
     expect('outbound.http.raw' in transportRun.response).toBe(false);
 
     const abortController = new AbortController();
@@ -86,14 +84,14 @@ describe('readHttpResponseStage', () => {
     );
 
     expect('outbound.http.dialStartedAt' in abortRun.response).toBe(false);
-    expect('outbound.http.body' in abortRun.response).toBe(false);
-    expect(abortRun.response['outbound.http.head']).toEqual({
+    expect('outbound.http.raw' in abortRun.response).toBe(false);
+    expect(abortRun.response['outbound.http.framed']).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: abortReason },
     });
   });
 
-  test('streams 2xx text/event-stream into HttpResponseBody sse stream and returns none for bodyless 2xx SSE', async () => {
+  test('streams 2xx text/event-stream into framed ok sse body and returns none for bodyless 2xx SSE', async () => {
     const pipeline = buildReadHttpPipeline();
     const captureEvents: string[] = [];
     const frames: Result<SseReadableFrame, HttpTransportFailure>[] = [];
@@ -118,13 +116,15 @@ describe('readHttpResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          expect(res['outbound.http.head'].ok).toBe(true);
-          expect(res['outbound.http.body']?.ok).toBe(true);
-          if (!res['outbound.http.body']?.ok) return;
-          expect(res['outbound.http.body'].value.kind).toBe('sse');
-          if (res['outbound.http.body'].value.kind !== 'sse') return;
-          expect(isStream(res['outbound.http.body'].value.stream)).toBe(true);
-          for await (const frame of host.open(res['outbound.http.body'].value.stream)) {
+          expect(res['outbound.http.framed'].ok).toBe(true);
+          if (!res['outbound.http.framed'].ok) return;
+          expect(res['outbound.http.framed'].value.kind).toBe('ok');
+          if (res['outbound.http.framed'].value.kind !== 'ok') return;
+          expect(res['outbound.http.framed'].value.head.status).toBe(200);
+          expect(res['outbound.http.framed'].value.body.kind).toBe('sse');
+          if (res['outbound.http.framed'].value.body.kind !== 'sse') return;
+          expect(isStream(res['outbound.http.framed'].value.body.stream)).toBe(true);
+          for await (const frame of host.open(res['outbound.http.framed'].value.body.stream)) {
             frames.push(frame);
           }
         },
@@ -139,7 +139,7 @@ describe('readHttpResponseStage', () => {
     expect(captureEvents).toEqual(['response:200', 'chunk', 'finish']);
     expect(streamRun.background.every(item => item.status === 'fulfilled')).toBe(true);
 
-    // Bodyless 2xx SSE -> ok({ kind: 'none' }) and finishes capture.
+    // Bodyless 2xx SSE -> ok({ kind: 'ok', head, body: { kind: 'none' } }) and finishes capture.
     const emptyCaptureEvents: string[] = [];
     const emptyRun = await runPipeline(
       pipeline,
@@ -161,8 +161,14 @@ describe('readHttpResponseStage', () => {
       }),
     );
 
-    expect(emptyRun.response['outbound.http.head'].ok).toBe(true);
-    expect(emptyRun.response['outbound.http.body']).toEqual({ ok: true, value: { kind: 'none' } });
+    expect(emptyRun.response['outbound.http.framed'].ok).toBe(true);
+    if (emptyRun.response['outbound.http.framed'].ok) {
+      expect(emptyRun.response['outbound.http.framed'].value.kind).toBe('ok');
+      if (emptyRun.response['outbound.http.framed'].value.kind === 'ok') {
+        expect(emptyRun.response['outbound.http.framed'].value.head.status).toBe(200);
+        expect(emptyRun.response['outbound.http.framed'].value.body).toEqual({ kind: 'none' });
+      }
+    }
     expect(emptyCaptureEvents).toEqual(['response:200', 'finish']);
   });
 
@@ -199,8 +205,8 @@ describe('readHttpResponseStage', () => {
       }),
       {
         onResponse: (res, _host, cancel) => {
-          expect(res['outbound.http.body']?.ok).toBe(true);
-          if (!res['outbound.http.body']?.ok || res['outbound.http.body'].value.kind !== 'sse') return;
+          expect(res['outbound.http.framed'].ok).toBe(true);
+          if (!res['outbound.http.framed'].ok || res['outbound.http.framed'].value.kind !== 'ok' || res['outbound.http.framed'].value.body.kind !== 'sse') return;
           cancel();
         },
       },
@@ -246,8 +252,8 @@ describe('readHttpResponseStage', () => {
       }),
       {
         onResponse: async (res, host, cancel) => {
-          if (!res['outbound.http.body']?.ok || res['outbound.http.body'].value.kind !== 'sse') return;
-          const reader = host.open(res['outbound.http.body'].value.stream);
+          if (!res['outbound.http.framed'].ok || res['outbound.http.framed'].value.kind !== 'ok' || res['outbound.http.framed'].value.body.kind !== 'sse') return;
+          const reader = host.open(res['outbound.http.framed'].value.body.stream);
           const first = await reader.next();
           expect(first).toEqual({ done: false, value: { ok: true, value: { type: 'sse', data: 'first' } } });
 
@@ -315,8 +321,8 @@ describe('readHttpResponseStage', () => {
       {
         signal: abortController.signal,
         onResponse: async (res, host) => {
-          if (!res['outbound.http.body']?.ok || res['outbound.http.body'].value.kind !== 'sse') return;
-          for await (const frame of host.open(res['outbound.http.body'].value.stream)) {
+          if (!res['outbound.http.framed'].ok || res['outbound.http.framed'].value.kind !== 'ok' || res['outbound.http.framed'].value.body.kind !== 'sse') return;
+          for await (const frame of host.open(res['outbound.http.framed'].value.body.stream)) {
             abortFrames.push(frame);
           }
         },
@@ -354,8 +360,8 @@ describe('readHttpResponseStage', () => {
         signal: preOpenController.signal,
         onResponse: async (res, host) => {
           preOpenController.abort(preOpenReason);
-          if (!res['outbound.http.body']?.ok || res['outbound.http.body'].value.kind !== 'sse') return;
-          for await (const frame of host.open(res['outbound.http.body'].value.stream)) {
+          if (!res['outbound.http.framed'].ok || res['outbound.http.framed'].value.kind !== 'ok' || res['outbound.http.framed'].value.body.kind !== 'sse') return;
+          for await (const frame of host.open(res['outbound.http.framed'].value.body.stream)) {
             preOpenFrames.push(frame);
           }
         },
@@ -404,8 +410,8 @@ describe('readHttpResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          if (!res['outbound.http.body']?.ok || res['outbound.http.body'].value.kind !== 'sse') return;
-          for await (const frame of host.open(res['outbound.http.body'].value.stream)) {
+          if (!res['outbound.http.framed'].ok || res['outbound.http.framed'].value.kind !== 'ok' || res['outbound.http.framed'].value.body.kind !== 'sse') return;
+          for await (const frame of host.open(res['outbound.http.framed'].value.body.stream)) {
             errFrames.push(frame);
           }
         },
@@ -436,8 +442,8 @@ describe('readHttpResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          if (!res['outbound.http.body']?.ok || res['outbound.http.body'].value.kind !== 'sse') return;
-          for await (const frame of host.open(res['outbound.http.body'].value.stream)) {
+          if (!res['outbound.http.framed'].ok || res['outbound.http.framed'].value.kind !== 'ok' || res['outbound.http.framed'].value.body.kind !== 'sse') return;
+          for await (const frame of host.open(res['outbound.http.framed'].value.body.stream)) {
             nonErrorFrames.push(frame);
           }
         },
@@ -451,7 +457,7 @@ describe('readHttpResponseStage', () => {
     }
   });
 
-  test('buffers JSON with JSON.rawJSON, text, none, and non-2xx text/event-stream responses', async () => {
+  test('frames 2xx buffered bodies as ok and non-2xx bodies (including text/event-stream and empty body) as error-body', async () => {
     const pipeline = buildReadHttpPipeline();
 
     // JSON preserving raw numbers.
@@ -468,15 +474,18 @@ describe('readHttpResponseStage', () => {
         },
       }),
     );
-    expect(jsonRun.response['outbound.http.head'].ok).toBe(true);
-    expect(jsonRun.response['outbound.http.body']?.ok).toBe(true);
-    if (jsonRun.response['outbound.http.body']?.ok) {
-      expect(jsonRun.response['outbound.http.body'].value.kind).toBe('json');
-      if (jsonRun.response['outbound.http.body'].value.kind === 'json') {
-        const value = jsonRun.response['outbound.http.body'].value.value as Record<string, unknown>;
-        expect(isRawNumber(value.id)).toBe(true);
-        expect(isRawNumber(value.prob)).toBe(true);
-        expect(JSON.stringify(value)).toBe(rawJson);
+    expect(jsonRun.response['outbound.http.framed'].ok).toBe(true);
+    if (jsonRun.response['outbound.http.framed'].ok) {
+      expect(jsonRun.response['outbound.http.framed'].value.kind).toBe('ok');
+      if (jsonRun.response['outbound.http.framed'].value.kind === 'ok') {
+        expect(jsonRun.response['outbound.http.framed'].value.head.status).toBe(200);
+        expect(jsonRun.response['outbound.http.framed'].value.body.kind).toBe('json');
+        if (jsonRun.response['outbound.http.framed'].value.body.kind === 'json') {
+          const value = jsonRun.response['outbound.http.framed'].value.body.value as Record<string, unknown>;
+          expect(isRawNumber(value.id)).toBe(true);
+          expect(isRawNumber(value.prob)).toBe(true);
+          expect(JSON.stringify(value)).toBe(rawJson);
+        }
       }
     }
 
@@ -493,7 +502,13 @@ describe('readHttpResponseStage', () => {
         },
       }),
     );
-    expect(textRun.response['outbound.http.body']).toEqual({ ok: true, value: { kind: 'text', text: 'plain body' } });
+    expect(textRun.response['outbound.http.framed'].ok).toBe(true);
+    if (textRun.response['outbound.http.framed'].ok) {
+      expect(textRun.response['outbound.http.framed'].value.kind).toBe('ok');
+      if (textRun.response['outbound.http.framed'].value.kind === 'ok') {
+        expect(textRun.response['outbound.http.framed'].value.body).toEqual({ kind: 'text', text: 'plain body' });
+      }
+    }
 
     // Empty body (204).
     const noneRun = await runPipeline(
@@ -505,9 +520,16 @@ describe('readHttpResponseStage', () => {
         },
       }),
     );
-    expect(noneRun.response['outbound.http.body']).toEqual({ ok: true, value: { kind: 'none' } });
+    expect(noneRun.response['outbound.http.framed'].ok).toBe(true);
+    if (noneRun.response['outbound.http.framed'].ok) {
+      expect(noneRun.response['outbound.http.framed'].value.kind).toBe('ok');
+      if (noneRun.response['outbound.http.framed'].value.kind === 'ok') {
+        expect(noneRun.response['outbound.http.framed'].value.head.status).toBe(204);
+        expect(noneRun.response['outbound.http.framed'].value.body).toEqual({ kind: 'none' });
+      }
+    }
 
-    // Non-2xx response with text/event-stream content-type is buffered, never streamed.
+    // Non-2xx response with text/event-stream content-type is buffered into error-body, never streamed.
     const errorSseRun = await runPipeline(
       pipeline,
       baseRequest(),
@@ -520,17 +542,39 @@ describe('readHttpResponseStage', () => {
         },
       }),
     );
-    expect(errorSseRun.response['outbound.http.head'].ok).toBe(true);
-    if (errorSseRun.response['outbound.http.head'].ok) {
-      expect(errorSseRun.response['outbound.http.head'].value.status).toBe(503);
+    expect(errorSseRun.response['outbound.http.framed'].ok).toBe(true);
+    if (errorSseRun.response['outbound.http.framed'].ok) {
+      expect(errorSseRun.response['outbound.http.framed'].value.kind).toBe('error-body');
+      if (errorSseRun.response['outbound.http.framed'].value.kind === 'error-body') {
+        expect(errorSseRun.response['outbound.http.framed'].value.head.status).toBe(503);
+        expect(errorSseRun.response['outbound.http.framed'].value.body).toEqual({
+          kind: 'text',
+          text: 'upstream overloaded',
+        });
+      }
     }
-    expect(errorSseRun.response['outbound.http.body']).toEqual({
-      ok: true,
-      value: { kind: 'text', text: 'upstream overloaded' },
-    });
+
+    // Non-2xx empty response (null body) frames into error-body with kind: 'none'.
+    const errorEmptyRun = await runPipeline(
+      pipeline,
+      baseRequest(),
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(null, { status: 502 }),
+        },
+      }),
+    );
+    expect(errorEmptyRun.response['outbound.http.framed'].ok).toBe(true);
+    if (errorEmptyRun.response['outbound.http.framed'].ok) {
+      expect(errorEmptyRun.response['outbound.http.framed'].value.kind).toBe('error-body');
+      if (errorEmptyRun.response['outbound.http.framed'].value.kind === 'error-body') {
+        expect(errorEmptyRun.response['outbound.http.framed'].value.head.status).toBe(502);
+        expect(errorEmptyRun.response['outbound.http.framed'].value.body).toEqual({ kind: 'none' });
+      }
+    }
   });
 
-  test('returns E2 mid-body transport and abort failures on outbound.http.body while preserving ok outbound.http.head', async () => {
+  test('returns E2 mid-body transport and abort failures as framed body-error while preserving response head', async () => {
     const pipeline = buildReadHttpPipeline();
 
     // Mid-body transport failure.
@@ -568,15 +612,18 @@ describe('readHttpResponseStage', () => {
       }),
     );
 
-    expect(dropRun.response['outbound.http.head'].ok).toBe(true);
-    if (dropRun.response['outbound.http.head'].ok) {
-      expect(dropRun.response['outbound.http.head'].value.status).toBe(200);
-      expect(getHeader(dropRun.response['outbound.http.head'].value.headers, 'x-req-id')).toBe('drop-1');
+    expect(dropRun.response['outbound.http.framed'].ok).toBe(true);
+    if (dropRun.response['outbound.http.framed'].ok) {
+      expect(dropRun.response['outbound.http.framed'].value.kind).toBe('body-error');
+      if (dropRun.response['outbound.http.framed'].value.kind === 'body-error') {
+        expect(dropRun.response['outbound.http.framed'].value.head.status).toBe(200);
+        expect(getHeader(dropRun.response['outbound.http.framed'].value.head.headers, 'x-req-id')).toBe('drop-1');
+        expect(dropRun.response['outbound.http.framed'].value.error).toEqual({
+          kind: 'transport',
+          error: transportDrop,
+        });
+      }
     }
-    expect(dropRun.response['outbound.http.body']).toEqual({
-      ok: false,
-      error: { kind: 'transport', error: transportDrop },
-    });
     expect(dropCaptureEvents).toEqual(['response:200', 'chunk', 'fail:connection dropped mid-body']);
 
     // Mid-body caller abort (returns value, never throws).
@@ -616,15 +663,18 @@ describe('readHttpResponseStage', () => {
       { signal: abortController.signal },
     );
 
-    expect(abortRun.response['outbound.http.head'].ok).toBe(true);
-    if (abortRun.response['outbound.http.head'].ok) {
-      expect(abortRun.response['outbound.http.head'].value.status).toBe(200);
-      expect(getHeader(abortRun.response['outbound.http.head'].value.headers, 'x-req-id')).toBe('abort-1');
+    expect(abortRun.response['outbound.http.framed'].ok).toBe(true);
+    if (abortRun.response['outbound.http.framed'].ok) {
+      expect(abortRun.response['outbound.http.framed'].value.kind).toBe('body-error');
+      if (abortRun.response['outbound.http.framed'].value.kind === 'body-error') {
+        expect(abortRun.response['outbound.http.framed'].value.head.status).toBe(200);
+        expect(getHeader(abortRun.response['outbound.http.framed'].value.head.headers, 'x-req-id')).toBe('abort-1');
+        expect(abortRun.response['outbound.http.framed'].value.error).toEqual({
+          kind: 'aborted',
+          reason: abortReason,
+        });
+      }
     }
-    expect(abortRun.response['outbound.http.body']).toEqual({
-      ok: false,
-      error: { kind: 'aborted', reason: abortReason },
-    });
     expect(abortCaptureEvents).toEqual(['response:200', 'chunk', 'cancel:client disconnected mid-body']);
   });
 });

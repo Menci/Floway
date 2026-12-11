@@ -8,7 +8,6 @@ import type {
   UpstreamTranslationMeta,
 } from '../../../common/space.ts';
 import {
-  carryResources,
   err,
   headersToPlainEntries,
   ok,
@@ -24,15 +23,16 @@ import {
   type ProtocolFrame,
 } from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
-import type {
-  OperationError,
-  OperationErrorResponse,
-  OperationStreamError,
-  ProtocolError,
-  ProtocolOpMap,
-  ProtocolResponse,
-  ProtocolStreamEvent,
-  UpstreamModel,
+import {
+  operationOk,
+  type OperationError,
+  type OperationErrorResponse,
+  type OperationStreamError,
+  type ProtocolError,
+  type ProtocolOpMap,
+  type ProtocolResponse,
+  type ProtocolStreamEvent,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly kind: 'protocol' | 'raw' }>): Uint8Array | null =>
@@ -73,7 +73,7 @@ export const executePairwiseTranslation = async <
   },
 ): Promise<
   | OperationErrorResponse<ProtocolError<SourceOp>>
-  | (Omit<TargetRes, 'response' | 'outbound.http.head'>
+  | (Omit<TargetRes, 'response'>
     & GatewayCoreOutput<SourceOp>
     & { readonly upstreamTranslation?: UpstreamTranslationMeta })
 > => {
@@ -94,7 +94,8 @@ export const executePairwiseTranslation = async <
   const targetRes = await options.callTarget(trip.target);
 
   if (targetRes.response.ok) {
-    const targetStream = targetRes.response.value as Stream<ProtocolStreamEvent<TargetOp>, OperationStreamError>;
+    const { head, value } = targetRes.response.value;
+    const targetStream = value as Stream<ProtocolStreamEvent<TargetOp>, OperationStreamError>;
     const translatedStream = transformStream(scope, targetStream, (reader, producer) =>
       (async function* (): AsyncGenerator<Result<ProtocolStreamEvent<SourceOp>, OperationStreamError>> {
         let sourceErr: OperationStreamError | null = null;
@@ -156,10 +157,7 @@ export const executePairwiseTranslation = async <
     return {
       ...targetRes,
       upstreamTranslation: { targetApi },
-      response: carryResources(
-        ok(translatedStream as ProtocolResponse<SourceOp>),
-        translatedStream,
-      ),
+      response: operationOk(head, translatedStream as ProtocolResponse<SourceOp>),
     };
   }
 
@@ -172,12 +170,7 @@ export const executePairwiseTranslation = async <
     };
   }
 
-  const headResult = targetRes['outbound.http.head'];
-  if (!headResult.ok) {
-    throw new Error(`Invariant broken: ${upstreamError.kind} error arrived without outbound.http.head`);
-  }
-
-  const { status, headers: rawHeaders } = headResult.value;
+  const { status, headers: rawHeaders } = upstreamError.head;
   // Every `protocol` or `raw` error returned by a target-protocol pipeline is
   // in target-protocol shape and flows unconditionally through verbatim error
   // envelope capture and `trip.error` translation.
@@ -198,13 +191,14 @@ export const executePairwiseTranslation = async <
   if (jsonBody !== undefined) {
     const rewritten = trip.error(status, jsonBody);
     if (rewritten !== undefined) {
+      const effectiveHead = rewritten.status === status
+        ? upstreamError.head
+        : { status: rewritten.status, headers: rawHeaders };
       return {
         ...targetRes,
-        'outbound.http.head': rewritten.status === status
-          ? headResult
-          : ok({ status: rewritten.status, headers: rawHeaders }),
         response: err({
           kind: 'protocol',
+          head: effectiveHead,
           error: rewritten.body as ProtocolError<SourceOp>,
         }),
         upstreamTranslation,
@@ -216,7 +210,7 @@ export const executePairwiseTranslation = async <
     ...targetRes,
     response: err(upstreamError.kind === 'raw'
       ? upstreamError
-      : { kind: 'raw', body: { kind: 'json', value: upstreamError.error } }),
+      : { kind: 'raw', head: upstreamError.head, body: { kind: 'json', value: upstreamError.error } }),
     upstreamTranslation,
   };
 };

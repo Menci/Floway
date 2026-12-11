@@ -14,17 +14,16 @@ import {
   defineBranch,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  AnthropicMessagesCountTokensResultEx,
+  AnthropicMessagesPayloadEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
+  ProtocolOperationResult,
   UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const anthropicMessagesCountTokensTargetPicker = chatTargetPicker([
@@ -40,8 +39,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
     payload: required<AnthropicMessagesPayloadEx>(),
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'anthropicMessagesCountTokens'>, ProtocolOperationError<'anthropicMessagesCountTokens'>>>(),
+    response: required<ProtocolOperationResult<'anthropicMessagesCountTokens'>>(),
   },
   to: {
     self: {},
@@ -80,7 +78,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
       translateError: trip.error,
       invalidResponseError: message => anthropicMessagesErrorBody('api_error', message),
       extractCount: decoded => decoded.totalTokens,
-      encodeCount: input_tokens => ({ input_tokens }),
+      encodeCount: (input_tokens): AnthropicMessagesCountTokensResultEx => ({ input_tokens }),
     });
     return {
       ...targetRes,

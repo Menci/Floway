@@ -14,7 +14,7 @@ export const createCopilotCompressImagesStage = <Payload>(options: {
   readonly compress: (
     payload: Payload,
     upstreamModelId: string,
-    imageProcessor: ImageProcessor | undefined,
+    imageProcessor: ImageProcessor,
   ) => Promise<Payload>;
 }) =>
   defineStep({

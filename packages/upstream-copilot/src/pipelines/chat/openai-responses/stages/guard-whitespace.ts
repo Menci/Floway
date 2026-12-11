@@ -1,16 +1,14 @@
 import { checkWhitespaceOverflow } from '../../common/lib/whitespace-overflow.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
   transformStream,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type {
-  ProtocolOperationError,
-  ProtocolResponse,
+import {
+  operationOk,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 const WHITESPACE_ABORT_MESSAGE = 'Tool call arguments contained excessive whitespace, indicating a degenerate response.';
@@ -25,17 +23,18 @@ export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
   name: 'copilot:openai-responses:guard-whitespace',
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const guarded = transformStream(scope, res.response.value, (reader, producer) => (async function* () {
+    const { head, value } = res.response.value;
+    const guarded = transformStream(scope, value, (reader, producer) => (async function* () {
       const whitespaceByOutputIndex = new Map<number, number>();
       try {
         for await (const item of reader) {
@@ -64,7 +63,7 @@ export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(guarded), guarded),
+      response: operationOk(head, guarded),
     };
   },
 });

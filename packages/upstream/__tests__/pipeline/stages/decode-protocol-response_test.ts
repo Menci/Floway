@@ -5,24 +5,22 @@ import {
   UpstreamContractError,
   type HttpCaptureRecorder,
   type HttpResponseHead,
-  type HttpTransportFailure,
 } from '../../../src/http/types.ts';
 import type { UpstreamModel } from '../../../src/model.ts';
-import { sseHttpBody, type HttpResponseBody } from '../../../src/pipeline/http.ts';
 import {
   PROTOCOL_OPS,
-  type ProtocolOp,
-  type ProtocolOperationError,
-  type ProtocolOpMap,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOp,
 } from '../../../src/pipeline/ops.ts';
 import {
+  OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  OPERATION_RESPONSE,
+  UPSTREAM_DECISION_REQUEST,
   UPSTREAM_REQUEST,
+  UPSTREAM_RERANK_REQUEST,
   upstreamSpace,
+  type ProtocolOperationResult,
   type UpstreamPipelineMap,
 } from '../../../src/pipeline/space.ts';
 import { createDecodeProtocolResponseStage } from '../../../src/pipeline/stages/decode-protocol-response.ts';
@@ -37,21 +35,17 @@ import {
 } from '../helpers.ts';
 import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
 import {
-  carryResources,
   compose,
-  createStream,
   defineStep,
-  defineTerminal,
   getHeader,
   getHeaders,
   isStream,
   ok,
-  optional,
   required,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody, SseReadableFrame } from '@floway-dev/protocols/common';
+import { isRawNumber, type HttpRequestBody } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 
@@ -208,7 +202,7 @@ const defaultPipelines = {
   rerank: compose({
     name: `test:${PROTOCOL_OPS.rerank.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.rerank],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_RERANK_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createPrepareStage('rerank'),
@@ -220,7 +214,7 @@ const defaultPipelines = {
   decision: compose({
     name: `test:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_DECISION_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createPrepareStage('decision'),
@@ -244,7 +238,7 @@ const defaultPipelines = {
 };
 
 describe('createDecodeProtocolResponseStage', () => {
-  test('composes pipelines with and without inbound headers contravariantly into UpstreamPipelineMap and keeps outbound.http.head unconsumed', async () => {
+  test('composes pipelines with and without inbound headers contravariantly into UpstreamPipelineMap and exposes head on response while consuming outbound.http.framed', async () => {
     const pipelines = {
       openaiChatCompletions: compose({
         name: 'test:with-inbound-chat',
@@ -306,24 +300,25 @@ describe('createDecodeProtocolResponseStage', () => {
           sendHttpStage,
         ],
       }),
+      rerank: defaultPipelines.rerank,
+      decision: defaultPipelines.decision,
     } satisfies UpstreamPipelineMap;
 
-    expect(Object.keys(pipelines)).toHaveLength(5);
+    expect(Object.keys(pipelines)).toHaveLength(7);
 
-    // Outer observer stage inspects outbound.http.head while forwarding stream response intact.
+    // Outer observer stage inspects response.value.head while forwarding stream response intact.
     const observedOuterHeads: HttpResponseHead[] = [];
     const observeHeadStage = defineStep({
       name: 'test:observe-head-step',
       response: {
         needs: {
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+          response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
         },
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
-        if (res['outbound.http.head'].ok) {
-          observedOuterHeads.push(res['outbound.http.head'].value);
+        if (res.response.ok) {
+          observedOuterHeads.push(res.response.value.head);
         }
         return res;
       },
@@ -360,16 +355,13 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          expect('outbound.http.body' in res).toBe(false);
+          expect('outbound.http.framed' in res).toBe(false);
           expect('outbound.http.raw' in res).toBe(false);
-          expect(res['outbound.http.head'].ok).toBe(true);
-          if (res['outbound.http.head'].ok) {
-            expect(res['outbound.http.head'].value.status).toBe(200);
-            expect(getHeader(res['outbound.http.head'].value.headers, 'x-upstream-req')).toBe('req-77');
-          }
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          expect(res.response.value.head.status).toBe(200);
+          expect(getHeader(res.response.value.head.headers, 'x-upstream-req')).toBe('req-77');
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok && 'choices' in item.value) {
               contents.push(item.value.choices[0]?.delta.content ?? '');
             }
@@ -424,7 +416,7 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) chatEvents.push(item.value);
           }
         },
@@ -458,7 +450,7 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) responsesEventTypes.push(item.value.type);
           }
         },
@@ -517,7 +509,7 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) anthropicEvents.push(item.value.type);
           }
         },
@@ -549,7 +541,7 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok && 'candidates' in item.value) {
               const part = item.value.candidates?.[0]?.content?.parts?.[0];
               if (part && 'text' in part && typeof part.text === 'string') {
@@ -603,7 +595,7 @@ describe('createDecodeProtocolResponseStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok && 'candidates' in item.value) {
               const part = item.value.candidates?.[0]?.content?.parts?.[0];
               if (part && 'text' in part && typeof part.text === 'string') {
@@ -641,7 +633,11 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(compactRun.response.response).toEqual({ ok: true, value: compactionBody });
+    expect(compactRun.response.response.ok).toBe(true);
+    if (compactRun.response.response.ok) {
+      expect(compactRun.response.response.value.head.status).toBe(200);
+      expect(compactRun.response.response.value.value).toEqual(compactionBody);
+    }
 
     const reshapedCompactPipeline = compose({
       name: 'test:compact-custom-scalar',
@@ -653,12 +649,12 @@ describe('createDecodeProtocolResponseStage', () => {
         createDecodeProtocolResponseStage('openaiResponsesCompact', {
           scalar: (body, { head }) => {
             const parsed = parseJsonObjectFromBufferedBody<{ readonly id: string }>(body, head);
-            return {
+            return ok({
               id: `reshaped-${parsed.id}`,
               object: 'response.compaction',
               created_at: 42,
               output: [],
-            };
+            });
           },
         }),
         readHttpResponseStage,
@@ -683,7 +679,8 @@ describe('createDecodeProtocolResponseStage', () => {
     );
     expect(reshapedRun.response.response.ok).toBe(true);
     if (reshapedRun.response.response.ok) {
-      expect(reshapedRun.response.response.value.id).toBe('reshaped-raw-9');
+      expect(reshapedRun.response.response.value.head.status).toBe(200);
+      expect(reshapedRun.response.response.value.value.id).toBe('reshaped-raw-9');
     }
 
     // 2. Count tokens & embeddings scalar JSON objects
@@ -703,7 +700,11 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(embeddingsRun.response.response).toEqual({ ok: true, value: { object: 'list', data: [] } });
+    expect(embeddingsRun.response.response.ok).toBe(true);
+    if (embeddingsRun.response.response.ok) {
+      expect(embeddingsRun.response.response.value.head.status).toBe(200);
+      expect(embeddingsRun.response.response.value.value).toEqual({ object: 'list', data: [] });
+    }
 
     const geminiCountRun = await runPipeline(
       defaultPipelines.geminiGenerateContentCountTokens,
@@ -721,56 +722,13 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(geminiCountRun.response.response).toEqual({ ok: true, value: { totalTokens: 12 } });
+    expect(geminiCountRun.response.response.ok).toBe(true);
+    if (geminiCountRun.response.response.ok) {
+      expect(geminiCountRun.response.response.value.head.status).toBe(200);
+      expect(geminiCountRun.response.response.value.value).toEqual({ totalTokens: 12 });
+    }
 
-    // 3. Passthrough BufferedHttpBody scalar ops: rerank, decision, alphaSearch
-    const rerankRun = await runPipeline(
-      defaultPipelines.rerank,
-      {
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel(),
-        payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
-      },
-      stubUpstreamServices({
-        http: {
-          fetcher: () => async () => new Response(JSON.stringify({ results: [{ index: 0, relevance_score: 0.9 }] }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          }),
-        },
-      }),
-    );
-    expect(rerankRun.response.response).toEqual({
-      ok: true,
-      value: { kind: 'json', value: { results: [{ index: 0, relevance_score: 0.9 }] } },
-    });
-
-    const decisionRun = await runPipeline(
-      defaultPipelines.decision,
-      {
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel(),
-        payload: {
-          sourceProtocol: 'openai-decisions',
-          raw: {},
-          state: { kind: 'text', value: 'hello' },
-          questions: [],
-        },
-      },
-      stubUpstreamServices({
-        http: {
-          fetcher: () => async () => new Response('plain-decision', {
-            status: 200,
-            headers: { 'content-type': 'text/plain' },
-          }),
-        },
-      }),
-    );
-    expect(decisionRun.response.response).toEqual({
-      ok: true,
-      value: { kind: 'text', text: 'plain-decision' },
-    });
-
+    // 3. Passthrough BufferedHttpBody scalar op: alphaSearch
     const alphaRun = await runPipeline(
       defaultPipelines.alphaSearch,
       {
@@ -784,7 +742,11 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(alphaRun.response.response).toEqual({ ok: true, value: { kind: 'none' } });
+    expect(alphaRun.response.response.ok).toBe(true);
+    if (alphaRun.response.response.ok) {
+      expect(alphaRun.response.response.value.head.status).toBe(204);
+      expect(alphaRun.response.response.value.value).toEqual({ kind: 'none' });
+    }
 
     // 4. Malformed / empty / non-object JSON on JSON-object scalar op throws UpstreamContractError.
     const embeddingsPipeline = defaultPipelines.openaiEmbeddings;
@@ -827,7 +789,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(cmplScalar.response.response.ok && !isStream(cmplScalar.response.response.value)).toBe(true);
+    expect(cmplScalar.response.response.ok && !isStream(cmplScalar.response.response.value.value)).toBe(true);
 
     const cmplTexts: string[] = [];
     await runPipeline(
@@ -847,8 +809,8 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          if (!res.response.ok || !isStream(res.response.value)) return;
-          for await (const item of host.open(res.response.value)) {
+          if (!res.response.ok || !isStream(res.response.value.value)) return;
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok && 'choices' in item.value) cmplTexts.push(item.value.choices[0]?.text ?? '');
           }
         },
@@ -872,7 +834,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(jsonForStreamingPayload.response.response.ok && !isStream(jsonForStreamingPayload.response.response.value)).toBe(true);
+    expect(jsonForStreamingPayload.response.response.ok && !isStream(jsonForStreamingPayload.response.response.value.value)).toBe(true);
 
     // 2. openaiImagesGenerations
     const imgGenPipeline = defaultPipelines.openaiImagesGenerations;
@@ -892,7 +854,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(imgGenScalar.response.response.ok && !isStream(imgGenScalar.response.response.value)).toBe(true);
+    expect(imgGenScalar.response.response.ok && !isStream(imgGenScalar.response.response.value.value)).toBe(true);
 
     const imgGenEvents: string[] = [];
     await runPipeline(
@@ -912,8 +874,8 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          if (!res.response.ok || !isStream(res.response.value)) return;
-          for await (const item of host.open(res.response.value)) {
+          if (!res.response.ok || !isStream(res.response.value.value)) return;
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok && typeof item.value.event.type === 'string') imgGenEvents.push(item.value.event.type);
           }
         },
@@ -939,7 +901,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(imgEditScalar.response.response.ok && !isStream(imgEditScalar.response.response.value)).toBe(true);
+    expect(imgEditScalar.response.response.ok && !isStream(imgEditScalar.response.response.value.value)).toBe(true);
 
     for (const streamFlag of [true, 'true'] as const) {
       const editEvents: string[] = [];
@@ -960,8 +922,8 @@ describe('createDecodeProtocolResponseStage', () => {
         }),
         {
           onResponse: async (res, host) => {
-            if (!res.response.ok || !isStream(res.response.value)) return;
-            for await (const item of host.open(res.response.value)) {
+            if (!res.response.ok || !isStream(res.response.value.value)) return;
+            for await (const item of host.open(res.response.value.value)) {
               if (item.ok && typeof item.value.event.type === 'string') editEvents.push(item.value.event.type);
             }
           },
@@ -988,10 +950,11 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(audioScalar.response.response).toEqual({
-      ok: true,
-      value: { kind: 'text', text: 'transcribed hello' },
-    });
+    expect(audioScalar.response.response.ok).toBe(true);
+    if (audioScalar.response.response.ok) {
+      expect(audioScalar.response.response.value.head.status).toBe(200);
+      expect(audioScalar.response.response.value.value).toEqual({ kind: 'text', text: 'transcribed hello' });
+    }
 
     const audioEvents: string[] = [];
     await runPipeline(
@@ -1011,8 +974,8 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          if (!res.response.ok || !isStream(res.response.value)) return;
-          for await (const item of host.open(res.response.value)) {
+          if (!res.response.ok || !isStream(res.response.value.value)) return;
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) audioEvents.push(item.value.event.type);
           }
         },
@@ -1022,7 +985,7 @@ describe('createDecodeProtocolResponseStage', () => {
   });
 
   test('classifies protocol errors for OpenAI, OpenAI Responses, Anthropic, and Gemini (including [{ error }] unwrap and RPC status normalization)', async () => {
-    // 1. OpenAIErrorBody + multi-line header preservation on outbound.http.head
+    // 1. OpenAIErrorBody + multi-line header preservation on error.head
     const openaiErrBody = { error: { message: 'rate limit reached', type: 'rate_limit_error', code: 'rate_limit_exceeded' } };
     const openaiErrRun = await runPipeline(
       defaultPipelines.openaiChatCompletions,
@@ -1044,16 +1007,16 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(openaiErrRun.response['outbound.http.head'].ok).toBe(true);
-    if (openaiErrRun.response['outbound.http.head'].ok) {
-      expect(openaiErrRun.response['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(openaiErrRun.response['outbound.http.head'].value.headers, 'retry-after')).toBe('30');
-      expect(getHeaders(openaiErrRun.response['outbound.http.head'].value.headers, 'set-cookie')).toEqual(['k1=v1', 'k2=v2']);
+    expect(openaiErrRun.response.response.ok).toBe(false);
+    if (!openaiErrRun.response.response.ok) {
+      expect(openaiErrRun.response.response.error.kind).toBe('protocol');
+      if (openaiErrRun.response.response.error.kind === 'protocol') {
+        expect(openaiErrRun.response.response.error.head.status).toBe(429);
+        expect(getHeader(openaiErrRun.response.response.error.head.headers, 'retry-after')).toBe('30');
+        expect(getHeaders(openaiErrRun.response.response.error.head.headers, 'set-cookie')).toEqual(['k1=v1', 'k2=v2']);
+        expect(openaiErrRun.response.response.error.error).toEqual(openaiErrBody);
+      }
     }
-    expect(openaiErrRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'protocol', error: openaiErrBody },
-    });
 
     // 2. OpenAIResponsesErrorBody: both nested OpenAIErrorBody and flat OpenAIResponsesFlatErrorBody
     const responsesPipeline = defaultPipelines.openaiResponses;
@@ -1077,10 +1040,14 @@ describe('createDecodeProtocolResponseStage', () => {
           },
         }),
       );
-      expect(run.response.response).toEqual({
-        ok: false,
-        error: { kind: 'protocol', error: body },
-      });
+      expect(run.response.response.ok).toBe(false);
+      if (!run.response.response.ok) {
+        expect(run.response.response.error.kind).toBe('protocol');
+        if (run.response.response.error.kind === 'protocol') {
+          expect(run.response.response.error.head.status).toBe(400);
+          expect(run.response.response.error.error).toEqual(body);
+        }
+      }
     }
 
     // 3. AnthropicErrorBody
@@ -1118,10 +1085,14 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(anthropicErrRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'protocol', error: anthropicErrBody },
-    });
+    expect(anthropicErrRun.response.response.ok).toBe(false);
+    if (!anthropicErrRun.response.response.ok) {
+      expect(anthropicErrRun.response.response.error.kind).toBe('protocol');
+      if (anthropicErrRun.response.response.error.kind === 'protocol') {
+        expect(anthropicErrRun.response.response.error.head.status).toBe(529);
+        expect(anthropicErrRun.response.response.error.error).toEqual(anthropicErrBody);
+      }
+    }
 
     // 4. GeminiGenerateContentErrorResponse: direct object, [{ error }] array unwrap, and RPC status normalization
     const geminiPipeline = defaultPipelines.geminiGenerateContent;
@@ -1144,15 +1115,15 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(directGeminiRun.response['outbound.http.head'].ok).toBe(true);
-    if (directGeminiRun.response['outbound.http.head'].ok) {
-      expect(directGeminiRun.response['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(directGeminiRun.response['outbound.http.head'].value.headers, 'x-google-trace')).toBe('g-1');
+    expect(directGeminiRun.response.response.ok).toBe(false);
+    if (!directGeminiRun.response.response.ok) {
+      expect(directGeminiRun.response.response.error.kind).toBe('protocol');
+      if (directGeminiRun.response.response.error.kind === 'protocol') {
+        expect(directGeminiRun.response.response.error.head.status).toBe(429);
+        expect(getHeader(directGeminiRun.response.response.error.head.headers, 'x-google-trace')).toBe('g-1');
+        expect(directGeminiRun.response.response.error.error).toEqual(directGeminiErr);
+      }
     }
-    expect(directGeminiRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'protocol', error: directGeminiErr },
-    });
 
     // Single-element array wrapped [{ error }] with HTTP status differing from valid 4xx/5xx RPC code -> normalizes head.status
     const arrayGeminiErr = { error: { code: 503, message: 'Service unavailable', status: 'UNAVAILABLE' } };
@@ -1172,15 +1143,15 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(arrayGeminiRun.response['outbound.http.head'].ok).toBe(true);
-    if (arrayGeminiRun.response['outbound.http.head'].ok) {
-      expect(arrayGeminiRun.response['outbound.http.head'].value.status).toBe(503);
-      expect(getHeader(arrayGeminiRun.response['outbound.http.head'].value.headers, 'x-google-trace')).toBe('g-2');
+    expect(arrayGeminiRun.response.response.ok).toBe(false);
+    if (!arrayGeminiRun.response.response.ok) {
+      expect(arrayGeminiRun.response.response.error.kind).toBe('protocol');
+      if (arrayGeminiRun.response.response.error.kind === 'protocol') {
+        expect(arrayGeminiRun.response.response.error.head.status).toBe(503);
+        expect(getHeader(arrayGeminiRun.response.response.error.head.headers, 'x-google-trace')).toBe('g-2');
+        expect(arrayGeminiRun.response.response.error.error).toEqual(arrayGeminiErr);
+      }
     }
-    expect(arrayGeminiRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'protocol', error: arrayGeminiErr },
-    });
 
     // Out-of-range gRPC error.code (e.g., 8 = RESOURCE_EXHAUSTED in gRPC numbering) normalizes head.status to 500
     const grpcCodeErr = { error: { code: 8, message: 'gRPC resource exhausted', status: 'RESOURCE_EXHAUSTED' } };
@@ -1200,15 +1171,15 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(grpcCodeRun.response['outbound.http.head'].ok).toBe(true);
-    if (grpcCodeRun.response['outbound.http.head'].ok) {
-      expect(grpcCodeRun.response['outbound.http.head'].value.status).toBe(500);
-      expect(getHeader(grpcCodeRun.response['outbound.http.head'].value.headers, 'x-google-trace')).toBe('g-3');
+    expect(grpcCodeRun.response.response.ok).toBe(false);
+    if (!grpcCodeRun.response.response.ok) {
+      expect(grpcCodeRun.response.response.error.kind).toBe('protocol');
+      if (grpcCodeRun.response.response.error.kind === 'protocol') {
+        expect(grpcCodeRun.response.response.error.head.status).toBe(500);
+        expect(getHeader(grpcCodeRun.response.response.error.head.headers, 'x-google-trace')).toBe('g-3');
+        expect(grpcCodeRun.response.response.error.error).toEqual(grpcCodeErr);
+      }
     }
-    expect(grpcCodeRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'protocol', error: grpcCodeErr },
-    });
   });
 
   test('falls back to raw OperationError for non-protocol JSON, HTML/text, empty error bodies, and raw-only ops (rerank, decision)', async () => {
@@ -1229,10 +1200,17 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(nonProtoJsonRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'raw', body: { kind: 'json', value: { message: 'gateway timeout' } } },
-    });
+    expect(nonProtoJsonRun.response.response.ok).toBe(false);
+    if (!nonProtoJsonRun.response.response.ok) {
+      expect(nonProtoJsonRun.response.response.error.kind).toBe('raw');
+      if (nonProtoJsonRun.response.response.error.kind === 'raw') {
+        expect(nonProtoJsonRun.response.response.error.head.status).toBe(504);
+        expect(nonProtoJsonRun.response.response.error.body).toEqual({
+          kind: 'json',
+          value: { message: 'gateway timeout' },
+        });
+      }
+    }
 
     // HTML error page -> raw text
     const htmlErrRun = await runPipeline(
@@ -1251,10 +1229,17 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(htmlErrRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'raw', body: { kind: 'text', text: '<html><body>502 Bad Gateway</body></html>' } },
-    });
+    expect(htmlErrRun.response.response.ok).toBe(false);
+    if (!htmlErrRun.response.response.ok) {
+      expect(htmlErrRun.response.response.error.kind).toBe('raw');
+      if (htmlErrRun.response.response.error.kind === 'raw') {
+        expect(htmlErrRun.response.response.error.head.status).toBe(502);
+        expect(htmlErrRun.response.response.error.body).toEqual({
+          kind: 'text',
+          text: '<html><body>502 Bad Gateway</body></html>',
+        });
+      }
+    }
 
     // Empty non-2xx body -> raw none
     const emptyErrRun = await runPipeline(
@@ -1270,10 +1255,14 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(emptyErrRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'raw', body: { kind: 'none' } },
-    });
+    expect(emptyErrRun.response.response.ok).toBe(false);
+    if (!emptyErrRun.response.response.ok) {
+      expect(emptyErrRun.response.response.error.kind).toBe('raw');
+      if (emptyErrRun.response.response.error.kind === 'raw') {
+        expect(emptyErrRun.response.response.error.head.status).toBe(503);
+        expect(emptyErrRun.response.response.error.body).toEqual({ kind: 'none' });
+      }
+    }
 
     // Multi-element array on Gemini does not match single-element unwrap -> raw json
     const multiGeminiErr = [
@@ -1296,10 +1285,14 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(multiGeminiRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'raw', body: { kind: 'json', value: multiGeminiErr } },
-    });
+    expect(multiGeminiRun.response.response.ok).toBe(false);
+    if (!multiGeminiRun.response.response.ok) {
+      expect(multiGeminiRun.response.response.error.kind).toBe('raw');
+      if (multiGeminiRun.response.response.error.kind === 'raw') {
+        expect(multiGeminiRun.response.response.error.head.status).toBe(400);
+        expect(multiGeminiRun.response.response.error.body).toEqual({ kind: 'json', value: multiGeminiErr });
+      }
+    }
 
     // rerank and decision always classify errors as raw even when shaped like OpenAIErrorBody
     const openaiShaped = { error: { message: 'bad rerank input', type: 'invalid_request_error' } };
@@ -1309,6 +1302,7 @@ describe('createDecodeProtocolResponseStage', () => {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
+        rerankTarget: { protocol: 'cohere-v2' },
       },
       stubUpstreamServices({
         http: {
@@ -1319,10 +1313,14 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(rerankErrRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'raw', body: { kind: 'json', value: openaiShaped } },
-    });
+    expect(rerankErrRun.response.response.ok).toBe(false);
+    if (!rerankErrRun.response.response.ok) {
+      expect(rerankErrRun.response.response.error.kind).toBe('raw');
+      if (rerankErrRun.response.response.error.kind === 'raw') {
+        expect(rerankErrRun.response.response.error.head.status).toBe(400);
+        expect(rerankErrRun.response.response.error.body).toEqual({ kind: 'json', value: openaiShaped });
+      }
+    }
 
     const decisionErrRun = await runPipeline(
       defaultPipelines.decision,
@@ -1335,6 +1333,7 @@ describe('createDecodeProtocolResponseStage', () => {
           state: { kind: 'text', value: 'hello' },
           questions: [],
         },
+        decisionTarget: { protocol: 'openai-decisions' },
       },
       stubUpstreamServices({
         http: {
@@ -1345,10 +1344,243 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(decisionErrRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'raw', body: { kind: 'json', value: openaiShaped } },
-    });
+    expect(decisionErrRun.response.response.ok).toBe(false);
+    if (!decisionErrRun.response.response.ok) {
+      expect(decisionErrRun.response.response.error.kind).toBe('raw');
+      if (decisionErrRun.response.response.error.kind === 'raw') {
+        expect(decisionErrRun.response.response.error.head.status).toBe(422);
+        expect(decisionErrRun.response.response.error.body).toEqual({ kind: 'json', value: openaiShaped });
+      }
+    }
+  });
+
+  test('decodes decision and rerank 2xx bodies into canonical responses and maps malformed 2xx payloads to 502 raw errors', async () => {
+    // 1. Rerank canonical 2xx decoding (cohere-v2 and voyage-v1 target protocols)
+    const cohereRaw = {
+      id: 'rr-1',
+      results: [{ index: 0, relevance_score: 0.9 }],
+      meta: { billed_units: { search_units: 1 }, tokens: { input_tokens: 42 } },
+    };
+    const cohereRun = await runPipeline(
+      defaultPipelines.rerank,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel(),
+        payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
+        rerankTarget: { protocol: 'cohere-v2' },
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(JSON.stringify(cohereRaw), {
+            status: 200,
+            headers: { 'content-type': 'application/json', 'x-rerank-trace': 'rr-cohere' },
+          }),
+        },
+      }),
+    );
+    expect(cohereRun.response.response.ok).toBe(true);
+    if (cohereRun.response.response.ok) {
+      expect(cohereRun.response.response.value.head.status).toBe(200);
+      expect(getHeader(cohereRun.response.response.value.head.headers, 'x-rerank-trace')).toBe('rr-cohere');
+      expect(cohereRun.response.response.value.value).toEqual({
+        raw: cohereRaw,
+        id: 'rr-1',
+        results: [{ index: 0, relevanceScore: 0.9 }],
+        totalTokens: 42,
+        searchUnits: 1,
+      });
+    }
+
+    const voyageRaw = {
+      object: 'list',
+      model: 'rerank-2',
+      data: [{ index: 1, relevance_score: 0.75 }],
+      usage: { total_tokens: 18 },
+    };
+    const voyageRun = await runPipeline(
+      defaultPipelines.rerank,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel(),
+        payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['a', 'b'] },
+        rerankTarget: { protocol: 'voyage-v1' },
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(JSON.stringify(voyageRaw), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        },
+      }),
+    );
+    expect(voyageRun.response.response.ok).toBe(true);
+    if (voyageRun.response.response.ok) {
+      expect(voyageRun.response.response.value.value).toEqual({
+        raw: voyageRaw,
+        model: 'rerank-2',
+        results: [{ index: 1, relevanceScore: 0.75 }],
+        totalTokens: 18,
+      });
+    }
+
+    // 2. Rerank malformed 2xx -> 502 raw Err preserving upstream headers
+    for (const [label, body, contentType, expectedMessage] of [
+      ['non-json', 'plain-rerank', 'text/plain', 'Rerank response body must be valid JSON'],
+      ['non-object', '[1,2,3]', 'application/json', 'Rerank response body must be an object'],
+      ['bad-shape', JSON.stringify({ results: 'not-an-array' }), 'application/json', 'results must be an array'],
+    ] as const) {
+      const malformedRun = await runPipeline(
+        defaultPipelines.rerank,
+        {
+          upstream: stubUpstreamSnapshot(),
+          model: stubUpstreamModel(),
+          payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
+          rerankTarget: { protocol: 'cohere-v2' },
+        },
+        stubUpstreamServices({
+          http: {
+            fetcher: () => async () => new Response(body, {
+              status: 200,
+              headers: { 'content-type': contentType, 'x-rerank-case': label },
+            }),
+          },
+        }),
+      );
+      expect(malformedRun.response.response.ok).toBe(false);
+      if (!malformedRun.response.response.ok) {
+        expect(malformedRun.response.response.error.kind).toBe('raw');
+        if (malformedRun.response.response.error.kind === 'raw') {
+          expect(malformedRun.response.response.error.head.status).toBe(502);
+          expect(getHeader(malformedRun.response.response.error.head.headers, 'x-rerank-case')).toBe(label);
+          expect(malformedRun.response.response.error.body).toEqual({ kind: 'text', text: expectedMessage });
+        }
+      }
+    }
+
+    // 3. Decision canonical 2xx decoding (openai-decisions with raw number token + typesafe-systemone)
+    const openaiDecisionRun = await runPipeline(
+      defaultPipelines.decision,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel(),
+        payload: {
+          sourceProtocol: 'openai-decisions',
+          raw: {},
+          state: { kind: 'text', value: 'hello' },
+          questions: [],
+        },
+        decisionTarget: { protocol: 'openai-decisions' },
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(
+            '{"model":"decision-v1","answers":[{"type":"predicate","name":"safe","probability":1.0}],"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":40,"cache_write_tokens":10},"output_tokens":5}}',
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json', 'x-decision-trace': 'dec-oai' },
+            },
+          ),
+        },
+      }),
+    );
+    expect(openaiDecisionRun.response.response.ok).toBe(true);
+    if (openaiDecisionRun.response.response.ok) {
+      expect(openaiDecisionRun.response.response.value.head.status).toBe(200);
+      expect(getHeader(openaiDecisionRun.response.response.value.head.headers, 'x-decision-trace')).toBe('dec-oai');
+      expect(openaiDecisionRun.response.response.value.value.model).toBe('decision-v1');
+      expect(openaiDecisionRun.response.response.value.value.answers).toHaveLength(1);
+      const answer = openaiDecisionRun.response.response.value.value.answers[0];
+      expect(answer?.type).toBe('noul');
+      if (answer?.type === 'noul') {
+        expect(answer.name).toBe('safe');
+        expect(isRawNumber(answer.noul)).toBe(true);
+        expect(JSON.stringify(answer.noul)).toBe('1.0');
+      }
+    }
+
+    const systemOneRaw = {
+      model: 'sysone-1',
+      answers: { approved: { type: 'noul', noul: 0.8 } },
+    };
+    const systemOneRun = await runPipeline(
+      defaultPipelines.decision,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel(),
+        payload: {
+          sourceProtocol: 'openai-decisions',
+          raw: {},
+          state: { kind: 'text', value: 'hello' },
+          questions: [],
+        },
+        decisionTarget: { protocol: 'typesafe-systemone' },
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(JSON.stringify(systemOneRaw), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        },
+      }),
+    );
+    expect(systemOneRun.response.response.ok).toBe(true);
+    if (systemOneRun.response.response.ok) {
+      expect(systemOneRun.response.response.value.value).toEqual({
+        raw: systemOneRaw,
+        model: 'sysone-1',
+        answers: [{ type: 'noul', name: 'approved', noul: 0.8 }],
+      });
+    }
+
+    // 4. Decision malformed 2xx (non-JSON, non-object, invalid schema, invalid usage bounds) -> 502 raw Err
+    for (const [label, body, contentType, expectedMessage] of [
+      ['non-json', 'plain-decision', 'text/plain', 'Decision response body must be valid JSON'],
+      ['non-object', '[1,2,3]', 'application/json', 'Decision response body must be an object'],
+      ['bad-shape', JSON.stringify({ answers: 'not-an-array' }), 'application/json', 'answers must be an array'],
+      [
+        'invalid-usage-bounds',
+        JSON.stringify({
+          answers: [{ type: 'predicate', name: 'safe', probability: 0.5 }],
+          usage: { input_tokens: 10, input_tokens_details: { cached_tokens: 8, cache_write_tokens: 5 } },
+        }),
+        'application/json',
+        'cache token counts exceed inclusive input tokens: 10 - 8 - 5',
+      ],
+    ] as const) {
+      const malformedRun = await runPipeline(
+        defaultPipelines.decision,
+        {
+          upstream: stubUpstreamSnapshot(),
+          model: stubUpstreamModel(),
+          payload: {
+            sourceProtocol: 'openai-decisions',
+            raw: {},
+            state: { kind: 'text', value: 'hello' },
+            questions: [],
+          },
+          decisionTarget: { protocol: 'openai-decisions' },
+        },
+        stubUpstreamServices({
+          http: {
+            fetcher: () => async () => new Response(body, {
+              status: 200,
+              headers: { 'content-type': contentType, 'x-decision-case': label },
+            }),
+          },
+        }),
+      );
+      expect(malformedRun.response.response.ok).toBe(false);
+      if (!malformedRun.response.response.ok) {
+        expect(malformedRun.response.response.error.kind).toBe('raw');
+        if (malformedRun.response.response.error.kind === 'raw') {
+          expect(malformedRun.response.response.error.head.status).toBe(502);
+          expect(getHeader(malformedRun.response.response.error.head.headers, 'x-decision-case')).toBe(label);
+          expect(malformedRun.response.response.error.body).toEqual({ kind: 'text', text: expectedMessage });
+        }
+      }
+    }
   });
 
   test('handles bodyless 200 SSE contract error, unexpected SSE on scalar op, and unexpected non-SSE on stream-only op', async () => {
@@ -1379,15 +1611,12 @@ describe('createDecodeProtocolResponseStage', () => {
     );
 
     expect(finishedCapture).toBe(true);
-    expect(emptySseRun.response['outbound.http.head'].ok).toBe(true);
-    if (emptySseRun.response['outbound.http.head'].ok) {
-      expect(emptySseRun.response['outbound.http.head'].value.status).toBe(200);
-      expect(getHeader(emptySseRun.response['outbound.http.head'].value.headers, 'x-empty-trace')).toBe('empty-sse');
-    }
     expect(emptySseRun.response.response.ok).toBe(false);
     if (!emptySseRun.response.response.ok) {
       expect(emptySseRun.response.response.error.kind).toBe('transport');
       if (emptySseRun.response.response.error.kind === 'transport') {
+        expect(emptySseRun.response.response.error.head?.status).toBe(200);
+        expect(getHeader(emptySseRun.response.response.error.head?.headers ?? [], 'x-empty-trace')).toBe('empty-sse');
         expect(emptySseRun.response.response.error.error).toBeInstanceOf(UpstreamContractError);
         if (emptySseRun.response.response.error.error instanceof UpstreamContractError) {
           expect(emptySseRun.response.response.error.error.status).toBe(200);
@@ -1497,7 +1726,7 @@ describe('createDecodeProtocolResponseStage', () => {
   test('propagates E1, E2, and E3 transport and abort failures across all three stages', async () => {
     const rerankPipeline = defaultPipelines.rerank;
 
-    // E1: failover transport error -> both head and response carry transport error; dialStartedAt absent
+    // E1: failover transport error -> response carries transport error without head; dialStartedAt absent
     const failoverError = new HttpTransportError(new Error('ECONNREFUSED'));
     const e1TransportRun = await runPipeline(
       rerankPipeline,
@@ -1505,6 +1734,7 @@ describe('createDecodeProtocolResponseStage', () => {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
+        rerankTarget: { protocol: 'cohere-v2' },
       },
       stubUpstreamServices({
         http: {
@@ -1513,10 +1743,6 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
     );
     expect('outbound.http.dialStartedAt' in e1TransportRun.response).toBe(false);
-    expect(e1TransportRun.response['outbound.http.head']).toEqual({
-      ok: false,
-      error: { kind: 'transport', error: failoverError },
-    });
     expect(e1TransportRun.response.response).toEqual({
       ok: false,
       error: { kind: 'transport', error: failoverError },
@@ -1530,6 +1756,7 @@ describe('createDecodeProtocolResponseStage', () => {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
+        rerankTarget: { protocol: 'cohere-v2' },
       },
       stubUpstreamServices({
         http: {
@@ -1538,7 +1765,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
     )).rejects.toBe(configError);
 
-    // E1: pre-dial abort -> returns value (never throws), head & response both aborted, no dialStartedAt
+    // E1: pre-dial abort -> returns value (never throws), response aborted, no dialStartedAt
     const preAbortController = new AbortController();
     const preAbortReason = new Error('caller cancelled');
     preAbortController.abort(preAbortReason);
@@ -1548,6 +1775,7 @@ describe('createDecodeProtocolResponseStage', () => {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
+        rerankTarget: { protocol: 'cohere-v2' },
       },
       stubUpstreamServices({
         http: {
@@ -1557,16 +1785,12 @@ describe('createDecodeProtocolResponseStage', () => {
       { signal: preAbortController.signal },
     );
     expect('outbound.http.dialStartedAt' in e1AbortRun.response).toBe(false);
-    expect(e1AbortRun.response['outbound.http.head']).toEqual({
-      ok: false,
-      error: { kind: 'aborted', reason: preAbortReason },
-    });
     expect(e1AbortRun.response.response).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: preAbortReason },
     });
 
-    // E2: post-200 mid-body transport drop & mid-body abort preserve ok outbound.http.head
+    // E2: post-200 mid-body transport drop preserves response head on transport error; mid-body abort returns aborted
     const audioPipeline = defaultPipelines.openaiAudioTranscriptions;
     const midBodyDrop = new Error('connection dropped after 200 headers');
     const e2TransportRun = await runPipeline(
@@ -1597,15 +1821,15 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(e2TransportRun.response['outbound.http.head'].ok).toBe(true);
-    if (e2TransportRun.response['outbound.http.head'].ok) {
-      expect(e2TransportRun.response['outbound.http.head'].value.status).toBe(200);
-      expect(getHeader(e2TransportRun.response['outbound.http.head'].value.headers, 'x-request-id')).toBe('audio-req-123');
+    expect(e2TransportRun.response.response.ok).toBe(false);
+    if (!e2TransportRun.response.response.ok) {
+      expect(e2TransportRun.response.response.error.kind).toBe('transport');
+      if (e2TransportRun.response.response.error.kind === 'transport') {
+        expect(e2TransportRun.response.response.error.head?.status).toBe(200);
+        expect(getHeader(e2TransportRun.response.response.error.head?.headers ?? [], 'x-request-id')).toBe('audio-req-123');
+        expect(e2TransportRun.response.response.error.error).toBe(midBodyDrop);
+      }
     }
-    expect(e2TransportRun.response.response).toEqual({
-      ok: false,
-      error: { kind: 'transport', error: midBodyDrop },
-    });
 
     const e2AbortController = new AbortController();
     const e2AbortReason = new Error('client disconnected mid-scalar');
@@ -1638,11 +1862,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       { signal: e2AbortController.signal },
     );
-    expect(e2AbortRun.response['outbound.http.head'].ok).toBe(true);
-    if (e2AbortRun.response['outbound.http.head'].ok) {
-      expect(e2AbortRun.response['outbound.http.head'].value.status).toBe(200);
-      expect(getHeader(e2AbortRun.response['outbound.http.head'].value.headers, 'x-request-id')).toBe('audio-abort-1');
-    }
+    expect(typeof e2AbortRun.response['outbound.http.dialStartedAt']).toBe('number');
     expect(e2AbortRun.response.response).toEqual({
       ok: false,
       error: { kind: 'aborted', reason: e2AbortReason },
@@ -1687,7 +1907,7 @@ describe('createDecodeProtocolResponseStage', () => {
         signal: e3AbortController.signal,
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             e3AbortItems.push(item);
           }
         },
@@ -1731,7 +1951,7 @@ describe('createDecodeProtocolResponseStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             e3ResetItems.push(item);
           }
         },
@@ -1780,97 +2000,5 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(unopenedPulls).toBe(0);
     expect(unopenedCancelled).toBe(true);
     expect(unopenedRun.background.every(item => item.status === 'fulfilled')).toBe(true);
-  });
-
-  test('enforces stage invariants when inner stage omits body for ok head or supplies SSE body for non-2xx head', async () => {
-    // Missing outbound.http.body when outbound.http.head is ok.
-    const missingBodyPipeline = compose({
-      name: 'test:invariant-missing-body',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
-      request: UPSTREAM_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [
-        createDecodeProtocolResponseStage('openaiChatCompletions'),
-        defineTerminal({
-          name: 'test:missing-body-stub',
-          request: {
-            upstream: required<UpstreamSnapshot>(),
-            model: required<UpstreamModel>(),
-            payload: required<ProtocolOpMap['openaiChatCompletions']['request']['payload']>(),
-          },
-          response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
-          },
-          execute: async () => ({
-            'outbound.http.head': ok({ status: 200, headers: [] }),
-          }),
-        }),
-      ],
-    });
-
-    await expect(runPipeline(
-      missingBodyPipeline,
-      {
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel(),
-        payload: { messages: [{ role: 'user', content: 'hi' }] },
-      },
-      stubUpstreamServices(),
-    )).rejects.toThrow('Invariant broken: outbound.http.body is missing for HTTP 200 response');
-
-    // Non-2xx head with SSE body must discard stream and throw invariant error.
-    let drained = false;
-    let aborted = false;
-    const non2xxSsePipeline = compose({
-      name: 'test:invariant-non2xx-sse',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
-      request: UPSTREAM_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [
-        createDecodeProtocolResponseStage('openaiChatCompletions'),
-        defineTerminal({
-          name: 'test:non2xx-sse-stub',
-          request: {
-            upstream: required<UpstreamSnapshot>(),
-            model: required<UpstreamModel>(),
-            payload: required<ProtocolOpMap['openaiChatCompletions']['request']['payload']>(),
-          },
-          response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            'outbound.http.body': required<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
-          },
-          execute: async (_req, scope) => {
-            const stream = createStream<Result<SseReadableFrame, HttpTransportFailure>>(scope, producer => {
-              drained = true;
-              if (producer.signal.aborted) {
-                aborted = true;
-              } else {
-                producer.signal.addEventListener('abort', () => {
-                  aborted = true;
-                }, { once: true });
-              }
-              return (async function* () {})();
-            });
-            return {
-              'outbound.http.head': ok<HttpResponseHead>({ status: 500, headers: [['content-type', 'text/event-stream']] }),
-              'outbound.http.body': carryResources(ok(sseHttpBody(stream)), stream),
-            };
-          },
-        }),
-      ],
-    });
-
-    await expect(runPipeline(
-      non2xxSsePipeline,
-      {
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel(),
-        payload: { messages: [{ role: 'user', content: 'hi' }] },
-      },
-      stubUpstreamServices(),
-    )).rejects.toThrow('Invariant broken: non-2xx HTTP 500 response must not carry an SSE stream');
-    expect(drained).toBe(true);
-    expect(aborted).toBe(true);
   });
 });

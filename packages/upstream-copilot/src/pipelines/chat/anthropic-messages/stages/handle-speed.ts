@@ -1,23 +1,20 @@
 import { copilotModelSupportsFastVariant } from '../../../../model-selection.ts';
 import { rawModelsForEndpoint } from '../../../../models.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
   transformStream,
   type Err,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
+  operationOk,
   protocolErrorResponse,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type UpstreamModel,
-  type ProtocolOperationError,
   type ProtocolError,
-  type ProtocolResponse,
+  type ProtocolOperationError,
+  type ProtocolOperationResult,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 // Fast Mode is a strict contract on Anthropic Messages: reject with HTTP 400
@@ -36,14 +33,13 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     response: required<Err<ProtocolOperationError<'anthropicMessages'>>>(),
   },
   execute: async (req, scope) => {
@@ -66,7 +62,8 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
     const res = await scope.next(req);
     if (!stampFast || !res.response.ok) return res;
 
-    const stamped = transformStream(scope, res.response.value, reader => (async function* () {
+    const { head, value } = res.response.value;
+    const stamped = transformStream(scope, value, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -93,7 +90,7 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(stamped), stamped),
+      response: operationOk(head, stamped),
     };
   },
 });

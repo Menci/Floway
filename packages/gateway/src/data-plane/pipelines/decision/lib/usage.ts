@@ -8,7 +8,10 @@ import {
   type UsageEntry,
 } from '../../common/index.ts';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
-import type { DecisionUsage as ProtocolDecisionUsage } from '@floway-dev/protocols/decision';
+import {
+  parseDecisionUsage,
+  type DecisionUsage as ProtocolDecisionUsage,
+} from '@floway-dev/protocols/decision';
 
 // Decision models bill disjoint input and prompt-caching tokens; output tokens
 // carry no charge and are omitted from the settled TokenUsage.
@@ -35,14 +38,9 @@ const decisionUsageEntries = (
     : usageEntryFromTokenUsage(identity, tokens),
 ];
 
-export const decisionUsageOptions: MeteringUsageOptions<
-  'decision',
-  { readonly 'decision.usage'?: TokenUsage | null }
-> = {
-  extractFromResult: (_result, ctx) => decisionUsageEntries(ctx.identity, ctx['decision.usage'] ?? null),
-  extractFromError: (_error, ctx) => (
-    ctx['decision.usage'] === undefined
-      ? []
-      : decisionUsageEntries(ctx.identity, ctx['decision.usage'])
+export const decisionUsageOptions: MeteringUsageOptions<'decision'> = {
+  extractFromResult: (result, ctx) => decisionUsageEntries(
+    ctx.identity,
+    decisionTokenUsage(parseDecisionUsage(result.raw)),
   ),
 };

@@ -8,6 +8,7 @@ import { applyCustomProtocolHeaders } from './lib/headers.ts';
 import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';
 import { compose, required } from '@floway-dev/pipeline';
+import type { DecisionTarget, RerankTarget } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -23,6 +24,8 @@ import {
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_DECISION_REQUEST,
+  UPSTREAM_RERANK_REQUEST,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -315,20 +318,23 @@ export const customPipelines = {
   rerank: compose({
     name: `custom:${PROTOCOL_OPS.rerank.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.rerank],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    request: { ...UPSTREAM_RERANK_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      buildCustomHttpRequest('rerank', ({ model, payload, headers }, config) => {
-        const target = model.rerankTarget;
-        if (target === undefined) throw new Error(`Rerank model ${model.id} has no outbound target`);
-        const path = target.path ?? DEFAULT_RERANK_PATHS[target.protocol];
-        return {
-          url: joinBaseAndPath(config.baseUrl, path),
-          method: 'POST',
-          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-          body: { kind: 'json', value: serializeRerankRequest(target.protocol, model.upstreamModelId, payload) },
-        };
+      createBuildHttpRequestStage('rerank', {
+        name: `custom:${PROTOCOL_OPS.rerank.slug}:build-http-request`,
+        needs: { rerankTarget: required<RerankTarget>() },
+        build: ({ upstream, model, payload, headers, rerankTarget }) => {
+          const config = parseCustomConfigFromSnapshot(upstream);
+          const path = rerankTarget.path ?? DEFAULT_RERANK_PATHS[rerankTarget.protocol];
+          return {
+            url: joinBaseAndPath(config.baseUrl, path),
+            method: 'POST',
+            headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+            body: { kind: 'json', value: serializeRerankRequest(rerankTarget.protocol, model.upstreamModelId, payload) },
+          };
+        },
       }),
       createDecodeProtocolResponseStage('rerank'),
       readHttpResponseStage,
@@ -339,20 +345,23 @@ export const customPipelines = {
   decision: compose({
     name: `custom:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    request: { ...UPSTREAM_DECISION_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      buildCustomHttpRequest('decision', ({ model, payload, headers }, config) => {
-        const target = model.decisionTarget;
-        if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
-        const path = target.path ?? DEFAULT_DECISION_PATHS[target.protocol];
-        return {
-          url: joinBaseAndPath(config.baseUrl, path),
-          method: 'POST',
-          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-          body: { kind: 'json', value: serializeDecisionRequest(target.protocol, model.upstreamModelId, payload) },
-        };
+      createBuildHttpRequestStage('decision', {
+        name: `custom:${PROTOCOL_OPS.decision.slug}:build-http-request`,
+        needs: { decisionTarget: required<DecisionTarget>() },
+        build: ({ upstream, model, payload, headers, decisionTarget }) => {
+          const config = parseCustomConfigFromSnapshot(upstream);
+          const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
+          return {
+            url: joinBaseAndPath(config.baseUrl, path),
+            method: 'POST',
+            headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+            body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+          };
+        },
       }),
       createDecodeProtocolResponseStage('decision'),
       readHttpResponseStage,

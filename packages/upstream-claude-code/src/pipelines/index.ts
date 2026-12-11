@@ -48,12 +48,12 @@ export const claudeCodePipelines = {
       claudeCodeLoadAccountStage,
       claudeCodeAnthropicMessagesBuildHttpRequestStage,
       claudeCodeAuthenticateRequestStage,
-      claudeCodeCaptureQuotaStage,
       claudeCodeObserveTerminalSentinelStage,
       createDecodeProtocolResponseStage('anthropicMessages', {
         name: `claude-code:${PROTOCOL_OPS.anthropicMessages.slug}:decode-protocol-response`,
         stream: decodeClaudeCodeAnthropicMessagesStream,
       }),
+      claudeCodeCaptureQuotaStage,
       readHttpResponseStage,
       sendHttpStage,
     ],

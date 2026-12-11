@@ -76,8 +76,8 @@ const runTypedPipeline = async <Op extends KimiCodeOp, Req>(
   const events: Result<ProtocolStreamEvent<Op>, OperationStreamError>[] = [];
   const result = await runPipeline(pipeline, request, services, {
     onResponse: async (res: OperationResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value)) {
-        const stream = res.response.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
+      if (res.response.ok && isStream(res.response.value.value)) {
+        const stream = res.response.value.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
         for await (const item of host.open(stream)) events.push(item);
       }
     },
@@ -221,9 +221,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
 
       expect(run.response.response.ok).toBe(true);
       if (!run.response.response.ok) throw new Error('Expected ok response');
-      expect(run.response['outbound.http.head'].ok).toBe(true);
-      if (!run.response['outbound.http.head'].ok) throw new Error('Expected http head');
-      expect(getHeader(run.response['outbound.http.head'].value.headers, 'x-upstream')).toBe('kept');
+      expect(getHeader(run.response.response.value.head.headers, 'x-upstream')).toBe('kept');
       expect(run.events.every(item => item.ok)).toBe(true);
       const values = run.events.map(item => (item.ok ? item.value : null));
       expect(JSON.stringify(values)).toContain('PONG');
@@ -255,14 +253,12 @@ test.each([400, 401, 403, 404, 429, 500])('Kimi Code preserves upstream status %
       messages: [],
     }, { repo: stateRepo.repo, capture: req => { capturedUrls.push(req.url); } });
 
-    expect(run.response['outbound.http.head'].ok).toBe(true);
-    if (!run.response['outbound.http.head'].ok) throw new Error('Expected upstream head');
-    expect(run.response['outbound.http.head'].value.status).toBe(status);
-    expect(getHeader(run.response['outbound.http.head'].value.headers, 'x-upstream')).toBe('kept');
     expect(run.response.response.ok).toBe(false);
     if (run.response.response.ok) throw new Error('Expected upstream failure');
     expect(run.response.response.error.kind).toBe('protocol');
     if (run.response.response.error.kind !== 'protocol') throw new Error('Expected protocol error');
+    expect(run.response.response.error.head.status).toBe(status);
+    expect(getHeader(run.response.response.error.head.headers, 'x-upstream')).toBe('kept');
     expect(run.response.response.error.error).toEqual({
       error: { message, type: 'invalid_request_error' },
     });
@@ -290,9 +286,13 @@ test('transport errors return kind: transport and do not arm probes', async () =
       fetcher: async () => { throw new HttpTransportError(new Error('socket closed')); },
     },
   );
-  expect(run.response['outbound.http.head'].ok).toBe(false);
   expect(run.response.response.ok).toBe(false);
-  if (!run.response.response.ok) expect(run.response.response.error.kind).toBe('transport');
+  if (!run.response.response.ok) {
+    expect(run.response.response.error.kind).toBe('transport');
+    if (run.response.response.error.kind === 'transport') {
+      expect(run.response.response.error.head).toBeUndefined();
+    }
+  }
   expect(run.backgroundCount).toBe(0);
 });
 
@@ -322,9 +322,7 @@ for (const protocol of ['chat', 'responses'] as const) {
 
       expect(run.response.response.ok).toBe(true);
       if (!run.response.response.ok) throw new Error('Expected ok response');
-      expect(run.response['outbound.http.head'].ok).toBe(true);
-      if (!run.response['outbound.http.head'].ok) throw new Error('Expected http head');
-      expect(getHeader(run.response['outbound.http.head'].value.headers, 'x-upstream')).toBe('kept');
+      expect(getHeader(run.response.response.value.head.headers, 'x-upstream')).toBe('kept');
       const events = run.events.map(item => {
         if (!item.ok) throw new Error(`Unexpected stream error: ${JSON.stringify(item.error)}`);
         return item.value;
@@ -395,12 +393,12 @@ test('Anthropic refuses fast on a standard-only model before issuing any inferen
       messages: [],
     });
     expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(run.response['outbound.http.head']).toEqual({ ok: true, value: { status: 400, headers: [] } });
     expect(run.backgroundCount).toBe(0);
     expect(run.response.response.ok).toBe(false);
     if (run.response.response.ok) throw new Error('Expected unsupported speed error');
     expect(run.response.response.error.kind).toBe('protocol');
     if (run.response.response.error.kind !== 'protocol') throw new Error('Expected protocol error');
+    expect(run.response.response.error.head).toEqual({ status: 400, headers: [] });
     expect(run.response.response.error.error).toMatchObject({
       type: 'error',
       error: { type: 'invalid_request_error' },
@@ -454,12 +452,12 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) {
           ? await runResponses(rec, model, { service_tier: 'standard', input: [] })
           : await runMessages(rec, model, { speed: 'standard', max_tokens: 64, messages: [] });
       expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
-      expect(run.response['outbound.http.head']).toEqual({ ok: true, value: { status: 400, headers: [] } });
       expect(run.backgroundCount).toBe(0);
       expect(run.response.response.ok).toBe(false);
       if (run.response.response.ok) throw new Error('Expected fast-only model error');
       expect(run.response.response.error.kind).toBe('protocol');
       if (run.response.response.error.kind !== 'protocol') throw new Error('Expected protocol error');
+      expect(run.response.response.error.head).toEqual({ status: 400, headers: [] });
       expect(run.response.response.error.error).toMatchObject({
         ...(protocol === 'messages' ? { type: 'error' } : {}),
         error: { type: 'invalid_request_error' },
@@ -495,20 +493,19 @@ for (const speed of ['standard', 'fast'] as const) {
       expect(run.backgroundCount).toBe(0);
       expect(probeCalls).toBe(0);
       if (speed === 'fast') {
-        expect(run.response['outbound.http.head'].ok).toBe(true);
-        if (run.response['outbound.http.head'].ok) {
-          expect(run.response['outbound.http.head'].value.status).toBe(200);
-        }
         expect(run.response.response.ok).toBe(true);
         if (run.response.response.ok) {
-          expect(run.response.response.value).toEqual({ input_tokens: 7 });
+          expect(run.response.response.value.head.status).toBe(200);
+          expect(run.response.response.value.value).toEqual({ input_tokens: 7 });
         }
       } else {
         expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
-        expect(run.response['outbound.http.head']).toEqual({ ok: true, value: { status: 400, headers: [] } });
         expect(run.response.response.ok).toBe(false);
         if (!run.response.response.ok) {
           expect(run.response.response.error.kind).toBe('protocol');
+          if (run.response.response.error.kind === 'protocol') {
+            expect(run.response.response.error.head).toEqual({ status: 400, headers: [] });
+          }
         }
       }
       expect(counts).toBe(speed === 'fast' ? 1 : 0);

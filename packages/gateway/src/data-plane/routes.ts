@@ -26,13 +26,13 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
 
   const httpRoute = (
     entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
-    panicResponse?: (error: unknown) => InboundHttpResponse,
-  ) => (c: AuthedContext) => servePipelineHttp(c, {
-    entry,
-    ...(panicResponse !== undefined ? { panicResponse } : {}),
-  });
+    panicResponse: (error: unknown) => InboundHttpResponse,
+  ) => (c: AuthedContext) => servePipelineHttp(c, { entry, panicResponse });
 
-  const alphaSearchHandler = httpRoute(pipelines.alphaSearch);
+  const alphaSearchHandler = httpRoute(
+    pipelines.alphaSearch.entry,
+    pipelines.alphaSearch.panicResponse,
+  );
   const openaiResponsesHandler = httpRoute(
     pipelines.openaiResponses.generate,
     pipelines.openaiResponses.panicResponse,
@@ -43,10 +43,15 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   );
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
     entry: pipelines.openaiResponses.webSocket,
-    upgradeHeaders: pipelines.openaiResponses.webSocketUpgradeHeaders,
   });
-  const openaiImagesGenerationsHandler = httpRoute(pipelines.openaiImagesGenerations);
-  const openaiImagesEditsHandler = httpRoute(pipelines.openaiImagesEdits);
+  const openaiImagesGenerationsHandler = httpRoute(
+    pipelines.openaiImagesGenerations.entry,
+    pipelines.openaiImagesGenerations.panicResponse,
+  );
+  const openaiImagesEditsHandler = httpRoute(
+    pipelines.openaiImagesEdits.entry,
+    pipelines.openaiImagesEdits.panicResponse,
+  );
 
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.alphaSearch, alphaSearchHandler);
   mountRoute(
@@ -92,18 +97,42 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
 
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, serveModels);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, serveGeminiModelInfo);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, httpRoute(pipelines.openaiEmbeddings));
+  mountRoute(
+    PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings,
+    httpRoute(pipelines.openaiEmbeddings.entry, pipelines.openaiEmbeddings.panicResponse),
+  );
   mountRoute(
     PUBLIC_DATA_PLANE_ROUTES.openaiCompletions,
     httpRoute(pipelines.openaiCompletions.generate, pipelines.openaiCompletions.panicResponse),
   );
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, openaiImagesGenerationsHandler);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiImagesEdits, openaiImagesEditsHandler);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions, httpRoute(pipelines.openaiAudioTranscriptions));
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank, httpRoute(pipelines.cohereV1Rerank));
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank, httpRoute(pipelines.cohereV2Rerank));
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.jinaV1Rerank, httpRoute(pipelines.jinaV1Rerank));
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.voyageV1Rerank, httpRoute(pipelines.voyageV1Rerank));
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.typesafeSystemOne, httpRoute(pipelines.typesafeSystemOne));
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openAiDecisions, httpRoute(pipelines.openAiDecisions));
+  mountRoute(
+    PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions,
+    httpRoute(pipelines.openaiAudioTranscriptions.entry, pipelines.openaiAudioTranscriptions.panicResponse),
+  );
+  mountRoute(
+    PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank,
+    httpRoute(pipelines.cohereV1Rerank.entry, pipelines.cohereV1Rerank.panicResponse),
+  );
+  mountRoute(
+    PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank,
+    httpRoute(pipelines.cohereV2Rerank.entry, pipelines.cohereV2Rerank.panicResponse),
+  );
+  mountRoute(
+    PUBLIC_DATA_PLANE_ROUTES.jinaV1Rerank,
+    httpRoute(pipelines.jinaV1Rerank.entry, pipelines.jinaV1Rerank.panicResponse),
+  );
+  mountRoute(
+    PUBLIC_DATA_PLANE_ROUTES.voyageV1Rerank,
+    httpRoute(pipelines.voyageV1Rerank.entry, pipelines.voyageV1Rerank.panicResponse),
+  );
+  mountRoute(
+    PUBLIC_DATA_PLANE_ROUTES.typesafeSystemOne,
+    httpRoute(pipelines.typesafeSystemOne.entry, pipelines.typesafeSystemOne.panicResponse),
+  );
+  mountRoute(
+    PUBLIC_DATA_PLANE_ROUTES.openAiDecisions,
+    httpRoute(pipelines.openAiDecisions.entry, pipelines.openAiDecisions.panicResponse),
+  );
 };

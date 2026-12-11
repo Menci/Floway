@@ -21,10 +21,6 @@ import {
   openaiResponsesUnsupportedModelError,
   wrapNonJsonOpenAIResponsesError,
 } from './lib/encode-http.ts';
-import {
-  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
-  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
-} from './lib/items.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
 import {
   billableUsageFromOpenAIResponsesEvent,
@@ -282,9 +278,6 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
       response: INBOUND_WS_RESPONSE,
       stages: [createOpenAIResponsesWebSocketSessionStage(webSocketTurn)],
     })),
-    webSocketUpgradeHeaders: [
-      [OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE],
-    ] as const,
     panicResponse: openaiResponsesPanicResponse,
   };
 };

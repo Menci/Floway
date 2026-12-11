@@ -12,8 +12,8 @@ import type {
   GatewayCoreOutput,
   GatewayServices,
 } from '../../../common/index.ts';
-import { ok } from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
+import { operationOk } from '@floway-dev/upstream';
 
 const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): WebSearchFilters => {
   const filters: WebSearchFilters = {
@@ -37,8 +37,10 @@ const filtersFromSettings = (settings: OpenAIAlphaSearchPayload['settings']): We
 };
 
 const jsonOkResponse = (body: Record<string, unknown>): GatewayCoreOutput<'alphaSearch'> => ({
-  'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-  response: ok({ kind: 'json', value: body }),
+  response: operationOk(
+    { status: 200, headers: [['content-type', 'application/json']] },
+    { kind: 'json', value: body },
+  ),
 });
 
 export const executeLocalAlphaSearch = async (

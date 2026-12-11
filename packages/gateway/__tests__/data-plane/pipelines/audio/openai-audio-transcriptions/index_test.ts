@@ -19,7 +19,6 @@ import {
   withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -40,6 +39,7 @@ import type {
 } from '@floway-dev/protocols/openai-audio';
 import {
   OPTIONAL_FLAG_IDS,
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -133,7 +133,6 @@ const createMockAudioRegistration = (
       },
       response: {
         response: required<OperationResponse<'openaiAudioTranscriptions'>['response']>(),
-        'outbound.http.head': required<OperationResponse<'openaiAudioTranscriptions'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async (req, scope) => ({
@@ -160,7 +159,7 @@ const mountAudioApp = (
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
-  const entry = withUpstreamRegistrations(registrations, () => createOpenAIAudioTranscriptionsEntry());
+  const audio = withUpstreamRegistrations(registrations, () => createOpenAIAudioTranscriptionsEntry());
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -168,7 +167,7 @@ const mountAudioApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/v1/audio/transcriptions', c => servePipelineHttp(c, { entry }));
+  app.post('/v1/audio/transcriptions', c => servePipelineHttp(c, audio));
   return app;
 };
 
@@ -187,26 +186,28 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const jsonPlugin = createMockAudioRegistration(payload => {
       seenRequest = payload;
       return {
-        'outbound.http.head': ok({
-          status: 200,
-          headers: [
-            ['content-type', 'Application/Vnd.OpenAI+JSON; charset=utf-8'],
-            ['x-provider-trace', 'trace-a'],
-          ],
-        }),
-        response: ok({
-          kind: 'json',
-          value: {
-            text: 'hello world',
-            usage: {
-              type: 'tokens',
-              input_tokens: 14,
-              input_token_details: { text_tokens: 4, audio_tokens: 10 },
-              output_tokens: 45,
-              total_tokens: 59,
+        response: operationOk(
+          {
+            status: 200,
+            headers: [
+              ['content-type', 'Application/Vnd.OpenAI+JSON; charset=utf-8'],
+              ['x-provider-trace', 'trace-a'],
+            ],
+          },
+          {
+            kind: 'json',
+            value: {
+              text: 'hello world',
+              usage: {
+                type: 'tokens',
+                input_tokens: 14,
+                input_token_details: { text_tokens: 4, audio_tokens: 10 },
+                output_tokens: 45,
+                total_tokens: 59,
+              },
             },
           },
-        }),
+        ),
       };
     });
 
@@ -254,8 +255,10 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const bgMalformed: Promise<unknown>[] = [];
     await seedAudioModel(envMalformed);
     const malformedApp = mountAudioApp(envMalformed, [createMockAudioRegistration(() => ({
-      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-      response: ok({ kind: 'text', text: 'not valid json' }),
+      response: operationOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        { kind: 'text', text: 'not valid json' },
+      ),
     }))], bgMalformed);
     const malformedRes = await malformedApp.request('http://localhost/v1/audio/transcriptions', {
       method: 'POST',
@@ -268,8 +271,10 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
 
     // Non-JSON response (text/vtt) forwards exact bytes & content-type verbatim.
     const vttApp = mountAudioApp(envMalformed, [createMockAudioRegistration(() => ({
-      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/vtt']] }),
-      response: ok({ kind: 'text', text: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' }),
+      response: operationOk(
+        { status: 200, headers: [['content-type', 'text/vtt']] },
+        { kind: 'text', text: 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' },
+      ),
     }))], bgMalformed);
     const vttRes = await vttApp.request('http://localhost/v1/audio/transcriptions', {
       method: 'POST',
@@ -324,8 +329,10 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield ok({ frame: sseFrame(JSON.stringify(done)), event: done });
       })());
       return {
-        'outbound.http.head': ok({ status: 201, headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] }),
-        response: carryResources(ok(stream), stream),
+        response: operationOk(
+          { status: 201, headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] },
+          stream,
+        ),
       };
     });
 
@@ -384,8 +391,10 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield ok({ frame: sseFrame(JSON.stringify(errorEvent)), event: errorEvent });
       })());
       return {
-        'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-        response: carryResources(ok(stream), stream),
+        response: operationOk(
+          { status: 200, headers: [['content-type', 'text/event-stream']] },
+          stream,
+        ),
       };
     })], bgWireErr);
 
@@ -412,8 +421,10 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
         yield err({ kind: 'incomplete', message: 'stream truncated' });
       })());
       return {
-        'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-        response: carryResources(ok(stream), stream),
+        response: operationOk(
+          { status: 200, headers: [['content-type', 'text/event-stream']] },
+          stream,
+        ),
       };
     })], bgErr);
 
@@ -440,8 +451,10 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
           throw new Error('decoder exploded mid-stream');
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'text/event-stream']] },
+            stream,
+          ),
         };
       })], bgPanic);
 
@@ -463,5 +476,28 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     } finally {
       errorSpy.mockRestore();
     }
+
+    // Pre-headers panic returns HTTP 502 with the OpenAI internal error envelope.
+    const envPrePanic = createTestPipelineEnv();
+    const bgPrePanic: Promise<unknown>[] = [];
+    await seedAudioModel(envPrePanic);
+    const prePanicApp = mountAudioApp(envPrePanic, [createMockAudioRegistration(() => {
+      throw new Error('upstream audio panic');
+    })], bgPrePanic);
+    const prePanicRes = await prePanicApp.request('http://localhost/v1/audio/transcriptions', {
+      method: 'POST',
+      body: makeTranscriptionForm(),
+    });
+    expect(prePanicRes.status).toBe(502);
+    expect(await prePanicRes.json()).toMatchObject({
+      error: {
+        type: 'internal_error',
+        message: 'upstream audio panic',
+        provider_specific_fields: {
+          name: 'Error',
+        },
+      },
+    });
+    await Promise.all(bgPrePanic);
   });
 });

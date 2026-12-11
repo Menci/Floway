@@ -184,6 +184,20 @@ export interface AnthropicMessagesResult extends Omit<Native.Message, 'content' 
   usage: AnthropicMessagesUsage;
 }
 
+// Official response from POST /v1/messages/count_tokens.
+// https://platform.claude.com/docs/en/api/messages-count-tokens
+export interface AnthropicMessagesCountTokensResult {
+  input_tokens: number;
+  [key: string]: unknown;
+}
+
+// GitHub Copilot's translated /v1/messages/count_tokens endpoint returns
+// `total_tokens` in place of Anthropic's `input_tokens`.
+export interface AnthropicMessagesCountTokensResultEx extends Omit<AnthropicMessagesCountTokensResult, 'input_tokens'> {
+  input_tokens?: number;
+  total_tokens?: number;
+}
+
 export type AnthropicMessagesStreamEventEx =
   | AnthropicMessagesMessageStartEvent
   | AnthropicMessagesContentBlockStartEvent

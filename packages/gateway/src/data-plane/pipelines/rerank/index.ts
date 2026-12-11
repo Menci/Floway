@@ -1,54 +1,97 @@
-import { rerankUsageOptions, type RerankUsage } from './lib/usage.ts';
-import { rerankSpace } from './space.ts';
-import { createDecodeRerankResponseStage } from './stages/decode-response.ts';
-import { filterRerankCandidatesStage } from './stages/filter-candidates.ts';
+import {
+  rerankGatewayError,
+  rerankPanicResponse,
+  rerankUnsupportedUpstreamError,
+  rerankWrapNonJsonError,
+} from './lib/errors.ts';
+import { rerankUsageOptions } from './lib/usage.ts';
+import { createFilterRerankCandidatesStage } from './stages/filter-candidates.ts';
 import { createParseRerankHttpStage } from './stages/parse-http.ts';
+import { createTranslateRerankStage } from './stages/translate-response.ts';
 import {
   createDispatchUpstreamStage,
+  createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
-  encodeBufferedHttpStage,
+  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  localApiError,
-  openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../common/index.ts';
-import { compile, compose, optional } from '@floway-dev/pipeline';
+import {
+  compile,
+  compose,
+  defineSpace,
+  required,
+  type Result,
+} from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
+import {
+  protocolOpSpaces,
+  type OperationOk,
+  type ProtocolOperationError,
+} from '@floway-dev/upstream';
 
-export const createRerankEntry = (sourceProtocol: RerankSourceProtocol) =>
-  compile(compose({
+const rerankRenderedSpace = defineSpace<
+  { payload: CanonicalRerankRequest },
+  { response: Result<OperationOk<Record<string, unknown>>, ProtocolOperationError<'rerank'>> }
+>();
+
+const RERANK_TARGET_REQUEST = {
+  'inbound.http.headers': required,
+  upstream: required,
+  model: required,
+  payload: required,
+  rerankTarget: required,
+} as const;
+
+const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
+  compose({
+    name: `gateway:rerank:${sourceProtocol}:target`,
+    spaces: [gatewaySpace, protocolOpSpaces.rerank],
+    request: RERANK_TARGET_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
+    stages: [
+      createRecordMeteringStage('rerank', {
+        operation: 'rerank',
+        usage: rerankUsageOptions,
+      }),
+      createDispatchUpstreamStage('rerank', {
+        unsupportedUpstreamError: rerankUnsupportedUpstreamError(sourceProtocol),
+      }),
+    ],
+  });
+
+export const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => ({
+  entry: compile(compose({
     name: `gateway:rerank:${sourceProtocol}`,
-    spaces: [gatewaySpace, protocolOpSpaces.rerank, rerankSpace],
+    spaces: [gatewaySpace, rerankRenderedSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       createParseRerankHttpStage(sourceProtocol),
-      encodeBufferedHttpStage,
+      createEncodeJsonHttpStage({
+        name: `gateway:rerank:${sourceProtocol}:encode-http`,
+        wrapNonJson: rerankWrapNonJsonError(sourceProtocol),
+      }),
       createResolveCandidatesStage({
         kind: 'rerank',
         supports: candidate =>
           candidate.model.endpoints.rerank !== undefined
           && candidate.model.rerankTarget !== undefined,
         missingModelError: modelId =>
-          localApiError(404, `Model ${modelId} is not available on any configured upstream.`),
+          rerankGatewayError(sourceProtocol, 404, `Model ${modelId} is not available on any configured upstream.`),
         unsupportedModelError: modelId =>
-          localApiError(400, `Model ${modelId} does not support rerank.`),
+          rerankGatewayError(sourceProtocol, 400, `Model ${modelId} does not support rerank.`),
       }),
-      filterRerankCandidatesStage,
+      createFilterRerankCandidatesStage(sourceProtocol),
       runFailoverStage,
-      createRecordMeteringStage('rerank', {
-        operation: 'rerank',
-        responseNeeds: { 'rerank.usage': optional<RerankUsage>() },
-        responseConsumes: ['rerank.usage'],
-        usage: rerankUsageOptions,
-      }),
-      createDecodeRerankResponseStage(sourceProtocol),
-      createDispatchUpstreamStage('rerank', {
-        unsupportedUpstreamError: openaiUnsupportedUpstreamError('rerank'),
+      createTranslateRerankStage(sourceProtocol).to({
+        target: createRerankTarget(sourceProtocol),
       }),
     ],
-  }));
+  })),
+  panicResponse: rerankPanicResponse(sourceProtocol),
+});

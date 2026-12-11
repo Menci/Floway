@@ -140,6 +140,15 @@ export interface GeminiGenerateContentResult {
   promptFeedback?: { blockReason?: string; blockReasonMessage?: string; safetyRatings?: GeminiGenerateContentSafetyRating[] };
   modelStatus?: { retirementTime?: string; message?: string; modelStage?: string };
 }
+// Developer REST CountTokensResponse.
+// https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
+export interface GeminiGenerateContentCountTokensResult {
+  totalTokens: number;
+  cachedContentTokenCount?: number;
+  promptTokensDetails?: GeminiGenerateContentModalityTokenCount[];
+  cacheTokensDetails?: GeminiGenerateContentModalityTokenCount[];
+  [key: string]: unknown;
+}
 export interface GeminiGenerateContentErrorResponse { error: { code: number; message: string; status: string; details?: Record<string, unknown>[] } }
 export type GeminiGenerateContentStreamEvent = GeminiGenerateContentResult | GeminiGenerateContentErrorResponse;
 

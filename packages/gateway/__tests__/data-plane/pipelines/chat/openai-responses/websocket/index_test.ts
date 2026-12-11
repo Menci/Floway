@@ -2,6 +2,10 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineWebSocket } from '../../../../../../src/data-plane/hosts/websocket.ts';
+import {
+  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+} from '../../../../../../src/data-plane/pipelines/chat/openai-responses/lib/items.ts';
 import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import type { AuthVars } from '../../../../../../src/middleware/auth.ts';
@@ -63,9 +67,9 @@ const openFakeWebSocket = async (args: {
   initGatewayRuntimeBindingsResolver(() => env.bindings);
 
   let capturedHandlers: WebSocketHandlers | null = null;
-  initWebSocketUpgradeResolver(async (_c, handlers) => {
+  initWebSocketUpgradeResolver(async (c, handlers) => {
     capturedHandlers = handlers;
-    return new Response(null, { status: 200 });
+    return c.body(null, 200);
   });
 
   const app = new Hono<{ Variables: AuthVars }>();
@@ -81,6 +85,7 @@ const openFakeWebSocket = async (args: {
     headers: { upgrade: 'websocket', authorization: `Bearer ${env.services.auth.apiKey.key}` },
   }));
   expect(upgradeRes.status).toBe(200);
+  expect(upgradeRes.headers.get(OPENAI_RESPONSES_REASONING_INCLUDED_HEADER)).toBe(OPENAI_RESPONSES_REASONING_INCLUDED_VALUE);
   expect(capturedHandlers).not.toBeNull();
 
   const sent: Record<string, unknown>[] = [];

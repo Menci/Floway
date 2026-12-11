@@ -10,15 +10,9 @@ import {
   required,
   service,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  ProtocolOperationError,
-  ProtocolResponse,
-} from '@floway-dev/upstream';
+import type { ProtocolOperationResult } from '@floway-dev/upstream';
 
 // Shared passthrough preparation for both the HTTP passthrough branch and the
 // hosted web-search sub-request entry: resolves the private passthrough model,
@@ -38,8 +32,7 @@ export const prepareAlphaSearchPassthroughStage = defineStep({
     },
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>>(),
+    response: required<ProtocolOperationResult<'alphaSearch'>>(),
   },
   execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();

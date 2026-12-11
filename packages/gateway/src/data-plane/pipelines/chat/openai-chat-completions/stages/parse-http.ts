@@ -1,14 +1,16 @@
-import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
+import {
+  jsonErrorHttpResponse,
+  type GatewayServices,
+  type InboundHttpResponseValue,
+} from '../../../common/index.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   isJsonObject,
   openaiErrorBody,
   type HttpRequestBody,
   type OpenAIErrorExtra,
-  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 const badRequestResponse = (
   message: string,
@@ -33,8 +35,7 @@ export const parseOpenAIChatCompletionsHttpStage = defineStep({
     },
   },
   shortCircuit: {
-    'inbound.http.head': required<HttpResponseHead>(),
-    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+    'inbound.http.response': required<InboundHttpResponseValue>(),
   },
   execute: async (req, scope) => {
     const {

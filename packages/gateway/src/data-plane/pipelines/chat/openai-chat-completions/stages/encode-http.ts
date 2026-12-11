@@ -9,7 +9,7 @@ import {
   type StreamCollector,
 } from '../../common/index.ts';
 import { renderOpenAIChatCompletionsError } from '../lib/encode-http.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { required } from '@floway-dev/pipeline';
 import {
   doneFrame,
   eventFrame,
@@ -53,10 +53,11 @@ const createOpenAIChatCompletionsCollector = (
         dump?.failed(cause);
         return {
           kind: 'error',
-          error: renderOpenAIChatCompletionsError(
-            ok({ status: 502, headers: [] }),
-            { kind: 'protocol', error: openaiInternalErrorPayload(toInternalDebugError(cause)) },
-          ),
+          error: renderOpenAIChatCompletionsError({
+            kind: 'protocol',
+            head: { status: 502, headers: [] },
+            error: openaiInternalErrorPayload(toInternalDebugError(cause)),
+          }),
         };
       }
       return { kind: 'done', value: accumulator.result() };
@@ -70,10 +71,11 @@ export const encodeOpenAIChatCompletionsHttpStage = createEncodeDualModeChatHttp
   consumes: ['includeUsage'],
   renderError: renderOpenAIChatCompletionsError,
   createCollector: (_head, dump) => createOpenAIChatCompletionsCollector(dump),
-  renderStreamError: cause => renderOpenAIChatCompletionsError(
-    ok({ status: 502, headers: [] }),
-    { kind: 'protocol', error: openaiInternalErrorPayload(toInternalDebugError(cause)) },
-  ),
+  renderStreamError: cause => renderOpenAIChatCompletionsError({
+    kind: 'protocol',
+    head: { status: 502, headers: [] },
+    error: openaiInternalErrorPayload(toInternalDebugError(cause)),
+  }),
   createSseHandlers: ({ includeUsage }) => {
     let sawErrorEvent = false;
     return {

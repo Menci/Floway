@@ -140,8 +140,8 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
     services,
     {
       onResponse: async (res, host) => {
-        if (res.response.ok && isStream(res.response.value)) {
-          const stream = res.response.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
+        if (res.response.ok && isStream(res.response.value.value)) {
+          const stream = res.response.value.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
           for await (const item of host.open(stream)) events.push(item);
         }
       },
@@ -390,7 +390,7 @@ test('Copilot plugin runs OpenAI Responses prep on compact and sends x-initiator
       });
 
       if (!response.response.ok) throw new Error(`expected compaction result, got error: ${JSON.stringify(response.response.error)}`);
-      assertEquals(response.response.value.object, 'response.compaction');
+      assertEquals(response.response.value.value.object, 'response.compaction');
     },
   );
 
@@ -600,7 +600,7 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
         anthropicBeta: betaIntent,
       });
       if (!countRun.response.response.ok) throw new Error('expected ok');
-      assertEquals(countRun.response.response.value, { input_tokens: 42 });
+      assertEquals(countRun.response.response.value.value, { input_tokens: 42 });
     },
   );
 
@@ -636,7 +636,7 @@ test('Copilot plugin routes speed=fast to the -fast raw variant and stamps usage
       });
 
       if (!response.response.ok) throw new Error('expected ok');
-      assertEquals(isStream(response.response.value), true);
+      assertEquals(isStream(response.response.value.value), true);
 
       const okVals = events.flatMap(item => (item.ok ? [item.value] : []));
       const messageStart = okVals.find(e => e.type === 'message_start');
@@ -700,22 +700,17 @@ test('Copilot plugin rewrites context-window errors to 400 protocol errors while
           anthropicBeta: [],
         });
 
-        const head = response['outbound.http.head'];
-        if (!head.ok) throw new Error('expected ok outbound.http.head');
-        assertEquals(head.value.status, 400);
-        assertEquals(getHeader(head.value.headers, 'x-request-id'), expected.traceId);
+        if (response.response.ok) throw new Error('expected rewritten error response');
+        const error = response.response.error;
+        if (error.kind !== 'protocol') throw new Error('expected protocol error');
+        assertEquals(error.head.status, 400);
+        assertEquals(getHeader(error.head.headers, 'x-request-id'), expected.traceId);
         // Framing headers pass through untouched; gateway encode-http owns them.
-        assertEquals(getHeader(head.value.headers, 'content-length'), expected.contentLength);
-        assertEquals(getHeader(head.value.headers, 'content-encoding'), expected.contentEncoding);
-        assertEquals(response.response, {
-          ok: false,
-          error: {
-            kind: 'protocol',
-            error: {
-              type: 'error',
-              error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
-            },
-          },
+        assertEquals(getHeader(error.head.headers, 'content-length'), expected.contentLength);
+        assertEquals(getHeader(error.head.headers, 'content-encoding'), expected.contentEncoding);
+        assertEquals(error.error, {
+          type: 'error',
+          error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
         });
       }
     },
@@ -755,11 +750,11 @@ test('Copilot plugin returns pre-dial 400 protocol error without token fetch or 
       });
 
       assertEquals(response['outbound.http.dialStartedAt'], undefined);
-      assertEquals(response['outbound.http.head'], { ok: true, value: { status: 400, headers: [] } });
       assertEquals(response.response, {
         ok: false,
         error: {
           kind: 'protocol',
+          head: { status: 400, headers: [] },
           error: {
             type: 'error',
             error: {
@@ -817,10 +812,8 @@ test('Copilot image edits keeps multipart uploads with pure Uint8Array serializa
         },
       });
       if (!response.response.ok) throw new Error('expected ok');
-      const head = response['outbound.http.head'];
-      if (!head.ok) throw new Error('expected ok outbound.http.head');
-      assertEquals(head.value.status, 200);
-      assertEquals(response.response.value, { created: 1, data: [{ b64_json: 'AAAA' }] });
+      assertEquals(response.response.value.head.status, 200);
+      assertEquals(response.response.value.value, { created: 1, data: [{ b64_json: 'AAAA' }] });
     },
   );
 
@@ -888,7 +881,7 @@ test('Copilot plugin returns the upstream response when passive quota headers ar
       const { response } = await runCopilotPipeline('openaiChatCompletions', harness.copilotUpstream, harness.repo, model, {
         payload: { messages: [{ role: 'user', content: 'hi' }] },
       });
-      assertEquals(response.response.ok && isStream(response.response.value), true);
+      assertEquals(response.response.ok && isStream(response.response.value.value), true);
     },
   );
 
@@ -992,14 +985,13 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       });
       const sysOneRun = await runCopilotPipeline('decision', copilotUpstream, repo, systemOne, {
         payload: parsedSysOne.request,
+        decisionTarget: systemOne.decisionTarget!,
       });
-      if (!sysOneRun.response.response.ok) throw new Error('expected buffered result');
-      const sysOneHead = sysOneRun.response['outbound.http.head'];
-      if (!sysOneHead.ok) throw new Error('expected ok outbound.http.head');
-      assertEquals(sysOneHead.value.status, 200);
-      expect(sysOneRun.response.response.value).toMatchObject({
-        kind: 'json',
-        value: { model: 'microsoft-decision-1' },
+      if (!sysOneRun.response.response.ok) throw new Error('expected decoded decision result');
+      assertEquals(sysOneRun.response.response.value.head.status, 200);
+      expect(sysOneRun.response.response.value.value).toMatchObject({
+        model: 'microsoft-decision-1',
+        raw: { model: 'microsoft-decision-1' },
       });
 
       const openaiDec = models.find(model => model.id === 'gpt-6-luna-decisions')!;
@@ -1012,14 +1004,13 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       });
       const openaiRun = await runCopilotPipeline('decision', copilotUpstream, repo, openaiDec, {
         payload: parsedOpenAI.request,
+        decisionTarget: openaiDec.decisionTarget!,
       });
-      if (!openaiRun.response.response.ok) throw new Error('expected buffered result');
-      const openaiHead = openaiRun.response['outbound.http.head'];
-      if (!openaiHead.ok) throw new Error('expected ok outbound.http.head');
-      assertEquals(openaiHead.value.status, 200);
-      expect(openaiRun.response.response.value).toMatchObject({
-        kind: 'json',
-        value: { model: 'gpt-6-luna' },
+      if (!openaiRun.response.response.ok) throw new Error('expected decoded decision result');
+      assertEquals(openaiRun.response.response.value.head.status, 200);
+      expect(openaiRun.response.response.value.value).toMatchObject({
+        model: 'gpt-6-luna',
+        raw: { model: 'gpt-6-luna' },
       });
     },
   );
@@ -1099,14 +1090,12 @@ test('Copilot token endpoint 429 + Retry-After surfaces as raw OperationError wi
         { capturedRequests },
       );
       expect(response['outbound.http.dialStartedAt']).toBeUndefined();
-      const head = response['outbound.http.head'];
-      if (!head.ok) throw new Error('expected ok outbound.http.head');
-      assertEquals(head.value.status, 429);
-      assertEquals(getHeader(head.value.headers, 'retry-after'), '17');
-      assertEquals(response.response, {
-        ok: false,
-        error: { kind: 'raw', body: { kind: 'text', text: 'rate limit exceeded' } },
-      });
+      if (response.response.ok) throw new Error('expected 429 raw error');
+      const error = response.response.error;
+      if (error.kind !== 'raw') throw new Error('expected raw error');
+      assertEquals(error.head.status, 429);
+      assertEquals(getHeader(error.head.headers, 'retry-after'), '17');
+      assertEquals(error.body, { kind: 'text', text: 'rate limit exceeded' });
     },
   );
 

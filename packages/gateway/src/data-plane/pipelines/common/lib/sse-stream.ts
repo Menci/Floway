@@ -21,7 +21,7 @@ import {
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
-  HttpTransportFailure,
+  AbortedFailure,
   OperationStreamError,
 } from '@floway-dev/upstream';
 
@@ -58,8 +58,8 @@ export const wrapSseStream = <TEvent>(
   scope: StageScope<GatewayServices>,
   stream: Stream<TEvent, OperationStreamError>,
   createHandlers: (producer: StageScope<GatewayServices>) => SseStreamHandlers<TEvent>,
-): Stream<SseWritableFrame, HttpTransportFailure> =>
-  transformStream<TEvent, OperationStreamError, Result<SseWritableFrame, HttpTransportFailure>, StageScope<GatewayServices>>(
+): Stream<SseWritableFrame, AbortedFailure> =>
+  transformStream<TEvent, OperationStreamError, Result<SseWritableFrame, AbortedFailure>, StageScope<GatewayServices>>(
     scope,
     stream,
     (reader, producer) =>

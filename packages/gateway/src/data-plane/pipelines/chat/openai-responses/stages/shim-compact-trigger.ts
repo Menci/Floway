@@ -12,12 +12,9 @@ import {
 } from '../lib/compact.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
 import {
-  carryResources,
   defineStep,
-  ok,
   optional,
   required,
-  type Result,
 } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -25,8 +22,8 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
+  operationOk,
   type HttpResponseHead,
-  type HttpTransportFailure,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -78,8 +75,7 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
       }
       const stream = syntheticStreamFromResult(scope, simulated.result);
       return {
-        'outbound.http.head': simulated.head,
-        response: carryResources(ok(stream), stream),
+        response: operationOk(simulated.head, stream),
         ...(simulated.upstreamTranslation === undefined ? {} : { upstreamTranslation: simulated.upstreamTranslation }),
       };
     }
@@ -89,19 +85,18 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
     }
 
     const nativeCall = scope.next(expandedReq);
-    let nativeHead: Result<HttpResponseHead, HttpTransportFailure>;
+    let nativeHead: HttpResponseHead;
     let nativeResponse: OpenAIResponsesResultEx;
     try {
       const nativeRes = await nativeCall;
       if (!nativeRes.response.ok) {
         return {
-          'outbound.http.head': nativeRes['outbound.http.head'],
           response: nativeRes.response,
           ...(nativeRes.upstreamTranslation === undefined ? {} : { upstreamTranslation: nativeRes.upstreamTranslation }),
         };
       }
-      nativeHead = nativeRes['outbound.http.head'];
-      nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.response.value).then(t => t.response);
+      nativeHead = nativeRes.response.value.head;
+      nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.response.value.value).then(t => t.response);
     } finally {
       scope.cancel(nativeCall);
     }
@@ -116,8 +111,7 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
     }
     const stream = syntheticStreamFromResult(scope, decrypted.result);
     return {
-      'outbound.http.head': nativeHead,
-      response: carryResources(ok(stream), stream),
+      response: operationOk(nativeHead, stream),
       ...(decrypted.upstreamTranslation === undefined ? {} : { upstreamTranslation: decrypted.upstreamTranslation }),
     };
   },

@@ -1,18 +1,15 @@
+import { gatewayCoreResponseSlots } from '../../../common/index.ts';
 import { openaiResponsesInputError } from '../lib/encode-http.ts';
 import { lowerStandaloneToolOutputContent } from '../lib/items.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
-import { defineStep, required, type Result } from '@floway-dev/pipeline';
+import { defineStep, required } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type UpstreamModel,
-  type ProtocolOperationError,
-  type ProtocolResponse,
 } from '@floway-dev/upstream';
 
 // Lowers `function_call_output` items without `call_id` to `<external_{name}>`
@@ -31,10 +28,7 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
-  shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-  },
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'openaiResponses' && !hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {

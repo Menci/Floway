@@ -1,7 +1,6 @@
 import { rewriteDeepSeekInboundDeltas } from '../lib/shape.ts';
 import { normalizeOpenAIChatUsageObject } from '../lib/usage.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
@@ -14,11 +13,11 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
-  type UpstreamModel,
-  type ProtocolOperationError,
-  type ProtocolResponse,
-  type UpstreamSnapshot,
+  operationOk,
   type OperationStreamError,
+  type ProtocolOperationResult,
+  type UpstreamModel,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Runs in target below metering so billing, translation, and client egress all
@@ -33,10 +32,10 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
     },
   },
   execute: async (req, scope) => {
@@ -48,7 +47,8 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
+    const { head, value } = res.response.value;
+    const wrapped = transformStream(scope, value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -86,7 +86,7 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(wrapped), wrapped),
+      response: operationOk(head, wrapped),
     };
   },
 });

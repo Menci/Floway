@@ -7,7 +7,8 @@ import {
 } from '../endpoint.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
 import { fillEmptyNamespaceDescriptions } from './lib/namespace-descriptions.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, required } from '@floway-dev/pipeline';
+import type { DecisionTarget } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
@@ -21,6 +22,7 @@ import {
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_DECISION_REQUEST,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -246,19 +248,22 @@ export const azurePipelines = {
   decision: compose({
     name: `azure:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_DECISION_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      buildAzureHttpRequest('decision', ({ model, payload }, config) => {
-        const target = model.decisionTarget;
-        if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
-        const path = target.path ?? DEFAULT_DECISION_PATHS[target.protocol];
-        return {
-          url: joinBaseAndPath(azureResourceRootUrl(config.endpoint), path),
-          method: 'POST',
-          headers: openAIHeaders(config),
-          body: { kind: 'json', value: serializeDecisionRequest(target.protocol, model.upstreamModelId, payload) },
-        };
+      createBuildHttpRequestStage('decision', {
+        name: `azure:${PROTOCOL_OPS.decision.slug}:build-http-request`,
+        needs: { decisionTarget: required<DecisionTarget>() },
+        build: ({ upstream, model, payload, decisionTarget }) => {
+          const config = parseAzureConfigFromSnapshot(upstream);
+          const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
+          return {
+            url: joinBaseAndPath(azureResourceRootUrl(config.endpoint), path),
+            method: 'POST',
+            headers: openAIHeaders(config),
+            body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+          };
+        },
       }),
       createDecodeProtocolResponseStage('decision'),
       readHttpResponseStage,

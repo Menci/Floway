@@ -39,6 +39,7 @@ import {
   isOpenAIImagesPartialImageEvent,
   type OpenAIImagesEditsRequest,
   type OpenAIImagesGenerationsPayload,
+  type OpenAIImagesResult,
   type OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 import {
@@ -839,8 +840,8 @@ const isRetryableImageError = (code: string | null, type?: string): boolean =>
 
 const imageOutcomeFromOperationError = (
   error: Extract<OperationError<OpenAIErrorBody>, { readonly kind: 'protocol' | 'raw' }>,
-  status: number,
 ): ImageOutcome => {
+  const { status } = error.head;
   let parsedType: string | undefined;
   let parsedCode: string | null | undefined;
   let parsedMessage: string | undefined;
@@ -863,10 +864,9 @@ const imageOutcomeFromOperationError = (
   };
 };
 
-const extractImageOutcomeFromResult = (parsed: Record<string, unknown>): ImageOutcome => {
-  const data = (parsed as { data?: unknown }).data;
-  const first = Array.isArray(data) && data.length > 0
-    ? (data[0] as { b64_json?: unknown })
+const extractImageOutcomeFromResult = (parsed: OpenAIImagesResult): ImageOutcome => {
+  const first = Array.isArray(parsed.data) && parsed.data.length > 0
+    ? parsed.data[0]
     : undefined;
   const b64 = typeof first?.b64_json === 'string' ? first.b64_json : null;
   if (b64 === null) {
@@ -1132,7 +1132,7 @@ const runImageSubRequestWithRetries = async function* (args: {
     try {
       const { response: res } = sub;
       if (res.response.ok) {
-        const value = res.response.value;
+        const value = res.response.value.value;
         if (isStream(value)) {
           const outcome = yield* consumeImageStream(
             producerCtx.producer.open(value),
@@ -1153,13 +1153,9 @@ const runImageSubRequestWithRetries = async function* (args: {
       if (error.kind === 'aborted') {
         return { aborted: true, ...(error.reason === undefined ? {} : { reason: error.reason }) };
       }
-      const headResult = res['outbound.http.head'];
-      if (!headResult.ok) {
-        throw new Error(`Invariant broken: ${error.kind} image error arrived without outbound.http.head`);
-      }
-      const { status, headers } = headResult.value;
+      const { status, headers } = error.head;
       if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
-        return imageTerminal(prompt, action, imageOutcomeFromOperationError(error, status));
+        return imageTerminal(prompt, action, imageOutcomeFromOperationError(error));
       }
 
       const base = 1000 * 2 ** retry;

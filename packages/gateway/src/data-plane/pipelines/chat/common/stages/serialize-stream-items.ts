@@ -1,17 +1,15 @@
 import { shouldSerializeStreamItems } from '../lib/stream-compatibility.ts';
 import {
-  carryResources,
   defineStep,
   getHeader,
-  ok,
   required,
   type HttpHeaders,
-  type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
 import {
+  operationOk,
   PROTOCOL_OPS,
-  type ProtocolOperationError,
+  type ProtocolOperationResult,
   type ProtocolResponse,
   type UpstreamModel,
 } from '@floway-dev/upstream';
@@ -36,10 +34,10 @@ export const createSerializeStreamItemsStage = <
     },
     response: {
       needs: {
-        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
+        response: required<ProtocolOperationResult<Op>>(),
       },
       provides: {
-        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
+        response: required<ProtocolOperationResult<Op>>(),
       },
     },
     execute: async (req, scope) => {
@@ -49,10 +47,11 @@ export const createSerializeStreamItemsStage = <
       if (!shouldSerializeStreamItems(req.model.enabledFlags, op, userAgent)) {
         return res;
       }
-      const serialized = serialize(scope, res.response.value, true);
+      const { head, value } = res.response.value;
+      const serialized = serialize(scope, value, true);
       return {
         ...res,
-        response: carryResources(ok(serialized), serialized),
+        response: operationOk(head, serialized),
       };
     },
   });

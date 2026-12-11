@@ -11,7 +11,7 @@ import {
   parseSseEvents,
   seedUpstreamModel,
 } from '../../fixtures.ts';
-import { carryResources, createStream, err, ok, type Result } from '@floway-dev/pipeline';
+import { createStream, err, ok, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
@@ -21,7 +21,7 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import type { OperationStreamError } from '@floway-dev/upstream';
+import { operationOk, type OperationStreamError } from '@floway-dev/upstream';
 
 const makeFunctionCallTurnEvents = (args: {
   readonly model: string;
@@ -169,8 +169,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       onAlphaSearch: async () => {
         alphaCalls += 1;
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-          response: ok({ kind: 'json', value: { output: '' } }),
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: '' } }),
         };
       },
     });
@@ -253,8 +252,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       onAlphaSearch: async (_req, scope) => {
         observedSubRequestDumps.push((scope.services as GatewayServices).dump);
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-          response: ok({ kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
         };
       },
     });
@@ -325,8 +323,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           dump: (scope.services as GatewayServices).dump,
         });
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-          response: ok({
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
             created: 1_700_000_000,
             data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
           }),
@@ -413,8 +410,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           yield ok({ frame: sseFrame(JSON.stringify(done), 'image_generation.completed'), event: done });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
         };
       },
     });
@@ -594,8 +590,11 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       ...(scenario.upstreamStatus !== undefined
         ? {
             onImageGenerations: async () => ({
-              'outbound.http.head': ok({ status: scenario.upstreamStatus!, headers: [['content-type', 'text/plain']] }),
-              response: err({ kind: 'raw', body: { kind: 'text', text: 'backend failed' } }),
+              response: err({
+                kind: 'raw',
+                head: { status: scenario.upstreamStatus!, headers: [['content-type', 'text/plain']] },
+                body: { kind: 'text', text: 'backend failed' },
+              }),
             }),
           }
         : {}),

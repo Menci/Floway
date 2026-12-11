@@ -11,12 +11,11 @@ import {
 import { prepareHostedToolsRequest } from '../../stages/run-hosted-tools/index.ts';
 import {
   defineStep,
-  ok,
   required,
   service,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamModel } from '@floway-dev/upstream';
+import { operationOk, type UpstreamModel } from '@floway-dev/upstream';
 
 export const shimOpenAIResponsesCompactInputStage = defineStep({
   name: 'gateway:openai-responses-compact:shim-input',
@@ -71,14 +70,15 @@ export const shimOpenAIResponsesCompactCollaborationStage = defineStep({
     const res = await scope.next({ ...req, payload: collaboration.payload });
     if (!res.response.ok) return res;
 
+    const { head, value } = res.response.value;
     const restored = restoreCollaborationCompactionOutput(
-      res.response.value,
+      value,
       collaboration.targetNamespace,
       collaboration.names,
     );
-    return restored === res.response.value
+    return restored === value
       ? res
-      : { ...res, response: ok(restored) };
+      : { ...res, response: operationOk(head, restored) };
   },
 });
 
@@ -110,10 +110,11 @@ export const shimOpenAIResponsesCompactCustomToolStage = defineStep({
     const res = await scope.next({ ...req, payload: customTool.payload });
     if (!res.response.ok) return res;
 
-    const restored = restoreCustomToolCompactionOutput(res.response.value, customTool.plan);
-    return restored === res.response.value
+    const { head, value } = res.response.value;
+    const restored = restoreCustomToolCompactionOutput(value, customTool.plan);
+    return restored === value
       ? res
-      : { ...res, response: ok(restored) };
+      : { ...res, response: operationOk(head, restored) };
   },
 });
 

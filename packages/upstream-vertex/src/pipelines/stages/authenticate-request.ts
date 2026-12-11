@@ -23,10 +23,9 @@ import {
   abortedErrorResponse,
   rawErrorResponse,
   transportErrorResponse,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationError,
   type OperationErrorResponse,
+  type OperationOk,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -50,14 +49,12 @@ type AcquireLeaseResult =
   | { readonly ok: true; readonly lease: VertexAccessTokenLease }
   | { readonly ok: false; readonly response: OperationErrorResponse<never> };
 
-const isRetryableUnauthorized = (res: {
-  readonly response: Result<unknown, OperationError<unknown>>;
-  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-}): boolean =>
-  !res.response.ok
-  && res['outbound.http.head'].ok
-  && res['outbound.http.head'].value.status === 401
-  && (res.response.error.kind === 'protocol' || res.response.error.kind === 'raw');
+const isRetryableUnauthorized = (
+  response: Result<OperationOk<unknown>, OperationError<unknown>>,
+): boolean =>
+  !response.ok
+  && (response.error.kind === 'protocol' || response.error.kind === 'raw')
+  && response.error.head.status === 401;
 
 const acquireLease = async (
   upstream: UpstreamSnapshot,
@@ -106,8 +103,8 @@ const acquireLease = async (
 
 // Mounts above protocol response decoding so Google OAuth2 token-exchange
 // failures return typed `OperationErrorResponse` outcomes directly, and 401
-// retries inspect decoded `response` plus `outbound.http.head` before
-// invalidating and minting a replacement token.
+// retries inspect decoded `response` before invalidating and minting a
+// replacement token.
 export const vertexAuthenticateRequestStage = defineStep({
   name: 'vertex:authenticate-request',
   services: service<UpstreamServices>(),
@@ -122,13 +119,11 @@ export const vertexAuthenticateRequestStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<unknown, OperationError<unknown>>>(),
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
     },
   },
   shortCircuit: {
     response: required<Err<OperationError<never>>>(),
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
@@ -147,7 +142,7 @@ export const vertexAuthenticateRequestStage = defineStep({
     });
     const firstRes = await firstCall;
 
-    if (!isRetryableUnauthorized(firstRes)) {
+    if (!isRetryableUnauthorized(firstRes.response)) {
       return firstRes;
     }
 
@@ -170,7 +165,7 @@ export const vertexAuthenticateRequestStage = defineStep({
       ...req,
       'outbound.http.headers': attachAuthHeaders(req['outbound.http.headers'], config, credentials, retryLease.token),
     });
-    if (isRetryableUnauthorized(retryRes)) {
+    if (isRetryableUnauthorized(retryRes.response)) {
       await retryLease.invalidate();
     }
     return retryRes;

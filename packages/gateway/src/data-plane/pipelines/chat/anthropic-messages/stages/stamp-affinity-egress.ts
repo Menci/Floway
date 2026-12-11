@@ -5,7 +5,6 @@ import {
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   optional,
@@ -18,12 +17,12 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { AliasRules } from '@floway-dev/protocols/common';
-import type {
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
-  UpstreamSnapshot,
-  OperationStreamError,
+import {
+  operationOk,
+  type OperationStreamError,
+  type ProtocolOperationResult,
+  type UpstreamModel,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 interface OpenBlock {
@@ -216,23 +215,24 @@ export const stampAnthropicMessagesAffinityEgressStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const wrapped = wrapAnthropicMessagesAffinityEgress(scope, res.response.value, {
+    const { head, value } = res.response.value;
+    const wrapped = wrapAnthropicMessagesAffinityEgress(scope, value, {
       codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {
       ...res,
-      response: carryResources(ok(wrapped), wrapped),
+      response: operationOk(head, wrapped),
     };
   },
 });

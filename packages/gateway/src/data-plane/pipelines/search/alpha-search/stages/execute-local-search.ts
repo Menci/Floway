@@ -4,15 +4,9 @@ import {
   defineTerminal,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  ProtocolOperationError,
-  ProtocolResponse,
-} from '@floway-dev/upstream';
+import type { ProtocolOperationResult } from '@floway-dev/upstream';
 
 export const executeLocalAlphaSearchStage = defineTerminal({
   name: 'gateway:alpha-search:execute-local-search',
@@ -21,8 +15,7 @@ export const executeLocalAlphaSearchStage = defineTerminal({
     payload: required<OpenAIAlphaSearchPayload>(),
   },
   response: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>>(),
+    response: required<ProtocolOperationResult<'alphaSearch'>>(),
   },
   execute: async (req, scope) =>
     await executeLocalAlphaSearch(req.payload, scope.services, scope.signal),

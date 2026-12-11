@@ -3,10 +3,8 @@ import {
   err,
   filterHeaders,
   getHeader,
-  ok,
   setHeader,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   isJsonMediaType,
@@ -16,7 +14,6 @@ import {
 import {
   protocolErrorResponse,
   type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationError,
   type OperationErrorResponse,
 } from '@floway-dev/upstream';
@@ -27,8 +24,11 @@ export const badGatewayProtocolResponse = (
   head: HttpResponseHead,
   error: unknown,
 ): OperationErrorResponse<OpenAIErrorBody> => ({
-  'outbound.http.head': ok({ status: 502, headers: head.headers }),
-  response: err({ kind: 'protocol' as const, error: { error: { ...toInternalDebugError(error) } } }),
+  response: err({
+    kind: 'protocol' as const,
+    head: { status: 502, headers: head.headers },
+    error: { error: { ...toInternalDebugError(error) } },
+  }),
 });
 
 // Headers that intermediaries must strip, that describe transport framing we
@@ -64,10 +64,9 @@ export interface RenderedHttpError {
   readonly body: BufferedHttpBody;
 }
 
-// Renders a protocol or raw operation error using outbound.http.head as the
-// single source of truth for HTTP status and safe response headers.
+// Renders a protocol or raw operation error using the HTTP head carried on the
+// error arm directly.
 export const renderOperationErrorResponse = (
-  headResult: Result<HttpResponseHead, HttpTransportFailure>,
   error: OperationError<unknown>,
   options: { readonly wrapNonJson: (text: string, status: number) => unknown },
 ): RenderedHttpError => {
@@ -80,11 +79,8 @@ export const renderOperationErrorResponse = (
       body: { kind: 'none' },
     };
   }
-  if (!headResult.ok) {
-    throw new Error(`Invariant broken: ${error.kind} operation error arrived without outbound.http.head`);
-  }
 
-  const { status, headers: rawHeaders } = headResult.value;
+  const { status, headers: rawHeaders } = error.head;
   const contentType = getHeader(rawHeaders, 'content-type') ?? null;
 
   if (error.kind === 'protocol') {

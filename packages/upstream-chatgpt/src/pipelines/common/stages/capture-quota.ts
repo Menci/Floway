@@ -12,8 +12,8 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type {
-  HttpResponseHead,
   HttpTransportFailure,
+  OutboundHttpFramedResponse,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -30,15 +30,15 @@ export const chatgptCaptureQuotaStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const headResult = res['outbound.http.head'];
-    if (!headResult.ok) return res;
+    const framed = res['outbound.http.framed'];
+    if (!framed.ok) return res;
 
-    const head = headResult.value;
+    const { head } = framed.value;
     const isOk = head.status >= 200 && head.status < 300;
     const isRateLimited = head.status === 429;
     if (!isOk && !isRateLimited) return res;

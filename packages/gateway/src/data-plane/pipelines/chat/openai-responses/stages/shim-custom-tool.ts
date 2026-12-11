@@ -1,9 +1,9 @@
+import { gatewayCoreResponseSlots } from '../../../common/index.ts';
 import {
   createCustomToolStreamRestorer,
   rewriteCustomToolShimPayload,
 } from '../lib/custom-tool-shim.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
@@ -14,13 +14,10 @@ import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
-  OperationStreamError,
+import {
+  operationOk,
+  type OperationStreamError,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 // Lowers `type: "custom"` tool declarations, selectors, and history onto
@@ -39,17 +36,10 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     },
   },
   response: {
-    needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-    },
-    provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-    },
+    needs: gatewayCoreResponseSlots<'openaiResponses'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponses'>(),
   },
-  shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-  },
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
   execute: async (req, scope) => {
     const rewritten = rewriteCustomToolShimPayload(req.payload, req.model);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
@@ -63,7 +53,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     });
     if (!res.response.ok) return res;
 
-    const stream = res.response.value;
+    const { head, value: stream } = res.response.value;
     const restoreEvent = createCustomToolStreamRestorer(rewritten.plan);
     const wrappedStream = transformStream(scope, stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
@@ -84,7 +74,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(wrappedStream), wrappedStream),
+      response: operationOk(head, wrappedStream),
     };
   },
 });

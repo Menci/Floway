@@ -42,7 +42,6 @@ import {
   hasFlag,
   type FlagId,
   type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationErrorResponse,
   type OperationStreamError,
 } from '@floway-dev/upstream';
@@ -255,25 +254,20 @@ export const toCompactErrorOutcome = (
 ): OperationErrorResponse<OpenAIErrorBody> & {
   readonly upstreamTranslation?: UpstreamTranslationMeta;
 } => {
-  if (outcome.response.ok) {
-    throw new Error('Invariant broken: OperationErrorResponse carried an ok Result');
-  }
   const translation = outcome.upstreamTranslation === undefined
     ? {}
     : { upstreamTranslation: outcome.upstreamTranslation };
   const error = outcome.response.error;
   if (error.kind !== 'protocol') {
     return {
-      'outbound.http.head': outcome['outbound.http.head'],
       response: err(error),
       ...translation,
     };
   }
   return {
-    'outbound.http.head': outcome['outbound.http.head'],
     response: err(isOpenAIErrorBody(error.error)
-      ? { kind: 'protocol', error: error.error }
-      : { kind: 'raw', body: { kind: 'json', value: error.error } }),
+      ? { kind: 'protocol', head: error.head, error: error.error }
+      : { kind: 'raw', head: error.head, body: { kind: 'json', value: error.error } }),
     ...translation,
   };
 };
@@ -304,7 +298,7 @@ export const runSimulatedCompaction = async (args: {
 }): Promise<
   | {
     readonly kind: 'ok';
-    readonly head: Result<HttpResponseHead, HttpTransportFailure>;
+    readonly head: HttpResponseHead;
     readonly result: OpenAIResponsesResultEx;
     readonly upstreamTranslation?: UpstreamTranslationMeta;
   }
@@ -323,7 +317,7 @@ export const runSimulatedCompaction = async (args: {
   ): Promise<
     | {
       readonly kind: 'turn';
-      readonly head: Result<HttpResponseHead, HttpTransportFailure>;
+      readonly head: HttpResponseHead;
       readonly response: OpenAIResponsesResultEx;
       readonly text: string;
       readonly upstreamTranslation?: UpstreamTranslationMeta;
@@ -345,16 +339,16 @@ export const runSimulatedCompaction = async (args: {
         return {
           kind: 'error',
           outcome: {
-            'outbound.http.head': res['outbound.http.head'],
             response: res.response,
             ...translation,
           },
         };
       }
-      const turn = await collectSummaryTurnFromStream(scope, res.response.value);
+      const { head, value } = res.response.value;
+      const turn = await collectSummaryTurnFromStream(scope, value);
       return {
         kind: 'turn',
-        head: res['outbound.http.head'],
+        head,
         response: turn.response,
         text: turn.text,
         ...translation,
@@ -469,13 +463,12 @@ export const runDecryptCompactionOutput = async <
         return {
           kind: 'error',
           outcome: {
-            'outbound.http.head': res['outbound.http.head'],
             response: res.response,
             ...(res.upstreamTranslation === undefined ? {} : { upstreamTranslation: res.upstreamTranslation }),
           },
         };
       }
-      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value));
+      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value.value));
     } finally {
       scope.cancel(call);
     }

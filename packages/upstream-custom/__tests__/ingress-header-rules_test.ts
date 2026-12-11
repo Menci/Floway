@@ -120,7 +120,7 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHead
     },
     async (res, host) => {
       if (res.response.ok) {
-        for await (const _item of host.open(res.response.value)) { /* drain */ }
+        for await (const _item of host.open(res.response.value.value)) { /* drain */ }
       }
     },
   );
@@ -187,13 +187,15 @@ describe('custom ingress header rules', () => {
       if (pathname === '/v1/responses') return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r","object":"response","created_at":1,"status":"completed","model":"chat","output":[]}}\n\n');
       if (pathname === '/v1/messages') return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       if (pathname.endsWith(':streamGenerateContent')) return sseResponse('data: {"candidates":[{"finishReason":"STOP"}]}\n\n');
+      if (pathname === '/v2/rerank') return jsonResponse({ results: [] });
+      if (pathname === '/v1/systemone') return jsonResponse({ answers: { ok: { type: 'noul', noul: 1 } } });
       return jsonResponse({});
     };
 
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
     const drain = async <Op extends ProtocolOp>(res: OperationResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value)) {
-        for await (const _item of host.open(res.response.value)) { /* drain */ }
+      if (res.response.ok && isStream(res.response.value.value)) {
+        for await (const _item of host.open(res.response.value.value)) { /* drain */ }
       }
     };
     const anthropicPayload = { max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] };
@@ -230,12 +232,14 @@ describe('custom ingress header rules', () => {
       'inbound.http.headers': inbound,
       upstream: snapshot,
       model: rerankModel,
+      rerankTarget: rerankModel.rerankTarget!,
       payload: parseRerankRequest('cohere-v1', { model: 'reranker', query: 'query', documents: ['one'] }).request,
     }, fetcher);
     await runCustomPipeline('decision', {
       'inbound.http.headers': inbound,
       upstream: snapshot,
       model: decisionModel,
+      decisionTarget: decisionModel.decisionTarget!,
       payload: parseDecisionRequest('typesafe-systemone', {
         model: 'decider',
         state: 'evidence',

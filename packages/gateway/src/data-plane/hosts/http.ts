@@ -13,14 +13,12 @@ import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import {
   createGatewayServices,
   filterResponseHeaders,
-  jsonErrorHttpResponse,
   type GatewayAuth,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../pipelines/common/index.ts';
 import { serializeBufferedHttpResponseBody } from '../pipelines/common/lib/http-body.ts';
-import { toInternalDebugError } from '../shared/internal-error.ts';
 import { isAbortError } from '@floway-dev/http';
 import {
   createHostScope,
@@ -139,9 +137,6 @@ export const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
 const allowsBody = (status: number): boolean =>
   status !== 204 && status !== 205 && status !== 304 && (status < 100 || status >= 200);
 
-const defaultPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(502, { error: toInternalDebugError(error) });
-
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
   if (totalBytes === 0) return new Uint8Array(0);
   if (chunks.length === 1) return chunks[0]!;
@@ -175,7 +170,7 @@ export const servePipelineHttp = async (
   c: AuthedContext,
   options: {
     readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-    readonly panicResponse?: (error: unknown) => InboundHttpResponse;
+    readonly panicResponse: (error: unknown) => InboundHttpResponse;
   },
 ): Promise<Response> => {
   const startedAt = Date.now();
@@ -266,9 +261,8 @@ export const servePipelineHttp = async (
       return new Response(null, { status: 499 });
     }
 
-    const panicRes = (options.panicResponse ?? defaultPanicResponse)(error);
-    const panicHead = panicRes['inbound.http.head'];
-    const panicBody = panicRes['inbound.http.body'];
+    const panicRes = options.panicResponse(error);
+    const { head: panicHead, body: panicBody } = panicRes['inbound.http.response'];
     if (panicBody.kind === 'sse') {
       throw new Error('panicResponse must return a buffered InboundHttpResponse');
     }
@@ -311,10 +305,10 @@ export const servePipelineHttp = async (
     return new Response(null, { status: 499 });
   }
 
-  const { status, headers } = res['inbound.http.head'];
+  const { head, body } = res['inbound.http.response'];
+  const { status, headers } = head;
   const wireLines = headersToPlainEntries(headers);
   const responseHeaders = new Headers(wireLines);
-  const body = res['inbound.http.body'];
 
   if (body.kind !== 'sse') {
     host.cancel(call);
@@ -396,16 +390,9 @@ export const servePipelineHttp = async (
           }
           const item = step.value;
           if (!item.ok) {
-            if (item.error.kind === 'aborted') {
-              streamError = 'Stream aborted';
-              teardown();
-              controller.close();
-              return;
-            }
-            streamError = item.error.error.message;
-            dump?.failed(item.error.error);
+            streamError = 'Stream aborted';
             teardown();
-            controller.error(item.error.error);
+            controller.close();
             return;
           }
           const chunk = textEncoder.encode(serializeSseFrame(item.value));

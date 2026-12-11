@@ -11,8 +11,8 @@ import {
 } from '@floway-dev/test-utils';
 import {
   upstreamSpace,
-  type HttpResponseHead,
   type HttpTransportFailure,
+  type OutboundHttpFramedResponse,
 } from '@floway-dev/upstream';
 
 describe('copilotCaptureQuotaStage', () => {
@@ -29,20 +29,20 @@ describe('copilotCaptureQuotaStage', () => {
       },
     });
 
-    const runWithHead = async (
-      head: ReturnType<typeof ok<{ status: number; headers: readonly [string, string][] }>> | ReturnType<typeof err<{ kind: 'transport'; error: Error }>>,
+    const runWithFramed = async (
+      framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>,
     ): Promise<number> => {
       const pipeline = compose({
         name: 'test:copilot-capture-quota',
         spaces: [upstreamSpace],
         request: { upstream: required },
-        response: { 'outbound.http.head': required },
+        response: { 'outbound.http.framed': required },
         stages: [
           copilotCaptureQuotaStage,
           defineTerminal({
-            name: 'test:emit-head',
-            response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
-            execute: async () => ({ 'outbound.http.head': head }),
+            name: 'test:emit-framed',
+            response: { 'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>() },
+            execute: async () => ({ 'outbound.http.framed': framed }),
           }),
         ],
       });
@@ -54,15 +54,19 @@ describe('copilotCaptureQuotaStage', () => {
       return result.background.length;
     };
 
-    expect(await runWithHead(err({ kind: 'transport', error: new Error('reset') }))).toBe(0);
-    expect(await runWithHead(ok({ status: 200, headers: [] }))).toBe(0);
+    expect(await runWithFramed(err({ kind: 'transport', error: new Error('reset') }))).toBe(0);
+    expect(await runWithFramed(ok({ kind: 'ok', head: { status: 200, headers: [] }, body: { kind: 'none' } }))).toBe(0);
     expect(readCopilotUpstreamState(persistedState).quotaSnapshot).toBeNull();
 
-    expect(await runWithHead(ok({
-      status: 200,
-      headers: [
-        ['x-quota-snapshot-premium_interactions', 'ent=300&ov=0.0&ovPerm=false&rem=80.0&rst=2026-09-01T00%3A00%3A00Z&totRem=240'],
-      ],
+    expect(await runWithFramed(ok({
+      kind: 'ok',
+      head: {
+        status: 200,
+        headers: [
+          ['x-quota-snapshot-premium_interactions', 'ent=300&ov=0.0&ovPerm=false&rem=80.0&rst=2026-09-01T00%3A00%3A00Z&totRem=240'],
+        ],
+      },
+      body: { kind: 'none' },
     }))).toBe(1);
     expect(readCopilotUpstreamState(persistedState).quotaSnapshot?.data.quotas.premium_interactions?.quota_remaining).toBe(240);
   });

@@ -1,4 +1,7 @@
-import type { GatewayServices } from '../../../common/index.ts';
+import {
+  gatewayCoreResponseSlots,
+  type GatewayServices,
+} from '../../../common/index.ts';
 import { createOpenAIResponsesResponseId } from '../lib/items.ts';
 import {
   resolveSessionInput,
@@ -6,20 +9,12 @@ import {
   wrapOpenAIResponsesSessionOutputStream,
 } from '../lib/session.ts';
 import {
-  carryResources,
   defineStep,
-  ok,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  ProtocolOperationError,
-  ProtocolResponse,
-} from '@floway-dev/upstream';
+import { operationOk } from '@floway-dev/upstream';
 
 export const manageOpenAIResponsesHttpSessionStage = defineStep({
   name: 'gateway:openai-responses:manage-session',
@@ -33,17 +28,10 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
     },
   },
   response: {
-    needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-    },
-    provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-    },
+    needs: gatewayCoreResponseSlots<'openaiResponses'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponses'>(),
   },
-  shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-  },
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
   execute: async (req, scope) => {
     const originalPayload = req.payload;
     const resolved = await resolveSessionInput(originalPayload, scope.services);
@@ -57,7 +45,8 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
     });
     if (!res.response.ok) return res;
 
-    const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, res.response.value, {
+    const { head, value } = res.response.value;
+    const wrappedStream = wrapOpenAIResponsesSessionOutputStream(scope, value, {
       store: resolved.session.store,
       responseId: createOpenAIResponsesResponseId(),
       originalRequest: originalPayload,
@@ -65,7 +54,7 @@ export const manageOpenAIResponsesHttpSessionStage = defineStep({
     });
     return {
       ...res,
-      response: carryResources(ok(wrappedStream), wrappedStream),
+      response: operationOk(head, wrappedStream),
     };
   },
 });

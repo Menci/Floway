@@ -14,20 +14,18 @@ import {
 } from '@floway-dev/pipeline';
 import type { AliasRules } from '@floway-dev/protocols/common';
 import {
-  abortedHttpTransportFailure,
   abortedOperationError,
   type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationError,
+  type OperationOk,
   type UpstreamModel,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // RFC 9110 §10.2.3 Retry-After parsing: delta-seconds or HTTP-date.
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3
-const retryTimeForHead = (headResult: Result<HttpResponseHead, HttpTransportFailure>): number | null => {
-  if (!headResult.ok) return null;
-  const raw = getHeader(headResult.value.headers, 'retry-after');
+const retryTimeForHead = (head: HttpResponseHead): number | null => {
+  const raw = getHeader(head.headers, 'retry-after');
   if (raw === undefined) return null;
   const value = raw.trim();
   if (value.length === 0) return null;
@@ -78,14 +76,12 @@ export const runFailoverStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<unknown, OperationError<unknown>>>(),
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
       upstreamTranslation: optional<UpstreamTranslationMeta>(),
     },
     consumes: ['upstreamTranslation'],
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     response: required<Result<never, ReturnType<typeof abortedOperationError>>>(),
   },
   execute: async (req, scope) => {
@@ -106,7 +102,6 @@ export const runFailoverStage = defineStep({
             selected = null;
           }
           return {
-            'outbound.http.head': err(abortedHttpTransportFailure(scope.signal)),
             response: err(abortedOperationError(scope.signal)),
           };
         }
@@ -132,7 +127,6 @@ export const runFailoverStage = defineStep({
         }
 
         const error = res.response.error;
-        const headResult = res['outbound.http.head'];
 
         if (error.kind === 'aborted' || scope.signal.aborted) {
           if (selected !== null) {
@@ -141,9 +135,6 @@ export const runFailoverStage = defineStep({
           }
           scope.cancel(call);
           return {
-            'outbound.http.head': headResult.ok
-              ? headResult
-              : err(abortedHttpTransportFailure(scope.signal, error.kind === 'aborted' ? error.reason : undefined)),
             response: err(error.kind === 'aborted' ? error : abortedOperationError(scope.signal)),
           };
         }
@@ -152,15 +143,15 @@ export const runFailoverStage = defineStep({
         // the attempt; halt failover immediately and rethrow the underlying error.
         if (
           error.kind === 'transport'
-          && headResult.ok
-          && headResult.value.status >= 200
-          && headResult.value.status < 300
+          && error.head !== undefined
+          && error.head.status >= 200
+          && error.head.status < 300
         ) {
           scope.cancel(call);
           throw error.error;
         }
 
-        const time = error.kind === 'transport' ? null : retryTimeForHead(headResult);
+        const time = error.kind === 'transport' ? null : retryTimeForHead(error.head);
         if (selected !== null && earliestRetryTime !== null && (time === null || time >= earliestRetryTime)) {
           scope.cancel(call);
           continue;

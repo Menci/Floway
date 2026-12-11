@@ -11,11 +11,9 @@ import {
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import {
   defineBranch,
-  ok,
   optional,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
@@ -23,8 +21,8 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
+  operationOk,
   type HttpResponseHead,
-  type HttpTransportFailure,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -78,8 +76,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
         return toCompactErrorOutcome(simulated.outcome);
       }
       return {
-        'outbound.http.head': simulated.head,
-        response: ok(simulated.result),
+        response: operationOk(simulated.head, simulated.result),
         ...(simulated.upstreamTranslation === undefined ? {} : { upstreamTranslation: simulated.upstreamTranslation }),
       };
     }
@@ -89,18 +86,17 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     }
 
     const nativeCall = scope.to.native(req);
-    let nativeHead: Result<HttpResponseHead, HttpTransportFailure>;
+    let nativeHead: HttpResponseHead;
     let nativeResult: OpenAIResponsesCompactionResultEx;
     try {
       const nativeRes = await nativeCall;
       if (!nativeRes.response.ok) {
         return {
-          'outbound.http.head': nativeRes['outbound.http.head'],
           response: nativeRes.response,
         };
       }
-      nativeHead = nativeRes['outbound.http.head'];
-      nativeResult = nativeRes.response.value;
+      nativeHead = nativeRes.response.value.head;
+      nativeResult = nativeRes.response.value.value;
     } finally {
       scope.cancel(nativeCall);
     }
@@ -114,8 +110,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
       return toCompactErrorOutcome(decrypted.outcome);
     }
     return {
-      'outbound.http.head': nativeHead,
-      response: ok(decrypted.result),
+      response: operationOk(nativeHead, decrypted.result),
       ...(decrypted.upstreamTranslation === undefined ? {} : { upstreamTranslation: decrypted.upstreamTranslation }),
     };
   },

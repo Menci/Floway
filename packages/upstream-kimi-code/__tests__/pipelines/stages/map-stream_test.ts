@@ -5,7 +5,7 @@ import {
   kimiCodeMapOpenAIChatCompletionsStreamStage,
   kimiCodeMapOpenAIResponsesStreamStage,
 } from '../../../src/pipelines/stages/map-stream.ts';
-import { carryResources, compose, createStream, defineTerminal, ok, required, type Result } from '@floway-dev/pipeline';
+import { compose, createStream, defineTerminal, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
@@ -16,16 +16,14 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
+  OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 describe('Kimi Code map-stream stages', () => {
@@ -42,8 +40,7 @@ describe('Kimi Code map-stream stages', () => {
         defineTerminal({
           name: 'test:emit-chat',
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+            response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
@@ -59,8 +56,7 @@ describe('Kimi Code map-stream stages', () => {
               });
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -82,7 +78,8 @@ describe('Kimi Code map-stream stages', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value)) {
+          expect(res.response.value.head).toEqual({ status: 200, headers: [] });
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) events.push(item.value);
           }
         },
@@ -106,8 +103,7 @@ describe('Kimi Code map-stream stages', () => {
         defineTerminal({
           name: 'test:emit-responses',
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
@@ -141,8 +137,7 @@ describe('Kimi Code map-stream stages', () => {
               });
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -164,7 +159,8 @@ describe('Kimi Code map-stream stages', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value)) {
+          expect(res.response.value.head).toEqual({ status: 200, headers: [] });
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) events.push(item.value);
           }
         },
@@ -188,8 +184,7 @@ describe('Kimi Code map-stream stages', () => {
         defineTerminal({
           name: 'test:emit-anthropic',
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+            response: required<ProtocolOperationResult<'anthropicMessages'>>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
@@ -222,8 +217,7 @@ describe('Kimi Code map-stream stages', () => {
               yield ok({ type: 'message_stop' });
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -243,7 +237,8 @@ describe('Kimi Code map-stream stages', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value)) {
+          expect(res.response.value.head).toEqual({ status: 200, headers: [] });
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) events.push(item.value);
           }
         },

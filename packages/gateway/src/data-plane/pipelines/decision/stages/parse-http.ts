@@ -1,17 +1,19 @@
-import { jsonErrorHttpResponse, type GatewayServices } from '../../common/index.ts';
+import {
+  jsonErrorHttpResponse,
+  type GatewayServices,
+  type InboundHttpResponseValue,
+} from '../../common/index.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   openaiErrorBody,
   type DecisionProtocol,
   type HttpRequestBody,
-  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import {
   parseDecisionRequest,
   type CanonicalDecisionRequest,
   type ParsedDecisionRequest,
 } from '@floway-dev/protocols/decision';
-import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =>
   defineStep({
@@ -30,8 +32,7 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
       },
     },
     shortCircuit: {
-      'inbound.http.head': required<HttpResponseHead>(),
-      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+      'inbound.http.response': required<InboundHttpResponseValue>(),
     },
     execute: async (req, scope) => {
       const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': body, ...rest } = req;

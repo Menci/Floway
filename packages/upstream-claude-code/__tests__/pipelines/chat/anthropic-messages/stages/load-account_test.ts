@@ -8,13 +8,11 @@ import type {
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
   err,
   getHeader,
-  ok,
   required,
   type Result,
   type StageScope,
@@ -26,17 +24,15 @@ import {
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   toUpstreamSnapshot,
   OPERATION_RESPONSE,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type OperationStreamError,
+  type ProtocolOperationResult,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
-  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const upstreamId = 'up_cc_gate';
@@ -89,8 +85,7 @@ const makeLoadAccountPipeline = (
     account: ClaudeCodeAccountCredential,
     scope: StageScope<unknown>,
   ) => Promise<{
-    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>;
+    response: ProtocolOperationResult<'anthropicMessages'>;
   }>,
 ) =>
   compose({
@@ -107,8 +102,7 @@ const makeLoadAccountPipeline = (
         name: 'test:next',
         request: { 'claudeCode.account': required<ClaudeCodeAccountCredential>() },
         response: {
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+          response: required<ProtocolOperationResult<'anthropicMessages'>>(),
         },
         execute: async (req, scope) => await onNext(req['claudeCode.account'], scope),
       }),
@@ -150,8 +144,7 @@ describe('claudeCodeLoadAccountStage', () => {
         () => (async function* () {})(),
       );
       return {
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: carryResources(ok(emptyStream), emptyStream),
+        response: operationOk({ status: 200, headers: [] }, emptyStream),
       };
     });
 
@@ -187,7 +180,6 @@ describe('claudeCodeLoadAccountStage', () => {
 
     expect(getByIdSpy).not.toHaveBeenCalled();
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason }));
     expect(result.response.response).toEqual(err({ kind: 'aborted', reason }));
   });
 
@@ -205,9 +197,9 @@ describe('claudeCodeLoadAccountStage', () => {
     );
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
     expect(result.response.response).toEqual(err({
       kind: 'protocol',
+      head: { status: 503, headers: [] },
       error: {
         type: 'error',
         error: {
@@ -248,20 +240,20 @@ describe('claudeCodeLoadAccountStage', () => {
     );
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response['outbound.http.head'].ok).toBe(true);
-    if (result.response['outbound.http.head'].ok) {
-      expect(result.response['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(result.response['outbound.http.head'].value.headers, 'retry-after')).toBeTruthy();
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.kind).toBe('protocol');
+      if (result.response.response.error.kind === 'protocol') {
+        expect(result.response.response.error.head.status).toBe(429);
+        expect(getHeader(result.response.response.error.head.headers, 'retry-after')).toBeTruthy();
+        expect(result.response.response.error.error).toEqual({
+          type: 'error',
+          error: {
+            type: 'rate_limit_error',
+            message: `Claude Code upstream rate-limited until ${resetIso}`,
+          },
+        });
+      }
     }
-    expect(result.response.response).toEqual(err({
-      kind: 'protocol',
-      error: {
-        type: 'error',
-        error: {
-          type: 'rate_limit_error',
-          message: `Claude Code upstream rate-limited until ${resetIso}`,
-        },
-      },
-    }));
   });
 });

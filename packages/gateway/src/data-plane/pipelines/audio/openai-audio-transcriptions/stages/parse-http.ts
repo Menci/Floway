@@ -1,4 +1,8 @@
-import { jsonErrorHttpResponse, type GatewayServices } from '../../../common/index.ts';
+import {
+  jsonErrorHttpResponse,
+  type GatewayServices,
+  type InboundHttpResponseValue,
+} from '../../../common/index.ts';
 import {
   defineStep,
   getHeader,
@@ -10,10 +14,8 @@ import {
   isMultipartFormDataMediaType,
   openaiErrorBody,
   type HttpRequestBody,
-  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type { OpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
-import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 // Validates multipart parts parsed by the HTTP host so downstream stages
 // receive ordered byte-valued UploadedFile entries with a non-empty model and file upload.
@@ -34,8 +36,7 @@ export const parseOpenAIAudioTranscriptionsHttpStage = defineStep({
     },
   },
   shortCircuit: {
-    'inbound.http.head': required<HttpResponseHead>(),
-    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+    'inbound.http.response': required<InboundHttpResponseValue>(),
   },
   execute: async (req, scope) => {
     const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': body, ...rest } = req;

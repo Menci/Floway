@@ -10,7 +10,10 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  inboundHttpResponse,
+  internalDebugPanicResponse,
   jsonErrorHttpResponse,
+  openaiPanicResponse,
   sseHttpBody,
   type GatewayServices,
   type InboundHttpResponse,
@@ -43,8 +46,7 @@ import {
 const textEncoder = new TextEncoder();
 
 const inboundHttpResponseSlots = () => ({
-  'inbound.http.head': required<InboundHttpResponse['inbound.http.head']>(),
-  'inbound.http.body': required<InboundHttpResponse['inbound.http.body']>(),
+  'inbound.http.response': required<InboundHttpResponse['inbound.http.response']>(),
 });
 
 const mountAuthedTestRoute = (
@@ -93,21 +95,21 @@ describe('servePipelineHttp & DumpAccumulator', () => {
           observedHeaders = req['inbound.http.headers'];
           observedBody = req['inbound.http.body'];
           scope.services.dump?.requestedModel('gpt-test');
-          return {
-            'inbound.http.head': {
+          return inboundHttpResponse(
+            {
               status: 200,
               headers: [['content-type', 'application/json'], ['x-upstream', 'yes']],
             },
-            'inbound.http.body': {
+            {
               kind: 'json',
               value: parseJSONWithRawNumbers('{"ok":true,"id":9007199254740993}'),
             },
-          };
+          );
         },
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, panicResponse: openaiPanicResponse }));
 
     const res = await app.request('http://localhost/v1/test', {
       method: 'POST',
@@ -159,18 +161,18 @@ describe('servePipelineHttp & DumpAccumulator', () => {
             yield ok(sseRawFrame(''));
             yield ok(sseFrame('chunk-2'));
           })());
-          return {
-            'inbound.http.head': {
+          return inboundHttpResponse(
+            {
               status: 200,
               headers: [['content-type', 'text/event-stream']],
             },
-            'inbound.http.body': sseHttpBody(stream),
-          };
+            sseHttpBody(stream),
+          );
         },
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, panicResponse: openaiPanicResponse }));
 
     const expectedWire = 'data: chunk-1\n\ndata: chunk-2\n\n';
     const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
@@ -188,7 +190,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     });
   });
 
-  it('strips bodies on 204/304 responses and renders pre-header panics via custom or default panicResponse', async () => {
+  it('strips bodies on 204/304 responses and renders pre-header panics via the provided panicResponse', async () => {
     expect(stripFlowayAuthHeaders([['Authorization', 'Bearer x'], ['X-Keep', '1']])).toEqual([['X-Keep', '1']]);
 
     createTestPipelineEnv();
@@ -203,14 +205,17 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       stages: [defineTerminal({
         name: 'test:204',
         response: inboundHttpResponseSlots(),
-        execute: async (): Promise<InboundHttpResponse> => ({
-          'inbound.http.head': { status: 204, headers: [] },
-          'inbound.http.body': { kind: 'text', text: 'must-be-stripped' },
-        }),
+        execute: async (): Promise<InboundHttpResponse> => inboundHttpResponse(
+          { status: 204, headers: [] },
+          { kind: 'text', text: 'must-be-stripped' },
+        ),
       })],
     }));
 
-    const app204 = mountAuthedTestRoute(c => servePipelineHttp(c, { entry: noContentEntry }));
+    const app204 = mountAuthedTestRoute(c => servePipelineHttp(c, {
+      entry: noContentEntry,
+      panicResponse: openaiPanicResponse,
+    }));
     const res204 = await app204.request('http://localhost/v1/test', { method: 'GET' });
     expect(res204.status).toBe(204);
     expect(await res204.text()).toBe('');
@@ -229,11 +234,23 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const defaultPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, { entry: panicEntry }));
-    const defaultRes = await defaultPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
-    expect(defaultRes.status).toBe(502);
-    const defaultJson = await defaultRes.json() as { error: { message: string } };
-    expect(defaultJson.error.message).toContain('pre-header boom');
+    const openaiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
+      entry: panicEntry,
+      panicResponse: openaiPanicResponse,
+    }));
+    const openaiRes = await openaiPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
+    expect(openaiRes.status).toBe(502);
+    const openaiJson = await openaiRes.json() as { error: { message: string } };
+    expect(openaiJson.error.message).toContain('pre-header boom');
+
+    const internalDebugPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
+      entry: panicEntry,
+      panicResponse: internalDebugPanicResponse,
+    }));
+    const debugRes = await internalDebugPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
+    expect(debugRes.status).toBe(502);
+    const debugJson = await debugRes.json() as { error: { message: string } };
+    expect(debugJson.error.message).toContain('pre-header boom');
 
     const geminiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: panicEntry,
@@ -300,14 +317,14 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         stages: [defineTerminal({
           name: 'test:ok',
           response: inboundHttpResponseSlots(),
-          execute: async (): Promise<InboundHttpResponse> => ({
-            'inbound.http.head': { status: 200, headers: [] },
-            'inbound.http.body': { kind: 'text', text: 'ok' },
-          }),
+          execute: async (): Promise<InboundHttpResponse> => inboundHttpResponse(
+            { status: 200, headers: [] },
+            { kind: 'text', text: 'ok' },
+          ),
         })],
       }));
 
-      const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry }));
+      const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, panicResponse: openaiPanicResponse }));
 
       const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
       expect(res.status).toBe(200);
@@ -366,33 +383,73 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(translatedRecord!.response.upstream?.body.type).toBe('bytes');
   });
 
-  it('handles terminal stream Err cleanly in servePipelineHttp', async () => {
+  it('handles terminal stream abort and mid-stream throw cleanly in servePipelineHttp', async () => {
+    const abortEnv = createTestPipelineEnv();
+    const abortBg: Promise<unknown>[] = [];
+    initBackgroundSchedulerResolver(_c => p => { abortBg.push(p); });
+
+    const abortEntry = compile(compose({
+      name: 'test:stream-abort',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:stream-abort',
+        response: inboundHttpResponseSlots(),
+        execute: async (_req, scope): Promise<InboundHttpResponse> => {
+          const stream = createStream(scope, () => (async function* () {
+            yield ok(sseRawFrame('part-1'));
+            yield err({ kind: 'aborted' as const });
+          })());
+          return inboundHttpResponse(
+            { status: 200, headers: [['content-type', 'text/event-stream']] },
+            sseHttpBody(stream),
+          );
+        },
+      })],
+    }));
+
+    const abortApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
+      entry: abortEntry,
+      panicResponse: openaiPanicResponse,
+    }));
+
+    const abortRes = await abortApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
+    expect(abortRes.status).toBe(200);
+    expect(await abortRes.text()).toBe('part-1');
+    await Promise.allSettled(abortBg);
+    expect(abortEnv.dumpStubs.stored[0]?.record.capture?.response).toEqual({
+      body: { encoding: 'utf8', data: 'part-1' },
+      complete: false,
+      error: 'Stream aborted',
+    });
+
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
 
     const entry = compile(compose({
-      name: 'test:stream-err',
+      name: 'test:stream-throw',
       spaces: [gatewaySpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
-        name: 'test:stream-err',
+        name: 'test:stream-throw',
         response: inboundHttpResponseSlots(),
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(sseRawFrame('part-1'));
-            yield err({ kind: 'transport' as const, error: new Error('broken pipe') });
+            throw new Error('broken pipe');
           })());
-          return {
-            'inbound.http.head': { status: 200, headers: [['content-type', 'text/event-stream']] },
-            'inbound.http.body': sseHttpBody(stream),
-          };
+          return inboundHttpResponse(
+            { status: 200, headers: [['content-type', 'text/event-stream']] },
+            sseHttpBody(stream),
+          );
         },
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, panicResponse: openaiPanicResponse }));
 
     const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     await expect(res.text()).rejects.toThrow('broken pipe');

@@ -13,6 +13,7 @@ import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionResultEx,
 } from '@floway-dev/protocols/openai-responses';
+import { operationOk } from '@floway-dev/upstream';
 
 describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => {
   it('dispatches native /v1/responses/compact without a dummy stream flag, strips store/stream, meters usage, and replaces session snapshot', async () => {
@@ -54,8 +55,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
           usage: { input_tokens: 80, output_tokens: 15, total_tokens: 95 },
         };
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-          response: ok(result),
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
         };
       },
     });
@@ -133,8 +133,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
         delete (result as { usage?: unknown }).usage;
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-          response: ok(result),
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
         };
       },
     });
@@ -302,8 +301,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       onCompact: async req => {
         seenCompactPayloads.push(req.payload);
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-          response: ok({
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
             id: 'cmp_collab_1',
             object: 'response.compaction',
             created_at: 1_700_000_000,

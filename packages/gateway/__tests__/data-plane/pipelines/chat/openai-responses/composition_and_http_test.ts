@@ -27,9 +27,9 @@ import {
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { carryResources, compile, compose, createStream, defineTerminal, ok, required } from '@floway-dev/pipeline';
+import { compile, compose, createStream, defineTerminal, ok, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { protocolOpSpaces } from '@floway-dev/upstream';
+import { operationOk, protocolOpSpaces } from '@floway-dev/upstream';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -140,10 +140,10 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
     expect(missingModel.response.status).toBe(404);
 
-    const panicResp = openaiResponsesPanicResponse(new Error('boom'));
-    expect(panicResp['inbound.http.head'].status).toBe(502);
-    expect(panicResp['inbound.http.body'].kind).toBe('json');
-    const panicBody = (panicResp['inbound.http.body'] as { readonly kind: 'json'; readonly value: unknown }).value as {
+    const panicResp = openaiResponsesPanicResponse(new Error('boom'))['inbound.http.response'];
+    expect(panicResp.head.status).toBe(502);
+    expect(panicResp.body.kind).toBe('json');
+    const panicBody = (panicResp.body as { readonly kind: 'json'; readonly value: unknown }).value as {
       error: { type: string; message: string; provider_specific_fields?: unknown };
     };
     expect(panicBody.error.type).toBe('internal_error');
@@ -212,7 +212,6 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           request: { payload: required<CanonicalOpenAIResponsesPayload>() },
           response: {
             response: required<GatewayCoreOutput<'openaiResponses'>['response']>(),
-            'outbound.http.head': required<GatewayCoreOutput<'openaiResponses'>['outbound.http.head']>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream(scope, () => (async function* () {
@@ -222,8 +221,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
               }
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -264,11 +262,11 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
 
     const registration = createStubResponsesRegistration({
       onGenerate: async () => ({
-        head: { status: 429, headers: [['content-type', 'text/plain'], ['retry-after', '3']] },
         response: {
           kind: 'error',
           error: {
             kind: 'raw',
+            head: { status: 429, headers: [['content-type', 'text/plain'], ['retry-after', '3']] },
             body: { kind: 'text', text: 'rate limited upstream' },
           },
         },
@@ -450,10 +448,13 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const upstreamErrBody = { error: { message: 'bad param', type: 'invalid_request_error', param: 'tools', code: 'bad_tools' } };
     const registration = createStubResponsesRegistration({
       onGenerate: async () => ({
-        head: { status: 400, headers: [['content-type', 'application/json']] },
         response: {
           kind: 'error',
-          error: { kind: 'protocol', error: upstreamErrBody },
+          error: {
+            kind: 'protocol',
+            head: { status: 400, headers: [['content-type', 'application/json']] },
+            error: upstreamErrBody,
+          },
         },
       }),
     });

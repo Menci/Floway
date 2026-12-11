@@ -70,6 +70,7 @@ describe('createWebSocketSessionStage', () => {
       response: INBOUND_WS_RESPONSE,
       stages: [createWebSocketSessionStage({
         name: 'test:ws-session-machine:stage',
+        headers: [['x-session-header', 'ws-ok']],
         createSession: ctx => {
           let activeCancel: (() => void) | undefined;
           let queue = Promise.resolve();
@@ -138,9 +139,10 @@ describe('createWebSocketSessionStage', () => {
       'inbound.ws.messages': inbound,
     }, dummyWsServices);
     const res = await call;
+    expect(res['inbound.ws.response'].headers).toEqual([['x-session-header', 'ws-ok']]);
 
     const received: string[] = [];
-    for await (const item of host.open(res['inbound.ws.messages'])) {
+    for await (const item of host.open(res['inbound.ws.response'].messages)) {
       if (!item.ok) continue;
       const text = webSocketMessageText(item.value);
       received.push(text);
@@ -249,7 +251,8 @@ describe('createWebSocketSessionStage', () => {
       'inbound.ws.messages': inbound,
     }, dummyWsServices);
     const res = await call;
-    const outReader = host.open(res['inbound.ws.messages']);
+    expect(res['inbound.ws.response'].headers).toEqual([]);
+    const outReader = host.open(res['inbound.ws.response'].messages);
 
     const first = await outReader.next();
     expect(first.done).toBe(false);

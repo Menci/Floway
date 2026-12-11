@@ -16,11 +16,9 @@ import {
   err,
   getHeader,
   isSecret,
-  ok,
   required,
   unwrapSecret,
   type HttpHeaders,
-  type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
 import {
@@ -30,14 +28,12 @@ import {
 } from '@floway-dev/test-utils';
 import {
   OAuthRefreshTimeoutError,
+  operationOk,
   protocolOpSpaces,
   toUpstreamSnapshot,
   OPERATION_RESPONSE,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type ProtocolOperationResult,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
@@ -102,8 +98,7 @@ type AuthNext<Op extends 'alphaSearch' | 'openaiImagesGenerations'> = (
   req: { readonly 'outbound.http.headers': HttpHeaders },
   scope: StageScope<unknown>,
 ) => Promise<{
-  'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  response: Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>;
+  response: ProtocolOperationResult<Op>;
 }>;
 
 const makeAuthPipeline = (next: AuthNext<'alphaSearch'>) =>
@@ -122,8 +117,7 @@ const makeAuthPipeline = (next: AuthNext<'alphaSearch'>) =>
         name: 'test:next',
         request: { 'outbound.http.headers': required<HttpHeaders>() },
         response: {
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>>(),
+          response: required<ProtocolOperationResult<'alphaSearch'>>(),
         },
         execute: async (req, scope) => await next(req, scope),
       }),
@@ -147,8 +141,7 @@ const makeImageAuthPipeline = (next: AuthNext<'openaiImagesGenerations'>) =>
         name: 'test:next-image',
         request: { 'outbound.http.headers': required<HttpHeaders>() },
         response: {
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<ProtocolResponse<'openaiImagesGenerations'>, ProtocolOperationError<'openaiImagesGenerations'>>>(),
+          response: required<ProtocolOperationResult<'openaiImagesGenerations'>>(),
         },
         execute: async (req, scope) => await next(req, scope),
       }),
@@ -199,8 +192,10 @@ describe('chatgptAuthenticateRequestStage', () => {
       makeAuthPipeline(async childReq => {
         seenHeaders = childReq['outbound.http.headers'];
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
-          response: ok({ kind: 'text' as const, text: 'done' }),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
+            { kind: 'text' as const, text: 'done' },
+          ),
         };
       }),
       {
@@ -217,7 +212,10 @@ describe('chatgptAuthenticateRequestStage', () => {
     expect(isSecret(authHeader)).toBe(true);
     expect(unwrapSecret(authHeader!)).toBe('Bearer at_cached');
     expect(getHeader(seenHeaders, 'chatgpt-account-id')).toBe('acc');
-    expect(result.response.response).toEqual(ok({ kind: 'text' as const, text: 'done' }));
+    expect(result.response.response).toEqual(operationOk(
+      { status: 200, headers: [['content-type', 'application/json']] },
+      { kind: 'text' as const, text: 'done' },
+    ));
 
     const nullAccount = seedAccount({}, null);
     let seenNullHeaders: HttpHeaders = [];
@@ -225,8 +223,7 @@ describe('chatgptAuthenticateRequestStage', () => {
       makeAuthPipeline(async childReq => {
         seenNullHeaders = childReq['outbound.http.headers'];
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ kind: 'text' as const, text: 'done' }),
+          response: operationOk({ status: 200, headers: [] }, { kind: 'text' as const, text: 'done' }),
         };
       }),
       {
@@ -260,9 +257,9 @@ describe('chatgptAuthenticateRequestStage', () => {
 
         if (observedBearers.length === 1) {
           return {
-            'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
             response: err({
               kind: 'protocol' as const,
+              head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
               error: { error: { code: 'expired_token', message: 'expired' } },
             }),
           };
@@ -270,8 +267,10 @@ describe('chatgptAuthenticateRequestStage', () => {
 
         expect(childSignals[0]!.aborted).toBe(true);
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
-          response: ok({ kind: 'text' as const, text: 'retried' }),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
+            { kind: 'text' as const, text: 'retried' },
+          ),
         };
       }),
       {
@@ -284,7 +283,10 @@ describe('chatgptAuthenticateRequestStage', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_refreshed']);
-    expect(result.response.response).toEqual(ok({ kind: 'text' as const, text: 'retried' }));
+    expect(result.response.response).toEqual(operationOk(
+      { status: 200, headers: [['content-type', 'application/json']] },
+      { kind: 'text' as const, text: 'retried' },
+    ));
     expect(currentState().accounts[0].refresh_token).toBe('rt_v2');
     expect(currentState().accounts[0].accessToken?.token).toBe('at_refreshed');
   });
@@ -310,15 +312,15 @@ describe('chatgptAuthenticateRequestStage', () => {
 
     expect(nextSpy).not.toHaveBeenCalled();
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(result.response['outbound.http.head'].ok).toBe(true);
-    if (result.response['outbound.http.head'].ok) {
-      expect(result.response['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(result.response['outbound.http.head'].value.headers, 'retry-after')).toBe('75');
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.kind).toBe('raw');
+      if (result.response.response.error.kind === 'raw') {
+        expect(result.response.response.error.head.status).toBe(429);
+        expect(getHeader(result.response.response.error.head.headers, 'retry-after')).toBe('75');
+        expect(result.response.response.error.body).toEqual({ kind: 'json', value: raw429Body });
+      }
     }
-    expect(result.response.response).toEqual(err({
-      kind: 'raw',
-      body: { kind: 'json', value: raw429Body },
-    }));
     expect(currentState().accounts[0].state).toBe('active');
   });
 
@@ -348,7 +350,6 @@ describe('chatgptAuthenticateRequestStage', () => {
         signal: controller.signal,
         onResponse: res => {
           resolvedWhileRefreshInFlight = releaseFetch !== undefined;
-          expect(res['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
           expect(res.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
           releaseFetch?.(new Response(JSON.stringify({
             access_token: 'at_bg_completed',
@@ -361,7 +362,6 @@ describe('chatgptAuthenticateRequestStage', () => {
     );
 
     expect(resolvedWhileRefreshInFlight).toBe(true);
-    expect(result.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
     expect(result.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
     expect(result.background.every(entry => entry.status === 'fulfilled')).toBe(true);
   });
@@ -386,19 +386,26 @@ describe('chatgptAuthenticateRequestStage', () => {
     );
 
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(result.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: timeoutErr }));
     expect(result.response.response).toEqual(err({ kind: 'transport', error: timeoutErr }));
   });
 
   test.each([
     [
       'protocol object error',
-      { kind: 'protocol' as const, error: { error: { code: 'token_invalidated', message: 'session ended' } } },
+      {
+        kind: 'protocol' as const,
+        head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
+        error: { error: { code: 'token_invalidated', message: 'session ended' } },
+      },
       /session ended/,
     ],
     [
       'raw top-level string error (Q14)',
-      { kind: 'raw' as const, body: { kind: 'json' as const, value: { error: 'token_invalidated' } } },
+      {
+        kind: 'raw' as const,
+        head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
+        body: { kind: 'json' as const, value: { error: 'token_invalidated' } },
+      },
       /token_invalidated/,
     ],
   ])('401 token_invalidated (%s) cancels prior child call, persists session_terminated, and returns 503', async (_label, errorBody, msgPattern) => {
@@ -408,7 +415,6 @@ describe('chatgptAuthenticateRequestStage', () => {
       makeAuthPipeline(async (_childReq, childScope) => {
         childSignal = childScope.signal;
         return {
-          'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
           response: err(errorBody),
         };
       }),
@@ -422,10 +428,12 @@ describe('chatgptAuthenticateRequestStage', () => {
 
     expect(childSignal.aborted).toBe(true);
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(result.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
     expect(result.response.response.ok).toBe(false);
     if (!result.response.response.ok) {
       expect(result.response.response.error.kind).toBe('protocol');
+      if (result.response.response.error.kind === 'protocol') {
+        expect(result.response.response.error.head).toEqual({ status: 503, headers: [] });
+      }
     }
     expect(currentState().accounts[0].state).toBe('session_terminated');
     expect(currentState().accounts[0].state_message).toMatch(msgPattern);
@@ -439,10 +447,10 @@ describe('chatgptAuthenticateRequestStage', () => {
     repoStub.saveState.mockRejectedValueOnce(new Error('state write failed'));
 
     const upstreamBody = { error: { code: 'token_invalidated', message: 're-import required' } };
+    const upstreamHead = { status: 401, headers: [['x-upstream-marker', 'kept']] as HttpHeaders };
     const result = await runPipeline(
       makeAuthPipeline(async () => ({
-        'outbound.http.head': ok({ status: 401, headers: [['x-upstream-marker', 'kept']] as HttpHeaders }),
-        response: err({ kind: 'protocol' as const, error: upstreamBody }),
+        response: err({ kind: 'protocol' as const, head: upstreamHead, error: upstreamBody }),
       })),
       {
         upstream: toUpstreamSnapshot(currentRecord),
@@ -452,12 +460,11 @@ describe('chatgptAuthenticateRequestStage', () => {
       stubUpstreamServices({ repo: runtimeRepo }),
     );
 
-    expect(result.response['outbound.http.head'].ok).toBe(true);
-    if (result.response['outbound.http.head'].ok) {
-      expect(result.response['outbound.http.head'].value.status).toBe(401);
-      expect(getHeader(result.response['outbound.http.head'].value.headers, 'x-upstream-marker')).toBe('kept');
-    }
-    expect(result.response.response).toEqual(err({ kind: 'protocol', error: upstreamBody }));
+    expect(result.response.response).toEqual(err({
+      kind: 'protocol',
+      head: upstreamHead,
+      error: upstreamBody,
+    }));
     expect(repoStub.saveState).toHaveBeenCalledTimes(1);
   });
 
@@ -483,16 +490,18 @@ describe('chatgptAuthenticateRequestStage', () => {
         if (observedBearers.length === 1) {
           seedAccount({ refresh_token: 'rt_sibling', accessToken: nearExpirySibling });
           return {
-            'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
             response: err({
               kind: 'protocol' as const,
+              head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
               error: { error: { code: 'expired_token', message: 'expired' } },
             }),
           };
         }
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
-          response: ok({ kind: 'text' as const, text: 'forced' }),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
+            { kind: 'text' as const, text: 'forced' },
+          ),
         };
       }),
       {
@@ -505,7 +514,10 @@ describe('chatgptAuthenticateRequestStage', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_forced_fresh']);
-    expect(result.response.response).toEqual(ok({ kind: 'text' as const, text: 'forced' }));
+    expect(result.response.response).toEqual(operationOk(
+      { status: 200, headers: [['content-type', 'application/json']] },
+      { kind: 'text' as const, text: 'forced' },
+    ));
   });
 
   test('image 401 retry retains usable sibling Free-plan winner and rejects with 403 before a second upstream call', async () => {
@@ -523,9 +535,9 @@ describe('chatgptAuthenticateRequestStage', () => {
     const nextSpy = vi.fn(async () => {
       seedAccount({ refresh_token: 'rt_winner', accessToken: winner });
       return {
-        'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
         response: err({
           kind: 'protocol' as const,
+          head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
           error: { error: { code: 'expired_token', message: 'expired' } },
         }),
       };
@@ -543,9 +555,9 @@ describe('chatgptAuthenticateRequestStage', () => {
 
     expect(nextSpy).toHaveBeenCalledTimes(1);
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(result.response['outbound.http.head']).toEqual(ok({ status: 403, headers: [] }));
     expect(result.response.response).toEqual(err({
       kind: 'protocol',
+      head: { status: 403, headers: [] },
       error: {
         error: {
           type: 'image_tools_unavailable',
@@ -579,16 +591,18 @@ describe('chatgptAuthenticateRequestStage', () => {
         if (observedBearers.length === 1) {
           seedAccount({ refresh_token: 'rt_sibling', accessToken: siblingWinner });
           return {
-            'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
             response: err({
               kind: 'protocol' as const,
+              head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
               error: { error: { code: 'expired_token', message: 'expired' } },
             }),
           };
         }
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] as HttpHeaders }),
-          response: ok({ kind: 'text' as const, text: 'recovered' }),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
+            { kind: 'text' as const, text: 'recovered' },
+          ),
         };
       }),
       {
@@ -601,7 +615,10 @@ describe('chatgptAuthenticateRequestStage', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cold_mint', 'Bearer at_sibling_winner']);
-    expect(result.response.response).toEqual(ok({ kind: 'text' as const, text: 'recovered' }));
+    expect(result.response.response).toEqual(operationOk(
+      { status: 200, headers: [['content-type', 'application/json']] },
+      { kind: 'text' as const, text: 'recovered' },
+    ));
     expect(currentState().accounts[0].accessToken).toEqual(siblingWinner);
   });
 });

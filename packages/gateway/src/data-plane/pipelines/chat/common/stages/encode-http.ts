@@ -1,4 +1,5 @@
 import {
+  inboundHttpResponseValue,
   isAbortedOperationStreamError,
   jsonHttpBody,
   jsonResponseHeaders,
@@ -7,6 +8,7 @@ import {
   sseResponseHeaders,
   wrapSseStream,
   type GatewayServices,
+  type InboundHttpResponseValue,
   type RenderedHttpError,
   type SseStreamHandlers,
 } from '../../../common/index.ts';
@@ -19,20 +21,18 @@ import {
   required,
   service,
   type HttpHeaders,
-  type OptionalSlot,
+  type PickTypedSpec,
   type RequiredSlot,
-  type Result,
   type StageScope,
   type Stream,
+  type TypedKeySpec,
 } from '@floway-dev/pipeline';
-import type { SseWritableFrame } from '@floway-dev/protocols/common';
 import type {
-  HttpResponseBody,
   HttpResponseHead,
-  HttpTransportFailure,
   OperationStreamError,
   ProtocolOp,
   ProtocolOperationError,
+  ProtocolOperationResult,
   ProtocolResponse,
 } from '@floway-dev/upstream';
 
@@ -41,22 +41,6 @@ type DualModeChatOp = {
 }[ProtocolOp];
 
 type StreamItemOf<T> = T extends Stream<infer TItem, OperationStreamError> ? TItem : never;
-
-type ExtraRequestSlot = RequiredSlot<any> | OptionalSlot<any>;
-type ExtraRequestNeeds = { readonly [K: string]: ExtraRequestSlot };
-
-type ExtraSlotValue<Slot> =
-  Slot extends RequiredSlot<infer T>
-    ? T
-    : Slot extends OptionalSlot<infer T>
-      ? T
-      : never;
-
-type PickExtraRequest<Extra extends ExtraRequestNeeds> = {
-  readonly [K in keyof Extra as Extra[K] extends RequiredSlot<any> ? K : never]: ExtraSlotValue<Extra[K]>;
-} & {
-  readonly [K in keyof Extra as Extra[K] extends OptionalSlot<any> ? K : never]?: ExtraSlotValue<Extra[K]>;
-};
 
 interface DualModeChatBaseNeeds {
   readonly stream: RequiredSlot<boolean>;
@@ -69,7 +53,7 @@ interface DualModeChatBaseNeeds {
 export const createEncodeDualModeChatHttpStage = <
   Op extends DualModeChatOp,
   TCollected,
-  const ExtraNeeds extends ExtraRequestNeeds = Record<never, never>,
+  const ExtraNeeds extends TypedKeySpec = Record<never, never>,
   const ExtraConsumes extends readonly (keyof ExtraNeeds & string)[] = readonly [],
 >(
   _op: Op,
@@ -77,17 +61,14 @@ export const createEncodeDualModeChatHttpStage = <
     readonly name: string;
     readonly needs?: ExtraNeeds;
     readonly consumes?: ExtraConsumes;
-    readonly renderError: (
-      headResult: Result<HttpResponseHead, HttpTransportFailure>,
-      error: ProtocolOperationError<Op>,
-    ) => RenderedHttpError;
+    readonly renderError: (error: ProtocolOperationError<Op>) => RenderedHttpError;
     readonly createCollector: (
       head: HttpResponseHead,
       dump: GatewayServices['dump'],
     ) => StreamCollector<StreamItemOf<ProtocolResponse<Op>>, TCollected>;
     readonly renderStreamError: (cause: Error) => RenderedHttpError;
     readonly createSseHandlers: (
-      request: PickExtraRequest<ExtraNeeds>,
+      request: PickTypedSpec<ExtraNeeds>,
       producer: StageScope<GatewayServices>,
     ) => SseStreamHandlers<StreamItemOf<ProtocolResponse<Op>>>;
     readonly jsonHeaders?: (head: HttpResponseHead) => HttpHeaders;
@@ -114,13 +95,11 @@ export const createEncodeDualModeChatHttpStage = <
     },
     response: {
       needs: {
-        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
-        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        response: required<ProtocolOperationResult<Op>>(),
       },
-      consumes: ['response', 'outbound.http.head'],
+      consumes: ['response'],
       provides: {
-        'inbound.http.head': required<HttpResponseHead>(),
-        'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+        'inbound.http.response': required<InboundHttpResponseValue>(),
       },
     },
     execute: async (req, scope) => {
@@ -139,23 +118,18 @@ export const createEncodeDualModeChatHttpStage = <
       }
 
       const res = await scope.next(nextReq as Parameters<typeof scope.next>[0]);
-      const { response, 'outbound.http.head': headResult, ...restRes } = res;
+      const { response, ...restRes } = res;
 
       if (!response.ok) {
-        const rendered = options.renderError(headResult, response.error);
+        const rendered = options.renderError(response.error);
         return {
           ...restRes,
-          'inbound.http.head': rendered.head,
-          'inbound.http.body': rendered.body,
+          'inbound.http.response': inboundHttpResponseValue(rendered.head, rendered.body),
         };
       }
 
-      if (!headResult.ok) {
-        throw new Error(`${options.name}: successful response arrived without outbound.http.head`);
-      }
-
-      const upstreamHead = headResult.value;
-      const stream = response.value as Stream<TEvent, OperationStreamError>;
+      const { head: upstreamHead, value } = response.value;
+      const stream = value as Stream<TEvent, OperationStreamError>;
 
       if (!wantsStream) {
         const collected = await collectStream(
@@ -174,30 +148,33 @@ export const createEncodeDualModeChatHttpStage = <
         if (!collected.ok) {
           return {
             ...restRes,
-            'inbound.http.head': collected.error.head,
-            'inbound.http.body': collected.error.body,
+            'inbound.http.response': inboundHttpResponseValue(collected.error.head, collected.error.body),
           };
         }
         return {
           ...restRes,
-          'inbound.http.head': {
-            status: upstreamHead.status,
-            headers: buildJsonHeaders(upstreamHead),
-          },
-          'inbound.http.body': jsonHttpBody(collected.value),
+          'inbound.http.response': inboundHttpResponseValue(
+            {
+              status: upstreamHead.status,
+              headers: buildJsonHeaders(upstreamHead),
+            },
+            jsonHttpBody(collected.value),
+          ),
         };
       }
 
       const sseStream = wrapSseStream(scope, stream, producer =>
-        options.createSseHandlers(extraInput as PickExtraRequest<ExtraNeeds>, producer));
+        options.createSseHandlers(extraInput as PickTypedSpec<ExtraNeeds>, producer));
 
       return {
         ...restRes,
-        'inbound.http.head': {
-          status: upstreamHead.status,
-          headers: buildSseHeaders(upstreamHead),
-        },
-        'inbound.http.body': sseHttpBody(sseStream),
+        'inbound.http.response': inboundHttpResponseValue(
+          {
+            status: upstreamHead.status,
+            headers: buildSseHeaders(upstreamHead),
+          },
+          sseHttpBody(sseStream),
+        ),
       };
     },
   });

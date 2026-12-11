@@ -6,9 +6,7 @@ import {
   defineTerminal,
   err,
   getHeader,
-  ok,
   required,
-  type Result,
 } from '@floway-dev/pipeline';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 import {
@@ -22,10 +20,7 @@ import {
   UPSTREAM_ANTHROPIC_REQUEST,
   OPERATION_RESPONSE,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesRewriteContextErrorStage', () => {
@@ -42,13 +37,12 @@ describe('copilotAnthropicMessagesRewriteContextErrorStage', () => {
         defineTerminal({
           name: 'test:emit-413',
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+            response: required<ProtocolOperationResult<'anthropicMessages'>>(),
           },
           execute: async () => ({
-            'outbound.http.head': ok({ status: 413, headers: [['x-request-id', 'req_413'] as const] }),
             response: err({
               kind: 'raw' as const,
+              head: { status: 413, headers: [['x-request-id', 'req_413'] as const] },
               body: { kind: 'text' as const, text: 'Request body is too large for model context window' },
             }),
           }),
@@ -67,15 +61,16 @@ describe('copilotAnthropicMessagesRewriteContextErrorStage', () => {
       stubUpstreamServices(),
     );
 
-    expect(rewritten.response['outbound.http.head'].ok).toBe(true);
-    if (rewritten.response['outbound.http.head'].ok) {
-      expect(rewritten.response['outbound.http.head'].value.status).toBe(400);
-      expect(getHeader(rewritten.response['outbound.http.head'].value.headers, 'x-request-id')).toBe('req_413');
+    expect(rewritten.response.response.ok).toBe(false);
+    if (!rewritten.response.response.ok && rewritten.response.response.error.kind === 'protocol') {
+      expect(rewritten.response.response.error.head.status).toBe(400);
+      expect(getHeader(rewritten.response.response.error.head.headers, 'x-request-id')).toBe('req_413');
     }
     expect(rewritten.response.response).toEqual({
       ok: false,
       error: {
         kind: 'protocol',
+        head: { status: 400, headers: [['x-request-id', 'req_413']] },
         error: {
           type: 'error',
           error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },

@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { initDumpBroker, initDumpStore } from '../../../../src/dump/registry.ts';
 import type { Repo } from '../../../../src/repo/types.ts';
@@ -165,8 +165,16 @@ test('/v1/decisions surfaces a cross-dialect upstream body it cannot parse', asy
         }),
       });
       assertEquals(response.status, 502);
+      assertEquals(await response.json(), {
+        error: { message: 'Decision response body must be valid JSON', type: 'api_error' },
+      });
     },
   );
+
+  await flushAsyncWork();
+  assertEquals(await repo.usage.listAll(), []);
+  const [performance] = await repo.performance.listAll();
+  assertEquals(performance.errorsNoOutput, 1);
 });
 
 test('/v1/decisions splits cached input tokens and selects long-context pricing on total input', async () => {
@@ -257,6 +265,107 @@ test('/v1/decisions rejects upstream usage whose cache counts exceed input_token
         }),
       });
       assertEquals(response.status, 502);
+      expect(await response.json()).toMatchObject({
+        error: { type: 'api_error' },
+      });
+    },
+  );
+
+  await flushAsyncWork();
+  assertEquals(await repo.usage.listAll(), []);
+  const [performance] = await repo.performance.listAll();
+  assertEquals(performance.errorsNoOutput, 1);
+});
+
+test('/v1/systemone bills valid 2xx canonical usage and returns flat internal_error 502 on cross-dialect refusal render failure', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveDecisionUpstream(repo, { protocol: 'openai-decisions' });
+
+  await withMockedFetch(
+    () => jsonResponse({
+      model: 'raw-decision',
+      answers: [{ type: 'refusal', name: 'flag' }],
+      usage: { input_tokens: 33, output_tokens: 1 },
+    }),
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/systemone', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({
+          model: 'public-decision',
+          state: 'blocked content',
+          questions: { flag: { type: 'noul', instructions: 'check?' } },
+        }),
+      });
+      assertEquals(response.status, 502);
+      const body = await response.json() as { error: Record<string, unknown> };
+      expect(body).toMatchObject({
+        error: {
+          type: 'internal_error',
+          name: 'Error',
+          message: expect.stringContaining('System One cannot express'),
+        },
+      });
+      assertEquals('provider_specific_fields' in body.error, false);
+    },
+  );
+
+  await flushAsyncWork();
+  const usage = await repo.usage.listAll();
+  assertEquals(usage.length, 1);
+  assertEquals(usage[0].requests, 1);
+  assertEquals(usage[0].metrics, [{ metric: 'input_tokens', quantity: '33', unitPrice: null }]);
+  const [performance] = await repo.performance.listAll();
+  assertEquals(performance.requests, 1);
+  assertEquals(performance.errorsNoOutput, 0);
+});
+
+test('/v1/decisions and /v1/systemone format transport panic 502 with their respective error envelopes', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveDecisionUpstream(repo, { protocol: 'openai-decisions' });
+
+  await withMockedFetch(
+    () => {
+      throw new TypeError('connection refused');
+    },
+    async () => {
+      const openaiRes = await requestAppWithWarmModels('/v1/decisions', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({
+          model: 'public-decision',
+          input: 'The API returns 500.',
+          questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+        }),
+      });
+      assertEquals(openaiRes.status, 502);
+      const openaiBody = await openaiRes.json() as { error: Record<string, unknown> };
+      expect(openaiBody).toMatchObject({
+        error: {
+          type: 'internal_error',
+          message: expect.stringContaining('connection refused'),
+          provider_specific_fields: {
+            name: 'HttpTransportError',
+          },
+        },
+      });
+      assertEquals('name' in openaiBody.error, false);
+
+      const s1Res = await requestAppWithWarmModels('/v1/systemone', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify(choiceRequest),
+      });
+      assertEquals(s1Res.status, 502);
+      const s1Body = await s1Res.json() as { error: Record<string, unknown> };
+      expect(s1Body).toMatchObject({
+        error: {
+          type: 'internal_error',
+          name: 'HttpTransportError',
+          message: expect.stringContaining('connection refused'),
+        },
+      });
+      assertEquals('provider_specific_fields' in s1Body.error, false);
     },
   );
 });

@@ -97,7 +97,7 @@ test('Claude Code SDK compact request preserves x-initiator: agent, overrides x-
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const _item of host.open(res.response.value)) {
+          for await (const _item of host.open(res.response.value.value)) {
             // drain
           }
         },
@@ -184,7 +184,7 @@ test('fused stream transform restores omitted thinking display and stamps usage.
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) observedEvents.push(item.value);
           }
         },
@@ -242,11 +242,11 @@ test('Fast Mode pre-check scopes strictly to anthropicMessages-capable variants'
   );
 
   assertEquals(response['outbound.http.dialStartedAt'], undefined);
-  assertEquals(response['outbound.http.head'], { ok: true, value: { status: 400, headers: [] } });
   assertEquals(response.response, {
     ok: false,
     error: {
       kind: 'protocol',
+      head: { status: 400, headers: [] },
       error: {
         type: 'error',
         error: {

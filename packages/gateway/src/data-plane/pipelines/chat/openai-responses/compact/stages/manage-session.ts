@@ -1,4 +1,7 @@
-import type { GatewayServices } from '../../../../common/index.ts';
+import {
+  gatewayCoreResponseSlots,
+  type GatewayServices,
+} from '../../../../common/index.ts';
 import { completeOpenAIResponsesCompaction } from '../../lib/compact.ts';
 import { createOpenAIResponsesResponseId } from '../../lib/items.ts';
 import {
@@ -6,14 +9,9 @@ import {
   resolveSessionInput,
   sessionErrorToOperationResponse,
 } from '../../lib/session.ts';
-import { defineStep, ok, required, service, type Result } from '@floway-dev/pipeline';
+import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  ProtocolOperationError,
-  ProtocolResponse,
-} from '@floway-dev/upstream';
+import { operationOk } from '@floway-dev/upstream';
 
 export const manageOpenAIResponsesCompactSessionStage = defineStep({
   name: 'gateway:openai-responses-compact:manage-session',
@@ -27,17 +25,10 @@ export const manageOpenAIResponsesCompactSessionStage = defineStep({
     },
   },
   response: {
-    needs: {
-      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
-    },
-    provides: {
-      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
-    },
+    needs: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   },
-  shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
-  },
+  shortCircuit: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   execute: async (req, scope) => {
     const originalPayload = req.payload;
     const resolved = await resolveSessionInput(originalPayload, scope.services);
@@ -51,9 +42,10 @@ export const manageOpenAIResponsesCompactSessionStage = defineStep({
     });
     if (!res.response.ok) return res;
 
+    const { head, value } = res.response.value;
     const persisted = await persistCompactionOutput(
       resolved.session.store,
-      res.response.value,
+      value,
       createOpenAIResponsesResponseId(),
     );
     if ('status' in persisted && persisted.status === 'failed') {
@@ -65,7 +57,7 @@ export const manageOpenAIResponsesCompactSessionStage = defineStep({
     );
     return {
       ...res,
-      response: ok(completed),
+      response: operationOk(head, completed),
     };
   },
 });

@@ -9,7 +9,6 @@ import {
   defineBranch,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
@@ -21,11 +20,8 @@ import {
   routeGeminiGenerateContentViaOpenAIResponses,
 } from '@floway-dev/translate';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
+  ProtocolOperationResult,
   UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
 } from '@floway-dev/upstream';
 
 export const routeGeminiGenerateContentTargetStage = defineBranch({
@@ -36,8 +32,7 @@ export const routeGeminiGenerateContentTargetStage = defineBranch({
     payload: required<GeminiGenerateContentPayloadEx>(),
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'geminiGenerateContent'>, ProtocolOperationError<'geminiGenerateContent'>>>(),
+    response: required<ProtocolOperationResult<'geminiGenerateContent'>>(),
   },
   to: {
     self: {},

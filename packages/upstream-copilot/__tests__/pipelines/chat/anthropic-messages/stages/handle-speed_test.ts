@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesHandleSpeedStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/handle-speed.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -21,15 +20,13 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
   OPERATION_RESPONSE,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 describe('copilotAnthropicMessagesHandleSpeedStage', () => {
@@ -50,8 +47,7 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
             payload: required<AnthropicMessagesPayload>(),
           },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+            response: required<ProtocolOperationResult<'anthropicMessages'>>(),
           },
           execute: async (req, scope) => {
             observedSpeed = req.payload.speed;
@@ -85,8 +81,7 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
               yield ok({ type: 'message_stop' });
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -116,7 +111,7 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) events.push(item.value);
           }
         },
@@ -146,11 +141,11 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
       },
       stubUpstreamServices(),
     );
-    expect(rejected.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     expect(rejected.response.response).toEqual({
       ok: false,
       error: {
         kind: 'protocol',
+        head: { status: 400, headers: [] },
         error: {
           type: 'error',
           error: {

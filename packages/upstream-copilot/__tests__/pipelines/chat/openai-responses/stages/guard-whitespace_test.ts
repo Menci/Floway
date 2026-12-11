@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest';
 import { MAX_CONSECUTIVE_WHITESPACE } from '../../../../../src/pipelines/chat/common/lib/whitespace-overflow.ts';
 import { copilotOpenAIResponsesGuardWhitespaceStage } from '../../../../../src/pipelines/chat/openai-responses/stages/guard-whitespace.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -19,15 +18,13 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
@@ -44,8 +41,7 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
         defineTerminal({
           name: 'test:emit-overflow',
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async (_req, scope) => {
             const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
@@ -63,8 +59,7 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
               });
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -83,7 +78,7 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value)) observed.push(item);
+          for await (const item of host.open(res.response.value.value)) observed.push(item);
         },
       },
     );

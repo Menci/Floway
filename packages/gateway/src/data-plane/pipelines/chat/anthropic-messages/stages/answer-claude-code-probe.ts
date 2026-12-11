@@ -1,5 +1,4 @@
 import {
-  carryResources,
   createStream,
   defineStep,
   getHeader,
@@ -15,13 +14,11 @@ import {
   type AnthropicMessagesPayloadEx,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
-  OperationStreamError,
+import {
+  operationOk,
+  type OperationStreamError,
+  type ProtocolOperationResult,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 // Claude Code issues one-token probes (`Hi` for `/model` validation, `test` for
@@ -62,8 +59,7 @@ export const answerClaudeCodeProbeStage = defineStep({
     },
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+    response: required<ProtocolOperationResult<'anthropicMessages'>>(),
   },
   execute: async (req, scope) => {
     if (!isClaudeCodeProbe(req.payload, req['inbound.http.headers'])) {
@@ -101,8 +97,7 @@ export const answerClaudeCodeProbeStage = defineStep({
     })());
 
     return {
-      'outbound.http.head': ok({ status: 200, headers: [] }),
-      response: carryResources(ok(stream), stream),
+      response: operationOk({ status: 200, headers: [] }, stream),
     };
   },
 });

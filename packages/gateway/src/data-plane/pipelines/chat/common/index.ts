@@ -37,6 +37,10 @@ export {
 } from './lib/first-output-token.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';
 export {
+  openaiStreamUsageSpace,
+  type OpenAIStreamUsageRequest,
+} from './space.ts';
+export {
   CHAT_ANTHROPIC_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
   chatTranslatedResponseEdge,

@@ -7,14 +7,11 @@ import { copilotAuthSpace } from '../../../../src/pipelines/space.ts';
 import {
   compose,
   defineTerminal,
-  err,
   getHeader,
   isSecret,
-  ok,
   required,
   unwrapSecret,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   jsonResponse,
@@ -25,14 +22,12 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 const copilotSnapshot = () => stubUpstreamSnapshot({
@@ -76,8 +71,7 @@ const makeAuthBuildPipeline = (
     readonly 'outbound.http.url': string;
     readonly 'outbound.http.headers': HttpHeaders;
   }) => Promise<{
-    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<ProtocolResponse<'openaiEmbeddings'>, ProtocolOperationError<'openaiEmbeddings'>>;
+    response: ProtocolOperationResult<'openaiEmbeddings'>;
   }>,
 ) =>
   compose({
@@ -100,8 +94,7 @@ const makeAuthBuildPipeline = (
           'outbound.http.headers': required<HttpHeaders>(),
         },
         response: {
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<ProtocolResponse<'openaiEmbeddings'>, ProtocolOperationError<'openaiEmbeddings'>>>(),
+          response: required<ProtocolOperationResult<'openaiEmbeddings'>>(),
         },
         execute: async req => await onNext(req),
       }),
@@ -131,8 +124,10 @@ describe('copilotAuthenticateRequestStage', () => {
           observedHeaders = req['outbound.http.headers'];
           observedHasAuthSlot = 'copilot.auth' in req;
           return {
-            'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: ok({ object: 'list', data: [], model: 'text-embedding-3-small', usage: { prompt_tokens: 1, total_tokens: 1 } }),
+            response: operationOk(
+              { status: 200, headers: [] },
+              { object: 'list', data: [], model: 'text-embedding-3-small', usage: { prompt_tokens: 1, total_tokens: 1 } },
+            ),
           };
         },
       ),
@@ -186,8 +181,10 @@ describe('copilotAuthenticateRequestStage', () => {
       makeAuthBuildPipeline([], async () => {
         calledNext = true;
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({ object: 'list', data: [], model: 'text-embedding-3-small', usage: { prompt_tokens: 1, total_tokens: 1 } }),
+          response: operationOk(
+            { status: 200, headers: [] },
+            { object: 'list', data: [], model: 'text-embedding-3-small', usage: { prompt_tokens: 1, total_tokens: 1 } },
+          ),
         };
       }),
       {
@@ -208,14 +205,14 @@ describe('copilotAuthenticateRequestStage', () => {
 
     expect(calledNext).toBe(false);
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(result.response['outbound.http.head'].ok).toBe(true);
-    if (result.response['outbound.http.head'].ok) {
-      expect(result.response['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(result.response['outbound.http.head'].value.headers, 'retry-after')).toBe('12');
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.kind).toBe('raw');
+      if (result.response.response.error.kind === 'raw') {
+        expect(result.response.response.error.head.status).toBe(429);
+        expect(getHeader(result.response.response.error.head.headers, 'retry-after')).toBe('12');
+        expect(result.response.response.error.body).toEqual({ kind: 'text', text: 'throttled' });
+      }
     }
-    expect(result.response.response).toEqual(err({
-      kind: 'raw',
-      body: { kind: 'text', text: 'throttled' },
-    }));
   });
 });

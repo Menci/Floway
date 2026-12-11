@@ -10,7 +10,7 @@ import {
   type InboundHttpResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
-import { setHeader, type Result } from '@floway-dev/pipeline';
+import { setHeader } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   geminiGenerateContentStatusForHttpStatus,
@@ -19,8 +19,6 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
   OperationError,
   OperationErrorResponse,
 } from '@floway-dev/upstream';
@@ -144,7 +142,6 @@ const rawErrorSnippet = (body: BufferedHttpBody): string => {
 };
 
 export const renderGeminiGenerateContentError = (
-  headResult: Result<HttpResponseHead, HttpTransportFailure>,
   error: OperationError<GeminiGenerateContentErrorResponse>,
 ): RenderedHttpError => {
   if (error.kind === 'transport') {
@@ -156,11 +153,8 @@ export const renderGeminiGenerateContentError = (
       body: { kind: 'none' },
     };
   }
-  if (!headResult.ok) {
-    throw new Error(`Invariant broken: ${error.kind} operation error arrived without outbound.http.head`);
-  }
 
-  const head = headResult.value;
+  const { head } = error;
   const headers = setHeader(
     filterResponseHeaders(head.headers, { stripContentType: true }),
     'content-type',

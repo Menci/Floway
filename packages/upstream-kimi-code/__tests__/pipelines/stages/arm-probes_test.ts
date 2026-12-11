@@ -6,17 +6,20 @@ import {
 } from '../../../src/pipelines/stages/arm-probes.ts';
 import { config as fixtureConfig, profile, recentState, record, usage } from '../../fixtures.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { compose, defineTerminal, err, ok, required, type Logger, type Result } from '@floway-dev/pipeline';
+import { compose, defineTerminal, required, type Logger } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
+  protocolOpSpaces,
+  rawErrorResponse,
   toUpstreamSnapshot,
+  transportErrorResponse,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
+  type ProtocolOperationResult,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 
@@ -35,18 +38,18 @@ describe('Kimi Code arm-probes stage', () => {
       };
     };
 
-    const composeArmProbes = (head: Result<HttpResponseHead, HttpTransportFailure>) =>
+    const composeArmProbes = (response: ProtocolOperationResult<'anthropicMessagesCountTokens'>) =>
       compose({
         name: 'test:arm-probes',
-        spaces: [upstreamSpace],
+        spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
         request: { upstream: required },
-        response: { 'outbound.http.head': required },
+        response: { response: required },
         stages: [
           kimiCodeArmProbesStage,
           defineTerminal({
-            name: 'test:emit-head',
-            response: { 'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>() },
-            execute: async () => ({ 'outbound.http.head': head }),
+            name: 'test:emit-response',
+            response: { response: required<ProtocolOperationResult<'anthropicMessagesCountTokens'>>() },
+            execute: async () => ({ response }),
           }),
         ],
       });
@@ -59,8 +62,10 @@ describe('Kimi Code arm-probes stage', () => {
       };
       const pipeline = composeArmProbes(
         status === 'transport'
-          ? err({ kind: 'transport' as const, error: new Error('boom') })
-          : ok({ status, headers: [] }),
+          ? transportErrorResponse(new Error('boom')).response
+          : status >= 200 && status < 300
+            ? operationOk({ status, headers: [] }, { input_tokens: 1 })
+            : rawErrorResponse({ status, headers: [] }, { kind: 'none' }).response,
       );
       await runPipeline(
         pipeline,
@@ -81,7 +86,7 @@ describe('Kimi Code arm-probes stage', () => {
     expect(await runWithStatus('transport')).toEqual([]);
 
     await expect(runPipeline(
-      composeArmProbes(ok({ status: 200, headers: [] })),
+      composeArmProbes(operationOk({ status: 200, headers: [] }, { input_tokens: 1 })),
       { upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }) },
       stubUpstreamServices(),
     )).rejects.toThrow('Expected kimi-code upstream record, got custom');

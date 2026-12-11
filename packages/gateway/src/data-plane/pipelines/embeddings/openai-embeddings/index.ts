@@ -10,18 +10,17 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  openaiPanicResponse,
   openaiUnsupportedUpstreamError,
   runFailoverStage,
   usageEntryFromTokenUsage,
 } from '../../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
+import type { OpenAIEmbeddingsResultEx } from '@floway-dev/protocols/openai-embeddings';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
-  if (!body || typeof body !== 'object') return null;
-  const { usage } = body as { usage?: unknown };
-  if (!usage || typeof usage !== 'object') return null;
-  const promptTokens = (usage as { prompt_tokens?: unknown }).prompt_tokens;
+const tokenUsageFromOpenAIEmbeddingsBody = (body: OpenAIEmbeddingsResultEx): TokenUsage | null => {
+  const promptTokens = body.usage?.prompt_tokens;
   return typeof promptTokens === 'number' ? tokenUsage({ input: promptTokens }) : null;
 };
 
@@ -29,8 +28,8 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:openai-embeddings:encode-http',
 });
 
-export const createOpenAIEmbeddingsEntry = () =>
-  compile(compose({
+export const createOpenAIEmbeddingsEntry = () => ({
+  entry: compile(compose({
     name: 'gateway:openai-embeddings',
     spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
     request: INBOUND_HTTP_REQUEST,
@@ -59,4 +58,6 @@ export const createOpenAIEmbeddingsEntry = () =>
         unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiEmbeddings'),
       }),
     ],
-  }));
+  })),
+  panicResponse: openaiPanicResponse,
+});

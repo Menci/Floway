@@ -72,6 +72,7 @@ export {
   abortedErrorResponse,
   abortedOperationError,
   operationErrorFromTransportFailure,
+  operationOk,
   protocolErrorResponse,
   rawErrorResponse,
   transportErrorResponse,
@@ -79,14 +80,14 @@ export {
 export type {
   OperationError,
   OperationErrorResponse,
+  OperationOk,
 } from './pipeline/error.ts';
 
-export {
-  outboundHttpRawResponse,
-  sseHttpBody,
-} from './pipeline/http.ts';
+export { sseHttpBody } from './pipeline/http.ts';
 export type {
+  AbortedFailure,
   HttpResponseBody,
+  OutboundHttpFramedResponse,
   OutboundHttpRawResponse,
 } from './pipeline/http.ts';
 
@@ -97,8 +98,6 @@ export type { FilterInboundHeadersStageOptions } from './pipeline/stages/filter-
 
 export { createBuildHttpRequestStage } from './pipeline/stages/build-http-request.ts';
 export type {
-  BuildHttpRequestExtraNeeds,
-  BuildHttpRequestExtraSlot,
   BuildHttpRequestInput,
   BuildHttpRequestStageOptions,
 } from './pipeline/stages/build-http-request.ts';
@@ -133,11 +132,14 @@ export {
   OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_DECISION_REQUEST,
   UPSTREAM_REQUEST,
+  UPSTREAM_RERANK_REQUEST,
   upstreamSpace,
 } from './pipeline/space.ts';
 export type {
   OperationResponse,
+  ProtocolOperationResult,
   UpstreamHttpService,
   UpstreamPipeline,
   UpstreamPipelineMap,

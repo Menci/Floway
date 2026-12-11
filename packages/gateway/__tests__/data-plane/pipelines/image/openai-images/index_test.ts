@@ -12,10 +12,10 @@ import {
 } from '../../../../../src/data-plane/pipelines/image/openai-images/generations/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
-import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
   createTestPipelineEnv,
@@ -24,11 +24,12 @@ import {
   makeTestUser,
   withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
-import { compose, createHostScope, defineTerminal, ok, optional, required } from '@floway-dev/pipeline';
+import { compose, createHostScope, defineTerminal, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
   OPTIONAL_FLAG_IDS,
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -97,7 +98,6 @@ const createMockImagesRegistration = (handlers: {
           },
           response: {
             response: required<OperationResponse<'openaiImagesGenerations'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async req => ({
@@ -121,7 +121,6 @@ const createMockImagesRegistration = (handlers: {
           },
           response: {
             response: required<OperationResponse<'openaiImagesEdits'>['response']>(),
-            'outbound.http.head': required<OperationResponse<'openaiImagesEdits'>['outbound.http.head']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async req => ({
@@ -152,9 +151,9 @@ const mountImagesApp = (
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
-  const { generationsEntry, editsEntry } = withUpstreamRegistrations(registrations, () => ({
-    generationsEntry: createOpenAIImagesGenerationsEntry(),
-    editsEntry: createOpenAIImagesEditsEntry(),
+  const { generations, edits } = withUpstreamRegistrations(registrations, () => ({
+    generations: createOpenAIImagesGenerationsEntry(),
+    edits: createOpenAIImagesEditsEntry(),
   }));
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
@@ -163,8 +162,8 @@ const mountImagesApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/v1/images/generations', c => servePipelineHttp(c, { entry: generationsEntry }));
-  app.post('/v1/images/edits', c => servePipelineHttp(c, { entry: editsEntry }));
+  app.post('/v1/images/generations', c => servePipelineHttp(c, generations));
+  app.post('/v1/images/edits', c => servePipelineHttp(c, edits));
   return app;
 };
 
@@ -188,16 +187,19 @@ describe('pipelines/image/openai-images', () => {
       generations: payload => {
         seenPayloads.push(payload);
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-          response: ok({
-            data: [{ b64_json: 'aGVsbG8=' }],
-            usage: {
-              input_tokens: 15,
-              input_tokens_details: { text_tokens: 5, image_tokens: 10 },
-              output_tokens: 40,
-              output_tokens_details: { image_tokens: 40 },
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] },
+            {
+              created: 1_700_000_000,
+              data: [{ b64_json: 'aGVsbG8=' }],
+              usage: {
+                input_tokens: 15,
+                input_tokens_details: { text_tokens: 5, image_tokens: 10 },
+                output_tokens: 40,
+                output_tokens_details: { image_tokens: 40 },
+              },
             },
-          }),
+          ),
         };
       },
     });
@@ -236,7 +238,13 @@ describe('pipelines/image/openai-images', () => {
     host.close();
     await Promise.all(subBg);
 
-    expect(subRes.response).toMatchObject({ ok: true, value: { data: [{ b64_json: 'aGVsbG8=' }] } });
+    expect(subRes.response).toMatchObject({
+      ok: true,
+      value: {
+        head: { status: 200 },
+        value: { data: [{ b64_json: 'aGVsbG8=' }] },
+      },
+    });
     expect((await env.repo.usage.listAll())[0]!.requests).toBe(2);
   });
 
@@ -255,8 +263,14 @@ describe('pipelines/image/openai-images', () => {
       edits: payload => {
         seenEdits.push(payload);
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-          response: ok({ data: [{ b64_json: 'aGk=' }], usage: { input_tokens: 7, output_tokens: 11 } }),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'application/json']] },
+            {
+              created: 1_700_000_000,
+              data: [{ b64_json: 'aGk=' }],
+              usage: { input_tokens: 7, output_tokens: 11 },
+            },
+          ),
         };
       },
     });
@@ -346,5 +360,32 @@ describe('pipelines/image/openai-images', () => {
     expect(subRes.response.ok).toBe(true);
     const [perf] = await env.repo.performance.listAll();
     expect(perf).toMatchObject({ operation: 'image_edit', requests: 3, errorsNoOutput: 0 });
+
+    // 5. Unhandled upstream panic returns HTTP 502 with the OpenAI internal error envelope.
+    const panicApp = mountImagesApp(env, [createMockImagesRegistration({
+      edits: () => {
+        throw new Error('images edit panic');
+      },
+    })], bg);
+    const panicRes = await panicApp.request('http://localhost/v1/images/edits', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-image-edit',
+        prompt: 'boom',
+        images: [{ image_url: 'data:image/png;base64,AQID' }],
+      }),
+    });
+    expect(panicRes.status).toBe(502);
+    expect(await panicRes.json()).toMatchObject({
+      error: {
+        type: 'internal_error',
+        message: 'images edit panic',
+        provider_specific_fields: {
+          name: 'Error',
+        },
+      },
+    });
+    await Promise.all(bg);
   });
 });

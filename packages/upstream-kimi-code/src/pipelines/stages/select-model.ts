@@ -6,14 +6,11 @@ import {
   defineStep,
   required,
   type Err,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   protocolErrorResponse,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type OperationError,
   type UpstreamModel,
 } from '@floway-dev/upstream';
@@ -41,7 +38,6 @@ export const kimiCodeSelectOpenAIModelStage = defineStep({
     },
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     response: required<Err<OperationError<OpenAIErrorBody>>>(),
   },
   execute: async (req, scope) => {
@@ -64,7 +60,6 @@ export const kimiCodeSelectAnthropicModelStage = defineStep({
     },
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     response: required<Err<OperationError<AnthropicErrorBody>>>(),
   },
   execute: async (req, scope) => {

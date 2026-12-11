@@ -5,11 +5,8 @@ import {
   required,
   service,
   type Err,
-  type Result,
 } from '@floway-dev/pipeline';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
   OperationError,
   UpstreamServices,
   UpstreamSnapshot,
@@ -33,7 +30,6 @@ export const copilotAuthenticateRequestStage = defineStep({
   },
   shortCircuit: {
     response: required<Err<OperationError<never>>>(),
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
   },
   execute: async (req, scope) => {
     const auth = parseCopilotSnapshotAuth(req.upstream);

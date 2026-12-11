@@ -490,11 +490,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
     if (error.kind === 'aborted') {
       return { kind: 'aborted', ...(error.reason === undefined ? {} : { reason: error.reason }) };
     }
-    const headResult = res['outbound.http.head'];
-    if (!headResult.ok) {
-      throw new Error(`Invariant broken: ${error.kind} alphaSearch error arrived without outbound.http.head`);
-    }
-    const status = headResult.value.status;
+    const status = error.head.status;
     const details = parseAlphaUpstreamError(error);
     if (details?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
       return { kind: 'ok', ir: unsupportedLocalWebSearchFeatureIr(action, details.message) };
@@ -509,7 +505,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
     throw new Error(details?.message ?? `OpenAI search upstream returned HTTP ${status}: ${raw}`);
   }
 
-  const bodyValue = res.response.value;
+  const bodyValue = res.response.value.value;
   if (bodyValue.kind !== 'json') {
     throw new Error('OpenAI search upstream returned a non-JSON success body');
   }

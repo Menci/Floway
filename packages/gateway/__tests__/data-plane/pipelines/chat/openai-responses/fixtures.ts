@@ -20,7 +20,6 @@ import {
   type TestPipelineEnv,
 } from '../../common/test-fixtures.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -49,12 +48,12 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type HttpResponseHead,
-  type HttpTransportFailure,
   type UpstreamKind,
   type UpstreamModel,
   type ProtocolOperationError,
@@ -125,7 +124,6 @@ export interface StubResponsesHandlers {
     readonly headers: HttpHeaders;
   }) => Promise<{
     readonly head?: HttpResponseHead;
-    readonly headResult?: Result<HttpResponseHead, HttpTransportFailure>;
     readonly response:
       | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] }
       | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> }
@@ -136,10 +134,7 @@ export interface StubResponsesHandlers {
     readonly model: UpstreamModel;
     readonly payload: CanonicalOpenAIResponsesPayload;
     readonly headers: HttpHeaders;
-  }) => Promise<{
-    readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    readonly response: Result<OpenAIResponsesCompactionResultEx, ProtocolOperationError<'openaiResponsesCompact'>>;
-  }>;
+  }) => Promise<OperationResponse<'openaiResponsesCompact'>>;
   readonly onChatCompletions?: (args: {
     readonly model: UpstreamModel;
     readonly payload: ProtocolOpMap['openaiChatCompletions']['request']['payload'];
@@ -280,7 +275,6 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
         },
         response: {
           response: required<OperationResponse<'openaiResponses'>['response']>(),
-          'outbound.http.head': required<OperationResponse<'openaiResponses'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -292,8 +286,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
             })());
             return {
               'outbound.http.dialStartedAt': dialStartedAt,
-              'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
             };
           }
           const handled = await handlers.onGenerate({
@@ -302,25 +295,22 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
             payload: req.payload,
             headers: req['inbound.http.headers'],
           });
-          const headResult: Result<HttpResponseHead, HttpTransportFailure> = handled.headResult
-            ?? ok(handled.head ?? {
-              status: 200,
-              headers: [['content-type', 'text/event-stream']],
-            });
           if (handled.response.kind === 'error') {
             return {
               'outbound.http.dialStartedAt': dialStartedAt,
-              'outbound.http.head': headResult,
               response: err(handled.response.error),
             };
           }
+          const head: HttpResponseHead = handled.head ?? {
+            status: 200,
+            headers: [['content-type', 'text/event-stream']],
+          };
           if (handled.response.kind === 'generator') {
             const create = handled.response.create;
             const stream = createStream(scope, () => create());
             return {
               'outbound.http.dialStartedAt': dialStartedAt,
-              'outbound.http.head': headResult,
-              response: carryResources(ok(stream), stream),
+              response: operationOk(head, stream),
             };
           }
           const items = handled.response.events;
@@ -329,8 +319,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
           })());
           return {
             'outbound.http.dialStartedAt': dialStartedAt,
-            'outbound.http.head': headResult,
-            response: carryResources(ok(stream), stream),
+            response: operationOk(head, stream),
           };
         },
       }),
@@ -353,7 +342,6 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
         },
         response: {
           response: required<OperationResponse<'openaiResponsesCompact'>['response']>(),
-          'outbound.http.head': required<OperationResponse<'openaiResponsesCompact'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async req => {
@@ -378,8 +366,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
           };
           return {
             'outbound.http.dialStartedAt': dialStartedAt,
-            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-            response: ok(result),
+            response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
           };
         },
       }),
@@ -400,7 +387,6 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
         },
         response: {
           response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-          'outbound.http.head': required<OperationResponse<'openaiChatCompletions'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -428,8 +414,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
           })());
           return {
             'outbound.http.dialStartedAt': performance.now(),
-            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] }),
-            response: carryResources(ok(stream), stream),
+            response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
           };
         },
       }),
@@ -452,7 +437,6 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
         },
         response: {
           response: required<OperationResponse<'openaiImagesGenerations'>['response']>(),
-          'outbound.http.head': required<OperationResponse<'openaiImagesGenerations'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -464,8 +448,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
             }, scope);
           }
           return {
-            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-            response: ok({
+            response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
               created: 1_700_000_000,
               data: [{ b64_json: TINY_PNG_B64 }],
             }),
@@ -491,7 +474,6 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
         },
         response: {
           response: required<OperationResponse<'openaiImagesEdits'>['response']>(),
-          'outbound.http.head': required<OperationResponse<'openaiImagesEdits'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -503,8 +485,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
             }, scope);
           }
           return {
-            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-            response: ok({
+            response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
               created: 1_700_000_000,
               data: [{ b64_json: TINY_PNG_B64 }],
             }),
@@ -529,7 +510,6 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
         },
         response: {
           response: required<OperationResponse<'alphaSearch'>['response']>(),
-          'outbound.http.head': required<OperationResponse<'alphaSearch'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => {
@@ -540,8 +520,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
             }, scope);
           }
           return {
-            'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-            response: ok({ kind: 'json', value: { output: '' } }),
+            response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: '' } }),
           };
         },
       }),

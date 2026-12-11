@@ -11,8 +11,6 @@ import {
 } from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
 import type {
-  HttpResponseHead,
-  HttpTransportFailure,
   OperationError,
   OperationErrorResponse,
 } from '@floway-dev/upstream';
@@ -37,7 +35,6 @@ export const createResolveCandidatesStage = <TError>(
       provides: { candidates: required<readonly GatewayModelCandidate[]>() },
     },
     shortCircuit: {
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
       response: required<Result<never, OperationError<TError>>>(),
     },
     execute: async (req, scope) => {

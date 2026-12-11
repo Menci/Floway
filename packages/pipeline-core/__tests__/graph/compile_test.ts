@@ -1784,8 +1784,8 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
 
     // Static soundness checks on unconditional Pipeline tails.
     const _pipelineTailStatic = (): void => {
-      const foreignReqPipe = compose({
-        name: 'foreign-req',
+      const foreignOptionalReqPipe = compose({
+        name: 'foreign-optional-req',
         spaces: [defineSpace<{ modelId: string; bogus?: string }, { result: string }>()],
         request: { modelId: required, bogus: optional },
         response: { result: required },
@@ -1796,13 +1796,64 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
           execute: async () => ({ result: 'ok' }),
         })],
       });
+      // Matches branch-target semantics: foreign optional request keys are
+      // absent at runtime after boundary projection and permitted unless the
+      // outer Space declares the same key with an incompatible type.
       compose({
-        name: 'reject-foreign-optional-req',
+        name: 'allow-foreign-optional-req',
         spaces: [outerSpace],
         request: { modelId: required },
         response: { result: required },
-        // @ts-expect-error foreign optional request key `bogus` is not in outerSpace
-        stages: [foreignReqPipe],
+        stages: [foreignOptionalReqPipe],
+      });
+
+      const collidingOuterSpace = defineSpace<{ modelId: string; bogus: number }, { result: string }>();
+      compose({
+        name: 'reject-colliding-optional-req',
+        spaces: [collidingOuterSpace],
+        request: { modelId: required, bogus: required },
+        response: { result: required },
+        // @ts-expect-error shared optional request key `bogus` has incompatible type (`number` vs `string`)
+        stages: [foreignOptionalReqPipe],
+      });
+
+      const foreignRequiredReqPipe = compose({
+        name: 'foreign-required-req',
+        spaces: [defineSpace<{ modelId: string; bogus: string }, { result: string }>()],
+        request: { modelId: required, bogus: required },
+        response: { result: required },
+        stages: [defineTerminal({
+          name: 't',
+          request: { modelId: required<string>(), bogus: required<string>() },
+          response: { result: required<string>() },
+          execute: async () => ({ result: 'ok' }),
+        })],
+      });
+      compose({
+        name: 'reject-foreign-required-req',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error foreign required request key `bogus` is not in outerSpace
+        stages: [foreignRequiredReqPipe],
+      });
+
+      const consumeDowngradeBranch = defineBranch({
+        name: 'consume-downgrade-branch',
+        request: { modelId: required<string>() },
+        to: {
+          go: {
+            request: {
+              consumes: ['modelId'],
+              provides: { modelId: optional<string>() },
+            },
+          },
+        },
+        execute: async (req, scope) => await scope.to.go(req),
+      });
+      consumeDowngradeBranch.to({
+        // @ts-expect-error consuming `modelId` and only optionally re-providing it cannot satisfy a required `modelId`
+        go: foreignOptionalReqPipe,
       });
 
       const foreignResPipe = compose({

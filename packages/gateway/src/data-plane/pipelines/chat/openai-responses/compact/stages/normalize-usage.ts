@@ -1,10 +1,10 @@
+import { gatewayCoreResponseSlots } from '../../../../common/index.ts';
 import { rewriteOpenAIResponsesCompactionUsage } from '../../lib/usage.ts';
-import { defineStep, ok, required, type Result } from '@floway-dev/pipeline';
+import { defineStep, required } from '@floway-dev/pipeline';
 import {
   hasFlag,
+  operationOk,
   type UpstreamModel,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -17,12 +17,8 @@ export const normalizeOpenAIResponsesCompactUsageStage = defineStep({
     },
   },
   response: {
-    needs: {
-      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
-    },
-    provides: {
-      response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
-    },
+    needs: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
@@ -30,7 +26,7 @@ export const normalizeOpenAIResponsesCompactUsageStage = defineStep({
 
     const declaredExclusive = hasFlag(req.model, 'usage-exclusive-cached-tokens');
     const identity = `${req.upstream.id}/${req.model.id}`;
-    const value = res.response.value;
+    const { head, value } = res.response.value;
     const normalized = rewriteOpenAIResponsesCompactionUsage(
       value,
       declaredExclusive,
@@ -39,7 +35,7 @@ export const normalizeOpenAIResponsesCompactUsageStage = defineStep({
     if (normalized === value) return res;
     return {
       ...res,
-      response: ok(normalized),
+      response: operationOk(head, normalized),
     };
   },
 });

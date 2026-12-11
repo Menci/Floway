@@ -20,7 +20,6 @@ import {
   makeTestCandidate,
 } from '../../../common/test-fixtures.ts';
 import {
-  carryResources,
   compile,
   compose,
   createHostScope,
@@ -52,6 +51,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
 import {
+  operationOk,
   protocolOpSpaces,
   type UpstreamModel,
 } from '@floway-dev/upstream';
@@ -83,9 +83,9 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           execute: async (_req, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
-                'outbound.http.head': ok({ status: 429, headers: [['content-type', 'application/json']] }),
                 response: err({
                   kind: 'protocol' as const,
+                  head: { status: 429, headers: [['content-type', 'application/json']] },
                   error: openaiErrorBody('target rate limit', 'rate_limit_error'),
                 }),
               };
@@ -105,8 +105,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
               }
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [['x-target', 'responses']] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [['x-target', 'responses']] }, stream),
             };
           },
         })],
@@ -195,7 +194,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       const res = await call;
       const items: Array<{ ok: boolean; value?: unknown; error?: unknown }> = [];
       if (res.response.ok) {
-        for await (const item of host.open(res.response.value)) {
+        for await (const item of host.open(res.response.value.value)) {
           items.push(item);
         }
       }
@@ -205,16 +204,18 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     };
 
     const inputErrRes = await runScenario('input-error');
-    expect(inputErrRes.response['outbound.http.head']).toEqual(ok({ status: 400, headers: [] }));
     expect(inputErrRes.response.response).toEqual(err({
       kind: 'protocol',
+      head: { status: 400, headers: [] },
       error: openaiErrorBody('bad input', 'invalid_request_error'),
     }));
     expect(inputErrRes.response.upstreamTranslation).toBeUndefined();
 
     const okRes = await runScenario('ok');
     expect(okRes.response.response.ok).toBe(true);
-    expect(okRes.response['outbound.http.head']).toEqual(ok({ status: 200, headers: [['x-target', 'responses']] }));
+    if (okRes.response.response.ok) {
+      expect(okRes.response.response.value.head).toEqual({ status: 200, headers: [['x-target', 'responses']] });
+    }
     expect(okRes.response.upstreamTranslation).toEqual({ targetApi: 'openaiResponses' });
     expect(okRes.items.every(i => i.ok)).toBe(true);
     expect(okRes.items).toHaveLength(2);
@@ -225,9 +226,9 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(errRes.items[1]).toEqual({ ok: false, error: { kind: 'incomplete', message: 'truncated upstream' } });
 
     const apiErrRes = await runScenario('upstream-api-error');
-    expect(apiErrRes.response['outbound.http.head']).toEqual(ok({ status: 429, headers: [['content-type', 'application/json']] }));
     expect(apiErrRes.response.response).toEqual(err({
       kind: 'protocol',
+      head: { status: 429, headers: [['content-type', 'application/json']] },
       error: openaiErrorBody('rewritten for chat', 'rate_limit_error'),
     }));
     expect(apiErrRes.response.upstreamTranslation?.targetApi).toBe('openaiResponses');
@@ -299,8 +300,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             }
           })());
           return {
-            'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: carryResources(ok(stream), stream),
+            response: operationOk({ status: 200, headers: [] }, stream),
           };
         },
       })],
@@ -384,7 +384,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         dump.setUpstreamTargetApi(res.upstreamTranslation.targetApi);
       }
 
-      const reader = host.open(res.response.value);
+      const reader = host.open(res.response.value.value);
       const first = await reader.next();
       expect(first.done).toBe(false);
 
@@ -451,8 +451,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             } as GeminiGenerateContentStreamEvent);
           })());
           return {
-            'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: carryResources(ok(stream), stream),
+            response: operationOk({ status: 200, headers: [] }, stream),
           };
         },
       })],
@@ -511,7 +510,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const res1 = await call1;
     const anthEvents: AnthropicMessagesStreamEventEx[] = [];
     if (res1.response.ok) {
-      for await (const item of host1.open(res1.response.value)) {
+      for await (const item of host1.open(res1.response.value.value)) {
         if (item.ok) anthEvents.push(item.value);
       }
     }
@@ -542,8 +541,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             yield ok({ type: 'message_stop' as const } as AnthropicMessagesStreamEventEx);
           })());
           return {
-            'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: carryResources(ok(stream), stream),
+            response: operationOk({ status: 200, headers: [] }, stream),
           };
         },
       })],
@@ -608,7 +606,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     }, env.services);
     const res2 = await call2;
     if (res2.response.ok) {
-      for await (const _item of host2.open(res2.response.value)) { /* drain */ }
+      for await (const _item of host2.open(res2.response.value.value)) { /* drain */ }
     }
     host2.cancel(call2);
     host2.close();

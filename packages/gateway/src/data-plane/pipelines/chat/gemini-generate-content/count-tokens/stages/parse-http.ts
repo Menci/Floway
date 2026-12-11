@@ -1,17 +1,19 @@
-import { jsonErrorHttpResponse, type GatewayServices } from '../../../../common/index.ts';
+import {
+  jsonErrorHttpResponse,
+  type GatewayServices,
+  type InboundHttpResponseValue,
+} from '../../../../common/index.ts';
 import { geminiGenerateContentRpcErrorPayload } from '../../lib/encode-http.ts';
 import { parseGeminiJsonObjectBody } from '../../lib/parse-http.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import {
   isJsonObject,
   type HttpRequestBody,
-  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentContent,
   GeminiGenerateContentPayloadEx,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { HttpResponseBody, HttpResponseHead } from '@floway-dev/upstream';
 
 const isGeminiContents = (value: unknown): value is GeminiGenerateContentContent[] =>
   Array.isArray(value);
@@ -45,8 +47,7 @@ export const parseGeminiGenerateContentCountTokensHttpStage = defineStep({
     },
   },
   shortCircuit: {
-    'inbound.http.head': required<HttpResponseHead>(),
-    'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+    'inbound.http.response': required<InboundHttpResponseValue>(),
   },
   execute: async (req, scope) => {
     const { 'inbound.http.body': rawBody, ...rest } = req;

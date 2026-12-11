@@ -79,30 +79,24 @@ export interface StreamUsageAccumulator<TEvent> {
   finish(status: StreamUsageCompletionStatus): readonly UsageEntry[];
 }
 
-export type MeteringUsageContext<
-  Op extends ProtocolOp,
-  ExtraResponse extends Record<string, unknown> = Record<never, never>,
-> = {
+export interface MeteringUsageContext<Op extends ProtocolOp> {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly identity: TelemetryModelIdentity;
   readonly payload: ProtocolOpMap[Op]['request']['payload'];
   readonly head: HttpResponseHead | null;
-} & ExtraResponse;
+}
 
-export interface MeteringUsageOptions<
-  Op extends ProtocolOp,
-  ExtraResponse extends Record<string, unknown> = Record<never, never>,
-> {
+export interface MeteringUsageOptions<Op extends ProtocolOp> {
   readonly createStreamAccumulator?: [ProtocolStreamEvent<Op>] extends [never]
     ? never
-    : (context: MeteringUsageContext<Op, ExtraResponse>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>;
+    : (context: MeteringUsageContext<Op>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>;
   readonly extractFromResult?: [ProtocolScalarResponse<Op>] extends [never]
     ? never
-    : (result: ProtocolScalarResponse<Op>, context: MeteringUsageContext<Op, ExtraResponse>) => readonly UsageEntry[];
+    : (result: ProtocolScalarResponse<Op>, context: MeteringUsageContext<Op>) => readonly UsageEntry[];
   readonly extractFromError?: (
     error: ProtocolOperationError<Op>,
-    context: MeteringUsageContext<Op, ExtraResponse>,
+    context: MeteringUsageContext<Op>,
   ) => readonly UsageEntry[];
 }
 

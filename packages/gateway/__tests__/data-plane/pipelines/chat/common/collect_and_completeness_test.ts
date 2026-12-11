@@ -12,7 +12,6 @@ import {
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import {
-  carryResources,
   compile,
   compose,
   createHostScope,
@@ -30,6 +29,7 @@ import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@f
 import { openaiErrorBody } from '@floway-dev/protocols/common';
 import { runStepStageContract } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   type OperationResponse,
   type OperationStreamError,
@@ -53,20 +53,19 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       response: {
         needs: {
           response: required<OperationResponse<'anthropicMessages'>['response']>(),
-          'outbound.http.head': required<OperationResponse<'anthropicMessages'>['outbound.http.head']>(),
         },
-        consumes: ['response', 'outbound.http.head'],
+        consumes: ['response'],
         provides: {
           collected: required<Result<AnthropicMessagesResult, RenderedHttpError>>(),
         },
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
-        const { response, 'outbound.http.head': headResult, ...rest } = res;
+        const { response, ...rest } = res;
         if (!response.ok) {
           return {
             ...rest,
-            collected: err(renderOperationErrorResponse(headResult, response.error, {
+            collected: err(renderOperationErrorResponse(response.error, {
               wrapNonJson: (text, status) => openaiErrorBody(text || String(status), 'api_error'),
             })),
           };
@@ -74,7 +73,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         let text = '';
         const collected = await collectStream(
           scope,
-          response.value,
+          response.value.value,
           {
             push: event => {
               if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -135,8 +134,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           }
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       },
     });
@@ -163,8 +161,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           throw new Error('live stream boom');
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       },
     })).rejects.toThrow('live stream boom');
@@ -190,7 +187,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
     });
 
-    // 1. Truncated stream (not aborted) -> Err({ kind: 'incomplete' }) while preserving outbound.http.head.
+    // 1. Truncated stream (not aborted) -> Err({ kind: 'incomplete' }) while preserving response head.
     const truncatedItems: unknown[] = [];
     let observedStatus: number | undefined;
     let observedHeaders: HttpHeaders | undefined;
@@ -208,17 +205,14 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           yield ok({ type: 'ping' as const });
         })());
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['x-upstream', 'ok']] }),
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [['x-upstream', 'ok']] }, stream),
         };
       },
       onResponse: async (res, host) => {
-        if (res['outbound.http.head'].ok) {
-          observedStatus = res['outbound.http.head'].value.status;
-          observedHeaders = res['outbound.http.head'].value.headers;
-        }
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value)) truncatedItems.push(item);
+          observedStatus = res.response.value.head.status;
+          observedHeaders = res.response.value.head.headers;
+          for await (const item of host.open(res.response.value.value)) truncatedItems.push(item);
         }
       },
     });
@@ -248,12 +242,12 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           controller.abort('client-gone');
         })());
         return {
-          response: carryResources(ok(stream), stream),
+          response: operationOk({ status: 200, headers: [] }, stream),
         };
       },
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value)) abortedItems.push(item);
+          for await (const item of host.open(res.response.value.value)) abortedItems.push(item);
         }
       },
     });
@@ -296,7 +290,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
               }
             })());
             return {
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -309,7 +303,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     try {
       const res = await call;
       if (res.response.ok) {
-        const reader = host.open(res.response.value);
+        const reader = host.open(res.response.value.value);
         const first = await reader.next();
         if (!first.done) cancelledItems.push(first.value);
         const secondPull = reader.next();

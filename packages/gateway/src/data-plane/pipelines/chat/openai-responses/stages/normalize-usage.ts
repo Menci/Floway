@@ -1,6 +1,6 @@
+import { gatewayCoreResponseSlots } from '../../../common/index.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../lib/usage.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   required,
@@ -10,11 +10,10 @@ import {
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type UpstreamModel,
-  type ProtocolOperationError,
-  type ProtocolResponse,
-  type UpstreamSnapshot,
+  operationOk,
   type OperationStreamError,
+  type UpstreamModel,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const normalizeOpenAIResponsesUsageStage = defineStep({
@@ -26,12 +25,8 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
     },
   },
   response: {
-    needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-    },
-    provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-    },
+    needs: gatewayCoreResponseSlots<'openaiResponses'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponses'>(),
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
@@ -39,7 +34,7 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
 
     const declaredExclusive = hasFlag(req.model, 'usage-exclusive-cached-tokens');
     const identity = `${req.upstream.id}/${req.model.id}`;
-    const stream = res.response.value;
+    const { head, value: stream } = res.response.value;
 
     const wrappedStream = transformStream(scope, stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
@@ -63,7 +58,7 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(wrappedStream), wrappedStream),
+      response: operationOk(head, wrappedStream),
     };
   },
 });

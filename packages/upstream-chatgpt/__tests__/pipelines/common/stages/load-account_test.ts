@@ -12,23 +12,19 @@ import {
   compose,
   defineTerminal,
   err,
-  ok,
   required,
-  type Result,
 } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   toUpstreamSnapshot,
   OPERATION_RESPONSE,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type ProtocolOperationResult,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -67,8 +63,7 @@ const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord & { version: nu
 
 const makeLoadAccountPipeline = (
   onNext: (account: ChatGPTActiveAccount) => Promise<{
-    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>;
+    response: ProtocolOperationResult<'alphaSearch'>;
   }>,
 ) =>
   compose({
@@ -82,8 +77,7 @@ const makeLoadAccountPipeline = (
         name: 'test:next',
         request: { 'chatgpt.account': required<ChatGPTActiveAccount>() },
         response: {
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<ProtocolResponse<'alphaSearch'>, ProtocolOperationError<'alphaSearch'>>>(),
+          response: required<ProtocolOperationResult<'alphaSearch'>>(),
         },
         execute: async req => await onNext(req['chatgpt.account']),
       }),
@@ -114,8 +108,7 @@ describe('chatgptLoadAccountStage', () => {
     const pipeline = makeLoadAccountPipeline(async account => {
       observedAccount = account;
       return {
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: ok({ kind: 'text', text: 'ok' }),
+        response: operationOk({ status: 200, headers: [] }, { kind: 'text', text: 'ok' }),
       };
     });
 
@@ -130,7 +123,7 @@ describe('chatgptLoadAccountStage', () => {
       identity: { email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'plus' },
       account: activeAccount,
     });
-    expect(result.response.response).toEqual(ok({ kind: 'text', text: 'ok' }));
+    expect(result.response.response).toEqual(operationOk({ status: 200, headers: [] }, { kind: 'text', text: 'ok' }));
   });
 
   test('short-circuits pre-aborted callers before DB read', async () => {
@@ -149,7 +142,6 @@ describe('chatgptLoadAccountStage', () => {
 
     expect(repoStub.getById).not.toHaveBeenCalled();
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason }));
     expect(result.response.response).toEqual(err({ kind: 'aborted', reason }));
   });
 
@@ -165,9 +157,9 @@ describe('chatgptLoadAccountStage', () => {
     );
     expect(nextSpy).not.toHaveBeenCalled();
     expect(inactive.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(inactive.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
     expect(inactive.response.response).toEqual(err({
       kind: 'protocol',
+      head: { status: 503, headers: [] },
       error: {
         error: {
           type: 'chatgpt_upstream_unavailable',
@@ -186,9 +178,9 @@ describe('chatgptLoadAccountStage', () => {
       stubUpstreamServices({ repo: runtimeRepo }),
     );
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(expiredAccessOnly.response['outbound.http.head']).toEqual(ok({ status: 503, headers: [] }));
     expect(expiredAccessOnly.response.response).toEqual(err({
       kind: 'protocol',
+      head: { status: 503, headers: [] },
       error: {
         error: {
           type: 'chatgpt_upstream_unavailable',
@@ -206,6 +198,7 @@ describe('chatgptLoadAccountStage', () => {
     expect(nextSpy).not.toHaveBeenCalled();
     expect(missingAccessOnly.response.response).toEqual(err({
       kind: 'protocol',
+      head: { status: 503, headers: [] },
       error: {
         error: {
           type: 'chatgpt_upstream_unavailable',

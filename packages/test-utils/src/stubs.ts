@@ -1,3 +1,4 @@
+import { createInMemoryImageProcessor } from './platform.ts';
 import { directFetcher } from '@floway-dev/http';
 import type {
   UpstreamModel,
@@ -26,7 +27,7 @@ export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}):
 export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}): UpstreamServices => ({
   http: overrides.http ?? { fetcher: () => directFetcher },
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
-  ...(overrides.imageProcessor === undefined ? {} : { imageProcessor: overrides.imageProcessor }),
+  imageProcessor: overrides.imageProcessor ?? createInMemoryImageProcessor(),
 });
 
 export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({

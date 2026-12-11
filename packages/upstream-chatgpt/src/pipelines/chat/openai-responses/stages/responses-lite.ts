@@ -4,18 +4,15 @@ import {
 } from '../../../../responses-lite.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../space.ts';
 import {
-  carryResources,
   defineStep,
-  ok,
   required,
   transformStream,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
+  operationOk,
   PROTOCOL_OPS,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 // Symmetric Responses Lite membrane for `/codex/responses`: encodes top-level
@@ -34,10 +31,10 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
   },
   execute: async (req, scope) => {
@@ -55,7 +52,8 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
       return res;
     }
 
-    const projected = transformStream(scope, res.response.value, reader => (async function* () {
+    const { head, value } = res.response.value;
+    const projected = transformStream(scope, value, reader => (async function* () {
       try {
         for await (const item of projectMovedChatGPTResponsesFields(reader, encoded.movedFields)) {
           yield item;
@@ -68,7 +66,7 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(projected), projected),
+      response: operationOk(head, projected),
     };
   },
 });

@@ -425,16 +425,19 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
       { status: rateLimitError.status, headers: rateLimitError.headers },
       rateLimitError.body,
     );
-    expect(outcome['outbound.http.head'].ok).toBe(true);
-    if (outcome['outbound.http.head'].ok) {
-      expect(outcome['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(outcome['outbound.http.head'].value.headers, 'content-type')).toBe('application/json');
-      expect(getHeader(outcome['outbound.http.head'].value.headers, 'retry-after')).toBe('45');
-    }
     expect(outcome.response).toEqual({
       ok: false,
-      error: { kind: 'raw', body: jsonBody },
+      error: {
+        kind: 'raw',
+        head: { status: 429, headers: rateLimitError.headers },
+        body: jsonBody,
+      },
     });
+    expect(outcome.response.error.kind).toBe('raw');
+    if (outcome.response.error.kind === 'raw') {
+      expect(getHeader(outcome.response.error.head.headers, 'content-type')).toBe('application/json');
+      expect(getHeader(outcome.response.error.head.headers, 'retry-after')).toBe('45');
+    }
 
     const textBody = { kind: 'text' as const, text: 'slow down' };
     const directError = new OAuthTokenRateLimitError({
@@ -452,15 +455,18 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
       { status: directError.status, headers: directError.headers },
       directError.body,
     );
-    expect(direct['outbound.http.head'].ok).toBe(true);
-    if (direct['outbound.http.head'].ok) {
-      expect(direct['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(direct['outbound.http.head'].value.headers, 'retry-after')).toBe('12');
-    }
     expect(direct.response).toEqual({
       ok: false,
-      error: { kind: 'raw', body: textBody },
+      error: {
+        kind: 'raw',
+        head: { status: 429, headers: directError.headers },
+        body: textBody,
+      },
     });
+    expect(direct.response.error.kind).toBe('raw');
+    if (direct.response.error.kind === 'raw') {
+      expect(getHeader(direct.response.error.head.headers, 'retry-after')).toBe('12');
+    }
 
     const defaultError = new OAuthTokenRateLimitError({ message: 'Rate limited default' });
     expect(defaultError.status).toBe(429);
@@ -472,14 +478,13 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
       { status: defaultError.status, headers: defaultError.headers },
       defaultError.body,
     );
-    expect(defaults['outbound.http.head'].ok).toBe(true);
-    if (defaults['outbound.http.head'].ok) {
-      expect(defaults['outbound.http.head'].value.status).toBe(429);
-      expect(defaults['outbound.http.head'].value.headers).toEqual([]);
-    }
     expect(defaults.response).toEqual({
       ok: false,
-      error: { kind: 'raw', body: { kind: 'none' } },
+      error: {
+        kind: 'raw',
+        head: { status: 429, headers: [] },
+        body: { kind: 'none' },
+      },
     });
   });
 });

@@ -1,5 +1,6 @@
 import { filterResponseHeaders, renderOperationErrorResponse } from '../lib/errors.ts';
 import {
+  inboundHttpResponseValue,
   jsonHttpBody,
   jsonResponseHeaders,
   sseHttpBody,
@@ -10,28 +11,29 @@ import {
   wrapSseStream,
   type SseStreamHandlers,
 } from '../lib/sse-stream.ts';
-import type { GatewayServices } from '../space.ts';
+import type { GatewayServices, InboundHttpResponseValue } from '../space.ts';
 import {
   defineStep,
   isStream,
   required,
   service,
   type HttpHeaders,
-  type OptionalSlot,
-  type RequiredSlot,
+  type PickTypedSpec,
   type Result,
   type StageScope,
   type Stream,
+  type TypedKeySpec,
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody, SseWritableFrame } from '@floway-dev/protocols/common';
 import type {
+  AbortedFailure,
   HttpResponseBody,
   HttpResponseHead,
-  HttpTransportFailure,
   OperationError,
+  OperationOk,
   OperationStreamError,
   ProtocolOp,
-  ProtocolOperationError,
+  ProtocolOperationResult,
   ProtocolResponse,
 } from '@floway-dev/upstream';
 
@@ -41,45 +43,39 @@ export const encodeBufferedHttpStage = defineStep({
   name: ENCODE_BUFFERED_HTTP_STAGE_NAME,
   response: {
     needs: {
-      response: required<Result<BufferedHttpBody, OperationError<unknown>>>(),
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+      response: required<Result<OperationOk<BufferedHttpBody>, OperationError<unknown>>>(),
     },
-    consumes: ['response', 'outbound.http.head'],
+    consumes: ['response'],
     provides: {
-      'inbound.http.head': required<HttpResponseHead>(),
-      'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+      'inbound.http.response': required<InboundHttpResponseValue>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const { response, 'outbound.http.head': headResult, ...rest } = res;
+    const { response, ...rest } = res;
 
     if (!response.ok) {
-      const rendered = renderOperationErrorResponse(headResult, response.error, {
+      const rendered = renderOperationErrorResponse(response.error, {
         wrapNonJson: wrapNonJsonApiError,
       });
       return {
         ...rest,
-        'inbound.http.head': rendered.head,
-        'inbound.http.body': rendered.body,
+        'inbound.http.response': inboundHttpResponseValue(rendered.head, rendered.body),
       };
     }
 
-    if (!headResult.ok) {
-      throw new Error(`${ENCODE_BUFFERED_HTTP_STAGE_NAME}: successful response arrived without outbound.http.head`);
-    }
-
-    const upstreamHead = headResult.value;
-    const body = response.value;
+    const { head: upstreamHead, value: body } = response.value;
     return {
       ...rest,
-      'inbound.http.head': {
-        status: upstreamHead.status,
-        headers: body.kind === 'json'
-          ? jsonResponseHeaders(upstreamHead)
-          : filterResponseHeaders(upstreamHead.headers),
-      },
-      'inbound.http.body': body,
+      'inbound.http.response': inboundHttpResponseValue(
+        {
+          status: upstreamHead.status,
+          headers: body.kind === 'json'
+            ? jsonResponseHeaders(upstreamHead)
+            : filterResponseHeaders(upstreamHead.headers),
+        },
+        body,
+      ),
     };
   },
 });
@@ -95,69 +91,47 @@ export const createEncodeJsonHttpStage = (options?: {
     name: stageName,
     response: {
       needs: {
-        response: required<Result<unknown, OperationError<unknown>>>(),
-        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
       },
-      consumes: ['response', 'outbound.http.head'],
+      consumes: ['response'],
       provides: {
-        'inbound.http.head': required<HttpResponseHead>(),
-        'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+        'inbound.http.response': required<InboundHttpResponseValue>(),
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { response, 'outbound.http.head': headResult, ...rest } = res;
+      const { response, ...rest } = res;
 
       if (!response.ok) {
-        const rendered = renderOperationErrorResponse(headResult, response.error, { wrapNonJson });
+        const rendered = renderOperationErrorResponse(response.error, { wrapNonJson });
         return {
           ...rest,
-          'inbound.http.head': rendered.head,
-          'inbound.http.body': rendered.body,
+          'inbound.http.response': inboundHttpResponseValue(rendered.head, rendered.body),
         };
       }
 
-      if (!headResult.ok) {
-        throw new Error(`${stageName}: successful response arrived without outbound.http.head`);
-      }
-
-      const upstreamHead = headResult.value;
-      const value = response.value;
+      const { head: upstreamHead, value } = response.value;
       if (isStream(value)) {
         throw new Error(`${stageName}: expected scalar response`);
       }
 
       return {
         ...rest,
-        'inbound.http.head': {
-          status: upstreamHead.status,
-          headers: jsonResponseHeaders(upstreamHead),
-        },
-        'inbound.http.body': jsonHttpBody(value),
+        'inbound.http.response': inboundHttpResponseValue(
+          {
+            status: upstreamHead.status,
+            headers: jsonResponseHeaders(upstreamHead),
+          },
+          jsonHttpBody(value),
+        ),
       };
     },
   });
 };
 
-type ExtraRequestSlot = RequiredSlot<any> | OptionalSlot<any>;
-type ExtraRequestNeeds = { readonly [K: string]: ExtraRequestSlot };
-
-type ExtraSlotValue<Slot> =
-  Slot extends RequiredSlot<infer T>
-    ? T
-    : Slot extends OptionalSlot<infer T>
-      ? T
-      : never;
-
-type PickExtraRequest<Extra extends ExtraRequestNeeds> = {
-  readonly [K in keyof Extra as Extra[K] extends RequiredSlot<any> ? K : never]: ExtraSlotValue<Extra[K]>;
-} & {
-  readonly [K in keyof Extra as Extra[K] extends OptionalSlot<any> ? K : never]?: ExtraSlotValue<Extra[K]>;
-};
-
 export interface EncodedScalarHttpResponse {
   readonly headers: HttpHeaders;
-  readonly body: HttpResponseBody<SseWritableFrame>;
+  readonly body: HttpResponseBody<SseWritableFrame, AbortedFailure>;
 }
 
 export const jsonScalarEncoder = (
@@ -192,7 +166,7 @@ type ScalarOf<T> = Exclude<T, Stream<any, OperationStreamError>>;
 
 export const createEncodeStreamOrScalarHttpStage = <
   Op extends StreamOrScalarOp,
-  const ExtraNeeds extends ExtraRequestNeeds = Record<never, never>,
+  const ExtraNeeds extends TypedKeySpec = Record<never, never>,
   const ExtraConsumes extends readonly (keyof ExtraNeeds & string)[] = readonly [],
 >(
   _op: Op,
@@ -206,7 +180,7 @@ export const createEncodeStreamOrScalarHttpStage = <
       head: HttpResponseHead,
     ) => EncodedScalarHttpResponse;
     readonly createSseHandlers: (
-      request: PickExtraRequest<ExtraNeeds>,
+      request: PickTypedSpec<ExtraNeeds>,
       producer: StageScope<GatewayServices>,
     ) => SseStreamHandlers<StreamItemOf<ProtocolResponse<Op>>>;
   },
@@ -227,13 +201,11 @@ export const createEncodeStreamOrScalarHttpStage = <
     },
     response: {
       needs: {
-        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
-        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+        response: required<ProtocolOperationResult<Op>>(),
       },
-      consumes: ['response', 'outbound.http.head'],
+      consumes: ['response'],
       provides: {
-        'inbound.http.head': required<HttpResponseHead>(),
-        'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
+        'inbound.http.response': required<InboundHttpResponseValue>(),
       },
     },
     execute: async (req, scope) => {
@@ -251,47 +223,45 @@ export const createEncodeStreamOrScalarHttpStage = <
       }
 
       const res = await scope.next(nextReq as Parameters<typeof scope.next>[0]);
-      const { response, 'outbound.http.head': headResult, ...rest } = res;
+      const { response, ...rest } = res;
 
       if (!response.ok) {
-        const rendered = renderOperationErrorResponse(headResult, response.error, { wrapNonJson });
+        const rendered = renderOperationErrorResponse(response.error, { wrapNonJson });
         return {
           ...rest,
-          'inbound.http.head': rendered.head,
-          'inbound.http.body': rendered.body,
+          'inbound.http.response': inboundHttpResponseValue(rendered.head, rendered.body),
         };
       }
 
-      if (!headResult.ok) {
-        throw new Error(`${options.name}: successful response arrived without outbound.http.head`);
-      }
-
-      const upstreamHead = headResult.value;
-      const value = response.value;
+      const { head: upstreamHead, value } = response.value;
       if (!isStream(value)) {
         const scalar = options.encodeScalar(value as TScalar, upstreamHead);
         return {
           ...rest,
-          'inbound.http.head': {
-            status: upstreamHead.status,
-            headers: scalar.headers,
-          },
-          'inbound.http.body': scalar.body,
+          'inbound.http.response': inboundHttpResponseValue(
+            {
+              status: upstreamHead.status,
+              headers: scalar.headers,
+            },
+            scalar.body,
+          ),
         };
       }
 
       const sseStream = wrapSseStream(scope, value as Stream<TEvent, OperationStreamError>, producer =>
-        options.createSseHandlers(extraInput as PickExtraRequest<ExtraNeeds>, producer));
+        options.createSseHandlers(extraInput as PickTypedSpec<ExtraNeeds>, producer));
 
       // Server-Sent Events clients accept only HTTP 200 for `text/event-stream`.
       // https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
       return {
         ...rest,
-        'inbound.http.head': {
-          status: 200,
-          headers: sseResponseHeaders(upstreamHead),
-        },
-        'inbound.http.body': sseHttpBody(sseStream),
+        'inbound.http.response': inboundHttpResponseValue(
+          {
+            status: 200,
+            headers: sseResponseHeaders(upstreamHead),
+          },
+          sseHttpBody(sseStream),
+        ),
       };
     },
   });

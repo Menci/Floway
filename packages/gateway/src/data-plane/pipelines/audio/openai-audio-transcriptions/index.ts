@@ -10,6 +10,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  openaiPanicResponse,
   openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../../common/index.ts';
@@ -18,8 +19,8 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const SOURCE_API = '/audio/transcriptions';
 
-export const createOpenAIAudioTranscriptionsEntry = () =>
-  compile(compose({
+export const createOpenAIAudioTranscriptionsEntry = () => ({
+  entry: compile(compose({
     name: 'gateway:openai-audio-transcriptions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiAudioTranscriptions],
     request: INBOUND_HTTP_REQUEST,
@@ -45,4 +46,6 @@ export const createOpenAIAudioTranscriptionsEntry = () =>
         unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiAudioTranscriptions'),
       }),
     ],
-  }));
+  })),
+  panicResponse: openaiPanicResponse,
+});

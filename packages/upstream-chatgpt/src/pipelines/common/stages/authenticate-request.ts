@@ -37,8 +37,6 @@ import {
   isOAuthTokenRateLimitError,
   rawErrorResponse,
   transportErrorResponse,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type OAuthDetach,
   type OperationError,
   type OperationErrorResponse,
@@ -81,12 +79,10 @@ export const chatgptAuthenticateRequestStage = defineStep({
   response: {
     needs: {
       response: required<Result<unknown, OperationError<unknown>>>(),
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
   },
   shortCircuit: {
     response: required<Err<OperationError<OpenAIErrorBody>>>(),
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
   },
   execute: async (req, scope) => {
     const { 'chatgpt.account': activeAccount, ...nextReq } = req;
@@ -182,10 +178,8 @@ export const chatgptAuthenticateRequestStage = defineStep({
 
     if (
       firstRes.response.ok
-      || !firstRes['outbound.http.head'].ok
-      || firstRes['outbound.http.head'].value.status !== 401
-      || firstRes.response.error.kind === 'transport'
-      || firstRes.response.error.kind === 'aborted'
+      || (firstRes.response.error.kind !== 'protocol' && firstRes.response.error.kind !== 'raw')
+      || firstRes.response.error.head.status !== 401
     ) {
       return firstRes;
     }
@@ -264,9 +258,8 @@ export const chatgptAuthenticateRequestStage = defineStep({
 
     if (
       !retryRes.response.ok
-      && retryRes['outbound.http.head'].ok
-      && retryRes['outbound.http.head'].value.status === 401
       && (retryRes.response.error.kind === 'protocol' || retryRes.response.error.kind === 'raw')
+      && retryRes.response.error.head.status === 401
     ) {
       const retryErr = parseChatGPTUpstreamError(retryRes.response.error);
       if (retryErr.code === 'token_invalidated') {

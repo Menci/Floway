@@ -23,8 +23,6 @@ import {
   isOAuthTokenRateLimitError,
   rawErrorResponse,
   transportErrorResponse,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type OAuthDetach,
   type OperationError,
   type OperationErrorResponse,
@@ -52,12 +50,10 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
   response: {
     needs: {
       response: required<Result<unknown, OperationError<AnthropicErrorBody>>>(),
-      'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
     },
   },
   shortCircuit: {
     response: required<Err<OperationError<AnthropicErrorBody>>>(),
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
   },
   execute: async (req, scope) => {
     const { 'claudeCode.account': account, ...nextReq } = req;
@@ -127,9 +123,8 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
 
     if (
       !firstRes.response.ok
-      && firstRes['outbound.http.head'].ok
-      && firstRes['outbound.http.head'].value.status === 401
       && (firstRes.response.error.kind === 'protocol' || firstRes.response.error.kind === 'raw')
+      && firstRes.response.error.head.status === 401
       && lease.tokenKind === 'oauth'
       && !lease.freshlyMinted
     ) {

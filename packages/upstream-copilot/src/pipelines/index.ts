@@ -12,7 +12,8 @@ import { createCopilotBuildHttpRequestStage } from './common/stages/build-http-r
 import { copilotCaptureQuotaStage } from './common/stages/capture-quota.ts';
 import { createCopilotSelectVariantStage } from './common/stages/select-variant.ts';
 import { copilotAuthSpace } from './space.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, required } from '@floway-dev/pipeline';
+import type { DecisionTarget } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
@@ -23,6 +24,7 @@ import {
   sendHttpStage,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
+  UPSTREAM_DECISION_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type UpstreamPipelineMap,
@@ -118,20 +120,20 @@ export const copilotPipelines = {
   decision: compose({
     name: `copilot:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision, copilotAuthSpace],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_DECISION_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createCopilotSelectVariantStage('decision'),
       copilotAuthenticateRequestStage,
-      createCopilotBuildHttpRequestStage('decision', ({ model, payload }) => {
-        const target = model.decisionTarget;
-        if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
-        return {
-          path: target.path ?? DEFAULT_DECISION_PATHS[target.protocol],
+      createCopilotBuildHttpRequestStage(
+        'decision',
+        ({ model, payload, decisionTarget }) => ({
+          path: decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol],
           method: 'POST',
-          body: { kind: 'json', value: serializeDecisionRequest(target.protocol, model.upstreamModelId, payload) },
-        };
-      }),
+          body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+        }),
+        { needs: { decisionTarget: required<DecisionTarget>() } },
+      ),
       createDecodeProtocolResponseStage('decision'),
       copilotCaptureQuotaStage,
       readHttpResponseStage,

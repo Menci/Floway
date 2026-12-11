@@ -1,4 +1,7 @@
-import type { GatewayServices } from '../../../common/index.ts';
+import {
+  gatewayCoreResponseSlots,
+  type GatewayServices,
+} from '../../../common/index.ts';
 import {
   affinityCodecFor,
   affinityIdentity,
@@ -6,20 +9,16 @@ import {
 } from '../../common/index.ts';
 import { wrapOpenAIResponsesAffinityEgress } from '../lib/affinity.ts';
 import {
-  carryResources,
   defineStep,
-  ok,
   optional,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AliasRules } from '@floway-dev/protocols/common';
-import type {
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
-  UpstreamSnapshot,
+import {
+  operationOk,
+  type UpstreamModel,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const stampOpenAIResponsesAffinityEgressStage = defineStep({
@@ -33,12 +32,8 @@ export const stampOpenAIResponsesAffinityEgressStage = defineStep({
     },
   },
   response: {
-    needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-    },
-    provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
-    },
+    needs: gatewayCoreResponseSlots<'openaiResponses'>(),
+    provides: gatewayCoreResponseSlots<'openaiResponses'>(),
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
@@ -47,10 +42,11 @@ export const stampOpenAIResponsesAffinityEgressStage = defineStep({
       codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     };
-    const wrappedStream = wrapOpenAIResponsesAffinityEgress(scope, res.response.value, options);
+    const { head, value } = res.response.value;
+    const wrappedStream = wrapOpenAIResponsesAffinityEgress(scope, value, options);
     return {
       ...res,
-      response: carryResources(ok(wrappedStream), wrappedStream),
+      response: operationOk(head, wrappedStream),
     };
   },
 });

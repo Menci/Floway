@@ -16,10 +16,11 @@ import {
   makeTestUser,
   withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
-import { compose, defineTerminal, err, ok, optional, required } from '@floway-dev/pipeline';
+import { compose, defineTerminal, err, optional, required } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   OPTIONAL_FLAG_IDS,
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -93,7 +94,6 @@ const createMockEmbeddingsRegistration = (
       },
       response: {
         response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
-        'outbound.http.head': required<OperationResponse<'openaiEmbeddings'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async req => ({
@@ -124,7 +124,7 @@ const mountEmbeddingsApp = (
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
-  const entry = withUpstreamRegistrations(registrations, () => createOpenAIEmbeddingsEntry());
+  const embeddings = withUpstreamRegistrations(registrations, () => createOpenAIEmbeddingsEntry());
   const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -132,7 +132,7 @@ const mountEmbeddingsApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/v1/embeddings', c => servePipelineHttp(c, { entry }));
+  app.post('/v1/embeddings', c => servePipelineHttp(c, embeddings));
   return app;
 };
 
@@ -156,20 +156,22 @@ describe('pipelines/embeddings/openai-embeddings', () => {
     const plugin = createMockEmbeddingsRegistration(({ payload }) => {
       observedPayload = payload;
       return {
-        'outbound.http.head': ok({
-          status: 200,
-          headers: [
-            ['content-type', 'application/json; charset=utf-8'],
-            ['x-request-id', 'req_emb_1'],
-            ['set-cookie', 'secret=1'],
-          ],
-        }),
-        response: ok({
-          object: 'list',
-          model: 'text-embedding-3-small-raw',
-          data: [{ object: 'embedding', index: 0, embedding: [0.25, 0.75] }],
-          usage: { prompt_tokens: 12, total_tokens: 12 },
-        }),
+        response: operationOk(
+          {
+            status: 200,
+            headers: [
+              ['content-type', 'application/json; charset=utf-8'],
+              ['x-request-id', 'req_emb_1'],
+              ['set-cookie', 'secret=1'],
+            ],
+          },
+          {
+            object: 'list',
+            model: 'text-embedding-3-small-raw',
+            data: [{ object: 'embedding', index: 0, embedding: [0.25, 0.75] }],
+            usage: { prompt_tokens: 12, total_tokens: 12 },
+          },
+        ),
       };
     });
 
@@ -219,8 +221,10 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       endpoints: { openaiEmbeddings: {} },
     }));
     const noUsageApp = mountEmbeddingsApp(envNoUsage, [createMockEmbeddingsRegistration(() => ({
-      'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-      response: ok({ object: 'list', data: [] }),
+      response: operationOk(
+        { status: 200, headers: [['content-type', 'application/json']] },
+        { object: 'list', model: 'text-embedding-3-small-raw', data: [] },
+      ),
     }))], bgNoUsage);
     const noUsageRes = await noUsageApp.request('http://localhost/v1/embeddings', {
       method: 'POST',
@@ -297,13 +301,18 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       attempts.push(upstream.id);
       if (upstream.id === 'up_1') {
         return {
-          'outbound.http.head': ok({ status: 429, headers: [['retry-after', '5']] }),
-          response: err({ kind: 'raw', body: { kind: 'json', value: { error: { message: 'rate limited' } } } }),
+          response: err({
+            kind: 'raw',
+            head: { status: 429, headers: [['retry-after', '5']] },
+            body: { kind: 'json', value: { error: { message: 'rate limited' } } },
+          }),
         };
       }
       return {
-        'outbound.http.head': ok({ status: 200, headers: [['content-type', 'application/json']] }),
-        response: ok({ data: [], usage: { prompt_tokens: 4 } }),
+        response: operationOk(
+          { status: 200, headers: [['content-type', 'application/json']] },
+          { object: 'list', model: 'embed-2', data: [], usage: { prompt_tokens: 4, total_tokens: 4 } },
+        ),
       };
     });
 
@@ -322,12 +331,12 @@ describe('pipelines/embeddings/openai-embeddings', () => {
 
     // Exhausted non-JSON upstream error gets wrapped in JSON envelope preserving status & text.
     const htmlErrorPlugin = createMockEmbeddingsRegistration(() => ({
-      'outbound.http.head': ok({
-        status: 503,
-        headers: [['content-type', 'text/html'], ['x-upstream-trace', 'tr-503']],
-      }),
       response: err({
         kind: 'raw',
+        head: {
+          status: 503,
+          headers: [['content-type', 'text/html'], ['x-upstream-trace', 'tr-503']],
+        },
         body: { kind: 'text', text: '<html>Bad Gateway</html>' },
       }),
     }));
@@ -342,6 +351,25 @@ describe('pipelines/embeddings/openai-embeddings', () => {
     expect(errRes.headers.get('x-upstream-trace')).toBe('tr-503');
     expect(await errRes.json()).toEqual({
       error: { message: '<html>Bad Gateway</html>', type: 'api_error' },
+    });
+
+    // Unhandled upstream panic returns HTTP 502 with the OpenAI internal error envelope.
+    const panicApp = mountEmbeddingsApp(env, [createMockEmbeddingsRegistration(() => {
+      throw new Error('embeddings panic');
+    })], bg);
+    const panicRes = await panicApp.request('http://localhost/v1/embeddings', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'embed-shared', input: 'hi' }),
+    });
+    expect(panicRes.status).toBe(502);
+    expect(await panicRes.json()).toMatchObject({
+      error: {
+        type: 'internal_error',
+        message: 'embeddings panic',
+        provider_specific_fields: {
+          name: 'Error',
+        },
+      },
     });
     await Promise.all(bg);
   });

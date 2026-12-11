@@ -29,14 +29,15 @@ import {
   compose,
   createHostScope,
   defineTerminal,
-  ok,
   optional,
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
   OPTIONAL_FLAG_IDS,
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -137,7 +138,7 @@ const createStubBackend = (searchCalls: WebSearchBackendRequest[] = []): WebSear
 const createMockAlphaSearchRegistration = (
   handler: (input: {
     headers: HttpHeaders;
-    payload: Record<string, unknown>;
+    payload: OpenAIAlphaSearchPayload;
   }) => OperationResponse<'alphaSearch'>,
 ): UpstreamRegistration => {
   const pipeline = compose({
@@ -149,11 +150,10 @@ const createMockAlphaSearchRegistration = (
       name: 'mock:alphaSearch',
       request: {
         'inbound.http.headers': required<HttpHeaders>(),
-        payload: required<Record<string, unknown>>(),
+        payload: required<OpenAIAlphaSearchPayload>(),
       },
       response: {
         response: required<OperationResponse<'alphaSearch'>['response']>(),
-        'outbound.http.head': required<OperationResponse<'alphaSearch'>['outbound.http.head']>(),
         'outbound.http.dialStartedAt': optional<number>(),
       },
       execute: async req => ({
@@ -184,14 +184,14 @@ const mountAlphaSearchApp = (
   initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
-  const entry = withUpstreamRegistrations(registrations, () => createAlphaSearchEntry());
+  const alphaSearch = withUpstreamRegistrations(registrations, () => createAlphaSearchEntry());
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
     c.set('apiKey', apiKey);
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/alpha/search', c => servePipelineHttp(c, { entry }));
+  app.post('/alpha/search', c => servePipelineHttp(c, alphaSearch));
   return app;
 };
 
@@ -285,24 +285,26 @@ describe('pipelines/search/alpha-search', () => {
     await env.repo.webSearchConfig.save(PASSTHROUGH_CONFIG);
 
     let capturedHeaders: HttpHeaders | undefined;
-    let capturedPayload: Record<string, unknown> | undefined;
+    let capturedPayload: OpenAIAlphaSearchPayload | undefined;
     const registration = createMockAlphaSearchRegistration(({ headers, payload }) => {
       capturedHeaders = headers;
       capturedPayload = payload;
       return {
-        'outbound.http.head': ok({
-          status: 200,
-          headers: [
-            ['content-type', 'application/json'],
-            ['x-codex-trace', 'alpha-1'],
-            ['content-encoding', 'gzip'],
-            ['set-cookie', 'session=drop-me'],
-          ],
-        }),
-        response: ok({
-          kind: 'json',
-          value: { encrypted_output: 'opaque', output: 'passthrough result' },
-        }),
+        response: operationOk(
+          {
+            status: 200,
+            headers: [
+              ['content-type', 'application/json'],
+              ['x-codex-trace', 'alpha-1'],
+              ['content-encoding', 'gzip'],
+              ['set-cookie', 'session=drop-me'],
+            ],
+          },
+          {
+            kind: 'json',
+            value: { encrypted_output: 'opaque', output: 'passthrough result' },
+          },
+        ),
       };
     });
 
@@ -363,5 +365,26 @@ describe('pipelines/search/alpha-search', () => {
     expect(subRes.response.ok).toBe(true);
     expect(await env.repo.usage.listAll()).toHaveLength(0);
     expect(await env.repo.performance.listAll()).toHaveLength(0);
+
+    // Unhandled upstream panic returns HTTP 502 with the OpenAI internal error envelope.
+    const panicApp = mountAlphaSearchApp(env, [createMockAlphaSearchRegistration(() => {
+      throw new Error('alpha search panic');
+    })], bg);
+    const panicRes = await panicApp.request('http://localhost/alpha/search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ commands: { search_query: [{ q: 'Floway' }] } }),
+    });
+    expect(panicRes.status).toBe(502);
+    expect(await panicRes.json()).toMatchObject({
+      error: {
+        type: 'internal_error',
+        message: 'alpha search panic',
+        provider_specific_fields: {
+          name: 'Error',
+        },
+      },
+    });
+    await Promise.all(bg);
   });
 });

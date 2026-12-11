@@ -1,15 +1,12 @@
 import { restoreChatGPTResponsesOutput } from '../../../../responses-output.ts';
 import {
-  carryResources,
   defineStep,
-  ok,
   required,
   transformStream,
-  type Result,
 } from '@floway-dev/pipeline';
-import type {
-  ProtocolOperationError,
-  ProtocolResponse,
+import {
+  operationOk,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 // Reconstructs closed `output_item.done` items omitted from terminal Codex
@@ -18,17 +15,18 @@ export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
   name: 'chatgpt:openai-responses:restore-responses-output',
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const restored = transformStream(scope, res.response.value, reader => (async function* () {
+    const { head, value } = res.response.value;
+    const restored = transformStream(scope, value, reader => (async function* () {
       try {
         for await (const item of restoreChatGPTResponsesOutput(reader)) {
           yield item;
@@ -41,7 +39,7 @@ export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
 
     return {
       ...res,
-      response: carryResources(ok(restored), restored),
+      response: operationOk(head, restored),
     };
   },
 });

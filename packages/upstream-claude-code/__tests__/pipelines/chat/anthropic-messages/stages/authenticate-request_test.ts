@@ -8,14 +8,12 @@ import type {
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
   err,
   getHeader,
   isSecret,
-  ok,
   required,
   unwrapSecret,
   type HttpHeaders,
@@ -30,17 +28,15 @@ import {
 } from '@floway-dev/test-utils';
 import {
   OAuthRefreshTimeoutError,
+  operationOk,
   protocolOpSpaces,
   toUpstreamSnapshot,
   OPERATION_RESPONSE,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
+  type OperationStreamError,
+  type ProtocolOperationResult,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
-  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 const upstreamId = 'up_cc_auth';
@@ -86,8 +82,7 @@ const makeAuthPipeline = (
     req: { readonly 'outbound.http.headers': HttpHeaders },
     scope: StageScope<unknown>,
   ) => Promise<{
-    'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-    response: Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>;
+    response: ProtocolOperationResult<'anthropicMessages'>;
   }>,
 ) =>
   compose({
@@ -105,8 +100,7 @@ const makeAuthPipeline = (
         name: 'test:next',
         request: { 'outbound.http.headers': required<HttpHeaders>() },
         response: {
-          'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-          response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+          response: required<ProtocolOperationResult<'anthropicMessages'>>(),
         },
         execute: async (req, scope) => await next(req, scope),
       }),
@@ -159,8 +153,7 @@ describe('claudeCodeAuthenticateRequestStage', () => {
           () => (async function* () {})(),
         );
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: carryResources(ok(emptyStream), emptyStream),
+          response: operationOk({ status: 200, headers: [] }, emptyStream),
         };
       }),
       {
@@ -199,9 +192,9 @@ describe('claudeCodeAuthenticateRequestStage', () => {
 
         if (observedBearers.length === 1) {
           return {
-            'outbound.http.head': ok({ status: 401, headers: [['content-type', 'application/json']] as HttpHeaders }),
             response: err({
               kind: 'protocol' as const,
+              head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
               error: {
                 type: 'error' as const,
                 error: { type: 'authentication_error', message: 'expired' },
@@ -216,8 +209,10 @@ describe('claudeCodeAuthenticateRequestStage', () => {
           () => (async function* () {})(),
         );
         return {
-          'outbound.http.head': ok({ status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders }),
-          response: carryResources(ok(emptyStream), emptyStream),
+          response: operationOk(
+            { status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders },
+            emptyStream,
+          ),
         };
       }),
       {
@@ -230,9 +225,8 @@ describe('claudeCodeAuthenticateRequestStage', () => {
 
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_new']);
     expect(result.response.response.ok).toBe(true);
-    expect(result.response['outbound.http.head'].ok).toBe(true);
-    if (result.response['outbound.http.head'].ok) {
-      expect(result.response['outbound.http.head'].value.status).toBe(200);
+    if (result.response.response.ok) {
+      expect(result.response.response.value.head.status).toBe(200);
     }
     expect(currentState().accounts[0].accessToken?.token).toBe('at_new');
     expect(currentState().accounts[0].refreshToken).toBe('rt_v2');
@@ -253,9 +247,9 @@ describe('claudeCodeAuthenticateRequestStage', () => {
       type: 'error' as const,
       error: { type: 'authentication_error', message: 'token rejected' },
     };
+    const upstreamHead = { status: 401, headers: [['x-req', 'setup-401']] as HttpHeaders };
     const nextSpy = vi.fn(async () => ({
-      'outbound.http.head': ok({ status: 401, headers: [['x-req', 'setup-401']] as HttpHeaders }),
-      response: err({ kind: 'protocol' as const, error: upstreamBody }),
+      response: err({ kind: 'protocol' as const, head: upstreamHead, error: upstreamBody }),
     }));
 
     const result = await runPipeline(
@@ -273,12 +267,11 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     expect(saveStateSpy).not.toHaveBeenCalled();
     expect(currentState().accounts[0].state).toBe('active');
     expect(currentState().accounts[0].accessToken?.token).toBe('st_valid');
-    expect(result.response['outbound.http.head'].ok).toBe(true);
-    if (result.response['outbound.http.head'].ok) {
-      expect(result.response['outbound.http.head'].value.status).toBe(401);
-      expect(getHeader(result.response['outbound.http.head'].value.headers, 'x-req')).toBe('setup-401');
-    }
-    expect(result.response.response).toEqual(err({ kind: 'protocol', error: upstreamBody }));
+    expect(result.response.response).toEqual(err({
+      kind: 'protocol',
+      head: upstreamHead,
+      error: upstreamBody,
+    }));
   });
 
   test('freshly-minted OAuth token 401 surfaces verbatim', async () => {
@@ -291,9 +284,9 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
     const nextSpy = vi.fn(async () => ({
-      'outbound.http.head': ok({ status: 401, headers: [['x-req', '1']] as HttpHeaders }),
       response: err({
         kind: 'protocol' as const,
+        head: { status: 401, headers: [['x-req', '1']] as HttpHeaders },
         error: {
           type: 'error' as const,
           error: { type: 'authentication_error', message: 'still expired' },
@@ -313,11 +306,10 @@ describe('claudeCodeAuthenticateRequestStage', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(nextSpy).toHaveBeenCalledTimes(1);
-    expect(result.response['outbound.http.head'].ok).toBe(true);
-    if (result.response['outbound.http.head'].ok) {
-      expect(result.response['outbound.http.head'].value.status).toBe(401);
-    }
     expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok && result.response.response.error.kind === 'protocol') {
+      expect(result.response.response.error.head.status).toBe(401);
+    }
     expect(currentState().accounts[0].accessToken?.token).toBe('at_fresh');
   });
 
@@ -342,15 +334,15 @@ describe('claudeCodeAuthenticateRequestStage', () => {
 
     expect(nextSpy).not.toHaveBeenCalled();
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(result.response['outbound.http.head'].ok).toBe(true);
-    if (result.response['outbound.http.head'].ok) {
-      expect(result.response['outbound.http.head'].value.status).toBe(429);
-      expect(getHeader(result.response['outbound.http.head'].value.headers, 'retry-after')).toBe('55');
+    expect(result.response.response.ok).toBe(false);
+    if (!result.response.response.ok) {
+      expect(result.response.response.error.kind).toBe('raw');
+      if (result.response.response.error.kind === 'raw') {
+        expect(result.response.response.error.head.status).toBe(429);
+        expect(getHeader(result.response.response.error.head.headers, 'retry-after')).toBe('55');
+        expect(result.response.response.error.body).toEqual({ kind: 'json', value: raw429 });
+      }
     }
-    expect(result.response.response).toEqual(err({
-      kind: 'raw',
-      body: { kind: 'json', value: raw429 },
-    }));
     expect(currentState().accounts[0].state).toBe('active');
   });
 
@@ -380,7 +372,6 @@ describe('claudeCodeAuthenticateRequestStage', () => {
         signal: controller.signal,
         onResponse: res => {
           resolvedWhileRefreshInFlight = releaseFetch !== undefined;
-          expect(res['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
           expect(res.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
           releaseFetch?.(new Response(JSON.stringify({
             access_token: 'at_bg_completed',
@@ -393,7 +384,6 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     );
 
     expect(resolvedWhileRefreshInFlight).toBe(true);
-    expect(result.response['outbound.http.head']).toEqual(err({ kind: 'aborted', reason: abortReason }));
     expect(result.response.response).toEqual(err({ kind: 'aborted', reason: abortReason }));
     expect(result.background.every(entry => entry.status === 'fulfilled')).toBe(true);
   });
@@ -418,7 +408,6 @@ describe('claudeCodeAuthenticateRequestStage', () => {
     );
 
     expect(result.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(result.response['outbound.http.head']).toEqual(err({ kind: 'transport', error: timeoutErr }));
     expect(result.response.response).toEqual(err({ kind: 'transport', error: timeoutErr }));
   });
 });

@@ -4,14 +4,9 @@ import {
   defineStep,
   required,
   type Err,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  OperationError,
-} from '@floway-dev/upstream';
+import type { OperationError } from '@floway-dev/upstream';
 
 // Mounts strictly below `chatgptAuthenticateRequestStage` on image operations
 // so both the initial token lease and any post-401 refreshed or sibling lease
@@ -26,7 +21,6 @@ export const chatgptCheckImagePlanStage = defineStep({
   },
   shortCircuit: {
     response: required<Err<OperationError<OpenAIErrorBody>>>(),
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
   },
   execute: async (req, scope) => {
     const { 'chatgpt.planType': planType, ...nextReq } = req;

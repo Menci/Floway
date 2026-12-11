@@ -10,6 +10,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  openaiPanicResponse,
   openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../../common/index.ts';
@@ -62,8 +63,8 @@ const createAlphaSearchLocalBranch = () =>
 export const createAlphaSearchSubRequestEntry = () =>
   compile(createAlphaSearchPassthroughBranch());
 
-export const createAlphaSearchEntry = () =>
-  compile(compose({
+export const createAlphaSearchEntry = () => ({
+  entry: compile(compose({
     name: 'gateway:alpha-search',
     spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
     request: INBOUND_HTTP_REQUEST,
@@ -76,4 +77,6 @@ export const createAlphaSearchEntry = () =>
         local: createAlphaSearchLocalBranch(),
       }),
     ],
-  }));
+  })),
+  panicResponse: openaiPanicResponse,
+});

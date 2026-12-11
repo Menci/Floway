@@ -11,7 +11,6 @@ import {
   seedUpstreamModel,
 } from '../fixtures.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -36,6 +35,7 @@ import {
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   type FlagId,
   type OperationResponse,
@@ -87,7 +87,7 @@ const runCustomToolShim = async (args: {
     name: 'test:custom-tool-shim',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
     request: { model: required, payload: required },
-    response: { 'outbound.http.head': required, response: required },
+    response: { response: required },
     stages: [
       shimOpenAIResponsesCustomToolStage,
       defineTerminal({
@@ -97,7 +97,6 @@ const runCustomToolShim = async (args: {
           payload: required<CanonicalOpenAIResponsesPayload>(),
         },
         response: {
-          'outbound.http.head': required<OperationResponse<'openaiResponses'>['outbound.http.head']>(),
           response: required<OperationResponse<'openaiResponses'>['response']>(),
         },
         execute: async (req, scope) => {
@@ -111,8 +110,7 @@ const runCustomToolShim = async (args: {
               }
             })());
           return {
-            'outbound.http.head': ok({ status: 200, headers: [] }),
-            response: carryResources(ok(stream), stream),
+            response: operationOk({ status: 200, headers: [] }, stream),
           };
         },
       }),
@@ -136,15 +134,16 @@ const runCustomToolShim = async (args: {
     env.services,
     {
       onResponse: async (res, host) => {
-        if (res['outbound.http.head'].ok) {
-          status = res['outbound.http.head'].value.status;
-        }
         if (!res.response.ok) {
           const errVal = res.response.error;
+          if (errVal.kind === 'protocol' || errVal.kind === 'raw') {
+            status = errVal.head.status;
+          }
           errorBody = errVal.kind === 'protocol' ? errVal.error : errVal;
           return;
         }
-        for await (const item of host.open(res.response.value)) {
+        status = res.response.value.head.status;
+        for await (const item of host.open(res.response.value.value)) {
           if (item.ok) events.push(item.value);
         }
       },

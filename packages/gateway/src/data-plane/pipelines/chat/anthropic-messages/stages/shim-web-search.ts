@@ -13,20 +13,15 @@ import {
   type ActiveAnthropicMessagesWebSearchBackend,
 } from '../lib/web-search-shim.ts';
 import {
-  carryResources,
   defineStep,
-  ok,
   required,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
+import {
+  operationOk,
+  type ProtocolOperationResult,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
 
 // Rewrites native Anthropic `web_search_*` tools into ordinary client tool
@@ -49,15 +44,14 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
     },
   },
   shortCircuit: {
-    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    response: required<Result<ProtocolResponse<'anthropicMessages'>, ProtocolOperationError<'anthropicMessages'>>>(),
+    response: required<ProtocolOperationResult<'anthropicMessages'>>(),
   },
   execute: async (req, scope) => {
     const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model.endpoints);
@@ -99,15 +93,16 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
     });
     if (!res.response.ok) return res;
 
+    const { head, value } = res.response.value;
     const rewritten = rewriteAnthropicMessagesWebSearchStreamToNative(
       scope,
-      res.response.value,
+      value,
       prepared.state,
       activeBackend,
     );
     return {
       ...res,
-      response: carryResources(ok(rewritten), rewritten),
+      response: operationOk(head, rewritten),
     };
   },
 });

@@ -9,9 +9,9 @@ import type {
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
-import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -21,7 +21,6 @@ import {
   type makeTestUpstreamSnapshot,
 } from '../../common/test-fixtures.ts';
 import {
-  carryResources,
   compose,
   createHostScope,
   createStream,
@@ -43,6 +42,7 @@ import type {
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
 import {
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -121,7 +121,6 @@ const makeCompletionsRegistration = (
         },
         response: {
           response: required<OperationResponse<'openaiCompletions'>['response']>(),
-          'outbound.http.head': required<OperationResponse<'openaiCompletions'>['outbound.http.head']>(),
           'outbound.http.dialStartedAt': optional<number>(),
         },
         execute: async (req, scope) => await handler(req as never, scope),
@@ -154,7 +153,7 @@ const runHttpEntry = async (
 
   const res = await call;
   let bodyText: string;
-  const body = res['inbound.http.body'];
+  const { head, body } = res['inbound.http.response'];
   if (body.kind === 'sse') {
     const parts: string[] = [];
     for await (const item of host.open(body.stream)) {
@@ -169,8 +168,8 @@ const runHttpEntry = async (
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: res['inbound.http.head'].status,
-    headers: res['inbound.http.head'].headers,
+    status: head.status,
+    headers: head.headers,
     bodyText,
   };
 };
@@ -184,8 +183,7 @@ describe('chat/openai-completions flat pipeline', () => {
     ]);
 
     const registration = makeCompletionsRegistration(async () => ({
-      'outbound.http.head': ok({ status: 200, headers: [['x-cmpl', 'yes']] }),
-      response: ok({
+      response: operationOk({ status: 200, headers: [['x-cmpl', 'yes']] }, {
         id: 'cmpl_json_1',
         object: 'text_completion',
         created: 1,
@@ -273,8 +271,7 @@ describe('chat/openai-completions flat pipeline', () => {
         });
       })());
       return {
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: carryResources(ok(stream), stream),
+        response: operationOk({ status: 200, headers: [] }, stream),
       };
     });
 
@@ -335,8 +332,7 @@ describe('chat/openai-completions flat pipeline', () => {
     const registration = makeCompletionsRegistration(async (_req, scope) => {
       if (mode === 'json-bad-flag') {
         return {
-          'outbound.http.head': ok({ status: 200, headers: [] }),
-          response: ok({
+          response: operationOk({ status: 200, headers: [] }, {
             id: 'cmpl_bad',
             object: 'text_completion',
             created: 1,
@@ -372,8 +368,7 @@ describe('chat/openai-completions flat pipeline', () => {
         });
       })());
       return {
-        'outbound.http.head': ok({ status: 200, headers: [] }),
-        response: carryResources(ok(stream), stream),
+        response: operationOk({ status: 200, headers: [] }, stream),
       };
     });
 
@@ -410,7 +405,7 @@ describe('chat/openai-completions flat pipeline', () => {
     expect(nativeErr.bodyText).toContain('"vendor_failure"');
     expect(nativeErr.bodyText).not.toContain('data: [DONE]');
 
-    const panicResp = entries.panicResponse(new Error('completions panic'));
-    expect(panicResp['inbound.http.head'].status).toBe(502);
+    const panicResp = entries.panicResponse(new Error('completions panic'))['inbound.http.response'];
+    expect(panicResp.head.status).toBe(502);
   });
 });

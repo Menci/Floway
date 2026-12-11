@@ -3,7 +3,11 @@ import {
   webSocketMessageText,
   type GatewayWebSocketServices,
 } from '../../../../common/index.ts';
-import { createOpenAIResponsesResponseId } from '../../lib/items.ts';
+import {
+  createOpenAIResponsesResponseId,
+  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+} from '../../lib/items.ts';
 import {
   createOpenAIResponsesWebSocketSession,
   type OpenAIResponsesWebSocketSession,
@@ -27,6 +31,7 @@ export const createOpenAIResponsesWebSocketSessionStage = (
   turnPipeline: OpenAIResponsesWebSocketTurnPipeline,
 ) => createWebSocketSessionStage<GatewayWebSocketServices>({
   name: 'gateway:openai-responses-websocket:session',
+  headers: [[OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]],
   createSession: ctx => {
     const wsSession: OpenAIResponsesWebSocketSession = createOpenAIResponsesWebSocketSession();
     const terminalResponseIds = new Set<string>();

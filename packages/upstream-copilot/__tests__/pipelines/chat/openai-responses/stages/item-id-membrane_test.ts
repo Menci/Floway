@@ -6,7 +6,6 @@ import {
   copilotOpenAIResponsesItemIdMembraneStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/item-id-membrane.ts';
 import {
-  carryResources,
   compose,
   createStream,
   defineTerminal,
@@ -26,15 +25,13 @@ import {
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
+  operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
-  type HttpResponseHead,
-  type HttpTransportFailure,
-  type ProtocolOperationError,
-  type ProtocolResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 describe('Copilot OpenAI Responses item-id-membrane stages', () => {
@@ -55,8 +52,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
             payload: required<CanonicalOpenAIResponsesPayload>(),
           },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'openaiResponses'>, ProtocolOperationError<'openaiResponses'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
           execute: async (req, scope) => {
             downstreamPayload = req.payload;
@@ -68,8 +64,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
               });
             })());
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: carryResources(ok(stream), stream),
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
@@ -95,7 +90,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value)) {
+          for await (const item of host.open(res.response.value.value)) {
             if (item.ok) events.push(item.value);
           }
         },
@@ -136,19 +131,20 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
             payload: required<CanonicalOpenAIResponsesPayload>(),
           },
           response: {
-            'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            response: required<Result<ProtocolResponse<'openaiResponsesCompact'>, ProtocolOperationError<'openaiResponsesCompact'>>>(),
+            response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
           },
           execute: async req => {
             downstreamPayload = req.payload;
             return {
-              'outbound.http.head': ok({ status: 200, headers: [] }),
-              response: ok({
-                id: 'resp_cmp',
-                object: 'response.compaction' as const,
-                created_at: 1,
-                output: [{ type: 'compaction' as const, id: 'raw_cmp_new', encrypted_content: 'new-blob' }],
-              }),
+              response: operationOk(
+                { status: 200, headers: [] },
+                {
+                  id: 'resp_cmp',
+                  object: 'response.compaction' as const,
+                  created_at: 1,
+                  output: [{ type: 'compaction' as const, id: 'raw_cmp_new', encrypted_content: 'new-blob' }],
+                },
+              ),
             };
           },
         }),
@@ -177,7 +173,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
     expect(restored.encrypted_content).toBe('old-blob');
 
     if (!result.response.response.ok) throw new Error('expected ok compaction');
-    const out = result.response.response.value.output[0];
+    const out = result.response.response.value.value.output[0];
     if (!out || !isOpenAIResponsesCompactionItem(out) || typeof out.encrypted_content !== 'string') {
       throw new Error('expected compaction output');
     }

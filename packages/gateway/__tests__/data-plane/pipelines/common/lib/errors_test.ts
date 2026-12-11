@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  badGatewayProtocolResponse,
   filterResponseHeaders,
   protocolErrorResponse,
   renderOperationErrorResponse,
 } from '../../../../../src/data-plane/pipelines/common/lib/errors.ts';
-import { err, ok } from '@floway-dev/pipeline';
 import {
   encodeJsonBody,
   openaiErrorBody,
@@ -18,16 +18,19 @@ describe('common/errors', () => {
   it('renders raw JSON operation errors preserving raw numbers and normalizes headers', () => {
     const parsedJson = parseJSONWithRawNumbers('{"id": 9007199254740993, "error": { "message": "slow down" }}');
     const jsonRendered = renderOperationErrorResponse(
-      ok({
-        status: 429,
-        headers: [
-          ['content-type', 'application/json; charset=utf-8'],
-          ['retry-after', '30'],
-          ['set-cookie', 'session=secret'],
-          ['transfer-encoding', 'chunked'],
-        ],
-      }),
-      { kind: 'raw', body: { kind: 'json', value: parsedJson } },
+      {
+        kind: 'raw',
+        head: {
+          status: 429,
+          headers: [
+            ['content-type', 'application/json; charset=utf-8'],
+            ['retry-after', '30'],
+            ['set-cookie', 'session=secret'],
+            ['transfer-encoding', 'chunked'],
+          ],
+        },
+        body: { kind: 'json', value: parsedJson },
+      },
       { wrapNonJson: text => ({ error: { message: text } }) },
     );
 
@@ -41,11 +44,14 @@ describe('common/errors', () => {
     expect(jsonRendered.head.headers.some(([name]) => name.toLowerCase() === 'transfer-encoding')).toBe(false);
 
     const normalizedJson = renderOperationErrorResponse(
-      ok({
-        status: 400,
-        headers: [['content-type', 'text/plain']],
-      }),
-      { kind: 'raw', body: { kind: 'json', value: { error: { message: 'bad' } } } },
+      {
+        kind: 'raw',
+        head: {
+          status: 400,
+          headers: [['content-type', 'text/plain']],
+        },
+        body: { kind: 'json', value: { error: { message: 'bad' } } },
+      },
       { wrapNonJson: text => ({ error: { message: text } }) },
     );
     expect(normalizedJson.head.status).toBe(400);
@@ -64,8 +70,14 @@ describe('common/errors', () => {
     );
     expect(protocol.response.ok).toBe(false);
     if (protocol.response.ok) throw new Error('expected error response');
+    expect(protocol.response.error.kind).toBe('protocol');
+    if (protocol.response.error.kind === 'protocol') {
+      expect(protocol.response.error.head).toEqual({
+        status: 404,
+        headers: [['content-type', 'text/plain'], ['x-trace', 'p1']],
+      });
+    }
     const protocolRendered = renderOperationErrorResponse(
-      protocol['outbound.http.head'],
       protocol.response.error,
       { wrapNonJson: text => ({ error: { message: text } }) },
     );
@@ -81,12 +93,42 @@ describe('common/errors', () => {
       },
     });
 
+    const badGateway = badGatewayProtocolResponse(
+      { status: 200, headers: [['content-type', 'text/plain'], ['x-upstream', 'u1']] },
+      new Error('bad upstream payload'),
+    );
+    expect(Object.keys(badGateway)).toEqual(['response']);
+    expect(badGateway.response.ok).toBe(false);
+    if (badGateway.response.ok) throw new Error('expected bad gateway error response');
+    expect(badGateway.response.error.kind).toBe('protocol');
+    if (badGateway.response.error.kind === 'protocol') {
+      expect(badGateway.response.error.head).toEqual({
+        status: 502,
+        headers: [['content-type', 'text/plain'], ['x-upstream', 'u1']],
+      });
+    }
+    const badGatewayRendered = renderOperationErrorResponse(
+      badGateway.response.error,
+      { wrapNonJson: text => ({ error: { message: text } }) },
+    );
+    expect(badGatewayRendered.head).toEqual({
+      status: 502,
+      headers: [['x-upstream', 'u1'], ['content-type', 'application/json']],
+    });
+    expect(badGatewayRendered.body).toMatchObject({
+      kind: 'json',
+      value: { error: { message: expect.stringContaining('bad upstream payload') } },
+    });
+
     const htmlRendered = renderOperationErrorResponse(
-      ok({
-        status: 503,
-        headers: [['content-type', 'text/html'], ['x-trace', 'abc']],
-      }),
-      { kind: 'raw', body: { kind: 'text', text: '<html>Service Unavailable</html>' } },
+      {
+        kind: 'raw',
+        head: {
+          status: 503,
+          headers: [['content-type', 'text/html'], ['x-trace', 'abc']],
+        },
+        body: { kind: 'text', text: '<html>Service Unavailable</html>' },
+      },
       { wrapNonJson: (text, status) => ({ error: { type: 'upstream_error', status, message: text } }) },
     );
 
@@ -101,8 +143,11 @@ describe('common/errors', () => {
     });
 
     const emptyRendered = renderOperationErrorResponse(
-      ok({ status: 504, headers: [['x-gateway-hop', 'edge-1']] }),
-      { kind: 'raw', body: { kind: 'none' } },
+      {
+        kind: 'raw',
+        head: { status: 504, headers: [['x-gateway-hop', 'edge-1']] },
+        body: { kind: 'none' },
+      },
       {
         wrapNonJson: (text, status) => ({ error: { type: 'upstream_error', status, message: text || `HTTP ${status}` } }),
       },
@@ -119,7 +164,6 @@ describe('common/errors', () => {
     });
 
     expect(renderOperationErrorResponse(
-      err({ kind: 'aborted' }),
       { kind: 'aborted' },
       { wrapNonJson: text => ({ error: { message: text } }) },
     )).toEqual({
@@ -129,16 +173,14 @@ describe('common/errors', () => {
 
     const transportFailure = new Error('tcp reset');
     expect(() => renderOperationErrorResponse(
-      err({ kind: 'transport', error: transportFailure }),
       { kind: 'transport', error: transportFailure },
       { wrapNonJson: text => ({ error: { message: text } }) },
     )).toThrow(transportFailure);
 
     expect(() => renderOperationErrorResponse(
-      err({ kind: 'transport', error: transportFailure }),
-      { kind: 'protocol', error: { error: { message: 'missing head' } } },
+      { kind: 'transport', head: { status: 200, headers: [] }, error: transportFailure },
       { wrapNonJson: text => ({ error: { message: text } }) },
-    )).toThrow('without outbound.http.head');
+    )).toThrow(transportFailure);
   });
 
   it('filters blocked headers with optional content-type stripping', () => {

@@ -10,6 +10,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  openaiPanicResponse,
   openaiUnsupportedUpstreamError,
   runFailoverStage,
   usageEntryFromTokenUsage,
@@ -55,8 +56,8 @@ const createOpenAIImagesGenerationsCore = () =>
 export const createOpenAIImagesGenerationsSubRequestEntry = () =>
   compile(createOpenAIImagesGenerationsCore());
 
-export const createOpenAIImagesGenerationsEntry = () =>
-  compile(compose({
+export const createOpenAIImagesGenerationsEntry = () => ({
+  entry: compile(compose({
     name: 'gateway:openai-images-generations',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
     request: INBOUND_HTTP_REQUEST,
@@ -66,4 +67,6 @@ export const createOpenAIImagesGenerationsEntry = () =>
       encodeOpenAIImagesHttpStage,
       createOpenAIImagesGenerationsCore(),
     ],
-  }));
+  })),
+  panicResponse: openaiPanicResponse,
+});

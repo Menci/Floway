@@ -1,6 +1,5 @@
 import { stripClaudeDateSuffix } from '../../../../model-name.ts';
 import { memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
-import { ok, type Result } from '@floway-dev/pipeline';
 import { fitWithin, type ImageProcessor, type ImageSizeCalculator, type SizeCaps } from '@floway-dev/platform';
 import {
   PROMPT_TOO_LONG_MESSAGE,
@@ -16,8 +15,6 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import {
   formatBufferedBodySnippet,
-  type HttpResponseHead,
-  type HttpTransportFailure,
   type ProtocolOperationError,
 } from '@floway-dev/upstream';
 
@@ -139,7 +136,7 @@ const rewriteMessageImages = (
 export const compressAnthropicInlineImages = async (
   body: AnthropicMessagesPayload,
   upstreamModelId: string,
-  imageProcessor?: ImageProcessor,
+  imageProcessor: ImageProcessor,
 ): Promise<AnthropicMessagesPayload> => {
   const blocks = collectImageBlocks(body.messages);
   if (blocks.length === 0) return body;
@@ -412,22 +409,18 @@ const isAnthropicContextWindowError = (
 // `prompt is too long` envelope so Claude Code triggers auto-compaction, while
 // preserving upstream response headers verbatim (`encode-http` owns framing headers).
 export const rewriteAnthropicContextWindowError = (
-  head: Result<HttpResponseHead, HttpTransportFailure>,
   error: ProtocolOperationError<'anthropicMessages'>,
-): {
-  readonly head: Result<HttpResponseHead, HttpTransportFailure>;
-  readonly error: ProtocolOperationError<'anthropicMessages'>;
-} | null => {
-  if (!head.ok || !isAnthropicContextWindowError(error)) return null;
+): ProtocolOperationError<'anthropicMessages'> | null => {
+  if ((error.kind !== 'protocol' && error.kind !== 'raw') || !isAnthropicContextWindowError(error)) {
+    return null;
+  }
 
   return {
-    head: ok({ status: 400, headers: head.value.headers }),
+    kind: 'protocol',
+    head: { status: 400, headers: error.head.headers },
     error: {
-      kind: 'protocol',
-      error: {
-        type: 'error',
-        error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
-      },
+      type: 'error',
+      error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
     },
   };
 };

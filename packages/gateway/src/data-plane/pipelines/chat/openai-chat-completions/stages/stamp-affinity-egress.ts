@@ -6,7 +6,6 @@ import {
 } from '../../common/index.ts';
 import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
 import {
-  carryResources,
   defineStep,
   ok,
   optional,
@@ -25,12 +24,12 @@ import {
   type OpenAIChatCompletionsStreamEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import type {
-  UpstreamModel,
-  ProtocolOperationError,
-  ProtocolResponse,
-  UpstreamSnapshot,
-  OperationStreamError,
+import {
+  operationOk,
+  type OperationStreamError,
+  type ProtocolOperationResult,
+  type UpstreamModel,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 interface ChoiceState {
@@ -201,23 +200,24 @@ export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
     },
     provides: {
-      response: required<Result<ProtocolResponse<'openaiChatCompletions'>, ProtocolOperationError<'openaiChatCompletions'>>>(),
+      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, res.response.value, {
+    const { head, value } = res.response.value;
+    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, value, {
       codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {
       ...res,
-      response: carryResources(ok(wrapped), wrapped),
+      response: operationOk(head, wrapped),
     };
   },
 });

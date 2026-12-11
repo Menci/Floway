@@ -2,8 +2,6 @@ import { openaiCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAICompletionsHttpStage } from './stages/encode-http.ts';
 import { forceOpenAICompletionsStreamUsageStage } from './stages/force-stream-usage.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
-import { toInternalDebugError } from '../../../shared/internal-error.ts';
-import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -11,12 +9,12 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  jsonErrorHttpResponse,
+  openaiPanicResponse,
   openaiUnsupportedUpstreamError,
   protocolErrorResponse,
   runFailoverStage,
-  type InboundHttpResponse,
 } from '../../common/index.ts';
+import { openaiStreamUsageSpace } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
@@ -28,15 +26,12 @@ const openaiCompletionsGatewayError = (
 ): OperationErrorResponse<OpenAIErrorBody> =>
   protocolErrorResponse(status, { error: { message, type: 'invalid_request_error' } });
 
-const openaiCompletionsPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(502, openaiInternalErrorPayload(toInternalDebugError(error)));
-
 // OpenAI Completions is never a cross-protocol translation target, so its
 // pipeline dispatches directly to the upstream without target routing.
 export const createOpenAICompletionsEntries = () => ({
   generate: compile(compose({
     name: 'gateway:openai-completions',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions, openaiStreamUsageSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -62,5 +57,5 @@ export const createOpenAICompletionsEntries = () => ({
       }),
     ],
   })),
-  panicResponse: openaiCompletionsPanicResponse,
+  panicResponse: openaiPanicResponse,
 });
