@@ -1,21 +1,14 @@
-import type {
-  GatewayCoreOutput,
-  GatewayRequest,
-  GatewayServices,
-  UpstreamTranslationMeta,
-} from '../../common/space.ts';
+import type { DumpTargetApi } from '../../../../dump/types.ts';
+import { GATEWAY_TARGET_REQUEST } from '../../common/index.ts';
 import {
   defineSpace,
   optional,
   required,
-  type Pipeline,
-  type Space,
 } from '@floway-dev/pipeline';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import type {
   ProtocolOp,
   ProtocolOperationResult,
-  ProtocolOpMap,
 } from '@floway-dev/upstream';
 
 export type ChatTargetApi =
@@ -24,14 +17,22 @@ export type ChatTargetApi =
   | 'openaiResponses'
   | 'openaiChatCompletions';
 
+export interface UpstreamTranslationMeta {
+  readonly targetApi: DumpTargetApi;
+  readonly errorEnvelope?: {
+    readonly status: number;
+    readonly headers: ReadonlyArray<readonly [string, string]>;
+    readonly body: Uint8Array | null;
+  };
+}
+
 // Protocol-private streaming toggle shared by dual-mode chat pipelines so
 // `stream` stays out of global `GatewayRequest`.
-export const chatStreamSpace: Space<{ stream: boolean }, Record<never, never>> =
-  defineSpace<{ stream: boolean }, Record<never, never>>();
+export const chatStreamSpace = defineSpace<{ stream: boolean }, Record<never, never>>();
 
-// Protocol-private request metadata for `stream_options.include_usage`.
-export const openaiStreamUsageSpace: Space<{ includeUsage: boolean }, Record<never, never>> =
-  defineSpace<{ includeUsage: boolean }, Record<never, never>>();
+// Chat-private response metadata emitted by cross-protocol translation routes
+// and consumed by `applyChatTranslationDumpStage` above `runFailoverStage`.
+export const chatTranslationSpace = defineSpace<Record<never, never>, { upstreamTranslation: UpstreamTranslationMeta }>();
 
 // Build a picker from an ordered preference list of chat-target keys.
 // `canServe` filters candidates whose upstream wire cannot satisfy any
@@ -59,11 +60,8 @@ export const chatTargetPicker = <const T extends ChatTargetApi>(preference: read
 };
 
 export const CHAT_TARGET_REQUEST = {
-  'inbound.http.headers': required,
-  upstream: required,
-  model: required,
-  aliasRules: optional,
-  payload: required,
+  ...GATEWAY_TARGET_REQUEST,
+  candidate: required,
 } as const;
 
 export const CHAT_ANTHROPIC_TARGET_REQUEST = {
@@ -81,31 +79,3 @@ export const chatTranslatedResponseEdge = <
     upstreamTranslation: optional<UpstreamTranslationMeta>(),
   },
 });
-
-type ChatTargetOp =
-  | ChatTargetApi
-  | 'anthropicMessagesCountTokens'
-  | 'geminiGenerateContentCountTokens';
-
-type ChatTargetRequest<Op extends ChatTargetOp> =
-  Pick<GatewayRequest, 'inbound.http.headers' | 'upstream' | 'model'>
-  & { aliasRules?: GatewayRequest['aliasRules'] }
-  & ProtocolOpMap[Op]['request'];
-
-type ChatTargetPipeline<Op extends ChatTargetOp> = Pipeline<
-  ChatTargetRequest<Op>,
-  GatewayCoreOutput<Op>,
-  GatewayServices
->;
-
-export interface ChatTargetPipelines {
-  readonly anthropicMessages: ChatTargetPipeline<'anthropicMessages'>;
-  readonly geminiGenerateContent: ChatTargetPipeline<'geminiGenerateContent'>;
-  readonly openaiChatCompletions: ChatTargetPipeline<'openaiChatCompletions'>;
-  readonly openaiResponses: ChatTargetPipeline<'openaiResponses'>;
-}
-
-export interface ChatCountTokensTargetPipelines {
-  readonly anthropicMessages: ChatTargetPipeline<'anthropicMessagesCountTokens'>;
-  readonly geminiGenerateContent: ChatTargetPipeline<'geminiGenerateContentCountTokens'>;
-}

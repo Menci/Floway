@@ -14,7 +14,7 @@ export interface Err<out E> {
   readonly error: E;
 }
 
-export type Result<T, E> = Ok<T> | Err<E>;
+export type Result<T, E> = Ok<T> | ([E] extends [never] ? never : Err<E>);
 
 export const ok = <T>(value: T): Ok<T> => ({ ok: true, value });
 

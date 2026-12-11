@@ -22,10 +22,10 @@ import {
   createDecodeProtocolResponseStage,
   protocolOpSpaces,
   readHttpResponseStage,
+  requireDecisionTarget,
   sendHttpStage,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
-  UPSTREAM_DECISION_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type UpstreamPipelineMap,
@@ -121,16 +121,19 @@ export const copilotPipelines = {
   decision: compose({
     name: `copilot:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision, copilotAuthSpace],
-    request: UPSTREAM_DECISION_REQUEST,
+    request: UPSTREAM_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createCopilotSelectVariantStage('decision'),
       copilotAuthenticateRequestStage,
-      createCopilotBuildHttpRequestStage('decision', ({ model, payload, decisionTarget }) => ({
-        path: decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol],
-        method: 'POST',
-        body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
-      })),
+      createCopilotBuildHttpRequestStage('decision', ({ model, payload }) => {
+        const decisionTarget = requireDecisionTarget(model);
+        return {
+          path: decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol],
+          method: 'POST',
+          body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+        };
+      }),
       createDecodeProtocolResponseStage('decision'),
       copilotCaptureQuotaStage,
       readHttpResponseStage,

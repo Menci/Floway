@@ -21,8 +21,7 @@
 
 import { customIngressHeaderNameIssue, isCustomIngressHeaderValue } from './ingress-header-rules.ts';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
-import type { UpstreamModelConfig, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
-import { endpointsField, modelsField, validateUpstreamPath } from '@floway-dev/upstream';
+import { createSnapshotConfigReader, endpointsField, modelsField, validateUpstreamPath, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 // Logical endpoints the admin may override. Sub-paths (the messages
 // count-tokens endpoint, the responses compact endpoint) and the catalog
@@ -227,9 +226,4 @@ export const assertCustomUpstreamRecord = (record: UpstreamRecord): CustomUpstre
   return { ...record, kind: 'custom', config: parseCustomUpstreamConfig(record.config) };
 };
 
-export const parseCustomConfigFromSnapshot = (upstream: UpstreamSnapshot): CustomUpstreamConfig => {
-  if (upstream.kind !== 'custom') {
-    throw new Error(`Expected custom upstream record, got ${upstream.kind}`);
-  }
-  return parseCustomUpstreamConfig(upstream.config);
-};
+export const parseCustomConfigFromSnapshot = createSnapshotConfigReader('custom', parseCustomUpstreamConfig);

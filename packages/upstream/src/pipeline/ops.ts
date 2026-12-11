@@ -1,13 +1,21 @@
-import { rawError, type OperationError } from './error.ts';
-import { parseJsonObjectFromBufferedBody } from '../http/body.ts';
-import type { HttpResponseHead, HttpTransportFailure } from '../http/types.ts';
-import type { UpstreamModel } from '../model.ts';
-import type { UpstreamSnapshot } from '../record.ts';
+import { transportError, type OperationError } from './error.ts';
 import {
+  decodeJsonObjectFromBufferedBody,
+  formatBufferedBodySnippet,
+} from '../http/body.ts';
+import {
+  UpstreamContractError,
+  type HttpResponseHead,
+  type HttpTransportFailure,
+} from '../http/types.ts';
+import {
+  requireDecisionTarget,
+  requireRerankTarget,
+  type UpstreamModel,
+} from '../model.ts';
+import {
+  getHeader,
   ok,
-  required,
-  type PickTypedSpec,
-  type RequiredSlot,
   type Result,
   type Stream,
 } from '@floway-dev/pipeline';
@@ -25,10 +33,8 @@ import {
   splitInclusiveInputTokens,
   type BufferedHttpBody,
   type DecodedProtocolError,
-  type DecisionTarget,
   type OpenAIErrorBodyEx,
   type ProtocolStreamError,
-  type RerankTarget,
   type SseReadableFrame,
 } from '@floway-dev/protocols/common';
 import {
@@ -93,8 +99,7 @@ export type OperationStreamError = ProtocolStreamError<HttpTransportFailure>;
 
 // Canonical op descriptor table:
 // - `request` holds all op-specific request fields as equal siblings (`payload`
-//   has the same status as `anthropicBeta`, `decisionTarget`, `rerankTarget`),
-//   and every internal payload omits model selection so Gemini shares the exact
+//   has the same status as `anthropicBeta`), and every internal payload omits model selection so Gemini shares the exact
 //   same upstream contract as all other protocols between edge URL parsing and
 //   outbound URL formatting.
 // - `response` declares each op's protocol response directly (stream, scalar,
@@ -167,18 +172,12 @@ export interface ProtocolOpMap {
     readonly error: OpenAIErrorBodyEx;
   };
   readonly rerank: {
-    readonly request: {
-      payload: CanonicalRerankRequest;
-      rerankTarget: RerankTarget;
-    };
+    readonly request: { payload: CanonicalRerankRequest };
     readonly response: CanonicalRerankResponse;
     readonly error: RerankErrorBody;
   };
   readonly decision: {
-    readonly request: {
-      payload: CanonicalDecisionRequest;
-      decisionTarget: DecisionTarget;
-    };
+    readonly request: { payload: CanonicalDecisionRequest };
     readonly response: CanonicalDecisionResponse;
     readonly error: OpenAIErrorBodyEx | Record<string, unknown>;
   };
@@ -205,52 +204,20 @@ export type ProtocolStreamOp = {
 export type ProtocolError<Op extends ProtocolOp> = ProtocolOpMap[Op]['error'];
 export type ProtocolOperationError<Op extends ProtocolOp> = OperationError<ProtocolError<Op>>;
 
-export type ProtocolOpTargetNeeds<Op extends ProtocolOp> =
-  Op extends 'decision'
-    ? { readonly decisionTarget: RequiredSlot<DecisionTarget> }
-    : Op extends 'rerank'
-      ? { readonly rerankTarget: RequiredSlot<RerankTarget> }
-      : Record<never, never>;
-
-export const protocolOpTargetNeeds = <Op extends ProtocolOp>(
-  op: Op,
-): ProtocolOpTargetNeeds<Op> => (
-  op === 'decision'
-    ? { decisionTarget: required<DecisionTarget>() }
-    : op === 'rerank'
-      ? { rerankTarget: required<RerankTarget>() }
-      : {}
-) as ProtocolOpTargetNeeds<Op>;
-
-export type ProtocolOpRequestNeeds<Op extends ProtocolOp> = {
-  readonly upstream: RequiredSlot<UpstreamSnapshot>;
-  readonly model: RequiredSlot<UpstreamModel>;
-  readonly payload: RequiredSlot<ProtocolOpMap[Op]['request']['payload']>;
-} & ProtocolOpTargetNeeds<Op>;
-
-export const protocolOpRequestNeeds = <Op extends ProtocolOp>(
-  op: Op,
-): ProtocolOpRequestNeeds<Op> => ({
-  upstream: required<UpstreamSnapshot>(),
-  model: required<UpstreamModel>(),
-  payload: required<ProtocolOpMap[Op]['request']['payload']>(),
-  ...protocolOpTargetNeeds(op),
-});
-
-export type DecodeProtocolStepRequest<Op extends ProtocolOp> = {
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModel;
-  readonly payload: ProtocolOpMap[Op]['request']['payload'];
-} & Readonly<PickTypedSpec<ProtocolOpTargetNeeds<Op>>>;
-
 export interface DecodeProtocolStreamContext<Op extends ProtocolOp> {
-  readonly req: DecodeProtocolStepRequest<Op>;
+  readonly req: {
+    readonly model: UpstreamModel;
+    readonly payload: ProtocolOpMap[Op]['request']['payload'];
+  };
   readonly head: HttpResponseHead;
   readonly signal: AbortSignal;
 }
 
 export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
-  readonly req: DecodeProtocolStepRequest<Op>;
+  readonly req: {
+    readonly model: UpstreamModel;
+    readonly payload: ProtocolOpMap[Op]['request']['payload'];
+  };
   readonly head: HttpResponseHead;
 }
 
@@ -262,7 +229,7 @@ export type DecodeProtocolStreamFn<Op extends ProtocolOp> = (
 export type DecodeProtocolScalarFn<Op extends ProtocolOp> = (
   body: BufferedHttpBody,
   context: DecodeProtocolScalarContext<Op>,
-) => Result<ProtocolScalarResponse<Op>, ProtocolOperationError<Op>>;
+) => Result<ProtocolScalarResponse<Op>, OperationError<never>>;
 
 export type ProtocolOpSpec<Op extends ProtocolOp> = {
   readonly slug: string;
@@ -279,29 +246,42 @@ export type ProtocolOpSpec<Op extends ProtocolOp> = {
 const decodeJsonObject = <T>(
   body: BufferedHttpBody,
   { head }: { readonly head: HttpResponseHead },
-): Result<T, never> => ok(parseJsonObjectFromBufferedBody<T>(body, head));
+): Result<T, OperationError<never>> => {
+  const parsed = decodeJsonObjectFromBufferedBody<T>(body, head);
+  return parsed.ok ? parsed : transportError(parsed.error, head);
+};
 
 const passthroughBufferedBody = (body: BufferedHttpBody): Result<BufferedHttpBody, never> => ok(body);
 
-const badGatewayTextError = (
+const contractTransportError = (
   head: HttpResponseHead,
+  body: BufferedHttpBody,
   message: string,
-): Result<never, OperationError<never>> => rawError(
-  { status: 502, headers: head.headers },
-  { kind: 'text', text: message },
+  cause?: unknown,
+): Result<never, OperationError<never>> => transportError(
+  new UpstreamContractError(message, {
+    status: head.status,
+    contentType: getHeader(head.headers, 'content-type') ?? null,
+    bodySnippet: formatBufferedBodySnippet(body),
+    headers: head.headers,
+    ...(cause === undefined ? {} : { cause }),
+  }),
+  head,
 );
 
 const decodeDecisionScalar: DecodeProtocolScalarFn<'decision'> = (body, { req, head }) => {
+  const decisionTarget = requireDecisionTarget(req.model);
   if (body.kind !== 'json' || !isJsonObject(body.value)) {
-    return badGatewayTextError(
+    return contractTransportError(
       head,
+      body,
       body.kind !== 'json'
         ? 'Decision response body must be valid JSON'
         : 'Decision response body must be an object',
     );
   }
   try {
-    const parsed = parseDecisionResponse(req.decisionTarget.protocol, body.value);
+    const parsed = parseDecisionResponse(decisionTarget.protocol, body.value);
     if (parsed.usage.inputTokens !== undefined) {
       splitInclusiveInputTokens(
         parsed.usage.inputTokens,
@@ -311,18 +291,29 @@ const decodeDecisionScalar: DecodeProtocolScalarFn<'decision'> = (body, { req, h
     }
     return ok(parsed);
   } catch (error) {
-    return badGatewayTextError(head, error instanceof Error ? error.message : String(error));
+    return contractTransportError(
+      head,
+      body,
+      error instanceof Error ? error.message : String(error),
+      error,
+    );
   }
 };
 
 const decodeRerankScalar: DecodeProtocolScalarFn<'rerank'> = (body, { req, head }) => {
+  const rerankTarget = requireRerankTarget(req.model);
   if (body.kind !== 'json') {
-    return badGatewayTextError(head, 'Rerank response body must be valid JSON');
+    return contractTransportError(head, body, 'Rerank response body must be valid JSON');
   }
   try {
-    return ok(parseRerankResponse(req.rerankTarget.protocol, body.value));
+    return ok(parseRerankResponse(rerankTarget.protocol, body.value));
   } catch (error) {
-    return badGatewayTextError(head, error instanceof Error ? error.message : String(error));
+    return contractTransportError(
+      head,
+      body,
+      error instanceof Error ? error.message : String(error),
+      error,
+    );
   }
 };
 

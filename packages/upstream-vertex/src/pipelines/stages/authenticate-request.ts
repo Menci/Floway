@@ -22,6 +22,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   abortedError,
+  isUnauthorizedOperationResponse,
   rawError,
   transportError,
   type OperationError,
@@ -44,13 +45,6 @@ const attachAuthHeaders = (
   }
   return setHeader(nextHeaders, 'authorization', secret(`Bearer ${token}`));
 };
-
-const isRetryableUnauthorized = (
-  response: Result<OperationOk<unknown>, OperationError<unknown>>,
-): boolean =>
-  !response.ok
-  && (response.error.kind === 'protocol' || response.error.kind === 'raw')
-  && response.error.head.status === 401;
 
 const acquireLease = async (
   upstream: UpstreamSnapshot,
@@ -135,16 +129,19 @@ export const vertexAuthenticateRequestStage = defineStep({
     });
     const firstRes = await firstCall;
 
-    if (!isRetryableUnauthorized(firstRes.response)) {
+    if (!isUnauthorizedOperationResponse(firstRes.response)) {
       return firstRes;
     }
 
-    if (firstLease.freshlyMinted || scope.signal.aborted) {
+    if (firstLease.freshlyMinted) {
       await firstLease.invalidate();
       return firstRes;
     }
 
     scope.cancel(firstCall);
+    if (scope.signal.aborted) {
+      return { response: abortedError(scope.signal) };
+    }
     await firstLease.invalidate();
     if (scope.signal.aborted) {
       return { response: abortedError(scope.signal) };
@@ -158,7 +155,7 @@ export const vertexAuthenticateRequestStage = defineStep({
       ...req,
       'outbound.http.headers': attachAuthHeaders(req['outbound.http.headers'], config, credentials, retryLease.token),
     });
-    if (isRetryableUnauthorized(retryRes.response)) {
+    if (isUnauthorizedOperationResponse(retryRes.response)) {
       await retryLease.invalidate();
     }
     return retryRes;

@@ -6,14 +6,16 @@ import {
   makeTestCandidate,
   makeTestUpstreamModel,
   makeTestUpstreamRegistration,
+  withUpstreamHandlers,
   withUpstreamRegistrations,
 } from './test-fixtures.ts';
 import { protocolError } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
-import {
-  inboundHttpResponseValue,
-  openaiUnsupportedUpstreamError,
-} from '../../../../src/data-plane/pipelines/common/lib/http-response.ts';
+import { inboundHttpResponseValue } from '../../../../src/data-plane/pipelines/common/lib/http-response.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/data-plane/pipelines/common/lib/keepalive.ts';
+import {
+  openaiUnsupportedUpstreamError,
+  wrapNonJsonApiError,
+} from '../../../../src/data-plane/pipelines/common/lib/openai-errors.ts';
 import { wrapSseStream } from '../../../../src/data-plane/pipelines/common/lib/sse-stream.ts';
 import {
   GATEWAY_CORE_REQUEST,
@@ -24,10 +26,9 @@ import {
   type GatewayRequest,
   type GatewayServices,
   type InboundHttpResponse,
-  type UpstreamTranslationMeta,
 } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { createDispatchUpstreamStage } from '../../../../src/data-plane/pipelines/common/stages/dispatch-upstream.ts';
-import { createEncodeJsonHttpStage } from '../../../../src/data-plane/pipelines/common/stages/encode-scalar-http.ts';
+import { createEncodeJsonHttpStage } from '../../../../src/data-plane/pipelines/common/stages/encode-http.ts';
 import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/stages/resolve-candidates.ts';
 import { runFailoverStage } from '../../../../src/data-plane/pipelines/common/stages/run-failover.ts';
 import type { GatewayModelCandidate } from '../../../../src/data-plane/upstreams/resolution.ts';
@@ -194,33 +195,28 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(listProxiesSpy).not.toHaveBeenCalled();
   });
 
-  it('runFailover enforces earliest Retry-After, flattens upstream/model/aliasRules, and obeys the full Axis 3 failover/halt/abort matrix', async () => {
+  it('runFailover enforces earliest Retry-After, provides candidate/upstream/model, and obeys the full Axis 3 failover/halt/abort matrix', async () => {
     const c1 = makeTestCandidate({ upstream: { id: 'up_1' }, rules: { reasoning: { effort: 'high' } } });
     const c2 = makeTestCandidate({ upstream: { id: 'up_2' } });
     const c3 = makeTestCandidate({ upstream: { id: 'up_3' } });
 
     const space = defineSpace<
       GatewayRequest & ProtocolOpMap['openaiChatCompletions']['request'],
-      OperationResponse<'openaiChatCompletions'> & { upstreamTranslation: UpstreamTranslationMeta },
+      OperationResponse<'openaiChatCompletions'>,
       GatewayServices
     >();
 
-    const failoverChildResponseSpec = {
-      ...GATEWAY_CORE_RESPONSE,
-      upstreamTranslation: optional,
-    } as const;
-
-    // 1. All fail -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins
-    // and stamps dump.error('upstream') plus strictly the winning candidate's
-    // `upstreamTranslation` metadata.
-    const dumpTasks: Promise<unknown>[] = [];
+    // 1. All fail at upstream -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins
+    // and stamps dump.error('upstream', 'up_2').
     const baseEnv = createTestPipelineEnv();
+    await saveUpstreamForTest(baseEnv.repo.upstreams, customRecord('up_1'));
+    await saveUpstreamForTest(baseEnv.repo.upstreams, customRecord('up_2'));
+    await saveUpstreamForTest(baseEnv.repo.upstreams, customRecord('up_3'));
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
       { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       Date.now(),
-      p => { dumpTasks.push(p); },
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const envWithDump = createTestPipelineEnv({ repo: baseEnv.repo, dump });
@@ -231,14 +227,16 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2, c3] },
       services: envWithDump.services,
       allowShortCircuit: true,
-      next: async childReq => {
-        expect('candidate' in childReq).toBe(false);
-        observedRules.push(childReq.aliasRules);
+      next: async (childReq, childScope) => {
+        expect(childReq.candidate.upstream).toBe(childReq.upstream);
+        expect(childReq.candidate.model).toBe(childReq.model);
+        observedRules.push(childReq.candidate.rules);
+        childScope.services.dump?.markUpstreamAttemptError(childReq.upstream.id);
         if (childReq.upstream.id === 'up_1') {
           return {
             response: err({
@@ -246,14 +244,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
               head: { status: 429, headers: [['retry-after', '60']] satisfies HttpHeaders },
               body: { kind: 'json' as const, value: { id: 'c1' } },
             }),
-            upstreamTranslation: {
-              targetApi: 'anthropicMessages' as const,
-              errorEnvelope: {
-                status: 429,
-                headers: [['x-candidate', 'c1']] as const,
-                body: new TextEncoder().encode('{"from":"c1"}'),
-              },
-            },
           };
         }
         if (childReq.upstream.id === 'up_2') {
@@ -263,14 +253,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
               head: { status: 429, headers: [['retry-after', '5']] satisfies HttpHeaders },
               body: { kind: 'json' as const, value: { id: 'c2' } },
             }),
-            upstreamTranslation: {
-              targetApi: 'openaiResponses' as const,
-              errorEnvelope: {
-                status: 429,
-                headers: [['x-candidate', 'c2']] as const,
-                body: new TextEncoder().encode('{"from":"c2"}'),
-              },
-            },
           };
         }
         return {
@@ -283,7 +265,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       },
     });
     expect(observedRules).toEqual([{ reasoning: { effort: 'high' } }, undefined, undefined]);
-    expect('upstreamTranslation' in allFail.response).toBe(false);
     expect(allFail.response.response.ok).toBe(false);
     if (!allFail.response.response.ok && allFail.response.response.error.kind === 'raw') {
       expect(allFail.response.response.error.head).toEqual({ status: 429, headers: [['retry-after', '5']] });
@@ -292,20 +273,18 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       throw new Error('expected raw error winner');
     }
     await dump.writeCaptured({ status: 429, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
-    await Promise.allSettled(dumpTasks);
     expect(baseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'upstream' });
-    expect(baseEnv.dumpStubs.stored[0]?.record.meta.targetApi).toBe('openaiResponses');
-    expect(baseEnv.dumpStubs.stored[0]?.record.response.upstream?.headers).toEqual([['x-candidate', 'c2']]);
+    expect(baseEnv.dumpStubs.stored[0]?.record.meta.upstream?.id).toBe('up_2');
 
-    // 1b. Failed translated candidate followed by a native success keeps dump native and error-free.
-    const nativeWinTasks: Promise<unknown>[] = [];
+    // 1b. Failed candidate followed by a winning success stamps the winning upstream and leaves dump error-free.
     const nativeWinBaseEnv = createTestPipelineEnv();
+    await saveUpstreamForTest(nativeWinBaseEnv.repo.upstreams, customRecord('up_1'));
+    await saveUpstreamForTest(nativeWinBaseEnv.repo.upstreams, customRecord('up_2'));
     const nativeWinDump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
       { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       Date.now(),
-      p => { nativeWinTasks.push(p); },
       { repo: nativeWinBaseEnv.repo, dumpStore: nativeWinBaseEnv.bindings.dumpStore, dumpBroker: nativeWinBaseEnv.bindings.dumpBroker },
     );
     const nativeWinEnv = createTestPipelineEnv({ repo: nativeWinBaseEnv.repo, dump: nativeWinDump });
@@ -314,23 +293,20 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2] },
       services: nativeWinEnv.services,
       allowShortCircuit: true,
       next: async (childReq, childScope) => {
         if (childReq.upstream.id === 'up_1') {
+          childScope.services.dump?.markUpstreamAttemptError(childReq.upstream.id);
           return {
             response: err({
               kind: 'raw' as const,
               head: { status: 429, headers: [] },
               body: { kind: 'json' as const, value: { id: 'c1' } },
             }),
-            upstreamTranslation: {
-              targetApi: 'openaiResponses' as const,
-              errorEnvelope: { status: 429, headers: [], body: new TextEncoder().encode('{"from":"c1"}') },
-            },
           };
         }
         const stream = createStream(childScope, () => (async function* () {
@@ -349,20 +325,16 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       },
     });
     await nativeWinDump.writeCaptured({ status: 200, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
-    await Promise.allSettled(nativeWinTasks);
     expect(nativeWinBaseEnv.dumpStubs.stored[0]?.record.meta.error).toBeNull();
-    expect(nativeWinBaseEnv.dumpStubs.stored[0]?.record.meta.targetApi).toBeNull();
-    expect(nativeWinBaseEnv.dumpStubs.stored[0]?.record.response.upstream).toBeUndefined();
+    expect(nativeWinBaseEnv.dumpStubs.stored[0]?.record.meta.upstream?.id).toBe('up_2');
 
-    // 2. Protocol rejections inside failover also fail over and stamp 'upstream' on exhaustion.
-    const preDialDumpTasks: Promise<unknown>[] = [];
+    // 2. Gateway-stage protocol rejections below failover without markUpstreamAttemptError fail over and stamp 'gateway' on exhaustion.
     const preDialBaseEnv = createTestPipelineEnv();
     const preDialDump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
       { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       Date.now(),
-      p => { preDialDumpTasks.push(p); },
       { repo: preDialBaseEnv.repo, dumpStore: preDialBaseEnv.bindings.dumpStore, dumpBroker: preDialBaseEnv.bindings.dumpBroker },
     );
     const preDialEnv = createTestPipelineEnv({ repo: preDialBaseEnv.repo, dump: preDialDump });
@@ -371,8 +343,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2] },
       services: preDialEnv.services,
       allowShortCircuit: true,
@@ -391,8 +363,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       throw new Error('expected protocol error winner');
     }
     await preDialDump.writeCaptured({ status: 400, headers: [], rawCaptured: true, bytes: new Uint8Array(), payloadBytes: 0, streamError: null });
-    await Promise.allSettled(preDialDumpTasks);
-    expect(preDialBaseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'upstream' });
+    expect(preDialBaseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'gateway' });
 
     // 3. Pre-head transport fails over; wins when no Retry-After HTTP winner and rethrows original error on exhaustion.
     const env = createTestPipelineEnv();
@@ -402,8 +373,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2] },
       services: env.services,
       allowShortCircuit: true,
@@ -429,8 +400,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2] },
       services: env.services,
       allowShortCircuit: true,
@@ -466,8 +437,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2] },
       services: env.services,
       allowShortCircuit: true,
@@ -495,8 +466,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         stage: runFailoverStage,
         requestSpec: { candidates: required },
         responseSpec: GATEWAY_CORE_RESPONSE,
-        childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-        childResponseSpec: failoverChildResponseSpec,
+        childRequestSpec: { candidate: required, upstream: required, model: required },
+        childResponseSpec: GATEWAY_CORE_RESPONSE,
         request: { candidates: [c1, c2] },
         services: env.services,
         allowShortCircuit: true,
@@ -517,8 +488,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2] },
       services: env.services,
       signal: abortController.signal,
@@ -545,8 +516,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: { candidates: [c1, c2] },
       services: env.services,
       signal: preAbortedController.signal,
@@ -564,8 +535,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stage: runFailoverStage,
       requestSpec: { candidates: required, payload: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
-      childRequestSpec: { upstream: required, model: required, aliasRules: optional, payload: required },
-      childResponseSpec: failoverChildResponseSpec,
+      childRequestSpec: { candidate: required, upstream: required, model: required, payload: required },
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
       request: {
         candidates: [c1, c2, c3],
         payload: sharedPayload,
@@ -573,7 +544,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       services: env.services,
       allowShortCircuit: true,
       next: async (childReq, childScope) => {
-        expect('candidate' in childReq).toBe(false);
+        expect(childReq.candidate.upstream).toBe(childReq.upstream);
         expect(childReq.payload).toBe(sharedPayload);
         retryAttempted.push(childReq.upstream.id);
         if (childReq.upstream.id === 'up_1') {
@@ -603,6 +574,147 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     });
     expect(retryAttempted).toEqual(['up_1', 'up_2']);
     expect(drainedEvents).toBe(1);
+  });
+
+  it('runFailover attributes gateway-stage errors below failover to gateway and dispatch-upstream errors to upstream', async () => {
+    const c1 = makeTestCandidate({ upstream: { id: 'up_1', kind: 'custom' } });
+    const c2 = makeTestCandidate({ upstream: { id: 'up_2', kind: 'custom' } });
+
+    const runScenario = async (options: {
+      readonly candidates: readonly GatewayModelCandidate[];
+      readonly gatewayErrorStatusByUpstream?: Readonly<Record<string, number>>;
+      readonly dispatchErrorByUpstream?: Readonly<Record<string, { readonly status: number; readonly retryAfter?: string }>>;
+    }) => {
+      const baseEnv = createTestPipelineEnv();
+      await saveUpstreamForTest(baseEnv.repo.upstreams, customRecord('up_1'));
+      await saveUpstreamForTest(baseEnv.repo.upstreams, customRecord('up_2'));
+      const dump = new DumpAccumulator(
+        makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+        { method: 'POST', path: '/v1/embeddings', headers: [], bodyByteLength: 2, streamError: null },
+        new Uint8Array([123, 125]),
+        Date.now(),
+        { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
+      );
+      const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
+
+      const pipeline = compile(compose({
+        name: 'test:failover-error-attribution',
+        spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
+        request: {
+          candidates: required,
+          'inbound.http.headers': required,
+          payload: required,
+        },
+        response: OPERATION_RESPONSE,
+        stages: [
+          runFailoverStage,
+          defineStep({
+            name: 'test:gateway-gate',
+            request: {
+              needs: {
+                candidate: required<GatewayModelCandidate>(),
+                upstream: required<UpstreamSnapshot>(),
+              },
+              consumes: ['candidate'],
+            },
+            shortCircuit: {
+              response: required<OperationResponse<'openaiEmbeddings'>['response']>(),
+            },
+            execute: async (req, scope) => {
+              const { candidate: _c, ...rest } = req;
+              const gatewayStatus = options.gatewayErrorStatusByUpstream?.[req.upstream.id];
+              if (gatewayStatus !== undefined) {
+                return {
+                  response: protocolError(
+                    gatewayStatus,
+                    openaiErrorBody(`gateway rejected ${req.upstream.id}`, 'invalid_request_error'),
+                  ),
+                };
+              }
+              return await scope.next(rest);
+            },
+          }),
+          createDispatchUpstreamStage('openaiEmbeddings', {
+            unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiEmbeddings'),
+          }),
+        ],
+      }));
+
+      let resultStatus = 500;
+      await withUpstreamHandlers({
+        custom: {
+          openaiEmbeddings: async req => {
+            const cfg = options.dispatchErrorByUpstream?.[req.upstream.id] ?? { status: 503 };
+            return {
+              response: err({
+                kind: 'raw' as const,
+                head: {
+                  status: cfg.status,
+                  headers: cfg.retryAfter !== undefined ? [['retry-after', cfg.retryAfter]] : [],
+                },
+                body: { kind: 'json' as const, value: { upstream: req.upstream.id } },
+              }),
+            };
+          },
+        },
+      }, async () => {
+        const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+        const call = host.run(pipeline, {
+          candidates: options.candidates,
+          'inbound.http.headers': [],
+          payload: { input: 'hi' },
+        }, env.services);
+        const res = await call;
+        host.cancel(call);
+        host.close();
+        expect(res.response.ok).toBe(false);
+        if (!res.response.ok && res.response.error.kind !== 'aborted' && res.response.error.head !== undefined) {
+          resultStatus = res.response.error.head.status;
+        }
+      });
+
+      await dump.writeCaptured({
+        status: resultStatus,
+        headers: [],
+        rawCaptured: false,
+        bytes: new Uint8Array(),
+        payloadBytes: 0,
+        streamError: null,
+      });
+      return baseEnv.dumpStubs.stored[0]!.record.meta;
+    };
+
+    // Gateway stage returns 400 or 500 without reaching dispatch-upstream -> 'gateway'.
+    const gateway400 = await runScenario({ candidates: [c1], gatewayErrorStatusByUpstream: { up_1: 400 } });
+    expect(gateway400.error).toEqual({ kind: 'gateway' });
+    expect(gateway400.upstream).toBeNull();
+
+    const gateway500 = await runScenario({ candidates: [c1], gatewayErrorStatusByUpstream: { up_1: 500 } });
+    expect(gateway500.error).toEqual({ kind: 'gateway' });
+    expect(gateway500.upstream).toBeNull();
+
+    // dispatch-upstream returns an error -> 'upstream' attributed to that upstream.
+    const upstream503 = await runScenario({ candidates: [c1], dispatchErrorByUpstream: { up_1: { status: 503 } } });
+    expect(upstream503.error).toEqual({ kind: 'upstream' });
+    expect(upstream503.upstream?.id).toBe('up_1');
+
+    // Attempt 1 fails at dispatch-upstream (no Retry-After), Attempt 2 fails at gateway stage (wins as latest) -> 'gateway'.
+    const upstreamThenGateway = await runScenario({
+      candidates: [c1, c2],
+      dispatchErrorByUpstream: { up_1: { status: 503 } },
+      gatewayErrorStatusByUpstream: { up_2: 400 },
+    });
+    expect(upstreamThenGateway.error).toEqual({ kind: 'gateway' });
+    expect(upstreamThenGateway.upstream).toBeNull();
+
+    // Attempt 1 fails at dispatch-upstream with Retry-After (wins), Attempt 2 fails at gateway stage -> 'upstream' ('up_1').
+    const retryAfterUpstreamThenGateway = await runScenario({
+      candidates: [c1, c2],
+      dispatchErrorByUpstream: { up_1: { status: 429, retryAfter: '5' } },
+      gatewayErrorStatusByUpstream: { up_2: 400 },
+    });
+    expect(retryAfterUpstreamThenGateway.error).toEqual({ kind: 'upstream' });
+    expect(retryAfterUpstreamThenGateway.upstream?.id).toBe('up_1');
   });
 
   it('dispatchUpstream routes single-branch across anthropicBeta, openaiResponsesCompact, and empty targets', async () => {
@@ -711,7 +823,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }
     expect(res['outbound.http.dialStartedAt']).toBe(100);
 
-    // 2. Flat openaiResponsesCompact HTTP pipeline with encode-scalar-http.
+    // 2. Flat openaiResponsesCompact HTTP pipeline with encode-json-http.
     const compactHttp = withUpstreamRegistrations([mockRegistration], () => compose({
       name: 'test:compact-http',
       spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
@@ -737,7 +849,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             return await scope.next({ ...rest, modelId: 'gpt-5', payload: { input: [] } });
           },
         }),
-        createEncodeJsonHttpStage(),
+        createEncodeJsonHttpStage({ wrapNonJson: wrapNonJsonApiError }),
         defineStep({
           name: 'test:compact-inject',
           request: {
@@ -785,9 +897,13 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       value: { id: 'cmp_1', object: 'response.compaction', created_at: 1, output: [] },
     });
 
-    // 3. Empty registration map returns protocol 400 in-place.
-    const emptyPipeline = withUpstreamRegistrations([], () => compose({
-      name: 'test:empty-dispatch',
+    // 3. Empty upstreamRegistry fails loud at composition time; registered kinds lacking the op return protocol 400 in-place.
+    expect(() => withUpstreamRegistrations([], () => createDispatchUpstreamStage('openaiEmbeddings', {
+      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiEmbeddings'),
+    }))).toThrow('upstreamRegistry is empty when composing dispatch-upstream for "openaiEmbeddings"');
+
+    const unsupportedOpPipeline = withUpstreamRegistrations([mockRegistration], () => compose({
+      name: 'test:unsupported-op-dispatch',
       spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: OPERATION_RESPONSE,
@@ -796,7 +912,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       })],
     }));
     const emptyHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const emptyCall = emptyHost.run(compile(emptyPipeline), {
+    const emptyCall = emptyHost.run(compile(unsupportedOpPipeline), {
       'inbound.http.headers': [],
       upstream: candidate.upstream,
       model: candidate.model,

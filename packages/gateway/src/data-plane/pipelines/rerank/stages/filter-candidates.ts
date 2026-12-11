@@ -12,9 +12,10 @@ import {
   rerankRequestIncompatibility,
   type CanonicalRerankRequest,
 } from '@floway-dev/protocols/rerank';
-import type {
-  OperationOk,
-  ProtocolOperationError,
+import {
+  requireRerankTarget,
+  type OperationOk,
+  type ProtocolOperationError,
 } from '@floway-dev/upstream';
 
 export const createFilterRerankCandidatesStage = (sourceProtocol: RerankSourceProtocol) =>
@@ -37,10 +38,7 @@ export const createFilterRerankCandidatesStage = (sourceProtocol: RerankSourcePr
       const viable: GatewayModelCandidate[] = [];
       const reasons: string[] = [];
       for (const candidate of req.candidates) {
-        const target = candidate.model.rerankTarget;
-        if (target === undefined) {
-          throw new Error(`Rerank model ${candidate.model.id} has no outbound target`);
-        }
+        const target = requireRerankTarget(candidate.model);
         const reason = rerankRequestIncompatibility(target.protocol, req.payload);
         if (reason === null) {
           viable.push(candidate);

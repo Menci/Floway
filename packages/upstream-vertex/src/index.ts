@@ -8,7 +8,7 @@ export const vertexUpstreamRegistration: UpstreamRegistration = {
   defaultFlags: VERTEX_DEFAULT_FLAGS,
   pipelines: vertexPipelines,
   getModels: (record, { manualModels = [] }) => Promise.resolve(projectVertexModels(record, manualModels)),
-  runScheduledTask: async () => {},
+  projectManualModels: projectVertexModels,
 };
 
 upstreamRegistry.register(vertexUpstreamRegistration);

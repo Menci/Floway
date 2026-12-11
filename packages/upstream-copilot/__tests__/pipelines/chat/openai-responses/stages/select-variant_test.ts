@@ -4,11 +4,11 @@ import {
   copilotOpenAIResponsesCompactSelectVariantStage,
   copilotOpenAIResponsesSelectVariantStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/select-variant.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -60,7 +60,7 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
         model,
         payload: { input: [], service_tier: 'priority' },
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
     expect(downstreamModelId).toBe('gpt-5.6-sol-fast');
 
@@ -90,7 +90,7 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
         model,
         payload: { input: [] },
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
     expect(compactDownstreamModelId).toBe('gpt-5.6-sol');
   });

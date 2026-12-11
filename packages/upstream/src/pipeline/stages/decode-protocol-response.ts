@@ -3,6 +3,7 @@ import {
   UpstreamContractError,
   type HttpTransportFailure,
 } from '../../http/types.ts';
+import type { UpstreamModel } from '../../model.ts';
 import {
   operationErrorFromTransportFailure,
   operationOk,
@@ -13,12 +14,10 @@ import {
 import type { OutboundHttpFramedResponse } from '../http.ts';
 import {
   PROTOCOL_OPS,
-  protocolOpRequestNeeds,
   type DecodeProtocolScalarFn,
-  type DecodeProtocolStepRequest,
   type DecodeProtocolStreamFn,
   type ProtocolOp,
-  type ProtocolOpSpec,
+  type ProtocolOpMap,
   type ProtocolResponse,
   type ProtocolScalarResponse,
   type ProtocolStreamEvent,
@@ -47,7 +46,7 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
 ) => {
-  const spec = PROTOCOL_OPS[op] as ProtocolOpSpec<Op>;
+  const spec = PROTOCOL_OPS[op];
   const stageName = options?.name ?? `upstream:${spec.slug}:decode-protocol-response`;
   const streamDecoder = (options?.stream ?? spec.decodeStream) as DecodeProtocolStreamFn<Op> | undefined;
   const scalarDecoder = (options?.scalar ?? spec.decodeScalar) as DecodeProtocolScalarFn<Op> | undefined;
@@ -55,7 +54,10 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
   return defineStep({
     name: stageName,
     request: {
-      needs: protocolOpRequestNeeds(op),
+      needs: {
+        model: required<UpstreamModel>(),
+        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
+      },
     },
     response: {
       needs: {
@@ -67,7 +69,7 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
       },
     },
     execute: async (req, scope) => {
-      const res = await scope.next(req as Parameters<typeof scope.next>[0]);
+      const res = await scope.next(req);
       const { 'outbound.http.framed': framedResult, ...rest } = res;
 
       if (!framedResult.ok) {
@@ -105,20 +107,25 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
 
       const { head, body } = framed;
       const contentType = getHeader(head.headers, 'content-type') ?? null;
-      const stepReq = req as unknown as DecodeProtocolStepRequest<Op>;
 
       if (body.kind === 'sse') {
         if (streamDecoder === undefined) {
-          scope.open(body.stream).discard();
-          throw new UpstreamContractError(
-            `Upstream returned ${head.status} text/event-stream for non-streaming operation`,
-            { status: head.status, contentType, bodySnippet: '<event-stream>', headers: head.headers },
-          );
+          scope.discard(body.stream);
+          return {
+            ...rest,
+            response: transportError(
+              new UpstreamContractError(
+                `Upstream returned ${head.status} text/event-stream for scalar operation "${op}"`,
+                { status: head.status, contentType, bodySnippet: '<event-stream>', headers: head.headers },
+              ),
+              head,
+            ),
+          };
         }
 
         const stream = transformStream(scope, body.stream, (reader, producer) => (async function* () {
           try {
-            for await (const item of streamDecoder(reader, { req: stepReq, head, signal: producer.signal })) {
+            for await (const item of streamDecoder(reader, { req, head, signal: producer.signal })) {
               yield item;
               if (!item.ok) return;
             }
@@ -152,13 +159,19 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
 
       if (scalarDecoder === undefined) {
         const snippet = formatBufferedBodySnippet(body);
-        throw new UpstreamContractError(
-          `Upstream returned ${head.status} with content-type "${contentType ?? 'unknown'}" instead of text/event-stream. Body: ${snippet}`,
-          { status: head.status, contentType, bodySnippet: snippet, headers: head.headers },
-        );
+        return {
+          ...rest,
+          response: transportError(
+            new UpstreamContractError(
+              `Upstream returned ${head.status} with content-type "${contentType ?? 'unknown'}" instead of text/event-stream for streaming operation "${op}". Body: ${snippet}`,
+              { status: head.status, contentType, bodySnippet: snippet, headers: head.headers },
+            ),
+            head,
+          ),
+        };
       }
 
-      const decoded = scalarDecoder(body, { req: stepReq, head });
+      const decoded = scalarDecoder(body, { req, head });
       if (!decoded.ok) {
         return {
           ...rest,

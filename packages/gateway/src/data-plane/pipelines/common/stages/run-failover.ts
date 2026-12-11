@@ -1,18 +1,15 @@
 import parseHttpDate from 'http-dates';
 
-import type { DumpAccumulator } from '../../../../dump/accumulator.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
-import type { GatewayServices, UpstreamTranslationMeta } from '../space.ts';
+import type { GatewayServices } from '../space.ts';
 import {
   defineStep,
   err,
   getHeader,
-  optional,
   required,
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   abortedError,
   type HttpResponseHead,
@@ -43,54 +40,41 @@ const retryTimeForHead = (head: HttpResponseHead): number | null => {
   }
 };
 
-const applyDumpTranslation = (
-  dump: DumpAccumulator | null,
-  translation: UpstreamTranslationMeta | undefined,
-): void => {
-  if (dump === null || translation === undefined) return;
-  dump.setUpstreamTargetApi(translation.targetApi);
-  if (translation.errorEnvelope !== undefined) {
-    dump.upstreamApiError(translation.errorEnvelope);
-  }
-};
-
 const RUN_FAILOVER_STAGE_NAME = 'gateway:run-failover';
 
-// Owns upstream candidate selection and exhaustion. Dump error attribution
-// follows pipeline boundary position: stages upstream of `run-failover` stamp
-// `'gateway'`, and exhausted attempts inside `run-failover` stamp `'upstream'`
-// with the winning candidate's `upstream.id`. Per-attempt `upstreamTranslation`
-// metadata is consumed here and stamped onto the dump collector strictly for
-// the winning candidate.
+// Owns upstream candidate selection and exhaustion. Each attempt tracks
+// whether an upstream dispatch failure occurred so winning exhausted errors
+// are attributed to `'upstream'` only when the attempt actually failed at
+// `dispatch-upstream`, and `'gateway'` when a gateway-owned stage below
+// `run-failover` rejected the request locally.
 export const runFailoverStage = defineStep({
   name: RUN_FAILOVER_STAGE_NAME,
   services: service<GatewayServices>(),
   request: {
     needs: { candidates: required<readonly GatewayModelCandidate[]>() },
     provides: {
+      candidate: required<GatewayModelCandidate>(),
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      aliasRules: optional<AliasRules>(),
     },
     consumes: ['candidates'],
   },
   response: {
     needs: {
       response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
-      upstreamTranslation: optional<UpstreamTranslationMeta>(),
     },
-    consumes: ['upstreamTranslation'],
   },
   shortCircuit: {
     response: required<Result<never, OperationError<never>>>(),
   },
   execute: async (req, scope) => {
     const { candidates, ...rest } = req;
+    const dump = scope.services.dump;
     type AttemptOutput = Awaited<ReturnType<typeof scope.next>>;
     let selected: {
       readonly call: Promise<AttemptOutput>;
       readonly res: AttemptOutput;
-      readonly candidate: GatewayModelCandidate;
+      readonly upstreamErrorId: string | null;
     } | null = null;
     let earliestRetryTime: number | null = null;
 
@@ -106,13 +90,15 @@ export const runFailoverStage = defineStep({
           };
         }
 
+        dump?.beginFailoverAttempt();
         const call = scope.next({
           ...rest,
+          candidate,
           upstream: candidate.upstream,
           model: candidate.model,
-          ...(candidate.rules !== undefined ? { aliasRules: candidate.rules } : {}),
         });
         const res = await call;
+        const upstreamErrorId = dump?.consumeFailoverAttemptUpstreamError() ?? null;
 
         // Any ok response ends candidate selection immediately.
         if (res.response.ok) {
@@ -120,10 +106,8 @@ export const runFailoverStage = defineStep({
             scope.cancel(selected.call);
             selected = null;
           }
-          const { upstreamTranslation, ...publicRes } = res;
-          applyDumpTranslation(scope.services.dump, upstreamTranslation);
-          scope.services.dump?.setUpstream(candidate.upstream.id);
-          return publicRes;
+          dump?.setUpstream(candidate.upstream.id);
+          return res;
         }
 
         const error = res.response.error;
@@ -163,7 +147,7 @@ export const runFailoverStage = defineStep({
         selected = {
           call,
           res,
-          candidate,
+          upstreamErrorId,
         };
         earliestRetryTime = time;
       }
@@ -180,12 +164,14 @@ export const runFailoverStage = defineStep({
         throw winner.res.response.error.error;
       }
 
-      const { upstreamTranslation, ...publicRes } = winner.res;
-      applyDumpTranslation(scope.services.dump, upstreamTranslation);
-      if (!publicRes.response.ok) {
-        scope.services.dump?.error('upstream', winner.candidate.upstream.id);
+      if (!winner.res.response.ok) {
+        if (winner.upstreamErrorId !== null) {
+          dump?.error('upstream', winner.upstreamErrorId);
+        } else {
+          dump?.error('gateway');
+        }
       }
-      return publicRes;
+      return winner.res;
     } catch (error) {
       if (selected !== null) {
         scope.cancel(selected.call);

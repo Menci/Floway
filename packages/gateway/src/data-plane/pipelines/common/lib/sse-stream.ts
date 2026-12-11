@@ -4,7 +4,6 @@ import {
   operationStreamErrorToError,
 } from './errors.ts';
 import { waitForStreamStepOrKeepAlive } from './keepalive.ts';
-import { openaiInternalErrorPayload } from '../../../shared/internal-error.ts';
 import type { GatewayServices } from '../space.ts';
 import {
   err,
@@ -14,26 +13,11 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import {
-  eventFrame,
-  sseFrame,
-  type SseWritableFrame,
-} from '@floway-dev/protocols/common';
+import type { SseWritableFrame } from '@floway-dev/protocols/common';
 import type {
   AbortedFailure,
   OperationStreamError,
 } from '@floway-dev/upstream';
-
-// The OpenAI SDK throws on a top-level error object, including in unnamed SSE data.
-// https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/core/streaming.ts#L56-L73
-export const encodeOpenAISseFailure = (
-  error: unknown,
-  dump: GatewayServices['dump'],
-): SseWritableFrame => {
-  const payload = openaiInternalErrorPayload(error);
-  dump?.frame(eventFrame(payload));
-  return sseFrame(JSON.stringify(payload));
-};
 
 export interface SseStreamHandlers<TEvent> {
   readonly keepAliveFrame: SseWritableFrame;
@@ -111,10 +95,7 @@ export const wrapSseStream = <TEvent>(
               for (const frame of handlers.onStreamError(streamError, producer)) {
                 yield ok(frame);
               }
-              // Read to native `{ done: true }` so target metering and performance
-              // settle synchronously before host teardown aborts the call scope.
-              while (!(await reader.next()).done) { /* drain terminal tail */ }
-              reachedNativeDone = true;
+              reader.discard();
               return;
             }
 

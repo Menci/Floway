@@ -1,4 +1,5 @@
 import { stripFlowayAuthHeaders, webHeaderPairs } from './http.ts';
+import { createOnDemandFetcherFactory } from '../../dial/per-request.ts';
 import { DumpAccumulator } from '../../dump/accumulator.ts';
 import {
   apiKeyFromContext,
@@ -25,6 +26,7 @@ import {
   type InboundWebSocketResponse,
   type WebSocketMessage,
 } from '../pipelines/common/index.ts';
+import { createLocalWebSearchService } from '../tools/web-search/service.ts';
 import {
   createHostScope,
   createStream,
@@ -35,18 +37,6 @@ import {
   type Result,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import type { BackgroundScheduler } from '@floway-dev/platform';
-
-interface WorkerWebSocket extends WebSocket {
-  accept(): void;
-}
-
-declare const WebSocketPair: {
-  new(): {
-    0: WorkerWebSocket;
-    1: WorkerWebSocket;
-  };
-};
 
 const rawDataToWebSocketMessage = (data: unknown): WebSocketMessage => {
   if (typeof data === 'string') return wsTextMessage(data);
@@ -74,6 +64,11 @@ export const servePipelineWebSocket = async (
     return Response.json({ error: 'Expected Upgrade: websocket' }, { status: 426 });
   }
 
+  const upgradeResolver = webSocketUpgradeResolver();
+  if (upgradeResolver === null) {
+    throw new Error('WebSocket upgrade resolver not initialized');
+  }
+
   const authenticatedRawKey = apiKeyFromContext(c).key;
   const bindings = gatewayRuntimeBindingsFromContext(c);
   const runtimeLocation = getRuntimeLocation(c.req.raw);
@@ -82,33 +77,43 @@ export const servePipelineWebSocket = async (
   const upgradeUrl = c.req.url;
   const upgradePath = c.req.path;
 
-  // Connection-scoped BackgroundScheduler registered once while the 101 fetch
-  // handler is active so Cloudflare Workers waitUntil survives after upgrade.
-  const pendingWork = new Set<Promise<unknown>>();
-  let sessionClosedResolve!: () => void;
-  const sessionClosed = new Promise<void>(resolve => { sessionClosedResolve = resolve; });
-  const sessionScheduler: BackgroundScheduler = promise => {
-    const tracked: Promise<unknown> = Promise.resolve(promise)
-      .catch(error => console.error('[ws-background]', error))
-      .finally(() => { pendingWork.delete(tracked); });
-    pendingWork.add(tracked);
-  };
-  const rootWaitUntil = backgroundSchedulerFromContext(c);
-  rootWaitUntil((async () => {
-    await sessionClosed;
-    while (pendingWork.size > 0) {
-      await Promise.allSettled([...pendingWork]);
-    }
-  })());
-
   const connectionAbortController = new AbortController();
   const inboundChannel = createAsyncMessageQueue<WebSocketMessage>();
   let closed = false;
+  let serverCloseCode = 1000;
+  let serverCloseReason: string | undefined;
   let activeSocket: WebSocketSocket | null = null;
   let resolveSocketReady: ((socket: WebSocketSocket | null) => void) | null = null;
   const socketReady = new Promise<WebSocketSocket | null>(resolve => {
     resolveSocketReady = resolve;
   });
+
+  // Cache stateless/memoized connection-scoped helpers across turns on the
+  // same WebSocket connection so proxy catalog and web-search backend lookups
+  // are shared rather than repeated on every turn.
+  const connectionProxyCatalog = createOnDemandFetcherFactory({
+    repo: bindings.repo,
+    runtimeLocation,
+  }).sharedProxyCatalog;
+  const connectionLocalWebSearch = createLocalWebSearchService({ repo: bindings.repo });
+
+  // Connection-scoped lifecycle promise registered once while the 101 fetch
+  // handler is active so Cloudflare Workers waitUntil survives after upgrade.
+  let sessionClosedResolve!: () => void;
+  const sessionClosed = new Promise<void>(resolve => { sessionClosedResolve = resolve; });
+  let dumpWritesTail: Promise<void> = Promise.resolve();
+
+  const host = createHostScope({
+    signal: connectionAbortController.signal,
+    waitUntil: () => {},
+  });
+
+  const rootWaitUntil = backgroundSchedulerFromContext(c);
+  rootWaitUntil((async () => {
+    await sessionClosed;
+    await host.drainBackground();
+    await dumpWritesTail;
+  })());
 
   const currentSocket = (): WebSocketSocket | null => activeSocket;
 
@@ -159,7 +164,6 @@ export const servePipelineWebSocket = async (
             },
             requestBytes,
             startedAt,
-            sessionScheduler,
             {
               repo: bindings.repo,
               dumpStore: bindings.dumpStore,
@@ -172,14 +176,28 @@ export const servePipelineWebSocket = async (
         runtimeLocation,
         bindings,
         dump,
+        sharedProxyCatalog: connectionProxyCatalog,
+        localWebSearch: connectionLocalWebSearch,
       });
     },
+    persistTurnDump: (dump, status, headers = []) => {
+      const task = (async () => {
+        await host.drainBackground();
+        await dump.writeCaptured({
+          status,
+          headers,
+          rawCaptured: false,
+          streamed: true,
+          bytes: new Uint8Array(),
+          payloadBytes: dump.sentPayloadBytes,
+          streamError: null,
+        });
+      })().catch(error => {
+        console.error('[dump] archive write failed:', error);
+      });
+      dumpWritesTail = dumpWritesTail.then(() => task);
+    },
   };
-
-  const host = createHostScope({
-    signal: connectionAbortController.signal,
-    waitUntil: sessionScheduler,
-  });
 
   const inboundStream = createStream<Result<WebSocketMessage, never>>(host, producer =>
     (async function* () {
@@ -221,7 +239,6 @@ export const servePipelineWebSocket = async (
 
       for await (const item of outReader) {
         if (closed) break;
-        if (!item.ok) throw new Error('Invariant broken: infallible WebSocket stream emitted Err');
         const socket = activeSocket ?? await socketReady;
         if (closed || socket?.readyState !== 1) {
           closeConnection();
@@ -238,9 +255,17 @@ export const servePipelineWebSocket = async (
           break;
         }
       }
+
+      if (!closed) {
+        serverCloseCode = 1000;
+        serverCloseReason = undefined;
+        currentSocket()?.close?.(1000);
+      }
     } catch (error) {
       if (!closed && !connectionAbortController.signal.aborted) {
         console.error('[ws-pipeline]', error);
+        serverCloseCode = 1011;
+        serverCloseReason = 'Internal server error';
         currentSocket()?.close?.(1011, 'Internal server error');
       }
     } finally {
@@ -251,11 +276,14 @@ export const servePipelineWebSocket = async (
       sessionClosedResolve();
     }
   })();
-  sessionScheduler(outboundPump);
+  void outboundPump;
 
   const events: WebSocketHandlers = {
     onOpen: (_event, socket) => {
       bindSocket(socket);
+      if (closed) {
+        socket.close?.(serverCloseCode, serverCloseReason);
+      }
     },
     onMessage: (event, socket) => {
       bindSocket(socket);
@@ -270,34 +298,10 @@ export const servePipelineWebSocket = async (
     },
   };
 
-  const upgradeResolver = webSocketUpgradeResolver();
-  if (upgradeResolver !== null) {
-    for (const [name, value] of plainUpgradeHeaders) {
-      c.header(name, value, { append: true });
-    }
-    try {
-      return await upgradeResolver(c, events);
-    } catch (error) {
-      closeConnection();
-      throw error;
-    }
+  try {
+    return await upgradeResolver(c, events, plainUpgradeHeaders);
+  } catch (error) {
+    closeConnection();
+    throw error;
   }
-
-  const pair = new WebSocketPair();
-  const client = pair[0];
-  const server = pair[1];
-  server.accept();
-  bindSocket(server);
-
-  server.addEventListener('close', event => events.onClose(event, server));
-  server.addEventListener('error', event => events.onError(event, server));
-  server.addEventListener('message', event => events.onMessage(event, server));
-
-  return new Response(null, {
-    status: 101,
-    ...(plainUpgradeHeaders.length > 0
-      ? { headers: new Headers(plainUpgradeHeaders) }
-      : {}),
-    webSocket: client,
-  } as ResponseInit & { readonly webSocket: WebSocket });
 };

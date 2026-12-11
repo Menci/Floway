@@ -39,7 +39,7 @@ import {
 } from '@floway-dev/upstream';
 
 const copilotAnthropicMessagesCompressImagesStage = createCopilotCompressImagesStage({
-  name: 'copilot:compress-anthropic-images',
+  name: `copilot:${PROTOCOL_OPS.anthropicMessages.slug}:compress-images`,
   compress: compressAnthropicInlineImages,
 });
 

@@ -10,8 +10,8 @@ import { isJsonObject } from '../../../../../shared/json-helpers.ts';
 import {
   operationStreamErrorToError,
   type GatewayCoreOutput,
-  type UpstreamTranslationMeta,
 } from '../../../common/index.ts';
+import type { UpstreamTranslationMeta } from '../../common/index.ts';
 import {
   createStream,
   ok,
@@ -185,7 +185,7 @@ const streamErrorMessage = (error: Extract<OpenAIResponsesStreamEventEx, { type:
 
 // Drains a Stream to native `{ done: true }` so target metering and
 // performance settle cleanly before returning the collected OpenAI Responses result.
-const collectOpenAIResponsesStreamToResult = async (
+export const collectOpenAIResponsesStreamToResult = async (
   scope: Pick<Scope, 'open'>,
   stream: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
 ): Promise<OpenAIResponsesResultEx> => {
@@ -234,7 +234,7 @@ const collectOpenAIResponsesStreamToResult = async (
   throw new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
 };
 
-export const collectSummaryTurnFromStream = async (
+const collectSummaryTurnFromStream = async (
   scope: Pick<Scope, 'open'>,
   stream: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
 ): Promise<{ readonly response: OpenAIResponsesResultEx; readonly text: string }> => {

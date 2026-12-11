@@ -47,7 +47,7 @@ export interface ActiveOpenAIResponsesTurnState {
 
 const UTF8_ENCODER = new TextEncoder();
 
-export const emitWsJson = (
+const emitWsJson = (
   ctx: WebSocketSessionContext,
   value: unknown,
   eventId?: string,
@@ -328,6 +328,6 @@ export const deliverWebSocketTurnStream = async (options: {
         dump?.failed(`responses ws turn failed (stopped=${stoppedByDownstream}, source-failed=${sawSourceFailure})`);
       }
     }
-    dump?.finalize(turnEndedFailed ? 500 : 200, []);
+    if (dump !== null) ctx.scope.services.persistTurnDump(dump, turnEndedFailed ? 500 : 200);
   }
 };

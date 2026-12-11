@@ -1,3 +1,4 @@
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
 import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import { normalizeAssistantInputText } from '../lib/items.ts';
 import {
@@ -10,8 +11,7 @@ import {
   nullOpenAIResponsesUnresolvedFunctionCallNamespace,
   stripOpenAIResponsesPromptCacheKey,
 } from '../lib/shape.ts';
-import { defineStep, optional, required } from '@floway-dev/pipeline';
-import type { AliasRules } from '@floway-dev/protocols/common';
+import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
@@ -20,8 +20,8 @@ export const shapeOpenAIResponsesRequestStage = defineStep({
   name: 'gateway:openai-responses:shape-request',
   request: {
     needs: {
+      candidate: required<GatewayModelCandidate>(),
       model: required<UpstreamModel>(),
-      aliasRules: optional<AliasRules>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
     provides: {
@@ -37,8 +37,8 @@ export const shapeOpenAIResponsesRequestStage = defineStep({
     payload = disableOpenAIResponsesReasoningOnForcedToolChoice(payload, flags);
     payload = normalizeOpenAIResponsesEmptyToolsToolChoice(payload, flags);
     payload = stripOpenAIResponsesPromptCacheKey(payload, flags);
-    if (req.aliasRules !== undefined) {
-      payload = applyRulesToOpenAIResponses(payload, req.aliasRules);
+    if (req.candidate.rules !== undefined) {
+      payload = applyRulesToOpenAIResponses(payload, req.candidate.rules);
     }
     payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, flags);
     payload = applyOpenAIResponsesRoleCompatibility(payload, flags);

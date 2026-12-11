@@ -1,6 +1,7 @@
-import type {
-  HttpResponseHead,
-  HttpTransportFailure,
+import {
+  abortedHttpTransportFailure,
+  type HttpResponseHead,
+  type HttpTransportFailure,
 } from '../http/types.ts';
 import {
   carryResources,
@@ -10,6 +11,7 @@ import {
   type Err,
   type HttpHeaders,
   type Ok,
+  type Result,
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 
@@ -40,15 +42,13 @@ export type OperationError<TProtocolError = unknown> =
   | { readonly kind: 'transport'; readonly head?: HttpResponseHead; readonly error: Error }
   | { readonly kind: 'aborted'; readonly reason?: unknown };
 
-export const abortedOperationError = (
-  signal?: AbortSignal,
-  fallbackReason?: unknown,
-): Extract<OperationError<never>, { readonly kind: 'aborted' }> => {
-  const reason = signal?.aborted ? signal.reason : fallbackReason;
-  return reason === undefined
-    ? { kind: 'aborted' }
-    : { kind: 'aborted', reason };
-};
+export const isUnauthorizedOperationResponse = <TProtocolError>(
+  res: Result<unknown, OperationError<TProtocolError>>,
+): res is Err<OperationError<TProtocolError>> => (
+  !res.ok
+  && (res.error.kind === 'protocol' || res.error.kind === 'raw')
+  && res.error.head.status === 401
+);
 
 export const operationErrorFromTransportFailure = (
   failure: HttpTransportFailure,
@@ -93,4 +93,4 @@ export const transportError = (
 export const abortedError = (
   signal?: AbortSignal,
   fallbackReason?: unknown,
-): Err<OperationError<never>> => err(abortedOperationError(signal, fallbackReason));
+): Err<OperationError<never>> => err(abortedHttpTransportFailure(signal, fallbackReason));

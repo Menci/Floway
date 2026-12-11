@@ -99,7 +99,7 @@ interface PersistChatGPTAccessTokenOptions {
   repo: UpstreamStateRepo;
   upstreamId: string;
   accountId: string | null;
-  entry: ChatGPTAccessTokenEntry | null;
+  entry: ChatGPTAccessTokenEntry;
   where: string;
   fallbackPlan?: ChatGPTPlanObservation | undefined;
 }
@@ -108,7 +108,7 @@ interface PersistChatGPTAccessTokenOptions {
 // write that loses its race is simply replayed against the winner's document
 // and both changes survive. Storage failures propagate so the request path
 // surfaces them rather than silently running on a stale cached token.
-const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promise<ChatGPTAccessTokenEntry | null> => {
+const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promise<ChatGPTAccessTokenEntry> => {
   // The mutator is replayed on a lost race, so the diagnostic is recorded and
   // emitted once afterwards rather than logged from inside it.
   let accountMissing = false;
@@ -122,12 +122,7 @@ const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promi
         return current;
       }
       accountMissing = false;
-      // Invalidating an already-null slot has nothing to write — the case where
-      // a 401 retry races a concurrent refresh that already cleared the token.
-      if (opts.entry === null && state.accounts[idx].accessToken === null) return current;
-      effectiveEntry = opts.entry === null
-        ? null
-        : mergeChatGPTAccessTokenEntry(opts.entry, state.accounts[idx].accessToken, opts.fallbackPlan);
+      effectiveEntry = mergeChatGPTAccessTokenEntry(opts.entry, state.accounts[idx].accessToken, opts.fallbackPlan);
       if (JSON.stringify(effectiveEntry) === JSON.stringify(state.accounts[idx].accessToken)) return current;
       return replaceChatGPTAccount(state, idx, account => ({ ...account, accessToken: effectiveEntry }));
     });
@@ -149,11 +144,8 @@ export const invalidateChatGPTAccessToken = async (
   repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
-  expectedToken?: string,
+  expectedToken: string,
 ): Promise<ChatGPTAccessTokenEntry | null> => {
-  if (expectedToken === undefined) {
-    return await persistAccessToken({ repo, upstreamId, accountId, entry: null, where: 'invalidateChatGPTAccessToken' });
-  }
   let retained: ChatGPTAccessTokenEntry | null = null;
   await repo.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
@@ -214,7 +206,7 @@ const toOAuthAccountState = (
 // `invalid_refresh_token`, `invalid_client`, `unauthorized_client`,
 // `access_denied`) signal credential death under any race scenario and skip
 // recovery.
-export const resolveChatGPTAccessToken = async (
+const resolveChatGPTAccessToken = async (
   repo: UpstreamStateRepo,
   upstreamId: string,
   accountId: string | null,
@@ -268,14 +260,14 @@ export const resolveChatGPTAccessToken = async (
     },
     mint: async (refreshToken, _state, flightSignal) => await mint(refreshToken, flightSignal),
     persist: async (minted, state) =>
-      (await persistAccessToken({
+      await persistAccessToken({
         repo,
         upstreamId,
         accountId,
         entry: minted,
         where: 'ensureChatGPTAccessToken',
         fallbackPlan: chatgptPlanObservation(state.account.accessToken) ?? undefined,
-      })) ?? minted,
+      }),
     isRefreshRaceError: error =>
       error instanceof ChatGPTOAuthSessionTerminatedError && error.code === 'invalid_grant',
     onRefreshRaceRecovered: () => {

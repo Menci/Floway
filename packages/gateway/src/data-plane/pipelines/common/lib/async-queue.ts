@@ -1,12 +1,4 @@
-interface AsyncMessageQueue<T> {
-  push(value: T): boolean;
-  close(): void;
-  abort(): void;
-  fail(error: unknown): void;
-  shift(): Promise<IteratorResult<T, undefined>>;
-}
-
-export const createAsyncMessageQueue = <T>(): AsyncMessageQueue<T> => {
+export const createAsyncMessageQueue = <T>() => {
   const buffered: T[] = [];
   let closed = false;
   let failed = false;
@@ -17,7 +9,7 @@ export const createAsyncMessageQueue = <T>(): AsyncMessageQueue<T> => {
   } | null = null;
 
   return {
-    push: value => {
+    push: (value: T): boolean => {
       if (closed || failed) return false;
       if (waiter !== null) {
         const next = waiter;
@@ -28,7 +20,7 @@ export const createAsyncMessageQueue = <T>(): AsyncMessageQueue<T> => {
       buffered.push(value);
       return true;
     },
-    close: () => {
+    close: (): void => {
       if (closed) return;
       closed = true;
       if (waiter !== null && buffered.length === 0) {
@@ -37,7 +29,7 @@ export const createAsyncMessageQueue = <T>(): AsyncMessageQueue<T> => {
         next.resolve({ done: true, value: undefined });
       }
     },
-    abort: () => {
+    abort: (): void => {
       buffered.length = 0;
       closed = true;
       if (waiter !== null) {
@@ -46,7 +38,7 @@ export const createAsyncMessageQueue = <T>(): AsyncMessageQueue<T> => {
         next.resolve({ done: true, value: undefined });
       }
     },
-    fail: error => {
+    fail: (error: unknown): void => {
       if (failed) return;
       failed = true;
       failureError = error;
@@ -58,7 +50,7 @@ export const createAsyncMessageQueue = <T>(): AsyncMessageQueue<T> => {
         next.reject(error);
       }
     },
-    shift: () => {
+    shift: (): Promise<IteratorResult<T, undefined>> => {
       if (buffered.length > 0) {
         return Promise.resolve({ done: false, value: buffered.shift()! });
       }

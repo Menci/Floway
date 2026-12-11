@@ -104,7 +104,7 @@ class NonFailoverConfigError extends Error {
 }
 
 describe('vertexUpstreamRegistration', () => {
-  test('projects manual models and exposes plugin metadata and no-op scheduled task', async () => {
+  test('projects manual models and exposes plugin metadata without a scheduled task', async () => {
     const { record, runtimeRepo } = setup();
     expect(vertexUpstreamRegistration.kind).toBe('vertex');
     expect(vertexUpstreamRegistration.defaultFlags['strip-billing-attribution']).toBe(true);
@@ -123,10 +123,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(models.every(item => item.kind === 'chat' && hasFlag(item, 'strip-billing-attribution'))).toBe(true);
     expect(models.every(item => item.opaqueBlobCompatibilityScope.bindToUpstream === true)).toBe(true);
 
-    await expect(vertexUpstreamRegistration.runScheduledTask?.(record, {
-      fetcher: () => Promise.reject(new Error('no network')),
-      repo: runtimeRepo.repo,
-    })).resolves.toBeUndefined();
+    expect(vertexUpstreamRegistration.runScheduledTask).toBeUndefined();
   });
 
   test('geminiGenerateContent streams SSE events with minted bearer and quota project', async () => {

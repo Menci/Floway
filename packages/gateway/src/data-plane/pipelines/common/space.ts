@@ -1,5 +1,4 @@
 import type { GatewayAuth, GatewayServices, GatewayWebSocketServices } from './services.ts';
-import type { DumpTargetApi } from '../../../dump/types.ts';
 import type { UsageQuantities } from '../../../repo/types.ts';
 import type { TelemetryModelIdentity } from '../../shared/telemetry/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
@@ -7,11 +6,9 @@ import {
   defineSpace,
   required,
   type HttpHeaders,
-  type Space,
   type Stream,
 } from '@floway-dev/pipeline';
 import type {
-  AliasRules,
   HttpRequestBody,
   SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -21,7 +18,6 @@ import type {
   HttpResponseHead,
   OperationResponse,
   ProtocolOp,
-  ProtocolOpMap,
   UpstreamModel,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -32,17 +28,6 @@ export interface UsageEntry {
   readonly identity: TelemetryModelIdentity;
   readonly quantities: UsageQuantities;
   readonly serviceTier?: string | null;
-}
-
-// Per-attempt cross-protocol translation metadata returned through Space and
-// consumed exclusively by `runFailoverStage` once a winning candidate settles.
-export interface UpstreamTranslationMeta {
-  readonly targetApi: DumpTargetApi;
-  readonly errorEnvelope?: {
-    readonly status: number;
-    readonly headers: ReadonlyArray<readonly [string, string]>;
-    readonly body: Uint8Array | null;
-  };
 }
 
 // Inbound client HTTP traffic and outbound remote HTTP traffic share symmetrical
@@ -91,40 +76,34 @@ export interface InboundWebSocketResponse {
 export interface GatewayRequest extends InboundHttpRequest {
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
+  candidate: GatewayModelCandidate;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
-  aliasRules: AliasRules;
 }
 
 interface GatewayResponse extends InboundHttpResponse {
   'outbound.http.dialStartedAt': number;
-  upstreamTranslation: UpstreamTranslationMeta;
 }
-
-export type GatewayCoreRequest<Op extends ProtocolOp> =
-  Pick<GatewayRequest, 'inbound.http.headers' | 'modelId'>
-  & ProtocolOpMap[Op]['request'];
 
 export type GatewayCoreOutput<Op extends ProtocolOp> =
   Pick<OperationResponse<Op>, 'response'>;
 
 // Unified gateway infrastructure vocabulary: inbound HTTP boundaries,
-// candidate routing, failover attempt state, outbound dial timing, translation
-// metadata, and `GatewayServices`.
+// candidate routing, failover attempt state, outbound dial timing, and
+// `GatewayServices`.
 // Key presence for each pipeline (HTTP entry, sub-request, shared target) is
 // governed by `compose({ request, response })` and verified by `compile()`.
 // Additional Space tokens composed alongside `gatewaySpace` and
 // `protocolOpSpaces[op]` are reserved strictly for protocol-private keys.
-export const gatewaySpace: Space<GatewayRequest, GatewayResponse, GatewayServices> =
-  defineSpace<GatewayRequest, GatewayResponse, GatewayServices>();
+export const gatewaySpace = defineSpace<GatewayRequest, GatewayResponse, GatewayServices>();
 
 // Connection-scoped WebSocket vocabulary: HTTP upgrade URL/headers plus
 // bidirectional WebSocket streams with `GatewayWebSocketServices`.
-export const gatewayWebSocketSpace: Space<
+export const gatewayWebSocketSpace = defineSpace<
   InboundWebSocketRequest,
   InboundWebSocketResponse,
   GatewayWebSocketServices
-> = defineSpace<InboundWebSocketRequest, InboundWebSocketResponse, GatewayWebSocketServices>();
+>();
 
 export const INBOUND_HTTP_REQUEST = {
   'inbound.http.url': required,
@@ -155,4 +134,11 @@ export const GATEWAY_CORE_REQUEST = {
 
 export const GATEWAY_CORE_RESPONSE = {
   response: required,
+} as const;
+
+export const GATEWAY_TARGET_REQUEST = {
+  'inbound.http.headers': required,
+  upstream: required,
+  model: required,
+  payload: required,
 } as const;

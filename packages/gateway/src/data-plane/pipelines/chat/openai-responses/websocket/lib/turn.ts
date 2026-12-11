@@ -11,45 +11,61 @@ import {
 } from './stream.ts';
 import type { DumpAccumulator } from '../../../../../../dump/accumulator.ts';
 import {
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewaySpace,
   webSocketMessageBytes,
   webSocketMessageText,
   type GatewayCoreOutput,
-  type GatewayCoreRequest,
-  type GatewayServices,
   type WebSocketMessage,
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
+import { chatTranslationSpace } from '../../../common/index.ts';
+import {
+  openaiResponsesDispatchTail,
+  openaiResponsesRoutingStages,
+} from '../../dispatch.ts';
 import type { OpenAIResponsesWebSocketSession } from '../../lib/session-store.ts';
 import {
   createOpenAIResponsesTurnCommitter,
   describeOpenAIResponsesSessionError,
   resolveSessionInput,
 } from '../../lib/session.ts';
+import { answerOpenAIResponsesWebSocketWarmupStage } from '../stages/answer-websocket-warmup.ts';
 import {
+  compile,
+  compose,
   getHeader,
-  type CompiledPipeline,
   type StreamReader,
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type { OperationStreamError } from '@floway-dev/upstream';
+import {
+  protocolOpSpaces,
+  type OperationStreamError,
+} from '@floway-dev/upstream';
 
-export type OpenAIResponsesWebSocketTurnPipeline = CompiledPipeline<
-  GatewayCoreRequest<'openaiResponses'>,
-  GatewayCoreOutput<'openaiResponses'>,
-  GatewayServices
->;
+const webSocketTurn = compile(compose({
+  name: 'gateway:openai-responses-websocket:turn',
+  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
+  request: GATEWAY_CORE_REQUEST,
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
+    answerOpenAIResponsesWebSocketWarmupStage,
+    openaiResponsesDispatchTail,
+  ],
+}));
 
 // Orchestrates one logical WebSocket `response.create` turn: per-turn
 // re-authentication, frame parsing, shared session hydration, shared
-// `turnPipeline` invocation, and WebSocket stream delivery.
+// `webSocketTurn` invocation, and WebSocket stream delivery.
 export const runOpenAIResponsesWebSocketTurn = async (options: {
   readonly ctx: WebSocketSessionContext;
   readonly wsSession: OpenAIResponsesWebSocketSession;
-  readonly turnPipeline: OpenAIResponsesWebSocketTurnPipeline;
   readonly rawMessage: WebSocketMessage;
   readonly turn: ActiveOpenAIResponsesTurnState;
 }): Promise<void> => {
-  const { ctx, wsSession, turnPipeline, rawMessage, turn } = options;
+  const { ctx, wsSession, rawMessage, turn } = options;
   const connectionSignal = ctx.scope.signal;
   let eventId: string | undefined;
   let dump: DumpAccumulator | null = null;
@@ -77,7 +93,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const retryAfter = getHeader(headers, 'retry-after');
     const errorBody = normalizeErrorBody(errorPayloadFromOperationError(error), status);
     failTurn(status, errorBody, retryAfter);
-    dump?.finalize(status, []);
+    if (dump !== null) ctx.scope.services.persistTurnDump(dump, status);
   };
 
   try {
@@ -115,7 +131,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     if (!resolvedSession.ok) {
       const described = describeOpenAIResponsesSessionError(resolvedSession.error);
       failTurn(described.status, normalizeErrorBody(described.error, described.status));
-      dump?.finalize(described.status, []);
+      if (dump !== null) ctx.scope.services.persistTurnDump(dump, described.status);
       return;
     }
 
@@ -128,7 +144,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     };
 
     const turnCall = ctx.scope.run(
-      turnPipeline,
+      webSocketTurn,
       {
         'inbound.http.headers': ctx.headers,
         modelId: requestedModelId,
@@ -161,8 +177,10 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       if (connectionSignal.aborted) return;
       // Pre-header internal panics preserve HTTP status 500 on WebSocket.
       failTurn(500, serverErrorEnvelope(error));
-      dump?.failed(error);
-      dump?.finalize(500, []);
+      if (dump !== null) {
+        dump.failed(error);
+        ctx.scope.services.persistTurnDump(dump, 500);
+      }
       return;
     }
 
@@ -194,7 +212,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     failTurn(500, serverErrorEnvelope(error));
     if (dump !== null) {
       dump.failed(error);
-      dump.finalize(500, []);
+      ctx.scope.services.persistTurnDump(dump, 500);
     }
   }
 };

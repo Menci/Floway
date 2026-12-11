@@ -10,6 +10,7 @@ import { createLocalWebSearchService, type LocalWebSearchService } from '../../t
 import type { Fetcher } from '@floway-dev/http';
 import type { ExternalResourceFetcher } from '@floway-dev/platform';
 import type {
+  HttpCapture,
   UpstreamHttpService,
   UpstreamServices,
   UpstreamSnapshot,
@@ -40,6 +41,11 @@ export interface GatewayWebSocketServices {
     readonly requestBytes: Uint8Array;
     readonly startedAt: number;
   }) => GatewayServices;
+  readonly persistTurnDump: (
+    dump: DumpAccumulator,
+    status: number,
+    headers?: ReadonlyArray<readonly [string, string]>,
+  ) => void;
 }
 
 export const createGatewayServices = (options: {
@@ -48,12 +54,14 @@ export const createGatewayServices = (options: {
   readonly runtimeLocation: string;
   readonly bindings: GatewayRuntimeBindings;
   readonly dump: DumpAccumulator | null;
+  readonly httpCapture?: HttpCapture;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
 }): GatewayServices => {
   const { auth, startedAt, runtimeLocation, bindings, dump } = options;
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
+  const capture = options.httpCapture ?? dump?.httpCapture;
 
   const fetcherFactory = createOnDemandFetcherFactory({
     repo: bindings.repo,
@@ -65,9 +73,9 @@ export const createGatewayServices = (options: {
   const localWebSearch = options.localWebSearch ?? createLocalWebSearchService({ repo: bindings.repo });
 
   const fetcher = (upstream: UpstreamSnapshot): Fetcher => fetcherFactory.fetcher(upstream);
-  const http: UpstreamHttpService = dump === null
+  const http: UpstreamHttpService = capture === undefined
     ? { fetcher }
-    : { fetcher, capture: dump.httpCapture };
+    : { fetcher, capture };
 
   const subRequestServices = (): GatewayServices =>
     createGatewayServices({
@@ -75,9 +83,11 @@ export const createGatewayServices = (options: {
       startedAt: Date.now(),
       runtimeLocation,
       bindings,
-      // Sub-requests omit the parent dump collector while reusing shared
-      // stateless/catalog services.
+      // Sub-requests omit the parent dump collector so sub-request tokens and
+      // errors do not pollute parent dump metadata, while still forwarding
+      // outbound HTTP exchanges into the parent dump archive.
       dump: null,
+      ...(capture !== undefined ? { httpCapture: capture } : {}),
       sharedProxyCatalog: fetcherFactory.sharedProxyCatalog,
       externalResourceFetcher,
       localWebSearch,

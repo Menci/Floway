@@ -271,4 +271,82 @@ describe('createWebSocketSessionStage', () => {
 
     expect(observedAbort).toBe(true);
   });
+
+  it('completes outbound stream cleanly on server-initiated ctx.close() while inbound stream stays open', async () => {
+    let closeCalls = 0;
+    let triggerServerClose: (() => void) | null = null;
+
+    const sessionEntry = compile(compose({
+      name: 'test:ws-session-server-close',
+      spaces: [gatewayWebSocketSpace],
+      request: INBOUND_WS_REQUEST,
+      response: INBOUND_WS_RESPONSE,
+      stages: [createWebSocketSessionStage({
+        name: 'test:ws-session-server-close:stage',
+        createSession: ctx => {
+          triggerServerClose = () => {
+            ctx.emit(wsTextMessage('farewell'));
+            ctx.close();
+          };
+          return {
+            onMessage: () => {},
+            onClose: () => { closeCalls += 1; },
+          };
+        },
+      })],
+    }));
+
+    let markInboundBlocked!: () => void;
+    const inboundBlocked = new Promise<void>(resolve => { markInboundBlocked = resolve; });
+
+    const abortController = new AbortController();
+    const bg: Promise<unknown>[] = [];
+    const host = createHostScope({
+      signal: abortController.signal,
+      waitUntil: p => { bg.push(p); },
+    });
+
+    const inbound = createStream(host, producer => (async function* () {
+      yield ok<WebSocketMessage>(wsTextMessage('hello'));
+      markInboundBlocked();
+      await new Promise<void>(resolve => {
+        if (producer.signal.aborted) { resolve(); return; }
+        producer.signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+    })());
+
+    const call = host.run(sessionEntry, {
+      'inbound.http.url': 'https://gateway.test/ws',
+      'inbound.http.headers': [],
+      'inbound.ws.messages': inbound,
+    }, dummyWsServices);
+    const res = await call;
+    const outReader = host.open(res['inbound.ws.response'].messages);
+
+    // Pull once so the outbound generator starts the inbound pump and blocks on the open inbound stream.
+    const firstPull = outReader.next();
+    await inboundBlocked;
+    expect(triggerServerClose).not.toBeNull();
+    triggerServerClose!();
+
+    const first = await firstPull;
+    expect(first.done).toBe(false);
+    if (!first.done && first.value.ok) {
+      expect(webSocketMessageText(first.value.value)).toBe('farewell');
+    }
+
+    const eof = await outReader.next();
+    expect(eof.done).toBe(true);
+    expect(abortController.signal.aborted).toBe(false);
+    expect(closeCalls).toBe(1);
+
+    // Host aborts the connection after outbound EOF, unblocking the open inbound stream's disposal drain.
+    abortController.abort();
+    host.cancel(call);
+    outReader.discard();
+    host.close();
+    await Promise.all(bg);
+
+    expect(closeCalls).toBe(1);
+  });
 });

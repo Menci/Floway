@@ -1,10 +1,10 @@
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
 import { applyRulesToGeminiGenerateContent } from '../../common/index.ts';
 import {
   disableGeminiGenerateContentReasoningOnForcedToolChoice,
   normalizeGeminiGenerateContentEmptyToolsToolChoice,
 } from '../lib/shape.ts';
-import { defineStep, optional, required } from '@floway-dev/pipeline';
-import type { AliasRules } from '@floway-dev/protocols/common';
+import { defineStep, required } from '@floway-dev/pipeline';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
@@ -13,8 +13,8 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
   name: 'gateway:gemini-generate-content:shape-request',
   request: {
     needs: {
+      candidate: required<GatewayModelCandidate>(),
       model: required<UpstreamModel>(),
-      aliasRules: optional<AliasRules>(),
       payload: required<GeminiGenerateContentPayloadEx>(),
     },
     provides: {
@@ -25,8 +25,8 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
     const flags = req.model.enabledFlags;
     let payload = disableGeminiGenerateContentReasoningOnForcedToolChoice(req.payload, flags);
     payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(payload, flags);
-    if (req.aliasRules !== undefined) {
-      payload = applyRulesToGeminiGenerateContent(payload, req.aliasRules);
+    if (req.candidate.rules !== undefined) {
+      payload = applyRulesToGeminiGenerateContent(payload, req.candidate.rules);
     }
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },

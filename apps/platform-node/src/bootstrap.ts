@@ -22,25 +22,9 @@ import {
   initRuntimeKind,
   initSocketDial,
   initTimingSafeEqual,
-  type ChannelBroker,
-  type ExternalResourceFetcher,
-  type FileStore,
-  type ImageCacheStore,
-  type ImageProcessor,
-  type SqlDatabase,
 } from '@floway-dev/platform';
 
-export interface NodePlatformRuntime {
-  readonly db: SqlDatabase;
-  readonly fileStore: FileStore;
-  readonly imageCacheStore: ImageCacheStore;
-  readonly imageProcessor: ImageProcessor;
-  readonly externalResourceFetcher: ExternalResourceFetcher;
-  readonly dumpStore: FileDumpStore;
-  readonly dumpBroker: ChannelBroker<DumpMetadata>;
-}
-
-export const bootstrapNodePlatform = (): NodePlatformRuntime => {
+export const bootstrapNodePlatform = () => {
   initEnv(name => process.env[name]);
   initRuntimeKind('node');
   initTimingSafeEqual(timingSafeEqual);
@@ -65,7 +49,6 @@ export const bootstrapNodePlatform = (): NodePlatformRuntime => {
   return {
     db,
     fileStore,
-    imageCacheStore,
     imageProcessor,
     externalResourceFetcher,
     dumpStore,

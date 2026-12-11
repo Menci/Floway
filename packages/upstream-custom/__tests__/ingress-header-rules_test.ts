@@ -232,14 +232,12 @@ describe('custom ingress header rules', () => {
       'inbound.http.headers': inbound,
       upstream: snapshot,
       model: rerankModel,
-      rerankTarget: rerankModel.rerankTarget!,
       payload: parseRerankRequest('cohere-v1', { model: 'reranker', query: 'query', documents: ['one'] }).request,
     }, fetcher);
     await runCustomPipeline('decision', {
       'inbound.http.headers': inbound,
       upstream: snapshot,
       model: decisionModel,
-      decisionTarget: decisionModel.decisionTarget!,
       payload: parseDecisionRequest('typesafe-systemone', {
         model: 'decider',
         state: 'evidence',

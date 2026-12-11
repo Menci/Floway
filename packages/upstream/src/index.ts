@@ -7,14 +7,11 @@ export {
 export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 
 export {
+  decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
   parseBufferedHttpBody,
-  parseJsonObjectFromBufferedBody,
   serializeHttpRequestBody,
 } from './http/body.ts';
-export type { SerializedHttpRequestBody } from './http/body.ts';
-
-export type { EncodedMultipartBody } from './http/multipart.ts';
 
 export { sendHttp } from './http/send.ts';
 export type { SendHttpOptions, SendHttpRequest, SendHttpResult } from './http/send.ts';
@@ -50,6 +47,7 @@ export {
 } from './model-config.ts';
 export type { UpstreamChatModelConfig, UpstreamModelConfig } from './model-config.ts';
 
+export { requireDecisionTarget, requireRerankTarget } from './model.ts';
 export type { ModelMetadata, UpstreamModel } from './model.ts';
 
 export { fetchUpstreamModels, UpstreamModelsUnavailableError } from './models-fetch.ts';
@@ -70,7 +68,7 @@ export type {
 
 export {
   abortedError,
-  abortedOperationError,
+  isUnauthorizedOperationResponse,
   operationErrorFromTransportFailure,
   operationOk,
   protocolError,
@@ -121,9 +119,7 @@ export {
   OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_DECISION_REQUEST,
   UPSTREAM_REQUEST,
-  UPSTREAM_RERANK_REQUEST,
   upstreamSpace,
 } from './pipeline/space.ts';
 export type {
@@ -143,7 +139,12 @@ export type {
   UpstreamRegistry,
 } from './registry.ts';
 
-export { ALL_UPSTREAM_KINDS, assertUpstreamKind, toUpstreamSnapshot } from './record.ts';
+export {
+  ALL_UPSTREAM_KINDS,
+  assertUpstreamKind,
+  createSnapshotConfigReader,
+  toUpstreamSnapshot,
+} from './record.ts';
 export type { ProxyFallbackEntry, UpstreamKind, UpstreamRecord, UpstreamSnapshot } from './record.ts';
 
 export { UpstreamGoneError } from './repo.ts';

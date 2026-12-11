@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import * as mimicry from '../../src/pipelines/chat/anthropic-messages/lib/mimicry.ts';
 import { claudeCodePipelines } from '../../src/pipelines/index.ts';
+import * as mimicry from '../../src/pipelines/lib/mimicry.ts';
 import type {
   ClaudeCodeAccessTokenEntry,
   ClaudeCodeAccountCredential,

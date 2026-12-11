@@ -1,14 +1,16 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
-import type { GatewayServices } from '../../../common/index.ts';
 import {
-  createEncodeDualModeChatHttpStage,
+  createEncodeDualModeHttpStage,
+  jsonRenderedHttpError,
+  type GatewayServices,
   type StreamCollector,
-} from '../../common/index.ts';
+} from '../../../common/index.ts';
 import {
   anthropicMessagesErrorHttpStatus,
   internalAnthropicMessagesErrorPayload,
-  renderAnthropicMessagesError,
+  wrapNonJsonAnthropicMessagesError,
 } from '../lib/encode-http.ts';
+import { err, ok } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   anthropicMessagesProtocolFrameToSSEFrame,
@@ -49,55 +51,46 @@ const createAnthropicMessagesCollector = (
   return {
     push: event => {
       dump?.frame(eventFrame(event));
-      if (sawTerminal) return { kind: 'continue' };
+      if (sawTerminal) return;
       if (event.type === 'error') {
         sawTerminal = true;
         errorEvent = event;
-        return { kind: 'continue' };
+        return;
       }
       accumulator.accept(event);
       if (event.type === 'message_stop') sawTerminal = true;
-      return { kind: 'continue' };
     },
     finish: () => {
       if (errorEvent !== null) {
         const cause = new Error(`${errorEvent.error.type}: ${errorEvent.error.message}`, { cause: errorEvent });
         dump?.failed(cause);
-        return {
-          kind: 'error',
-          error: renderAnthropicMessagesError({
-            kind: 'protocol',
-            head: { status: anthropicMessagesErrorHttpStatus(errorEvent), headers: head.headers },
-            error: errorEvent,
-          }),
-        };
+        return err(jsonRenderedHttpError(
+          anthropicMessagesErrorHttpStatus(errorEvent),
+          errorEvent,
+          head.headers,
+        ));
       }
       if (!sawTerminal) {
         const missingError = new Error(ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE);
         dump?.failed(missingError);
-        return {
-          kind: 'error',
-          error: renderAnthropicMessagesError({
-            kind: 'protocol',
-            head: { status: 502, headers: [] },
-            error: internalAnthropicMessagesErrorPayload(toInternalDebugError(missingError)),
-          }),
-        };
+        return err(jsonRenderedHttpError(
+          502,
+          internalAnthropicMessagesErrorPayload(toInternalDebugError(missingError)),
+        ));
       }
-      return { kind: 'done', value: accumulator.result() };
+      return ok(accumulator.result());
     },
   };
 };
 
-export const encodeAnthropicMessagesHttpStage = createEncodeDualModeChatHttpStage('anthropicMessages', {
+export const encodeAnthropicMessagesHttpStage = createEncodeDualModeHttpStage('anthropicMessages', {
   name: 'gateway:anthropic-messages:encode-http',
-  renderError: renderAnthropicMessagesError,
+  wrapNonJson: wrapNonJsonAnthropicMessagesError,
   createCollector: createAnthropicMessagesCollector,
-  renderStreamError: cause => renderAnthropicMessagesError({
-    kind: 'protocol',
-    head: { status: 502, headers: [] },
-    error: internalAnthropicMessagesErrorPayload(toInternalDebugError(cause)),
-  }),
+  renderStreamError: cause => jsonRenderedHttpError(
+    502,
+    internalAnthropicMessagesErrorPayload(toInternalDebugError(cause)),
+  ),
   createSseHandlers: () => ({
     keepAliveFrame: KEEP_ALIVE_FRAME,
     panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',

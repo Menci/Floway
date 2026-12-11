@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesHandleSpeedStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/handle-speed.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import {
   compose,
   createStream,
@@ -16,7 +17,6 @@ import type {
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -107,7 +107,7 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
         payload: { max_tokens: 16, messages: [], speed: 'fast' },
         anthropicBeta: [],
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
@@ -139,7 +139,7 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
         payload: { max_tokens: 16, messages: [], speed: 'fast' },
         anthropicBeta: [],
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
     expect(rejected.response.response).toEqual({
       ok: false,

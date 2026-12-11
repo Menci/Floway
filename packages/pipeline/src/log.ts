@@ -1,5 +1,23 @@
 import { isSecret } from './secret.ts';
-import type { LogSink } from '@floway-dev/pipeline-core';
+
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export interface LogEntry {
+  readonly level: LogLevel;
+  readonly stage: string;
+  readonly message: string;
+  readonly fields?: Readonly<Record<string, unknown>>;
+  readonly error?: unknown;
+}
+
+export type LogSink = (entry: LogEntry) => void;
+
+export interface Logger {
+  readonly debug: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
+  readonly info: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
+  readonly warn: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
+  readonly error: (message: string, error?: unknown, fields?: Readonly<Record<string, unknown>>) => void;
+}
 
 const REDACTED = '[REDACTED]';
 
@@ -54,4 +72,28 @@ export const defaultLogSink: LogSink = entry => {
   if (entry.error !== undefined) args.push(entry.error);
   args.push(entry.fields === undefined ? { stage: entry.stage } : { stage: entry.stage, ...entry.fields });
   method(...args);
+};
+
+export const createStageLogger = (stage: string, onLog: LogSink): Logger => {
+  const logger: Logger = {
+    debug: (message, fields) => {
+      onLog(fields === undefined ? { level: 'debug', stage, message } : { level: 'debug', stage, message, fields });
+    },
+    info: (message, fields) => {
+      onLog(fields === undefined ? { level: 'info', stage, message } : { level: 'info', stage, message, fields });
+    },
+    warn: (message, fields) => {
+      onLog(fields === undefined ? { level: 'warn', stage, message } : { level: 'warn', stage, message, fields });
+    },
+    error: (message, error, fields) => {
+      onLog({
+        level: 'error',
+        stage,
+        message,
+        ...(error === undefined ? {} : { error }),
+        ...(fields === undefined ? {} : { fields }),
+      });
+    },
+  };
+  return Object.freeze(logger);
 };

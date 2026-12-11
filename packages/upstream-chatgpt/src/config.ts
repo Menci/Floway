@@ -1,5 +1,5 @@
 import { assertAllowedObjectKeys, assertStringOrNull } from './auth/guards.ts';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import { createSnapshotConfigReader, type UpstreamRecord } from '@floway-dev/upstream';
 
 // One ChatGPT account's operator-managed identity, derived from explicit import
 // fields and whatever claims the supplied tokens happen to carry. Mutating
@@ -85,6 +85,13 @@ export function assertChatGPTUpstreamConfig(value: unknown): asserts value is Ch
     }
   }
 }
+
+// Validates and memoizes `upstream.config` per `UpstreamSnapshot` instance so
+// `load-account` and `capture-quota` do not re-validate the same request config.
+export const readChatGPTUpstreamSnapshotConfig = createSnapshotConfigReader('chatgpt', config => {
+  assertChatGPTUpstreamConfig(config);
+  return config;
+});
 
 export function assertChatGPTUpstreamRecord(record: UpstreamRecord): asserts record is ChatGPTUpstreamRecord {
   if (record.kind !== 'chatgpt') {

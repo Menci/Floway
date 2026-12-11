@@ -1,10 +1,14 @@
+import '../../../../upstreams/registry.ts';
+import type { GatewayServices } from '../space.ts';
 import {
   defineBranch,
   dynamic,
   optional,
   required,
+  service,
   type Err,
   type HttpHeaders,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import {
   PROTOCOL_OPS,
@@ -20,11 +24,51 @@ import {
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
+type UpstreamDispatchTestRequest<Op extends ProtocolOp> =
+  & {
+    readonly upstream: UpstreamSnapshot;
+    readonly model: UpstreamModel;
+    readonly 'inbound.http.headers': HttpHeaders;
+  }
+  & ProtocolOpMap[Op]['request'];
+
+type UpstreamDispatchTestResponse<Op extends ProtocolOp> = {
+  readonly response: ProtocolOperationResult<Op>;
+  readonly 'outbound.http.dialStartedAt'?: number;
+};
+
+export type UpstreamDispatchTestHandler<Op extends ProtocolOp = ProtocolOp> = (
+  req: UpstreamDispatchTestRequest<Op>,
+  scope: StageScope<GatewayServices>,
+) => Promise<UpstreamDispatchTestResponse<Op>>;
+
+export type UpstreamDispatchTestOverrides = ReadonlyMap<
+  string,
+  Partial<{ readonly [Op in ProtocolOp]: UpstreamDispatchTestHandler<Op> }>
+>;
+
+let testOverrides: UpstreamDispatchTestOverrides | null = null;
+
+// Test-only override hook: redirects statically compiled `dispatch-upstream`
+// stages (including nested sub-requests such as `alphaSearch` and
+// `openaiImages*`) to stub handlers without re-compiling production pipelines.
+export const setDispatchUpstreamOverridesForTesting = (
+  overrides: UpstreamDispatchTestOverrides | null,
+): UpstreamDispatchTestOverrides | null => {
+  const previous = testOverrides;
+  testOverrides = overrides;
+  return previous;
+};
+
 const buildUpstreamTargetsForOp = <Op extends ProtocolOp>(
   op: Op,
 ): Readonly<Record<string, UpstreamPipeline<Op, UpstreamServices>>> => {
+  const registrations = upstreamRegistry.list();
+  if (registrations.length === 0) {
+    throw new Error(`upstreamRegistry is empty when composing dispatch-upstream for "${op}"`);
+  }
   const targets: Record<string, UpstreamPipeline<Op, UpstreamServices>> = {};
-  for (const registration of upstreamRegistry.list()) {
+  for (const registration of registrations) {
     const pipeline = registration.pipelines[op];
     if (pipeline !== undefined) {
       targets[registration.kind] = pipeline;
@@ -42,9 +86,12 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
   options: {
     readonly unsupportedUpstreamError: (upstreamKind: string) => Err<OperationError<ProtocolError<Op>>>;
   },
-) =>
-  defineBranch({
+) => {
+  const targets = buildUpstreamTargetsForOp(op);
+
+  return defineBranch({
     name: `gateway:${PROTOCOL_OPS[op].slug}:dispatch-upstream`,
+    services: service<GatewayServices>(),
     request: {
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
@@ -53,6 +100,7 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
     },
     shortCircuit: {
       response: required<ProtocolOperationResult<Op>>(),
+      'outbound.http.dialStartedAt': optional<number>(),
     },
     to: dynamic({
       response: {
@@ -63,10 +111,28 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
       },
     }),
     execute: async (req, scope) => {
+      if (testOverrides !== null) {
+        const handler = testOverrides.get(req.upstream.kind)?.[op] as
+          | UpstreamDispatchTestHandler<Op>
+          | undefined;
+        if (handler === undefined) {
+          return { response: options.unsupportedUpstreamError(req.upstream.kind) };
+        }
+        const res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
+        if (!res.response.ok) {
+          scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
+        }
+        return res;
+      }
       const target = scope.to[req.upstream.kind];
       if (target === undefined) {
         return { response: options.unsupportedUpstreamError(req.upstream.kind) };
       }
-      return await target(req);
+      const res = await target(req);
+      if (!res.response.ok) {
+        scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
+      }
+      return res;
     },
-  }).to(buildUpstreamTargetsForOp(op));
+  }).to(targets);
+};

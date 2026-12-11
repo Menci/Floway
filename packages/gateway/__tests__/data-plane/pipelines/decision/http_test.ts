@@ -165,8 +165,15 @@ test('/v1/decisions surfaces a cross-dialect upstream body it cannot parse', asy
         }),
       });
       assertEquals(response.status, 502);
-      assertEquals(await response.json(), {
-        error: { message: 'Decision response body must be valid JSON', type: 'api_error' },
+      expect(await response.json()).toMatchObject({
+        error: {
+          type: 'internal_error',
+          message: 'Decision response body must be valid JSON',
+          provider_specific_fields: {
+            name: 'UpstreamContractError',
+            stack: expect.any(String),
+          },
+        },
       });
     },
   );
@@ -266,7 +273,13 @@ test('/v1/decisions rejects upstream usage whose cache counts exceed input_token
       });
       assertEquals(response.status, 502);
       expect(await response.json()).toMatchObject({
-        error: { type: 'api_error' },
+        error: {
+          type: 'internal_error',
+          provider_specific_fields: {
+            name: 'UpstreamContractError',
+            stack: expect.any(String),
+          },
+        },
       });
     },
   );
@@ -302,8 +315,12 @@ test('/v1/systemone bills valid 2xx canonical usage and returns flat internal_er
       expect(body).toMatchObject({
         error: {
           type: 'internal_error',
-          name: 'Error',
+          name: 'UpstreamContractError',
           message: expect.stringContaining('System One cannot express'),
+          cause: expect.objectContaining({
+            name: 'Error',
+            message: expect.stringContaining('System One cannot express'),
+          }),
         },
       });
       assertEquals('provider_specific_fields' in body.error, false);

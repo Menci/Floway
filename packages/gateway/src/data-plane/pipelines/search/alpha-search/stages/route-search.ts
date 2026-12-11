@@ -1,6 +1,7 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import {
   defineBranch,
+  optional,
   required,
   service,
   type HttpHeaders,
@@ -20,7 +21,9 @@ export const routeAlphaSearchStage = defineBranch({
       response: {
         needs: {
           response: required<ProtocolOperationResult<'alphaSearch'>>(),
+          'outbound.http.dialStartedAt': optional<number>(),
         },
+        consumes: ['outbound.http.dialStartedAt'],
       },
     },
     local: {
@@ -35,7 +38,8 @@ export const routeAlphaSearchStage = defineBranch({
   execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();
     if (webSearchConfig.passthroughOpenAiSearch.enabled) {
-      return await scope.to.passthrough(req);
+      const { 'outbound.http.dialStartedAt': _dialStartedAt, ...res } = await scope.to.passthrough(req);
+      return res;
     }
     const { 'inbound.http.headers': _headers, ...localReq } = req;
     return await scope.to.local(localReq);

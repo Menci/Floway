@@ -7,6 +7,7 @@ import {
   copilotOpenAIResponsesPipeline,
 } from '../../../../src/pipelines/chat/openai-responses/index.ts';
 import { unwrapCopilotItemId } from '../../../../src/pipelines/chat/openai-responses/lib/item-id-carrier.ts';
+import { stubCopilotServices } from '../../../helpers.ts';
 import type { Result } from '@floway-dev/pipeline';
 import {
   isOpenAIResponsesCompactionItem,
@@ -20,7 +21,6 @@ import {
   sseResponse,
   stubUpstreamModel,
   stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
   testFetcher,
   withMockedFetch,
@@ -146,7 +146,7 @@ test('openaiResponses fuses whitespace-overflow guard and Item-ID Membrane (incl
     await runPipeline(
       copilotOpenAIResponsesPipeline,
       { upstream: snapshot, model, payload: { input: [], service_tier: 'priority' } },
-      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
@@ -172,7 +172,7 @@ test('openaiResponses fuses whitespace-overflow guard and Item-ID Membrane (incl
     await runPipeline(
       copilotOpenAIResponsesPipeline,
       { upstream: snapshot, model, payload: { input: [] } },
-      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
@@ -218,6 +218,9 @@ test('openaiResponsesCompact decodes scalar compaction result, wraps compaction 
       if (call === 2) {
         return jsonResponse({ id: 'resp_bad', object: 'response' });
       }
+      if (call === 3) {
+        return jsonResponse(['not-an-object']);
+      }
       return jsonResponse({
         id: 'resp_empty',
         object: 'response',
@@ -239,7 +242,7 @@ test('openaiResponsesCompact decodes scalar compaction result, wraps compaction 
           input: [{ type: 'message', role: 'user', content: 'remember this' }],
         },
       },
-      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
     );
     if (!response.response.ok) throw new Error('expected compaction ok');
     const result = response.response.value.body;
@@ -256,22 +259,40 @@ test('openaiResponsesCompact decodes scalar compaction result, wraps compaction 
       id: 'cmp_raw',
     });
 
-    // Missing output array throws UpstreamContractError.
-    await assertRejects(
-      () => runPipeline(
-        copilotOpenAIResponsesCompactPipeline,
-        { upstream: snapshot, model, payload: { input: [] } },
-        stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
-      ),
-      UpstreamContractError,
+    // Missing output array returns transport OperationError carrying UpstreamContractError.
+    const missingOutput = await runPipeline(
+      copilotOpenAIResponsesCompactPipeline,
+      { upstream: snapshot, model, payload: { input: [] } },
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
     );
+    expect(missingOutput.response.response.ok).toBe(false);
+    if (missingOutput.response.response.ok) throw new Error('expected transport error');
+    expect(missingOutput.response.response.error.kind).toBe('transport');
+    if (missingOutput.response.response.error.kind === 'transport') {
+      expect(missingOutput.response.response.error.head?.status).toBe(200);
+      expect(missingOutput.response.response.error.error).toBeInstanceOf(UpstreamContractError);
+    }
+
+    // Non-object JSON returns transport OperationError carrying UpstreamContractError.
+    const nonObject = await runPipeline(
+      copilotOpenAIResponsesCompactPipeline,
+      { upstream: snapshot, model, payload: { input: [] } },
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
+    );
+    expect(nonObject.response.response.ok).toBe(false);
+    if (nonObject.response.response.ok) throw new Error('expected transport error');
+    expect(nonObject.response.response.error.kind).toBe('transport');
+    if (nonObject.response.response.error.kind === 'transport') {
+      expect(nonObject.response.response.error.head?.status).toBe(200);
+      expect(nonObject.response.response.error.error).toBeInstanceOf(UpstreamContractError);
+    }
 
     // Zero compaction items throws loudly.
     await assertRejects(
       () => runPipeline(
         copilotOpenAIResponsesCompactPipeline,
         { upstream: snapshot, model, payload: { input: [] } },
-        stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+        stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       ),
       Error,
       'no compaction output item',

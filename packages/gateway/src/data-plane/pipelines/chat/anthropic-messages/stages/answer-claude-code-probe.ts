@@ -39,7 +39,7 @@ const soleUserPromptOf = (payload: AnthropicMessagesPayloadEx): string | null =>
   return block.type === 'text' ? block.text : null;
 };
 
-export const isClaudeCodeProbe = (payload: AnthropicMessagesPayloadEx, headers: HttpHeaders): boolean => {
+const isClaudeCodeProbe = (payload: AnthropicMessagesPayloadEx, headers: HttpHeaders): boolean => {
   if (payload.max_tokens !== 1) return false;
   if (payload.tools !== undefined) return false;
   const userAgent = getHeader(headers, 'user-agent');

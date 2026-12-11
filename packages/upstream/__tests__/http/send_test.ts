@@ -148,7 +148,7 @@ describe('sendHttp', () => {
     expect(fetcherCalled).toBe(false);
   });
 
-  test('cancels capture and returns aborted failure without dialStartedAt when aborted mid-dial or fetcher throws AbortError', async () => {
+  test('cancels capture and returns aborted failure with dialStartedAt when aborted mid-dial or fetcher throws AbortError', async () => {
     const controller = new AbortController();
     const abortReason = new DOMException('client gone', 'AbortError');
     const captureSpy = makeCaptureSpy();
@@ -171,7 +171,7 @@ describe('sendHttp', () => {
     expect(midAbort.ok).toBe(false);
     if (!midAbort.ok) {
       expect(midAbort.error).toEqual({ kind: 'aborted', reason: abortReason });
-      expect('dialStartedAt' in midAbort).toBe(false);
+      expect(typeof midAbort.dialStartedAt).toBe('number');
     }
     expect(captureSpy.events).toEqual(['start', 'cancel:client gone']);
 
@@ -192,12 +192,12 @@ describe('sendHttp', () => {
     expect(fetcherAbortResult.ok).toBe(false);
     if (!fetcherAbortResult.ok) {
       expect(fetcherAbortResult.error).toEqual({ kind: 'aborted', reason: fetcherAbortError });
-      expect('dialStartedAt' in fetcherAbortResult).toBe(false);
+      expect(typeof fetcherAbortResult.dialStartedAt).toBe('number');
     }
     expect(fetcherAbortSpy.events).toEqual(['start', 'cancel:dial timed out']);
   });
 
-  test('returns { ok: false, error: { kind: "transport", error } } and fails capture on failover transport errors', async () => {
+  test('returns { ok: false, error: { kind: "transport", error }, dialStartedAt } and fails capture on failover transport errors', async () => {
     for (const error of [
       new HttpTransportError(new Error('ECONNRESET')),
       new OAuthRefreshTimeoutError(500),
@@ -222,7 +222,7 @@ describe('sendHttp', () => {
         if (result.error.kind === 'transport') {
           expect(result.error.error).toBe(error);
         }
-        expect('dialStartedAt' in result).toBe(false);
+        expect(typeof result.dialStartedAt).toBe('number');
       }
       expect(captureSpy.events).toEqual(['start', `fail:${error.message}`]);
     }

@@ -1,5 +1,14 @@
 import { readJsonNumber } from '../../../../../shared/json-helpers.ts';
-import { foldsExclusiveCacheTokens } from '../../../../shared/telemetry/usage.ts';
+import {
+  foldsExclusiveCacheTokens,
+  tokenUsageFromBillableUsage,
+} from '../../../../shared/telemetry/usage.ts';
+import {
+  requestOnlyUsageEntry,
+  usageEntryFromTokenUsage,
+  type MeteringUsageOptions,
+} from '../../../common/index.ts';
+import type { StreamCompletenessTracker } from '../../common/index.ts';
 import {
   billableServiceTier,
   isJsonObject,
@@ -7,6 +16,8 @@ import {
   type BillableUsage,
 } from '@floway-dev/protocols/common';
 import {
+  isOpenAIResponsesErrorEvent,
+  isOpenAIResponsesTerminalEvent,
   openaiResponsesResultFromStreamEvent,
   type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesResultEx,
@@ -116,11 +127,49 @@ export const billableUsageFromOpenAIResponsesResult = (
   };
 };
 
-export const billableUsageFromOpenAIResponsesEvent = (
+const billableUsageFromOpenAIResponsesEvent = (
   event: OpenAIResponsesStreamEventEx,
 ): BillableUsage | null => {
   const response = openaiResponsesResultFromStreamEvent(event);
   return response === null ? null : billableUsageFromOpenAIResponsesResult(response);
+};
+
+export const openaiResponsesUsageOptions: MeteringUsageOptions<'openaiResponses'> = {
+  createStreamAccumulator: ctx => {
+    let latestBillable: BillableUsage | undefined;
+    return {
+      observe: event => {
+        const reported = billableUsageFromOpenAIResponsesEvent(event);
+        if (reported !== null) latestBillable = reported;
+      },
+      finish: ({ completedNormally }) => {
+        if (latestBillable !== undefined) {
+          return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(latestBillable))];
+        }
+        return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
+      },
+    };
+  },
+};
+
+export const openaiResponsesCompactUsageOptions: MeteringUsageOptions<'openaiResponsesCompact'> = {
+  extractFromResult: (result, ctx) => {
+    const billable = billableUsageFromOpenAIResponsesResult(result);
+    if (billable === null) return [requestOnlyUsageEntry(ctx.identity)];
+    return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(billable))];
+  },
+};
+
+export const createOpenAIResponsesStreamCompletenessTracker = (): StreamCompletenessTracker<OpenAIResponsesStreamEventEx> => {
+  let complete = false;
+  return {
+    observe: event => {
+      if (isOpenAIResponsesTerminalEvent(event) || isOpenAIResponsesErrorEvent(event)) {
+        complete = true;
+      }
+    },
+    isComplete: () => complete,
+  };
 };
 
 // Repairs two non-standard upstream wire shapes on inbound OpenAI Responses

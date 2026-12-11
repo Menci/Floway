@@ -1,8 +1,11 @@
 import {
   createEncodeStreamOrScalarHttpStage,
-  encodeOpenAISseFailure,
   jsonScalarEncoder,
 } from '../../../common/index.ts';
+import {
+  encodeOpenAISseFailure,
+  wrapNonJsonApiError,
+} from '../../../common/lib/openai-errors.ts';
 import {
   eventFrame,
   sseCommentFrame,
@@ -17,6 +20,7 @@ export const createEncodeOpenAIImagesHttpStage = (
 ) =>
   createEncodeStreamOrScalarHttpStage(op, {
     name: `gateway:${PROTOCOL_OPS[op].slug}:encode-http`,
+    wrapNonJson: wrapNonJsonApiError,
     encodeScalar: jsonScalarEncoder,
     createSseHandlers: () => ({
       keepAliveFrame: KEEP_ALIVE_FRAME,

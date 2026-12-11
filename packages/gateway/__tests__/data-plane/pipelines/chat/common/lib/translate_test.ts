@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  applyChatTranslationDumpStage,
   CHAT_ANTHROPIC_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
   chatTranslatedResponseEdge,
+  chatTranslationSpace,
   executePairwiseTranslation,
+  type UpstreamTranslationMeta,
 } from '../../../../../../src/data-plane/pipelines/chat/common/index.ts';
 import {
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   protocolError,
+  runFailoverStage,
   type GatewayServices,
 } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { DumpAccumulator } from '../../../../../../src/dump/accumulator.ts';
@@ -65,7 +69,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       Date.now(),
-      p => { bg.push(p); },
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
@@ -113,7 +116,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
       const sourceBody = compose({
         name: 'source:chat-dispatch',
-        spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+        spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatTranslationSpace],
         request: CHAT_TARGET_REQUEST,
         response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
         stages: [defineBranch({
@@ -187,6 +190,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
       const call = host.run(compile(sourceBody), {
         'inbound.http.headers': [],
+        candidate,
         upstream: candidate.upstream,
         model: candidate.model,
         payload: { messages: [] },
@@ -264,7 +268,6 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       Date.now(),
-      p => { bg.push(p); },
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
@@ -308,7 +311,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const sourceBody = compose({
       name: 'source:chat-dispose',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatTranslationSpace],
       request: CHAT_TARGET_REQUEST,
       response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
@@ -370,6 +373,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
     const call = host.run(compile(sourceBody), {
       'inbound.http.headers': [],
+      candidate,
       upstream: candidate.upstream,
       model: candidate.model,
       payload: { messages: [] },
@@ -459,7 +463,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const anthropicSource = compose({
       name: 'source:anthropic',
-      spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
+      spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatTranslationSpace],
       request: CHAT_ANTHROPIC_TARGET_REQUEST,
       response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
@@ -502,6 +506,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call1 = host1.run(compile(anthropicSource), {
       'inbound.http.headers': [],
+      candidate,
       upstream: candidate.upstream,
       model: candidate.model,
       payload: { max_tokens: 64, messages: [{ role: 'user', content: 'hello' }] },
@@ -549,7 +554,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const chatToAnthropic = compose({
       name: 'source:chat-to-anthropic',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatTranslationSpace],
       request: CHAT_TARGET_REQUEST,
       response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
       stages: [defineBranch({
@@ -600,6 +605,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call2 = host2.run(compile(chatToAnthropic), {
       'inbound.http.headers': [],
+      candidate,
       upstream: candidate.upstream,
       model: candidate.model,
       payload: { messages: [] },
@@ -612,5 +618,100 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     host2.close();
 
     expect(receivedBeta).toEqual([]);
+  });
+
+  it('stamps winning attempt translation metadata and error envelope onto dump via applyChatTranslationDumpStage above runFailoverStage', async () => {
+    const baseEnv = createTestPipelineEnv();
+    const dump = new DumpAccumulator(
+      makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
+      new Uint8Array([123, 125]),
+      Date.now(),
+      { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
+    );
+    const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
+    const c1 = makeTestCandidate({ upstream: { id: 'up_1' }, model: { id: 'm1' } });
+    const c2 = makeTestCandidate({ upstream: { id: 'up_2' }, model: { id: 'm2' } });
+
+    const pipeline = compile(compose({
+      name: 'test:apply-translation-dump',
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatTranslationSpace],
+      request: { 'inbound.http.headers': required, candidates: required, payload: required },
+      response: GATEWAY_CORE_RESPONSE,
+      stages: [
+        applyChatTranslationDumpStage,
+        runFailoverStage,
+        defineTerminal({
+          name: 'test:translated-attempts',
+          request: {
+            upstream: required<typeof c1.upstream>(),
+          },
+          response: {
+            response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
+            upstreamTranslation: optional<UpstreamTranslationMeta>(),
+          },
+          execute: async req => {
+            if (req.upstream.id === 'up_1') {
+              const upstreamTranslation: UpstreamTranslationMeta = {
+                targetApi: 'anthropicMessages',
+                errorEnvelope: {
+                  status: 503,
+                  headers: [['content-type', 'application/json']],
+                  body: new TextEncoder().encode('{"type":"error","error":{"message":"first attempt"}}'),
+                },
+              };
+              return {
+                response: protocolError(503, openaiErrorBody('retryable translated error', 'api_error')),
+                upstreamTranslation,
+              };
+            }
+            const upstreamTranslation: UpstreamTranslationMeta = {
+              targetApi: 'openaiResponses',
+              errorEnvelope: {
+                status: 400,
+                headers: [['content-type', 'application/json']],
+                body: new TextEncoder().encode('{"error":{"message":"winning attempt"}}'),
+              },
+            };
+            return {
+              response: protocolError(400, openaiErrorBody('terminal translated error', 'invalid_request_error')),
+              upstreamTranslation,
+            };
+          },
+        }),
+      ],
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const call = host.run(pipeline, {
+      'inbound.http.headers': [],
+      candidates: [c1, c2],
+      payload: { messages: [] },
+    }, env.services);
+    const res = await call;
+    host.cancel(call);
+    host.close();
+
+    expect(res.response.ok).toBe(false);
+    expect('upstreamTranslation' in res).toBe(false);
+
+    await dump.writeCaptured({
+      status: 400,
+      headers: [['content-type', 'application/json']],
+      rawCaptured: true,
+      streamed: false,
+      bytes: new Uint8Array(),
+      payloadBytes: 0,
+      streamError: null,
+    });
+
+    expect(baseEnv.dumpStubs.stored).toHaveLength(1);
+    const stored = baseEnv.dumpStubs.stored[0]!.record;
+    expect(stored.meta.targetApi).toBe('openaiResponses');
+    expect(stored.response.upstream?.status).toBe(400);
+    expect(stored.response.upstream?.body.type).toBe('bytes');
+    if (stored.response.upstream?.body.type === 'bytes') {
+      expect(new TextDecoder().decode(stored.response.upstream.body.body)).toContain('winning attempt');
+    }
   });
 });

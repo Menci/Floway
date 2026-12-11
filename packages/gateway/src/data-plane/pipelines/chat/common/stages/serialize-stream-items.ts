@@ -1,10 +1,13 @@
-import { shouldSerializeStreamItems } from '../lib/stream-compatibility.ts';
+import {
+  serializeAnthropicMessagesStream,
+  serializeOpenAIResponsesStream,
+  shouldSerializeStreamItems,
+} from '../lib/stream-compatibility.ts';
 import {
   defineStep,
   getHeader,
   required,
   type HttpHeaders,
-  type StageScope,
 } from '@floway-dev/pipeline';
 import {
   operationOk,
@@ -16,13 +19,7 @@ import {
 
 export const createSerializeStreamItemsStage = <
   Op extends 'anthropicMessages' | 'openaiResponses',
->(
-  op: Op,
-  serialize: <S>(
-    scope: StageScope<S>,
-    source: ProtocolResponse<Op>,
-  ) => ProtocolResponse<Op>,
-) =>
+>(op: Op) =>
   defineStep({
     name: `gateway:${PROTOCOL_OPS[op].slug}:serialize-stream-items`,
     request: {
@@ -47,7 +44,11 @@ export const createSerializeStreamItemsStage = <
         return res;
       }
       const { head, body } = res.response.value;
-      const serialized = serialize(scope, body);
+      const serialized = (
+        op === 'anthropicMessages'
+          ? serializeAnthropicMessagesStream(scope, body as ProtocolResponse<'anthropicMessages'>)
+          : serializeOpenAIResponsesStream(scope, body as ProtocolResponse<'openaiResponses'>)
+      ) as ProtocolResponse<Op>;
       return {
         ...res,
         response: operationOk(head, serialized),

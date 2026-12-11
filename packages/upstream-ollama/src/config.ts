@@ -20,8 +20,7 @@
 // upstream id.
 
 import { kindForEndpoints } from '@floway-dev/protocols/common';
-import type { UpstreamModelConfig, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
-import { modelsField } from '@floway-dev/upstream';
+import { createSnapshotConfigReader, modelsField, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 export interface OllamaUpstreamConfig {
   baseUrl: string;
@@ -116,9 +115,4 @@ export const assertOllamaUpstreamRecord = (record: UpstreamRecord): OllamaUpstre
   return { ...record, kind: 'ollama', config: parseOllamaUpstreamConfig(record.config) };
 };
 
-export const parseOllamaConfigFromSnapshot = (upstream: UpstreamSnapshot): OllamaUpstreamConfig => {
-  if (upstream.kind !== 'ollama') {
-    throw new Error(`Expected ollama upstream record, got ${upstream.kind}`);
-  }
-  return parseOllamaUpstreamConfig(upstream.config);
-};
+export const parseOllamaConfigFromSnapshot = createSnapshotConfigReader('ollama', parseOllamaUpstreamConfig);

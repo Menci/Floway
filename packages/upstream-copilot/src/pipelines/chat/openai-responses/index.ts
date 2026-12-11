@@ -29,11 +29,12 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   createDecodeProtocolResponseStage,
+  decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
-  parseJsonObjectFromBufferedBody,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
+  transportError,
   UpstreamContractError,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
@@ -46,24 +47,31 @@ const decodeCopilotCompactionResult: DecodeProtocolScalarFn<'openaiResponsesComp
   body,
   { req, head },
 ) => {
-  const raw = parseJsonObjectFromBufferedBody<OpenAIResponsesResultEx>(body, head);
+  const parsed = decodeJsonObjectFromBufferedBody<OpenAIResponsesResultEx>(body, head);
+  if (!parsed.ok) {
+    return transportError(parsed.error, head);
+  }
+  const raw = parsed.value;
   if (!Array.isArray(raw.output)) {
     const snippet = formatBufferedBodySnippet(body);
-    throw new UpstreamContractError(
-      `Copilot compaction response (${head.status}) missing output array: ${snippet}`,
-      {
-        status: head.status,
-        contentType: getHeader(head.headers, 'content-type') ?? null,
-        bodySnippet: snippet,
-        headers: head.headers,
-      },
+    return transportError(
+      new UpstreamContractError(
+        `Copilot compaction response (${head.status}) missing output array: ${snippet}`,
+        {
+          status: head.status,
+          contentType: getHeader(head.headers, 'content-type') ?? null,
+          bodySnippet: snippet,
+          headers: head.headers,
+        },
+      ),
+      head,
     );
   }
   return ok(compactionResponse(req.payload.input, raw));
 };
 
 const copilotOpenAIResponsesCompressImagesStage = createCopilotCompressImagesStage({
-  name: 'copilot:compress-openai-responses-images',
+  name: `copilot:${PROTOCOL_OPS.openaiResponses.slug}:compress-images`,
   compress: compressResponsesPayload,
 });
 

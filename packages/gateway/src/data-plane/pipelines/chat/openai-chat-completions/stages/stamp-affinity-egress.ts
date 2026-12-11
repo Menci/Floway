@@ -1,3 +1,4 @@
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
 import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityCodecFor,
@@ -8,7 +9,6 @@ import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
 import {
   defineStep,
   ok,
-  optional,
   required,
   service,
   transformStream,
@@ -16,7 +16,6 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,
   isOpenAIChatCompletionsTerminalFinishReason,
@@ -193,9 +192,9 @@ export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
+      candidate: required<GatewayModelCandidate>(),
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      aliasRules: optional<AliasRules>(),
     },
   },
   response: {
@@ -213,7 +212,7 @@ export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
     const { head, body } = res.response.value;
     const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, body, {
       codec: affinityCodecFor(scope.services),
-      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
+      affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
     });
     return {
       ...res,

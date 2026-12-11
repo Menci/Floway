@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
 import { createCopilotSelectVariantStage } from '../../../../src/pipelines/common/stages/select-variant.ts';
+import { stubCopilotServices } from '../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -52,7 +52,7 @@ describe('createCopilotSelectVariantStage', () => {
         model: sameModel,
         payload: { input: 'hi' },
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
     expect(observedModelId).toBe('emb-mini');
 
@@ -68,7 +68,7 @@ describe('createCopilotSelectVariantStage', () => {
         model: remappedModel,
         payload: { input: 'hi' },
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
     expect(observedModelId).toBe('emb-v2-raw');
   });

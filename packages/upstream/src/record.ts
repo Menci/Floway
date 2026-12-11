@@ -80,3 +80,20 @@ export const toUpstreamSnapshot = (
   config: record.config,
   proxyFallbackList: record.proxyFallbackList,
 });
+
+export const createSnapshotConfigReader = <T>(
+  kind: UpstreamKind,
+  parse: (config: unknown) => T,
+): ((upstream: UpstreamSnapshot) => T) => {
+  const cache = new WeakMap<UpstreamSnapshot, T>();
+  return upstream => {
+    const cached = cache.get(upstream);
+    if (cached !== undefined) return cached;
+    if (upstream.kind !== kind) {
+      throw new TypeError(`Expected ${kind} upstream record, got ${upstream.kind}`);
+    }
+    const parsed = parse(upstream.config);
+    cache.set(upstream, parsed);
+    return parsed;
+  };
+};

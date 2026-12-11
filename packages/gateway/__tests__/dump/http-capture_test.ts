@@ -4,12 +4,24 @@ import { createHttpCapture } from '../../src/dump/http-capture.ts';
 import type { DumpCapture } from '../../src/dump/types.ts';
 import { compose, optional, required, secret } from '@floway-dev/pipeline';
 import { encodeJsonBody } from '@floway-dev/protocols/common';
-import { runPipeline, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
+import {
+  createInMemoryImageProcessor,
+  runPipeline,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+} from '@floway-dev/test-utils';
 import {
   sendHttpStage,
   upstreamSpace,
   type HttpTransportFailure,
+  type UpstreamHttpService,
+  type UpstreamServices,
 } from '@floway-dev/upstream';
+
+const makeTestUpstreamServices = (http: UpstreamHttpService): UpstreamServices => ({
+  ...stubUpstreamServices({ http }),
+  imageProcessor: createInMemoryImageProcessor(),
+});
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -108,11 +120,9 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
 
   // 1. Dial/transport failure before headers.
   const dialFailure = new Error('dial failed');
-  const failedServices = stubUpstreamServices({
-    http: {
-      fetcher: () => async () => { throw dialFailure; },
-      capture,
-    },
+  const failedServices = makeTestUpstreamServices({
+    fetcher: () => async () => { throw dialFailure; },
+    capture,
   });
   await expect(runPipeline(
     sendHttpPipeline,
@@ -138,14 +148,12 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
       else { pulled = true; controller.enqueue(utf8('data: partial\n')); }
     },
   }, { highWaterMark: 0 });
-  const partialServices = stubUpstreamServices({
-    http: {
-      fetcher: () => async () => new Response(brokenStream, {
-        status: 200,
-        headers: { 'content-type': 'text/event-stream' },
-      }),
-      capture,
-    },
+  const partialServices = makeTestUpstreamServices({
+    fetcher: () => async () => new Response(brokenStream, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }),
+    capture,
   });
   let observedPartialError: HttpTransportFailure | null = null;
   await runPipeline(
@@ -177,14 +185,12 @@ test('integrates with sendHttpStage across success, streaming errors, dial failu
   expect(exchanges[1]?.response?.error).toContain('socket reset');
 
   // 3. Binary bytes captured without lossy UTF-8 decoding.
-  const binaryServices = stubUpstreamServices({
-    http: {
-      fetcher: () => async () => new Response(new Uint8Array([255, 128]), {
-        status: 200,
-        headers: { 'content-type': 'text/plain' },
-      }),
-      capture,
-    },
+  const binaryServices = makeTestUpstreamServices({
+    fetcher: () => async () => new Response(new Uint8Array([255, 128]), {
+      status: 200,
+      headers: { 'content-type': 'text/plain' },
+    }),
+    capture,
   });
   let binaryChunksOk = false;
   await runPipeline(

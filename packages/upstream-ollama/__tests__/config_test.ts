@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
-import { parseOllamaUpstreamConfig, validateOllamaManualModels } from '../src/config.ts';
-import { assertThrows } from '@floway-dev/test-utils';
+import {
+  parseOllamaConfigFromSnapshot,
+  parseOllamaUpstreamConfig,
+  validateOllamaManualModels,
+} from '../src/config.ts';
+import { assertThrows, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 
 describe('Ollama config validation', () => {
   test('parseOllamaUpstreamConfig trims apiKey and normalizes whitespace-only apiKey to undefined', () => {
@@ -35,5 +39,20 @@ describe('Ollama config validation', () => {
       }]),
       Error,
     );
+  });
+
+  test('parseOllamaConfigFromSnapshot memoizes parsed config per snapshot instance', () => {
+    const firstSnapshot = stubUpstreamSnapshot({
+      kind: 'ollama',
+      config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_secret', cloudUsage: true },
+    });
+    const secondSnapshot = stubUpstreamSnapshot({
+      kind: 'ollama',
+      config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_secret', cloudUsage: true },
+    });
+
+    const first = parseOllamaConfigFromSnapshot(firstSnapshot);
+    expect(parseOllamaConfigFromSnapshot(firstSnapshot)).toBe(first);
+    expect(parseOllamaConfigFromSnapshot(secondSnapshot)).not.toBe(first);
   });
 });

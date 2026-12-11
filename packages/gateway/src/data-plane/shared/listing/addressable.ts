@@ -5,13 +5,13 @@
 // directly from the `upstream_models` table plus lightweight upstream metadata
 // without loading `config_json` / `state_json` or instantiating `Provider`s.
 
-import { loadSubjectAccessResolver } from '../../../access-control/check.ts';
-import type { AccessResolver, ModelUsePlan } from '../../../access-control/resolution.ts';
+import { createAccessResolver, type AccessResolver, type ModelUsePlan } from '../../../access-control/resolution.ts';
 import type { AccessEvaluation } from '../../../access-control/types.ts';
 import { getRepo } from '../../../repo/index.ts';
 import type {
   CatalogUpstreamRow,
   ModelAliasRecord,
+  Repo,
   ResolvedUpstreamModelMatch,
   UpstreamCatalogFilter,
   User,
@@ -187,6 +187,21 @@ const collectVisibleAliasTargetIds = (aliases: readonly ModelAliasRecord[]): str
   return [...ids];
 };
 
+export type AddressableCatalogRepo = Pick<Repo, 'upstreamModels' | 'groups' | 'accessRecords'>;
+
+const loadSubjectAccessResolver = async (
+  subject: User,
+  repo: Pick<Repo, 'groups' | 'accessRecords'>,
+): Promise<AccessResolver> => {
+  const subjectGroupIds = await repo.groups.listIdsByUserId(subject.id);
+  const principals = [
+    { kind: 'user' as const, id: subject.id },
+    ...subjectGroupIds.map(id => ({ kind: 'group' as const, id })),
+  ];
+  const records = await repo.accessRecords.listByPrincipals(principals);
+  return createAccessResolver(records);
+};
+
 // Load both caller-scoped and gateway-wide addressable surfaces needed for
 // listing and alias synthesis.
 //
@@ -199,12 +214,12 @@ export const loadAddressableSurfaces = async (
   subject: User,
   upstreamFilter: readonly string[] | null,
   aliasesPromise: Promise<ModelAliasRecord[]> = Promise.resolve([]),
+  repo: AddressableCatalogRepo = getRepo(),
 ): Promise<{
   readonly callerAddressable: readonly AddressableIdEntry[];
   readonly gatewayAddressable: readonly AddressableIdEntry[];
   readonly aliases: ModelAliasRecord[];
 }> => {
-  const repo = getRepo();
   if (subject.isAdmin && upstreamFilter === null) {
     const [{ upstreams, modelsByUpstream }, aliases] = await Promise.all([
       repo.upstreamModels.listCatalog(null),
@@ -241,7 +256,7 @@ export const loadAddressableSurfaces = async (
   }
 
   const [resolver, aliases] = await Promise.all([
-    loadSubjectAccessResolver(subject),
+    loadSubjectAccessResolver(subject, repo),
     aliasesPromise,
   ]);
   const evaluation: AccessEvaluation = { targetGroups: new Set<number>(), subjectUserId: subject.id };

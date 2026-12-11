@@ -1,12 +1,16 @@
 import { expect, test, vi } from 'vitest';
 
-import type { CopilotAuth } from '../../../../src/auth.ts';
+import {
+  invalidateCopilotToken,
+  type CopilotAuth,
+} from '../../../../src/auth.ts';
 import { clearInProcessCopilotTokenCache } from '../../../../src/index.ts';
 import { resolveCopilotToken } from '../../../../src/pipelines/common/lib/auth.ts';
+import type { CopilotUpstreamState } from '../../../../src/state.ts';
 import { HttpTransportError } from '@floway-dev/http';
 import { getHeader } from '@floway-dev/pipeline';
 import { jsonResponse, stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
-import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import type { OAuthDetach, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';
@@ -26,8 +30,12 @@ const tokenResponse = (token = 'tok-test', baseUrl = TOKEN_BASE_URL): Response =
   endpoints: { api: baseUrl },
 });
 
-const createRepoAndClearCache = (): UpstreamRuntimeRepo => {
-  let state: unknown = null;
+const createRepoAndClearCache = (initialState: unknown = null): {
+  readonly repo: UpstreamRuntimeRepo;
+  readonly getState: () => unknown;
+  readonly setState: (next: unknown) => void;
+} => {
+  let state: unknown = initialState;
   const version = 1;
   const stub: UpstreamRecord = {
     id: UPSTREAM_ID,
@@ -47,7 +55,7 @@ const createRepoAndClearCache = (): UpstreamRuntimeRepo => {
     config: { githubHost: 'github.com', githubToken: 'ghu_test', user: { id: 1, login: 't', name: null, avatar_url: '' } },
   };
   clearInProcessCopilotTokenCache();
-  return stubUpstreamRuntimeRepo({
+  const repo = stubUpstreamRuntimeRepo({
     upstreams: {
       getById: async () => ({ ...stub, state, version }),
       saveState: async (_id, mutate) => {
@@ -55,10 +63,15 @@ const createRepoAndClearCache = (): UpstreamRuntimeRepo => {
       },
     },
   });
+  return {
+    repo,
+    getState: () => state,
+    setState: next => { state = next; },
+  };
 };
 
 test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller aborts to OperationError values', async () => {
-  const repo = createRepoAndClearCache();
+  const { repo } = createRepoAndClearCache();
   let attempts = 0;
   const httpResult = await resolveCopilotToken(
     defaultAuth(),
@@ -143,4 +156,90 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
     ok: false,
     error: { kind: 'aborted', reason: midAbortReason },
   });
+});
+
+test('resolveCopilotToken deduplicates concurrent cold and expired fetches into a single-flight call', async () => {
+  const { repo } = createRepoAndClearCache({
+    knownModels: null,
+    copilotToken: { token: 'tok-expired', expiresAt: 1, baseUrl: TOKEN_BASE_URL },
+    quotaSnapshot: null,
+    seat: null,
+  } satisfies CopilotUpstreamState);
+
+  let releaseFetch!: () => void;
+  let fetchCalls = 0;
+  const fetcher = async (): Promise<Response> => {
+    fetchCalls += 1;
+    await new Promise<void>(resolve => {
+      releaseFetch = resolve;
+    });
+    return tokenResponse(`tok-sf-${fetchCalls}`);
+  };
+
+  const detached: Promise<void>[] = [];
+  const detach: OAuthDetach = worker => {
+    detached.push(Promise.resolve().then(() => worker()));
+  };
+
+  const firstPromise = resolveCopilotToken(defaultAuth(), fetcher, repo, new AbortController().signal, { detach });
+  const secondPromise = resolveCopilotToken(defaultAuth(), fetcher, repo, new AbortController().signal, { detach });
+  const thirdPromise = resolveCopilotToken(defaultAuth(), fetcher, repo, new AbortController().signal, { detach });
+
+  // Let the single flight start its network call before releasing it.
+  await vi.waitFor(() => {
+    expect(fetchCalls).toBe(1);
+  });
+  releaseFetch();
+
+  const [first, second, third] = await Promise.all([firstPromise, secondPromise, thirdPromise]);
+  await Promise.all(detached);
+
+  expect(fetchCalls).toBe(1);
+  for (const resolved of [first, second, third]) {
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) throw new Error('expected single-flight token');
+    expect(resolved.value.token.token).toBe('tok-sf-1');
+    expect(resolved.value.freshlyMinted).toBe(true);
+  }
+
+  // Subsequent call hits L1 cache and marks freshlyMinted=false.
+  const cached = await resolveCopilotToken(defaultAuth(), fetcher, repo, new AbortController().signal, { detach });
+  expect(fetchCalls).toBe(1);
+  expect(cached.ok).toBe(true);
+  if (cached.ok) {
+    expect(cached.value.token.token).toBe('tok-sf-1');
+    expect(cached.value.freshlyMinted).toBe(false);
+  }
+});
+
+test('invalidateCopilotToken compare-and-clears L1 and DB without wiping a newer token', async () => {
+  const { repo, getState } = createRepoAndClearCache();
+  let fetchCalls = 0;
+  const fetcher = async (): Promise<Response> => {
+    fetchCalls += 1;
+    return tokenResponse(`tok-${fetchCalls}`);
+  };
+
+  const first = await resolveCopilotToken(defaultAuth(), fetcher, repo, new AbortController().signal);
+  if (!first.ok) throw new Error('expected first token');
+  expect(first.value.token.token).toBe('tok-1');
+
+  // Matching token clears both L1 and persisted state.
+  await invalidateCopilotToken(UPSTREAM_ID, 'tok-1', repo);
+  expect((getState() as CopilotUpstreamState).copilotToken).toBeNull();
+
+  const second = await resolveCopilotToken(defaultAuth(), fetcher, repo, new AbortController().signal);
+  if (!second.ok) throw new Error('expected second token');
+  expect(second.value.token.token).toBe('tok-2');
+  expect(fetchCalls).toBe(2);
+
+  // Delayed invalidation for tok-1 leaves tok-2 intact in both L1 and DB.
+  await invalidateCopilotToken(UPSTREAM_ID, 'tok-1', repo);
+  expect((getState() as CopilotUpstreamState).copilotToken?.token).toBe('tok-2');
+
+  const third = await resolveCopilotToken(defaultAuth(), fetcher, repo, new AbortController().signal);
+  if (!third.ok) throw new Error('expected cached tok-2');
+  expect(third.value.token.token).toBe('tok-2');
+  expect(third.value.freshlyMinted).toBe(false);
+  expect(fetchCalls).toBe(2);
 });

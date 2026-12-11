@@ -9,12 +9,15 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  localApiError,
-  openaiPanicResponse,
-  openaiUnsupportedUpstreamError,
   runFailoverStage,
   usageEntryFromTokenUsage,
 } from '../../common/index.ts';
+import {
+  localApiError,
+  openaiPanicResponse,
+  openaiUnsupportedUpstreamError,
+  wrapNonJsonApiError,
+} from '../../common/lib/openai-errors.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import type { OpenAIEmbeddingsResultEx } from '@floway-dev/protocols/openai-embeddings';
 import { protocolOpSpaces } from '@floway-dev/upstream';
@@ -26,9 +29,10 @@ const tokenUsageFromOpenAIEmbeddingsBody = (body: OpenAIEmbeddingsResultEx): Tok
 
 const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
   name: 'gateway:openai-embeddings:encode-http',
+  wrapNonJson: wrapNonJsonApiError,
 });
 
-export const createOpenAIEmbeddingsEntry = () => ({
+export const openaiEmbeddingsEntry = {
   entry: compile(compose({
     name: 'gateway:openai-embeddings',
     spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
@@ -60,4 +64,4 @@ export const createOpenAIEmbeddingsEntry = () => ({
     ],
   })),
   panicResponse: openaiPanicResponse,
-});
+};

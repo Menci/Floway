@@ -14,6 +14,8 @@ import {
   isAbortedOperationStreamError,
   toOwnedBytes,
 } from '../../../../common/index.ts';
+import { openaiImagesEditsSubRequestEntry } from '../../../../image/openai-images/edits/index.ts';
+import { openaiImagesGenerationsSubRequestEntry } from '../../../../image/openai-images/generations/index.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
 import {
   createExternalImageFetcher,
@@ -752,14 +754,12 @@ const createImageSourceInspector = (): ((input: readonly CanonicalOpenAIResponse
   return input => inspectImageSourcesWithCache(input, decodedSources);
 };
 
-type ImageOperation =
-  | { readonly ok: true; readonly action: 'generate' | 'edit'; readonly sources: readonly ImageSourceReference[] }
-  | { readonly ok: false; readonly error: ImageOperationError };
-
 const resolveImageOperation = (
   config: ImageGenerationConfig,
   inspection: ImageSourceInspection,
-): ImageOperation => {
+):
+  | { readonly ok: true; readonly action: 'generate' | 'edit'; readonly sources: readonly ImageSourceReference[] }
+  | { readonly ok: false; readonly error: ImageOperationError } => {
   const { sources, issue } = inspection;
   if (issue?.kind === 'native') return { ok: false, error: issue.error };
   if (issue?.kind === 'invariant') throw new Error(issue.message);
@@ -1111,12 +1111,12 @@ const runImageSubRequestWithRetries = async function* (args: {
 
   for (let retry = 0; ; retry += 1) {
     const sub = isEdit
-      ? await producerCtx.openSubRequest(producerCtx.subRequests.imageEdits, {
+      ? await producerCtx.openSubRequest(openaiImagesEditsSubRequestEntry, {
           'inbound.http.headers': [],
           modelId: config.model,
           payload: editRequest!,
         })
-      : await producerCtx.openSubRequest(producerCtx.subRequests.imageGenerations, {
+      : await producerCtx.openSubRequest(openaiImagesGenerationsSubRequestEntry, {
           'inbound.http.headers': [],
           modelId: config.model,
           payload: generationsPayload!,

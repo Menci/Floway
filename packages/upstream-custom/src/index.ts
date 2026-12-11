@@ -1,7 +1,7 @@
 import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchCustomModels } from './fetch-models.ts';
-import { projectCustomModels } from './models.ts';
+import { projectCustomManualModels, projectCustomModels } from './models.ts';
 import { customPipelines } from './pipelines/index.ts';
 import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
 
@@ -15,6 +15,7 @@ export const customUpstreamRegistration: UpstreamRegistration = {
     const response = await fetchCustomModels(config, fetcher);
     return projectCustomModels(record, manualModels, response);
   },
+  projectManualModels: projectCustomManualModels,
 };
 
 upstreamRegistry.register(customUpstreamRegistration);

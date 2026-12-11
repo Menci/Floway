@@ -1,3 +1,4 @@
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
 import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityCodecFor,
@@ -7,7 +8,6 @@ import {
 import {
   defineStep,
   ok,
-  optional,
   required,
   service,
   transformStream,
@@ -15,7 +15,7 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import { captureExtras, type AliasRules } from '@floway-dev/protocols/common';
+import { captureExtras } from '@floway-dev/protocols/common';
 import {
   GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS,
   GEMINI_GENERATE_CONTENT_RESULT_KEYS,
@@ -55,7 +55,7 @@ interface GeminiGenerateContentResult extends Omit<WireResult, 'candidates'> {
 // https://github.com/google/adk-js/blob/ca2209b68c2fee3c84ea7d90e050ca2fe9951193/core/src/utils/streaming_utils.ts#L201-L215
 // https://github.com/langchain-ai/langchain/blob/7bf8fe22163e5dadce365169e2df6b91233de9c4/libs/core/langchain_core/utils/_merge.py#L6-L70
 // https://github.com/googleapis/go-genai/blob/dc282483e1a68eaeb64faa9fa9877dd4a7ad1887/chats.go#L49-L75
-export const wrapGeminiGenerateContentAffinityEgress = <S>(
+const wrapGeminiGenerateContentAffinityEgress = <S>(
   scope: StageScope<S>,
   source: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>,
   options: AffinityEgressOptions,
@@ -479,9 +479,9 @@ export const stampGeminiGenerateContentAffinityEgressStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
+      candidate: required<GatewayModelCandidate>(),
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      aliasRules: optional<AliasRules>(),
     },
   },
   response: {
@@ -499,7 +499,7 @@ export const stampGeminiGenerateContentAffinityEgressStage = defineStep({
     const { head, body } = res.response.value;
     const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, body, {
       codec: affinityCodecFor(scope.services),
-      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
+      affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
     });
     return {
       ...res,

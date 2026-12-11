@@ -1,3 +1,4 @@
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
 import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityCodecFor,
@@ -7,11 +8,9 @@ import {
 import { wrapOpenAIResponsesAffinityEgress } from '../lib/affinity.ts';
 import {
   defineStep,
-  optional,
   required,
   service,
 } from '@floway-dev/pipeline';
-import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   operationOk,
   type ProtocolOperationResult,
@@ -24,9 +23,9 @@ export const stampOpenAIResponsesAffinityEgressStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
+      candidate: required<GatewayModelCandidate>(),
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      aliasRules: optional<AliasRules>(),
     },
   },
   response: {
@@ -38,7 +37,7 @@ export const stampOpenAIResponsesAffinityEgressStage = defineStep({
     if (!res.response.ok) return res;
     const options: AffinityEgressOptions = {
       codec: affinityCodecFor(scope.services),
-      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
+      affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
     };
     const { head, body } = res.response.value;
     const wrappedStream = wrapOpenAIResponsesAffinityEgress(scope, body, options);

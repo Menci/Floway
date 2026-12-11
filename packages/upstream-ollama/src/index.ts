@@ -1,5 +1,5 @@
 import { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
-import { getOllamaModels } from './models.ts';
+import { getOllamaModels, projectOllamaManualModels } from './models.ts';
 import { ollamaPipelines } from './pipelines/index.ts';
 import { runOllamaScheduledTask } from './usage-probe.ts';
 import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
@@ -9,6 +9,7 @@ export const ollamaUpstreamRegistration: UpstreamRegistration = {
   defaultFlags: OLLAMA_DEFAULT_FLAGS,
   pipelines: ollamaPipelines,
   getModels: getOllamaModels,
+  projectManualModels: projectOllamaManualModels,
   runScheduledTask: runOllamaScheduledTask,
 };
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesNormalizeThinkingStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/normalize-thinking.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import {
   compose,
   createStream,
@@ -13,7 +14,6 @@ import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -86,7 +86,7 @@ describe('copilotAnthropicMessagesNormalizeThinkingStage', () => {
         },
         anthropicBeta: [],
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');

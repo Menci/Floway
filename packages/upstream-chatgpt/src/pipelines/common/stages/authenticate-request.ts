@@ -34,6 +34,7 @@ import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   abortedError,
   isOAuthTokenRateLimitError,
+  isUnauthorizedOperationResponse,
   rawError,
   transportError,
   type OAuthDetach,
@@ -103,9 +104,7 @@ export const chatgptAuthenticateRequestStage = defineStep({
     const persistTerminal = (newState: 'session_terminated' | 'refresh_failed', message: string): Promise<void> =>
       persistChatGPTTerminalState(upstreamsRepo, req.upstream.id, accountId, newState, message, { onMissing: 'throw' });
     const detach: OAuthDetach = worker => {
-      scope.detach(async () => {
-        await worker();
-      });
+      scope.detach(() => worker());
     };
 
     const classifyAuthError = async (
@@ -174,11 +173,7 @@ export const chatgptAuthenticateRequestStage = defineStep({
     });
     const firstRes = await firstCall;
 
-    if (
-      firstRes.response.ok
-      || (firstRes.response.error.kind !== 'protocol' && firstRes.response.error.kind !== 'raw')
-      || firstRes.response.error.head.status !== 401
-    ) {
+    if (!isUnauthorizedOperationResponse(firstRes.response)) {
       return firstRes;
     }
 
@@ -198,6 +193,10 @@ export const chatgptAuthenticateRequestStage = defineStep({
       scope.cancel(firstCall);
       await persistTerminal('session_terminated', firstErr.message);
       return { response: chatgptSynthetic503(`ChatGPT session terminated: ${firstErr.message}`) };
+    }
+
+    if (initialLease.freshlyMinted) {
+      return firstRes;
     }
 
     scope.cancel(firstCall);
@@ -254,11 +253,7 @@ export const chatgptAuthenticateRequestStage = defineStep({
     });
     const retryRes = await retryCall;
 
-    if (
-      !retryRes.response.ok
-      && (retryRes.response.error.kind === 'protocol' || retryRes.response.error.kind === 'raw')
-      && retryRes.response.error.head.status === 401
-    ) {
+    if (isUnauthorizedOperationResponse(retryRes.response)) {
       const retryErr = parseChatGPTUpstreamError(retryRes.response.error);
       if (retryErr.code === 'token_invalidated') {
         scope.cancel(retryCall);

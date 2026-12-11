@@ -1,7 +1,8 @@
+import { isResource } from './resource.ts';
+import type { Resource } from './resource.ts';
 import { isResult } from './result.ts';
 import type { Result } from './result.ts';
-import { isResource } from '@floway-dev/pipeline-core';
-import type { Resource, Scope } from '@floway-dev/pipeline-core';
+import type { Scope } from './scope.ts';
 
 declare const STREAM_BRAND: unique symbol;
 
@@ -10,8 +11,10 @@ export interface StreamReader<out T, out E = never> extends AsyncIterableIterato
 }
 
 // `Stream<T, E>` uses a single cancellation channel (`scope.signal`), starts
-// its producer lazily on the first pull, and disposes by draining to native
-// `{ done: true }` through the producer's normal completion path.
+// its producer lazily on the first pull, and disposes by completing
+// immediately without starting its producer when never pulled (still discarding
+// any moved source) or by draining an active producer to native `{ done: true }`
+// through its normal completion path.
 //
 // Why this design holds:
 // - Abandoning a live I/O-backed stream always cancels the owning call first
@@ -53,6 +56,7 @@ const buildStream = <
   scope: TScope,
   movedSource: Resource<unknown> | null,
   makeIterable: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
+  onDisposeUnopened?: () => void | Promise<void>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> => {
   type T = ResultOk<Item>;
   type E = ResultErr<Item>;
@@ -61,6 +65,7 @@ const buildStream = <
     ...(movedSource === null ? {} : { move: [movedSource] }),
     setup: ({ scope: childScope, control, assertValue }) => {
       let iterator: AsyncIterator<Item> | null = null;
+      let pullRequested = false;
       let queue: Promise<void> = Promise.resolve();
       let terminalErrSeen = false;
       let done = false;
@@ -116,6 +121,7 @@ const buildStream = <
               if (discarded) {
                 return Promise.reject(new Error('Cannot read from StreamReader: custody has ended'));
               }
+              pullRequested = true;
               const stepPromise = queue.then(() => pullOnce(false));
               queue = stepPromise.then(() => {}, () => {});
               return stepPromise;
@@ -131,6 +137,35 @@ const buildStream = <
           if (drainStarted) return;
           drainStarted = true;
           if (done) return;
+          if (!pullRequested) {
+            done = true;
+            if (movedSource !== null) childScope.discard(movedSource);
+            if (onDisposeUnopened !== undefined) {
+              try {
+                const cleanup = onDisposeUnopened();
+                if (cleanup instanceof Promise) {
+                  const settled = cleanup.then(
+                    () => { control.finish(); },
+                    error => {
+                      panicked = true;
+                      panicError = error;
+                      control.fail();
+                      throw error;
+                    },
+                  );
+                  queue = settled.then(() => {}, () => {});
+                  return settled;
+                }
+              } catch (error) {
+                panicked = true;
+                panicError = error;
+                control.fail();
+                throw error;
+              }
+            }
+            control.finish();
+            return;
+          }
           // Drain through the single normal exit path; active leaf I/O is
           // interrupted by `scope.signal` when the owning call is cancelled.
           const drain = queue.then(async () => {
@@ -156,8 +191,9 @@ export const createStream = <
 >(
   scope: TScope,
   factory: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
+  options?: { readonly onDisposeUnopened?: () => void | Promise<void> },
 ): Stream<ResultOk<Item>, ResultErr<Item>> =>
-  buildStream(scope, null, factory);
+  buildStream(scope, null, factory, options?.onDisposeUnopened);
 
 export const transformStream = <
   TIn,

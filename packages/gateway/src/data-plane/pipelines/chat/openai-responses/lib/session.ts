@@ -36,14 +36,9 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import type { OperationError, OperationStreamError } from '@floway-dev/upstream';
 
-export type OpenAIResponsesSessionError =
+type OpenAIResponsesSessionError =
   | { readonly kind: 'previous_response_not_found'; readonly previousResponseId: string }
   | { readonly kind: 'item_not_found'; readonly itemId: string };
-
-export interface DescribedSessionError {
-  readonly status: 400 | 404;
-  readonly error: OpenAIErrorBodyEx['error'];
-}
 
 // Structured domain error descriptors matching OpenAI Responses wire status and
 // error fields byte-for-byte so HTTP and WebSocket render from one source.
@@ -53,7 +48,7 @@ export interface DescribedSessionError {
 // - https://github.com/openai/openai-agents-python/issues/2020
 export const describeOpenAIResponsesSessionError = (
   error: OpenAIResponsesSessionError,
-): DescribedSessionError => (
+): { readonly status: 400 | 404; readonly error: OpenAIErrorBodyEx['error'] } => (
   error.kind === 'previous_response_not_found'
     ? {
         status: 400,

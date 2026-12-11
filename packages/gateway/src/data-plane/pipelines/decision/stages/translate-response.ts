@@ -1,24 +1,15 @@
 import {
-  openaiInternalErrorPayload,
-  toInternalDebugError,
-} from '../../../shared/internal-error.ts';
-import { protocolError } from '../../common/index.ts';
-import {
   defineBranch,
+  getHeader,
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type {
-  DecisionProtocol,
-  DecisionTarget,
-  OpenAIErrorBodyEx,
-} from '@floway-dev/protocols/common';
-import {
-  renderDecisionResponse,
-  type CanonicalDecisionRequest,
-} from '@floway-dev/protocols/decision';
+import type { DecisionProtocol } from '@floway-dev/protocols/common';
+import { renderDecisionResponse } from '@floway-dev/protocols/decision';
 import {
   operationOk,
+  requireDecisionTarget,
+  UpstreamContractError,
   type OperationOk,
   type ProtocolOperationError,
   type ProtocolOperationResult,
@@ -26,25 +17,20 @@ import {
 } from '@floway-dev/upstream';
 
 // Cross-dialect decision response translation sitting above target metering
-// and below `run-failover` (isomorphic to Chat `route-target`). Extracts the
-// model's required `decisionTarget` once into the target pipeline and
-// translates canonical 2xx responses into the caller's source dialect
-// (`canonical.raw` on same-dialect passthrough, `renderDecisionResponse`
-// across dialects).
+// and below `run-failover` (isomorphic to Chat `route-target`). Translates
+// canonical 2xx responses into the caller's source dialect (`canonical.raw` on
+// same-dialect passthrough, `renderDecisionResponse` across dialects). A render
+// failure occurs after the valid 2xx response has already been billed, so it
+// throws `UpstreamContractError` to halt failover and preserve upstream headers
+// on the protocol-native 502 response.
 export const createTranslateDecisionStage = (sourceProtocol: DecisionProtocol) =>
   defineBranch({
     name: `gateway:decision:${sourceProtocol}:translate-response`,
     request: {
       model: required<UpstreamModel>(),
-      payload: required<CanonicalDecisionRequest>(),
     },
     to: {
       target: {
-        request: {
-          provides: {
-            decisionTarget: required<DecisionTarget>(),
-          },
-        },
         response: {
           needs: {
             response: required<ProtocolOperationResult<'decision'>>(),
@@ -56,15 +42,9 @@ export const createTranslateDecisionStage = (sourceProtocol: DecisionProtocol) =
       },
     },
     execute: async (req, scope) => {
-      const decisionTarget = req.model.decisionTarget;
-      if (decisionTarget === undefined) {
-        throw new Error(`Decision model ${req.model.id} has no outbound target`);
-      }
+      const decisionTarget = requireDecisionTarget(req.model);
 
-      const res = await scope.to.target({
-        ...req,
-        decisionTarget,
-      });
+      const res = await scope.to.target(req);
       if (!res.response.ok) {
         return { ...res, response: res.response };
       }
@@ -78,18 +58,14 @@ export const createTranslateDecisionStage = (sourceProtocol: DecisionProtocol) =
         const rendered = renderDecisionResponse(sourceProtocol, canonical);
         return { ...res, response: operationOk(head, rendered) };
       } catch (error) {
-        const badGateway = sourceProtocol === 'openai-decisions'
-          ? protocolError<OpenAIErrorBodyEx>(
-              502,
-              openaiInternalErrorPayload(error),
-              head.headers,
-            )
-          : protocolError<Record<string, unknown>>(
-              502,
-              { error: toInternalDebugError(error) },
-              head.headers,
-            );
-        return { ...res, response: badGateway };
+        const message = error instanceof Error ? error.message : String(error);
+        throw new UpstreamContractError(message, {
+          status: head.status,
+          contentType: getHeader(head.headers, 'content-type') ?? null,
+          bodySnippet: '',
+          headers: head.headers,
+          cause: error,
+        });
       }
     },
   });

@@ -1,4 +1,4 @@
-import type { CustomAuthStyle, CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
+import type { CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
 import type { Fetcher, FetchInit } from '@floway-dev/http';
 import { joinBaseAndPath } from '@floway-dev/upstream';
 
@@ -75,14 +75,22 @@ const replaceHeaderLine = (lines: [string, string][], name: string, value: strin
   lines.push(...kept, [name, value]);
 };
 
-const fetchWithAuthStyle = async (
+// /models lives on its own fetch toggle (see config.modelsFetch), not in
+// pathOverrides. It uses the fetch-specific auth style because the endpoint
+// itself carries no protocol identity.
+// `pageToken` continues a paginated catalog; only Gemini's listing pages.
+export const customFetchModels = async (
   config: CustomUpstreamConfig,
-  authStyle: CustomAuthStyle,
-  path: string,
   init: FetchInit,
   fetcher: Fetcher,
+  pageToken?: string,
 ): Promise<Response> => {
+  const basePath = config.modelsFetch.endpoint ?? '/v1/models';
+  const path = pageToken === undefined
+    ? basePath
+    : `${basePath}${basePath.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`;
   const headers: [string, string][] = init.headers ? [...new Headers(init.headers)] : [];
+  const { authStyle } = config.modelsFetch;
   if (config.apiKey !== '' && authStyle === 'x-api-key') {
     replaceHeaderLine(headers, 'x-api-key', config.apiKey);
     if (!hasHeaderLine(headers, 'anthropic-version')) headers.push(['anthropic-version', ANTHROPIC_VERSION]);
@@ -91,28 +99,5 @@ const fetchWithAuthStyle = async (
   } else if (config.apiKey !== '' && authStyle === 'x-goog-api-key') {
     replaceHeaderLine(headers, 'x-goog-api-key', config.apiKey);
   }
-  if (init.body && !hasHeaderLine(headers, 'content-type') && !(init.body instanceof FormData)) {
-    headers.push(['Content-Type', 'application/json']);
-  }
   return await fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers });
-};
-
-// /models lives on its own fetch toggle (see config.modelsFetch), not in
-// pathOverrides. It uses the fetch-specific auth style because the endpoint
-// itself carries no protocol identity.
-// `pageToken` continues a paginated catalog; only Gemini's listing pages.
-export const customFetchModels = (
-  config: CustomUpstreamConfig,
-  init: FetchInit,
-  fetcher: Fetcher,
-  pageToken?: string,
-): Promise<Response> => {
-  const path = config.modelsFetch.endpoint ?? '/v1/models';
-  return fetchWithAuthStyle(
-    config,
-    config.modelsFetch.authStyle,
-    pageToken === undefined ? path : `${path}${path.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`,
-    init,
-    fetcher,
-  );
 };

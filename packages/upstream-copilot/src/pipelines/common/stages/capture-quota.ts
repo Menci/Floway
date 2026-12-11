@@ -46,8 +46,8 @@ const detachCopilotQuotaCapture = (
 
 // Mounted below `decode-protocol-response` reading `'outbound.http.framed'`
 // (and downstream of `copilotAuthenticateRequestStage`) so passive quota
-// harvesting observes strictly data-plane responses and skips token-exchange
-// short-circuits.
+// harvesting observes strictly 2xx and 429 data-plane responses and skips
+// token-exchange short-circuits, 401/5xx errors, and body-read failures.
 export const copilotCaptureQuotaStage = defineStep({
   name: 'copilot:capture-quota',
   services: service<UpstreamServices>(),
@@ -64,7 +64,10 @@ export const copilotCaptureQuotaStage = defineStep({
   execute: async (req, scope) => {
     const res = await scope.next(req);
     const framed = res['outbound.http.framed'];
-    if (framed.ok) {
+    if (
+      framed.ok
+      && (framed.value.kind === 'ok' || (framed.value.kind === 'error-body' && framed.value.head.status === 429))
+    ) {
       detachCopilotQuotaCapture(req.upstream.id, framed.value.head.headers, scope);
     }
     return res;

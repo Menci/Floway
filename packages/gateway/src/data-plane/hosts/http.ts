@@ -192,7 +192,6 @@ export const servePipelineHttp = async (
         },
         requestBody.bytes,
         startedAt,
-        waitUntil,
         {
           repo: bindings.repo,
           dumpStore: bindings.dumpStore,
@@ -209,21 +208,9 @@ export const servePipelineHttp = async (
   });
 
   const inboundSignal = c.req.raw.signal;
-  const hostTasks = new Set<Promise<unknown>>();
-  const hostWaitUntil: BackgroundScheduler = promise => {
-    const tracked = Promise.resolve(promise).finally(() => { hostTasks.delete(tracked); });
-    tracked.then(undefined, () => {});
-    hostTasks.add(tracked);
-    waitUntil(promise);
-  };
-  const drainHostTasks = async (): Promise<void> => {
-    while (hostTasks.size > 0) {
-      await Promise.allSettled([...hostTasks]);
-    }
-  };
   const host = createHostScope({
     signal: inboundSignal,
-    waitUntil: hostWaitUntil,
+    waitUntil,
   });
 
   const rawBytes: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
@@ -280,7 +267,7 @@ export const servePipelineHttp = async (
         bytes: capturedBytes,
         payloadBytes: capturedBytes.byteLength,
         streamError: null,
-      }, drainHostTasks, waitUntil);
+      }, () => host.drainBackground(), waitUntil);
     }
 
     return new Response(allowedBytes, {
@@ -317,7 +304,7 @@ export const servePipelineHttp = async (
         bytes: capturedBytes,
         payloadBytes: capturedBytes.byteLength,
         streamError: null,
-      }, drainHostTasks, waitUntil);
+      }, () => host.drainBackground(), waitUntil);
     }
     return new Response(allowedBytes, { status, headers: responseHeaders });
   }
@@ -335,7 +322,7 @@ export const servePipelineHttp = async (
         bytes: new Uint8Array(0),
         payloadBytes: 0,
         streamError: null,
-      }, drainHostTasks, waitUntil);
+      }, () => host.drainBackground(), waitUntil);
     }
     return new Response(null, { status, headers: responseHeaders });
   }
@@ -365,7 +352,7 @@ export const servePipelineHttp = async (
         bytes,
         payloadBytes: totalBytes,
         streamError,
-      }, drainHostTasks, waitUntil);
+      }, () => host.drainBackground(), waitUntil);
     }
   };
 

@@ -3,7 +3,7 @@ import type { PerformanceDimensions, Repo } from '../../../repo/types.ts';
 
 export type { PerformanceTelemetryContext };
 
-export interface PerformanceRecordingInput {
+interface PerformanceRecordingInput {
   readonly telemetry: PerformanceTelemetryContext;
   readonly failed: boolean;
   readonly ttftMs: number | null;

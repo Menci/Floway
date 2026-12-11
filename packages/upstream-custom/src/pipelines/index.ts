@@ -19,14 +19,14 @@ import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   joinBaseAndPath,
+  OPERATION_RESPONSE,
+  PROTOCOL_OPS,
   protocolOpSpaces,
   readHttpResponseStage,
+  requireDecisionTarget,
+  requireRerankTarget,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_DECISION_REQUEST,
-  UPSTREAM_RERANK_REQUEST,
-  PROTOCOL_OPS,
-  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
@@ -317,11 +317,12 @@ export const customPipelines = {
   rerank: compose({
     name: `custom:${PROTOCOL_OPS.rerank.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.rerank],
-    request: { ...UPSTREAM_RERANK_REQUEST, 'inbound.http.headers': required },
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      buildCustomHttpRequest('rerank', ({ model, payload, headers, rerankTarget }, config) => {
+      buildCustomHttpRequest('rerank', ({ model, payload, headers }, config) => {
+        const rerankTarget = requireRerankTarget(model);
         const path = rerankTarget.path ?? DEFAULT_RERANK_PATHS[rerankTarget.protocol];
         return {
           url: joinBaseAndPath(config.baseUrl, path),
@@ -339,11 +340,12 @@ export const customPipelines = {
   decision: compose({
     name: `custom:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: { ...UPSTREAM_DECISION_REQUEST, 'inbound.http.headers': required },
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      buildCustomHttpRequest('decision', ({ model, payload, headers, decisionTarget }, config) => {
+      buildCustomHttpRequest('decision', ({ model, payload, headers }, config) => {
+        const decisionTarget = requireDecisionTarget(model);
         const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
         return {
           url: joinBaseAndPath(config.baseUrl, path),

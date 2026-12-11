@@ -1,8 +1,6 @@
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
-import {
-  localApiError,
-  type GatewayServices,
-} from '../../common/index.ts';
+import type { GatewayServices } from '../../common/index.ts';
+import { localApiError } from '../../common/lib/openai-errors.ts';
 import {
   defineStep,
   required,
@@ -14,9 +12,10 @@ import {
   decisionRequestIncompatibility,
   type CanonicalDecisionRequest,
 } from '@floway-dev/protocols/decision';
-import type {
-  OperationOk,
-  ProtocolOperationError,
+import {
+  requireDecisionTarget,
+  type OperationOk,
+  type ProtocolOperationError,
 } from '@floway-dev/upstream';
 
 export const createFilterDecisionCandidatesStage = (sourceProtocol: DecisionProtocol) =>
@@ -39,10 +38,7 @@ export const createFilterDecisionCandidatesStage = (sourceProtocol: DecisionProt
       const viable: GatewayModelCandidate[] = [];
       const reasons: string[] = [];
       for (const candidate of req.candidates) {
-        const target = candidate.model.decisionTarget;
-        if (target === undefined) {
-          throw new Error(`Decision model ${candidate.model.id} has no outbound target`);
-        }
+        const target = requireDecisionTarget(candidate.model);
         const reason = decisionRequestIncompatibility(target.protocol, req.payload);
         if (reason === null) {
           viable.push(candidate);

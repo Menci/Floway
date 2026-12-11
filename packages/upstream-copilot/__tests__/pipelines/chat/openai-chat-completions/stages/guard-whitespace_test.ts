@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { MAX_CONSECUTIVE_WHITESPACE } from '../../../../../src/pipelines/chat/common/lib/whitespace-overflow.ts';
 import { copilotOpenAIChatCompletionsGuardWhitespaceStage } from '../../../../../src/pipelines/chat/openai-chat-completions/stages/guard-whitespace.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import {
   compose,
   createStream,
@@ -14,7 +15,6 @@ import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/o
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -80,7 +80,7 @@ describe('copilotOpenAIChatCompletionsGuardWhitespaceStage', () => {
         model: stubUpstreamModel(),
         payload: { messages: [] },
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');

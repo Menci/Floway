@@ -1,14 +1,14 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
+import { openaiResponsesEntry } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
 import { shimOpenAIResponsesCustomToolStage } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/stages/shim-custom-tool.ts';
 import { gatewaySpace } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
-  buildTestResponsesEntries,
-  createStubResponsesRegistration,
   invokeHttpEntry,
   parseSseEvents,
   seedUpstreamModel,
+  withStubResponses,
 } from '../fixtures.ts';
 import {
   compose,
@@ -579,7 +579,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
   const seenTurnTools: OpenAIResponsesTool[][] = [];
   let turn = 0;
 
-  const registration = createStubResponsesRegistration({
+  const httpRes = await withStubResponses({
     onGenerate: async ({ payload }) => {
       turn++;
       seenTurnTools.push(structuredClone(payload.tools ?? []));
@@ -630,23 +630,19 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
         },
       };
     },
-  });
-
-  const entries = buildTestResponsesEntries([registration]);
-
-  const httpRes = await withMockedFetch(async request => {
+  }, async () => await withMockedFetch(async request => {
     if (request.url === 'https://api.tavily.com/search') {
       return jsonResponse({ results: [{ title: 'Kimi', url: 'https://kimi.ai', content: 'Kimi AI' }] });
     }
     throw new Error(`Unexpected fetch: ${request.url}`);
-  }, async () => await invokeHttpEntry(entries.generate, env, {
+  }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
     body: {
       model: 'kimi-k2.8-preview',
       stream: true,
       input: [{ type: 'message', role: 'user', content: 'Search then exec' }],
       tools: [webSearchTool, customExec],
     },
-  }));
+  })));
 
   expect(httpRes.response.status, httpRes.bodyText).toBe(200);
   expect(turn).toBe(2);

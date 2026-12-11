@@ -1,5 +1,5 @@
 import { isObject } from '../../../auth/guards.ts';
-import { assertChatGPTUpstreamConfig, type ChatGPTAccountIdentity } from '../../../config.ts';
+import { readChatGPTUpstreamSnapshotConfig, type ChatGPTAccountIdentity } from '../../../config.ts';
 import {
   CHATGPT_CLI_VERSION,
   CHATGPT_ORIGINATOR,
@@ -39,8 +39,7 @@ export const readChatGPTActiveAccount = async (
   repo: UpstreamStateRepo,
   upstream: UpstreamSnapshot,
 ): Promise<ChatGPTActiveAccount> => {
-  assertChatGPTUpstreamConfig(upstream.config);
-  const identity = upstream.config.accounts[0];
+  const identity = readChatGPTUpstreamSnapshotConfig(upstream).accounts[0];
   const fresh = await repo.getById(upstream.id);
   if (!fresh) throw new Error(`ChatGPT upstream ${upstream.id} disappeared mid-request`);
   const state = readChatGPTUpstreamState(fresh.state);
@@ -247,16 +246,11 @@ const buildChatGPTTurnMetadata = (
   return base;
 };
 
-export interface ChatGPTTurnMetadataJson {
-  readonly body: string;
-  readonly header: string;
-}
-
 export const buildChatGPTTurnMetadataJson = (
   identity: ChatGPTRequestIdentity,
   options: ChatGPTTurnMetadataOptions,
   clientOverrides: Record<string, unknown> | null,
-): ChatGPTTurnMetadataJson => {
+) => {
   const turnMetadata = buildChatGPTTurnMetadata(identity, options, clientOverrides);
   return {
     body: JSON.stringify(turnMetadata),

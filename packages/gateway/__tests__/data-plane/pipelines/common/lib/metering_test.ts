@@ -49,7 +49,6 @@ describe('target metering stage', () => {
       { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       Date.now(),
-      p => { bg.push(p); },
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const env = createTestPipelineEnv({
@@ -389,7 +388,6 @@ describe('target metering stage', () => {
       { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       Date.now(),
-      p => { dumpTasks.push(p); },
       { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
     );
     const envWithDump = createTestPipelineEnv({ repo: env.repo, dump });
@@ -498,6 +496,125 @@ describe('target metering stage', () => {
     const inBandRes = await runCase('inband-error', 'never');
     expect(inBandRes.perf).toHaveLength(1);
     expect(inBandRes.perf[0]!.errorsNoOutput).toBe(1);
+  });
+
+  it('settles non-abort mid-stream errors synchronously before yielding so immediate cancel/discard still records error perf', async () => {
+    const env = createTestPipelineEnv();
+    const upstream = makeTestUpstreamSnapshot({ id: 'up_err_settle' });
+    const model = makeTestUpstreamModel();
+
+    const runMidStreamError = async (withOutput: boolean) => {
+      await env.repo.performance.deleteAll();
+      await env.repo.usage.deleteAll();
+      let finishStatus: { completedNormally: boolean; aborted: boolean; panicked: boolean } | null = null;
+
+      const pipeline = compose({
+        name: `test:metering-settle-before-yield-${withOutput ? 'with-output' : 'no-output'}`,
+        spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+        request: { upstream: required, model: required, payload: required },
+        response: { response: required },
+        stages: [
+          createRecordMeteringStage('openaiChatCompletions', {
+            operation: 'chat',
+            isFirstOutputToken: event =>
+              'choices' in event && event.choices.some(c => typeof c.delta.content === 'string' && c.delta.content.length > 0),
+            usage: {
+              createStreamAccumulator: ctx => {
+                let sawOutput = false;
+                return {
+                  observe: event => {
+                    if ('choices' in event && event.choices.some(c => typeof c.delta.content === 'string' && c.delta.content.length > 0)) {
+                      sawOutput = true;
+                    }
+                  },
+                  finish: status => {
+                    finishStatus = status;
+                    return sawOutput ? [usageEntryFromTokenUsage(ctx.identity, { input: 8, output: 4 })] : [];
+                  },
+                };
+              },
+            },
+          }),
+          defineTerminal({
+            name: 'test:err-stream',
+            response: {
+              response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
+              'outbound.http.dialStartedAt': optional<number>(),
+            },
+            execute: async (_req, scope) => {
+              const stream = createStream<
+                Result<ProtocolStreamEvent<'openaiChatCompletions'>, OperationStreamError>,
+                typeof scope
+              >(scope, () => (async function* () {
+                if (withOutput) {
+                  yield ok({
+                    id: 'c1',
+                    object: 'chat.completion.chunk' as const,
+                    created: 0,
+                    model: 'gpt-test',
+                    choices: [{ index: 0, delta: { content: 'partial' }, finish_reason: null }],
+                  });
+                }
+                yield err({
+                  kind: 'transport' as const,
+                  error: { kind: 'transport' as const, error: new Error('upstream reset') },
+                });
+              })());
+              return {
+                response: operationOk({ status: 200, headers: [] }, stream),
+                'outbound.http.dialStartedAt': performance.now() - 25,
+              };
+            },
+          }),
+        ],
+      });
+
+      const bg: Promise<unknown>[] = [];
+      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
+      const call = host.run(compile(pipeline), { upstream, model, payload: { messages: [] } }, env.services);
+      const res = await call;
+      expect(res.response.ok).toBe(true);
+      if (!res.response.ok || !isStream(res.response.value.body)) throw new Error('expected stream');
+
+      const reader = host.open(res.response.value.body);
+      if (withOutput) {
+        const first = await reader.next();
+        expect(first.done).toBe(false);
+        expect(!first.done && first.value.ok).toBe(true);
+      }
+
+      const terminal = await reader.next();
+      expect(terminal.done).toBe(false);
+      expect(!terminal.done && !terminal.value.ok).toBe(true);
+
+      // Immediately cancel and discard on observing terminal Err without any post-error drain loop.
+      host.cancel(call);
+      reader.discard();
+      host.close();
+      await Promise.allSettled(bg);
+
+      return {
+        finishStatus,
+        perf: await env.repo.performance.listAll(),
+        usage: await env.repo.usage.listAll(),
+      };
+    };
+
+    const noOutput = await runMidStreamError(false);
+    expect(noOutput.finishStatus).toEqual({ completedNormally: false, aborted: false, panicked: false });
+    expect(noOutput.perf).toHaveLength(1);
+    expect(noOutput.perf[0]!.errorsNoOutput).toBe(1);
+    expect(noOutput.perf[0]!.errorsWithOutput).toBe(0);
+    expect(noOutput.usage).toHaveLength(0);
+
+    const withOutput = await runMidStreamError(true);
+    expect(withOutput.finishStatus).toEqual({ completedNormally: false, aborted: false, panicked: false });
+    expect(withOutput.perf).toHaveLength(1);
+    expect(withOutput.perf[0]!.errorsNoOutput).toBe(0);
+    expect(withOutput.perf[0]!.errorsWithOutput).toBe(1);
+    expect(withOutput.perf[0]!.tpotSamples).toBe(1);
+    expect(withOutput.usage).toHaveLength(1);
+    expect(withOutput.usage[0]!.metrics).toContainEqual(expect.objectContaining({ metric: 'output_tokens', quantity: '4' }));
   });
 
   it('propagates foldsExclusiveCacheTokens RangeError loudly from scalar metering', async () => {

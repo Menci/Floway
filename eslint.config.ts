@@ -104,7 +104,6 @@ const projectList = [
   './packages/gateway/tsconfig.json',
   './packages/http/tsconfig.json',
   './packages/pipeline/tsconfig.json',
-  './packages/pipeline-core/tsconfig.json',
   './packages/platform/tsconfig.json',
   './packages/protocols/tsconfig.json',
   './packages/proxy/tsconfig.json',

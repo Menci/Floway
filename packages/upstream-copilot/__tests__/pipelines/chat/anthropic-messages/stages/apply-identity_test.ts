@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { buildCopilotHeaders, CLAUDE_AGENT_USER_AGENT } from '../../../../../src/auth.ts';
 import { copilotAnthropicMessagesApplyIdentityStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/apply-identity.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import {
   compose,
   defineTerminal,
@@ -13,7 +14,6 @@ import {
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -62,7 +62,7 @@ describe('copilotAnthropicMessagesApplyIdentityStage', () => {
         anthropicBeta: [],
         'outbound.http.headers': buildCopilotHeaders('tok-test'),
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
 
     expect(hasHeader(observedHeaders, 'copilot-integration-id')).toBe(false);

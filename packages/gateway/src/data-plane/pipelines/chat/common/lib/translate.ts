@@ -6,9 +6,11 @@ import {
   serializeBufferedHttpResponseBody,
   type GatewayCoreOutput,
   type GatewayServices,
-  type UpstreamTranslationMeta,
 } from '../../../common/index.ts';
-import type { ChatTargetApi } from '../target.ts';
+import type {
+  ChatTargetApi,
+  UpstreamTranslationMeta,
+} from '../target.ts';
 import {
   err,
   headersToPlainEntries,
@@ -114,9 +116,10 @@ export const translateUpstreamError = <TSourceError>(
 // Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip across a
 // cross-space branch boundary. Per-attempt translation metadata (`targetApi`
 // and verbatim target-protocol error envelopes) returns through Space as
-// `upstreamTranslation` so `runFailoverStage` stamps the dump collector solely
-// for the winning candidate; lazy `upstreamFrame()` recording runs only when
-// the winning stream is opened.
+// `upstreamTranslation` so `applyChatTranslationDumpStage` above
+// `runFailoverStage` stamps the dump collector solely for the winning
+// candidate; lazy `upstreamFrame()` recording runs only when the winning
+// stream is opened.
 export const executePairwiseTranslation = async <
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
@@ -203,10 +206,11 @@ export const executePairwiseTranslation = async <
             return;
           }
           if (producer.signal.aborted) return;
-          // Target translators for terminal-event protocols finish upon
-          // `message_stop` / `response.completed` before pulling the final EOF
-          // step; finish reading to EOF so target metering settles as
-          // succeeded before host teardown aborts the call scope.
+          // Target translators for terminal-event protocols (`readAnthropicMessagesEvents`
+          // on `message_stop` and `readOpenAIResponsesEvents` on terminal response
+          // events) return before pulling the final EOF step; drain `reader` to
+          // native EOF so target metering settles as succeeded before host teardown
+          // aborts the call scope.
           while (!targetDrained && !producer.signal.aborted && !(await reader.next()).done) {
             // Drain remaining tail to native EOF.
           }

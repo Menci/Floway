@@ -24,7 +24,7 @@ import {
   setHeader,
   unwrapSecret,
 } from '../src/index.ts';
-import type { HttpHeaders, LogEntry, Result, Secret, Stream } from '../src/index.ts';
+import type { Err, HttpHeaders, LogEntry, Ok, Result, Secret, Stream } from '../src/index.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
@@ -38,6 +38,23 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     expect(isResult(b)).toBe(true);
     expect(isResult({ ok: true })).toBe(false);
     expect(isResult(null)).toBe(false);
+
+    type IsExact<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+    const _infallibleCollapses: IsExact<Result<string, never>, Ok<string>> = true;
+    const _falliblePreservesBoth: IsExact<Result<string, Error>, Ok<string> | Err<Error>> = true;
+    void _infallibleCollapses;
+    void _falliblePreservesBoth;
+
+    const infallible: Result<string, never> = ok('always-ok');
+    expect(infallible.value).toBe('always-ok');
+
+    const _checkFallibleNarrowing = (fallible: Result<string, Error>): string => {
+      // @ts-expect-error Result<string, Error> still includes Err<Error> and requires narrowing before reading .value
+      const _unguarded: string = fallible.value;
+      void _unguarded;
+      return fallible.ok ? fallible.value : fallible.error.message;
+    };
+    void _checkFallibleNarrowing;
   });
 
   it('keeps ok() pure and requires explicit carryResources when wrapping a Stream inside Result', async () => {
@@ -117,7 +134,7 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     expect(res.direct.ok).toBe(true);
     if (res.direct.ok) {
       for await (const item of host.open(res.direct.value)) {
-        if (item.ok) directItems.push(item.value);
+        directItems.push(item.value);
       }
     }
 
@@ -125,7 +142,7 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     expect(res.nested.ok).toBe(true);
     if (res.nested.ok) {
       for await (const item of host.open(res.nested.value.stream)) {
-        if (item.ok) nestedItems.push(item.value);
+        nestedItems.push(item.value);
       }
     }
 

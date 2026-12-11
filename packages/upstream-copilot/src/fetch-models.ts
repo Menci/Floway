@@ -1,6 +1,6 @@
 import {
+  acquireCopilotToken,
   buildCopilotModelAccessHeaders,
-  getCopilotToken,
   isCopilotTokenFetchError,
   type CopilotAuth,
 } from './auth.ts';
@@ -34,7 +34,7 @@ const copilotFetchModels = async (
   repo: UpstreamRuntimeRepo,
 ): Promise<Response> => {
   try {
-    const entry = await getCopilotToken(auth, fetcher, repo, undefined);
+    const { token: entry } = await acquireCopilotToken(auth, fetcher, repo);
     return await fetcher(`${entry.baseUrl}/models`, {
       method: 'GET',
       headers: buildCopilotModelAccessHeaders(entry.token),

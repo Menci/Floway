@@ -1,11 +1,11 @@
 import { credentialsProjectId, parseVertexCredentials, type VertexCredentials } from './credentials.ts';
 import { assertVertexManualModel } from './model-id.ts';
 import {
+  createSnapshotConfigReader,
   isRecord,
   modelsField,
   type UpstreamModelConfig,
   type UpstreamRecord,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export interface VertexUpstreamConfig {
@@ -66,14 +66,7 @@ export const parseVertexUpstreamRecord = (record: UpstreamRecord): { record: Ver
 export const assertVertexUpstreamRecord = (record: UpstreamRecord): VertexUpstreamRecord =>
   parseVertexUpstreamRecord(record).record;
 
-export const parseVertexUpstreamSnapshot = (
-  upstream: UpstreamSnapshot,
-): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
-  if (upstream.kind !== 'vertex') {
-    throw new Error(`Expected vertex upstream record, got ${upstream.kind}`);
-  }
-  return parseVertexUpstreamConfig(upstream.config);
-};
+export const parseVertexUpstreamSnapshot = createSnapshotConfigReader('vertex', parseVertexUpstreamConfig);
 
 // The cached OAuth access token belongs to the stored ADC document, not to
 // location or project overrides, so editing anything else preserves it.

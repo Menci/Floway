@@ -24,20 +24,6 @@ export type OpenAIResponsesWebSocketClientEvent = Partial<OpenAIResponsesRequest
   [key: string]: unknown;
 };
 
-export type ParsedWebSocketCreateFrame =
-  | {
-    readonly ok: true;
-    readonly eventId: string | undefined;
-    readonly modelId: string;
-    readonly payload: CanonicalOpenAIResponsesPayload;
-  }
-  | {
-    readonly ok: false;
-    readonly eventId: string | undefined;
-    readonly status: number;
-    readonly error: Record<string, unknown>;
-  };
-
 const extractEventId = (parsed: unknown): string | undefined =>
   parsed && typeof parsed === 'object' && typeof (parsed as { event_id?: unknown }).event_id === 'string'
     ? (parsed as { event_id: string }).event_id
@@ -51,7 +37,19 @@ const extractCreatePayloadSource = (
     : Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'type' && key !== 'event_id'))
 );
 
-export const parseWebSocketCreateFrame = (text: string): ParsedWebSocketCreateFrame => {
+export const parseWebSocketCreateFrame = (text: string):
+  | {
+    readonly ok: true;
+    readonly eventId: string | undefined;
+    readonly modelId: string;
+    readonly payload: CanonicalOpenAIResponsesPayload;
+  }
+  | {
+    readonly ok: false;
+    readonly eventId: string | undefined;
+    readonly status: number;
+    readonly error: Record<string, unknown>;
+  } => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text) as unknown;

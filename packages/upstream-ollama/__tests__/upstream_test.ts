@@ -18,8 +18,9 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  type ProtocolOp,
+  UpstreamContractError,
   type OperationResponse,
+  type ProtocolOp,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -329,7 +330,6 @@ describe('ollamaUpstreamRegistration', () => {
       {
         upstream: toUpstreamSnapshot({ ...record, version: 1 }),
         model: models[0]!,
-        decisionTarget: models[0]!.decisionTarget!,
         payload: parseDecisionRequest('typesafe-systemone', {
           model: 'decision-m',
           state: 'evidence',
@@ -368,7 +368,7 @@ describe('ollamaUpstreamRegistration', () => {
     }
   });
 
-  test('malformed 2xx decision response returns 502 raw error while still arming probes from framed upstream 200', async () => {
+  test('malformed 2xx decision response returns transport UpstreamContractError with upstream 200 head while still arming probes', async () => {
     const record = buildRecord({
       id: 'up_ollama_decision_malformed_200',
       config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
@@ -396,7 +396,6 @@ describe('ollamaUpstreamRegistration', () => {
       {
         upstream: toUpstreamSnapshot({ ...record, version: 1 }),
         model: models[0]!,
-        decisionTarget: models[0]!.decisionTarget!,
         payload: parseDecisionRequest('typesafe-systemone', {
           model: 'decision-m',
           state: 'evidence',
@@ -420,9 +419,10 @@ describe('ollamaUpstreamRegistration', () => {
 
     expect(run.response.response.ok).toBe(false);
     if (!run.response.response.ok) {
-      expect(run.response.response.error.kind).toBe('raw');
-      if (run.response.response.error.kind === 'raw') {
-        expect(run.response.response.error.head.status).toBe(502);
+      expect(run.response.response.error.kind).toBe('transport');
+      if (run.response.response.error.kind === 'transport') {
+        expect(run.response.response.error.error).toBeInstanceOf(UpstreamContractError);
+        expect(run.response.response.error.head?.status).toBe(200);
       }
     }
     expect(run.background).toHaveLength(1);

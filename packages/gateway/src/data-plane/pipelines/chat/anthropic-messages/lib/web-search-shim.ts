@@ -90,7 +90,7 @@ export interface ActiveAnthropicMessagesWebSearchBackend {
   readonly search: LocalWebSearchService['search'];
 }
 
-export type AnthropicMessagesWebSearchShimState =
+type AnthropicMessagesWebSearchShimState =
   | {
     readonly mode: 'inactive';
   }
@@ -158,7 +158,7 @@ const isShimWebSearchCitationPayload = (value: unknown): value is ShimWebSearchC
 export const encodeWebSearchResultPayload = (payload: ShimWebSearchResultPayload): string =>
   encodeBase64UrlJson(payload);
 
-export const decodeWebSearchResultPayload = (value: string): ShimWebSearchResultPayload | null => {
+const decodeWebSearchResultPayload = (value: string): ShimWebSearchResultPayload | null => {
   const decoded = decodeBase64UrlJson(value);
   return isShimWebSearchResultPayload(decoded) ? decoded : null;
 };
@@ -166,7 +166,7 @@ export const decodeWebSearchResultPayload = (value: string): ShimWebSearchResult
 export const encodeWebSearchCitationPayload = (payload: ShimWebSearchCitationPayload): string =>
   encodeBase64UrlJson(payload);
 
-export const decodeWebSearchCitationPayload = (value: string): ShimWebSearchCitationPayload | null => {
+const decodeWebSearchCitationPayload = (value: string): ShimWebSearchCitationPayload | null => {
   const decoded = decodeBase64UrlJson(value);
   return isShimWebSearchCitationPayload(decoded) ? decoded : null;
 };

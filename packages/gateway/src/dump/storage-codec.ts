@@ -9,7 +9,6 @@ import {
 import type { DumpMetadata, DumpStreamEvent } from './types.ts';
 
 export type DumpBodyDescriptor = z.infer<typeof dumpBodyDescriptorSchema>;
-type PersistedDumpMetadata = z.infer<typeof persistedDumpMetadataSchema>;
 
 const parseJson = <T>(text: string, context: string, schema: z.ZodType<T>): T => {
   try {
@@ -34,7 +33,7 @@ export const encodePersistedDumpMetadata = (metadata: DumpMetadata, context: str
   return encodeJson(persisted, context, persistedDumpMetadataSchema);
 };
 
-export const decodePersistedDumpMetadata = (text: string, context: string): PersistedDumpMetadata =>
+export const decodePersistedDumpMetadata = (text: string, context: string) =>
   parseJson(text, context, persistedDumpMetadataSchema);
 
 export const encodeDumpHeaders = (headers: Array<[string, string]>, context: string): string =>

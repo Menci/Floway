@@ -15,7 +15,7 @@ import type {
   RerankErrorBody,
   VoyageErrorBodyEx,
 } from '@floway-dev/protocols/rerank';
-import type { HttpResponseHead, OperationError } from '@floway-dev/upstream';
+import type { OperationError } from '@floway-dev/upstream';
 
 export const rerankProtocolErrorBody = (
   sourceProtocol: RerankSourceProtocol,
@@ -78,17 +78,6 @@ const rerankInternalErrorBody = (
     ...internalDebugErrorFields(debug),
   });
 };
-
-export const rerankBadGatewayError = (
-  sourceProtocol: RerankSourceProtocol,
-  head: HttpResponseHead,
-  error: unknown,
-): Err<OperationError<RerankErrorBody>> =>
-  protocolError<RerankErrorBody>(
-    502,
-    rerankInternalErrorBody(sourceProtocol, error),
-    head.headers,
-  );
 
 export const rerankPanicResponse = (
   sourceProtocol: RerankSourceProtocol,

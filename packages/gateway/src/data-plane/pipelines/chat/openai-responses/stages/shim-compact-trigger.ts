@@ -1,6 +1,6 @@
-import type { UpstreamTranslationMeta } from '../../../common/index.ts';
+import type { UpstreamTranslationMeta } from '../../common/index.ts';
 import {
-  collectSummaryTurnFromStream,
+  collectOpenAIResponsesStreamToResult,
   containsCompactionTrigger,
   expandShimCompactionItems,
   runDecryptCompactionOutput,
@@ -94,7 +94,7 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
         };
       }
       nativeHead = nativeRes.response.value.head;
-      nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.response.value.body).then(t => t.response);
+      nativeResponse = await collectOpenAIResponsesStreamToResult(scope, nativeRes.response.value.body);
     } finally {
       scope.cancel(nativeCall);
     }

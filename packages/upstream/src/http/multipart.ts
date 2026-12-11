@@ -9,11 +9,6 @@ import type { HttpMultipartPart } from '@floway-dev/protocols/common';
 const textEncoder = new TextEncoder();
 const CRLF = textEncoder.encode('\r\n');
 
-export interface EncodedMultipartBody {
-  readonly body: Uint8Array;
-  readonly contentType: string;
-}
-
 const escapeQuotedParameter = (value: string): string =>
   value.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
 
@@ -63,7 +58,7 @@ const pickSafeBoundary = (payloads: readonly Uint8Array[]): string => {
 
 export const encodeMultipartBody = (
   entries: readonly HttpMultipartPart[],
-): EncodedMultipartBody => {
+) => {
   const encodedParts: { readonly header: Uint8Array; readonly payload: Uint8Array }[] = [];
   const payloads: Uint8Array[] = [];
 

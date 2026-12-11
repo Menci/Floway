@@ -8,9 +8,6 @@ import {
   operationStreamErrorToError,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import { createOpenAIImagesEditsSubRequestEntry } from '../../../../image/openai-images/edits/index.ts';
-import { createOpenAIImagesGenerationsSubRequestEntry } from '../../../../image/openai-images/generations/index.ts';
-import { createAlphaSearchSubRequestEntry } from '../../../../search/alpha-search/index.ts';
 import { sidecarCodecFactoryFor, SidecarDomain } from '../../../common/index.ts';
 import {
   openaiResponsesInputError,
@@ -26,7 +23,6 @@ import {
   transformStream,
   type CompiledPipeline,
   type Err,
-  type HttpHeaders,
   type Result,
   type Scope,
   type StageScope,
@@ -59,14 +55,7 @@ import {
   type OperationStreamError,
   type ProtocolOperationResult,
   type UpstreamModel,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
-
-const createHostedToolsSubRequests = () => ({
-  imageGenerations: createOpenAIImagesGenerationsSubRequestEntry(),
-  imageEdits: createOpenAIImagesEditsSubRequestEntry(),
-  alphaSearch: createAlphaSearchSubRequestEntry(),
-});
 
 interface HostedToolSubRequestHandle<O> {
   readonly response: O;
@@ -75,7 +64,6 @@ interface HostedToolSubRequestHandle<O> {
 
 export interface HostedToolProducerContext {
   readonly producer: StageScope<GatewayServices>;
-  readonly subRequests: ReturnType<typeof createHostedToolsSubRequests>;
   readonly openSubRequest: <I, O>(
     entry: CompiledPipeline<I, O, GatewayServices>,
     req: I,
@@ -1179,17 +1167,6 @@ async function* materializeServerToolItems(
   return false;
 }
 
-type PreparedHostedToolsRequest =
-  | { readonly kind: 'inactive' }
-  | { readonly kind: 'error'; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> }
-  | {
-    readonly kind: 'active';
-    readonly active: readonly ActiveHostedTool[];
-    readonly canonicalInput: readonly CanonicalOpenAIResponsesInputItem[];
-    readonly replayCodec: SidecarCodec;
-    readonly payload: CanonicalOpenAIResponsesPayload;
-  };
-
 const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   webSearchHostedTool,
   imageGenerationHostedTool,
@@ -1199,7 +1176,17 @@ export const prepareHostedToolsRequest = async (
   payload: CanonicalOpenAIResponsesPayload,
   model: UpstreamModel,
   scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
-): Promise<PreparedHostedToolsRequest> => {
+): Promise<
+  | { readonly kind: 'inactive' }
+  | { readonly kind: 'error'; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> }
+  | {
+    readonly kind: 'active';
+    readonly active: readonly ActiveHostedTool[];
+    readonly canonicalInput: readonly CanonicalOpenAIResponsesInputItem[];
+    readonly replayCodec: SidecarCodec;
+    readonly payload: CanonicalOpenAIResponsesPayload;
+  }
+> => {
   const active: ActiveHostedTool[] = [];
   const preparedTools: Array<Extract<HostedToolPrepareResult, { readonly type: 'active' }>> = [];
 
@@ -1303,322 +1290,315 @@ export const prepareHostedToolsRequest = async (
   };
 };
 
-export const createRunOpenAIResponsesHostedToolsStage = () => {
-  const subRequests = createHostedToolsSubRequests();
-
-  return defineStep({
-    name: 'gateway:openai-responses:run-hosted-tools',
-    services: service<GatewayServices>(),
-    request: {
-      needs: {
-        'inbound.http.headers': required<HttpHeaders>(),
-        upstream: required<UpstreamSnapshot>(),
-        model: required<UpstreamModel>(),
-        payload: required<CanonicalOpenAIResponsesPayload>(),
-      },
-      provides: {
-        payload: required<CanonicalOpenAIResponsesPayload>(),
-      },
+export const runOpenAIResponsesHostedToolsStage = defineStep({
+  name: 'gateway:openai-responses:run-hosted-tools',
+  services: service<GatewayServices>(),
+  request: {
+    needs: {
+      model: required<UpstreamModel>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
-    response: {
-      needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
-      provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+    provides: {
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
-    shortCircuit: {
-      response: required<ProtocolOperationResult<'openaiResponses'>>(),
-    },
-    execute: async (req, scope) => {
-      const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
-      if (prepared.kind === 'inactive') return await scope.next(req);
-      if (prepared.kind === 'error') {
-        return { response: prepared.error };
-      }
+  },
+  response: {
+    needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+    provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+  },
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+  },
+  execute: async (req, scope) => {
+    const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
+    if (prepared.kind === 'inactive') return await scope.next(req);
+    if (prepared.kind === 'error') {
+      return { response: prepared.error };
+    }
 
-      const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
-      const turn1Req = { ...req, payload: turn1Payload };
+    const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
+    const turn1Req = { ...req, payload: turn1Payload };
 
-      const hostedActive = active.filter(
-        (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>
-          entry.hosted !== undefined,
-      );
-      if (hostedActive.length === 0) return await scope.next(turn1Req);
+    const hostedActive = active.filter(
+      (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>
+        entry.hosted !== undefined,
+    );
+    if (hostedActive.length === 0) return await scope.next(turn1Req);
 
-      const dispatchers = new Map<string, HostedToolDispatcher>();
-      for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
+    const dispatchers = new Map<string, HostedToolDispatcher>();
+    for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
 
-      const firstRes = await scope.next(turn1Req);
-      if (!firstRes.response.ok) return firstRes;
+    const firstRes = await scope.next(turn1Req);
+    if (!firstRes.response.ok) return firstRes;
 
-      const { head: firstHead, body: firstStream } = firstRes.response.value;
-      const demoteForcedServerToolChoiceAfterFirstTurn = isForcedServerToolChoice(
-        turn1Payload.tool_choice,
-        dispatchers,
-      );
-      const initialRemainingToolCalls = typeof turn1Payload.max_tool_calls === 'number'
-        ? turn1Payload.max_tool_calls
-        : undefined;
+    const { head: firstHead, body: firstStream } = firstRes.response.value;
+    const demoteForcedServerToolChoiceAfterFirstTurn = isForcedServerToolChoice(
+      turn1Payload.tool_choice,
+      dispatchers,
+    );
+    const initialRemainingToolCalls = typeof turn1Payload.max_tool_calls === 'number'
+      ? turn1Payload.max_tool_calls
+      : undefined;
 
-      const wrappedStream = transformStream(scope, firstStream, (turn1Reader, producer) =>
-        (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
-          const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>>([turn1Reader]);
-          const activeCalls = new Set<Promise<unknown>>();
+    const wrappedStream = transformStream(scope, firstStream, (turn1Reader, producer) =>
+      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+        const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>>([turn1Reader]);
+        const activeCalls = new Set<Promise<unknown>>();
 
-          const trackCall = <T>(call: Promise<T>): Promise<T> => {
-            activeCalls.add(call);
-            return call;
-          };
+        const trackCall = <T>(call: Promise<T>): Promise<T> => {
+          activeCalls.add(call);
+          return call;
+        };
 
-          const releaseCall = (call: Promise<unknown>): void => {
-            if (!activeCalls.delete(call)) return;
-            producer.cancel(call);
-          };
+        const releaseCall = (call: Promise<unknown>): void => {
+          if (!activeCalls.delete(call)) return;
+          producer.cancel(call);
+        };
 
-          const openSubRequest = async <I, O>(
-            entry: CompiledPipeline<I, O, GatewayServices>,
-            subReq: I,
-          ): Promise<HostedToolSubRequestHandle<O>> => {
-            const call = trackCall(
-              producer.run(entry, subReq, producer.services.subRequestServices()),
-            );
-            try {
-              const response = await call;
-              return {
-                response,
-                release: () => releaseCall(call),
-              };
-            } catch (error) {
-              releaseCall(call);
-              throw error;
-            }
-          };
-
-          const producerCtx: HostedToolProducerContext = {
-            producer,
-            subRequests,
-            openSubRequest,
-            runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subReq: I): Promise<O> => {
-              const opened = await openSubRequest(entry, subReq);
-              try {
-                return opened.response;
-              } finally {
-                opened.release();
-              }
-            },
-          };
-
-          const merge = createMergeState();
-          const loopState: HostedToolLoopState = {
-            iterationCount: 1,
-            remainingToolCalls: initialRemainingToolCalls,
-          };
-
-          let currentPayload = turn1Payload;
-          let currentReader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError> | null = turn1Reader;
-          let currentNextCall: Promise<unknown> | null = null;
-          let isFirstTurn = true;
-
+        const openSubRequest = async <I, O>(
+          entry: CompiledPipeline<I, O, GatewayServices>,
+          subReq: I,
+        ): Promise<HostedToolSubRequestHandle<O>> => {
+          const call = trackCall(
+            producer.run(entry, subReq, producer.services.subRequestServices()),
+          );
           try {
-            while (true) {
-              const activeTurnReader = currentReader!;
-              let turn: TurnSummary;
-              try {
-                turn = yield* consumeTurnStreaming({
-                  reader: activeTurnReader,
-                  merge,
-                  isFirstTurn,
-                  dispatchers,
-                  loopState,
-                  active,
-                  currentInput: currentPayload.input,
-                  producerCtx,
-                });
-              } finally {
-                if (currentNextCall !== null) {
-                  releaseCall(currentNextCall);
-                  currentNextCall = null;
-                }
-                activeTurnReader.discard();
-                activeReaders.delete(activeTurnReader);
-                currentReader = null;
-              }
-
-              merge.accumulatedUsage = sumOpenAIResponsesUsage(merge.accumulatedUsage, turn.turnUsage);
-              isFirstTurn = false;
-
-              if (turn.terminalStatus.kind === 'stream-error') {
-                const streamErr = turn.terminalStatus.error;
-                if (isAbortedOperationStreamError(streamErr) || producer.signal.aborted || merge.lastSeenModel === null) {
-                  yield err(streamErr);
-                  return;
-                }
-                const errObj = operationStreamErrorToError(streamErr);
-                const failure: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
-                  type: 'error',
-                  code: 'server_error',
-                  message: `Upstream stream failed mid-response: ${openaiResponsesStreamErrorMessage(streamErr)}`,
-                  param: null,
-                  provider_specific_fields: internalDebugErrorFields(toInternalDebugError(errObj)),
-                  sequence_number: merge.sequenceNumber++,
-                };
-                yield ok(failure);
-                yield synthesizeTerminalEnvelope(merge, {
-                  kind: 'failed',
-                  error: responseErrorFromEvent(failure),
-                }, active);
-                return;
-              }
-
-              if (producer.signal.aborted) {
-                yield err(abortedStreamErrorFromSignal(producer.signal));
-                return;
-              }
-
-              if (turn.terminalStatus.kind === 'failed') {
-                if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) {
-                  return;
-                }
-                yield synthesizeTerminalEnvelope(merge, {
-                  kind: 'failed',
-                  error: turn.terminalStatus.response.error,
-                }, active);
-                return;
-              }
-
-              if (turn.terminalStatus.kind === 'incomplete') {
-                if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) {
-                  return;
-                }
-                yield synthesizeTerminalEnvelope(merge, {
-                  kind: 'incomplete',
-                  incompleteDetails: turn.terminalStatus.response.incomplete_details,
-                }, active);
-                return;
-              }
-
-              if (turn.terminalStatus.kind === 'error') {
-                if (turn.sawServerToolCall) yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec);
-                return;
-              }
-
-              if (turn.terminalStatus.kind === 'bare-error-pre-shell') {
-                yield synthesizeTerminalEnvelope(merge, {
-                  kind: 'failed',
-                  error: turn.terminalStatus.error,
-                }, active);
-                return;
-              }
-
-              if (!turn.sawServerToolCall && !turn.sawClientToolCall) {
-                yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
-                return;
-              }
-
-              if (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec)) return;
-              if (turn.sawClientToolCall) {
-                yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
-                return;
-              }
-
-              const nextCanonicalInput: CanonicalOpenAIResponsesInputItem[] = [
-                ...canonicalInput,
-                ...materializeAccumulatedOutput(merge).map(item => item as CanonicalOpenAIResponsesInputItem),
-              ];
-              const nextExpandedInput = await expandServerToolHistory(nextCanonicalInput, active, replayCodec);
-
-              let nextPayload: CanonicalOpenAIResponsesPayload;
-              if (loopState.remainingToolCalls !== undefined && loopState.remainingToolCalls <= 0) {
-                // OpenResponses enforces `minimum: 1` on `max_tool_calls`; omit
-                // it and signal exhaustion with `tool_choice: 'none'`.
-                // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L1282-L1293
-                const { max_tool_calls: _omittedMax, ...withoutMax } = currentPayload;
-                nextPayload = { ...withoutMax, input: nextExpandedInput, tool_choice: 'none' };
-              } else {
-                const { max_tool_calls: _priorMax, ...withoutMax } = currentPayload;
-                // https://developers.openai.com/api/reference/resources/responses/methods/create
-                const nextToolChoice = demoteForcedServerToolChoiceAfterFirstTurn
-                  ? (typeof currentPayload.tool_choice === 'object' && currentPayload.tool_choice?.type === 'allowed_tools'
-                      ? { ...currentPayload.tool_choice, mode: 'auto' as const }
-                      : 'auto' as const)
-                  : currentPayload.tool_choice;
-                nextPayload = {
-                  ...withoutMax,
-                  input: nextExpandedInput,
-                  ...(loopState.remainingToolCalls !== undefined ? { max_tool_calls: loopState.remainingToolCalls } : {}),
-                  ...(nextToolChoice !== undefined ? { tool_choice: nextToolChoice } : {}),
-                };
-              }
-
-              currentPayload = nextPayload;
-              loopState.iterationCount += 1;
-
-              if (producer.signal.aborted) {
-                yield err(abortedStreamErrorFromSignal(producer.signal));
-                return;
-              }
-              const nextCall = trackCall(producer.next({ ...turn1Req, payload: nextPayload }));
-              currentNextCall = nextCall;
-              let nextRes: Awaited<typeof nextCall>;
-              try {
-                nextRes = await nextCall;
-              } catch (panic) {
-                // Explicitly cancel the rejected child call before propagating
-                // the later-round panic as a stream panic.
-                releaseCall(nextCall);
-                currentNextCall = null;
-                throw panic;
-              }
-
-              if (producer.signal.aborted) {
-                releaseCall(nextCall);
-                currentNextCall = null;
-                yield err(abortedStreamErrorFromSignal(producer.signal));
-                return;
-              }
-
-              if (!nextRes.response.ok) {
-                releaseCall(nextCall);
-                currentNextCall = null;
-                const opError = nextRes.response.error;
-                if (opError.kind === 'aborted') {
-                  const abortedErr: OperationStreamError = opError.reason === undefined
-                    ? { kind: 'aborted' }
-                    : { kind: 'aborted', reason: opError.reason };
-                  yield err(abortedErr);
-                  return;
-                }
-                const event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
-                  ...errorEventFromOperationError(opError),
-                  sequence_number: merge.sequenceNumber++,
-                };
-                yield ok(event);
-                yield synthesizeTerminalEnvelope(merge, {
-                  kind: 'failed',
-                  error: responseErrorFromEvent(event),
-                }, active);
-                return;
-              }
-
-              const nextReader = producer.open(nextRes.response.value.body);
-              activeReaders.add(nextReader);
-              currentReader = nextReader;
-            }
-          } finally {
-            // Cancel active child calls before discarding readers so leaf
-            // upstream I/O observes `signal.aborted === true` synchronously
-            // before stream teardown drains.
-            for (const call of [...activeCalls]) {
-              activeCalls.delete(call);
-              producer.cancel(call);
-            }
-            for (const r of activeReaders) r.discard();
-            activeReaders.clear();
+            const response = await call;
+            return {
+              response,
+              release: () => releaseCall(call),
+            };
+          } catch (error) {
+            releaseCall(call);
+            throw error;
           }
-        })());
+        };
 
-      return {
-        ...firstRes,
-        response: operationOk(firstHead, wrappedStream),
-      };
-    },
-  });
-};
+        const producerCtx: HostedToolProducerContext = {
+          producer,
+          openSubRequest,
+          runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subReq: I): Promise<O> => {
+            const opened = await openSubRequest(entry, subReq);
+            try {
+              return opened.response;
+            } finally {
+              opened.release();
+            }
+          },
+        };
+
+        const merge = createMergeState();
+        const loopState: HostedToolLoopState = {
+          iterationCount: 1,
+          remainingToolCalls: initialRemainingToolCalls,
+        };
+
+        let currentPayload = turn1Payload;
+        let currentReader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError> | null = turn1Reader;
+        let currentNextCall: Promise<unknown> | null = null;
+        let isFirstTurn = true;
+
+        try {
+          while (true) {
+            const activeTurnReader = currentReader!;
+            let turn: TurnSummary;
+            try {
+              turn = yield* consumeTurnStreaming({
+                reader: activeTurnReader,
+                merge,
+                isFirstTurn,
+                dispatchers,
+                loopState,
+                active,
+                currentInput: currentPayload.input,
+                producerCtx,
+              });
+            } finally {
+              if (currentNextCall !== null) {
+                releaseCall(currentNextCall);
+                currentNextCall = null;
+              }
+              activeTurnReader.discard();
+              activeReaders.delete(activeTurnReader);
+              currentReader = null;
+            }
+
+            merge.accumulatedUsage = sumOpenAIResponsesUsage(merge.accumulatedUsage, turn.turnUsage);
+            isFirstTurn = false;
+
+            if (turn.terminalStatus.kind === 'stream-error') {
+              const streamErr = turn.terminalStatus.error;
+              if (isAbortedOperationStreamError(streamErr) || producer.signal.aborted || merge.lastSeenModel === null) {
+                yield err(streamErr);
+                return;
+              }
+              const errObj = operationStreamErrorToError(streamErr);
+              const failure: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
+                type: 'error',
+                code: 'server_error',
+                message: `Upstream stream failed mid-response: ${openaiResponsesStreamErrorMessage(streamErr)}`,
+                param: null,
+                provider_specific_fields: internalDebugErrorFields(toInternalDebugError(errObj)),
+                sequence_number: merge.sequenceNumber++,
+              };
+              yield ok(failure);
+              yield synthesizeTerminalEnvelope(merge, {
+                kind: 'failed',
+                error: responseErrorFromEvent(failure),
+              }, active);
+              return;
+            }
+
+            if (producer.signal.aborted) {
+              yield err(abortedStreamErrorFromSignal(producer.signal));
+              return;
+            }
+
+            if (turn.terminalStatus.kind === 'failed') {
+              if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) {
+                return;
+              }
+              yield synthesizeTerminalEnvelope(merge, {
+                kind: 'failed',
+                error: turn.terminalStatus.response.error,
+              }, active);
+              return;
+            }
+
+            if (turn.terminalStatus.kind === 'incomplete') {
+              if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) {
+                return;
+              }
+              yield synthesizeTerminalEnvelope(merge, {
+                kind: 'incomplete',
+                incompleteDetails: turn.terminalStatus.response.incomplete_details,
+              }, active);
+              return;
+            }
+
+            if (turn.terminalStatus.kind === 'error') {
+              if (turn.sawServerToolCall) yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec);
+              return;
+            }
+
+            if (turn.terminalStatus.kind === 'bare-error-pre-shell') {
+              yield synthesizeTerminalEnvelope(merge, {
+                kind: 'failed',
+                error: turn.terminalStatus.error,
+              }, active);
+              return;
+            }
+
+            if (!turn.sawServerToolCall && !turn.sawClientToolCall) {
+              yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
+              return;
+            }
+
+            if (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec)) return;
+            if (turn.sawClientToolCall) {
+              yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
+              return;
+            }
+
+            const nextCanonicalInput: CanonicalOpenAIResponsesInputItem[] = [
+              ...canonicalInput,
+              ...materializeAccumulatedOutput(merge).map(item => item as CanonicalOpenAIResponsesInputItem),
+            ];
+            const nextExpandedInput = await expandServerToolHistory(nextCanonicalInput, active, replayCodec);
+
+            let nextPayload: CanonicalOpenAIResponsesPayload;
+            if (loopState.remainingToolCalls !== undefined && loopState.remainingToolCalls <= 0) {
+              // OpenResponses enforces `minimum: 1` on `max_tool_calls`; omit
+              // it and signal exhaustion with `tool_choice: 'none'`.
+              // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L1282-L1293
+              const { max_tool_calls: _omittedMax, ...withoutMax } = currentPayload;
+              nextPayload = { ...withoutMax, input: nextExpandedInput, tool_choice: 'none' };
+            } else {
+              const { max_tool_calls: _priorMax, ...withoutMax } = currentPayload;
+              // https://developers.openai.com/api/reference/resources/responses/methods/create
+              const nextToolChoice = demoteForcedServerToolChoiceAfterFirstTurn
+                ? (typeof currentPayload.tool_choice === 'object' && currentPayload.tool_choice?.type === 'allowed_tools'
+                    ? { ...currentPayload.tool_choice, mode: 'auto' as const }
+                    : 'auto' as const)
+                : currentPayload.tool_choice;
+              nextPayload = {
+                ...withoutMax,
+                input: nextExpandedInput,
+                ...(loopState.remainingToolCalls !== undefined ? { max_tool_calls: loopState.remainingToolCalls } : {}),
+                ...(nextToolChoice !== undefined ? { tool_choice: nextToolChoice } : {}),
+              };
+            }
+
+            currentPayload = nextPayload;
+            loopState.iterationCount += 1;
+
+            if (producer.signal.aborted) {
+              yield err(abortedStreamErrorFromSignal(producer.signal));
+              return;
+            }
+            const nextCall = trackCall(producer.next({ ...turn1Req, payload: nextPayload }));
+            currentNextCall = nextCall;
+            let nextRes: Awaited<typeof nextCall>;
+            try {
+              nextRes = await nextCall;
+            } catch (panic) {
+              // Explicitly cancel the rejected child call before propagating
+              // the later-round panic as a stream panic.
+              releaseCall(nextCall);
+              currentNextCall = null;
+              throw panic;
+            }
+
+            if (producer.signal.aborted) {
+              releaseCall(nextCall);
+              currentNextCall = null;
+              yield err(abortedStreamErrorFromSignal(producer.signal));
+              return;
+            }
+
+            if (!nextRes.response.ok) {
+              releaseCall(nextCall);
+              currentNextCall = null;
+              const opError = nextRes.response.error;
+              if (opError.kind === 'aborted') {
+                const abortedErr: OperationStreamError = opError.reason === undefined
+                  ? { kind: 'aborted' }
+                  : { kind: 'aborted', reason: opError.reason };
+                yield err(abortedErr);
+                return;
+              }
+              const event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
+                ...errorEventFromOperationError(opError),
+                sequence_number: merge.sequenceNumber++,
+              };
+              yield ok(event);
+              yield synthesizeTerminalEnvelope(merge, {
+                kind: 'failed',
+                error: responseErrorFromEvent(event),
+              }, active);
+              return;
+            }
+
+            const nextReader = producer.open(nextRes.response.value.body);
+            activeReaders.add(nextReader);
+            currentReader = nextReader;
+          }
+        } finally {
+          // Cancel active child calls before discarding readers so leaf
+          // upstream I/O observes `signal.aborted === true` synchronously
+          // before stream teardown drains.
+          for (const call of [...activeCalls]) {
+            activeCalls.delete(call);
+            producer.cancel(call);
+          }
+          for (const r of activeReaders) r.discard();
+          activeReaders.clear();
+        }
+      })());
+
+    return {
+      ...firstRes,
+      response: operationOk(firstHead, wrappedStream),
+    };
+  },
+});

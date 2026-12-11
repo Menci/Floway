@@ -14,6 +14,7 @@ import {
   createRecordMeteringStage,
   createResolveCandidatesStage,
   GATEWAY_CORE_RESPONSE,
+  GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -23,7 +24,6 @@ import {
   compile,
   compose,
   defineSpace,
-  required,
   type Result,
 } from '@floway-dev/pipeline';
 import {
@@ -42,19 +42,11 @@ const rerankRenderedSpace = defineSpace<
   { response: Result<OperationOk<Record<string, unknown>>, ProtocolOperationError<'rerank'>> }
 >();
 
-const RERANK_TARGET_REQUEST = {
-  'inbound.http.headers': required,
-  upstream: required,
-  model: required,
-  payload: required,
-  rerankTarget: required,
-} as const;
-
 const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
   compose({
     name: `gateway:rerank:${sourceProtocol}:target`,
     spaces: [gatewaySpace, protocolOpSpaces.rerank],
-    request: RERANK_TARGET_REQUEST,
+    request: GATEWAY_TARGET_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       createRecordMeteringStage('rerank', {
@@ -81,7 +73,7 @@ const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
     ],
   });
 
-export const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => ({
+const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => ({
   entry: compile(compose({
     name: `gateway:rerank:${sourceProtocol}`,
     spaces: [gatewaySpace, rerankRenderedSpace],
@@ -112,3 +104,8 @@ export const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => ({
   })),
   panicResponse: rerankPanicResponse(sourceProtocol),
 });
+
+export const cohereV1RerankEntry = createRerankEntry('cohere-v1');
+export const cohereV2RerankEntry = createRerankEntry('cohere-v2');
+export const jinaV1RerankEntry = createRerankEntry('jina-v1');
+export const voyageV1RerankEntry = createRerankEntry('voyage-v1');

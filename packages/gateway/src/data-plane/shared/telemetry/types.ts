@@ -15,7 +15,7 @@ export interface TelemetryModelIdentity {
 // no wildcard string.
 // OTel canonical set:
 // https://github.com/open-telemetry/semantic-conventions/blob/v1.37.0/docs/gen-ai/gen-ai-spans.md#gen_aioperationname
-export const PERFORMANCE_OPERATIONS = [
+const PERFORMANCE_OPERATIONS = [
   'chat',
   'text_completion',
   'embeddings',

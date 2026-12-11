@@ -50,9 +50,14 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
     initGatewayRuntimeBindingsResolver(() => env.bindings);
 
     let capturedHandlers: WebSocketHandlers | null = null;
-    initWebSocketUpgradeResolver(async (c, handlers) => {
+    let capturedUpgradeHeaders: ReadonlyArray<readonly [string, string]> | undefined;
+    initWebSocketUpgradeResolver(async (_c, handlers, upgradeHeaders) => {
       capturedHandlers = handlers;
-      return c.body(null, 200);
+      capturedUpgradeHeaders = upgradeHeaders;
+      return new Response(null, {
+        status: 200,
+        headers: new Headers(upgradeHeaders?.map(([name, value]) => [name, value])),
+      });
     });
 
     const seenHeaders: Array<readonly [string, string]> = [];
@@ -107,6 +112,7 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
       },
     }));
     expect(upgraded.status).toBe(200);
+    expect(capturedUpgradeHeaders).toEqual([['x-custom-ws', '1'], ['x-custom-ws', '2']]);
     expect(upgraded.headers.get('x-custom-ws')).toBe('1, 2');
     expect(capturedHandlers).not.toBeNull();
 
@@ -133,5 +139,95 @@ describe('servePipelineWebSocket (protocol-agnostic host)', () => {
 
     capturedHandlers!.onClose({}, socket);
     await Promise.all(bg);
+  });
+
+  it('requires initWebSocketUpgradeResolver and resolves server-initiated ctx.close() cleanly while client socket stays open', async () => {
+    const apiKey = makeTestApiKey();
+    const env = createTestPipelineEnv({ auth: { apiKey } });
+    await env.repo.apiKeys.save(apiKey);
+    const bg: Promise<unknown>[] = [];
+
+    initRuntimeKind('node');
+    initEnv(() => undefined);
+    initExternalResourceFetcher(env.services.externalResourceFetcher);
+    initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
+    initGatewayRuntimeBindingsResolver(() => env.bindings);
+
+    let onCloseCalls = 0;
+    let triggerServerClose: (() => void) | null = null;
+    const entry = compile(compose({
+      name: 'test:server-close-ws',
+      spaces: [gatewayWebSocketSpace],
+      request: INBOUND_WS_REQUEST,
+      response: INBOUND_WS_RESPONSE,
+      stages: [
+        createWebSocketSessionStage({
+          name: 'test:server-close-ws:session',
+          createSession: ctx => {
+            triggerServerClose = () => {
+              ctx.emit(wsTextMessage('goodbye'));
+              ctx.close();
+            };
+            return {
+              onMessage: () => {},
+              onClose: () => { onCloseCalls += 1; },
+            };
+          },
+        }),
+      ],
+    }));
+
+    const unhandledErrors: Error[] = [];
+    const app = new Hono<{ Variables: AuthVars }>();
+    app.onError((error, c) => {
+      unhandledErrors.push(error);
+      return c.text(error.message, 500);
+    });
+    app.use('*', async (c, next) => {
+      c.set('apiKey', env.services.auth.apiKey);
+      c.set('user', env.services.auth.user);
+      return await next();
+    });
+    app.get('/ws', c => servePipelineWebSocket(c, { entry }));
+
+    const missingResolverRes = await app.fetch(new Request('https://gateway.test/ws', {
+      method: 'GET',
+      headers: { upgrade: 'websocket' },
+    }));
+    expect(missingResolverRes.status).toBe(500);
+    expect(unhandledErrors.map(e => e.message)).toEqual(['WebSocket upgrade resolver not initialized']);
+
+    let capturedHandlers: WebSocketHandlers | null = null;
+    initWebSocketUpgradeResolver(async (_c, handlers) => {
+      capturedHandlers = handlers;
+      return new Response(null, { status: 200 });
+    });
+
+    const upgraded = await app.fetch(new Request('https://gateway.test/ws', {
+      method: 'GET',
+      headers: { upgrade: 'websocket' },
+    }));
+    expect(upgraded.status).toBe(200);
+    expect(capturedHandlers).not.toBeNull();
+
+    const sent: Array<string | Uint8Array> = [];
+    const closeCalls: Array<{ readonly code: number | undefined; readonly reason: string | undefined }> = [];
+    const socket: WebSocketSocket = {
+      readyState: 1,
+      send: data => { sent.push(data); },
+      // Deliberately never echo `onClose` back to verify server-close does not wait on client close.
+      close: (code, reason) => { closeCalls.push({ code, reason }); },
+    };
+
+    capturedHandlers!.onOpen?.({}, socket);
+    expect(triggerServerClose).not.toBeNull();
+    triggerServerClose!();
+
+    await waitFor(() => closeCalls.length === 1);
+    await Promise.all(bg);
+
+    expect(sent).toEqual(['goodbye']);
+    expect(closeCalls).toEqual([{ code: 1000, reason: undefined }]);
+    expect(onCloseCalls).toBe(1);
   });
 });

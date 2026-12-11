@@ -33,7 +33,7 @@ export const copilotOpenAIChatCompletionsPipeline = compose({
   stages: [
     copilotOpenAIChatCompletionsSelectVariantStage,
     createCopilotCompressImagesStage({
-      name: 'copilot:openai-chat-completions:compress-images',
+      name: `copilot:${PROTOCOL_OPS.openaiChatCompletions.slug}:compress-images`,
       compress: compressChatCompletionsInlineImages,
     }),
     copilotAuthenticateRequestStage,

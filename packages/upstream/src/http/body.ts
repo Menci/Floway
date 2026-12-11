@@ -4,10 +4,13 @@ import {
   type HttpResponseHead,
 } from './types.ts';
 import {
+  err,
   getHeader,
   hasHeader,
+  ok,
   setHeader,
   type HttpHeaders,
+  type Result,
 } from '@floway-dev/pipeline';
 import {
   encodeJsonBody,
@@ -84,50 +87,45 @@ export const parseBufferedHttpBody = (
   return { kind: 'text', text };
 };
 
-export const parseJsonObjectFromBufferedBody = <T = Record<string, unknown>>(
+export const decodeJsonObjectFromBufferedBody = <T = Record<string, unknown>>(
   body: BufferedHttpBody,
   head: HttpResponseHead,
-): T => {
+): Result<T, UpstreamContractError> => {
   const contentType = getHeader(head.headers, 'content-type') ?? null;
   if (body.kind === 'none') {
-    throw new UpstreamContractError(
+    return err(new UpstreamContractError(
       `Upstream returned invalid JSON (${head.status}): empty body`,
       { status: head.status, contentType, bodySnippet: '<empty>', headers: head.headers },
-    );
+    ));
   }
   if (body.kind === 'text') {
     const trimmed = body.text.trim();
     if (trimmed.length === 0) {
-      throw new UpstreamContractError(
+      return err(new UpstreamContractError(
         `Upstream returned invalid JSON (${head.status}): empty body`,
         { status: head.status, contentType, bodySnippet: '<empty>', headers: head.headers },
-      );
+      ));
     }
     const snippet = formatBufferedBodySnippet(body);
-    throw new UpstreamContractError(
+    return err(new UpstreamContractError(
       `Upstream returned invalid JSON (${head.status}): ${snippet}`,
       { status: head.status, contentType, bodySnippet: snippet, headers: head.headers },
-    );
+    ));
   }
   if (!isJsonObject(body.value)) {
     const snippet = formatBufferedBodySnippet(body);
-    throw new UpstreamContractError(
+    return err(new UpstreamContractError(
       `Upstream returned non-object JSON (${head.status}): ${snippet}`,
       { status: head.status, contentType, bodySnippet: snippet, headers: head.headers },
-    );
+    ));
   }
-  return body.value as T;
+  return ok(body.value as T);
 };
-
-export interface SerializedHttpRequestBody {
-  readonly body: Uint8Array<ArrayBuffer> | undefined;
-  readonly headers: HttpHeaders;
-}
 
 export const serializeHttpRequestBody = (
   body: HttpRequestBody,
   headers: HttpHeaders,
-): SerializedHttpRequestBody => {
+) => {
   switch (body.kind) {
   case 'none':
     return { body: undefined, headers };

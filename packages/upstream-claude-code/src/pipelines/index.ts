@@ -3,12 +3,12 @@ import {
   ALLOWED_STAINLESS_HEADER_RE,
 } from '../headers.ts';
 import type { ClaudeCodeAccountCredential } from '../state.ts';
-import { decodeClaudeCodeAnthropicMessagesStream } from './chat/anthropic-messages/lib/decode-stream.ts';
-import { claudeCodeAuthenticateRequestStage } from './chat/anthropic-messages/stages/authenticate-request.ts';
-import { claudeCodeAnthropicMessagesBuildHttpRequestStage } from './chat/anthropic-messages/stages/build-http-request.ts';
-import { claudeCodeCaptureQuotaStage } from './chat/anthropic-messages/stages/capture-quota.ts';
-import { claudeCodeLoadAccountStage } from './chat/anthropic-messages/stages/load-account.ts';
-import { claudeCodeObserveTerminalSentinelStage } from './chat/anthropic-messages/stages/observe-terminal-sentinel.ts';
+import { decodeClaudeCodeAnthropicMessagesStream } from './lib/decode-stream.ts';
+import { claudeCodeAuthenticateRequestStage } from './stages/authenticate-request.ts';
+import { claudeCodeAnthropicMessagesBuildHttpRequestStage } from './stages/build-http-request.ts';
+import { claudeCodeCaptureQuotaStage } from './stages/capture-quota.ts';
+import { claudeCodeLoadAccountStage } from './stages/load-account.ts';
+import { claudeCodeObserveTerminalSentinelStage } from './stages/observe-terminal-sentinel.ts';
 import { compose, defineSpace, required } from '@floway-dev/pipeline';
 import {
   attachAnthropicBetaHeaderStage,

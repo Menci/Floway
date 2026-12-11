@@ -6,9 +6,7 @@ import {
 import {
   jsonErrorHttpResponse,
   protocolError,
-  renderOperationErrorResponse,
   type InboundHttpResponse,
-  type RenderedHttpError,
 } from '../../../common/index.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
@@ -119,9 +117,3 @@ export const wrapNonJsonAnthropicMessagesError = (
   'api_error',
   text.trim() || `Upstream returned HTTP ${status}.`,
 );
-
-export const renderAnthropicMessagesError = (
-  error: OperationError<unknown>,
-): RenderedHttpError => renderOperationErrorResponse(error, {
-  wrapNonJson: wrapNonJsonAnthropicMessagesError,
-});

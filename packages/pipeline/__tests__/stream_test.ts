@@ -10,13 +10,13 @@ import {
   defineStep,
   defineTerminal,
   err,
+  isResource,
   isStream,
   ok,
   required,
   transformStream,
 } from '../src/index.ts';
 import type { BackgroundErrorSource, Result, Stream } from '../src/index.ts';
-import { isResource } from '@floway-dev/pipeline-core';
 
 describe('Floway Stream and StreamReader semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
@@ -133,7 +133,6 @@ describe('Floway Stream and StreamReader semantics', () => {
         const folded = transformStream(scope, round1.stream, async function* (reader, producer) {
           let needRound2 = false;
           for await (const item of reader) {
-            if (!item.ok) { yield item; return; }
             if (item.value === 'TOOL_CALL') {
               needRound2 = true;
               continue;
@@ -194,7 +193,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const resOk = await callOk;
     const chunks: string[] = [];
     for await (const item of hostOk.open(resOk.stream)) {
-      if (item.ok) chunks.push(item.value);
+      chunks.push(item.value);
     }
     hostOk.cancel(callOk);
     hostOk.close();
@@ -279,7 +278,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const resBranch = await callBranch;
     const branchChunks: string[] = [];
     for await (const item of hostBranch.open(resBranch.stream)) {
-      if (item.ok) branchChunks.push(item.value);
+      branchChunks.push(item.value);
     }
     hostBranch.cancel(callBranch);
     hostBranch.close();
@@ -384,7 +383,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     expect(trace).toEqual(['guard-resumed-after-yield-err', 'guard-finally', 'source-finally']);
   });
 
-  it('delivers background drain panic to waitUntil and onBackgroundError with original error while client delivery succeeds', async () => {
+  it('routes background drain panic to onBackgroundError with original error without rejecting waitUntil while client delivery succeeds', async () => {
     const space = defineSpace<Record<never, never>, { stream: Stream<number, never>; scalar: number }>();
     const cause = new Error('tcp-reset');
     const drainBoom = new Error('background-drain-panic', { cause });
@@ -402,7 +401,7 @@ describe('Floway Stream and StreamReader semantics', () => {
         const reader = scope.open(stream);
         const first = await reader.next();
         reader.discard();
-        return { ...rest, scalar: !first.done && first.value.ok ? first.value.value : -1 };
+        return { ...rest, scalar: first.done ? -1 : first.value.value };
       },
     });
 
@@ -439,7 +438,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     host.close();
 
     const settled = await Promise.allSettled(bg);
-    expect(settled).toEqual([{ status: 'rejected', reason: drainBoom }]);
+    expect(settled).toEqual([{ status: 'fulfilled', value: undefined }]);
     expect(bgErrors.some(e => e.error === drainBoom && (e.error as Error).cause === cause && e.source === 'resource-dispose')).toBe(true);
   });
 
@@ -655,16 +654,16 @@ describe('Floway Stream and StreamReader semantics', () => {
     }
   });
 
-  it('aborts child call signal before draining unopened streams on abnormal stage exit and host cancel', async () => {
+  it('aborts child call signal before draining active streams on abnormal stage exit and host cancel', async () => {
     const space = defineSpace<
       { readonly mode: 'throw' | 'host-cancel' },
       { readonly stream: Stream<string, 'aborted'> }
     >();
 
-    let leafPulls = 0;
+    let leafPullsAfterFirst = 0;
     let leafSawAborted = false;
     let leafFinallyRan = false;
-    const boom = new Error('outer stage threw before opening stream');
+    const boom = new Error('outer stage threw after opening stream');
 
     const outer = defineStep({
       name: 'outer-step',
@@ -672,7 +671,11 @@ describe('Floway Stream and StreamReader semantics', () => {
       response: { needs: { stream: required<Stream<string, 'aborted'>>() } },
       execute: async (req, scope) => {
         const res = await scope.next(req);
-        if (req.mode === 'throw') throw boom;
+        if (req.mode === 'throw') {
+          const reader = scope.open(res.stream);
+          expect(await reader.next()).toEqual({ done: false, value: ok('first') });
+          throw boom;
+        }
         return res;
       },
     });
@@ -684,12 +687,13 @@ describe('Floway Stream and StreamReader semantics', () => {
       execute: async (_req, scope) => ({
         stream: createStream<Result<string, 'aborted'>>(scope, producer => (async function* () {
           try {
+            yield ok('first');
             if (producer.signal.aborted) {
               leafSawAborted = true;
               yield err('aborted');
               return;
             }
-            leafPulls += 1;
+            leafPullsAfterFirst += 1;
             yield ok('never-reached');
           } finally {
             leafFinallyRan = true;
@@ -706,35 +710,129 @@ describe('Floway Stream and StreamReader semantics', () => {
       stages: [outer, leaf],
     }));
 
-    // 1. Abnormal stage exit: cleanupScopeAbnormalExit aborts child call before discarding owned stream.
+    // 1. Abnormal stage exit: cleanupScopeAbnormalExit aborts child call before discarding owned active stream.
     const throwBg: Promise<unknown>[] = [];
     const throwHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { throwBg.push(p); } });
     const throwCall = throwHost.run(compiled, { mode: 'throw' }, {});
     await expect(throwCall).rejects.toBe(boom);
     throwHost.cancel(throwCall);
     throwHost.close();
+    await throwHost.drainBackground();
     await Promise.allSettled(throwBg);
 
-    expect(leafPulls).toBe(0);
+    expect(leafPullsAfterFirst).toBe(0);
     expect(leafSawAborted).toBe(true);
     expect(leafFinallyRan).toBe(true);
 
-    // 2. Host cancel: cancel(call) aborts child call signal before discarding transferred unopened stream.
-    leafPulls = 0;
+    // 2. Host cancel: cancel(call) aborts child call signal before discarding transferred active stream.
+    leafPullsAfterFirst = 0;
     leafSawAborted = false;
     leafFinallyRan = false;
 
     const cancelBg: Promise<unknown>[] = [];
     const cancelHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { cancelBg.push(p); } });
     const cancelCall = cancelHost.run(compiled, { mode: 'host-cancel' }, {});
-    await cancelCall;
+    const { stream } = await cancelCall;
+    const cancelReader = cancelHost.open(stream);
+    expect(await cancelReader.next()).toEqual({ done: false, value: ok('first') });
     cancelHost.cancel(cancelCall);
     cancelHost.close();
+    await cancelHost.drainBackground();
     await Promise.allSettled(cancelBg);
 
-    expect(leafPulls).toBe(0);
+    expect(leafPullsAfterFirst).toBe(0);
     expect(leafSawAborted).toBe(true);
     expect(leafFinallyRan).toBe(true);
+  });
+
+  it('disposes unopened createStream and transformStream without invoking factories while cleaning up moved sources cleanly', async () => {
+    const space = defineSpace<Record<never, never>, { readonly ok: boolean }>();
+
+    let rawFactoryCalls = 0;
+    let sourceFactoryCalls = 0;
+    let midTransformCalls = 0;
+    let outerTransformCalls = 0;
+    let readerNeverPulledCalls = 0;
+
+    const stage = defineTerminal({
+      name: 'discard-unopened-streams',
+      response: { ok: required<boolean>() },
+      execute: async (_req, scope) => {
+        // (a) scope.discard(unopenedStream) never calls the createStream factory.
+        const unopened = createStream(scope, () => {
+          rawFactoryCalls += 1;
+          return (async function* () {
+            yield ok('never');
+          })();
+        });
+        scope.discard(unopened);
+
+        // Opened reader discarded before any reader.next() also never calls the factory.
+        const openedUnpulled = createStream(scope, () => {
+          readerNeverPulledCalls += 1;
+          return (async function* () {
+            yield ok('never');
+          })();
+        });
+        const reader = scope.open(openedUnpulled);
+        reader.discard();
+
+        // (b) scope.discard(unopenedTransformedStream) never calls transformStream or moved source factories
+        // and still cleans up every moved source with zero custody leaks.
+        const source = createStream(scope, () => {
+          sourceFactoryCalls += 1;
+          return (async function* () {
+            yield ok('source');
+          })();
+        });
+        const mid = transformStream(scope, source, r => {
+          midTransformCalls += 1;
+          return (async function* () {
+            for await (const item of r) yield item;
+          })();
+        });
+        const outer = transformStream(scope, mid, r => {
+          outerTransformCalls += 1;
+          return (async function* () {
+            for await (const item of r) yield item;
+          })();
+        });
+        scope.discard(outer);
+        expect(() => scope.open(source)).toThrow(/unopened custody/);
+        expect(() => scope.discard(source)).toThrow(/active custody/);
+
+        return { ok: true };
+      },
+    });
+
+    const compiled = compile(compose({
+      name: 'unopened-stream-discard',
+      spaces: [space],
+      request: {},
+      response: { ok: required },
+      stages: [stage],
+    }));
+
+    const bg: Promise<unknown>[] = [];
+    const bgErrors: unknown[] = [];
+    const host = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: p => { bg.push(p); },
+      onBackgroundError: error => { bgErrors.push(error); },
+    });
+    const call = host.run(compiled, {}, {});
+    expect(await call).toEqual({ ok: true });
+    host.cancel(call);
+    host.close();
+    await host.drainBackground();
+
+    expect(rawFactoryCalls).toBe(0);
+    expect(readerNeverPulledCalls).toBe(0);
+    expect(sourceFactoryCalls).toBe(0);
+    expect(midTransformCalls).toBe(0);
+    expect(outerTransformCalls).toBe(0);
+    expect(bg).toHaveLength(0);
+    expect(bgErrors).toHaveLength(0);
   });
 
   it('transfers a host-created inbound Stream into host.run() and supports producer.run()/cancel() across the connection lifecycle', async () => {
@@ -777,7 +875,6 @@ describe('Floway Stream and StreamReader semantics', () => {
           messages: transformStream(scope, req.messages, (reader, producer) => (async function* () {
             try {
               for await (const item of reader) {
-                if (!item.ok) return;
                 const turnCall = producer.run(turnPipeline, { prompt: item.value }, {});
                 try {
                   const turnRes = await turnCall;
@@ -809,7 +906,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const res = await call;
     const out: string[] = [];
     for await (const item of host.open(res.messages)) {
-      if (item.ok) out.push(item.value);
+      out.push(item.value);
     }
     host.cancel(call);
     host.close();

@@ -2,6 +2,7 @@ import { test } from 'vitest';
 
 import { CLAUDE_AGENT_USER_AGENT, clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
 import { copilotAnthropicMessagesPipeline } from '../../../../src/pipelines/chat/anthropic-messages/index.ts';
+import { stubCopilotServices } from '../../../helpers.ts';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import {
   assertEquals,
@@ -10,7 +11,6 @@ import {
   sseResponse,
   stubUpstreamModel,
   stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
   testFetcher,
   withMockedFetch,
@@ -93,7 +93,7 @@ test('Claude Code SDK compact request preserves x-initiator: agent, overrides x-
         },
         anthropicBeta: [],
       },
-      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
@@ -180,7 +180,7 @@ test('fused stream transform restores omitted thinking display and stamps usage.
         },
         anthropicBeta: [],
       },
-      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
@@ -235,7 +235,7 @@ test('Fast Mode pre-check scopes strictly to anthropicMessages-capable variants'
       },
       anthropicBeta: [],
     },
-    stubUpstreamServices({
+    stubCopilotServices({
       http: { fetcher: () => () => { throw new Error('must not dial network'); } },
       repo,
     }),

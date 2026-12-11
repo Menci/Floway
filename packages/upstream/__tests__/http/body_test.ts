@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
 import {
+  decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
   parseBufferedHttpBody,
-  parseJsonObjectFromBufferedBody,
   serializeHttpRequestBody,
 } from '../../src/http/body.ts';
 import { UpstreamContractError, type HttpResponseHead } from '../../src/http/types.ts';
@@ -106,7 +106,7 @@ describe('formatBufferedBodySnippet', () => {
   });
 });
 
-describe('parseJsonObjectFromBufferedBody', () => {
+describe('decodeJsonObjectFromBufferedBody', () => {
   const head: HttpResponseHead = {
     status: 200,
     headers: [
@@ -115,16 +115,16 @@ describe('parseJsonObjectFromBufferedBody', () => {
     ],
   };
 
-  test('returns object payload when buffered body is a JSON object', () => {
-    const result = parseJsonObjectFromBufferedBody<{ readonly id: string }>(
+  test('returns ok object payload when buffered body is a JSON object', () => {
+    const result = decodeJsonObjectFromBufferedBody<{ readonly id: string }>(
       { kind: 'json', value: { id: 'ok-1' } },
       head,
     );
-    expect(result).toEqual({ id: 'ok-1' });
+    expect(result).toEqual({ ok: true, value: { id: 'ok-1' } });
   });
 
-  test('throws UpstreamContractError with head metadata on empty, text, or non-object JSON bodies', () => {
-    const cases: readonly { readonly body: Parameters<typeof parseJsonObjectFromBufferedBody>[0]; readonly snippet: string; readonly messagePart: string }[] = [
+  test('returns err UpstreamContractError with head metadata on empty, text, or non-object JSON bodies', () => {
+    const cases: readonly { readonly body: Parameters<typeof decodeJsonObjectFromBufferedBody>[0]; readonly snippet: string; readonly messagePart: string }[] = [
       { body: { kind: 'none' }, snippet: '<empty>', messagePart: 'empty body' },
       { body: { kind: 'text', text: '   ' }, snippet: '<empty>', messagePart: 'empty body' },
       { body: { kind: 'text', text: '{broken' }, snippet: '{broken', messagePart: 'invalid JSON' },
@@ -134,19 +134,15 @@ describe('parseJsonObjectFromBufferedBody', () => {
     ];
 
     for (const item of cases) {
-      let caught: unknown;
-      try {
-        parseJsonObjectFromBufferedBody(item.body, head);
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(UpstreamContractError);
-      if (caught instanceof UpstreamContractError) {
-        expect(caught.message).toContain(item.messagePart);
-        expect(caught.status).toBe(200);
-        expect(caught.contentType).toBe('application/json');
-        expect(caught.bodySnippet).toBe(item.snippet);
-        expect(getHeader(caught.headers ?? [], 'x-trace')).toBe('t-1');
+      const decoded = decodeJsonObjectFromBufferedBody(item.body, head);
+      expect(decoded.ok).toBe(false);
+      if (!decoded.ok) {
+        expect(decoded.error).toBeInstanceOf(UpstreamContractError);
+        expect(decoded.error.message).toContain(item.messagePart);
+        expect(decoded.error.status).toBe(200);
+        expect(decoded.error.contentType).toBe('application/json');
+        expect(decoded.error.bodySnippet).toBe(item.snippet);
+        expect(getHeader(decoded.error.headers ?? [], 'x-trace')).toBe('t-1');
       }
     }
   });

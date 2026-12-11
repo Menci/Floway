@@ -13,9 +13,10 @@ export interface WebSocketHandlers {
   onError(event: unknown, socket: WebSocketSocket): void;
 }
 
-export type WebSocketUpgradeResolver = (
+type WebSocketUpgradeResolver = (
   c: Context,
   events: WebSocketHandlers,
+  upgradeHeaders?: ReadonlyArray<readonly [string, string]>,
 ) => Response | Promise<Response>;
 
 let _resolver: WebSocketUpgradeResolver | null = null;

@@ -1,4 +1,4 @@
-import { assertChatGPTUpstreamConfig } from '../../../config.ts';
+import { readChatGPTUpstreamSnapshotConfig } from '../../../config.ts';
 import {
   hasChatGPTQuotaReading,
   parseChatGPTQuotaHeaders,
@@ -38,19 +38,18 @@ export const chatgptCaptureQuotaStage = defineStep({
     const framed = res['outbound.http.framed'];
     if (!framed.ok) return res;
 
-    const { head } = framed.value;
-    const isOk = head.status >= 200 && head.status < 300;
-    const isRateLimited = head.status === 429;
+    const isOk = framed.value.kind === 'ok';
+    const isRateLimited = framed.value.kind === 'error-body' && framed.value.head.status === 429;
     if (!isOk && !isRateLimited) return res;
 
+    const { head } = framed.value;
     const snapshot = parseChatGPTQuotaHeaders(new Headers(headersToPlainEntries(head.headers)), {
       now: new Date(),
       isRateLimited,
     });
     if (!hasChatGPTQuotaReading(snapshot)) return res;
 
-    assertChatGPTUpstreamConfig(req.upstream.config);
-    const accountId = req.upstream.config.accounts[0].chatgptAccountId;
+    const accountId = readChatGPTUpstreamSnapshotConfig(req.upstream).accounts[0].chatgptAccountId;
     scope.detach(async (services, log) => {
       try {
         await putChatGPTQuota(services.repo, req.upstream.id, accountId, snapshot);

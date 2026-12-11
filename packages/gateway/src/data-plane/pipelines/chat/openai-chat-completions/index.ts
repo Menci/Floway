@@ -8,67 +8,46 @@ import {
   openaiChatCompletionsUnsupportedModelError,
 } from './lib/encode-http.ts';
 import { openaiChatCompletionsTargetPicker } from './lib/shape.ts';
-import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAIChatCompletionsHttpStage } from './stages/encode-http.ts';
-import { normalizeOpenAIChatCompletionsStreamStage } from './stages/normalize-stream.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
-import { shapeOpenAIChatCompletionsRequestStage } from './stages/shape-request.ts';
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
+import { openaiChatCompletionsTarget } from './target.ts';
 import {
-  createDispatchUpstreamStage,
-  createRecordMeteringStage,
   createResolveCandidatesStage,
-  GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  openaiPanicResponse,
-  openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../../common/index.ts';
+import { openaiPanicResponse } from '../../common/lib/openai-errors.ts';
+import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
-  CHAT_TARGET_REQUEST,
+  applyChatTranslationDumpStage,
   chatStreamSpace,
+  chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
-  isOpenAIChatCompletionsFirstOutputToken,
-  openaiStreamUsageSpace,
-  type ChatTargetPipelines,
 } from '../common/index.ts';
-import { compile, compose } from '@floway-dev/pipeline';
-import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
+import { geminiGenerateContentTarget } from '../gemini-generate-content/target.ts';
+import { openaiResponsesTarget } from '../openai-responses/target.ts';
+import { compile, compose, defineSpace } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export const createOpenAIChatCompletionsTarget = () =>
-  // OpenAI Chat Completions omits a separate stream-completeness stage because
-  // `[DONE]` / `expectedChoices` validation lives inside
-  // `decodeOpenAIChatCompletionsStream`.
-  compose({
-    name: 'gateway:openai-chat-completions:target',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
-    request: CHAT_TARGET_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [
-      createRecordMeteringStage('openaiChatCompletions', {
-        operation: 'chat',
-        isFirstOutputToken: isOpenAIChatCompletionsFirstOutputToken,
-        isInBandError: isOpenAIChatCompletionsErrorEvent,
-        usage: openaiChatCompletionsUsageOptions,
-      }),
-      shapeOpenAIChatCompletionsRequestStage,
-      normalizeOpenAIChatCompletionsStreamStage,
-      createDispatchUpstreamStage('openaiChatCompletions', {
-        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiChatCompletions'),
-      }),
-    ],
-  });
+// Protocol-private request metadata for `stream_options.include_usage`.
+const openaiStreamUsageSpace = defineSpace<{ includeUsage: boolean }, Record<never, never>>();
 
-export const buildOpenAIChatCompletionsEntry = (targets: ChatTargetPipelines) => ({
+export const openaiChatCompletionsEntry = {
   entry: compile(compose({
     name: 'gateway:openai-chat-completions',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatStreamSpace, openaiStreamUsageSpace],
+    spaces: [
+      gatewaySpace,
+      protocolOpSpaces.openaiChatCompletions,
+      chatStreamSpace,
+      chatTranslationSpace,
+      openaiStreamUsageSpace,
+    ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -84,18 +63,19 @@ export const buildOpenAIChatCompletionsEntry = (targets: ChatTargetPipelines) =>
         unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services)),
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
+      applyChatTranslationDumpStage,
       runFailoverStage,
       createProjectAffinityIngressStage('openaiChatCompletions', {
         project: projectOpenAIChatCompletionsAffinityIngress,
       }),
       stampOpenAIChatCompletionsAffinityEgressStage,
       routeOpenAIChatCompletionsTargetStage.to({
-        self: targets.openaiChatCompletions,
-        anthropicMessages: targets.anthropicMessages,
-        openaiResponses: targets.openaiResponses,
-        geminiGenerateContent: targets.geminiGenerateContent,
+        self: openaiChatCompletionsTarget,
+        anthropicMessages: anthropicMessagesTarget,
+        openaiResponses: openaiResponsesTarget,
+        geminiGenerateContent: geminiGenerateContentTarget,
       }),
     ],
   })),
   panicResponse: openaiPanicResponse,
-});
+};

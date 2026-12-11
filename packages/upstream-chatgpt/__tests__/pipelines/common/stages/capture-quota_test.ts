@@ -97,7 +97,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('chatgptCaptureQuotaStage', () => {
-  test('persists x-codex-* quota snapshot via detach on 2xx and 429', async () => {
+  test('persists x-codex-* quota snapshot via detach on 2xx ok and 429 error-body', async () => {
     await runPipeline(
       makeQuotaPipeline(ok({
         kind: 'ok',
@@ -117,9 +117,29 @@ describe('chatgptCaptureQuotaStage', () => {
     );
 
     expect(currentState().accounts[0].quotaSnapshot?.premium.data.primary_used_percent).toBe(42);
+
+    await runPipeline(
+      makeQuotaPipeline(ok({
+        kind: 'error-body',
+        head: {
+          status: 429,
+          headers: [
+            ['x-codex-active-limit', 'premium'],
+            ['x-codex-primary-used-percent', '100'],
+            ['x-codex-primary-window-minutes', '300'],
+            ['x-codex-primary-reset-after-seconds', '18000'],
+          ] as HttpHeaders,
+        },
+        body: { kind: 'text', text: 'rate limited' },
+      })),
+      { upstream: toUpstreamSnapshot(currentRecord) },
+      stubUpstreamServices({ repo: runtimeRepo }),
+    );
+
+    expect(currentState().accounts[0].quotaSnapshot?.premium.data.primary_used_percent).toBe(100);
   });
 
-  test('skips detach on headerless 200, 401/500 responses, and transport failures (Q4)', async () => {
+  test('skips detach on headerless 200, 401/500 responses, body-error outcomes, and transport failures (Q4)', async () => {
     const existingQuota: ChatGPTQuotaSnapshotEntryMap = {
       premium: {
         fetchedAt: 1,
@@ -138,6 +158,21 @@ describe('chatgptCaptureQuotaStage', () => {
         kind: 'error-body',
         head: { status: 401, headers: [['x-codex-primary-used-percent', '90']] as HttpHeaders },
         body: { kind: 'none' },
+      }),
+      ok<OutboundHttpFramedResponse>({
+        kind: 'error-body',
+        head: { status: 500, headers: [['x-codex-primary-used-percent', '90']] as HttpHeaders },
+        body: { kind: 'none' },
+      }),
+      ok<OutboundHttpFramedResponse>({
+        kind: 'body-error',
+        head: { status: 200, headers: [['x-codex-primary-used-percent', '90']] as HttpHeaders },
+        error: { kind: 'transport', error: new Error('truncated body') },
+      }),
+      ok<OutboundHttpFramedResponse>({
+        kind: 'body-error',
+        head: { status: 429, headers: [['x-codex-primary-used-percent', '100']] as HttpHeaders },
+        error: { kind: 'transport', error: new Error('truncated body') },
       }),
       err<HttpTransportFailure>({ kind: 'transport' as const, error: new Error('reset') }),
     ]) {

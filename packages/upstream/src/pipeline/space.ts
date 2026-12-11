@@ -24,7 +24,6 @@ import {
   type Result,
   type Space,
 } from '@floway-dev/pipeline';
-import type { ImageProcessor } from '@floway-dev/platform';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 // Direct HTTP service composition: `fetcher(upstream)` provides pure
@@ -38,7 +37,6 @@ export interface UpstreamHttpService {
 export interface UpstreamServices {
   readonly http: UpstreamHttpService;
   readonly repo: UpstreamRuntimeRepo;
-  readonly imageProcessor: ImageProcessor;
 }
 
 interface UpstreamRequest {
@@ -54,9 +52,9 @@ interface UpstreamRequest {
 interface UpstreamResponse {
   'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
   'outbound.http.framed': Result<OutboundHttpFramedResponse, HttpTransportFailure>;
-  // Monotonic `performance.now()` timestamp emitted solely by `send-http` when
-  // an inference HTTP response head arrives, and consumed solely by gateway
-  // metering to compute streaming TTFT.
+  // Monotonic `performance.now()` timestamp emitted by `send-http` whenever an
+  // outbound HTTP dial is initiated (both on response arrival and on post-dial
+  // transport/abort failures; omitted on pre-dial abort).
   'outbound.http.dialStartedAt': number;
 }
 
@@ -81,8 +79,8 @@ type ProtocolOpSpaceMap = {
 };
 
 // Pure service-free protocol op vocabularies (`payload`, op-specific sibling
-// fields such as `anthropicBeta` / `decisionTarget` / `rerankTarget`, and
-// `response`), shared by upstream and gateway pipelines.
+// fields such as `anthropicBeta`, and `response`), shared by upstream and
+// gateway pipelines.
 export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
   openaiChatCompletions: defineSpace<ProtocolOpMap['openaiChatCompletions']['request'], ProtocolOpResponseSlot<'openaiChatCompletions'>>(),
   openaiResponses: defineSpace<ProtocolOpMap['openaiResponses']['request'], ProtocolOpResponseSlot<'openaiResponses'>>(),
@@ -110,16 +108,6 @@ export const UPSTREAM_REQUEST = {
 export const UPSTREAM_ANTHROPIC_REQUEST = {
   ...UPSTREAM_REQUEST,
   anthropicBeta: required,
-} as const;
-
-export const UPSTREAM_DECISION_REQUEST = {
-  ...UPSTREAM_REQUEST,
-  decisionTarget: required,
-} as const;
-
-export const UPSTREAM_RERANK_REQUEST = {
-  ...UPSTREAM_REQUEST,
-  rerankTarget: required,
 } as const;
 
 export const OPERATION_RESPONSE = {

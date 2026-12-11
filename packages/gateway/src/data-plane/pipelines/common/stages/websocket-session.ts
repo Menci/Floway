@@ -76,6 +76,8 @@ export const createWebSocketSessionStage = (
         const outbound = createAsyncMessageQueue<WebSocketMessage>();
         let closePromise: Promise<void> | null = null;
         let hasPumpError = false;
+        let inboundEnded = false;
+        let outboundClosed = false;
 
         const handler = options.createSession({
           scope: producer,
@@ -97,27 +99,31 @@ export const createWebSocketSessionStage = (
 
         const inboundPump = (async () => {
           try {
-            for await (const item of inboundReader) {
-              if (producer.signal.aborted) break;
-              if (!item.ok) throw new Error('Invariant broken: infallible WebSocket stream emitted Err');
-              await handler.onMessage(item.value);
+            while (!outboundClosed && !producer.signal.aborted) {
+              const step = await inboundReader.next();
+              if (step.done || outboundClosed || producer.signal.aborted) break;
+              await handler.onMessage(step.value.value);
             }
           } catch (error) {
-            hasPumpError = true;
-            outbound.fail(error);
+            if (!outboundClosed) {
+              hasPumpError = true;
+              outbound.fail(error);
+            }
           } finally {
             try {
               await runCloseOnce();
             } catch (closeError) {
-              if (!hasPumpError) {
+              if (!hasPumpError && !outboundClosed) {
                 hasPumpError = true;
                 outbound.fail(closeError);
               }
             } finally {
+              inboundEnded = true;
               outbound.close();
             }
           }
         })();
+        void inboundPump;
 
         try {
           while (true) {
@@ -126,11 +132,14 @@ export const createWebSocketSessionStage = (
             yield ok(next.value);
           }
         } finally {
+          outboundClosed = true;
           producer.signal.removeEventListener('abort', onAbort);
           outbound.abort();
           inboundReader.discard();
-          await inboundPump.catch(() => {});
           await runCloseOnce().catch(() => {});
+          if (inboundEnded) {
+            await inboundPump.catch(() => {});
+          }
         }
       })(),
     );

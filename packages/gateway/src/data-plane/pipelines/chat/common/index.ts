@@ -9,7 +9,6 @@ export {
   projectOptionalAffinityBlob,
   targetCompatibilityIdentity,
   toOpaqueBlobAffinity,
-  type AffinityCandidateAnalysis,
   type AffinityEgressOptions,
   type AffinityUnwrapResult,
   type DecodedAffinityBlob,
@@ -26,28 +25,16 @@ export {
   sidecarCodecFactoryFor,
 } from './lib/codecs.ts';
 export {
-  collectStream,
-  type StreamCollector,
-} from './lib/collect.ts';
-export {
   isAnthropicMessagesFirstOutputToken,
   isGeminiGenerateContentFirstOutputToken,
   isOpenAIChatCompletionsFirstOutputToken,
   isOpenAIResponsesFirstOutputToken,
 } from './lib/first-output-token.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';
-export {
-  CHAT_ANTHROPIC_TARGET_REQUEST,
-  CHAT_TARGET_REQUEST,
-  chatStreamSpace,
-  chatTargetPicker,
-  chatTranslatedResponseEdge,
-  openaiStreamUsageSpace,
-  type ChatCountTokensTargetPipelines,
-  type ChatTargetApi,
-  type ChatTargetPipelines,
-} from './target.ts';
-export { createEncodeDualModeChatHttpStage } from './stages/encode-http.ts';
+export { shouldSerializeStreamItems } from './lib/stream-compatibility.ts';
+export { executePairwiseTranslation } from './lib/translate.ts';
+export { reshapeTranslatedCountTokens } from './lib/translated-count-tokens.ts';
+export { applyChatTranslationDumpStage } from './stages/apply-translation-dump.ts';
 export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,
@@ -56,9 +43,11 @@ export { createProjectAffinityIngressStage } from './stages/project-affinity-ing
 export { createSerializeStreamItemsStage } from './stages/serialize-stream-items.ts';
 export { createUnwrapAffinityStage } from './stages/unwrap-affinity.ts';
 export {
-  serializeAnthropicMessagesStream,
-  serializeOpenAIResponsesStream,
-  shouldSerializeStreamItems,
-} from './lib/stream-compatibility.ts';
-export { executePairwiseTranslation } from './lib/translate.ts';
-export { reshapeTranslatedCountTokens } from './lib/translated-count-tokens.ts';
+  CHAT_ANTHROPIC_TARGET_REQUEST,
+  CHAT_TARGET_REQUEST,
+  chatStreamSpace,
+  chatTargetPicker,
+  chatTranslatedResponseEdge,
+  chatTranslationSpace,
+  type UpstreamTranslationMeta,
+} from './target.ts';

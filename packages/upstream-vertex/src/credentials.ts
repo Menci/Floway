@@ -221,11 +221,6 @@ export interface VertexAccessTokenLease {
   readonly invalidate: () => Promise<void>;
 }
 
-interface EnsuredVertexAccessToken {
-  readonly entry: VertexAccessTokenEntry;
-  readonly freshlyMinted: boolean;
-}
-
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
 
 // Two-level Vertex access token cache: an in-process memo keyed by
@@ -351,7 +346,7 @@ export const acquireVertexAccessToken = async ({
     }
   }
 
-  const ensured = await oauthFlights.runSingleFlight<EnsuredVertexAccessToken>({
+  const ensured = await oauthFlights.runSingleFlight({
     key: JSON.stringify([upstreamId, version, forceRefresh]),
     ...(signal === undefined ? {} : { signal }),
     ...(detach === undefined ? {} : { detach }),

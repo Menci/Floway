@@ -21,15 +21,6 @@ import {
 
 export type { ClaudeCodeAccessTokenEntry };
 
-// Result of `ensureClaudeCodeAccessToken`. `freshlyMinted` is true when
-// this call shared in a real /v1/oauth/token round-trip (either drove the
-// mint itself, or coalesced onto an in-flight mint kicked off by a
-// concurrent caller) and false when a cached entry was returned.
-export interface EnsuredAccessToken {
-  entry: ClaudeCodeAccessTokenEntry;
-  freshlyMinted: boolean;
-}
-
 // Data-plane token lease tying the resolved bearer, credential class, mint
 // freshness, sealed `Authorization` header, and OAuth-only invalidation hook
 // together so 401 retry never wipes or 503s a `setup-token`.
@@ -224,6 +215,7 @@ export const acquireClaudeCodeAccessTokenLease = async (
       await invalidateClaudeCodeAccessToken({
         upstreamId: args.upstreamId,
         repo: args.repo,
+        rejectedToken: entry.token,
       });
     },
   };
@@ -231,7 +223,7 @@ export const acquireClaudeCodeAccessTokenLease = async (
 
 export const ensureClaudeCodeAccessToken = async (
   args: EnsureClaudeCodeAccessTokenArgs,
-): Promise<EnsuredAccessToken> => {
+) => {
   const lease = await acquireClaudeCodeAccessTokenLease(args);
   return { entry: lease.entry, freshlyMinted: lease.freshlyMinted };
 };
@@ -271,16 +263,20 @@ const persistTerminalState = async (
   });
 };
 
-// Used in 401-retry: clear the cached access token without touching the
-// refresh token, so the next call mints a fresh one. An account whose slot is
-// already empty is returned untouched, which the repo reads as "nothing to do".
+// Used in 401-retry: compare-and-clear the cached access token without touching
+// the refresh token so a delayed 401 cannot evict a newer token minted by a
+// concurrent sibling. Returning `current` untouched signals a no-op to the repo.
 export const invalidateClaudeCodeAccessToken = async (args: {
   upstreamId: string;
   repo: UpstreamStateRepo;
+  rejectedToken: string;
 }): Promise<void> => {
   await args.repo.saveState(args.upstreamId, current => {
     const state = readClaudeCodeUpstreamState(current);
-    if (state.accounts[0].accessToken === null) return state;
+    const stored = state.accounts[0];
+    if (stored.tokenKind !== 'oauth' || stored.accessToken?.token !== args.rejectedToken) {
+      return current;
+    }
     return replaceSoleAccount(state, account => ({ ...account, accessToken: null }));
   });
 };

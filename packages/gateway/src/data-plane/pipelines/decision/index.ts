@@ -10,21 +10,24 @@ import {
   createRecordMeteringStage,
   createResolveCandidatesStage,
   GATEWAY_CORE_RESPONSE,
+  GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   jsonErrorHttpResponse,
-  localApiError,
-  openaiPanicResponse,
-  openaiUnsupportedUpstreamError,
   runFailoverStage,
   usageEntryFromTokenUsage,
 } from '../common/index.ts';
 import {
+  localApiError,
+  openaiPanicResponse,
+  openaiUnsupportedUpstreamError,
+  wrapNonJsonApiError,
+} from '../common/lib/openai-errors.ts';
+import {
   compile,
   compose,
   defineSpace,
-  required,
   type Result,
 } from '@floway-dev/pipeline';
 import {
@@ -46,14 +49,6 @@ const decisionRenderedSpace = defineSpace<
   { response: Result<OperationOk<Record<string, unknown>>, ProtocolOperationError<'decision'>> }
 >();
 
-const DECISION_TARGET_REQUEST = {
-  'inbound.http.headers': required,
-  upstream: required,
-  model: required,
-  payload: required,
-  decisionTarget: required,
-} as const;
-
 // Decision models bill disjoint input and prompt-caching tokens; output tokens
 // carry no charge and are omitted from the settled TokenUsage.
 const decisionTokenUsage = (usage: DecisionUsage): TokenUsage | null => {
@@ -70,28 +65,27 @@ const decisionTokenUsage = (usage: DecisionUsage): TokenUsage | null => {
   });
 };
 
-const createDecisionTarget = () =>
-  compose({
-    name: 'gateway:decision:target',
-    spaces: [gatewaySpace, protocolOpSpaces.decision],
-    request: DECISION_TARGET_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [
-      createRecordMeteringStage('decision', {
-        operation: 'decision',
-        usage: {
-          extractFromResult: (result, ctx) => [
-            usageEntryFromTokenUsage(ctx.identity, decisionTokenUsage(result.usage)),
-          ],
-        },
-      }),
-      createDispatchUpstreamStage('decision', {
-        unsupportedUpstreamError: openaiUnsupportedUpstreamError('decision'),
-      }),
-    ],
-  });
+const decisionTarget = compose({
+  name: 'gateway:decision:target',
+  spaces: [gatewaySpace, protocolOpSpaces.decision],
+  request: GATEWAY_TARGET_REQUEST,
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    createRecordMeteringStage('decision', {
+      operation: 'decision',
+      usage: {
+        extractFromResult: (result, ctx) => [
+          usageEntryFromTokenUsage(ctx.identity, decisionTokenUsage(result.usage)),
+        ],
+      },
+    }),
+    createDispatchUpstreamStage('decision', {
+      unsupportedUpstreamError: openaiUnsupportedUpstreamError('decision'),
+    }),
+  ],
+});
 
-export const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
+const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
   entry: compile(compose({
     name: `gateway:decision:${sourceProtocol}`,
     spaces: [gatewaySpace, decisionRenderedSpace],
@@ -101,6 +95,7 @@ export const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
       createParseDecisionHttpStage(sourceProtocol),
       createEncodeJsonHttpStage({
         name: `gateway:decision:${sourceProtocol}:encode-http`,
+        wrapNonJson: wrapNonJsonApiError,
       }),
       createResolveCandidatesStage({
         kind: 'decision',
@@ -115,7 +110,7 @@ export const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
       createFilterDecisionCandidatesStage(sourceProtocol),
       runFailoverStage,
       createTranslateDecisionStage(sourceProtocol).to({
-        target: createDecisionTarget(),
+        target: decisionTarget,
       }),
     ],
   })),
@@ -123,3 +118,6 @@ export const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
     ? openaiPanicResponse
     : (error: unknown) => jsonErrorHttpResponse(502, { error: toInternalDebugError(error) }),
 });
+
+export const typesafeSystemOneEntry = createDecisionEntry('typesafe-systemone');
+export const openAiDecisionsEntry = createDecisionEntry('openai-decisions');

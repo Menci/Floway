@@ -1,5 +1,10 @@
-import type { ModelAliasesRepo, User } from '../../repo/types.ts';
-import { listedRealModels, loadAddressableSurfaces, type AddressableIdEntry } from '../shared/listing/addressable.ts';
+import type { ModelAliasesRepo, Repo, User } from '../../repo/types.ts';
+import {
+  listedRealModels,
+  loadAddressableSurfaces,
+  type AddressableCatalogRepo,
+  type AddressableIdEntry,
+} from '../shared/listing/addressable.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
 import type { InternalModel } from '../upstreams/catalog.ts';
 import type { PublicModel, PublicModelsResponse } from '@floway-dev/protocols/common';
@@ -40,6 +45,8 @@ export const toPublicModel = (model: InternalModel): PublicModel => {
   return info;
 };
 
+export type ModelListingRepo = AddressableCatalogRepo & Pick<Repo, 'modelAliases'>;
+
 export interface ModelListingCatalog {
   readonly callerAddressable: readonly AddressableIdEntry[];
   readonly gatewayAddressable: readonly AddressableIdEntry[];
@@ -50,12 +57,13 @@ export interface ModelListingCatalog {
 export const loadModelListingCatalog = async (
   subject: User,
   upstreamFilter: readonly string[] | null,
-  aliasRepo: ModelAliasesRepo,
+  repo: ModelListingRepo,
 ): Promise<ModelListingCatalog> => {
   const { callerAddressable, gatewayAddressable, aliases } = await loadAddressableSurfaces(
     subject,
     upstreamFilter,
-    aliasRepo.list(),
+    repo.modelAliases.list(),
+    repo,
   );
   return {
     callerAddressable,
@@ -68,9 +76,9 @@ export const loadModelListingCatalog = async (
 export const loadModels = async (
   subject: User,
   upstreamFilter: readonly string[] | null,
-  aliasRepo: ModelAliasesRepo,
+  repo: ModelListingRepo,
 ): Promise<PublicModelsResponse> => {
-  const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(subject, upstreamFilter, aliasRepo);
+  const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(subject, upstreamFilter, repo);
   const merged = mergeAliasesIntoModels({
     realModels,
     gatewayAddressableModelIds: gatewayAddressable,

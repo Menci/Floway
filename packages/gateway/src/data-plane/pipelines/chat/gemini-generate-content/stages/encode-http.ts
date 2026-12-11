@@ -1,13 +1,15 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
-import type { GatewayServices } from '../../../common/index.ts';
 import {
-  createEncodeDualModeChatHttpStage,
+  createEncodeDualModeHttpStage,
+  jsonRenderedHttpError,
+  type GatewayServices,
   type StreamCollector,
-} from '../../common/index.ts';
+} from '../../../common/index.ts';
 import {
   internalGeminiGenerateContentErrorPayload,
   renderGeminiGenerateContentError,
 } from '../lib/encode-http.ts';
+import { err, ok } from '@floway-dev/pipeline';
 import {
   eventFrame,
   sseRawFrame,
@@ -51,41 +53,36 @@ const createGeminiGenerateContentCollector = (
   return {
     push: event => {
       dump?.frame(eventFrame(event));
-      if (errorEvent !== null) return { kind: 'continue' };
+      if (errorEvent !== null) return;
       if (isGeminiGenerateContentErrorEvent(event)) {
         errorEvent = event;
-        return { kind: 'continue' };
+        return;
       }
       accumulator.accept(event);
-      return { kind: 'continue' };
     },
     finish: () => {
       if (errorEvent !== null) {
         const cause = new Error(`${errorEvent.error.status}: ${errorEvent.error.message}`, { cause: errorEvent });
         dump?.failed(cause);
-        return {
-          kind: 'error',
-          error: renderGeminiGenerateContentError({
-            kind: 'protocol',
-            head: { status: googleRpcHttpStatusCode(errorEvent.error.code), headers: head.headers },
-            error: errorEvent,
-          }),
-        };
+        return err(jsonRenderedHttpError(
+          googleRpcHttpStatusCode(errorEvent.error.code),
+          errorEvent,
+          head.headers,
+        ));
       }
-      return { kind: 'done', value: accumulator.result() };
+      return ok(accumulator.result());
     },
   };
 };
 
-export const encodeGeminiGenerateContentHttpStage = createEncodeDualModeChatHttpStage('geminiGenerateContent', {
+export const encodeGeminiGenerateContentHttpStage = createEncodeDualModeHttpStage('geminiGenerateContent', {
   name: 'gateway:gemini-generate-content:encode-http',
   renderError: renderGeminiGenerateContentError,
   createCollector: createGeminiGenerateContentCollector,
-  renderStreamError: cause => renderGeminiGenerateContentError({
-    kind: 'protocol',
-    head: { status: 502, headers: [] },
-    error: internalGeminiGenerateContentErrorPayload(502, toInternalDebugError(cause)),
-  }),
+  renderStreamError: cause => jsonRenderedHttpError(
+    502,
+    internalGeminiGenerateContentErrorPayload(502, toInternalDebugError(cause)),
+  ),
   createSseHandlers: () => ({
     keepAliveFrame: KEEP_ALIVE_FRAME,
     panicLogMessage: 'Mid-stream panic while encoding Gemini GenerateContent SSE response',

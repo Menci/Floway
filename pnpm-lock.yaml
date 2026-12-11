@@ -489,13 +489,7 @@ importers:
         specifier: ^1.14.3
         version: 1.14.3
 
-  packages/pipeline:
-    dependencies:
-      '@floway-dev/pipeline-core':
-        specifier: workspace:*
-        version: link:../pipeline-core
-
-  packages/pipeline-core: {}
+  packages/pipeline: {}
 
   packages/platform:
     dependencies:
@@ -592,9 +586,6 @@ importers:
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
-      '@floway-dev/platform':
-        specifier: workspace:*
-        version: link:../platform
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols

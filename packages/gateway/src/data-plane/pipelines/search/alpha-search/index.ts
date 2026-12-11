@@ -4,16 +4,19 @@ import { prepareAlphaSearchPassthroughStage } from './stages/prepare-passthrough
 import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
   createDispatchUpstreamStage,
-  encodeBufferedHttpStage,
+  createEncodeBufferedHttpStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  openaiPanicResponse,
-  openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../../common/index.ts';
-import { compile, compose, defineStep, optional, required } from '@floway-dev/pipeline';
+import {
+  openaiPanicResponse,
+  openaiUnsupportedUpstreamError,
+  wrapNonJsonApiError,
+} from '../../common/lib/openai-errors.ts';
+import { compile, compose, optional, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
@@ -21,51 +24,36 @@ const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
   payload: required,
 } as const;
 
-// `alphaSearch` is an unmetered passthrough op with no `record-metering` stage;
-// consume `outbound.http.dialStartedAt` at its dispatch boundary.
-const discardAlphaSearchDialStartedAtStage = defineStep({
-  name: 'gateway:alpha-search:discard-dial-started-at',
-  response: {
-    needs: {
-      'outbound.http.dialStartedAt': optional<number>(),
-    },
-    consumes: ['outbound.http.dialStartedAt'],
-  },
-  execute: async (req, scope) => {
-    const { 'outbound.http.dialStartedAt': _consumed, ...rest } = await scope.next(req);
-    return rest;
-  },
+const ALPHA_SEARCH_PASSTHROUGH_RESPONSE = {
+  ...GATEWAY_CORE_RESPONSE,
+  'outbound.http.dialStartedAt': optional,
+} as const;
+
+const alphaSearchPassthroughBranch = compose({
+  name: 'gateway:alpha-search:passthrough',
+  spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
+  request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
+  response: ALPHA_SEARCH_PASSTHROUGH_RESPONSE,
+  stages: [
+    prepareAlphaSearchPassthroughStage,
+    runFailoverStage,
+    createDispatchUpstreamStage('alphaSearch', {
+      unsupportedUpstreamError: openaiUnsupportedUpstreamError('alphaSearch'),
+    }),
+  ],
 });
 
-const createAlphaSearchPassthroughBranch = () =>
-  compose({
-    name: 'gateway:alpha-search:passthrough',
-    spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
-    request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [
-      prepareAlphaSearchPassthroughStage,
-      runFailoverStage,
-      discardAlphaSearchDialStartedAtStage,
-      createDispatchUpstreamStage('alphaSearch', {
-        unsupportedUpstreamError: openaiUnsupportedUpstreamError('alphaSearch'),
-      }),
-    ],
-  });
+const alphaSearchLocalBranch = compose({
+  name: 'gateway:alpha-search:local',
+  spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
+  request: { payload: required },
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [executeLocalAlphaSearchStage],
+});
 
-const createAlphaSearchLocalBranch = () =>
-  compose({
-    name: 'gateway:alpha-search:local',
-    spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
-    request: { payload: required },
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [executeLocalAlphaSearchStage],
-  });
+export const alphaSearchSubRequestEntry = compile(alphaSearchPassthroughBranch);
 
-export const createAlphaSearchSubRequestEntry = () =>
-  compile(createAlphaSearchPassthroughBranch());
-
-export const createAlphaSearchEntry = () => ({
+export const alphaSearchEntry = {
   entry: compile(compose({
     name: 'gateway:alpha-search',
     spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
@@ -73,12 +61,15 @@ export const createAlphaSearchEntry = () => ({
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseAlphaSearchHttpStage,
-      encodeBufferedHttpStage,
+      createEncodeBufferedHttpStage({
+        name: 'gateway:alpha-search:encode-http',
+        wrapNonJson: wrapNonJsonApiError,
+      }),
       routeAlphaSearchStage.to({
-        passthrough: createAlphaSearchPassthroughBranch(),
-        local: createAlphaSearchLocalBranch(),
+        passthrough: alphaSearchPassthroughBranch,
+        local: alphaSearchLocalBranch,
       }),
     ],
   })),
   panicResponse: openaiPanicResponse,
-});
+};

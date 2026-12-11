@@ -25,8 +25,12 @@ initBackgroundSchedulerResolver(_c => promise => {
   promise.catch(err => console.error('[background]', err));
 });
 
-initWebSocketUpgradeResolver((c, events) =>
-  upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) }));
+initWebSocketUpgradeResolver((c, events, upgradeHeaders) => {
+  for (const [name, value] of upgradeHeaders ?? []) {
+    c.header(name, value, { append: true });
+  }
+  return upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) });
+});
 
 const platform = bootstrapNodePlatform();
 const port = Number(getEnvOptional('PORT', '8788'));

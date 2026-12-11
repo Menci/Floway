@@ -11,13 +11,13 @@ import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   joinBaseAndPath,
+  OPERATION_RESPONSE,
+  PROTOCOL_OPS,
   protocolOpSpaces,
   readHttpResponseStage,
+  requireDecisionTarget,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
-  UPSTREAM_DECISION_REQUEST,
-  PROTOCOL_OPS,
-  OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
@@ -232,10 +232,11 @@ export const ollamaPipelines = {
   decision: compose({
     name: `ollama:${PROTOCOL_OPS.decision.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: UPSTREAM_DECISION_REQUEST,
+    request: UPSTREAM_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      buildOllamaHttpRequest('decision', ({ model, payload, decisionTarget }, config) => {
+      buildOllamaHttpRequest('decision', ({ model, payload }, config) => {
+        const decisionTarget = requireDecisionTarget(model);
         const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
         return {
           url: joinBaseAndPath(config.baseUrl, path),

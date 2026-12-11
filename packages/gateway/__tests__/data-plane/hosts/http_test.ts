@@ -12,12 +12,12 @@ import {
   INBOUND_HTTP_RESPONSE,
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
-  openaiPanicResponse,
   serializeBufferedHttpResponseBody,
   type GatewayServices,
   type InboundHttpResponse,
   type InboundHttpResponseValue,
 } from '../../../src/data-plane/pipelines/common/index.ts';
+import { openaiPanicResponse } from '../../../src/data-plane/pipelines/common/lib/openai-errors.ts';
 import { DumpAccumulator } from '../../../src/dump/accumulator.ts';
 import type { AuthVars } from '../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../src/runtime/background.ts';
@@ -332,14 +332,12 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
   it('derives record.response.upstream from exchanges.at(-1) only on translated turns', async () => {
     const env = createTestPipelineEnv();
-    const tasks: Promise<unknown>[] = [];
     const runDump = async (translated: boolean) => {
       const dump = new DumpAccumulator(
         makeTestApiKey({ dumpRetentionSeconds: 3600 }),
         { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
         textEncoder.encode('{}'),
         Date.now(),
-        p => { tasks.push(p); },
         { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
       );
       if (translated) dump.setUpstreamTargetApi('openaiResponses');
@@ -365,7 +363,6 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     await runDump(false);
     await runDump(true);
-    await Promise.all(tasks);
 
     expect(env.dumpStubs.stored).toHaveLength(2);
     const [nativeRecord, translatedRecord] = env.dumpStubs.stored.map(s => s.record);

@@ -1,7 +1,5 @@
-import type {
-  GatewayServices,
-  UpstreamTranslationMeta,
-} from '../../../../common/index.ts';
+import type { GatewayServices } from '../../../../common/index.ts';
+import type { UpstreamTranslationMeta } from '../../../common/index.ts';
 import {
   runDecryptCompactionOutput,
   runSimulatedCompaction,

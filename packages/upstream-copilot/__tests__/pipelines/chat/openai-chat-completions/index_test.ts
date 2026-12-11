@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
 import { MAX_CONSECUTIVE_WHITESPACE } from '../../../../src/pipelines/chat/common/lib/whitespace-overflow.ts';
 import { copilotOpenAIChatCompletionsPipeline } from '../../../../src/pipelines/chat/openai-chat-completions/index.ts';
+import { stubCopilotServices } from '../../../helpers.ts';
 import type { Result } from '@floway-dev/pipeline';
 import type {
   OpenAIChatCompletionsAssistantMessageEx,
@@ -17,7 +18,6 @@ import {
   sseResponse,
   stubUpstreamModel,
   stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
   testFetcher,
   withMockedFetch,
@@ -121,7 +121,7 @@ test('splits Gemini assistant content before attaching copilot_cache_control mar
           ],
         },
       },
-      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
@@ -195,7 +195,7 @@ test('aborts with terminal incomplete stream Err on >20 consecutive whitespace a
     await runPipeline(
       copilotOpenAIChatCompletionsPipeline,
       { upstream: snapshot, model, payload: { messages: [{ role: 'user', content: 'hi' }], n: 2 } },
-      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
@@ -211,7 +211,7 @@ test('aborts with terminal incomplete stream Err on >20 consecutive whitespace a
     await runPipeline(
       copilotOpenAIChatCompletionsPipeline,
       { upstream: snapshot, model, payload: { messages: [{ role: 'user', content: 'hi' }] } },
-      stubUpstreamServices({ http: { fetcher: () => testFetcher }, repo }),
+      stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');

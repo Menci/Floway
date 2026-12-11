@@ -670,7 +670,6 @@ describe('azureUpstreamRegistration', () => {
       {
         upstream: toUpstreamSnapshot(record),
         model: model!,
-        decisionTarget: model!.decisionTarget!,
         payload: parseDecisionRequest('typesafe-systemone', {
           model: 'Microsoft-Decision-1',
           state: 'evidence',

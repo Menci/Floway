@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import {
+  acquireCopilotToken,
   buildCopilotHeaders,
   buildCopilotModelAccessHeaders,
   CLAUDE_AGENT_USER_AGENT,
   exchangeCopilotToken,
-  getCopilotToken,
   type CopilotAuth,
 } from '../src/auth.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
@@ -97,7 +97,7 @@ describe('Copilot token exchange retries and validation', () => {
       return tokenResponse();
     };
 
-    const result = getCopilotToken(defaultAuth(), fetcher, repo, undefined);
+    const result = acquireCopilotToken(defaultAuth(), fetcher, repo);
     await vi.advanceTimersByTimeAsync(0);
     expect(tokenAttempts).toBe(1);
 
@@ -114,7 +114,7 @@ describe('Copilot token exchange retries and validation', () => {
     await vi.advanceTimersByTimeAsync(3999);
     expect(tokenAttempts).toBe(3);
     await vi.advanceTimersByTimeAsync(1);
-    await expect(result).resolves.toMatchObject({ token: 'tok-test', baseUrl: TOKEN_BASE_URL });
+    await expect(result).resolves.toMatchObject({ token: { token: 'tok-test', baseUrl: TOKEN_BASE_URL }, freshlyMinted: true });
     expect(tokenAttempts).toBe(4);
   });
 
@@ -129,9 +129,9 @@ describe('Copilot token exchange retries and validation', () => {
       return tokenResponse();
     };
 
-    const result = getCopilotToken(defaultAuth(), fetcher, repo, undefined);
+    const result = acquireCopilotToken(defaultAuth(), fetcher, repo);
     await vi.runAllTimersAsync();
-    await expect(result).resolves.toMatchObject({ token: 'tok-test' });
+    await expect(result).resolves.toMatchObject({ token: { token: 'tok-test' }, freshlyMinted: true });
     expect(tokenAttempts).toBe(3);
   });
 
@@ -143,7 +143,7 @@ describe('Copilot token exchange retries and validation', () => {
       return new Response(`status ${status}`, { status });
     };
 
-    await expect(getCopilotToken(defaultAuth(), fetcher, repo, undefined)).rejects.toMatchObject({
+    await expect(acquireCopilotToken(defaultAuth(), fetcher, repo)).rejects.toMatchObject({
       name: 'CopilotTokenFetchError',
       status,
       bodyText: `status ${status}`,
@@ -160,7 +160,7 @@ describe('Copilot token exchange retries and validation', () => {
       throw reason;
     };
 
-    await expect(getCopilotToken(defaultAuth(), fetcher, repo, undefined)).rejects.toBe(reason);
+    await expect(acquireCopilotToken(defaultAuth(), fetcher, repo)).rejects.toBe(reason);
     expect(tokenAttempts).toBe(1);
   });
 
@@ -176,7 +176,7 @@ describe('Copilot token exchange retries and validation', () => {
       throw new Error('transient');
     };
 
-    const result = getCopilotToken(defaultAuth(), fetcher, repo, controller.signal);
+    const result = acquireCopilotToken(defaultAuth(), fetcher, repo, { signal: controller.signal });
     const rejection = expect(result).rejects.toBe(reason);
     await vi.advanceTimersByTimeAsync(0);
     expect(tokenAttempts).toBe(1);
@@ -199,14 +199,13 @@ describe('Copilot token exchange retries and validation', () => {
     for (const payload of invalidBodies) {
       attempts = 0;
       await expect(
-        getCopilotToken(
+        acquireCopilotToken(
           defaultAuth(),
           async () => {
             attempts++;
             return jsonResponse(payload);
           },
           repo,
-          undefined,
         ),
       ).rejects.toThrow();
       expect(attempts).toBe(1);
@@ -214,7 +213,7 @@ describe('Copilot token exchange retries and validation', () => {
   });
 });
 
-test('getCopilotToken exchanges a GHE credential on the tenant API and returns endpoints.api', async () => {
+test('acquireCopilotToken exchanges a GHE credential on the tenant API and returns endpoints.api', async () => {
   const { repo } = createRepoAndClearCache();
   const observed: string[] = [];
   let entryBaseUrl = '';
@@ -224,11 +223,10 @@ test('getCopilotToken exchanges a GHE credential on the tenant API and returns e
       return tokenResponse('tok-ghe', 'https://api.business.githubcopilot.com');
     },
     async () => {
-      const entry = await getCopilotToken(
+      const { token: entry } = await acquireCopilotToken(
         defaultAuth({ githubHost: 'octocorp.ghe.com', githubToken: 'ghu_ghe' }),
         directFetcher,
         repo,
-        undefined,
       );
       entryBaseUrl = entry.baseUrl;
     },
@@ -238,7 +236,7 @@ test('getCopilotToken exchanges a GHE credential on the tenant API and returns e
   assertEquals(entryBaseUrl, 'https://api.business.githubcopilot.com');
 });
 
-test('getCopilotToken fences L1 cache by (upstream.id, upstream.version) and hydrates L2 state_json', async () => {
+test('acquireCopilotToken fences L1 cache by (upstream.id, upstream.version) and hydrates L2 state_json', async () => {
   const { repo, setVersion, setState } = createRepoAndClearCache(1);
   let tokenFetches = 0;
   const fetcher: Fetcher = async () => {
@@ -246,33 +244,33 @@ test('getCopilotToken fences L1 cache by (upstream.id, upstream.version) and hyd
     return tokenResponse(`tok-${tokenFetches}`);
   };
 
-  const first = await getCopilotToken(defaultAuth({ version: 1 }), fetcher, repo, undefined);
+  const first = await acquireCopilotToken(defaultAuth({ version: 1 }), fetcher, repo);
   // L1 hit for the same (id, version).
-  const second = await getCopilotToken(defaultAuth({ version: 1 }), fetcher, repo, undefined);
-  assertEquals(first.token, 'tok-1');
-  assertEquals(second.token, 'tok-1');
+  const second = await acquireCopilotToken(defaultAuth({ version: 1 }), fetcher, repo);
+  assertEquals(first.token.token, 'tok-1');
+  assertEquals(second.token.token, 'tok-1');
   assertEquals(tokenFetches, 1);
 
   // Drop L1 -> hydrates from persisted state_json without minting again.
   clearInProcessCopilotTokenCache();
-  const third = await getCopilotToken(defaultAuth({ version: 1 }), fetcher, repo, undefined);
-  assertEquals(third.token, 'tok-1');
+  const third = await acquireCopilotToken(defaultAuth({ version: 1 }), fetcher, repo);
+  assertEquals(third.token.token, 'tok-1');
   assertEquals(tokenFetches, 1);
 
   // Version bump (with L1 still warm for v1) invalidates L1 and mints fresh token for v2.
   setVersion(2);
   setState(null);
-  const fourth = await getCopilotToken(defaultAuth({ version: 2 }), fetcher, repo, undefined);
-  assertEquals(fourth.token, 'tok-2');
+  const fourth = await acquireCopilotToken(defaultAuth({ version: 2 }), fetcher, repo);
+  assertEquals(fourth.token.token, 'tok-2');
   assertEquals(tokenFetches, 2);
 });
 
-test('getCopilotToken persists a minted token even when sibling state changed during the exchange', async () => {
+test('acquireCopilotToken persists a minted token even when sibling state changed during the exchange', async () => {
   const { repo, setState, getState } = createRepoAndClearCache();
   setState({ knownModels: null, copilotToken: null, quotaSnapshot: null, seat: null });
   let exchanged = false;
 
-  await getCopilotToken(
+  await acquireCopilotToken(
     defaultAuth(),
     async () => {
       exchanged = true;
@@ -285,7 +283,6 @@ test('getCopilotToken persists a minted token even when sibling state changed du
       return tokenResponse('tok-concurrent');
     },
     repo,
-    undefined,
   );
 
   assertEquals(exchanged, true);

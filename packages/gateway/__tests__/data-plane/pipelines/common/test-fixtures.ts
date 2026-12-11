@@ -1,4 +1,9 @@
 import { createGatewayServices, type GatewayAuth, type GatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
+import {
+  setDispatchUpstreamOverridesForTesting,
+  type UpstreamDispatchTestHandler,
+  type UpstreamDispatchTestOverrides,
+} from '../../../../src/data-plane/pipelines/common/stages/dispatch-upstream.ts';
 import type { GatewayModelCandidate } from '../../../../src/data-plane/upstreams/resolution.ts';
 import type { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
@@ -10,6 +15,7 @@ import {
   OPTIONAL_FLAG_IDS,
   upstreamRegistry,
   type FlagDefaults,
+  type ProtocolOp,
   type UpstreamModel,
   type UpstreamPipelineMap,
   type UpstreamRegistration,
@@ -43,7 +49,7 @@ export const makeTestApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   ...overrides,
 });
 
-export const makeTestAuth = (overrides: Partial<GatewayAuth> = {}): GatewayAuth => {
+const makeTestAuth = (overrides: Partial<GatewayAuth> = {}): GatewayAuth => {
   const apiKey = overrides.apiKey ?? makeTestApiKey();
   return {
     user: overrides.user ?? makeTestUser(),
@@ -140,5 +146,24 @@ export const withUpstreamRegistrations = <T>(
     return fn();
   } finally {
     upstreamRegistry.replaceAllForTesting(previous);
+  }
+};
+
+export type UpstreamHandlerMap = Readonly<
+  Record<string, Partial<{ readonly [Op in ProtocolOp]: UpstreamDispatchTestHandler<Op> }>>
+>;
+
+export const withUpstreamHandlers = async <T>(
+  overrides: UpstreamDispatchTestOverrides | UpstreamHandlerMap,
+  fn: () => T | Promise<T>,
+): Promise<T> => {
+  const map: UpstreamDispatchTestOverrides = overrides instanceof Map
+    ? overrides
+    : new Map(Object.entries(overrides));
+  const previous = setDispatchUpstreamOverridesForTesting(map);
+  try {
+    return await fn();
+  } finally {
+    setDispatchUpstreamOverridesForTesting(previous);
   }
 };

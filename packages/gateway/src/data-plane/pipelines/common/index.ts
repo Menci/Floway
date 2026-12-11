@@ -10,14 +10,11 @@ export {
 export {
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
+  jsonRenderedHttpError,
   jsonResponseHeaders,
-  localApiError,
-  openaiPanicResponse,
-  openaiUnsupportedUpstreamError,
   serializeBufferedHttpResponseBody,
   sseResponseHeaders,
   toOwnedBytes,
-  wrapNonJsonApiError,
 } from './lib/http-response.ts';
 export {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
@@ -36,7 +33,6 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export {
-  encodeOpenAISseFailure,
   wrapSseStream,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';
@@ -44,6 +40,7 @@ export { createGatewayServices } from './services.ts';
 export {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
+  GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   gatewayWebSocketSpace,
   INBOUND_HTTP_REQUEST,
@@ -52,7 +49,6 @@ export {
   INBOUND_WS_RESPONSE,
   type GatewayAuth,
   type GatewayCoreOutput,
-  type GatewayCoreRequest,
   type GatewayRequest,
   type GatewayServices,
   type GatewayWebSocketServices,
@@ -62,18 +58,19 @@ export {
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
   type InboundWebSocketResponseValue,
-  type UpstreamTranslationMeta,
   type UsageEntry,
   type WebSocketMessage,
 } from './space.ts';
 export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
   bufferedScalarEncoder,
+  createEncodeBufferedHttpStage,
+  createEncodeDualModeHttpStage,
   createEncodeJsonHttpStage,
   createEncodeStreamOrScalarHttpStage,
-  encodeBufferedHttpStage,
   jsonScalarEncoder,
-} from './stages/encode-scalar-http.ts';
+  type StreamCollector,
+} from './stages/encode-http.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
 export { runFailoverStage } from './stages/run-failover.ts';

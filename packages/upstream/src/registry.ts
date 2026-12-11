@@ -22,6 +22,7 @@ export interface UpstreamRegistration {
   readonly defaultFlags: FlagDefaults;
   readonly pipelines: UpstreamPipelineMap;
   readonly getModels: (record: UpstreamRecord, options: UpstreamGetModelsOptions) => Promise<readonly UpstreamModel[]>;
+  readonly projectManualModels?: (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]) => readonly UpstreamModel[];
   readonly runScheduledTask?: (record: UpstreamRecord, options: UpstreamScheduledOptions) => Promise<void>;
 }
 

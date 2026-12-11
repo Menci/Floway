@@ -213,7 +213,6 @@ describe('customUpstreamRegistration', () => {
         'inbound.http.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
-        rerankTarget: model!.rerankTarget!,
         payload: parseRerankRequest('cohere-v1', { model: 'public-reranker', query: 'query', documents: ['one'], top_n: 1 }).request,
       },
       async (url, init) => {

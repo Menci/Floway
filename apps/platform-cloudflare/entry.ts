@@ -1,12 +1,18 @@
 import type { ExecutionContext } from 'hono';
 
-import { bootstrapCloudflarePlatform, type CloudflareEnv } from './src/bootstrap.ts';
+import {
+  createCloudflareRequestRuntime,
+  initCloudflareStaticPlatform,
+  type CloudflareEnv,
+} from './src/bootstrap.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
+import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import {
   createApp,
   initBackgroundSchedulerResolver,
   initGatewayRuntimeBindingsResolver,
   initRepo,
+  initWebSocketUpgradeResolver,
   runScheduledMaintenance,
   SqlRepo,
   type GatewayRuntimeBindings,
@@ -16,7 +22,9 @@ import {
 // target resolve the class by its Worker-module export name.
 export { ExecutionDO } from './src/execution-do.ts';
 
+initCloudflareStaticPlatform();
 initBackgroundSchedulerResolver(c => promise => c.executionCtx.waitUntil(promise));
+initWebSocketUpgradeResolver(upgradeCloudflareWebSocket);
 
 const requestRuntimeBindings = new WeakMap<Request, GatewayRuntimeBindings>();
 initGatewayRuntimeBindingsResolver(c => {
@@ -29,7 +37,7 @@ const app = createApp();
 
 export default {
   fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
-    const platform = bootstrapCloudflarePlatform(env);
+    const platform = createCloudflareRequestRuntime(env);
     const repo = new SqlRepo(platform.db, platform.fileStore);
     initRepo(repo);
     requestRuntimeBindings.set(req, {
@@ -42,7 +50,7 @@ export default {
     return app.fetch(req, env, ctx);
   },
   scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
-    const { db, fileStore } = bootstrapCloudflarePlatform(env);
+    const { db, fileStore } = createCloudflareRequestRuntime(env);
     initRepo(new SqlRepo(db, fileStore));
     ctx.waitUntil(
       resolveScheduledRuntimeLocation().then(runtimeLocation =>

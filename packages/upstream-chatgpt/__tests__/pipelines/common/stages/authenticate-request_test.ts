@@ -568,7 +568,7 @@ describe('chatgptAuthenticateRequestStage', () => {
     expect(currentState().accounts[0].accessToken).toEqual(winner);
   });
 
-  test('401 after an initial fresh mint still checks usable sibling retained token and retries once', async () => {
+  test('401 on a freshly minted token does not trigger a second refresh or retry and surfaces upstream 401 verbatim', async () => {
     const active = seedAccount({ accessToken: null });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
       access_token: 'at_cold_mint',
@@ -577,33 +577,18 @@ describe('chatgptAuthenticateRequestStage', () => {
       expires_in: 3600,
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
-    const siblingWinner: ChatGPTAccessTokenEntry = {
-      token: 'at_sibling_winner',
-      expiresAt: farFutureMs,
-      refreshedAt: '2026-08-10T00:00:05.000Z',
-    };
+    const upstream401 = err({
+      kind: 'protocol' as const,
+      head: { status: 401, headers: [['content-type', 'application/json'], ['x-req', 'fresh-401']] as HttpHeaders },
+      error: { error: { code: 'expired_token', message: 'rejected fresh token' } },
+    });
     const observedBearers: string[] = [];
 
     const result = await runPipeline(
       makeAuthPipeline(async childReq => {
         const auth = childReq['outbound.http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         observedBearers.push(unwrapSecret(auth!));
-        if (observedBearers.length === 1) {
-          seedAccount({ refresh_token: 'rt_sibling', accessToken: siblingWinner });
-          return {
-            response: err({
-              kind: 'protocol' as const,
-              head: { status: 401, headers: [['content-type', 'application/json']] as HttpHeaders },
-              error: { error: { code: 'expired_token', message: 'expired' } },
-            }),
-          };
-        }
-        return {
-          response: operationOk(
-            { status: 200, headers: [['content-type', 'application/json']] as HttpHeaders },
-            { kind: 'text' as const, text: 'recovered' },
-          ),
-        };
+        return { response: upstream401 };
       }),
       {
         upstream: toUpstreamSnapshot(currentRecord),
@@ -614,11 +599,8 @@ describe('chatgptAuthenticateRequestStage', () => {
     );
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(observedBearers).toEqual(['Bearer at_cold_mint', 'Bearer at_sibling_winner']);
-    expect(result.response.response).toEqual(operationOk(
-      { status: 200, headers: [['content-type', 'application/json']] },
-      { kind: 'text' as const, text: 'recovered' },
-    ));
-    expect(currentState().accounts[0].accessToken).toEqual(siblingWinner);
+    expect(observedBearers).toEqual(['Bearer at_cold_mint']);
+    expect(result.response.response).toEqual(upstream401);
+    expect(currentState().accounts[0].accessToken?.token).toBe('at_cold_mint');
   });
 });

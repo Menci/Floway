@@ -3,10 +3,8 @@ import {
   enumerateModelCandidates,
   type GatewayModelCandidate,
 } from '../../../../upstreams/resolution.ts';
-import {
-  localApiError,
-  type GatewayServices,
-} from '../../../common/index.ts';
+import type { GatewayServices } from '../../../common/index.ts';
+import { localApiError } from '../../../common/lib/openai-errors.ts';
 import {
   defineStep,
   filterHeaders,

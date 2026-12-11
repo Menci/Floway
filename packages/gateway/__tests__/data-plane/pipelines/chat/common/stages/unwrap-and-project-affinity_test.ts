@@ -100,14 +100,12 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
   });
 
   it('short-circuits with routingUnavailableError and records gateway dump error when required target is unavailable', async () => {
-    const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
       { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       Date.now(),
-      p => { bg.push(p); },
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
@@ -167,7 +165,6 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       payloadBytes: 0,
       streamError: null,
     });
-    await Promise.all(bg);
     expect(baseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'gateway' });
   });
 

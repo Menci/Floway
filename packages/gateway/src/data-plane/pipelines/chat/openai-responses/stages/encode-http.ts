@@ -1,20 +1,17 @@
 import {
   internalDebugErrorFields,
-  openaiInternalErrorPayload,
   toInternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
+  createEncodeDualModeHttpStage,
+  jsonRenderedHttpError,
   jsonResponseHeaders,
-  renderOperationErrorResponse,
   sseResponseHeaders,
   type GatewayServices,
-  type RenderedHttpError,
   type SseStreamHandlers,
-} from '../../../common/index.ts';
-import {
-  createEncodeDualModeChatHttpStage,
   type StreamCollector,
-} from '../../common/index.ts';
+} from '../../../common/index.ts';
+import { openaiInternalErrorPayload } from '../../../common/lib/openai-errors.ts';
 import {
   openaiResponsesErrorHttpStatus,
   wrapNonJsonOpenAIResponsesError,
@@ -23,7 +20,13 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../lib/items.ts';
-import { setHeader, type HttpHeaders, type StageScope } from '@floway-dev/pipeline';
+import {
+  err,
+  ok,
+  setHeader,
+  type HttpHeaders,
+  type StageScope,
+} from '@floway-dev/pipeline';
 import {
   eventFrame,
   sseCommentFrame,
@@ -57,11 +60,6 @@ const buildOpenAIResponsesSseHeaders = (head: Pick<HttpResponseHead, 'headers'>)
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 );
 
-const renderedOpenAIResponsesJsonError = (status: number, value: unknown): RenderedHttpError => ({
-  head: { status, headers: [['content-type', 'application/json']] },
-  body: { kind: 'json', value },
-});
-
 const errorEventWithoutSequence = (
   event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
 ): Record<string, unknown> => {
@@ -90,43 +88,33 @@ const createOpenAIResponsesCollector = (
       ) {
         terminalResponse = event.response;
       }
-      return { kind: 'continue' };
     },
     finish: () => {
       if (terminalResponse !== undefined) {
         if (terminalResponse.status === 'failed' && errorEvent !== undefined) {
           dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-          return {
-            kind: 'error',
-            error: renderedOpenAIResponsesJsonError(
-              openaiResponsesErrorHttpStatus(errorEvent),
-              errorEventWithoutSequence(errorEvent),
-            ),
-          };
+          return err(jsonRenderedHttpError(
+            openaiResponsesErrorHttpStatus(errorEvent),
+            errorEventWithoutSequence(errorEvent),
+          ));
         }
         if (terminalResponse.status === 'failed') {
           dump?.failed('OpenAI Responses response.failed');
         }
-        return { kind: 'done', value: terminalResponse };
+        return ok(terminalResponse);
       }
 
       if (errorEvent !== undefined) {
         dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-        return {
-          kind: 'error',
-          error: renderedOpenAIResponsesJsonError(
-            openaiResponsesErrorHttpStatus(errorEvent),
-            errorEventWithoutSequence(errorEvent),
-          ),
-        };
+        return err(jsonRenderedHttpError(
+          openaiResponsesErrorHttpStatus(errorEvent),
+          errorEventWithoutSequence(errorEvent),
+        ));
       }
 
       const missingError = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
       dump?.failed(missingError);
-      return {
-        kind: 'error',
-        error: renderedOpenAIResponsesJsonError(502, openaiInternalErrorPayload(missingError)),
-      };
+      return err(jsonRenderedHttpError(502, openaiInternalErrorPayload(missingError)));
     },
   };
 };
@@ -254,13 +242,11 @@ const createOpenAIResponsesSseHandlers = (
   };
 };
 
-export const encodeOpenAIResponsesHttpStage = createEncodeDualModeChatHttpStage('openaiResponses', {
+export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('openaiResponses', {
   name: 'gateway:openai-responses:encode-http',
-  renderError: error => renderOperationErrorResponse(error, {
-    wrapNonJson: wrapNonJsonOpenAIResponsesError,
-  }),
+  wrapNonJson: wrapNonJsonOpenAIResponsesError,
   createCollector: createOpenAIResponsesCollector,
-  renderStreamError: cause => renderedOpenAIResponsesJsonError(502, openaiInternalErrorPayload(cause)),
+  renderStreamError: cause => jsonRenderedHttpError(502, openaiInternalErrorPayload(cause)),
   createSseHandlers: createOpenAIResponsesSseHandlers,
   jsonHeaders: buildOpenAIResponsesJsonHeaders,
   sseHeaders: buildOpenAIResponsesSseHeaders,

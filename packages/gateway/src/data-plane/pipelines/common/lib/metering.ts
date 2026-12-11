@@ -104,13 +104,6 @@ export interface MeteringUsageOptions<Op extends ProtocolOp> {
   ) => readonly UsageEntry[];
 }
 
-interface ScalarMeteringRecord {
-  readonly telemetry: PerformanceTelemetryContext;
-  readonly response: Result<unknown, OperationError<unknown>>;
-  readonly entries: readonly UsageEntry[];
-  readonly finishedAt: number;
-}
-
 const sumOutputTokens = (entries: readonly UsageEntry[]): number => {
   let total = 0;
   for (const entry of entries) {
@@ -149,7 +142,12 @@ export const emitUsageEntries = (
 
 export const recordScalarMetering = (
   scope: Pick<StageScope<GatewayServices>, 'services' | 'signal' | 'detach'>,
-  record: ScalarMeteringRecord,
+  record: {
+    readonly telemetry: PerformanceTelemetryContext;
+    readonly response: Result<unknown, OperationError<unknown>>;
+    readonly entries: readonly UsageEntry[];
+    readonly finishedAt: number;
+  },
 ): void => {
   const { telemetry, response, entries, finishedAt } = record;
   emitUsageEntries(scope, entries);
@@ -207,18 +205,77 @@ export const wrapMeteredStream = <TEvent>(
   let firstOutputTokenAt: number | null = null;
 
   return transformStream(scope, stream, (reader, producer) => (async function* () {
-    let reachedNativeDone = false;
-    let sawErr = false;
-    let sawNonAbortErr = false;
     let sawInBandError = false;
     let panicked = false;
+    let settled = false;
     let ttftMs: number | null = null;
+
+    const settle = (outcome: {
+      readonly completedNormally: boolean;
+      readonly aborted: boolean;
+      readonly panicked: boolean;
+      readonly recordPerformance: boolean;
+      readonly failed: boolean;
+    }): void => {
+      if (settled) return;
+      settled = true;
+
+      let entries: readonly UsageEntry[] = [];
+      let hasUsageFinishError = false;
+      let usageFinishError: unknown = null;
+
+      if (accumulator !== null) {
+        try {
+          entries = accumulator.finish({
+            completedNormally: outcome.completedNormally,
+            aborted: outcome.aborted,
+            panicked: outcome.panicked,
+          });
+        } catch (finishError) {
+          hasUsageFinishError = true;
+          usageFinishError = finishError;
+        }
+        emitUsageEntries(producer, entries);
+      }
+      if (firstOutputTokenAt === null) {
+        producer.services.dump?.setTtftMs(null);
+      }
+
+      if (!outcome.panicked && outcome.recordPerformance) {
+        const finishedAt = performance.now();
+        const recordedTtftMs = ttftMs;
+        const recordedFirstOutputTokenAt = firstOutputTokenAt;
+        const outputTokens = sumOutputTokens(entries);
+        producer.detach(async services => {
+          await persistPerformanceSample(services.gatewayRepo, {
+            telemetry,
+            failed: outcome.failed,
+            ttftMs: recordedTtftMs,
+            firstOutputTokenAt: recordedFirstOutputTokenAt,
+            outputTokens,
+            requestFinishedAt: finishedAt,
+          });
+        });
+      }
+
+      if (hasUsageFinishError && !outcome.panicked) {
+        throw usageFinishError;
+      }
+    };
 
     try {
       for await (const item of reader) {
         if (!item.ok) {
-          sawErr = true;
-          if (!isAbortedOperationStreamError(item.error) && !producer.signal.aborted) sawNonAbortErr = true;
+          const aborted = isAbortedOperationStreamError(item.error) || producer.signal.aborted;
+          // Settle synchronously BEFORE yielding terminal Err so downstream
+          // `cancel(call)` / `reader.discard()` never races settlement.
+          settle({
+            completedNormally: false,
+            aborted,
+            panicked: false,
+            recordPerformance: !aborted,
+            failed: true,
+          });
           yield item;
           return;
         }
@@ -235,61 +292,31 @@ export const wrapMeteredStream = <TEvent>(
         accumulator?.observe(item.value);
         yield item;
       }
-      reachedNativeDone = true;
+      // Abort-first three-state rule, State 1: normal EOF settles before
+      // exiting even if `producer.signal.aborted` flipped concurrently.
+      settle({
+        completedNormally: true,
+        aborted: false,
+        panicked: false,
+        recordPerformance: true,
+        failed: sawInBandError,
+      });
     } catch (error) {
       panicked = true;
       throw error;
     } finally {
       reader.discard();
-      let entries: readonly UsageEntry[] = [];
-      let hasUsageFinishError = false;
-      let usageFinishError: unknown = null;
-
-      if (accumulator !== null) {
-        try {
-          entries = accumulator.finish({
-            completedNormally: reachedNativeDone,
-            aborted: !sawNonAbortErr && producer.signal.aborted,
-            panicked,
-          });
-        } catch (finishError) {
-          hasUsageFinishError = true;
-          usageFinishError = finishError;
-        }
-        emitUsageEntries(producer, entries);
-      }
-      if (firstOutputTokenAt === null) {
-        producer.services.dump?.setTtftMs(null);
-      }
-
-      if (!panicked) {
-        const finishedAt = performance.now();
-        const succeeded = reachedNativeDone && !sawErr && !sawInBandError;
-        // Abort-first three-state rule:
-        // 1. succeeded -> record success even if signal.aborted is true;
-        // 2. sawNonAbortErr -> record error (already failed before any teardown abort);
-        // 3. !succeeded && signal.aborted -> exclude from performance recording;
-        // 4. !succeeded && !signal.aborted -> record error.
-        if (succeeded || sawNonAbortErr || !producer.signal.aborted) {
-          const failed = !succeeded;
-          const recordedTtftMs = ttftMs;
-          const recordedFirstOutputTokenAt = firstOutputTokenAt;
-          const outputTokens = sumOutputTokens(entries);
-          producer.detach(async services => {
-            await persistPerformanceSample(services.gatewayRepo, {
-              telemetry,
-              failed,
-              ttftMs: recordedTtftMs,
-              firstOutputTokenAt: recordedFirstOutputTokenAt,
-              outputTokens,
-              requestFinishedAt: finishedAt,
-            });
-          });
-        }
-      }
-
-      if (hasUsageFinishError && !panicked) {
-        throw usageFinishError;
+      if (!settled) {
+        // State 2: aborted before settlement -> exclude from performance;
+        // State 3: non-aborted premature exit -> record error.
+        const aborted = producer.signal.aborted;
+        settle({
+          completedNormally: false,
+          aborted,
+          panicked,
+          recordPerformance: !aborted,
+          failed: true,
+        });
       }
     }
   })());

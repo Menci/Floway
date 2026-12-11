@@ -34,6 +34,7 @@ import {
   type WebSearchOperation,
 } from '../../../../../tools/web-search/operations.ts';
 import { truncatePreservingCodePoints } from '../../../../../tools/web-search/text.ts';
+import { alphaSearchSubRequestEntry } from '../../../../search/alpha-search/index.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { isJsonObject, type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
@@ -302,10 +303,6 @@ interface PrepareToolsError {
   readonly param: string;
 }
 
-type PrepareToolsResult =
-  | { readonly ok: true; readonly filters: WebSearchFilters }
-  | { readonly ok: false; readonly error: PrepareToolsError };
-
 // https://developers.openai.com/api/docs/guides/tools-web-search.md
 const MAX_DOMAIN_LIST_ENTRIES = 100;
 
@@ -363,7 +360,7 @@ const validateHostedEntry = (tool: OpenAIResponsesWebSearchTool): PrepareToolsEr
 const prepareToolsForShim = (
   tools: readonly OpenAIResponsesTool[],
   paths?: readonly string[],
-): PrepareToolsResult => {
+): { readonly ok: true; readonly filters: WebSearchFilters } | { readonly ok: false; readonly error: PrepareToolsError } => {
   let selectedFilters: WebSearchFilters = {};
   for (const [index, tool] of tools.entries()) {
     if (isHostedWebSearchTool(tool)) {
@@ -437,18 +434,13 @@ const expandWebSearchCall = (
   };
 };
 
-interface UpstreamAlphaErrorDetails {
-  readonly message: string;
-  readonly name?: string;
-}
-
 type WebSearchSlotResolution =
   | { readonly kind: 'ok'; readonly ir: WebSearchCallIR }
   | { readonly kind: 'aborted'; readonly reason?: unknown };
 
 const parseAlphaUpstreamError = (
   error: Extract<OperationError<OpenAIErrorBodyEx>, { readonly kind: 'protocol' | 'raw' }>,
-): UpstreamAlphaErrorDetails | undefined => {
+): { readonly message: string; readonly name?: string } | undefined => {
   const errObj = error.kind === 'protocol'
     ? error.error.error
     : error.body.kind === 'json' && isJsonObject(error.body.value) && isJsonObject(error.body.value.error)
@@ -472,7 +464,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
   readonly action: OpenAIResponsesWebSearchAction;
 }): Promise<WebSearchSlotResolution> => {
   const { producerCtx, sessionId, commands, settings, input, action } = args;
-  const res = await producerCtx.runSubRequest(producerCtx.subRequests.alphaSearch, {
+  const res = await producerCtx.runSubRequest(alphaSearchSubRequestEntry, {
     'inbound.http.headers': [],
     payload: {
       id: sessionId,

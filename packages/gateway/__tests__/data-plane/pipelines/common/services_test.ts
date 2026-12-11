@@ -153,7 +153,7 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
     expect(listProxiesSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('wires services.http = { fetcher, capture } isolating auxiliary fetches and subRequestServices from dump capture', async () => {
+  it('wires services.http = { fetcher, capture } isolating auxiliary fetches while sharing parent httpCapture with subRequestServices', async () => {
     const repo = new InMemoryRepo();
     await saveUpstreamForTest(repo.upstreams, customRecord('up_1'));
     await repo.proxies.insert({ id: 'p1', name: 'p1', url: 'socks5://p1.local:1080', dialTimeoutSeconds: null });
@@ -166,7 +166,6 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
       { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
       new Uint8Array([123, 125]),
       1_700_000_000_000,
-      () => {},
       { repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
     );
 
@@ -217,10 +216,10 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         expect(dump.exchanges).toHaveLength(1);
         expect(dump.exchanges[0]?.request.headers).toEqual([['authorization', '[redacted]']]);
 
-        // Sub-request services omit parent dump and capture while sharing proxy catalog.
+        // Sub-request services omit parent dump metadata collector while sharing parent httpCapture and proxy catalog.
         const sub = services.subRequestServices();
         expect(sub.dump).toBeNull();
-        expect(sub.http.capture).toBeUndefined();
+        expect(sub.http.capture).toBe(services.http.capture);
         expect(sub.auth).toBe(services.auth);
         expect(sidecarCodecFactoryFor(sub)).toBe(sidecarCodecFactoryFor(services));
         expect(affinityCodecFor(sub)).toBe(affinityCodecFor(services));
@@ -250,8 +249,19 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
       },
     );
 
-    expect(dump.exchanges).toHaveLength(1);
+    expect(dump.exchanges).toHaveLength(2);
+    expect(dump.exchanges[1]?.request.url).toBe('https://api.example.com/sub');
     expect(listProxiesSpy).toHaveBeenCalledTimes(1);
+
+    const noDumpServices = createGatewayServices({
+      auth: env.services.auth,
+      startedAt: 1_700_000_000_000,
+      runtimeLocation: 'LOCAL',
+      bindings: env.bindings,
+      dump: null,
+    });
+    expect(noDumpServices.subRequestServices().dump).toBeNull();
+    expect(noDumpServices.subRequestServices().http.capture).toBeUndefined();
   });
 
   it('LocalWebSearchService reads config and records usage against its explicit per-request repo', async () => {

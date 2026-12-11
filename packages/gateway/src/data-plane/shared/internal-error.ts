@@ -1,5 +1,3 @@
-import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
-
 // Structured debug envelope serialized at gateway HTTP and WebSocket edges when
 // a stage or stream panics.
 export interface InternalDebugError {
@@ -36,16 +34,5 @@ export const toInternalDebugError = (error: unknown): InternalDebugError => {
     message: known.message,
     ...(known.stack === undefined ? {} : { stack: known.stack }),
     cause: serializeCause(known.cause),
-  };
-};
-
-export const openaiInternalErrorPayload = (error: unknown): OpenAIErrorBodyEx => {
-  const debug = toInternalDebugError(error);
-  return {
-    error: {
-      type: debug.type,
-      message: debug.message,
-      provider_specific_fields: internalDebugErrorFields(debug),
-    },
   };
 };

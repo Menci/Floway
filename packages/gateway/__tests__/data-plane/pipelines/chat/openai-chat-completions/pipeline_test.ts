@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { openaiChatCompletionsEntry } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import {
   normalizeVendorDeepSeekOutbound,
   normalizeVendorMistralOutbound,
@@ -11,7 +12,6 @@ import {
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
-import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
@@ -19,23 +19,16 @@ import { tokenCountsFromUsage } from '../../../../repo/usage-metrics.ts';
 import {
   createTestPipelineEnv,
   makeTestUpstreamModel,
-  makeTestUpstreamRegistration,
-  withUpstreamRegistrations,
+  withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import {
-  compose,
   createHostScope,
   createStream,
-  defineTerminal,
   ok,
-  optional,
-  required,
-  service,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
   type Result,
-  type StageScope,
 } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesStreamEventEx,
@@ -47,20 +40,8 @@ import type {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   operationOk,
-  protocolOpSpaces,
-  UPSTREAM_ANTHROPIC_REQUEST,
-  OPERATION_RESPONSE,
-  UPSTREAM_REQUEST,
-  upstreamSpace,
-  type UpstreamModel,
-  type ProtocolOpMap,
-  type UpstreamPipeline,
-  type UpstreamPipelineRequest,
-  type OperationResponse,
-  type UpstreamRecord,
-  type UpstreamServices,
-  type UpstreamSnapshot,
   type OperationStreamError,
+  type UpstreamRecord,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
@@ -99,68 +80,6 @@ const seedUpstream = async (
     fetchedAt: Date.now(),
     models: models.map(model => ({ source: 'auto' as const, model })),
   });
-};
-
-const upstreamStagePipelines = {
-  openaiChatCompletions: (
-    handler: (
-      req: UpstreamPipelineRequest<'openaiChatCompletions'>,
-      scope: StageScope<UpstreamServices>,
-    ) => Promise<OperationResponse<'openaiChatCompletions'>>,
-  ): UpstreamPipeline<'openaiChatCompletions', UpstreamServices> =>
-    compose({
-      name: 'test:upstream:openaiChatCompletions',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
-      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-      response: OPERATION_RESPONSE,
-      stages: [
-        defineTerminal({
-          name: 'test:upstream:openaiChatCompletions',
-          services: service<UpstreamServices>(),
-          request: {
-            upstream: required<UpstreamSnapshot>(),
-            model: required<UpstreamModel>(),
-            payload: required<ProtocolOpMap['openaiChatCompletions']['request']['payload']>(),
-            'inbound.http.headers': required<HttpHeaders>(),
-          },
-          response: {
-            response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-            'outbound.http.dialStartedAt': optional<number>(),
-          },
-          execute: async (req, scope) => await handler(req, scope),
-        }),
-      ],
-    }),
-  anthropicMessages: (
-    handler: (
-      req: UpstreamPipelineRequest<'anthropicMessages'>,
-      scope: StageScope<UpstreamServices>,
-    ) => Promise<OperationResponse<'anthropicMessages'>>,
-  ): UpstreamPipeline<'anthropicMessages', UpstreamServices> =>
-    compose({
-      name: 'test:upstream:anthropicMessages',
-      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
-      request: { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required },
-      response: OPERATION_RESPONSE,
-      stages: [
-        defineTerminal({
-          name: 'test:upstream:anthropicMessages',
-          services: service<UpstreamServices>(),
-          request: {
-            upstream: required<UpstreamSnapshot>(),
-            model: required<UpstreamModel>(),
-            payload: required<ProtocolOpMap['anthropicMessages']['request']['payload']>(),
-            anthropicBeta: required<readonly string[]>(),
-            'inbound.http.headers': required<HttpHeaders>(),
-          },
-          response: {
-            response: required<OperationResponse<'anthropicMessages'>['response']>(),
-            'outbound.http.dialStartedAt': optional<number>(),
-          },
-          execute: async (req, scope) => await handler(req, scope),
-        }),
-      ],
-    }),
 };
 
 const runHttpEntry = async (
@@ -215,68 +134,68 @@ describe('chat/openai-chat-completions pipeline', () => {
     ]);
 
     const observedPayloads: OpenAIChatCompletionsPayloadEx[] = [];
-    const registration = makeTestUpstreamRegistration('custom', {
-      openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (req, scope) => {
-        observedPayloads.push(req.payload as OpenAIChatCompletionsPayloadEx);
-        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-          yield ok({
-            id: 'chatcmpl_1',
-            object: 'chat.completion.chunk' as const,
-            created: 1,
-            model: 'gpt-5',
-            choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
-          });
-          // Upstream attaches usage to a non-empty choice chunk; normalize-stream must split it onto choices:[].
-          yield ok({
-            id: 'chatcmpl_1',
-            object: 'chat.completion.chunk' as const,
-            created: 1,
-            model: 'gpt-5',
-            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-            usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, prompt_cache_hit_tokens: 8, reasoning_tokens: 2 } as never,
-          });
-        })());
-        return {
-          response: operationOk({ status: 200, headers: [] }, stream),
-        };
-      }),
-    });
-
-    const route = withUpstreamRegistrations([registration], () => createDataPlanePipelines().openaiChatCompletions);
-
-    for (const field of ['prompt_cache_options', 'user'] as const) {
-      const bad = await runHttpEntry(route, env.services, {
-        body: jsonBody({ model: 'gpt-5', messages: [{ role: 'user', content: 'hi' }], [field]: null }),
-      });
-      expect(bad.status).toBe(400);
-      expect(JSON.parse(bad.bodyText)).toEqual({
-        error: {
-          message: `Invalid '${field}': expected ${field === 'user' ? 'a string' : 'an object'} when present.`,
-          type: 'invalid_request_error',
-          param: field,
-          code: null,
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (req, scope) => {
+          observedPayloads.push(req.payload as OpenAIChatCompletionsPayloadEx);
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              id: 'chatcmpl_1',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'gpt-5',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
+            });
+            // Upstream attaches usage to a non-empty choice chunk; normalize-stream must split it onto choices:[].
+            yield ok({
+              id: 'chatcmpl_1',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'gpt-5',
+              choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, prompt_cache_hit_tokens: 8, reasoning_tokens: 2 } as never,
+            });
+          })());
+          return {
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
         },
+      },
+    }, async () => {
+      for (const field of ['prompt_cache_options', 'user'] as const) {
+        const bad = await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+          body: jsonBody({ model: 'gpt-5', messages: [{ role: 'user', content: 'hi' }], [field]: null }),
+        });
+        expect(bad.status).toBe(400);
+        expect(JSON.parse(bad.bodyText)).toEqual({
+          error: {
+            message: `Invalid '${field}': expected ${field === 'user' ? 'a string' : 'an object'} when present.`,
+            type: 'invalid_request_error',
+            param: field,
+            code: null,
+          },
+        });
+      }
+
+      // Without stream_options.include_usage: upstream still receives include_usage: true, client does NOT see choices:[], billing still records usage!
+      const withoutUsage = await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+        body: jsonBody({ model: 'gpt-5', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
       });
-    }
+      expect(withoutUsage.status).toBe(200);
+      expect('model' in (observedPayloads[0] as unknown as Record<string, unknown>)).toBe(false);
+      expect(observedPayloads[0]?.stream_options?.include_usage).toBe(true);
+      expect(withoutUsage.bodyText).not.toContain('"choices":[]');
+      expect(withoutUsage.bodyText).toContain('data: [DONE]');
 
-    // Without stream_options.include_usage: upstream still receives include_usage: true, client does NOT see choices:[], billing still records usage!
-    const withoutUsage = await runHttpEntry(route, env.services, {
-      body: jsonBody({ model: 'gpt-5', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      // With stream_options.include_usage: true: client receives normalized nested usage chunk.
+      const withUsage = await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+        body: jsonBody({ model: 'gpt-5', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(withUsage.status).toBe(200);
+      expect(withUsage.bodyText).toContain('"choices":[]');
+      expect(withUsage.bodyText).toContain('"cached_tokens":8');
+      expect(withUsage.bodyText).toContain('"reasoning_tokens":2');
     });
-    expect(withoutUsage.status).toBe(200);
-    expect('model' in (observedPayloads[0] as unknown as Record<string, unknown>)).toBe(false);
-    expect(observedPayloads[0]?.stream_options?.include_usage).toBe(true);
-    expect(withoutUsage.bodyText).not.toContain('"choices":[]');
-    expect(withoutUsage.bodyText).toContain('data: [DONE]');
-
-    // With stream_options.include_usage: true: client receives normalized nested usage chunk.
-    const withUsage = await runHttpEntry(route, env.services, {
-      body: jsonBody({ model: 'gpt-5', stream: true, stream_options: { include_usage: true }, messages: [{ role: 'user', content: 'hi' }] }),
-    });
-    expect(withUsage.status).toBe(200);
-    expect(withUsage.bodyText).toContain('"choices":[]');
-    expect(withUsage.bodyText).toContain('"cached_tokens":8');
-    expect(withUsage.bodyText).toContain('"reasoning_tokens":2');
 
     const usageRows = await env.repo.usage.listAll();
     expect(usageRows).toHaveLength(1);
@@ -298,50 +217,50 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     ]);
 
-    const registration = makeTestUpstreamRegistration('custom', {
-      openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (_req, scope) => {
-        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-          yield ok({
-            id: 'chatcmpl_bad',
-            object: 'chat.completion.chunk' as const,
-            created: 1,
-            model: 'gpt-exclusive',
-            choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: 'stop' }],
-          });
-          // Inclusive total (100 + 20 = 120) contradicts enabled `usage-exclusive-cached-tokens` flag -> MUST throw RangeError!
-          yield ok({
-            id: 'chatcmpl_bad',
-            object: 'chat.completion.chunk' as const,
-            created: 1,
-            model: 'gpt-exclusive',
-            choices: [],
-            usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } },
-          });
-        })());
-        return {
-          response: operationOk({ status: 200, headers: [] }, stream),
-        };
-      }),
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              id: 'chatcmpl_bad',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'gpt-exclusive',
+              choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: 'stop' }],
+            });
+            // Inclusive total (100 + 20 = 120) contradicts enabled `usage-exclusive-cached-tokens` flag -> MUST throw RangeError!
+            yield ok({
+              id: 'chatcmpl_bad',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'gpt-exclusive',
+              choices: [],
+              usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } },
+            });
+          })());
+          return {
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
+        },
+      },
+    }, async () => {
+      // Non-streaming: stream panic propagates out of collectStream as stage panic (RangeError).
+      await expect(runHttpEntry(openaiChatCompletionsEntry, env.services, {
+        body: jsonBody({ model: 'gpt-exclusive', messages: [{ role: 'user', content: 'hi' }] }),
+      })).rejects.toThrow(RangeError);
+
+      // Streaming: mid-stream RangeError caught by encode-http, logged, and rendered as SSE error frame.
+      const logs: LogEntry[] = [];
+      const sseRes = await runHttpEntry(openaiChatCompletionsEntry, env.services, {
+        body: jsonBody({ model: 'gpt-exclusive', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      }, { logs });
+      expect(sseRes.status).toBe(200);
+      expect(sseRes.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
+      expect(logs.some(entry => entry.level === 'error')).toBe(true);
+
+      const panicResp = openaiChatCompletionsEntry.panicResponse(new RangeError('exclusive mismatch'))['inbound.http.response'];
+      expect(panicResp.head.status).toBe(502);
     });
-
-    const route = withUpstreamRegistrations([registration], () => createDataPlanePipelines().openaiChatCompletions);
-
-    // Non-streaming: stream panic propagates out of collectStream as stage panic (RangeError).
-    await expect(runHttpEntry(route, env.services, {
-      body: jsonBody({ model: 'gpt-exclusive', messages: [{ role: 'user', content: 'hi' }] }),
-    })).rejects.toThrow(RangeError);
-
-    // Streaming: mid-stream RangeError caught by encode-http, logged, and rendered as SSE error frame.
-    const logs: LogEntry[] = [];
-    const sseRes = await runHttpEntry(route, env.services, {
-      body: jsonBody({ model: 'gpt-exclusive', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
-    }, { logs });
-    expect(sseRes.status).toBe(200);
-    expect(sseRes.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
-    expect(logs.some(entry => entry.level === 'error')).toBe(true);
-
-    const panicResp = route.panicResponse(new RangeError('exclusive mismatch'))['inbound.http.response'];
-    expect(panicResp.head.status).toBe(502);
   });
 
   it('applies vendor normalizers (DeepSeek, Qwen, Mistral), role compatibility, prompt_cache_key strip, and affinity round-trip', async () => {
@@ -400,31 +319,29 @@ describe('chat/openai-chat-completions pipeline', () => {
     ]);
 
     const observed: Array<{ upstreamId: string; payload: OpenAIChatCompletionsPayloadEx }> = [];
-    const registration = makeTestUpstreamRegistration('custom', {
-      openaiChatCompletions: upstreamStagePipelines.openaiChatCompletions(async (req, scope) => {
-        observed.push({ upstreamId: req.upstream.id, payload: req.payload as OpenAIChatCompletionsPayloadEx });
-        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-          yield ok({
-            id: 'chatcmpl_ds',
-            object: 'chat.completion.chunk' as const,
-            created: 1,
-            model: 'deepseek-r1',
-            choices: [{
-              index: 0,
-              delta: { reasoning_content: 'chain-of-thought', content: 'answer', reasoning_opaque: 'op_1' } as never,
-              finish_reason: 'stop',
-            }],
-          });
-        })());
-        return {
-          response: operationOk({ status: 200, headers: [] }, stream),
-        };
-      }),
-    });
-
-    const route = withUpstreamRegistrations([registration], () => createDataPlanePipelines().openaiChatCompletions);
-
-    const turn1 = await runHttpEntry(route, env.services, {
+    const turn1 = await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (req, scope) => {
+          observed.push({ upstreamId: req.upstream.id, payload: req.payload as OpenAIChatCompletionsPayloadEx });
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              id: 'chatcmpl_ds',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-r1',
+              choices: [{
+                index: 0,
+                delta: { reasoning_content: 'chain-of-thought', content: 'answer', reasoning_opaque: 'op_1' } as never,
+                finish_reason: 'stop',
+              }],
+            });
+          })());
+          return {
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
+        },
+      },
+    }, async () => await runHttpEntry(openaiChatCompletionsEntry, env.services, {
       body: jsonBody({
         model: 'deepseek-r1',
         prompt_cache_key: 'should-strip',
@@ -435,7 +352,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           { role: 'system', content: 'mid' },
         ],
       }),
-    });
+    }));
     expect(turn1.status).toBe(200);
     expect((observed[0]?.payload as unknown as Record<string, unknown>).prompt_cache_key).toBeUndefined();
     expect((observed[0]?.payload as unknown as Record<string, unknown>).thinking).toEqual({ type: 'disabled' });
@@ -456,58 +373,56 @@ describe('chat/openai-chat-completions pipeline', () => {
     ]);
 
     let observedBeta: readonly string[] | undefined;
-    const registration = makeTestUpstreamRegistration('custom', {
-      anthropicMessages: upstreamStagePipelines.anthropicMessages(async (req, scope) => {
-        observedBeta = req.anthropicBeta;
-        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
-          yield ok({
-            type: 'message_start',
-            message: {
-              id: 'msg_tr_1',
-              type: 'message',
-              role: 'assistant',
-              model: 'claude-via-chat',
-              content: [],
-              stop_reason: null,
-              stop_details: null,
-              container: null,
-              diagnostics: null,
-              stop_sequence: null,
-              usage: {
-                input_tokens: 9,
-                output_tokens: 0,
-                cache_creation: null,
-                cache_creation_input_tokens: null,
-                cache_read_input_tokens: null,
-                inference_geo: null,
-                output_tokens_details: null,
-                server_tool_use: null,
-                service_tier: null,
+    const res = await withUpstreamHandlers({
+      custom: {
+        anthropicMessages: async (req, scope) => {
+          observedBeta = req.anthropicBeta;
+          const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              type: 'message_start',
+              message: {
+                id: 'msg_tr_1',
+                type: 'message',
+                role: 'assistant',
+                model: 'claude-via-chat',
+                content: [],
+                stop_reason: null,
+                stop_details: null,
+                container: null,
+                diagnostics: null,
+                stop_sequence: null,
+                usage: {
+                  input_tokens: 9,
+                  output_tokens: 0,
+                  cache_creation: null,
+                  cache_creation_input_tokens: null,
+                  cache_read_input_tokens: null,
+                  inference_geo: null,
+                  output_tokens_details: null,
+                  server_tool_use: null,
+                  service_tier: null,
+                },
               },
-            },
-          });
-          yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
-          yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'from claude' } });
-          yield ok({ type: 'content_block_stop', index: 0 });
-          yield ok({
-            type: 'message_delta',
-            delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null },
-            usage: { input_tokens: null, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens_details: null, server_tool_use: null, output_tokens: 3 },
-          });
-          yield ok({ type: 'message_stop' });
-        })());
-        return {
-          response: operationOk({ status: 200, headers: [] }, stream),
-        };
-      }),
-    });
-
-    const route = withUpstreamRegistrations([registration], () => createDataPlanePipelines().openaiChatCompletions);
-
-    const res = await runHttpEntry(route, env.services, {
+            });
+            yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
+            yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'from claude' } });
+            yield ok({ type: 'content_block_stop', index: 0 });
+            yield ok({
+              type: 'message_delta',
+              delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null },
+              usage: { input_tokens: null, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens_details: null, server_tool_use: null, output_tokens: 3 },
+            });
+            yield ok({ type: 'message_stop' });
+          })());
+          return {
+            response: operationOk({ status: 200, headers: [] }, stream),
+          };
+        },
+      },
+    }, async () => await runHttpEntry(openaiChatCompletionsEntry, env.services, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'must-not-leak']],
       body: jsonBody({ model: 'claude-via-chat', messages: [{ role: 'user', content: 'hi' }] }),
-    });
+    }));
     expect(res.status).toBe(200);
     expect(observedBeta).toEqual([]);
     const parsed = JSON.parse(res.bodyText) as { choices: Array<{ message: { content: string } }> };

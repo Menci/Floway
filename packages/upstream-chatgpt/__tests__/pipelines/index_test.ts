@@ -425,15 +425,22 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     expect(wireBody.client_metadata).toMatchObject({ retained: { future: true } });
     expect(wireBody.client_metadata).not.toHaveProperty(CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY);
 
-    // Present non-SSE media type (e.g. text/html) MUST NOT be overwritten — fails loudly with UpstreamContractError.
+    // Present non-SSE media type (e.g. text/html) MUST NOT be overwritten — returns transport OperationError carrying UpstreamContractError.
     fetchSpy.mockResolvedValueOnce(new Response('<html>Cloudflare challenge</html>', {
       status: 200,
       headers: { 'content-type': 'text/html' },
     }));
-    await expect(runOp('openaiResponses', {
+    const htmlRes = await runOp('openaiResponses', {
       model,
       payload: { input: [], stream: true },
-    })).rejects.toBeInstanceOf(UpstreamContractError);
+    });
+    expect(htmlRes.response.response.ok).toBe(false);
+    if (htmlRes.response.response.ok) throw new Error('expected transport error');
+    expect(htmlRes.response.response.error.kind).toBe('transport');
+    if (htmlRes.response.response.error.kind === 'transport') {
+      expect(htmlRes.response.response.error.head?.status).toBe(200);
+      expect(htmlRes.response.response.error.error).toBeInstanceOf(UpstreamContractError);
+    }
   });
 
   test.each(['openaiResponses', 'openaiResponsesCompact'] as const)('%s reuses prepared bytes and excludes /oauth/token from HTTP capture across 401 retry', async op => {

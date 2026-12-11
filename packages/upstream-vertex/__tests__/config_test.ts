@@ -1,7 +1,12 @@
 import { expect, test } from 'vitest';
 
 import { serviceAccountKeyPair, userCredentials, vertexRecord } from './fixtures.ts';
-import { assertVertexUpstreamRecord, validateVertexManualModels } from '../src/config.ts';
+import {
+  assertVertexUpstreamRecord,
+  parseVertexUpstreamSnapshot,
+  validateVertexManualModels,
+} from '../src/config.ts';
+import { toUpstreamSnapshot } from '@floway-dev/upstream';
 
 test('a blank project falls back to the project the credentials name', async () => {
   const user = assertVertexUpstreamRecord(vertexRecord({ projectId: '  ', location: 'global', credentials: userCredentials() }));
@@ -47,4 +52,14 @@ test('manual models are limited to the surfaces Vertex serves', () => {
   expect(() => validateVertexManualModels([{ upstreamModelId: 'a/b/c', endpoints: { geminiGenerateContent: {} } }])).toThrow();
   expect(validateVertexManualModels([{ upstreamModelId: 'anthropic/claude-haiku-4-5@20251001', endpoints: { anthropicMessages: {} } }]))
     .toHaveLength(1);
+});
+
+test('parseVertexUpstreamSnapshot memoizes parsed config and credentials per snapshot instance', () => {
+  const rec = vertexRecord({ projectId: 'my-project', location: 'global', credentials: userCredentials() });
+  const firstSnapshot = toUpstreamSnapshot(rec);
+  const secondSnapshot = toUpstreamSnapshot(rec);
+
+  const first = parseVertexUpstreamSnapshot(firstSnapshot);
+  expect(parseVertexUpstreamSnapshot(firstSnapshot)).toBe(first);
+  expect(parseVertexUpstreamSnapshot(secondSnapshot)).not.toBe(first);
 });

@@ -64,3 +64,17 @@ export interface UpstreamModel extends ModelMetadata {
   // this specific model.
   flagOverrides?: FlagOverrides;
 }
+
+export const requireDecisionTarget = (model: UpstreamModel): DecisionTarget => {
+  if (model.decisionTarget === undefined) {
+    throw new Error(`Model ${model.id} has no decision target`);
+  }
+  return model.decisionTarget;
+};
+
+export const requireRerankTarget = (model: UpstreamModel): RerankTarget => {
+  if (model.rerankTarget === undefined) {
+    throw new Error(`Model ${model.id} has no rerank target`);
+  }
+  return model.rerankTarget;
+};

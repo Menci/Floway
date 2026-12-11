@@ -4,6 +4,7 @@ import { compressAnthropicInlineImages } from '../../../../../src/pipelines/chat
 import { createCopilotCompressImagesStage } from '../../../../../src/pipelines/chat/common/stages/compress-images.ts';
 import { compressChatCompletionsInlineImages } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/payload.ts';
 import { compressResponsesPayload } from '../../../../../src/pipelines/chat/openai-responses/lib/payload.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
@@ -12,7 +13,6 @@ import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/open
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -29,10 +29,10 @@ const stubProcessor: ImageProcessor = {
 describe('createCopilotCompressImagesStage', () => {
   test('recompresses inline OpenAI Responses input_image parts via services.imageProcessor', async () => {
     const stage = createCopilotCompressImagesStage({
-      name: 'copilot:compress-openai-responses-images',
+      name: 'copilot:openai-responses:compress-images',
       compress: compressResponsesPayload,
     });
-    expect(stage.name).toBe('copilot:compress-openai-responses-images');
+    expect(stage.name).toBe('copilot:openai-responses:compress-images');
 
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
     const pipeline = compose({
@@ -67,7 +67,7 @@ describe('createCopilotCompressImagesStage', () => {
           }],
         },
       },
-      stubUpstreamServices({ imageProcessor: stubProcessor }),
+      stubCopilotServices({ imageProcessor: stubProcessor }),
     );
 
     const first = downstreamPayload?.input[0];
@@ -116,7 +116,7 @@ describe('createCopilotCompressImagesStage', () => {
           }],
         },
       },
-      stubUpstreamServices({ imageProcessor: stubProcessor }),
+      stubCopilotServices({ imageProcessor: stubProcessor }),
     );
 
     const content = downstreamPayload?.messages[0]?.content;
@@ -128,10 +128,10 @@ describe('createCopilotCompressImagesStage', () => {
 
   test('recompresses inline Anthropic base64 image blocks via services.imageProcessor', async () => {
     const stage = createCopilotCompressImagesStage({
-      name: 'copilot:compress-anthropic-images',
+      name: 'copilot:anthropic-messages:compress-images',
       compress: compressAnthropicInlineImages,
     });
-    expect(stage.name).toBe('copilot:compress-anthropic-images');
+    expect(stage.name).toBe('copilot:anthropic-messages:compress-images');
 
     let downstreamPayload: AnthropicMessagesPayload | undefined;
     const pipeline = compose({
@@ -167,7 +167,7 @@ describe('createCopilotCompressImagesStage', () => {
         },
         anthropicBeta: [],
       },
-      stubUpstreamServices({ imageProcessor: stubProcessor }),
+      stubCopilotServices({ imageProcessor: stubProcessor }),
     );
 
     const content = downstreamPayload?.messages[0]?.content;

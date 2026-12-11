@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesNormalizeBetaStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/normalize-beta.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -50,7 +50,7 @@ describe('copilotAnthropicMessagesNormalizeBetaStage', () => {
         },
         anthropicBeta: [],
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
     expect(downstreamBeta).toEqual(['interleaved-thinking-2025-05-14']);
   });

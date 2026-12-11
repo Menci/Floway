@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { collectStream } from '../../../../../src/data-plane/pipelines/chat/common/lib/collect.ts';
 import { createEnforceStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/enforce-stream-completeness.ts';
 import {
   GATEWAY_CORE_RESPONSE,
@@ -10,6 +9,7 @@ import {
   type GatewayServices,
   type RenderedHttpError,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
+import { collectStream } from '../../../../../src/data-plane/pipelines/common/stages/encode-http.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import {
   compile,
@@ -37,7 +37,7 @@ import {
 } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
-  it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
+  it('collects stream incrementally via push/finish, discards tail on stream Err, and propagates live stream panics', async () => {
     const env = createTestPipelineEnv();
     const collectSpace = defineSpace<
       GatewayRequest & ProtocolOpMap['anthropicMessages']['request'],
@@ -47,6 +47,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       GatewayServices
     >();
     let drainedRemainder = false;
+    let discardedAfterErr = false;
 
     const collectStage = defineStep({
       name: 'test:collect',
@@ -71,7 +72,8 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           };
         }
         let text = '';
-        const collected = await collectStream(
+        let stopped = false;
+        const collected = await collectStream<AnthropicMessagesStreamEventEx, AnthropicMessagesResult>(
           scope,
           response.value.body,
           {
@@ -80,29 +82,27 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
                 text += event.delta.text;
               }
               if (event.type === 'message_stop') {
-                return {
-                  kind: 'done',
-                  value: {
-                    id: 'msg_1',
-                    type: 'message',
-                    role: 'assistant',
-                    model: 'claude',
-                    content: [{ type: 'text', text }],
-                    stop_reason: 'end_turn',
-                    stop_sequence: null,
-                    usage: { input_tokens: 1, output_tokens: 1 },
-                  } as AnthropicMessagesResult,
-                };
+                stopped = true;
               }
-              return { kind: 'continue' };
             },
-            finish: (): { readonly kind: 'error'; readonly error: RenderedHttpError } => ({
-              kind: 'error',
-              error: {
+            finish: () => {
+              if (stopped) {
+                return ok({
+                  id: 'msg_1',
+                  type: 'message',
+                  role: 'assistant',
+                  model: 'claude',
+                  content: [{ type: 'text', text }],
+                  stop_reason: 'end_turn',
+                  stop_sequence: null,
+                  usage: { input_tokens: 1, output_tokens: 1 },
+                } as AnthropicMessagesResult);
+              }
+              return err({
                 head: { status: 502, headers: [] },
                 body: { kind: 'json', value: openaiErrorBody('incomplete', 'api_error') },
-              },
-            }),
+              });
+            },
           },
           (streamErr): RenderedHttpError => ({
             head: { status: 502, headers: [] },
@@ -113,7 +113,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
     });
 
-    const earlyDone = await runStepStageContract({
+    const completed = await runStepStageContract({
       space: collectSpace,
       stage: collectStage,
       requestSpec: {},
@@ -127,7 +127,6 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           try {
             yield ok({ type: 'content_block_delta' as const, index: 0, delta: { type: 'text_delta' as const, text: 'hello' } });
             yield ok({ type: 'message_stop' as const });
-            // Trailing frame never needed by collector; background drain finishes it.
             yield ok({ type: 'ping' as const });
           } finally {
             drainedRemainder = true;
@@ -139,11 +138,63 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
     });
 
-    expect(earlyDone.response.collected.ok).toBe(true);
-    if (earlyDone.response.collected.ok) {
-      expect(earlyDone.response.collected.value.content).toEqual([{ type: 'text', text: 'hello' }]);
+    expect(completed.response.collected.ok).toBe(true);
+    if (completed.response.collected.ok) {
+      expect(completed.response.collected.value.content).toEqual([{ type: 'text', text: 'hello' }]);
     }
     expect(drainedRemainder).toBe(true);
+
+    const incompleteFinish = await runStepStageContract({
+      space: collectSpace,
+      stage: collectStage,
+      requestSpec: {},
+      responseSpec: { collected: required },
+      childRequestSpec: {},
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: {},
+      services: env.services,
+      next: async (_req, scope) => {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+          yield ok({ type: 'ping' as const });
+        })());
+        return {
+          response: operationOk({ status: 200, headers: [] }, stream),
+        };
+      },
+    });
+    expect(incompleteFinish.response.collected).toEqual(err({
+      head: { status: 502, headers: [] },
+      body: { kind: 'json', value: openaiErrorBody('incomplete', 'api_error') },
+    }));
+
+    const streamErrResult = await runStepStageContract({
+      space: collectSpace,
+      stage: collectStage,
+      requestSpec: {},
+      responseSpec: { collected: required },
+      childRequestSpec: {},
+      childResponseSpec: GATEWAY_CORE_RESPONSE,
+      request: {},
+      services: env.services,
+      next: async (_req, scope) => {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+          try {
+            yield ok({ type: 'ping' as const });
+            yield err({ kind: 'incomplete', message: 'truncated' });
+          } finally {
+            discardedAfterErr = true;
+          }
+        })());
+        return {
+          response: operationOk({ status: 200, headers: [] }, stream),
+        };
+      },
+    });
+    expect(streamErrResult.response.collected).toEqual(err({
+      head: { status: 502, headers: [] },
+      body: { kind: 'json', value: openaiErrorBody('incomplete', 'api_error') },
+    }));
+    expect(discardedAfterErr).toBe(true);
 
     // Live stream panic propagates as a stage panic.
     await expect(runStepStageContract({

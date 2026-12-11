@@ -55,6 +55,7 @@ export const sendHttpStage = defineTerminal({
     if (!sent.ok) {
       return {
         'outbound.http.raw': err(sent.error),
+        ...(sent.dialStartedAt === undefined ? {} : { 'outbound.http.dialStartedAt': sent.dialStartedAt }),
       };
     }
 
@@ -153,7 +154,13 @@ export const sendHttpStage = defineTerminal({
           // Lock already released.
         }
       }
-    })());
+    })(), {
+      onDisposeUnopened: () => {
+        const reason = scope.signal.aborted ? scope.signal.reason : undefined;
+        recorder?.cancel(reason);
+        return readable.cancel(reason).catch(() => {});
+      },
+    });
 
     return {
       'outbound.http.raw': carryResources(ok({ head: sent.head, body }), body),

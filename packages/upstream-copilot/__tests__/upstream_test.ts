@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 
+import { stubCopilotServices } from './helpers.ts';
 import { clearInProcessCopilotTokenCache } from '../src/auth.ts';
 import { copilotUpstreamRegistration } from '../src/index.ts';
 import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
@@ -16,7 +17,6 @@ import {
   runPipeline,
   sseResponse,
   stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
@@ -119,7 +119,7 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
           fail: () => {},
         };
       };
-  const services = stubUpstreamServices({
+  const services = stubCopilotServices({
     http: {
       fetcher: () => directFetcher,
       ...(capture === undefined ? {} : { capture }),
@@ -983,7 +983,6 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       });
       const sysOneRun = await runCopilotPipeline('decision', copilotUpstream, repo, systemOne, {
         payload: parsedSysOne.request,
-        decisionTarget: systemOne.decisionTarget!,
       });
       if (!sysOneRun.response.response.ok) throw new Error('expected decoded decision result');
       assertEquals(sysOneRun.response.response.value.head.status, 200);
@@ -1002,7 +1001,6 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       });
       const openaiRun = await runCopilotPipeline('decision', copilotUpstream, repo, openaiDec, {
         payload: parsedOpenAI.request,
-        decisionTarget: openaiDec.decisionTarget!,
       });
       if (!openaiRun.response.response.ok) throw new Error('expected decoded decision result');
       assertEquals(openaiRun.response.response.value.head.status, 200);

@@ -17,9 +17,11 @@ import {
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
+  createOAuthFlightRegistry,
   formatBufferedBodySnippet,
   parseBufferedHttpBody,
   type HttpResponseHead,
+  type OAuthDetach,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 
@@ -78,6 +80,7 @@ const inProcessTokenCache = new Map<
     readonly cachedAt: number;
   }
 >();
+const tokenFlights = createOAuthFlightRegistry();
 
 export class CopilotTokenFetchError extends Error {
   readonly status: number;
@@ -178,28 +181,42 @@ export interface CopilotAuth {
   readonly githubToken: string;
 }
 
-const loadValidCachedToken = async (
+export interface AcquireCopilotTokenOptions {
+  readonly signal?: AbortSignal;
+  readonly detach?: OAuthDetach;
+  readonly log?: Logger;
+}
+
+// Compare-and-clear L1 + persisted state so a delayed 401 cannot evict a newer
+// token minted by a concurrent request.
+export const invalidateCopilotToken = async (
+  upstreamId: string,
+  rejectedToken: string,
+  repo: UpstreamRuntimeRepo,
+): Promise<void> => {
+  if (inProcessTokenCache.get(upstreamId)?.entry.token === rejectedToken) {
+    inProcessTokenCache.delete(upstreamId);
+  }
+  await repo.upstreams.saveState(upstreamId, current => {
+    const state = readCopilotUpstreamState(current);
+    return state.copilotToken?.token === rejectedToken
+      ? ({ ...state, copilotToken: null } satisfies CopilotUpstreamState)
+      : current;
+  });
+};
+
+const loadValidPersistedToken = async (
   upstreamId: string,
   version: number,
   repo: UpstreamRuntimeRepo,
 ): Promise<CopilotTokenEntry | null> => {
-  const now = Date.now();
-  const cached = inProcessTokenCache.get(upstreamId);
-  if (
-    cached?.version === version
-    && isTokenValid(cached.entry.token, cached.entry.expiresAt)
-    && now - cached.cachedAt < IN_PROCESS_TTL_MS
-  ) {
-    return cached.entry;
-  }
-
   const fresh = await repo.upstreams.getById(upstreamId);
   if (!fresh) throw new Error(`Copilot upstream ${upstreamId} disappeared mid-token-refresh`);
   if (fresh.version !== version) return null;
   const state = readCopilotUpstreamState(fresh.state);
   const persisted = state.copilotToken;
   if (persisted && isTokenValid(persisted.token, persisted.expiresAt)) {
-    inProcessTokenCache.set(upstreamId, { version, entry: persisted, cachedAt: now });
+    inProcessTokenCache.set(upstreamId, { version, entry: persisted, cachedAt: Date.now() });
     return persisted;
   }
   return null;
@@ -234,37 +251,55 @@ const persistMintedTokenBestEffort = async (
   }
 };
 
-export async function getCopilotToken(
+export async function acquireCopilotToken(
   auth: CopilotAuth,
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
-  signal: AbortSignal | undefined,
-  log?: Logger,
-): Promise<CopilotTokenEntry> {
+  options: AcquireCopilotTokenOptions = {},
+) {
   const trimmedToken = auth.githubToken.trim();
   if (trimmedToken === '') {
     throw new Error('Copilot githubToken must be a non-empty string');
   }
 
-  const cached = await loadValidCachedToken(auth.id, auth.version, repo);
-  if (cached !== null) return cached;
+  const now = Date.now();
+  const cached = inProcessTokenCache.get(auth.id);
+  if (
+    cached?.version === auth.version
+    && isTokenValid(cached.entry.token, cached.entry.expiresAt)
+    && now - cached.cachedAt < IN_PROCESS_TTL_MS
+  ) {
+    return { token: cached.entry, freshlyMinted: false };
+  }
 
-  // Routed through the upstream's raw Fetcher so deployments behind a network
-  // egress restriction (e.g. GFW) keep refreshing tokens through the same
-  // proxy chain that carries data-plane traffic, while keeping minted Bearer
-  // token bodies out of request dumps.
-  const entry = await retryCopilotTokenFetch(
-    () => exchangeCopilotToken(auth.githubHost, trimmedToken, fetcher, signal),
-    signal,
-    log,
-  );
-  inProcessTokenCache.set(auth.id, { version: auth.version, entry, cachedAt: Date.now() });
-  await persistMintedTokenBestEffort(auth.id, auth.version, entry, repo, log);
-  return entry;
+  return await tokenFlights.runSingleFlight({
+    key: JSON.stringify([auth.id, auth.version]),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.detach === undefined ? {} : { detach: options.detach }),
+    execute: async flightSignal => {
+      const persisted = await loadValidPersistedToken(auth.id, auth.version, repo);
+      if (persisted !== null) {
+        return { token: persisted, freshlyMinted: false };
+      }
+
+      // Routed through the upstream's raw Fetcher so deployments behind a network
+      // egress restriction (e.g. GFW) keep refreshing tokens through the same
+      // proxy chain that carries data-plane traffic, while keeping minted Bearer
+      // token bodies out of request dumps.
+      const entry = await retryCopilotTokenFetch(
+        () => exchangeCopilotToken(auth.githubHost, trimmedToken, fetcher, flightSignal),
+        flightSignal,
+        options.log,
+      );
+      inProcessTokenCache.set(auth.id, { version: auth.version, entry, cachedAt: Date.now() });
+      await persistMintedTokenBestEffort(auth.id, auth.version, entry, repo, options.log);
+      return { token: entry, freshlyMinted: true };
+    },
+  });
 }
 
 // Pure exchange against /copilot_internal/v2/token — no caching, no
-// persistence, no retry. Callers that want those wrap it (getCopilotToken
+// persistence, no retry. Callers that want those wrap it (acquireCopilotToken
 // adds all three; the control-plane import path calls it once to validate
 // the PAT and seed initial state). Method is GET, not POST — POST returns
 // 404 from this endpoint (matches VSCode Copilot Chat and caozhiyuan/copilot-

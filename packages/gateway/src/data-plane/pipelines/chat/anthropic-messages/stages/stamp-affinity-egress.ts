@@ -1,3 +1,4 @@
+import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
 import type { GatewayServices } from '../../../common/index.ts';
 import {
   affinityCodecFor,
@@ -7,7 +8,6 @@ import {
 import {
   defineStep,
   ok,
-  optional,
   required,
   service,
   transformStream,
@@ -16,7 +16,6 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   operationOk,
   type OperationStreamError,
@@ -39,7 +38,7 @@ type SignatureDeltaEvent = ContentBlockDeltaEvent & {
 const isSignatureDeltaEvent = (event: AnthropicMessagesStreamEventEx): event is SignatureDeltaEvent =>
   event.type === 'content_block_delta' && event.delta.type === 'signature_delta';
 
-export const wrapAnthropicMessagesAffinityEgress = <S>(
+const wrapAnthropicMessagesAffinityEgress = <S>(
   scope: StageScope<S>,
   source: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>,
   options: AffinityEgressOptions,
@@ -208,9 +207,9 @@ export const stampAnthropicMessagesAffinityEgressStage = defineStep({
   services: service<GatewayServices>(),
   request: {
     needs: {
+      candidate: required<GatewayModelCandidate>(),
       upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      aliasRules: optional<AliasRules>(),
     },
   },
   response: {
@@ -228,7 +227,7 @@ export const stampAnthropicMessagesAffinityEgressStage = defineStep({
     const { head, body } = res.response.value;
     const wrapped = wrapAnthropicMessagesAffinityEgress(scope, body, {
       codec: affinityCodecFor(scope.services),
-      affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
+      affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
     });
     return {
       ...res,

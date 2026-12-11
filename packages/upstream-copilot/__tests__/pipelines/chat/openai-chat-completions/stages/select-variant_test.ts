@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotOpenAIChatCompletionsSelectVariantStage } from '../../../../../src/pipelines/chat/openai-chat-completions/stages/select-variant.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -58,7 +58,7 @@ describe('copilotOpenAIChatCompletionsSelectVariantStage', () => {
         model,
         payload: { messages: [], reasoning_effort: 'high', service_tier: 'priority' },
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
 
     expect(downstreamModelId).toBe('gpt-test-high');

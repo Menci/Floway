@@ -203,8 +203,17 @@ test('malformed 2xx upstream rerank response fails decode below metering without
         body: JSON.stringify({ model: 'public-reranker', query: 'query', documents: ['one'] }),
       });
       assertEquals(response.status, 502);
-      assertEquals(await response.json(), {
+      expect(await response.json()).toMatchObject({
         detail: 'results[0].index must be a non-negative integer',
+        provider_specific_fields: {
+          type: 'internal_error',
+          name: 'UpstreamContractError',
+          stack: expect.any(String),
+          cause: expect.objectContaining({
+            name: 'Error',
+            message: 'results[0].index must be a non-negative integer',
+          }),
+        },
       });
     },
   );
@@ -242,7 +251,11 @@ test('cross-protocol render failure bills valid canonical 2xx usage and returns 
         detail: expect.stringContaining('index 5 is outside the request documents array'),
         provider_specific_fields: {
           type: 'internal_error',
-          name: 'Error',
+          name: 'UpstreamContractError',
+          cause: expect.objectContaining({
+            name: 'Error',
+            message: expect.stringContaining('index 5 is outside the request documents array'),
+          }),
         },
       });
     },

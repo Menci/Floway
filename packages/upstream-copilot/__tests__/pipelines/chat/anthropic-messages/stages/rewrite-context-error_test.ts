@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { copilotAnthropicMessagesRewriteContextErrorStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/rewrite-context-error.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import {
   compose,
   defineTerminal,
@@ -12,7 +13,6 @@ import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-message
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -58,7 +58,7 @@ describe('copilotAnthropicMessagesRewriteContextErrorStage', () => {
         payload: { max_tokens: 16, messages: [] },
         anthropicBeta: [],
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
 
     expect(rewritten.response.response.ok).toBe(false);

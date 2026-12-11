@@ -5,6 +5,7 @@ import {
   copilotOpenAIResponsesCompactItemIdMembraneStage,
   copilotOpenAIResponsesItemIdMembraneStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/item-id-membrane.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import {
   compose,
   createStream,
@@ -21,7 +22,6 @@ import {
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -86,7 +86,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
           }],
         },
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
@@ -164,7 +164,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
           }],
         },
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
 
     const restored = downstreamPayload?.input[0];

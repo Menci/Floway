@@ -9,6 +9,12 @@ import type {
   UpstreamServices,
 } from '@floway-dev/upstream';
 
+declare module '@floway-dev/upstream' {
+  interface UpstreamServices {
+    readonly imageProcessor: ImageProcessor;
+  }
+}
+
 export const createCopilotCompressImagesStage = <Payload>(options: {
   readonly name: string;
   readonly compress: (

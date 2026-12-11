@@ -6,7 +6,6 @@ import type {
   InboundHttpRequest,
   InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
-import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
@@ -14,19 +13,14 @@ import type { InMemoryRepo } from '../../../../repo/memory.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import {
   makeTestUpstreamModel,
-  makeTestUpstreamRegistration,
-  withUpstreamRegistrations,
+  withUpstreamHandlers,
   type TestPipelineEnv,
+  type UpstreamHandlerMap,
 } from '../../common/test-fixtures.ts';
 import {
-  compose,
   createStream,
-  defineTerminal,
   err,
   ok,
-  optional,
-  required,
-  service,
   type CompiledPipeline,
   type HttpHeaders,
   type Result,
@@ -48,21 +42,14 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
-  protocolOpSpaces,
-  OPERATION_RESPONSE,
-  UPSTREAM_REQUEST,
-  upstreamSpace,
   type HttpResponseHead,
-  type UpstreamKind,
-  type UpstreamModel,
+  type OperationResponse,
+  type OperationStreamError,
   type ProtocolOperationError,
   type ProtocolOpMap,
-  type OperationResponse,
+  type UpstreamKind,
+  type UpstreamModel,
   type UpstreamRecord,
-  type UpstreamRegistration,
-  type UpstreamServices,
-  type UpstreamSnapshot,
-  type OperationStreamError,
 } from '@floway-dev/upstream';
 
 export const seedUpstreamModel = async (
@@ -149,7 +136,7 @@ export interface StubResponsesHandlers {
       readonly payload: OpenAIImagesGenerationsPayload;
       readonly headers: HttpHeaders;
     },
-    scope: StageScope<UpstreamServices>,
+    scope: StageScope<GatewayServices>,
   ) => Promise<OperationResponse<'openaiImagesGenerations'>>;
   readonly onImageEdits?: (
     args: {
@@ -157,14 +144,14 @@ export interface StubResponsesHandlers {
       readonly payload: OpenAIImagesEditsRequest;
       readonly headers: HttpHeaders;
     },
-    scope: StageScope<UpstreamServices>,
+    scope: StageScope<GatewayServices>,
   ) => Promise<OperationResponse<'openaiImagesEdits'>>;
   readonly onAlphaSearch?: (
     args: {
       readonly payload: OpenAIAlphaSearchPayload;
       readonly headers: HttpHeaders;
     },
-    scope: StageScope<UpstreamServices>,
+    scope: StageScope<GatewayServices>,
   ) => Promise<OperationResponse<'alphaSearch'>>;
 }
 
@@ -260,291 +247,157 @@ export const makeSimpleResponseEvents = (options: {
 
 const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-export const createStubResponsesRegistration = (handlers: StubResponsesHandlers = {}): UpstreamRegistration => {
+export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}): UpstreamHandlerMap => {
   const kind = handlers.kind ?? 'custom';
-
-  const genPipeline = compose({
-    name: `test-upstream:${kind}:openaiResponses`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: `test-upstream:${kind}:openaiResponses`,
-        request: {
-          upstream: required<UpstreamSnapshot>(),
-          model: required<UpstreamModel>(),
-          payload: required<CanonicalOpenAIResponsesPayload>(),
-          'inbound.http.headers': required<HttpHeaders>(),
-        },
-        response: {
-          response: required<OperationResponse<'openaiResponses'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async (req, scope) => {
-          const dialStartedAt = performance.now();
-          if (handlers.onGenerate === undefined) {
-            const events = makeSimpleResponseEvents({ model: req.model.id });
-            const stream = createStream(scope, () => (async function* () {
-              for (const event of events) yield ok(event);
-            })());
-            return {
-              'outbound.http.dialStartedAt': dialStartedAt,
-              response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
-            };
-          }
-          const handled = await handlers.onGenerate({
+  return {
+    [kind]: {
+      openaiResponses: async (req, scope) => {
+        const dialStartedAt = performance.now();
+        if (handlers.onGenerate === undefined) {
+          const events = makeSimpleResponseEvents({ model: req.model.id });
+          const stream = createStream(scope, () => (async function* () {
+            for (const event of events) yield ok(event);
+          })());
+          return {
+            'outbound.http.dialStartedAt': dialStartedAt,
+            response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
+          };
+        }
+        const handled = await handlers.onGenerate({
+          upstreamId: req.upstream.id,
+          model: req.model,
+          payload: req.payload,
+          headers: req['inbound.http.headers'],
+        });
+        if (handled.response.kind === 'error') {
+          return {
+            'outbound.http.dialStartedAt': dialStartedAt,
+            response: err(handled.response.error),
+          };
+        }
+        const head: HttpResponseHead = handled.head ?? {
+          status: 200,
+          headers: [['content-type', 'text/event-stream']],
+        };
+        if (handled.response.kind === 'generator') {
+          const create = handled.response.create;
+          const stream = createStream(scope, () => create());
+          return {
+            'outbound.http.dialStartedAt': dialStartedAt,
+            response: operationOk(head, stream),
+          };
+        }
+        const items = handled.response.events;
+        const stream = createStream(scope, () => (async function* () {
+          for (const item of items) yield item;
+        })());
+        return {
+          'outbound.http.dialStartedAt': dialStartedAt,
+          response: operationOk(head, stream),
+        };
+      },
+      openaiResponsesCompact: async req => {
+        const dialStartedAt = performance.now();
+        if (handlers.onCompact !== undefined) {
+          const result = await handlers.onCompact({
             upstreamId: req.upstream.id,
             model: req.model,
             payload: req.payload,
             headers: req['inbound.http.headers'],
           });
-          if (handled.response.kind === 'error') {
-            return {
-              'outbound.http.dialStartedAt': dialStartedAt,
-              response: err(handled.response.error),
-            };
-          }
-          const head: HttpResponseHead = handled.head ?? {
-            status: 200,
-            headers: [['content-type', 'text/event-stream']],
-          };
-          if (handled.response.kind === 'generator') {
-            const create = handled.response.create;
-            const stream = createStream(scope, () => create());
-            return {
-              'outbound.http.dialStartedAt': dialStartedAt,
-              response: operationOk(head, stream),
-            };
-          }
-          const items = handled.response.events;
-          const stream = createStream(scope, () => (async function* () {
-            for (const item of items) yield item;
-          })());
-          return {
-            'outbound.http.dialStartedAt': dialStartedAt,
-            response: operationOk(head, stream),
-          };
-        },
-      }),
-    ],
-  });
-
-  const compactPipeline = compose({
-    name: `test-upstream:${kind}:openaiResponsesCompact`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: `test-upstream:${kind}:openaiResponsesCompact`,
-        request: {
-          upstream: required<UpstreamSnapshot>(),
-          model: required<UpstreamModel>(),
-          payload: required<CanonicalOpenAIResponsesPayload>(),
-          'inbound.http.headers': required<HttpHeaders>(),
-        },
-        response: {
-          response: required<OperationResponse<'openaiResponsesCompact'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async req => {
-          const dialStartedAt = performance.now();
-          if (handlers.onCompact !== undefined) {
-            const result = await handlers.onCompact({
-              upstreamId: req.upstream.id,
-              model: req.model,
-              payload: req.payload,
-              headers: req['inbound.http.headers'],
-            });
-            return { 'outbound.http.dialStartedAt': dialStartedAt, ...result };
-          }
-          const result: OpenAIResponsesCompactionResultEx = {
-            id: 'resp_cmp_native_1',
-            object: 'response.compaction',
-            created_at: 1_700_000_000,
-            output: [
-              { type: 'compaction', id: 'cmp_1', encrypted_content: 'native_opaque_blob' },
-            ],
-            usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
-          };
-          return {
-            'outbound.http.dialStartedAt': dialStartedAt,
-            response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
-          };
-        },
-      }),
-    ],
-  });
-
-  const chatCompletionsPipeline = compose({
-    name: `test-upstream:${kind}:openaiChatCompletions`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: `test-upstream:${kind}:openaiChatCompletions`,
-        request: {
-          model: required<UpstreamModel>(),
-          payload: required<ProtocolOpMap['openaiChatCompletions']['request']['payload']>(),
-        },
-        response: {
-          response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async (req, scope) => {
-          const chunks: readonly OpenAIChatCompletionsStreamEventEx[] = handlers.onChatCompletions !== undefined
-            ? await handlers.onChatCompletions({ model: req.model, payload: req.payload })
-            : [
-                {
-                  id: 'chatcmpl_1',
-                  object: 'chat.completion.chunk',
-                  created: 1_700_000_000,
-                  model: req.model.id,
-                  choices: [{ index: 0, delta: { role: 'assistant', content: 'Translated reply' }, finish_reason: null }],
-                },
-                {
-                  id: 'chatcmpl_1',
-                  object: 'chat.completion.chunk',
-                  created: 1_700_000_000,
-                  model: req.model.id,
-                  choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-                  usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
-                },
-              ];
-          const stream = createStream(scope, () => (async function* () {
-            for (const chunk of chunks) yield ok(chunk);
-          })());
-          return {
-            'outbound.http.dialStartedAt': performance.now(),
-            response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
-          };
-        },
-      }),
-    ],
-  });
-
-  const imageGenerationsPipeline = compose({
-    name: `test-upstream:${kind}:openaiImagesGenerations`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: `test-upstream:${kind}:openaiImagesGenerations`,
-        services: service<UpstreamServices>(),
-        request: {
-          model: required<UpstreamModel>(),
-          payload: required<OpenAIImagesGenerationsPayload>(),
-          'inbound.http.headers': required<HttpHeaders>(),
-        },
-        response: {
-          response: required<OperationResponse<'openaiImagesGenerations'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async (req, scope) => {
-          if (handlers.onImageGenerations !== undefined) {
-            return await handlers.onImageGenerations({
-              model: req.model,
-              payload: req.payload,
-              headers: req['inbound.http.headers'],
-            }, scope);
-          }
-          return {
-            response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
-              created: 1_700_000_000,
-              data: [{ b64_json: TINY_PNG_B64 }],
-            }),
-          };
-        },
-      }),
-    ],
-  });
-
-  const imageEditsPipeline = compose({
-    name: `test-upstream:${kind}:openaiImagesEdits`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: `test-upstream:${kind}:openaiImagesEdits`,
-        services: service<UpstreamServices>(),
-        request: {
-          model: required<UpstreamModel>(),
-          payload: required<OpenAIImagesEditsRequest>(),
-          'inbound.http.headers': required<HttpHeaders>(),
-        },
-        response: {
-          response: required<OperationResponse<'openaiImagesEdits'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async (req, scope) => {
-          if (handlers.onImageEdits !== undefined) {
-            return await handlers.onImageEdits({
-              model: req.model,
-              payload: req.payload,
-              headers: req['inbound.http.headers'],
-            }, scope);
-          }
-          return {
-            response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
-              created: 1_700_000_000,
-              data: [{ b64_json: TINY_PNG_B64 }],
-            }),
-          };
-        },
-      }),
-    ],
-  });
-
-  const alphaSearchPipeline = compose({
-    name: `test-upstream:${kind}:alphaSearch`,
-    spaces: [upstreamSpace, protocolOpSpaces.alphaSearch],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      defineTerminal({
-        name: `test-upstream:${kind}:alphaSearch`,
-        services: service<UpstreamServices>(),
-        request: {
-          payload: required<OpenAIAlphaSearchPayload>(),
-          'inbound.http.headers': required<HttpHeaders>(),
-        },
-        response: {
-          response: required<OperationResponse<'alphaSearch'>['response']>(),
-          'outbound.http.dialStartedAt': optional<number>(),
-        },
-        execute: async (req, scope) => {
-          if (handlers.onAlphaSearch !== undefined) {
-            return await handlers.onAlphaSearch({
-              payload: req.payload,
-              headers: req['inbound.http.headers'],
-            }, scope);
-          }
-          return {
-            response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: '' } }),
-          };
-        },
-      }),
-    ],
-  });
-
-  return makeTestUpstreamRegistration(kind, {
-    openaiResponses: genPipeline,
-    openaiResponsesCompact: compactPipeline,
-    openaiChatCompletions: chatCompletionsPipeline,
-    openaiImagesGenerations: imageGenerationsPipeline,
-    openaiImagesEdits: imageEditsPipeline,
-    alphaSearch: alphaSearchPipeline,
-  });
+          return { 'outbound.http.dialStartedAt': dialStartedAt, ...result };
+        }
+        const result: OpenAIResponsesCompactionResultEx = {
+          id: 'resp_cmp_native_1',
+          object: 'response.compaction',
+          created_at: 1_700_000_000,
+          output: [
+            { type: 'compaction', id: 'cmp_1', encrypted_content: 'native_opaque_blob' },
+          ],
+          usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
+        };
+        return {
+          'outbound.http.dialStartedAt': dialStartedAt,
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
+        };
+      },
+      openaiChatCompletions: async (req, scope) => {
+        const chunks: readonly OpenAIChatCompletionsStreamEventEx[] = handlers.onChatCompletions !== undefined
+          ? await handlers.onChatCompletions({ model: req.model, payload: req.payload })
+          : [
+              {
+                id: 'chatcmpl_1',
+                object: 'chat.completion.chunk',
+                created: 1_700_000_000,
+                model: req.model.id,
+                choices: [{ index: 0, delta: { role: 'assistant', content: 'Translated reply' }, finish_reason: null }],
+              },
+              {
+                id: 'chatcmpl_1',
+                object: 'chat.completion.chunk',
+                created: 1_700_000_000,
+                model: req.model.id,
+                choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+                usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
+              },
+            ];
+        const stream = createStream(scope, () => (async function* () {
+          for (const chunk of chunks) yield ok(chunk);
+        })());
+        return {
+          'outbound.http.dialStartedAt': performance.now(),
+          response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
+        };
+      },
+      openaiImagesGenerations: async (req, scope) => {
+        if (handlers.onImageGenerations !== undefined) {
+          return await handlers.onImageGenerations({
+            model: req.model,
+            payload: req.payload,
+            headers: req['inbound.http.headers'],
+          }, scope);
+        }
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
+            created: 1_700_000_000,
+            data: [{ b64_json: TINY_PNG_B64 }],
+          }),
+        };
+      },
+      openaiImagesEdits: async (req, scope) => {
+        if (handlers.onImageEdits !== undefined) {
+          return await handlers.onImageEdits({
+            model: req.model,
+            payload: req.payload,
+            headers: req['inbound.http.headers'],
+          }, scope);
+        }
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
+            created: 1_700_000_000,
+            data: [{ b64_json: TINY_PNG_B64 }],
+          }),
+        };
+      },
+      alphaSearch: async (req, scope) => {
+        if (handlers.onAlphaSearch !== undefined) {
+          return await handlers.onAlphaSearch({
+            payload: req.payload,
+            headers: req['inbound.http.headers'],
+          }, scope);
+        }
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: '' } }),
+        };
+      },
+    },
+  };
 };
 
-export const buildTestResponsesEntries = (
-  registrations: readonly UpstreamRegistration[] = [createStubResponsesRegistration()],
-) =>
-  withUpstreamRegistrations(registrations, () => createDataPlanePipelines().openaiResponses);
+export const withStubResponses = async <T>(
+  handlers: StubResponsesHandlers,
+  fn: () => T | Promise<T>,
+): Promise<T> => await withUpstreamHandlers(createStubResponsesHandlers(handlers), fn);
 
 export interface HttpRouteEntry {
   readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;

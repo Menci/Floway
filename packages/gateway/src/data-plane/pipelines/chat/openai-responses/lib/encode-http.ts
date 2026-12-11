@@ -1,8 +1,8 @@
 import { protocolError } from '../../../common/index.ts';
+import { localApiError } from '../../../common/lib/openai-errors.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
   isJsonObject,
-  openaiErrorBody,
   type OpenAIErrorBodyEx,
 } from '@floway-dev/protocols/common';
 import type {
@@ -52,7 +52,7 @@ export const openaiResponsesErrorHttpStatus = (
   return 502;
 };
 
-export interface OpenAIResponsesInputErrorDetails {
+interface OpenAIResponsesInputErrorDetails {
   readonly message: string;
   readonly param?: string | null;
   readonly code?: string | null;
@@ -78,29 +78,20 @@ export const openaiResponsesInputError = (
 export const openaiResponsesMissingModelError = (
   modelId: string,
 ): Err<OperationError<OpenAIResponsesErrorBodyEx>> =>
-  protocolError(
-    404,
-    openaiErrorBody(`Model ${modelId} is not available on any configured upstream.`),
-  );
+  localApiError(404, `Model ${modelId} is not available on any configured upstream.`);
 
 export const openaiResponsesUnsupportedModelError = (
   modelId: string,
 ): Err<OperationError<OpenAIResponsesErrorBodyEx>> =>
-  protocolError(
-    400,
-    openaiErrorBody(`Model ${modelId} does not support the /responses endpoint.`),
-  );
+  localApiError(400, `Model ${modelId} does not support the /responses endpoint.`);
 
 export const openaiResponsesRoutingUnavailableError = (
   message: string,
 ): Err<OperationError<OpenAIResponsesErrorBodyEx>> =>
-  protocolError(
-    400,
-    openaiErrorBody(message, 'invalid_request_error', {
-      param: 'input',
-      code: 'responses_item_routing_unavailable',
-    }),
-  );
+  localApiError(400, message, {
+    param: 'input',
+    code: 'responses_item_routing_unavailable',
+  });
 
 export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): OpenAIErrorBodyEx => {
   const type = status >= 500 ? 'server_error' : 'invalid_request_error';

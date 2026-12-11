@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import type { GatewayServices } from '../../../../../../../src/data-plane/pipelines/common/index.ts';
+import { openaiResponsesEntry } from '../../../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
 import type { WebSearchConfig } from '../../../../../../../src/data-plane/tools/web-search/types.ts';
 import { createTestPipelineEnv } from '../../../../common/test-fixtures.ts';
 import {
-  buildTestResponsesEntries,
-  createStubResponsesRegistration,
   invokeHttpEntry,
   makeSimpleResponseEvents,
   parseSseEvents,
   seedUpstreamModel,
+  withStubResponses,
 } from '../../fixtures.ts';
 import { createStream, err, ok, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
@@ -137,7 +136,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
     let alphaCalls = 0;
 
-    const registration = createStubResponsesRegistration({
+    const { response, bodyText } = await withStubResponses({
       onGenerate: async ({ payload }) => {
         seenRounds.push(payload);
         if (seenRounds.length === 1) {
@@ -172,13 +171,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: '' } }),
         };
       },
-    });
-
-    const entries = buildTestResponsesEntries([registration]);
-
-    const { response, bodyText } = await withMockedTavily(
+    }, async () => await withMockedTavily(
       q => { localSearchQueries.push(q); },
-      async () => await invokeHttpEntry(entries.generate, env, {
+      async () => await invokeHttpEntry(openaiResponsesEntry, env, {
         body: {
           model: 'gpt-search',
           stream: true,
@@ -187,7 +182,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           input: 'What is Floway architecture?',
         },
       }),
-    );
+    ));
 
     expect(response.status, bodyText).toBe(200);
     expect(localSearchQueries).toEqual(['floway architecture']);
@@ -225,7 +220,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const observedSubRequestDumps: unknown[] = [];
     let round = 0;
-    const registration = createStubResponsesRegistration({
+    const { response, bodyText } = await withStubResponses({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -250,23 +245,19 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         };
       },
       onAlphaSearch: async (_req, scope) => {
-        observedSubRequestDumps.push((scope.services as GatewayServices).dump);
+        observedSubRequestDumps.push(scope.services.dump);
         return {
           response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: 'Alpha Hit: https://alpha.test' } }),
         };
       },
-    });
-
-    const entries = buildTestResponsesEntries([registration]);
-
-    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
       body: {
         model: 'gpt-alpha',
         stream: false,
         tools: [{ type: 'web_search' }],
         input: 'Search via alpha',
       },
-    });
+    }));
 
     expect(response.status, bodyText).toBe(200);
     expect(observedSubRequestDumps).toEqual([null]);
@@ -292,7 +283,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const observedImageRequests: { readonly modelId: string; readonly prompt: string; readonly dump: unknown }[] = [];
     let round = 0;
-    const registration = createStubResponsesRegistration({
+    const { response, bodyText } = await withStubResponses({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -320,7 +311,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         observedImageRequests.push({
           modelId: req.model.id,
           prompt: req.payload.prompt,
-          dump: (scope.services as GatewayServices).dump,
+          dump: scope.services.dump,
         });
         return {
           response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
@@ -329,18 +320,14 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
         };
       },
-    });
-
-    const entries = buildTestResponsesEntries([registration]);
-
-    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
       body: {
         model: 'gpt-img',
         stream: false,
         tools: [{ type: 'image_generation', model: 'gpt-image-1' }],
         input: 'Draw a lighthouse',
       },
-    });
+    }));
 
     expect(response.status, bodyText).toBe(200);
     expect(observedImageRequests).toEqual([
@@ -369,7 +356,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     const seenImagePayloads: OpenAIImagesGenerationsPayload[] = [];
     let round = 0;
-    const registration = createStubResponsesRegistration({
+    const { response, bodyText, bg } = await withStubResponses({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -413,18 +400,14 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
         };
       },
-    });
-
-    const entries = buildTestResponsesEntries([registration]);
-
-    const { response, bodyText, bg } = await invokeHttpEntry(entries.generate, env, {
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
       body: {
         model: 'gpt-img-partials',
         stream: true,
         tools: [{ type: 'image_generation', model: 'gpt-image-stream', partial_images: 2 }],
         input: 'Draw a glowing prism',
       },
-    });
+    }));
     await Promise.allSettled(bg);
 
     expect(response.status, bodyText).toBe(200);
@@ -471,7 +454,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     let round = 0;
-    const registration = createStubResponsesRegistration({
+    const { response, bodyText } = await withStubResponses({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -490,13 +473,9 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         }
         throw new Error('round 2 upstream panic boom');
       },
-    });
-
-    const entries = buildTestResponsesEntries([registration]);
-
-    const { response, bodyText } = await withMockedTavily(
+    }, async () => await withMockedTavily(
       () => {},
-      async () => await invokeHttpEntry(entries.generate, env, {
+      async () => await invokeHttpEntry(openaiResponsesEntry, env, {
         body: {
           model: 'gpt-panic-r2',
           stream: true,
@@ -504,7 +483,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           input: 'Trigger panic on round 2',
         },
       }),
-    );
+    ));
 
     // Headers already flushed after round 1 emitted response.created; encode-http catches the
     // propagated stream panic cleanly (no uncancelled child call error!) and emits error + response.failed + [DONE].
@@ -563,7 +542,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     let round = 0;
-    const registration = createStubResponsesRegistration({
+    const { response, bodyText } = await withStubResponses({
       onGenerate: async () => {
         round += 1;
         if (round === 1) {
@@ -598,18 +577,14 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
             }),
           }
         : {}),
-    });
-
-    const entries = buildTestResponsesEntries([registration]);
-
-    const { response, bodyText } = await invokeHttpEntry(entries.generate, env, {
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
       body: {
         model: 'gpt-img-err-host',
         stream: false,
         tools: [{ type: 'image_generation', model: scenario.imageModel }],
         input: 'Generate an image',
       },
-    });
+    }));
 
     expect(response.status, bodyText).toBe(200);
     const parsed = JSON.parse(bodyText) as {

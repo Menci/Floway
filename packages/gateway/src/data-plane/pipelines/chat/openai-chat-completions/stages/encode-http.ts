@@ -1,14 +1,15 @@
-import { openaiInternalErrorPayload } from '../../../../shared/internal-error.ts';
 import {
-  encodeOpenAISseFailure,
+  createEncodeDualModeHttpStage,
+  jsonRenderedHttpError,
   type GatewayServices,
+  type StreamCollector,
 } from '../../../common/index.ts';
 import {
-  createEncodeDualModeChatHttpStage,
-  type StreamCollector,
-} from '../../common/index.ts';
-import { renderOpenAIChatCompletionsError } from '../lib/encode-http.ts';
-import { required } from '@floway-dev/pipeline';
+  encodeOpenAISseFailure,
+  openaiInternalErrorPayload,
+  wrapNonJsonApiError,
+} from '../../../common/lib/openai-errors.ts';
+import { err, ok, required } from '@floway-dev/pipeline';
 import {
   doneFrame,
   eventFrame,
@@ -37,44 +38,32 @@ const createOpenAIChatCompletionsCollector = (
   return {
     push: event => {
       dump?.frame(eventFrame(event));
-      if (errorMessage !== null) return { kind: 'continue' };
+      if (errorMessage !== null) return;
       const msg = openaiChatCompletionsErrorPayloadMessage(event);
       if (msg !== null) {
         errorMessage = msg;
-        return { kind: 'continue' };
+        return;
       }
       accumulator.accept(event);
-      return { kind: 'continue' };
     },
     finish: () => {
       if (errorMessage !== null) {
         const cause = new Error(`Upstream OpenAI Chat Completions SSE error: ${errorMessage}`);
         dump?.failed(cause);
-        return {
-          kind: 'error',
-          error: renderOpenAIChatCompletionsError({
-            kind: 'protocol',
-            head: { status: 502, headers: [] },
-            error: openaiInternalErrorPayload(cause),
-          }),
-        };
+        return err(jsonRenderedHttpError(502, openaiInternalErrorPayload(cause)));
       }
-      return { kind: 'done', value: accumulator.result() };
+      return ok(accumulator.result());
     },
   };
 };
 
-export const encodeOpenAIChatCompletionsHttpStage = createEncodeDualModeChatHttpStage('openaiChatCompletions', {
+export const encodeOpenAIChatCompletionsHttpStage = createEncodeDualModeHttpStage('openaiChatCompletions', {
   name: 'gateway:openai-chat-completions:encode-http',
   needs: { includeUsage: required<boolean>() },
   consumes: ['includeUsage'],
-  renderError: renderOpenAIChatCompletionsError,
+  wrapNonJson: wrapNonJsonApiError,
   createCollector: (_head, dump) => createOpenAIChatCompletionsCollector(dump),
-  renderStreamError: cause => renderOpenAIChatCompletionsError({
-    kind: 'protocol',
-    head: { status: 502, headers: [] },
-    error: openaiInternalErrorPayload(cause),
-  }),
+  renderStreamError: cause => jsonRenderedHttpError(502, openaiInternalErrorPayload(cause)),
   createSseHandlers: ({ includeUsage }) => {
     let sawErrorEvent = false;
     return {

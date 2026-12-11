@@ -1,8 +1,6 @@
 import { translateUpstreamError } from './translate.ts';
-import {
-  protocolError,
-  type UpstreamTranslationMeta,
-} from '../../../common/index.ts';
+import { protocolError } from '../../../common/index.ts';
+import type { UpstreamTranslationMeta } from '../target.ts';
 import type { Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesCountTokensResultEx } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentCountTokensResult } from '@floway-dev/protocols/gemini-generate-content';

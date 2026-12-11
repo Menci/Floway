@@ -9,7 +9,7 @@ import { loadModels } from './load.ts';
 import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
 import { isPiUserAgent, toPiCatalog } from './pi-catalog.ts';
 import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
-import { getRepo } from '../../repo/index.ts';
+import { gatewayRuntimeBindingsFromContext } from '../../runtime/bindings.ts';
 import { isCodexUserAgent } from '../codex/catalog.ts';
 import { loadCodexCatalog } from '../codex/models.ts';
 import { toInternalDebugError } from '../shared/internal-error.ts';
@@ -123,12 +123,13 @@ export const serveModels = async (c: AuthedContext): Promise<Response> => {
     if (!providerResult.success) return Response.json({ error: { type: 'invalid_request_error', message: 'Invalid provider identifier' } }, { status: 400 });
     const provider = providerResult.data;
     const upstreamIds = effectiveUpstreamIdsFromContext(c);
+    const { repo } = gatewayRuntimeBindingsFromContext(c);
 
     if (isCodexUserAgent(userAgent)) {
-      return Response.json(await loadCodexCatalog(userFromContext(c), userAgent, upstreamIds));
+      return Response.json(await loadCodexCatalog(userFromContext(c), userAgent, upstreamIds, repo));
     }
 
-    const publicCatalog = await loadModels(userFromContext(c), upstreamIds, getRepo().modelAliases);
+    const publicCatalog = await loadModels(userFromContext(c), upstreamIds, repo);
     if (isPiUserAgent(userAgent)) {
       const endpoint = new URL(c.req.url);
       endpoint.search = '';

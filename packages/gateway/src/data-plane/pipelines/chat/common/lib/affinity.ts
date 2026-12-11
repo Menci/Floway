@@ -22,7 +22,7 @@ import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
 
 export type { OpaqueBlobCompatibilityIdentity } from '@floway-dev/protocols/common';
 
-export interface AffinityTarget {
+interface AffinityTarget {
   readonly upstreamId: string;
   readonly modelId: string;
   readonly rules?: AliasRules;
@@ -54,7 +54,7 @@ interface AffinityDataV2 {
 
 type AffinityData = AffinityDataV1 | AffinityDataV2;
 
-export type LegacyAffinityIdentityResolver = (
+type LegacyAffinityIdentityResolver = (
   affinity: AffinityTarget,
 ) => Promise<OpaqueBlobCompatibilityIdentity | undefined>;
 
@@ -66,12 +66,12 @@ export type DecodedAffinityBlob =
     readonly opaqueBlobCompatibilityIdentity: OpaqueBlobCompatibilityIdentity;
   } & AffinityData);
 
-export interface AffinityCandidateAnalysis {
+interface AffinityCandidateAnalysis {
   readonly requiredTargets: readonly AffinityIdentity[];
   readonly evaluateCandidate: (candidate: GatewayModelCandidate) => CandidateAffinityRanking;
 }
 
-export type CandidateAffinityRanking =
+type CandidateAffinityRanking =
   | { readonly kind: 'rejected' }
   | {
     readonly kind: 'accepted';
@@ -84,18 +84,9 @@ export interface AffinityUnwrapResult<TPayload> {
   readonly analysis: AffinityCandidateAnalysis;
 }
 
-export interface AffinitySelectionFailure {
-  readonly kind: 'routing-unavailable';
-  readonly message: string;
-}
-
 export type OptionalAffinityBlobProjection =
   | { readonly kind: 'preserve'; readonly value: string; readonly preferred: boolean }
   | { readonly kind: 'remove'; readonly incompatible: boolean; readonly degrades: boolean; readonly preferred: boolean };
-
-export type RequiredAffinityBlobProjection =
-  | OptionalAffinityBlobProjection
-  | { readonly kind: 'reject'; readonly requiredTarget: AffinityIdentity };
 
 export type OpaqueBlobIngressAction =
   | { readonly kind: 'preserve'; readonly value: string }
@@ -367,11 +358,11 @@ export const targetCompatibilityIdentity = (
 export const affinityIdentity = (
   upstream: UpstreamSnapshot,
   model: UpstreamModel,
-  aliasRules?: AliasRules,
+  rules?: AliasRules,
 ): AffinityIdentity => ({
   upstreamId: upstream.id,
   modelId: model.id,
-  ...(aliasRules !== undefined ? { rules: aliasRules } : {}),
+  ...(rules !== undefined ? { rules } : {}),
   opaqueBlobCompatibilityIdentity: targetCompatibilityIdentity(upstream, model),
 });
 
@@ -441,7 +432,7 @@ export const incompatibleReasoningParts = <Part>(
 export const projectRequiredAffinityBlob = (
   decoded: DecodedAffinityBlob,
   candidate: GatewayModelCandidate,
-): RequiredAffinityBlobProjection => {
+): OptionalAffinityBlobProjection | { readonly kind: 'reject'; readonly requiredTarget: AffinityIdentity } => {
   if (decoded.kind === 'foreign') return { kind: 'preserve', value: decoded.value, preferred: true };
   const target: AffinityIdentity = {
     ...decoded.affinity,
@@ -494,7 +485,7 @@ export const defineAffinityAnalysis = (
 export const selectAffinityCandidates = (
   candidates: readonly GatewayModelCandidate[],
   affinity: AffinityCandidateAnalysis,
-): readonly GatewayModelCandidate[] | AffinitySelectionFailure => {
+): readonly GatewayModelCandidate[] | { readonly kind: 'routing-unavailable'; readonly message: string } => {
   if (affinity.requiredTargets.length > 1) {
     return {
       kind: 'routing-unavailable',

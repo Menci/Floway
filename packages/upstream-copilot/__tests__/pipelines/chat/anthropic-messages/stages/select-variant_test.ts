@@ -5,11 +5,11 @@ import {
   copilotAnthropicMessagesCountTokensSelectVariantStage,
   copilotAnthropicMessagesSelectVariantStage,
 } from '../../../../../src/pipelines/chat/anthropic-messages/stages/select-variant.ts';
+import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamModel,
-  stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
@@ -63,7 +63,7 @@ describe('Copilot Anthropic Messages select-variant stages', () => {
         payload: { max_tokens: 16, messages: [], speed: 'fast' },
         anthropicBeta: [],
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
     expect(messagesDownstreamModelId).toBe('claude-opus-4.7-fast');
 
@@ -94,7 +94,7 @@ describe('Copilot Anthropic Messages select-variant stages', () => {
         payload: { max_tokens: 16, messages: [] },
         anthropicBeta: [CONTEXT_1M_BETA],
       },
-      stubUpstreamServices(),
+      stubCopilotServices(),
     );
     expect(countDownstreamModelId).toBe('claude-opus-4.7-1m');
   });

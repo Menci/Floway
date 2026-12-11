@@ -3,12 +3,8 @@ import type { UpstreamModel } from '../../model.ts';
 import type { UpstreamSnapshot } from '../../record.ts';
 import {
   PROTOCOL_OPS,
-  protocolOpRequestNeeds,
-  protocolOpTargetNeeds,
   type ProtocolOp,
   type ProtocolOpMap,
-  type ProtocolOpRequestNeeds,
-  type ProtocolOpTargetNeeds,
 } from '../ops.ts';
 import {
   defineStep,
@@ -17,6 +13,7 @@ import {
   type HttpHeaders,
   type OptionalSlot,
   type PickTypedSpec,
+  type RequiredSlot,
   type TypedKeySpec,
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
@@ -29,7 +26,7 @@ export type BuildHttpRequestInput<
   readonly model: UpstreamModel;
   readonly payload: ProtocolOpMap[Op]['request']['payload'];
   readonly headers: HttpHeaders;
-} & Readonly<PickTypedSpec<ProtocolOpTargetNeeds<Op>>> & PickTypedSpec<ExtraNeeds>;
+} & PickTypedSpec<ExtraNeeds>;
 
 export interface BuildHttpRequestStageOptions<
   Op extends ProtocolOp,
@@ -42,7 +39,10 @@ export interface BuildHttpRequestStageOptions<
   readonly build: (input: BuildHttpRequestInput<Op, ExtraNeeds>) => OutboundHttpRequest;
 }
 
-type BuildHttpRequestBaseNeeds<Op extends ProtocolOp> = ProtocolOpRequestNeeds<Op> & {
+type BuildHttpRequestBaseNeeds<Op extends ProtocolOp> = {
+  readonly upstream: RequiredSlot<UpstreamSnapshot>;
+  readonly model: RequiredSlot<UpstreamModel>;
+  readonly payload: RequiredSlot<ProtocolOpMap[Op]['request']['payload']>;
   readonly 'outbound.http.headers': OptionalSlot<HttpHeaders>;
 };
 
@@ -61,14 +61,12 @@ export const createBuildHttpRequestStage = <
   options: BuildHttpRequestStageOptions<Op, ExtraNeeds, ExtraConsumes>,
 ) => {
   const stageName = options.name ?? `upstream:${PROTOCOL_OPS[op].slug}:build-http-request`;
-  const targetNeeds = protocolOpTargetNeeds(op);
-  const forwardedNeedKeys = [
-    ...Object.keys(targetNeeds),
-    ...(options.needs === undefined ? [] : Object.keys(options.needs)),
-  ];
+  const extraNeedKeys = options.needs === undefined ? [] : Object.keys(options.needs);
   const consumes = (options.consumes ?? []) as ExtraConsumes;
   const baseNeeds: BuildHttpRequestBaseNeeds<Op> = {
-    ...protocolOpRequestNeeds(op),
+    upstream: required<UpstreamSnapshot>(),
+    model: required<UpstreamModel>(),
+    payload: required<ProtocolOpMap[Op]['request']['payload']>(),
     'outbound.http.headers': optional<HttpHeaders>(),
   };
   const needs = (options.needs === undefined
@@ -95,7 +93,7 @@ export const createBuildHttpRequestStage = <
         payload: reqRecord.payload,
         headers: (reqRecord['outbound.http.headers'] as HttpHeaders | undefined) ?? [],
       };
-      for (const key of forwardedNeedKeys) {
+      for (const key of extraNeedKeys) {
         if (Object.hasOwn(reqRecord, key)) {
           inputRecord[key] = reqRecord[key];
         }
