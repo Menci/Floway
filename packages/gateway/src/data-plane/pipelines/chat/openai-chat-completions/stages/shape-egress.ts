@@ -5,6 +5,7 @@ import {
   normalizeVendorMistralOutbound,
   normalizeVendorQwenOutbound,
   rewriteDeepSeekInboundDeltas,
+  shapeOpenAIChatCompletionsEgressPayload,
 } from '../lib/shape.ts';
 import {
   carryResources,
@@ -51,7 +52,8 @@ export const shapeOpenAIChatCompletionsEgressStage = defineStep({
   },
   execute: async (req, scope) => {
     const flags = req.model.enabledFlags;
-    let payload = applyOpenAIChatRoleCompatibility(req.payload, flags);
+    let payload = shapeOpenAIChatCompletionsEgressPayload(req.payload, flags);
+    payload = applyOpenAIChatRoleCompatibility(payload, flags);
     if (req.aliasRules !== undefined) {
       payload = applyRulesToOpenAIChatCompletions(payload, req.aliasRules);
     }

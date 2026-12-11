@@ -1,15 +1,15 @@
 import type { GatewayServices } from '../../../../common/index.ts';
 import {
+  chatTargetPicker,
   chatTranslatedResponseEdge,
   reshapeTranslatedCountTokens,
   SidecarDomain,
 } from '../../../common/index.ts';
-import { anthropicMessagesCountTokensTarget } from '../../lib/count-tokens.ts';
 import {
   anthropicMessagesErrorBody,
   anthropicMessagesInputError,
 } from '../../lib/encode-http.ts';
-import { shapeAnthropicMessagesSharedPayload } from '../../lib/shape.ts';
+import { stripBillingAttributionFromPayload } from '../../lib/shape.ts';
 import {
   buildWebSearchInvalidRequestError,
   prepareAnthropicMessagesWebSearchShimRequest,
@@ -32,6 +32,11 @@ import type {
   ProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+export const anthropicMessagesCountTokensTarget = chatTargetPicker([
+  'anthropicMessages',
+  'geminiGenerateContent',
+]);
 
 export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
   name: 'gateway:anthropic-messages-count-tokens:route-target',
@@ -76,18 +81,18 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
       }
     }
 
-    const shaped = shapeAnthropicMessagesSharedPayload(payload, req.anthropicBeta, req.model.enabledFlags);
+    const stripped = stripBillingAttributionFromPayload(payload, req.anthropicBeta, req.model.enabledFlags);
 
     if (targetApi === 'anthropicMessages') {
       return await scope.to.self({
         ...req,
-        payload: shaped.payload,
-        anthropicBeta: shaped.anthropicBeta,
+        payload: stripped.payload,
+        anthropicBeta: stripped.anthropicBeta,
       });
     }
 
     const trip = await routeAnthropicMessagesViaGeminiGenerateContent(
-      { ...shaped.payload, stream: true },
+      { ...stripped.payload, stream: true },
       {
         sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
         fallbackModel: req.model.id,

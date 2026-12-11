@@ -421,7 +421,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
 
-    const turn1 = await runHttpEntry(entries.generate, env.services, {
+    const turn1 = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'turn 1' }] }] }),
     });
@@ -435,7 +435,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     dialed.length = 0;
     vi.useFakeTimers();
     try {
-      const turn2Promise = runHttpEntry(entries.generate, env.services, {
+      const turn2Promise = runHttpEntry(entries.action, env.services, {
         url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
         body: jsonBody({
           contents: [
@@ -494,7 +494,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const rpcErrorEntries = withUpstreamRegistrations([rpcErrorRegistration], () => createGeminiGenerateContentEntries());
 
-    const errRes = await runHttpEntry(rpcErrorEntries.generate, env.services, {
+    const errRes = await runHttpEntry(rpcErrorEntries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     });
@@ -519,7 +519,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     });
 
     const entries = withUpstreamRegistrations([streamRegistration], () => createGeminiGenerateContentEntries());
-    const truncRes = await runHttpEntry(entries.generate, env.services, {
+    const truncRes = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     });
@@ -528,7 +528,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     mode = 'panic';
     const logs: LogEntry[] = [];
-    const panicRes = await runHttpEntry(entries.generate, env.services, {
+    const panicRes = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     }, { logs });
@@ -600,7 +600,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
 
-    const res = await runHttpEntry(entries.generate, env.services, {
+    const res = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     });
@@ -629,7 +629,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
 
-    const res = await runHttpEntry(entries.countTokens, env.services, {
+    const res = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/claude-for-gem:countTokens',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'count via anthropic' }] }] }),
     });

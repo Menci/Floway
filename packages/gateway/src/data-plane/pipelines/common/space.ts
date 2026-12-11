@@ -92,8 +92,7 @@ export type GatewayCoreOutput<Op extends ProtocolOp> =
 // Unified gateway infrastructure vocabulary: inbound HTTP boundaries,
 // streaming delivery intent, candidate routing, failover attempt state,
 // outbound HTTP head/timing, metering entries, and `GatewayServices`.
-// Key presence for each pipeline (HTTP entry, sub-request, shared peer body,
-// or egress arm) is governed by `compose({ request, response })` and verified
+// Key presence for each pipeline (HTTP entry, sub-request, shared egress) is governed by `compose({ request, response })` and verified
 // by `compile()`. Additional Space tokens composed alongside `gatewaySpace`
 // and `protocolOpSpaces[op]` are reserved strictly for protocol-private keys.
 export const gatewaySpace: Space<GatewayRequest, GatewayResponse, GatewayServices> =

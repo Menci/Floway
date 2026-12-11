@@ -24,10 +24,9 @@ import type {
 } from '@floway-dev/upstream';
 
 // Lowers `type: "custom"` tool declarations, selectors, and history onto
-// single-string `{ input: string }` `function` tools across the hosted-tools
-// loop for native OpenAI Responses targets with
-// `openai-responses-custom-tool-shim` enabled, then restores native
-// `custom_tool_call` stream events and echoed declarations on egress.
+// single-string `{ input: string }` `function` tools on egress for native
+// OpenAI Responses targets with `openai-responses-custom-tool-shim` enabled,
+// then restores native `custom_tool_call` stream events and echoed declarations.
 export const shimOpenAIResponsesCustomToolStage = defineStep({
   name: 'gateway:openai-responses:shim-custom-tool',
   request: {

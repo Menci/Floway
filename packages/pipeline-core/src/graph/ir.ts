@@ -64,7 +64,13 @@ export interface BoundBranchInternal extends BranchInternal {
   readonly targets: Readonly<Record<string, RawTargetRef>>;
 }
 
-export type TailInternal = TerminalInternal | BoundBranchInternal;
+interface PipelineTailInternal {
+  readonly kind: 'pipeline';
+  readonly name: string;
+  readonly target: PipelineInternal;
+}
+
+export type TailInternal = TerminalInternal | BoundBranchInternal | PipelineTailInternal;
 
 export interface PipelineInternal {
   readonly name: string;

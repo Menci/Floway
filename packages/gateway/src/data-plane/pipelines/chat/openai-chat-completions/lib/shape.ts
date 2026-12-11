@@ -19,7 +19,7 @@ export const openaiChatCompletionsTarget = chatTargetPicker([
   'geminiGenerateContent',
 ]);
 
-// ── Body request shaping (shared by native and translated requests) ───────────
+// ── Egress request shaping (shared by native and translated requests) ─────────
 
 const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx): boolean => {
   const toolChoice = payload.tool_choice;
@@ -28,7 +28,7 @@ const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx): boolean =
   return true;
 };
 
-export const shapeOpenAIChatCompletionsBodyPayload = (
+export const shapeOpenAIChatCompletionsEgressPayload = (
   sourcePayload: OpenAIChatCompletionsPayloadEx,
   flags: readonly FlagId[],
 ): OpenAIChatCompletionsPayloadEx => {

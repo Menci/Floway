@@ -13,8 +13,7 @@ import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAIChatCompletionsHttpStage } from './stages/encode-http.ts';
 import { normalizeOpenAIChatCompletionsUsageStage } from './stages/normalize-usage.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
-import { routeOpenAIChatCompletionsBodyStage } from './stages/route-body.ts';
-import { shapeOpenAIChatCompletionsBodyStage } from './stages/shape-body.ts';
+import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
 import { shapeOpenAIChatCompletionsEgressStage } from './stages/shape-egress.ts';
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
@@ -27,25 +26,24 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  CHAT_BODY_REQUEST,
+  CHAT_EGRESS_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isOpenAIChatCompletionsFirstOutputToken,
-  type ChatBodyPipeline,
-  type ChatPeerBodies,
+  type ChatEgressPipelines,
 } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-export const assembleOpenAIChatCompletions = (peerBodies: ChatPeerBodies) => {
+export const createOpenAIChatCompletionsEgress = () =>
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
   // `decodeOpenAIChatCompletionsStream`.
-  const egress = compose({
+  compose({
     name: 'gateway:openai-chat-completions:egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
-    request: CHAT_BODY_REQUEST,
+    request: CHAT_EGRESS_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('openaiChatCompletions', {
@@ -60,25 +58,8 @@ export const assembleOpenAIChatCompletions = (peerBodies: ChatPeerBodies) => {
     ],
   });
 
-  const bodyStages = [
-    shapeOpenAIChatCompletionsBodyStage,
-    routeOpenAIChatCompletionsBodyStage.to({
-      self: egress,
-      anthropicMessages: peerBodies.anthropicMessages,
-      openaiResponses: peerBodies.openaiResponses,
-      geminiGenerateContent: peerBodies.geminiGenerateContent,
-    }),
-  ] as const;
-
-  const body: ChatBodyPipeline<'openaiChatCompletions'> = compose({
-    name: 'gateway:openai-chat-completions:body',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
-    request: CHAT_BODY_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: bodyStages,
-  });
-
-  const generate = compose({
+export const buildOpenAIChatCompletionsEntries = (egresses: ChatEgressPipelines) => ({
+  generate: compile(compose({
     name: 'gateway:openai-chat-completions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
     request: INBOUND_HTTP_REQUEST,
@@ -101,15 +82,13 @@ export const assembleOpenAIChatCompletions = (peerBodies: ChatPeerBodies) => {
         project: projectOpenAIChatCompletionsAffinityIngress,
       }),
       stampOpenAIChatCompletionsAffinityEgressStage,
-      ...bodyStages,
+      routeOpenAIChatCompletionsTargetStage.to({
+        self: egresses.openaiChatCompletions,
+        anthropicMessages: egresses.anthropicMessages,
+        openaiResponses: egresses.openaiResponses,
+        geminiGenerateContent: egresses.geminiGenerateContent,
+      }),
     ],
-  });
-
-  return {
-    body,
-    compileEntries: () => ({
-      generate: compile(generate),
-      panicResponse: openaiChatCompletionsPanicResponse,
-    }),
-  };
-};
+  })),
+  panicResponse: openaiChatCompletionsPanicResponse,
+});

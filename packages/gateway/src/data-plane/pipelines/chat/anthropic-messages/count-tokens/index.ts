@@ -1,5 +1,8 @@
 import { parseAnthropicMessagesCountTokensHttpStage } from './stages/parse-http.ts';
-import { routeAnthropicMessagesCountTokensTargetStage } from './stages/route-target.ts';
+import {
+  anthropicMessagesCountTokensTarget,
+  routeAnthropicMessagesCountTokensTargetStage,
+} from './stages/route-target.ts';
 import {
   createDispatchUpstreamStage,
   createEncodeJsonHttpStage,
@@ -11,17 +14,15 @@ import {
   runFailoverStage,
 } from '../../../common/index.ts';
 import {
-  CHAT_ANTHROPIC_BODY_REQUEST,
-  CHAT_BODY_REQUEST,
+  CHAT_ANTHROPIC_EGRESS_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
+  type ChatCountTokensEgressPipelines,
 } from '../../common/index.ts';
-import { shapeGeminiGenerateContentEgressStage } from '../../gemini-generate-content/stages/shape-egress.ts';
 import {
   projectAnthropicMessagesAffinityIngress,
   unwrapAnthropicMessagesAffinity,
 } from '../lib/affinity.ts';
-import { anthropicMessagesCountTokensTarget } from '../lib/count-tokens.ts';
 import {
   anthropicMessagesMissingModelError,
   anthropicMessagesRoutingUnavailableError,
@@ -37,11 +38,11 @@ const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
 });
 
-export const createAnthropicMessagesCountTokensEntry = () => {
-  const nativeEgress = compose({
-    name: 'gateway:anthropic-messages-count-tokens:native-egress',
+export const createAnthropicMessagesCountTokensEgress = () =>
+  compose({
+    name: 'gateway:anthropic-messages-count-tokens:egress',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
-    request: CHAT_ANTHROPIC_BODY_REQUEST,
+    request: CHAT_ANTHROPIC_EGRESS_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessagesCountTokens', {
@@ -52,21 +53,10 @@ export const createAnthropicMessagesCountTokensEntry = () => {
     ],
   });
 
-  const translatedGeminiEgress = compose({
-    name: 'gateway:anthropic-messages-count-tokens:translated-gemini-egress',
-    spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
-    request: CHAT_BODY_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      createRecordMeteringStage('geminiGenerateContentCountTokens', {
-        operation: 'chat',
-      }),
-      shapeGeminiGenerateContentEgressStage,
-      createDispatchUpstreamStage('geminiGenerateContentCountTokens'),
-    ],
-  });
-
-  return compile(compose({
+export const createAnthropicMessagesCountTokensEntry = (
+  countTokensEgresses: ChatCountTokensEgressPipelines,
+) =>
+  compile(compose({
     name: 'gateway:anthropic-messages-count-tokens',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
     request: INBOUND_HTTP_REQUEST,
@@ -89,9 +79,8 @@ export const createAnthropicMessagesCountTokensEntry = () => {
         project: projectAnthropicMessagesAffinityIngress,
       }),
       routeAnthropicMessagesCountTokensTargetStage.to({
-        self: nativeEgress,
-        geminiGenerateContent: translatedGeminiEgress,
+        self: countTokensEgresses.anthropicMessages,
+        geminiGenerateContent: countTokensEgresses.geminiGenerateContent,
       }),
     ],
   }));
-};

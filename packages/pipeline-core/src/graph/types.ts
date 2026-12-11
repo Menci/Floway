@@ -5,6 +5,7 @@ import type {
   PassthroughRequest,
   PassthroughResponse,
   PickTypedSpec,
+  Pipeline,
   PipelineTarget,
   RequiredTypedKeys,
   Simplify,
@@ -169,6 +170,24 @@ export type SpaceTail<Req, Res, S> = Tail<
   keyof Res & string,
   S
 >;
+
+// Validates either a regular `Tail` stage (terminal or bound branch) or a
+// composed `Pipeline` used directly as an unconditional tail continuation.
+// Every key in the sub-pipeline's `request` and `response` (required or
+// optional) must exist in the enclosing composed Space dictionary with
+// `KeySlice`-compatible value types and a compatible service contract.
+export type SpaceComposeTail<Req, Res, S, Candidate> =
+  [Candidate] extends [Pipeline<infer SubReq, infer SubRes, any>]
+    ? (Exclude<keyof SubReq & string, keyof Req & string> extends never
+        ? (Exclude<keyof SubRes & string, keyof Res & string> extends never
+            ? ([KeySlice<Req>] extends [KeySlice<SubReq>]
+                ? ([KeySlice<SubRes>] extends [KeySlice<Res>]
+                    ? Pipeline<never, unknown, S>
+                    : never)
+                : never)
+            : never)
+        : never)
+    : SpaceTail<Req, Res, S>;
 
 export type SpaceBranch<Req, Res, S> =
   | StaticBranch<KeySlice<Req>, keyof Req & string, KeySlice<Res>, keyof Res & string, S, any>

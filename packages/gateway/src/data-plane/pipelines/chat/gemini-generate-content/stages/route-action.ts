@@ -17,30 +17,56 @@ export const routeGeminiGenerateContentActionStage = defineBranch({
   services: service<GatewayServices>(),
   request: {
     'inbound.http.url': required<string>(),
+    'inbound.http.method': required<string>(),
   },
   shortCircuit: {
     'inbound.http.head': required<HttpResponseHead>(),
     'inbound.http.body': required<HttpResponseBody<SseWritableFrame>>(),
   },
   to: {
-    generate: {},
-    countTokens: {},
+    generate: {
+      request: {
+        consumes: ['inbound.http.url', 'inbound.http.method'],
+        provides: {
+          modelId: required<string>(),
+          stream: required<boolean>(),
+        },
+      },
+    },
+    countTokens: {
+      request: {
+        consumes: ['inbound.http.url', 'inbound.http.method'],
+        provides: {
+          modelId: required<string>(),
+        },
+      },
+    },
   },
   execute: async (req, scope) => {
-    const parsed = parseGeminiGenerateContentUrl(req['inbound.http.url']);
+    const {
+      'inbound.http.url': url,
+      'inbound.http.method': _method,
+      ...rest
+    } = req;
+    const parsed = parseGeminiGenerateContentUrl(url);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       const payload = geminiGenerateContentRpcErrorPayload(parsed.status, parsed.message);
       return jsonErrorHttpResponse(payload.error.code, payload);
     }
-    if (parsed.value.action === 'countTokens') {
-      return await scope.to.countTokens(req);
+    const { model, action } = parsed.value;
+    if (action === 'countTokens') {
+      return await scope.to.countTokens({ ...rest, modelId: model });
     }
-    if (parsed.value.action === 'generateContent' || parsed.value.action === 'streamGenerateContent') {
-      return await scope.to.generate(req);
+    if (action === 'generateContent' || action === 'streamGenerateContent') {
+      return await scope.to.generate({
+        ...rest,
+        modelId: model,
+        stream: action === 'streamGenerateContent',
+      });
     }
     scope.services.dump?.error('gateway');
-    const payload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${parsed.value.action}`);
+    const payload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${action}`);
     return jsonErrorHttpResponse(payload.error.code, payload);
   },
 });

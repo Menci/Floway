@@ -29,8 +29,8 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const routeGeminiGenerateContentBodyStage = defineBranch({
-  name: 'gateway:gemini-generate-content:route-body',
+export const routeGeminiGenerateContentTargetStage = defineBranch({
+  name: 'gateway:gemini-generate-content:route-target',
   services: service<GatewayServices>(),
   request: {
     upstream: required<UpstreamSnapshot>(),

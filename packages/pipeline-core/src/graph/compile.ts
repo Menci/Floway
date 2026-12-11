@@ -146,9 +146,8 @@ const validateLocalPipeline = (current: PipelineInternal): LocalValidationResult
     );
   }
 
-  applyDirectionStep(avail, consumed, current.tail.request, EMPTY_SPEC, EMPTY_CONSUMES, 'request', current.name, current.tail.name, '');
-
   if (current.tail.kind === 'branch') {
+    applyDirectionStep(avail, consumed, current.tail.request, EMPTY_SPEC, EMPTY_CONSUMES, 'request', current.name, current.tail.name, '');
     const { tail } = current;
     const branchEdges: [string, NormalizedBranchEdge][] = tail.edges.kind === 'named'
       ? [...tail.edges.edges.entries()].map(([k, e]) => [`Pipeline "${current.name}" branch "${tail.name}" (request on edge "${k}")`, e])
@@ -169,7 +168,8 @@ const validateLocalPipeline = (current: PipelineInternal): LocalValidationResult
         `shortCircuit of branch "${tail.name}"`,
       );
     }
-  } else {
+  } else if (current.tail.kind === 'terminal') {
+    applyDirectionStep(avail, consumed, current.tail.request, EMPTY_SPEC, EMPTY_CONSUMES, 'request', current.name, current.tail.name, '');
     validateUpwardArm(
       current.name,
       current.tail.response,
@@ -210,6 +210,31 @@ export const compile = <Req, Res, S>(pipeline: Pipeline<Req, Res, S>): CompiledP
   while (worklist.length > 0) {
     const current = worklist.shift()!;
     const { availAtTail, consumedAtTail } = validateLocalPipeline(current);
+
+    if (current.tail.kind === 'pipeline') {
+      const targetPipeline = current.tail.target;
+      for (const [key, need] of targetPipeline.request) {
+        if (need === 'required' && availAtTail.get(key) !== 'required') {
+          throw new Error(
+            `Pipeline tail "${targetPipeline.name}" in pipeline "${current.name}" requires request key "${key}", but it is ${presenceLabel(availAtTail.get(key))}`,
+          );
+        }
+      }
+      if (!visited.has(targetPipeline)) {
+        visited.add(targetPipeline);
+        worklist.push(targetPipeline);
+      }
+      validateUpwardArm(
+        current.name,
+        targetPipeline.response,
+        new Set(),
+        current.steps,
+        current.steps.length - 1,
+        current.response,
+        `pipeline tail "${targetPipeline.name}"`,
+      );
+      continue;
+    }
 
     if (current.tail.kind !== 'branch') continue;
 

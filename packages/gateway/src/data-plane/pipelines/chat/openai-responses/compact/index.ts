@@ -23,10 +23,10 @@ import {
   usageEntryFromTokenUsage,
 } from '../../../common/index.ts';
 import {
-  CHAT_BODY_REQUEST,
+  CHAT_EGRESS_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
-  type ChatBodyPipeline,
+  type ChatEgressPipelines,
 } from '../../common/index.ts';
 import {
   projectOpenAIResponsesAffinityIngress,
@@ -47,17 +47,16 @@ import { normalizeOpenAIResponsesEmptyToolsToolChoiceStage } from '../stages/nor
 import { normalizeOpenAIResponsesVendorDeepSeekStage } from '../stages/normalize-vendor-deepseek.ts';
 import { normalizeOpenAIResponsesVendorQwenStage } from '../stages/normalize-vendor-qwen.ts';
 import { nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage } from '../stages/null-unresolved-function-call-namespace.ts';
+import { routeOpenAIResponsesTargetStage } from '../stages/route-target.ts';
 import { stripOpenAIResponsesPromptCacheKeyStage } from '../stages/strip-prompt-cache-key.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compile, compose } from '@floway-dev/pipeline';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-export const createOpenAIResponsesCompactPipeline = (
-  generateBody: ChatBodyPipeline<'openaiResponses'>,
-) => {
+export const createOpenAIResponsesCompactEntry = (egresses: ChatEgressPipelines) => {
   const nativeEgress = compose({
     name: 'gateway:openai-responses-compact:native-egress',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
-    request: CHAT_BODY_REQUEST,
+    request: CHAT_EGRESS_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       shimOpenAIResponsesCompactCollaborationStage,
@@ -88,7 +87,23 @@ export const createOpenAIResponsesCompactPipeline = (
     ],
   });
 
-  return compose({
+  const generateFallback = compose({
+    name: 'gateway:openai-responses-compact:generate-fallback',
+    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
+    request: CHAT_EGRESS_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      normalizeOpenAIResponsesAssistantInputStage,
+      routeOpenAIResponsesTargetStage.to({
+        self: egresses.openaiResponses,
+        anthropicMessages: egresses.anthropicMessages,
+        geminiGenerateContent: egresses.geminiGenerateContent,
+        openaiChatCompletions: egresses.openaiChatCompletions,
+      }),
+    ],
+  });
+
+  return compile(compose({
     name: 'gateway:openai-responses-compact',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
     request: INBOUND_HTTP_REQUEST,
@@ -115,8 +130,8 @@ export const createOpenAIResponsesCompactPipeline = (
       stampOpenAIResponsesCompactAffinityEgressStage,
       routeOpenAIResponsesCompactTargetStage.to({
         native: nativeEgress,
-        generate: generateBody,
+        generate: generateFallback,
       }),
     ],
-  });
+  }));
 };

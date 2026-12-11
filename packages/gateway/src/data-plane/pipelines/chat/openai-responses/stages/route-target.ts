@@ -27,8 +27,8 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const routeOpenAIResponsesBodyStage = defineBranch({
-  name: 'gateway:openai-responses:route-body',
+export const routeOpenAIResponsesTargetStage = defineBranch({
+  name: 'gateway:openai-responses:route-target',
   services: service<GatewayServices>(),
   request: {
     upstream: required<UpstreamSnapshot>(),

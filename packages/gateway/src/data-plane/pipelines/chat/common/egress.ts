@@ -17,7 +17,7 @@ import {
 
 export type { ChatTargetApi };
 
-export const CHAT_BODY_REQUEST = {
+export const CHAT_EGRESS_REQUEST = {
   'inbound.http.headers': required,
   upstream: required,
   model: required,
@@ -25,8 +25,8 @@ export const CHAT_BODY_REQUEST = {
   payload: required,
 } as const;
 
-export const CHAT_ANTHROPIC_BODY_REQUEST = {
-  ...CHAT_BODY_REQUEST,
+export const CHAT_ANTHROPIC_EGRESS_REQUEST = {
+  ...CHAT_EGRESS_REQUEST,
   anthropicBeta: required,
 } as const;
 
@@ -38,20 +38,30 @@ export const chatTranslatedResponseEdge = <
   provides: operationResponseSlots<SourceOp>(),
 });
 
-export type ChatBodyRequest<Op extends ChatTargetApi> =
+type ChatEgressOp =
+  | ChatTargetApi
+  | 'anthropicMessagesCountTokens'
+  | 'geminiGenerateContentCountTokens';
+
+type ChatEgressRequest<Op extends ChatEgressOp> =
   Pick<GatewayRequest, 'inbound.http.headers' | 'upstream' | 'model'>
   & { aliasRules?: GatewayRequest['aliasRules'] }
   & ProtocolOpMap[Op]['request'];
 
-export type ChatBodyPipeline<Op extends ChatTargetApi> = Pipeline<
-  ChatBodyRequest<Op>,
+export type ChatEgressPipeline<Op extends ChatEgressOp> = Pipeline<
+  ChatEgressRequest<Op>,
   OperationResponse<Op>,
   GatewayServices
 >;
 
-export interface ChatPeerBodies {
-  readonly anthropicMessages: () => ChatBodyPipeline<'anthropicMessages'>;
-  readonly geminiGenerateContent: () => ChatBodyPipeline<'geminiGenerateContent'>;
-  readonly openaiChatCompletions: () => ChatBodyPipeline<'openaiChatCompletions'>;
-  readonly openaiResponses: () => ChatBodyPipeline<'openaiResponses'>;
+export interface ChatEgressPipelines {
+  readonly anthropicMessages: ChatEgressPipeline<'anthropicMessages'>;
+  readonly geminiGenerateContent: ChatEgressPipeline<'geminiGenerateContent'>;
+  readonly openaiChatCompletions: ChatEgressPipeline<'openaiChatCompletions'>;
+  readonly openaiResponses: ChatEgressPipeline<'openaiResponses'>;
+}
+
+export interface ChatCountTokensEgressPipelines {
+  readonly anthropicMessages: ChatEgressPipeline<'anthropicMessagesCountTokens'>;
+  readonly geminiGenerateContent: ChatEgressPipeline<'geminiGenerateContentCountTokens'>;
 }

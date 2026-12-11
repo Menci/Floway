@@ -422,7 +422,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     )).toThrow(RangeError);
   });
 
-  it('translates Responses requests through peerBodies.openaiChatCompletions when target lacks native Responses', async () => {
+  it('translates Responses requests through egresses.openaiChatCompletions when target lacks native Responses', async () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo, {
       model: {

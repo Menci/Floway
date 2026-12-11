@@ -148,16 +148,3 @@ export const applyAnthropicRoleCompatibility = (
         : message),
   };
 };
-
-export const shapeAnthropicMessagesSharedPayload = (
-  payload: AnthropicMessagesPayloadEx,
-  anthropicBeta: readonly string[],
-  flags: readonly FlagId[],
-) => {
-  const stripped = stripBillingAttributionFromPayload(payload, anthropicBeta, flags);
-  const withoutReasoning = disableReasoningOnForcedToolChoice(stripped.payload, flags);
-  const normalizedTools = normalizeEmptyToolsToolChoice(withoutReasoning, flags);
-  return normalizedTools === stripped.payload
-    ? stripped
-    : { payload: normalizedTools, anthropicBeta: stripped.anthropicBeta };
-};

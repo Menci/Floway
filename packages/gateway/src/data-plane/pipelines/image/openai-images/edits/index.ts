@@ -19,37 +19,38 @@ import { compile, compose } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-const createEditsDispatchStages = () => [
-  createResolveCandidatesStage({
-    kind: 'image',
-    supports: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
-    missingModelError: modelId =>
-      localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
-    unsupportedModelError: modelId =>
-      localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`, { code: 'model_not_supported' }),
-  }),
-  runFailoverStage,
-  createRecordMeteringStage('openaiImagesEdits', {
-    operation: 'image_edit',
-    isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-    usage: {
-      extractFromResult: (result, ctx) => [
-        usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
-      ],
-      createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
-    },
-  }),
-  createDispatchUpstreamStage('openaiImagesEdits'),
-] as const;
-
-export const createOpenAIImagesEditsSubRequestEntry = () =>
-  compile(compose({
-    name: 'gateway:openai-images-edits:sub-request',
+const createOpenAIImagesEditsCore = () =>
+  compose({
+    name: 'gateway:openai-images-edits:core',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
-    stages: createEditsDispatchStages(),
-  }));
+    stages: [
+      createResolveCandidatesStage({
+        kind: 'image',
+        supports: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
+        missingModelError: modelId =>
+          localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
+        unsupportedModelError: modelId =>
+          localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`, { code: 'model_not_supported' }),
+      }),
+      runFailoverStage,
+      createRecordMeteringStage('openaiImagesEdits', {
+        operation: 'image_edit',
+        isInBandError: item => isOpenAIImagesErrorEvent(item.event),
+        usage: {
+          extractFromResult: (result, ctx) => [
+            usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
+          ],
+          createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
+        },
+      }),
+      createDispatchUpstreamStage('openaiImagesEdits'),
+    ],
+  });
+
+export const createOpenAIImagesEditsSubRequestEntry = () =>
+  compile(createOpenAIImagesEditsCore());
 
 export const createOpenAIImagesEditsEntry = () =>
   compile(compose({
@@ -60,6 +61,6 @@ export const createOpenAIImagesEditsEntry = () =>
     stages: [
       parseOpenAIImagesEditsHttpStage,
       encodeOpenAIImagesHttpStage,
-      ...createEditsDispatchStages(),
+      createOpenAIImagesEditsCore(),
     ],
   }));

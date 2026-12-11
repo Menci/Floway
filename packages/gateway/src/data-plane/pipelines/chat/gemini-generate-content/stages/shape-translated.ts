@@ -68,8 +68,8 @@ export const suppressThoughtPartsStream = <S>(
     }
   })());
 
-export const shapeGeminiGenerateContentBodyStage = defineStep({
-  name: 'gateway:gemini-generate-content:shape-body',
+export const shapeGeminiGenerateContentTranslatedStage = defineStep({
+  name: 'gateway:gemini-generate-content:shape-translated',
   request: {
     needs: {
       model: required<UpstreamModel>(),

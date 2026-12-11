@@ -46,6 +46,40 @@ interface RunContext {
   readonly services: unknown;
 }
 
+const projectPipelineRequest = (
+  targetPipeline: PipelineInternal,
+  req: Record<string, unknown>,
+): Record<string, unknown> => {
+  // Shallow-project onto the target pipeline's declared request keys so
+  // outer keys cannot leak across a pipeline boundary.
+  const projected: Record<string, unknown> = {};
+  for (const key of targetPipeline.request.keys()) {
+    if (Object.hasOwn(req, key)) projected[key] = req[key];
+  }
+  return projected;
+};
+
+const resolvePipelineEntry = (
+  pipeline: PipelineInternal,
+  stageIndex: number,
+  req: Record<string, unknown>,
+  projectInitial: boolean,
+): {
+  readonly pipeline: PipelineInternal;
+  readonly stageIndex: number;
+  readonly req: Record<string, unknown>;
+} => {
+  let resolvedPipeline = pipeline;
+  let resolvedIndex = stageIndex;
+  let resolvedReq = projectInitial ? projectPipelineRequest(resolvedPipeline, req) : req;
+  while (resolvedIndex === resolvedPipeline.steps.length && resolvedPipeline.tail.kind === 'pipeline') {
+    resolvedPipeline = resolvedPipeline.tail.target;
+    resolvedIndex = 0;
+    resolvedReq = projectPipelineRequest(resolvedPipeline, resolvedReq);
+  }
+  return { pipeline: resolvedPipeline, stageIndex: resolvedIndex, req: resolvedReq };
+};
+
 const makeCreateResource = <TChildScope>(
   state: ScopeState,
   createChildScope: () => { scope: TChildScope; state: ScopeState; lifecycle: ChildScopeLifecycle },
@@ -159,21 +193,12 @@ const buildStageScope = (
       if (state.assertions) {
         assertHandoff(nextReq, continuation.checkedRequest!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
       }
-      let outboundReq = nextReq;
-      if (callKind === 'branch') {
-        // Shallow-project onto the target pipeline's declared request keys so
-        // outer keys cannot leak across a branch boundary.
-        const projected: Record<string, unknown> = {};
-        for (const key of targetPipeline.request.keys()) {
-          if (Object.hasOwn(nextReq, key)) projected[key] = nextReq[key];
-        }
-        outboundReq = projected;
-      }
-      const discovered = prepareOutbound(state, outboundReq);
+      const entry = resolvePipelineEntry(targetPipeline, targetStageIndex, nextReq, callKind === 'branch');
+      const discovered = prepareOutbound(state, entry.req);
       return launchChildCall(state, callKind, resProvides, resConsumes, childSignal => executeStage(
-        targetPipeline,
-        targetStageIndex,
-        outboundReq,
+        entry.pipeline,
+        entry.stageIndex,
+        entry.req,
         discovered,
         state,
         childSignal,
@@ -225,6 +250,9 @@ const executeStage = async (
   runContext: RunContext,
 ): Promise<StageResult> => {
   const stage = stageIndex < pipeline.steps.length ? pipeline.steps[stageIndex]! : pipeline.tail;
+  if (stage.kind === 'pipeline') {
+    throw new Error(`Invariant broken: unresolved pipeline tail "${stage.name}" reached executeStage`);
+  }
   const stageState = createScopeState(fromOwner.assertions, signal, fromOwner.submitBackground, fromOwner.onLog);
   const stageLog = createStageLogger(stage.name, fromOwner.onLog);
 
@@ -299,7 +327,8 @@ const startCompiledRun = <Req, Res, S>(
 
   const req = request as Record<string, unknown>;
   if (caller.assertions) assertExactSpec(req, compiled.pipeline.request, `pipeline "${compiled.pipeline.name}" request`);
-  const discovered = prepareOutbound(caller, req);
+  const entry = resolvePipelineEntry(compiled.pipeline, 0, req, false);
+  const discovered = prepareOutbound(caller, entry.req);
 
   const runContext: RunContext = { compiled, services };
   return launchChildCall(
@@ -308,9 +337,9 @@ const startCompiledRun = <Req, Res, S>(
     null,
     null,
     childSignal => executeStage(
-      compiled.pipeline,
-      0,
-      req,
+      entry.pipeline,
+      entry.stageIndex,
+      entry.req,
       discovered,
       caller,
       childSignal,

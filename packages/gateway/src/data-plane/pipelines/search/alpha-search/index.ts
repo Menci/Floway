@@ -11,10 +11,26 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
-import { compile, compose } from '@floway-dev/pipeline';
+import { compile, compose, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export { alphaSearchRequestSchema } from './lib/schema.ts';
+
+const createAlphaSearchDispatch = () =>
+  compose({
+    name: 'gateway:alpha-search:dispatch',
+    spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
+    request: {
+      'inbound.http.headers': required,
+      candidates: required,
+      payload: required,
+    },
+    response: GATEWAY_CORE_RESPONSE,
+    stages: [
+      runFailoverStage,
+      createDispatchUpstreamStage('alphaSearch'),
+    ],
+  });
 
 export const createAlphaSearchSubRequestEntry = () =>
   compile(compose({
@@ -24,8 +40,7 @@ export const createAlphaSearchSubRequestEntry = () =>
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       resolveAlphaSearchSubRequestStage,
-      runFailoverStage,
-      createDispatchUpstreamStage('alphaSearch'),
+      createAlphaSearchDispatch(),
     ],
   }));
 
@@ -39,7 +54,6 @@ export const createAlphaSearchEntry = () =>
       parseAlphaSearchHttpStage,
       encodeAlphaSearchHttpStage,
       routeAlphaSearchStage,
-      runFailoverStage,
-      createDispatchUpstreamStage('alphaSearch'),
+      createAlphaSearchDispatch(),
     ],
   }));

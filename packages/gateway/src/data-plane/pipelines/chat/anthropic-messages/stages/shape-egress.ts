@@ -1,5 +1,9 @@
 import { applyRulesToAnthropicMessages } from '../../common/index.ts';
-import { applyAnthropicRoleCompatibility } from '../lib/shape.ts';
+import {
+  applyAnthropicRoleCompatibility,
+  disableReasoningOnForcedToolChoice,
+  normalizeEmptyToolsToolChoice,
+} from '../lib/shape.ts';
 import { defineStep, optional, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import type { AliasRules } from '@floway-dev/protocols/common';
@@ -18,7 +22,10 @@ export const shapeAnthropicMessagesEgressStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    let payload = applyAnthropicRoleCompatibility(req.payload, req.model.enabledFlags);
+    const flags = req.model.enabledFlags;
+    let payload = disableReasoningOnForcedToolChoice(req.payload, flags);
+    payload = normalizeEmptyToolsToolChoice(payload, flags);
+    payload = applyAnthropicRoleCompatibility(payload, flags);
     if (req.aliasRules !== undefined) {
       payload = applyRulesToAnthropicMessages(payload, req.aliasRules);
     }

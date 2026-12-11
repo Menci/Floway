@@ -17,11 +17,11 @@ import {
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
 import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
-import { routeAnthropicMessagesBodyStage } from './stages/route-body.ts';
-import { shapeAnthropicMessagesBodyStage } from './stages/shape-body.ts';
+import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
 import { shapeAnthropicMessagesEgressStage } from './stages/shape-egress.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
 import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
+import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -32,13 +32,13 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  CHAT_ANTHROPIC_BODY_REQUEST,
+  CHAT_ANTHROPIC_EGRESS_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isAnthropicMessagesFirstOutputToken,
-  type ChatBodyPipeline,
-  type ChatPeerBodies,
+  type ChatCountTokensEgressPipelines,
+  type ChatEgressPipelines,
 } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import {
@@ -47,11 +47,13 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
-export const assembleAnthropicMessages = (peerBodies: ChatPeerBodies) => {
-  const egress = compose({
+export { createAnthropicMessagesCountTokensEgress } from './count-tokens/index.ts';
+
+export const createAnthropicMessagesEgress = () =>
+  compose({
     name: 'gateway:anthropic-messages:egress',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
-    request: CHAT_ANTHROPIC_BODY_REQUEST,
+    request: CHAT_ANTHROPIC_EGRESS_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('anthropicMessages', {
@@ -69,27 +71,11 @@ export const assembleAnthropicMessages = (peerBodies: ChatPeerBodies) => {
     ],
   });
 
-  const bodyStages = [
-    answerClaudeCodeProbeStage,
-    shimAnthropicMessagesWebSearchStage,
-    shapeAnthropicMessagesBodyStage,
-    routeAnthropicMessagesBodyStage.to({
-      self: egress,
-      openaiResponses: peerBodies.openaiResponses,
-      openaiChatCompletions: peerBodies.openaiChatCompletions,
-      geminiGenerateContent: peerBodies.geminiGenerateContent,
-    }),
-  ] as const;
-
-  const body: ChatBodyPipeline<'anthropicMessages'> = compose({
-    name: 'gateway:anthropic-messages:body',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
-    request: CHAT_ANTHROPIC_BODY_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: bodyStages,
-  });
-
-  const generate = compose({
+export const buildAnthropicMessagesEntries = (
+  egresses: ChatEgressPipelines,
+  countTokensEgresses: ChatCountTokensEgressPipelines,
+) => ({
+  generate: compile(compose({
     name: 'gateway:anthropic-messages',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
     request: INBOUND_HTTP_REQUEST,
@@ -112,16 +98,17 @@ export const assembleAnthropicMessages = (peerBodies: ChatPeerBodies) => {
         project: projectAnthropicMessagesAffinityIngress,
       }),
       stampAnthropicMessagesAffinityEgressStage,
-      ...bodyStages,
+      answerClaudeCodeProbeStage,
+      shimAnthropicMessagesWebSearchStage,
+      stripAnthropicMessagesBillingAttributionStage,
+      routeAnthropicMessagesTargetStage.to({
+        self: egresses.anthropicMessages,
+        openaiResponses: egresses.openaiResponses,
+        openaiChatCompletions: egresses.openaiChatCompletions,
+        geminiGenerateContent: egresses.geminiGenerateContent,
+      }),
     ],
-  });
-
-  return {
-    body,
-    compileEntries: () => ({
-      generate: compile(generate),
-      countTokens: createAnthropicMessagesCountTokensEntry(),
-      panicResponse: anthropicMessagesPanicResponse,
-    }),
-  };
-};
+  })),
+  countTokens: createAnthropicMessagesCountTokensEntry(countTokensEgresses),
+  panicResponse: anthropicMessagesPanicResponse,
+});

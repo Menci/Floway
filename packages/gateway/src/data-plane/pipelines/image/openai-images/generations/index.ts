@@ -19,37 +19,38 @@ import { compile, compose } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-const createGenerationsDispatchStages = () => [
-  createResolveCandidatesStage({
-    kind: 'image',
-    supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
-    missingModelError: modelId =>
-      localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
-    unsupportedModelError: modelId =>
-      localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`, { code: 'model_not_supported' }),
-  }),
-  runFailoverStage,
-  createRecordMeteringStage('openaiImagesGenerations', {
-    operation: 'image_generation',
-    isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-    usage: {
-      extractFromResult: (result, ctx) => [
-        usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
-      ],
-      createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
-    },
-  }),
-  createDispatchUpstreamStage('openaiImagesGenerations'),
-] as const;
-
-export const createOpenAIImagesGenerationsSubRequestEntry = () =>
-  compile(compose({
-    name: 'gateway:openai-images-generations:sub-request',
+const createOpenAIImagesGenerationsCore = () =>
+  compose({
+    name: 'gateway:openai-images-generations:core',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
     request: GATEWAY_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
-    stages: createGenerationsDispatchStages(),
-  }));
+    stages: [
+      createResolveCandidatesStage({
+        kind: 'image',
+        supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
+        missingModelError: modelId =>
+          localApiError(404, `Model ${modelId} is not available on any configured upstream.`, { code: 'model_not_found' }),
+        unsupportedModelError: modelId =>
+          localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`, { code: 'model_not_supported' }),
+      }),
+      runFailoverStage,
+      createRecordMeteringStage('openaiImagesGenerations', {
+        operation: 'image_generation',
+        isInBandError: item => isOpenAIImagesErrorEvent(item.event),
+        usage: {
+          extractFromResult: (result, ctx) => [
+            usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
+          ],
+          createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
+        },
+      }),
+      createDispatchUpstreamStage('openaiImagesGenerations'),
+    ],
+  });
+
+export const createOpenAIImagesGenerationsSubRequestEntry = () =>
+  compile(createOpenAIImagesGenerationsCore());
 
 export const createOpenAIImagesGenerationsEntry = () =>
   compile(compose({
@@ -60,6 +61,6 @@ export const createOpenAIImagesGenerationsEntry = () =>
     stages: [
       parseOpenAIImagesGenerationsHttpStage,
       encodeOpenAIImagesHttpStage,
-      ...createGenerationsDispatchStages(),
+      createOpenAIImagesGenerationsCore(),
     ],
   }));

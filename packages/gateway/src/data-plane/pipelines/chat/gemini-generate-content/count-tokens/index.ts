@@ -1,27 +1,27 @@
 import { parseGeminiGenerateContentCountTokensHttpStage } from './stages/parse-http.ts';
-import { routeGeminiGenerateContentCountTokensTargetStage } from './stages/route-target.ts';
-import { shapeGeminiGenerateContentCountTokensAnthropicEgressStage } from './stages/shape-anthropic-egress.ts';
+import {
+  geminiGenerateContentCountTokensTarget,
+  routeGeminiGenerateContentCountTokensTargetStage,
+} from './stages/route-target.ts';
 import {
   createDispatchUpstreamStage,
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   gatewaySpace,
-  INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../../common/index.ts';
 import {
-  CHAT_ANTHROPIC_BODY_REQUEST,
-  CHAT_BODY_REQUEST,
+  CHAT_EGRESS_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
+  type ChatCountTokensEgressPipelines,
 } from '../../common/index.ts';
 import {
   projectGeminiGenerateContentAffinityIngress,
   unwrapGeminiGenerateContentAffinity,
 } from '../lib/affinity.ts';
-import { geminiGenerateContentCountTokensTarget } from '../lib/count-tokens.ts';
 import {
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
@@ -29,7 +29,7 @@ import {
   geminiGenerateContentUnsupportedModelError,
 } from '../lib/encode-http.ts';
 import { shapeGeminiGenerateContentEgressStage } from '../stages/shape-egress.ts';
-import { compose } from '@floway-dev/pipeline';
+import { compose, required } from '@floway-dev/pipeline';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStage({
@@ -40,11 +40,11 @@ const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStag
   ),
 });
 
-export const createGeminiGenerateContentCountTokensPipeline = () => {
-  const nativeEgress = compose({
-    name: 'gateway:gemini-generate-content-count-tokens:native-egress',
+export const createGeminiGenerateContentCountTokensEgress = () =>
+  compose({
+    name: 'gateway:gemini-generate-content-count-tokens:egress',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
-    request: CHAT_BODY_REQUEST,
+    request: CHAT_EGRESS_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createRecordMeteringStage('geminiGenerateContentCountTokens', {
@@ -55,24 +55,17 @@ export const createGeminiGenerateContentCountTokensPipeline = () => {
     ],
   });
 
-  const translatedAnthropicEgress = compose({
-    name: 'gateway:gemini-generate-content-count-tokens:translated-anthropic-egress',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
-    request: CHAT_ANTHROPIC_BODY_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      createRecordMeteringStage('anthropicMessagesCountTokens', {
-        operation: 'chat',
-      }),
-      shapeGeminiGenerateContentCountTokensAnthropicEgressStage,
-      createDispatchUpstreamStage('anthropicMessagesCountTokens'),
-    ],
-  });
-
-  return compose({
+export const createGeminiGenerateContentCountTokensPipeline = (
+  countTokensEgresses: ChatCountTokensEgressPipelines,
+) =>
+  compose({
     name: 'gateway:gemini-generate-content-count-tokens',
     spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
-    request: INBOUND_HTTP_REQUEST,
+    request: {
+      'inbound.http.headers': required,
+      'inbound.http.body': required,
+      modelId: required,
+    },
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseGeminiGenerateContentCountTokensHttpStage,
@@ -92,9 +85,8 @@ export const createGeminiGenerateContentCountTokensPipeline = () => {
         project: projectGeminiGenerateContentAffinityIngress,
       }),
       routeGeminiGenerateContentCountTokensTargetStage.to({
-        self: nativeEgress,
-        anthropicMessages: translatedAnthropicEgress,
+        self: countTokensEgresses.geminiGenerateContent,
+        anthropicMessages: countTokensEgresses.anthropicMessages,
       }),
     ],
   });
-};

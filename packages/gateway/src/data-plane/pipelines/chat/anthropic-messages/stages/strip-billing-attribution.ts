@@ -1,10 +1,10 @@
-import { shapeAnthropicMessagesSharedPayload } from '../lib/shape.ts';
+import { stripBillingAttributionFromPayload } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeAnthropicMessagesBodyStage = defineStep({
-  name: 'gateway:anthropic-messages:shape-body',
+export const stripAnthropicMessagesBillingAttributionStage = defineStep({
+  name: 'gateway:anthropic-messages:strip-billing-attribution',
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -17,18 +17,18 @@ export const shapeAnthropicMessagesBodyStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const shaped = shapeAnthropicMessagesSharedPayload(
+    const stripped = stripBillingAttributionFromPayload(
       req.payload,
       req.anthropicBeta,
       req.model.enabledFlags,
     );
-    if (shaped.payload === req.payload && shaped.anthropicBeta === req.anthropicBeta) {
+    if (stripped.payload === req.payload && stripped.anthropicBeta === req.anthropicBeta) {
       return await scope.next(req);
     }
     return await scope.next({
       ...req,
-      payload: shaped.payload,
-      anthropicBeta: shaped.anthropicBeta,
+      payload: stripped.payload,
+      anthropicBeta: stripped.anthropicBeta,
     });
   },
 });

@@ -1655,4 +1655,220 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     };
     void _crossSpaceSoundness;
   });
+
+  it('supports composed Pipelines as unconditional tails with shallow projection, resource transfer, compile validation, and static soundness', async () => {
+    interface OuterSvc { readonly prefix: string }
+    const outerSpace = defineSpace<
+      { raw: string; stream: boolean; modelId: string; payload: string; opt?: number },
+      { httpBody: string; result: string; handle: Resource<string> },
+      OuterSvc
+    >();
+
+    let seenCoreKeys: string[] = [];
+    let disposed = false;
+
+    const core = compose({
+      name: 'core-pipe',
+      spaces: [outerSpace],
+      request: { modelId: required, payload: required, opt: optional },
+      response: { result: required, handle: required },
+      stages: [defineTerminal({
+        name: 'core-terminal',
+        services: service<OuterSvc>(),
+        request: { modelId: required<string>(), payload: required<string>(), opt: optional<number>() },
+        response: { result: required<string>(), handle: required<Resource<string>>() },
+        execute: async (req, scope) => {
+          seenCoreKeys = Object.keys(req).sort();
+          const handle = scope.createResource({
+            setup: () => ({
+              open: () => `${scope.services.prefix}:${req.modelId}:${req.payload}`,
+              dispose: () => { disposed = true; },
+            }),
+          });
+          return { result: `${req.modelId}/${req.payload}`, handle };
+        },
+      })],
+    });
+
+    const parseStep = defineStep({
+      name: 'parse-http',
+      request: {
+        needs: { raw: required<string>() },
+        consumes: ['raw'],
+        provides: { stream: required<boolean>(), modelId: required<string>(), payload: required<string>() },
+      },
+      execute: async (req, scope) => {
+        const { raw, ...rest } = req;
+        const [modelId, payload] = raw.split(':');
+        return await scope.next({ ...rest, stream: true, modelId: modelId!, payload: payload! });
+      },
+    });
+
+    const encodeStep = defineStep({
+      name: 'encode-http',
+      request: { needs: { stream: required<boolean>() } },
+      response: {
+        needs: { result: required<string>(), handle: required<Resource<string>>() },
+        consumes: ['result'],
+        provides: { httpBody: required<string>() },
+      },
+      execute: async (req, scope) => {
+        const res = await scope.next(req);
+        const { result, ...rest } = res;
+        return { ...rest, httpBody: `${req.stream ? 'sse' : 'json'}:${result}` };
+      },
+    });
+
+    // Chained zero-step wrapper over `core` also resolves cleanly.
+    const chainedCore = compose({
+      name: 'chained-core',
+      spaces: [outerSpace],
+      request: { modelId: required, payload: required, opt: optional },
+      response: { result: required, handle: required },
+      stages: [core],
+    });
+
+    const httpEntry = compile(compose({
+      name: 'http-entry',
+      spaces: [outerSpace],
+      request: { raw: required },
+      response: { httpBody: required, handle: required },
+      stages: [parseStep, encodeStep, chainedCore],
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const call = host.run(httpEntry, { raw: 'm1:hi' }, { prefix: 'ok' });
+    const out = await call;
+    expect(seenCoreKeys).toEqual(['modelId', 'payload']);
+    expect(out.httpBody).toBe('sse:m1/hi');
+    expect(host.open(out.handle)).toBe('ok:m1:hi');
+    host.cancel(call);
+    expect(disposed).toBe(true);
+    host.close();
+
+    // The same `core` pipeline compiles directly as an independent entry.
+    disposed = false;
+    const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const subCall = subHost.run(compile(core), { modelId: 'm2', payload: 'yo' }, { prefix: 'sub' });
+    const subOut = await subCall;
+    expect(subHost.open(subOut.handle)).toBe('sub:m2:yo');
+    subHost.cancel(subCall);
+    expect(disposed).toBe(true);
+    subHost.close();
+
+    // Compile-time runtime checks: non-final pipeline rejected by compose(), missing request/response keys rejected by compile().
+    expect(() => compose({
+      name: 'non-final-pipeline',
+      spaces: [outerSpace],
+      request: { modelId: required, payload: required },
+      response: { result: required, handle: required },
+      // @ts-expect-error composed pipelines are only valid in final Tail position
+      stages: [core, encodeStep],
+    })).toThrow(/Pipeline "core-pipe" in pipeline "non-final-pipeline" must be the final entry in stages/);
+
+    expect(() => compile(compose({
+      name: 'missing-tail-req',
+      spaces: [outerSpace],
+      request: { modelId: required },
+      response: { result: required, handle: required },
+      stages: [core],
+    }))).toThrow(/Pipeline tail "core-pipe" in pipeline "missing-tail-req" requires request key "payload", but it is unavailable/);
+
+    expect(() => compile(compose({
+      name: 'undeclared-tail-res',
+      spaces: [outerSpace],
+      request: { modelId: required, payload: required },
+      response: { result: required },
+      stages: [core],
+    }))).toThrow(/produces undeclared response key "handle"/);
+
+    // Static soundness checks on unconditional Pipeline tails.
+    const _pipelineTailStatic = (): void => {
+      const foreignReqPipe = compose({
+        name: 'foreign-req',
+        spaces: [defineSpace<{ modelId: string; bogus?: string }, { result: string }>()],
+        request: { modelId: required, bogus: optional },
+        response: { result: required },
+        stages: [defineTerminal({
+          name: 't',
+          request: { modelId: required<string>() },
+          response: { result: required<string>() },
+          execute: async () => ({ result: 'ok' }),
+        })],
+      });
+      compose({
+        name: 'reject-foreign-optional-req',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error foreign optional request key `bogus` is not in outerSpace
+        stages: [foreignReqPipe],
+      });
+
+      const foreignResPipe = compose({
+        name: 'foreign-res',
+        spaces: [defineSpace<{ modelId: string }, { result: string; bogus: number }>()],
+        request: { modelId: required },
+        response: { result: required, bogus: required },
+        stages: [defineTerminal({
+          name: 't',
+          request: { modelId: required<string>() },
+          response: { result: required<string>(), bogus: required<number>() },
+          execute: async () => ({ result: 'ok', bogus: 1 }),
+        })],
+      });
+      compose({
+        name: 'reject-foreign-res',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error foreign response key `bogus` is not in outerSpace
+        stages: [foreignResPipe],
+      });
+
+      const wrongTypePipe = compose({
+        name: 'wrong-type',
+        spaces: [defineSpace<{ modelId: number }, { result: string }>()],
+        request: { modelId: required },
+        response: { result: required },
+        stages: [defineTerminal({
+          name: 't',
+          request: { modelId: required<number>() },
+          response: { result: required<string>() },
+          execute: async () => ({ result: 'ok' }),
+        })],
+      });
+      compose({
+        name: 'reject-wrong-req-type',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error `modelId: number` does not match outerSpace's `modelId: string`
+        stages: [wrongTypePipe],
+      });
+
+      const extraSvcPipe = compose({
+        name: 'extra-svc',
+        spaces: [defineSpace<{ modelId: string }, { result: string }, OuterSvc & { extra: boolean }>()],
+        request: { modelId: required },
+        response: { result: required },
+        stages: [defineTerminal({
+          name: 't',
+          services: service<OuterSvc & { extra: boolean }>(),
+          request: { modelId: required<string>() },
+          response: { result: required<string>() },
+          execute: async () => ({ result: 'ok' }),
+        })],
+      });
+      compose({
+        name: 'reject-extra-svc',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error sub-pipeline requires `{ extra: boolean }` service not provided by outerSpace
+        stages: [extraSvcPipe],
+      });
+    };
+    void _pipelineTailStatic;
+  });
 });

@@ -13,6 +13,7 @@ import type {
   MergedSpaceReq,
   MergedSpaceRes,
   MergedSpaceServices,
+  SpaceComposeTail,
   SpaceStep,
   SpaceTail,
 } from './types.ts';
@@ -55,7 +56,7 @@ const buildPipelineDescriptor = (
 
   const rawStages = rawSpec.stages;
   if (!Array.isArray(rawStages) || rawStages.length === 0) {
-    throw new Error(`Pipeline "${name}" stages must be a non-empty array ending with a terminal or bound branch`);
+    throw new Error(`Pipeline "${name}" stages must be a non-empty array ending with a terminal, bound branch, or pipeline`);
   }
 
   const steps: StepInternal[] = [];
@@ -71,23 +72,32 @@ const buildPipelineDescriptor = (
       if (branch !== undefined) {
         throw new Error(`Branch "${branch.name}" in pipeline "${name}" must be bound with .to(targets) as the final entry in stages`);
       }
+      const subPipeline = getInternal(pipelineInternals, rawStage);
+      if (subPipeline !== undefined) {
+        throw new Error(`Pipeline "${subPipeline.name}" in pipeline "${name}" must be the final entry in stages`);
+      }
       throw new Error(`Pipeline "${name}" stages[${i}] is not a valid step stage`);
     }
     steps.push(step);
   }
 
   const rawLast = rawStages[rawStages.length - 1];
-  const tail: TailInternal | undefined = getInternal(tailInternals, rawLast);
+  let tail: TailInternal | undefined = getInternal(tailInternals, rawLast);
   if (tail === undefined) {
-    const branch = getInternal(branchInternals, rawLast);
-    if (branch !== undefined) {
-      throw new Error(`Branch "${branch.name}" in pipeline "${name}" must be bound with .to(targets)`);
+    const subPipeline = getInternal(pipelineInternals, rawLast);
+    if (subPipeline !== undefined) {
+      tail = { kind: 'pipeline', name: subPipeline.name, target: subPipeline };
+    } else {
+      const branch = getInternal(branchInternals, rawLast);
+      if (branch !== undefined) {
+        throw new Error(`Branch "${branch.name}" in pipeline "${name}" must be bound with .to(targets)`);
+      }
+      const step = getInternal(stepInternals, rawLast);
+      if (step !== undefined) {
+        throw new Error(`Final stage "${step.name}" in pipeline "${name}" must be a terminal, bound branch, or pipeline`);
+      }
+      throw new Error(`Pipeline "${name}" final stage must be a valid terminal, bound branch, or pipeline`);
     }
-    const step = getInternal(stepInternals, rawLast);
-    if (step !== undefined) {
-      throw new Error(`Final stage "${step.name}" in pipeline "${name}" must be a terminal or bound branch stage`);
-    }
-    throw new Error(`Pipeline "${name}" final stage must be a valid terminal or bound branch stage`);
   }
 
   return { name, request, response, steps: Object.freeze(steps), tail };
@@ -109,6 +119,11 @@ export const compose = <
   const Spaces extends readonly [AnySpace, ...AnySpace[]],
   const ReqSpec extends ExactKeySpec<MergedSpaceReq<NoInfer<Spaces>>, ReqSpec>,
   const ResSpec extends ExactKeySpec<MergedSpaceRes<NoInfer<Spaces>>, ResSpec>,
+  TailArg = SpaceTail<
+    MergedSpaceReq<NoInfer<Spaces>>,
+    MergedSpaceRes<NoInfer<Spaces>>,
+    MergedSpaceServices<NoInfer<Spaces>>
+  >,
 >(spec: {
   readonly name: string;
   readonly spaces: Spaces & DisjointSpaces<NoInfer<Spaces>>;
@@ -120,10 +135,11 @@ export const compose = <
       MergedSpaceRes<NoInfer<Spaces>>,
       MergedSpaceServices<NoInfer<Spaces>>
     >[],
-    SpaceTail<
+    TailArg & SpaceComposeTail<
       MergedSpaceReq<NoInfer<Spaces>>,
       MergedSpaceRes<NoInfer<Spaces>>,
-      MergedSpaceServices<NoInfer<Spaces>>
+      MergedSpaceServices<NoInfer<Spaces>>,
+      NoInfer<TailArg>
     >,
   ];
 }): Pipeline<

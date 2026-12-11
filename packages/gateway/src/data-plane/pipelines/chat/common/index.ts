@@ -33,12 +33,13 @@ export {
 } from './lib/first-output-token.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';
 export {
-  CHAT_ANTHROPIC_BODY_REQUEST,
-  CHAT_BODY_REQUEST,
+  CHAT_ANTHROPIC_EGRESS_REQUEST,
+  CHAT_EGRESS_REQUEST,
   chatTranslatedResponseEdge,
-  type ChatBodyPipeline,
-  type ChatPeerBodies,
-} from './body.ts';
+  type ChatCountTokensEgressPipelines,
+  type ChatEgressPipeline,
+  type ChatEgressPipelines,
+} from './egress.ts';
 export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,

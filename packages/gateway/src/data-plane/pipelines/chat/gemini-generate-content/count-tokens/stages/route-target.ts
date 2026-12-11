@@ -1,10 +1,10 @@
 import type { GatewayServices } from '../../../../common/index.ts';
 import {
+  chatTargetPicker,
   chatTranslatedResponseEdge,
   reshapeTranslatedCountTokens,
   SidecarDomain,
 } from '../../../common/index.ts';
-import { geminiGenerateContentCountTokensTarget } from '../../lib/count-tokens.ts';
 import {
   geminiGenerateContentInputError,
   geminiGenerateContentRpcErrorPayload,
@@ -27,6 +27,11 @@ import type {
   ProtocolResponse,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+export const geminiGenerateContentCountTokensTarget = chatTargetPicker([
+  'geminiGenerateContent',
+  'anthropicMessages',
+]);
 
 export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
   name: 'gateway:gemini-generate-content-count-tokens:route-target',
