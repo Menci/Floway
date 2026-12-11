@@ -15,7 +15,7 @@ import {
   wrapSseStream,
 } from '../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
 import {
-  GATEWAY_ANTHROPIC_CORE_REQUEST,
+  GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -573,7 +573,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const anthropicCore = withUpstreamRegistrations([mockRegistration], () => compose({
       name: 'test:anthropic-core',
       spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
-      request: GATEWAY_ANTHROPIC_CORE_REQUEST,
+      request: { ...GATEWAY_CORE_REQUEST, anthropicBeta: required },
       response: OPERATION_RESPONSE,
       stages: [
         defineStep({

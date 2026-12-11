@@ -4,7 +4,6 @@ import {
   encodeWebSearchCitationPayload,
   encodeWebSearchResultPayload,
 } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/lib/web-search-shim.ts';
-import { createAnthropicMessagesEntries } from '../../../../../src/data-plane/pipelines/chat/index.ts';
 import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   protocolErrorResponse,
@@ -13,6 +12,7 @@ import {
   type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
+import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
@@ -341,7 +341,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     const betaRes = await runHttpEntry(entries.generate, env.services, {
       body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 16, anthropic_beta: ['foo'], messages: [{ role: 'user', content: 'hi' }] }),
@@ -379,7 +379,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     const res = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['user-agent', 'claude-cli/2.1.226 (external, cli)']],
@@ -433,7 +433,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     const okRes = await runHttpEntry(entries.generate, env.services, {
       body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] }),
@@ -498,7 +498,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     const logs: LogEntry[] = [];
     const panicRes = await runHttpEntry(entries.generate, env.services, {
@@ -603,7 +603,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     const res = await runHttpEntry(entries.generate, customServices, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'claude-code-20250219,fast-mode-2026-02-01']],
@@ -688,7 +688,7 @@ describe('chat/anthropic-messages pipeline', () => {
       })),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     const nativeRes = await runHttpEntry(entries.countTokens, env.services, {
       url: 'http://localhost/v1/messages/count_tokens',
@@ -749,7 +749,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     const res = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['user-agent', 'ai-sdk-anthropic/4.0.71']],
@@ -804,7 +804,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     const turn1 = await runHttpEntry(entries.generate, env.services, {
       body: jsonBody({ model: 'claude-sonnet-4', max_tokens: 64, messages: [{ role: 'user', content: 'turn 1' }] }),
@@ -864,7 +864,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createAnthropicMessagesEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().anthropicMessages);
 
     vi.useFakeTimers();
     try {

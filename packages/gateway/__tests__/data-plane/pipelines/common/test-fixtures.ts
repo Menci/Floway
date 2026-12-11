@@ -146,10 +146,10 @@ export const withUpstreamRegistrations = <T>(
   fn: () => T,
 ): T => {
   const previous = upstreamRegistry.list();
-  upstreamRegistry.replaceAll(registrations);
+  upstreamRegistry.replaceAllForTesting(registrations);
   try {
     return fn();
   } finally {
-    upstreamRegistry.replaceAll(previous);
+    upstreamRegistry.replaceAllForTesting(previous);
   }
 };

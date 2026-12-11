@@ -22,14 +22,14 @@ describe('upstreamRegistry', () => {
   const snapshot = upstreamRegistry.list();
 
   afterEach(() => {
-    upstreamRegistry.replaceAll(snapshot);
+    upstreamRegistry.replaceAllForTesting(snapshot);
   });
 
   test('registers, looks up, lists, and rejects duplicate kinds', () => {
     const custom = stubRegistration('custom');
     const azure = stubRegistration('azure');
 
-    upstreamRegistry.replaceAll([]);
+    upstreamRegistry.replaceAllForTesting([]);
     upstreamRegistry.register(custom);
     upstreamRegistry.register(azure);
 
@@ -40,10 +40,10 @@ describe('upstreamRegistry', () => {
     expect(() => upstreamRegistry.get('vertex')).toThrow(/not registered/i);
   });
 
-  test('replaceAll swaps registrations atomically and rejects duplicates', () => {
+  test('replaceAllForTesting swaps registrations atomically and rejects duplicates', () => {
     const ollama = stubRegistration('ollama');
-    upstreamRegistry.replaceAll([ollama]);
+    upstreamRegistry.replaceAllForTesting([ollama]);
     expect(upstreamRegistry.list()).toEqual([ollama]);
-    expect(() => upstreamRegistry.replaceAll([ollama, stubRegistration('ollama')])).toThrow(/already registered/i);
+    expect(() => upstreamRegistry.replaceAllForTesting([ollama, stubRegistration('ollama')])).toThrow(/already registered/i);
   });
 });

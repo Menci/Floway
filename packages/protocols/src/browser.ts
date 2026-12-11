@@ -147,7 +147,6 @@ export {
   tokenUsageUnattributedUserId,
   usageUpstreamDimensionValue,
   usageUpstreamFromDimensionValue,
-  sumBillableUsage,
   billableServiceTier,
   splitCacheWriteTokens,
   splitInclusiveInputTokens,

@@ -139,11 +139,6 @@ export const GATEWAY_CORE_REQUEST = {
   payload: required,
 } as const;
 
-export const GATEWAY_ANTHROPIC_CORE_REQUEST = {
-  ...GATEWAY_CORE_REQUEST,
-  anthropicBeta: required,
-} as const;
-
 export const GATEWAY_CORE_RESPONSE = {
   response: required,
   'outbound.http.head': required,

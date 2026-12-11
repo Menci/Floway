@@ -5,7 +5,6 @@ import {
   stripUnsupportedPartFieldsFromPayload,
   stripUnsupportedToolsFromPayload,
 } from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/lib/shape.ts';
-import { createGeminiGenerateContentEntries } from '../../../../../src/data-plane/pipelines/chat/index.ts';
 import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   type GatewayServices,
@@ -13,6 +12,7 @@ import {
   type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
+import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
@@ -293,7 +293,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().geminiGenerateContent);
 
     // Unknown action -> 404 Google RPC
     const unknownRes = await runHttpEntry(entries.action, env.services, {
@@ -419,7 +419,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().geminiGenerateContent);
 
     const turn1 = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
@@ -492,7 +492,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const rpcErrorEntries = withUpstreamRegistrations([rpcErrorRegistration], () => createGeminiGenerateContentEntries());
+    const rpcErrorEntries = withUpstreamRegistrations([rpcErrorRegistration], () => createDataPlanePipelines().geminiGenerateContent);
 
     const errRes = await runHttpEntry(rpcErrorEntries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
@@ -518,7 +518,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([streamRegistration], () => createGeminiGenerateContentEntries());
+    const entries = withUpstreamRegistrations([streamRegistration], () => createDataPlanePipelines().geminiGenerateContent);
     const truncRes = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
@@ -598,7 +598,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().geminiGenerateContent);
 
     const res = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/gpt-for-gem:generateContent',
@@ -627,7 +627,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createGeminiGenerateContentEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().geminiGenerateContent);
 
     const res = await runHttpEntry(entries.action, env.services, {
       url: 'http://localhost/v1beta/models/claude-for-gem:countTokens',

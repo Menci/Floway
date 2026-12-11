@@ -42,7 +42,6 @@ export {
 } from './services.ts';
 export {
   GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
-  GATEWAY_ANTHROPIC_CORE_REQUEST,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,

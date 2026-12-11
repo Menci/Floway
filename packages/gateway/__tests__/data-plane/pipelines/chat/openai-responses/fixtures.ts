@@ -1,13 +1,13 @@
 import { Hono } from 'hono';
 
 import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
-import { createOpenAIResponsesEntries } from '../../../../../src/data-plane/pipelines/chat/index.ts';
 import { openaiResponsesPanicResponse } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/encode-http.ts';
 import type {
   GatewayServices,
   InboundHttpRequest,
   InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
+import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../../../../src/runtime/bindings.ts';
@@ -561,7 +561,7 @@ export const createStubResponsesRegistration = (handlers: StubResponsesHandlers 
 export const buildTestResponsesEntries = (
   registrations: readonly UpstreamRegistration[] = [createStubResponsesRegistration()],
 ) =>
-  withUpstreamRegistrations(registrations, () => createOpenAIResponsesEntries());
+  withUpstreamRegistrations(registrations, () => createDataPlanePipelines().openaiResponses);
 
 export const mountHttpEntryApp = (
   entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,

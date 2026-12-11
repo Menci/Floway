@@ -29,7 +29,7 @@ export interface UpstreamRegistry {
   register(registration: UpstreamRegistration): void;
   get(kind: UpstreamKind): UpstreamRegistration;
   list(): readonly UpstreamRegistration[];
-  replaceAll(next: readonly UpstreamRegistration[]): readonly UpstreamRegistration[];
+  replaceAllForTesting(next: readonly UpstreamRegistration[]): readonly UpstreamRegistration[];
 }
 
 const registrations = new Map<UpstreamKind, UpstreamRegistration>();
@@ -53,7 +53,7 @@ export const upstreamRegistry: UpstreamRegistry = {
   list() {
     return [...registrations.values()];
   },
-  replaceAll(next) {
+  replaceAllForTesting(next) {
     const previous = [...registrations.values()];
     registrations.clear();
     for (const registration of next) {

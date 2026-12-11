@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { createOpenAIChatCompletionsEntries } from '../../../../../src/data-plane/pipelines/chat/index.ts';
 import {
   normalizeVendorDeepSeekOutbound,
   normalizeVendorMistralOutbound,
@@ -12,6 +11,7 @@ import type {
   InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
+import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
@@ -245,7 +245,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createOpenAIChatCompletionsEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().openaiChatCompletions);
 
     for (const field of ['prompt_cache_options', 'user'] as const) {
       const bad = await runHttpEntry(entries.generate, env.services, {
@@ -328,7 +328,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createOpenAIChatCompletionsEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().openaiChatCompletions);
 
     // Non-streaming: stream panic propagates out of collectStream as stage panic (RangeError).
     await expect(runHttpEntry(entries.generate, env.services, {
@@ -427,7 +427,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createOpenAIChatCompletionsEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().openaiChatCompletions);
 
     const turn1 = await runHttpEntry(entries.generate, env.services, {
       body: jsonBody({
@@ -508,7 +508,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createOpenAIChatCompletionsEntries());
+    const entries = withUpstreamRegistrations([registration], () => createDataPlanePipelines().openaiChatCompletions);
 
     const res = await runHttpEntry(entries.generate, env.services, {
       headers: [['content-type', 'application/json'], ['anthropic-beta', 'must-not-leak']],

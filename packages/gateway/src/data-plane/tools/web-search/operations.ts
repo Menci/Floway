@@ -14,7 +14,6 @@ import { isAbortError } from '@floway-dev/http';
 import {
   isOpenAIAlphaSearchContextSize,
   isOpenAIAlphaSearchResponseLength,
-  OPENAI_ALPHA_SEARCH_RESPONSE_LENGTHS,
   type OpenAIAlphaSearchContextSize,
   type OpenAIAlphaSearchResponseLength,
 } from '@floway-dev/protocols/openai-alpha-search';
@@ -50,7 +49,6 @@ export const maxResultsForContextSize = (size: OpenAIAlphaSearchContextSize | un
 // The local adapters express that ranking budget as a result-count cap; the
 // numbers reuse the context-size slots and are caps, not a promise that a
 // provider returns exactly that many hits.
-export const SEARCH_RESPONSE_LENGTHS = OPENAI_ALPHA_SEARCH_RESPONSE_LENGTHS;
 export type SearchResponseLength = OpenAIAlphaSearchResponseLength;
 export const isSearchResponseLength = isOpenAIAlphaSearchResponseLength;
 
