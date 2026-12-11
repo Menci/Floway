@@ -9,8 +9,9 @@ import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic
 import type { AliasRules } from '@floway-dev/protocols/common';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeAnthropicMessagesTargetStage = defineStep({
-  name: 'gateway:anthropic-messages:shape-target',
+// Request-only payload shaping (stateless, infallible, no services or response transforms).
+export const shapeAnthropicMessagesRequestStage = defineStep({
+  name: 'gateway:anthropic-messages:shape-request',
   request: {
     needs: {
       model: required<UpstreamModel>(),

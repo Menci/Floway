@@ -34,7 +34,7 @@ import {
   prepareAnthropicMessagesWebSearchShimRequest,
   shouldRunWebSearchShim,
 } from '../lib/web-search-shim.ts';
-import { shapeAnthropicMessagesTargetStage } from '../stages/shape-target.ts';
+import { shapeAnthropicMessagesRequestStage } from '../stages/shape-request.ts';
 import { stripAnthropicMessagesBillingAttributionStage } from '../stages/strip-billing-attribution.ts';
 import { compile, compose, defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
@@ -89,7 +89,7 @@ export const createAnthropicMessagesCountTokensTarget = () =>
       createRecordMeteringStage('anthropicMessagesCountTokens', {
         operation: 'chat',
       }),
-      shapeAnthropicMessagesTargetStage,
+      shapeAnthropicMessagesRequestStage,
       createDispatchUpstreamStage('anthropicMessagesCountTokens'),
     ],
   });

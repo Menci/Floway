@@ -14,12 +14,12 @@ import {
   createGeminiGenerateContentStreamCompletenessTracker,
   geminiGenerateContentUsageOptions,
 } from './lib/usage.ts';
+import { adaptGeminiGenerateContentTranslatedStage } from './stages/adapt-translated.ts';
 import { encodeGeminiGenerateContentHttpStage } from './stages/encode-http.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
-import { shapeGeminiGenerateContentTargetStage } from './stages/shape-target.ts';
-import { shapeGeminiGenerateContentTranslatedStage } from './stages/shape-translated.ts';
+import { shapeGeminiGenerateContentRequestStage } from './stages/shape-request.ts';
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
   createDispatchUpstreamStage,
@@ -61,7 +61,7 @@ export const createGeminiGenerateContentTarget = () =>
         isInBandError: isGeminiGenerateContentErrorEvent,
         usage: geminiGenerateContentUsageOptions,
       }),
-      shapeGeminiGenerateContentTargetStage,
+      shapeGeminiGenerateContentRequestStage,
       createEnforceStreamCompletenessStage('geminiGenerateContent', {
         missingTerminalMessage: GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
         createTracker: createGeminiGenerateContentStreamCompletenessTracker,
@@ -102,7 +102,7 @@ export const buildGeminiGenerateContentEntries = (
         project: projectGeminiGenerateContentAffinityIngress,
       }),
       stampGeminiGenerateContentAffinityEgressStage,
-      shapeGeminiGenerateContentTranslatedStage,
+      adaptGeminiGenerateContentTranslatedStage,
       routeGeminiGenerateContentTargetStage.to({
         self: targets.geminiGenerateContent,
         openaiChatCompletions: targets.openaiChatCompletions,

@@ -18,7 +18,7 @@ import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts
 import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
-import { shapeAnthropicMessagesTargetStage } from './stages/shape-target.ts';
+import { shapeAnthropicMessagesRequestStage } from './stages/shape-request.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
 import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
@@ -64,7 +64,7 @@ export const createAnthropicMessagesTarget = () =>
         isInBandError: isAnthropicMessagesErrorEvent,
         usage: anthropicMessagesUsageOptions,
       }),
-      shapeAnthropicMessagesTargetStage,
+      shapeAnthropicMessagesRequestStage,
       createEnforceStreamCompletenessStage('anthropicMessages', {
         missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
         createTracker: createAnthropicMessagesStreamCompletenessTracker,

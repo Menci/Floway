@@ -28,7 +28,7 @@ const hasForcedToolChoice = (payload: OpenAIChatCompletionsPayloadEx): boolean =
   return true;
 };
 
-export const shapeOpenAIChatCompletionsTargetPayload = (
+export const shapeOpenAIChatCompletionsRequestPayload = (
   sourcePayload: OpenAIChatCompletionsPayloadEx,
   flags: readonly FlagId[],
 ): OpenAIChatCompletionsPayloadEx => {

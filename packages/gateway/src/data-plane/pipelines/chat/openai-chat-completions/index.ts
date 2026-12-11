@@ -11,10 +11,10 @@ import {
 import { openaiChatCompletionsTargetPicker } from './lib/shape.ts';
 import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAIChatCompletionsHttpStage } from './stages/encode-http.ts';
-import { normalizeOpenAIChatCompletionsUsageStage } from './stages/normalize-usage.ts';
+import { normalizeOpenAIChatCompletionsStreamStage } from './stages/normalize-stream.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
-import { shapeOpenAIChatCompletionsTargetStage } from './stages/shape-target.ts';
+import { shapeOpenAIChatCompletionsRequestStage } from './stages/shape-request.ts';
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import {
   createDispatchUpstreamStage,
@@ -52,8 +52,8 @@ export const createOpenAIChatCompletionsTarget = () =>
         isInBandError: isOpenAIChatCompletionsErrorEvent,
         usage: openaiChatCompletionsUsageOptions,
       }),
-      normalizeOpenAIChatCompletionsUsageStage,
-      shapeOpenAIChatCompletionsTargetStage,
+      shapeOpenAIChatCompletionsRequestStage,
+      normalizeOpenAIChatCompletionsStreamStage,
       createDispatchUpstreamStage('openaiChatCompletions'),
     ],
   });

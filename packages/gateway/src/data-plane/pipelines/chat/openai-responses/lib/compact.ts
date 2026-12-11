@@ -2,7 +2,6 @@ import { openaiResponsesInputError } from './encode-http.ts';
 import {
   lowerAgentMessageContent,
   lowerStandaloneToolOutputContent,
-  normalizeAssistantInputText,
 } from './items.ts';
 import { completeUsage } from './response-resource.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
@@ -481,7 +480,7 @@ export const lowerCompactInputShims = (
   payload: CanonicalOpenAIResponsesPayload,
   model: { readonly enabledFlags: readonly FlagId[] },
 ): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> } => {
-  let input = normalizeAssistantInputText(payload.input);
+  let input = payload.input;
 
   if (
     hasFlag(model, 'openai-responses-agent-message-shim')
@@ -521,6 +520,7 @@ export const lowerCompactInputShims = (
     input = lowered;
   }
 
-  const expanded = expandShimCompactionItems({ ...payload, input });
+  const nextPayload = input === payload.input ? payload : { ...payload, input };
+  const expanded = expandShimCompactionItems(nextPayload);
   return { ok: true, payload: expanded };
 };

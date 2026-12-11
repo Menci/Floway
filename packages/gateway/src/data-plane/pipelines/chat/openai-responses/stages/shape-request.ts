@@ -1,4 +1,5 @@
 import { applyRulesToOpenAIResponses } from '../../common/index.ts';
+import { normalizeAssistantInputText } from '../lib/items.ts';
 import {
   applyOpenAIResponsesRoleCompatibility,
   disableOpenAIResponsesReasoningOnForcedToolChoice,
@@ -14,8 +15,9 @@ import type { AliasRules } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeOpenAIResponsesTargetStage = defineStep({
-  name: 'gateway:openai-responses:shape-target',
+// Request-only payload shaping (stateless, infallible, no services or response transforms).
+export const shapeOpenAIResponsesRequestStage = defineStep({
+  name: 'gateway:openai-responses:shape-request',
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -28,7 +30,11 @@ export const shapeOpenAIResponsesTargetStage = defineStep({
   },
   execute: async (req, scope) => {
     const flags = req.model.enabledFlags;
-    let payload = disableOpenAIResponsesReasoningOnForcedToolChoice(req.payload, flags);
+    const normalizedInput = normalizeAssistantInputText(req.payload.input);
+    let payload = normalizedInput === req.payload.input
+      ? req.payload
+      : { ...req.payload, input: normalizedInput };
+    payload = disableOpenAIResponsesReasoningOnForcedToolChoice(payload, flags);
     payload = normalizeOpenAIResponsesEmptyToolsToolChoice(payload, flags);
     payload = stripOpenAIResponsesPromptCacheKey(payload, flags);
     if (req.aliasRules !== undefined) {

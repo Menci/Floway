@@ -28,12 +28,11 @@ import {
 } from './lib/usage.ts';
 import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
-import { normalizeOpenAIResponsesAssistantInputStage } from './stages/normalize-assistant-input.ts';
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { createRunOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
-import { shapeOpenAIResponsesTargetStage } from './stages/shape-target.ts';
+import { shapeOpenAIResponsesRequestStage } from './stages/shape-request.ts';
 import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
 import { shimOpenAIResponsesCompactTriggerStage } from './stages/shim-compact-trigger.ts';
@@ -109,7 +108,7 @@ export const createOpenAIResponsesTarget = () =>
           },
         },
       }),
-      shapeOpenAIResponsesTargetStage,
+      shapeOpenAIResponsesRequestStage,
       normalizeOpenAIResponsesUsageStage,
       createEnforceStreamCompletenessStage('openaiResponses', {
         missingTerminalMessage: OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
@@ -150,7 +149,7 @@ const createOpenAIResponsesCompactTarget = () =>
           },
         },
       }),
-      shapeOpenAIResponsesTargetStage,
+      shapeOpenAIResponsesRequestStage,
       stripOpenAIResponsesCompactRequestFlagsStage,
       normalizeOpenAIResponsesCompactUsageStage,
       createDispatchUpstreamStage('openaiResponsesCompact'),
@@ -192,7 +191,6 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
     request: CHAT_TARGET_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      normalizeOpenAIResponsesAssistantInputStage,
       shimOpenAIResponsesAgentMessageStage,
       shimOpenAIResponsesStandaloneToolOutputStage,
       shimOpenAIResponsesCompactTriggerStage,

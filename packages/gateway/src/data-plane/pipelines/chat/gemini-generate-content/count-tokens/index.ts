@@ -28,7 +28,7 @@ import {
   geminiGenerateContentRpcErrorPayload,
   geminiGenerateContentUnsupportedModelError,
 } from '../lib/encode-http.ts';
-import { shapeGeminiGenerateContentTargetStage } from '../stages/shape-target.ts';
+import { shapeGeminiGenerateContentRequestStage } from '../stages/shape-request.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { OPERATION_RESPONSE, protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -50,7 +50,7 @@ export const createGeminiGenerateContentCountTokensTarget = () =>
       createRecordMeteringStage('geminiGenerateContentCountTokens', {
         operation: 'chat',
       }),
-      shapeGeminiGenerateContentTargetStage,
+      shapeGeminiGenerateContentRequestStage,
       createDispatchUpstreamStage('geminiGenerateContentCountTokens'),
     ],
   });

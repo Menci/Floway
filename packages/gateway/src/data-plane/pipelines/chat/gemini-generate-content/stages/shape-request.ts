@@ -8,8 +8,9 @@ import type { AliasRules } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayloadEx } from '@floway-dev/protocols/gemini-generate-content';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-export const shapeGeminiGenerateContentTargetStage = defineStep({
-  name: 'gateway:gemini-generate-content:shape-target',
+// Request-only payload shaping (stateless, infallible, no services or response transforms).
+export const shapeGeminiGenerateContentRequestStage = defineStep({
+  name: 'gateway:gemini-generate-content:shape-request',
   request: {
     needs: {
       model: required<UpstreamModel>(),

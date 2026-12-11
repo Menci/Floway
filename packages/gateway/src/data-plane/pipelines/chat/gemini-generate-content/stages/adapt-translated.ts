@@ -34,7 +34,7 @@ const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
     || event.modelStatus !== undefined;
 };
 
-export const suppressThoughtPartsStream = <S>(
+const suppressThoughtPartsStream = <S>(
   scope: StageScope<S>,
   source: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>,
 ): Stream<GeminiGenerateContentStreamEvent, OperationStreamError> =>
@@ -68,8 +68,8 @@ export const suppressThoughtPartsStream = <S>(
     }
   })());
 
-export const shapeGeminiGenerateContentTranslatedStage = defineStep({
-  name: 'gateway:gemini-generate-content:shape-translated',
+export const adaptGeminiGenerateContentTranslatedStage = defineStep({
+  name: 'gateway:gemini-generate-content:adapt-translated',
   request: {
     needs: {
       model: required<UpstreamModel>(),

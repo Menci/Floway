@@ -1,25 +1,15 @@
-import { applyRulesToOpenAIChatCompletions } from '../../common/index.ts';
-import {
-  applyOpenAIChatRoleCompatibility,
-  normalizeVendorDeepSeekOutbound,
-  normalizeVendorMistralOutbound,
-  normalizeVendorQwenOutbound,
-  rewriteDeepSeekInboundDeltas,
-  shapeOpenAIChatCompletionsTargetPayload,
-} from '../lib/shape.ts';
+import { rewriteDeepSeekInboundDeltas } from '../lib/shape.ts';
+import { normalizeOpenAIChatUsageObject } from '../lib/usage.ts';
 import {
   carryResources,
   defineStep,
   ok,
-  optional,
   required,
   transformStream,
   type Result,
 } from '@floway-dev/pipeline';
-import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,
-  type OpenAIChatCompletionsPayloadEx,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
@@ -27,19 +17,18 @@ import {
   type UpstreamModel,
   type ProtocolOperationError,
   type ProtocolResponse,
+  type UpstreamSnapshot,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
-export const shapeOpenAIChatCompletionsTargetStage = defineStep({
-  name: 'gateway:openai-chat-completions:shape-target',
+// Runs in target below metering so billing, translation, and client egress all
+// observe normalized DeepSeek reasoning deltas and canonical OpenAI usage chunks.
+export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
+  name: 'gateway:openai-chat-completions:normalize-stream',
   request: {
     needs: {
+      upstream: required<UpstreamSnapshot>(),
       model: required<UpstreamModel>(),
-      aliasRules: optional<AliasRules>(),
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
-    },
-    provides: {
-      payload: required<OpenAIChatCompletionsPayloadEx>(),
     },
   },
   response: {
@@ -52,18 +41,12 @@ export const shapeOpenAIChatCompletionsTargetStage = defineStep({
   },
   execute: async (req, scope) => {
     const flags = req.model.enabledFlags;
-    let payload = shapeOpenAIChatCompletionsTargetPayload(req.payload, flags);
-    payload = applyOpenAIChatRoleCompatibility(payload, flags);
-    if (req.aliasRules !== undefined) {
-      payload = applyRulesToOpenAIChatCompletions(payload, req.aliasRules);
-    }
     const isDeepSeek = hasFlag(flags, 'vendor-deepseek');
-    if (isDeepSeek) payload = normalizeVendorDeepSeekOutbound(payload);
-    if (hasFlag(flags, 'vendor-qwen')) payload = normalizeVendorQwenOutbound(payload);
-    if (hasFlag(flags, 'vendor-mistral')) payload = normalizeVendorMistralOutbound(payload);
+    const declaredExclusive = hasFlag(flags, 'usage-exclusive-cached-tokens');
+    const identity = `${req.upstream.id}/${req.model.id}`;
 
-    const res = await scope.next(payload === req.payload ? req : { ...req, payload });
-    if (!isDeepSeek || !res.response.ok) return res;
+    const res = await scope.next(req);
+    if (!res.response.ok) return res;
 
     const wrapped = transformStream(scope, res.response.value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
       try {
@@ -76,8 +59,25 @@ export const shapeOpenAIChatCompletionsTargetStage = defineStep({
             yield item;
             continue;
           }
-          const rewritten = rewriteDeepSeekInboundDeltas(item.value);
-          yield rewritten === item.value ? item : ok(rewritten);
+
+          const chunk = isDeepSeek ? rewriteDeepSeekInboundDeltas(item.value) : item.value;
+          const rawUsage = chunk.usage;
+          if (rawUsage === undefined || rawUsage === null || typeof rawUsage !== 'object') {
+            yield chunk === item.value ? item : ok(chunk);
+            continue;
+          }
+
+          const normalizedUsage = normalizeOpenAIChatUsageObject(rawUsage, { declaredExclusive, identity });
+
+          if (chunk.choices.length > 0) {
+            const { usage: _stripped, ...withoutUsage } = chunk;
+            yield ok(withoutUsage);
+            yield ok({ ...withoutUsage, choices: [], usage: normalizedUsage });
+          } else if (normalizedUsage !== rawUsage) {
+            yield ok({ ...chunk, usage: normalizedUsage });
+          } else {
+            yield chunk === item.value ? item : ok(chunk);
+          }
         }
       } finally {
         reader.discard();

@@ -228,7 +228,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             model: 'gpt-5',
             choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
           });
-          // Upstream attaches usage to a non-empty choice chunk; normalize-usage must split it onto choices:[].
+          // Upstream attaches usage to a non-empty choice chunk; normalize-stream must split it onto choices:[].
           yield ok({
             id: 'chatcmpl_1',
             object: 'chat.completion.chunk' as const,
