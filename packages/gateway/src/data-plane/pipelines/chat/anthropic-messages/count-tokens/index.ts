@@ -16,6 +16,7 @@ import {
   runFailoverStage,
 } from '../../../common/index.ts';
 import {
+  affinityCodecFor,
   CHAT_ANTHROPIC_TARGET_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -26,6 +27,7 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from '../lib/affinity.ts';
 import {
+  anthropicMessagesGatewayError,
   anthropicMessagesMissingModelError,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
@@ -90,7 +92,14 @@ export const createAnthropicMessagesCountTokensTarget = () =>
         operation: 'chat',
       }),
       shapeAnthropicMessagesRequestStage,
-      createDispatchUpstreamStage('anthropicMessagesCountTokens'),
+      createDispatchUpstreamStage('anthropicMessagesCountTokens', {
+        unsupportedUpstreamError: upstreamKind =>
+          anthropicMessagesGatewayError(
+            400,
+            'invalid_request_error',
+            `Upstream kind '${upstreamKind}' does not support operation 'anthropicMessagesCountTokens'.`,
+          ),
+      }),
     ],
   });
 
@@ -112,7 +121,7 @@ export const createAnthropicMessagesCountTokensEntry = (
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages/count_tokens'),
       }),
       createUnwrapAffinityStage('anthropicMessagesCountTokens', {
-        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
+        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services)),
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
       runFailoverStage,

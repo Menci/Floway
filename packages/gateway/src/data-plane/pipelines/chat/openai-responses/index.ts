@@ -59,11 +59,13 @@ import {
   INBOUND_HTTP_RESPONSE,
   INBOUND_WS_REQUEST,
   INBOUND_WS_RESPONSE,
+  openaiUnsupportedUpstreamError,
   requestOnlyUsageEntry,
   runFailoverStage,
   usageEntryFromTokenUsage,
 } from '../../common/index.ts';
 import {
+  affinityCodecFor,
   CHAT_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
@@ -129,7 +131,9 @@ export const createOpenAIResponsesTarget = () =>
           };
         },
       }),
-      createDispatchUpstreamStage('openaiResponses'),
+      createDispatchUpstreamStage('openaiResponses', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponses'),
+      }),
     ],
   });
 
@@ -157,7 +161,9 @@ const createOpenAIResponsesCompactTarget = () =>
       shapeOpenAIResponsesRequestStage,
       stripOpenAIResponsesCompactRequestFlagsStage,
       normalizeOpenAIResponsesCompactUsageStage,
-      createDispatchUpstreamStage('openaiResponsesCompact'),
+      createDispatchUpstreamStage('openaiResponsesCompact', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponsesCompact'),
+      }),
     ],
   });
 
@@ -178,7 +184,7 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
     createUnwrapAffinityStage('openaiResponses', {
       ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
       unwrap: async (payload, scope) =>
-        await unwrapOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
+        await unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
       routingUnavailableError: openaiResponsesRoutingUnavailableError,
     }),
     runFailoverStage,
@@ -255,7 +261,7 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
         }),
         createUnwrapAffinityStage('openaiResponsesCompact', {
           unwrap: async (payload, scope) =>
-            await unwrapOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
+            await unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
           routingUnavailableError: openaiResponsesRoutingUnavailableError,
         }),
         runFailoverStage,

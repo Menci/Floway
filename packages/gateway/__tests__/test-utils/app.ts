@@ -12,8 +12,7 @@ import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import {
   createInMemoryImageProcessor,
-  getFileStore,
-  getImageCacheStore,
+  getExternalResourceFetcher,
   getImageProcessor,
   initEnv,
   initExternalResourceFetcher,
@@ -213,10 +212,9 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
   initGatewayRuntimeBindingsResolver(() => ({
     repo: getRepo(),
     imageProcessor: getImageProcessor(),
-    imageCacheStore: getImageCacheStore(),
+    externalResourceFetcher: getExternalResourceFetcher(),
     dumpStore: getDumpStore(),
     dumpBroker: getDumpBroker(),
-    fileStore: getFileStore(),
   }));
   // Direct-connect egress terminates in userspace TLS, which no in-process
   // stub can serve, so these suites pin `MOCKED_FETCH_EGRESS` on any upstream

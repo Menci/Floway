@@ -4,6 +4,7 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from './lib/affinity.ts';
 import {
+  geminiGenerateContentGatewayError,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentPanicResponse,
   geminiGenerateContentRoutingUnavailableError,
@@ -32,6 +33,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
+  affinityCodecFor,
   CHAT_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
@@ -67,7 +69,13 @@ export const createGeminiGenerateContentTarget = () =>
         missingTerminalMessage: GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
         createTracker: createGeminiGenerateContentStreamCompletenessTracker,
       }),
-      createDispatchUpstreamStage('geminiGenerateContent'),
+      createDispatchUpstreamStage('geminiGenerateContent', {
+        unsupportedUpstreamError: upstreamKind =>
+          geminiGenerateContentGatewayError(
+            400,
+            `Upstream kind '${upstreamKind}' does not support operation 'geminiGenerateContent'.`,
+          ),
+      }),
     ],
   });
 
@@ -95,7 +103,7 @@ export const buildGeminiGenerateContentEntries = (
         unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
       }),
       createUnwrapAffinityStage('geminiGenerateContent', {
-        unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
+        unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services)),
         routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
       }),
       runFailoverStage,

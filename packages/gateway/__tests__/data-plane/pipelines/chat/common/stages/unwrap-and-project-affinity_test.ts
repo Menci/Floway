@@ -8,6 +8,7 @@ import {
   affinityIdentity,
   defineAffinityAnalysis,
 } from '../../../../../../src/data-plane/pipelines/chat/common/lib/affinity.ts';
+import { affinityCodecFor } from '../../../../../../src/data-plane/pipelines/chat/common/lib/codecs.ts';
 import { createProjectAffinityIngressStage } from '../../../../../../src/data-plane/pipelines/chat/common/stages/project-affinity-ingress.ts';
 import { createUnwrapAffinityStage } from '../../../../../../src/data-plane/pipelines/chat/common/stages/unwrap-affinity.ts';
 import {
@@ -176,7 +177,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
     const c1 = makeTestCandidate({ upstream: { id: 'up_1' }, model: { id: 'claude-a', upstreamModelId: 'claude-a' } });
     const c2 = makeTestCandidate({ upstream: { id: 'up_2' }, model: { id: 'claude-b', upstreamModelId: 'claude-b' } });
 
-    const wrappedSig = await env.services.affinityCodec.wrap(
+    const wrappedSig = await affinityCodecFor(env.services).wrap(
       'raw-sig-from-c2',
       affinityIdentity(c2.upstream, c2.model),
       'anthropic-messages.thinking.signature',
@@ -191,7 +192,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       response: GATEWAY_CORE_RESPONSE,
       stages: [
         createUnwrapAffinityStage('anthropicMessages', {
-          unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
+          unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services)),
           routingUnavailableError: message => protocolErrorResponse(400, {
             type: 'error',
             error: { type: 'invalid_request_error', message },

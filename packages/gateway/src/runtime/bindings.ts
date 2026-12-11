@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import type { DumpBroker } from '../dump/broker.ts';
 import type { DumpStore } from '../dump/store-contract.ts';
 import type { Repo } from '../repo/types.ts';
-import type { FileStore, ImageCacheStore, ImageProcessor } from '@floway-dev/platform';
+import type { ExternalResourceFetcher, ImageProcessor } from '@floway-dev/platform';
 
 // Platform-provided runtime singletons resolved per host/request and read by
 // gateway data-plane hosts. Placed under `runtime/` so host entrypoints and
@@ -11,10 +11,9 @@ import type { FileStore, ImageCacheStore, ImageProcessor } from '@floway-dev/pla
 export interface GatewayRuntimeBindings {
   readonly repo: Repo;
   readonly imageProcessor: ImageProcessor;
-  readonly imageCacheStore: ImageCacheStore;
+  readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly dumpStore: DumpStore;
   readonly dumpBroker: DumpBroker;
-  readonly fileStore: FileStore;
 }
 
 let _resolver: ((c: Context) => GatewayRuntimeBindings) | null = null;

@@ -22,6 +22,7 @@ import {
   initSocketDial,
   initTimingSafeEqual,
   type ChannelBroker,
+  type ExternalResourceFetcher,
   type FileStore,
   type ImageCacheStore,
   type ImageProcessor,
@@ -42,6 +43,7 @@ export interface CloudflarePlatformRuntime {
   readonly fileStore: FileStore;
   readonly imageCacheStore: ImageCacheStore;
   readonly imageProcessor: ImageProcessor;
+  readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly dumpStore: FileDumpStore;
   readonly dumpBroker: ChannelBroker<DumpMetadata>;
 }
@@ -70,7 +72,8 @@ export const bootstrapCloudflarePlatform = (env: CloudflareEnv): CloudflarePlatf
   });
   initRuntimeKind('cloudflare');
   initTimingSafeEqual(timingSafeEqual);
-  initExternalResourceFetcher(createCloudflareExternalResourceFetcher());
+  const externalResourceFetcher = createCloudflareExternalResourceFetcher();
+  initExternalResourceFetcher(externalResourceFetcher);
   initFetch(cloudflareFetch, cloudflareHttpContentDecoders);
   const fileStore = new R2FileStore(env.FILES);
   initFileStore(fileStore);
@@ -88,6 +91,7 @@ export const bootstrapCloudflarePlatform = (env: CloudflareEnv): CloudflarePlatf
     fileStore,
     imageCacheStore,
     imageProcessor,
+    externalResourceFetcher,
     dumpStore,
     dumpBroker,
   };

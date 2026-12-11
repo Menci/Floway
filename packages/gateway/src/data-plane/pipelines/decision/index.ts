@@ -1,5 +1,8 @@
+import { decisionUsageOptions } from './lib/usage.ts';
+import { decisionSpace } from './space.ts';
 import { createDecodeDecisionResponseStage } from './stages/decode-response.ts';
 import { createParseDecisionHttpStage } from './stages/parse-http.ts';
+import type { TokenUsage } from '../../../repo/types.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -9,16 +12,17 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../common/index.ts';
-import { compile, compose } from '@floway-dev/pipeline';
+import { compile, compose, optional } from '@floway-dev/pipeline';
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export const createDecisionEntry = (sourceProtocol: DecisionProtocol) =>
   compile(compose({
     name: `gateway:decision:${sourceProtocol}`,
-    spaces: [gatewaySpace, protocolOpSpaces.decision],
+    spaces: [gatewaySpace, protocolOpSpaces.decision, decisionSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -35,8 +39,15 @@ export const createDecisionEntry = (sourceProtocol: DecisionProtocol) =>
           localApiError(400, `Model ${modelId} does not support decision.`),
       }),
       runFailoverStage,
-      createRecordMeteringStage('decision', { operation: 'decision' }),
+      createRecordMeteringStage('decision', {
+        operation: 'decision',
+        responseNeeds: { 'decision.usage': optional<TokenUsage | null>() },
+        responseConsumes: ['decision.usage'],
+        usage: decisionUsageOptions,
+      }),
       createDecodeDecisionResponseStage(sourceProtocol),
-      createDispatchUpstreamStage('decision'),
+      createDispatchUpstreamStage('decision', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('decision'),
+      }),
     ],
   }));

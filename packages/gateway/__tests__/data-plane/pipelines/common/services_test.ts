@@ -5,6 +5,10 @@ import {
   makeTestApiKey,
   makeTestUpstreamSnapshot,
 } from './test-fixtures.ts';
+import {
+  affinityCodecFor,
+  sidecarCodecFactoryFor,
+} from '../../../../src/data-plane/pipelines/chat/common/index.ts';
 import { createGatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
 import { createLocalWebSearchService } from '../../../../src/data-plane/tools/web-search/service.ts';
 import { createOnDemandFetcherFactory } from '../../../../src/dial/per-request.ts';
@@ -218,8 +222,8 @@ describe('createOnDemandFetcherFactory & GatewayServices', () => {
         expect(sub.dump).toBeNull();
         expect(sub.http.capture).toBeUndefined();
         expect(sub.auth).toBe(services.auth);
-        expect(sub.sidecarCodecFactory).toBe(services.sidecarCodecFactory);
-        expect(sub.affinityCodec).toBe(services.affinityCodec);
+        expect(sidecarCodecFactoryFor(sub)).toBe(sidecarCodecFactoryFor(services));
+        expect(affinityCodecFor(sub)).toBe(affinityCodecFor(services));
         expect(sub.externalResourceFetcher).toBe(services.externalResourceFetcher);
         expect(sub.localWebSearch).toBe(services.localWebSearch);
 

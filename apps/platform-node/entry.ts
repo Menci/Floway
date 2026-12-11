@@ -50,10 +50,9 @@ initRepo(repo);
 const runtimeBindings: GatewayRuntimeBindings = {
   repo,
   imageProcessor: platform.imageProcessor,
-  imageCacheStore: platform.imageCacheStore,
+  externalResourceFetcher: platform.externalResourceFetcher,
   dumpStore: platform.dumpStore,
   dumpBroker: platform.dumpBroker,
-  fileStore: platform.fileStore,
 };
 initGatewayRuntimeBindingsResolver(() => runtimeBindings);
 

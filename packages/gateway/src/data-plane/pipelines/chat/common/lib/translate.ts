@@ -1,3 +1,4 @@
+import { sidecarCodecFactoryFor } from './codecs.ts';
 import { SidecarDomain } from './sidecar-codec.ts';
 import type { ChatTargetApi } from './target-picker.ts';
 import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body.ts';
@@ -78,7 +79,7 @@ export const executePairwiseTranslation = async <
 > => {
   const { scope, model, targetApi } = options;
   const translateOptions: TranslateOptions = {
-    sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
+    sidecarCodec: sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.TranslatedAssistantTurn),
     fallbackModel: model.id,
     ...(model.limits.max_output_tokens !== undefined
       ? { fallbackMaxOutputTokens: model.limits.max_output_tokens }

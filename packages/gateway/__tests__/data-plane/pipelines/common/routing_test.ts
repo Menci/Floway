@@ -10,10 +10,11 @@ import {
 } from './test-fixtures.ts';
 import { protocolErrorResponse } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import {
-  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  openaiUnsupportedUpstreamError,
   sseHttpBody,
-  wrapSseStream,
-} from '../../../../src/data-plane/pipelines/common/lib/http-encode.ts';
+} from '../../../../src/data-plane/pipelines/common/lib/http-response.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/data-plane/pipelines/common/lib/keepalive.ts';
+import { wrapSseStream } from '../../../../src/data-plane/pipelines/common/lib/sse-stream.ts';
 import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
@@ -650,7 +651,16 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             return await scope.next({ ...rest, upstream: candidate.upstream, model: candidate.model });
           },
         }),
-        createDispatchUpstreamStage('anthropicMessagesCountTokens'),
+        createDispatchUpstreamStage('anthropicMessagesCountTokens', {
+          unsupportedUpstreamError: upstreamKind =>
+            protocolErrorResponse(400, {
+              type: 'error',
+              error: {
+                type: 'invalid_request_error',
+                message: `Upstream kind '${upstreamKind}' does not support operation 'anthropicMessagesCountTokens'.`,
+              },
+            }),
+        }),
       ],
     }));
 
@@ -723,7 +733,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             return clean;
           },
         }),
-        createDispatchUpstreamStage('openaiResponsesCompact'),
+        createDispatchUpstreamStage('openaiResponsesCompact', {
+          unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponsesCompact'),
+        }),
       ],
     }));
 
@@ -750,7 +762,9 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
       response: OPERATION_RESPONSE,
-      stages: [createDispatchUpstreamStage('openaiEmbeddings')],
+      stages: [createDispatchUpstreamStage('openaiEmbeddings', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiEmbeddings'),
+      })],
     }));
     const emptyHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const emptyCall = emptyHost.run(compile(emptyPipeline), {

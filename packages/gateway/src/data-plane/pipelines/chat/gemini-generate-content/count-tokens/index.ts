@@ -14,6 +14,7 @@ import {
   runFailoverStage,
 } from '../../../common/index.ts';
 import {
+  affinityCodecFor,
   CHAT_TARGET_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -24,6 +25,7 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from '../lib/affinity.ts';
 import {
+  geminiGenerateContentGatewayError,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentRpcErrorPayload,
@@ -52,7 +54,13 @@ export const createGeminiGenerateContentCountTokensTarget = () =>
         operation: 'chat',
       }),
       shapeGeminiGenerateContentRequestStage,
-      createDispatchUpstreamStage('geminiGenerateContentCountTokens'),
+      createDispatchUpstreamStage('geminiGenerateContentCountTokens', {
+        unsupportedUpstreamError: upstreamKind =>
+          geminiGenerateContentGatewayError(
+            400,
+            `Upstream kind '${upstreamKind}' does not support operation 'geminiGenerateContentCountTokens'.`,
+          ),
+      }),
     ],
   });
 
@@ -78,7 +86,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (
         unsupportedModelError: geminiGenerateContentUnsupportedModelError('countTokens'),
       }),
       createUnwrapAffinityStage('geminiGenerateContentCountTokens', {
-        unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
+        unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services)),
         routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
       }),
       runFailoverStage,

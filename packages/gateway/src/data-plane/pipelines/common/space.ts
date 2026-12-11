@@ -94,7 +94,6 @@ export interface GatewayRequest extends InboundHttpRequest {
 export interface GatewayResponse extends InboundHttpResponse {
   'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
   'outbound.http.dialStartedAt': number;
-  usageEntries: readonly UsageEntry[];
   upstreamTranslation: UpstreamTranslationMeta;
 }
 

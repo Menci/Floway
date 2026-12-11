@@ -7,19 +7,10 @@ import { createUpstreamRuntimeRepo } from '../../../repo/index.ts';
 import type { ApiKey, Repo, User } from '../../../repo/types.ts';
 import type { GatewayRuntimeBindings } from '../../../runtime/bindings.ts';
 import { createLocalWebSearchService, type LocalWebSearchService } from '../../tools/web-search/service.ts';
-import {
-  AffinityCodec,
-  createLegacyAffinityIdentityResolver,
-} from '../chat/common/lib/affinity.ts';
-import {
-  createSidecarCodecFactory,
-  type SidecarCodecFactory,
-} from '../chat/common/lib/sidecar-codec.ts';
 import type { Fetcher } from '@floway-dev/http';
-import {
-  getExternalResourceFetcher,
-  type ExternalResourceFetcher,
-  type ImageProcessor,
+import type {
+  ExternalResourceFetcher,
+  ImageProcessor,
 } from '@floway-dev/platform';
 import type {
   UpstreamHttpService,
@@ -47,8 +38,6 @@ export interface GatewayServices extends UpstreamServices {
   readonly dump: DumpAccumulator | null;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
-  readonly sidecarCodecFactory: SidecarCodecFactory;
-  readonly affinityCodec: AffinityCodec;
   readonly subRequestServices: (overrides?: SubRequestServicesOverrides) => GatewayServices;
 }
 
@@ -77,8 +66,6 @@ export const createGatewayServices = (options: {
   readonly sharedProxyCatalog?: SharedProxyCatalog;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
   readonly localWebSearch?: LocalWebSearchService;
-  readonly sidecarCodecFactory?: SidecarCodecFactory;
-  readonly affinityCodec?: AffinityCodec;
 }): GatewayServices => {
   const { auth, startedAt, runtimeLocation, bindings, dump } = options;
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
@@ -89,13 +76,8 @@ export const createGatewayServices = (options: {
     ...(options.sharedProxyCatalog !== undefined ? { sharedProxyCatalog: options.sharedProxyCatalog } : {}),
   });
 
-  const externalResourceFetcher = options.externalResourceFetcher ?? getExternalResourceFetcher();
+  const externalResourceFetcher = options.externalResourceFetcher ?? bindings.externalResourceFetcher;
   const localWebSearch = options.localWebSearch ?? createLocalWebSearchService({ repo: bindings.repo });
-  const sidecarCodecFactory = options.sidecarCodecFactory ?? createSidecarCodecFactory(auth.apiKey.serverSecret);
-  const affinityCodec = options.affinityCodec ?? new AffinityCodec(
-    auth.apiKey.serverSecret,
-    createLegacyAffinityIdentityResolver(bindings.repo),
-  );
 
   const fetcher = (upstream: UpstreamSnapshot): Fetcher => fetcherFactory.fetcher(upstream);
   const http: UpstreamHttpService = dump === null
@@ -114,8 +96,6 @@ export const createGatewayServices = (options: {
       sharedProxyCatalog: fetcherFactory.sharedProxyCatalog,
       externalResourceFetcher,
       localWebSearch,
-      sidecarCodecFactory,
-      affinityCodec,
     });
 
   return {
@@ -129,8 +109,6 @@ export const createGatewayServices = (options: {
     dump,
     externalResourceFetcher,
     localWebSearch,
-    sidecarCodecFactory,
-    affinityCodec,
     subRequestServices,
   };
 };

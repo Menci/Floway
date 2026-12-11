@@ -1,19 +1,14 @@
-import { persistPerformanceSample } from '../../../shared/telemetry/performance.ts';
 import type { PerformanceOperation } from '../../../shared/telemetry/types.ts';
 import {
-  emitUsageEntries,
   performanceTelemetry,
   recordScalarMetering,
-  sumOutputTokens,
   telemetryIdentity,
+  wrapMeteredStream,
   type MeteringUsageContext,
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from '../lib/metering.ts';
-import type {
-  GatewayServices,
-  UsageEntry,
-} from '../space.ts';
+import type { GatewayServices, UsageEntry } from '../space.ts';
 import {
   carryResources,
   defineStep,
@@ -22,7 +17,8 @@ import {
   optional,
   required,
   service,
-  transformStream,
+  type OptionalSlot,
+  type RequiredSlot,
   type Result,
   type Stream,
 } from '@floway-dev/pipeline';
@@ -30,41 +26,79 @@ import {
   PROTOCOL_OPS,
   type HttpResponseHead,
   type HttpTransportFailure,
-  type UpstreamModel,
+  type OperationStreamError,
   type ProtocolOp,
   type ProtocolOperationError,
   type ProtocolOpMap,
   type ProtocolResponse,
   type ProtocolScalarResponse,
-  type UpstreamSnapshot,
-  type OperationStreamError,
   type ProtocolStreamEvent,
+  type UpstreamModel,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+type ExtraResponseSlot = RequiredSlot<any> | OptionalSlot<any>;
+type RecordMeteringExtraNeeds = { readonly [K: string]: ExtraResponseSlot };
+
+type ExtraSlotValue<Slot> =
+  Slot extends RequiredSlot<infer T>
+    ? T
+    : Slot extends OptionalSlot<infer T>
+      ? T
+      : never;
+
+type PickExtraResponse<Extra extends RecordMeteringExtraNeeds> = {
+  readonly [K in keyof Extra as Extra[K] extends RequiredSlot<any> ? K : never]: ExtraSlotValue<Extra[K]>;
+} & {
+  readonly [K in keyof Extra as Extra[K] extends OptionalSlot<any> ? K : never]?: ExtraSlotValue<Extra[K]>;
+};
+
+interface RecordMeteringBaseResponseNeeds<Op extends ProtocolOp> {
+  readonly response: RequiredSlot<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>;
+  readonly 'outbound.http.head': RequiredSlot<Result<HttpResponseHead, HttpTransportFailure>>;
+  readonly 'outbound.http.dialStartedAt': OptionalSlot<number>;
+}
 
 // Unified metering, TTFT, and performance stage sitting at the upstream
 // attempt boundary. Every non-aborted failure passing through this stage
 // records an upstream attempt failure (`errorsNoOutput`), and
 // `'outbound.http.dialStartedAt'` is consumed here solely to compute streaming
-// TTFT. Stream-tail observation runs in the same stage as `producer.detach(...)`
-// persistence so completion data stays local to the stream wrapper;
-// `isInBandError` classifies protocol error events delivered as `Ok` items, and
-// usage accumulators return plain `UsageEntry[]` ready for persistence.
-export const createRecordMeteringStage = <Op extends ProtocolOp>(
+// TTFT. Optional `responseNeeds`/`responseConsumes` bind protocol-private
+// decoded usage slots so usage mapping stays inside `usage` callbacks.
+export const createRecordMeteringStage = <
+  Op extends ProtocolOp,
+  const ExtraNeeds extends RecordMeteringExtraNeeds = Record<never, never>,
+  const ExtraConsumes extends readonly (keyof ExtraNeeds & string)[] = readonly [],
+>(
   op: Op,
   options: {
     readonly name?: string;
     readonly operation: PerformanceOperation;
+    readonly responseNeeds?: ExtraNeeds;
+    readonly responseConsumes?: ExtraConsumes;
     readonly isFirstOutputToken?: [ProtocolStreamEvent<Op>] extends [never]
       ? never
       : (event: ProtocolStreamEvent<Op>) => boolean;
     readonly isInBandError?: [ProtocolStreamEvent<Op>] extends [never]
       ? never
       : (event: ProtocolStreamEvent<Op>) => boolean;
-    readonly usage?: MeteringUsageOptions<Op>;
+    readonly usage?: MeteringUsageOptions<Op, PickExtraResponse<ExtraNeeds>>;
   },
 ) => {
   const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:record-metering`;
   const usageOptions = options.usage;
+  const extraNeedKeys = options.responseNeeds === undefined ? [] : Object.keys(options.responseNeeds);
+  const extraConsumes = options.responseConsumes ?? [];
+  const responseNeeds = {
+    response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
+    'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
+    'outbound.http.dialStartedAt': optional<number>(),
+    ...options.responseNeeds,
+  } as RecordMeteringBaseResponseNeeds<Op> & ExtraNeeds;
+  const responseConsumes = ['outbound.http.dialStartedAt', ...extraConsumes] as readonly [
+    'outbound.http.dialStartedAt',
+    ...ExtraConsumes,
+  ];
 
   return defineStep({
     name: stageName,
@@ -77,22 +111,30 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
       },
     },
     response: {
-      needs: {
-        response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
-        'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-        'outbound.http.dialStartedAt': optional<number>(),
-        usageEntries: optional<readonly UsageEntry[]>(),
-      },
-      consumes: ['outbound.http.dialStartedAt', 'usageEntries'],
+      needs: responseNeeds,
+      consumes: responseConsumes,
       provides: {
         response: required<Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>>(),
       },
     },
     execute: async (req, scope) => {
       const res = await scope.next(req);
-      const { 'outbound.http.dialStartedAt': dialStartedAt, usageEntries, ...rest } = res;
-      const response = rest.response;
-      const head = rest['outbound.http.head'].ok ? rest['outbound.http.head'].value : null;
+      const resRecord = res as Record<string, unknown>;
+      const dialStartedAt = resRecord['outbound.http.dialStartedAt'] as number | undefined;
+      const extraResponse: Record<string, unknown> = {};
+      for (const key of extraNeedKeys) {
+        if (Object.hasOwn(resRecord, key)) {
+          extraResponse[key] = resRecord[key];
+        }
+      }
+      const rest: Record<string, unknown> = { ...resRecord };
+      for (const key of responseConsumes) {
+        delete rest[key];
+      }
+
+      const response = rest.response as Result<ProtocolResponse<Op>, ProtocolOperationError<Op>>;
+      const headResult = rest['outbound.http.head'] as Result<HttpResponseHead, HttpTransportFailure>;
+      const head = headResult.ok ? headResult.value : null;
 
       const telemetry = performanceTelemetry(
         req.upstream,
@@ -100,26 +142,28 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         options.operation,
         scope.services,
       );
-      const context: MeteringUsageContext<Op> = {
+      const context = {
         upstream: req.upstream,
         model: req.model,
         identity: telemetryIdentity(req.upstream, req.model),
         payload: req.payload,
         head,
-      };
+        ...extraResponse,
+      } as MeteringUsageContext<Op, PickExtraResponse<ExtraNeeds>>;
+
+      const finish = (value: Record<string, unknown>): never => value as never;
 
       if (!response.ok) {
-        const entries = usageEntries
-          ?? (usageOptions?.extractFromError !== undefined
-            ? usageOptions.extractFromError(response.error, context)
-            : []);
+        const entries = usageOptions?.extractFromError !== undefined
+          ? usageOptions.extractFromError(response.error, context)
+          : [];
         recordScalarMetering(scope, {
           telemetry,
           response,
           entries,
           finishedAt: performance.now(),
         });
-        return rest;
+        return finish(rest);
       }
 
       const value = response.value;
@@ -127,19 +171,21 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         // Runs synchronously so fail-loud validation errors (such as
         // `foldsExclusiveCacheTokens` RangeError) propagate as stage panics.
         const extractFromResult = usageOptions?.extractFromResult as
-          | ((result: ProtocolScalarResponse<Op>, ctx: MeteringUsageContext<Op>) => readonly UsageEntry[])
+          | ((
+            result: ProtocolScalarResponse<Op>,
+            ctx: MeteringUsageContext<Op, PickExtraResponse<ExtraNeeds>>,
+          ) => readonly UsageEntry[])
           | undefined;
-        const entries = usageEntries
-          ?? (extractFromResult !== undefined
-            ? extractFromResult(value as ProtocolScalarResponse<Op>, context)
-            : []);
+        const entries = extractFromResult !== undefined
+          ? extractFromResult(value as ProtocolScalarResponse<Op>, context)
+          : [];
         recordScalarMetering(scope, {
           telemetry,
           response,
           entries,
           finishedAt: performance.now(),
         });
-        return rest;
+        return finish(rest);
       }
 
       const stream = value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
@@ -150,107 +196,24 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         | ((event: ProtocolStreamEvent<Op>) => boolean)
         | undefined;
       const createAccumulator = usageOptions?.createStreamAccumulator as
-        | ((ctx: MeteringUsageContext<Op>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>)
+        | ((
+          ctx: MeteringUsageContext<Op, PickExtraResponse<ExtraNeeds>>,
+        ) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>)
         | undefined;
       const accumulator = createAccumulator !== undefined ? createAccumulator(context) : null;
 
-      const upstreamCallStartedAt = dialStartedAt ?? null;
-      let firstOutputTokenAt: number | null = null;
+      const wrappedStream = wrapMeteredStream(scope, stream, {
+        telemetry,
+        dialStartedAt: dialStartedAt ?? null,
+        isFirstOutputToken,
+        isInBandError,
+        accumulator,
+      });
 
-      const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
-        let reachedNativeDone = false;
-        let sawErr = false;
-        let sawNonAbortErr = false;
-        let sawInBandError = false;
-        let panicked = false;
-        let ttftMs: number | null = null;
-
-        try {
-          for await (const item of reader) {
-            if (!item.ok) {
-              sawErr = true;
-              const isAbortErr = item.error.kind === 'aborted'
-                || (item.error.kind === 'transport' && item.error.error.kind === 'aborted');
-              if (!isAbortErr && !producer.signal.aborted) sawNonAbortErr = true;
-              yield item;
-              return;
-            }
-            if (firstOutputTokenAt === null && isFirstOutputToken?.(item.value)) {
-              firstOutputTokenAt = performance.now();
-              ttftMs = upstreamCallStartedAt !== null
-                ? Math.round(firstOutputTokenAt - upstreamCallStartedAt)
-                : null;
-              producer.services.dump?.setTtftMs(ttftMs);
-            }
-            if (isInBandError?.(item.value)) {
-              sawInBandError = true;
-            }
-            accumulator?.observe(item.value);
-            yield item;
-          }
-          reachedNativeDone = true;
-        } catch (error) {
-          panicked = true;
-          throw error;
-        } finally {
-          reader.discard();
-          let entries: readonly UsageEntry[] = [];
-          let hasUsageFinishError = false;
-          let usageFinishError: unknown = null;
-
-          if (accumulator !== null) {
-            try {
-              entries = accumulator.finish({
-                completedNormally: reachedNativeDone,
-                aborted: !sawNonAbortErr && producer.signal.aborted,
-                panicked,
-              });
-            } catch (finishError) {
-              hasUsageFinishError = true;
-              usageFinishError = finishError;
-            }
-            emitUsageEntries(producer, entries);
-          }
-          if (firstOutputTokenAt === null) {
-            producer.services.dump?.setTtftMs(null);
-          }
-
-          if (!panicked) {
-            const finishedAt = performance.now();
-            const succeeded = reachedNativeDone && !sawErr && !sawInBandError;
-            // Abort-first three-state rule:
-            // 1. succeeded -> record success even if signal.aborted is true;
-            // 2. sawNonAbortErr -> record error (already failed before any teardown abort);
-            // 3. !succeeded && signal.aborted -> exclude from performance recording;
-            // 4. !succeeded && !signal.aborted -> record error.
-            if (succeeded || sawNonAbortErr || !producer.signal.aborted) {
-              const failed = !succeeded;
-              const recordedTtftMs = ttftMs;
-              const recordedFirstOutputTokenAt = firstOutputTokenAt;
-              const outputTokens = sumOutputTokens(entries);
-              producer.detach(async services => {
-                await persistPerformanceSample(services.gatewayRepo, {
-                  telemetry,
-                  failed,
-                  ttftMs: recordedTtftMs,
-                  firstOutputTokenAt: recordedFirstOutputTokenAt,
-                  outputTokens,
-                  requestFinishedAt: finishedAt,
-                });
-              });
-            }
-          }
-
-          if (hasUsageFinishError && !panicked) {
-            throw usageFinishError;
-          }
-        }
-      })());
-
-      return {
+      return finish({
         ...rest,
         response: carryResources(ok(wrappedStream as ProtocolResponse<Op>), wrappedStream),
-      };
+      });
     },
   });
 };

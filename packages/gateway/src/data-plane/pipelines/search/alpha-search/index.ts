@@ -1,5 +1,6 @@
+import { executeLocalAlphaSearchStage } from './stages/execute-local-search.ts';
 import { parseAlphaSearchHttpStage } from './stages/parse-http.ts';
-import { resolveAlphaSearchSubRequestStage } from './stages/resolve-sub-request.ts';
+import { prepareAlphaSearchPassthroughStage } from './stages/prepare-passthrough.ts';
 import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
   createDispatchUpstreamStage,
@@ -9,6 +10,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../../common/index.ts';
 import { compile, compose, defineStep, optional, required } from '@floway-dev/pipeline';
@@ -32,34 +34,33 @@ const discardAlphaSearchDialStartedAtStage = defineStep({
   },
 });
 
-const createAlphaSearchDispatch = () =>
+const createAlphaSearchPassthroughBranch = () =>
   compose({
-    name: 'gateway:alpha-search:dispatch',
-    spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
-    request: {
-      'inbound.http.headers': required,
-      candidates: required,
-      payload: required,
-    },
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [
-      runFailoverStage,
-      discardAlphaSearchDialStartedAtStage,
-      createDispatchUpstreamStage('alphaSearch'),
-    ],
-  });
-
-export const createAlphaSearchSubRequestEntry = () =>
-  compile(compose({
-    name: 'gateway:alpha-search:sub-request',
+    name: 'gateway:alpha-search:passthrough',
     spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
     request: GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
-      resolveAlphaSearchSubRequestStage,
-      createAlphaSearchDispatch(),
+      prepareAlphaSearchPassthroughStage,
+      runFailoverStage,
+      discardAlphaSearchDialStartedAtStage,
+      createDispatchUpstreamStage('alphaSearch', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('alphaSearch'),
+      }),
     ],
-  }));
+  });
+
+const createAlphaSearchLocalBranch = () =>
+  compose({
+    name: 'gateway:alpha-search:local',
+    spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
+    request: { payload: required },
+    response: GATEWAY_CORE_RESPONSE,
+    stages: [executeLocalAlphaSearchStage],
+  });
+
+export const createAlphaSearchSubRequestEntry = () =>
+  compile(createAlphaSearchPassthroughBranch());
 
 export const createAlphaSearchEntry = () =>
   compile(compose({
@@ -70,7 +71,9 @@ export const createAlphaSearchEntry = () =>
     stages: [
       parseAlphaSearchHttpStage,
       encodeBufferedHttpStage,
-      routeAlphaSearchStage,
-      createAlphaSearchDispatch(),
+      routeAlphaSearchStage.to({
+        passthrough: createAlphaSearchPassthroughBranch(),
+        local: createAlphaSearchLocalBranch(),
+      }),
     ],
   }));

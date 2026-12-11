@@ -3,6 +3,7 @@ import {
   chatTargetPicker,
   chatTranslatedResponseEdge,
   reshapeTranslatedCountTokens,
+  sidecarCodecFactoryFor,
   SidecarDomain,
 } from '../../../common/index.ts';
 import {
@@ -66,7 +67,7 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
     const trip = await routeGeminiGenerateContentViaAnthropicMessages(
       cleaned,
       {
-        sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
+        sidecarCodec: sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.TranslatedAssistantTurn),
         fallbackModel: req.model.id,
         ...(req.model.limits.max_output_tokens !== undefined
           ? { fallbackMaxOutputTokens: req.model.limits.max_output_tokens }

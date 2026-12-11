@@ -1,8 +1,7 @@
-import { measureOpenAIAudioTranscriptionUsage } from './lib/usage.ts';
+import { openaiAudioTranscriptionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAIAudioTranscriptionsHttpStage } from './stages/encode-http.ts';
 import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
 import { isOpenAIErrorPayload } from '../../../shared/openai-errors.ts';
-import type { UsageMeasurement } from '../../../shared/telemetry/usage.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -11,28 +10,13 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
-  requestOnlyUsageEntry,
+  openaiUnsupportedUpstreamError,
   runFailoverStage,
-  type UsageEntry,
 } from '../../common/index.ts';
-import {
-  compile,
-  compose,
-  getHeader,
-} from '@floway-dev/pipeline';
-import { isJsonMediaType } from '@floway-dev/protocols/common';
-import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';
+import { compile, compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const SOURCE_API = '/audio/transcriptions';
-
-const usageEntryFromMeasurement = (
-  identity: UsageEntry['identity'],
-  measurement: UsageMeasurement,
-): UsageEntry => ({
-  identity,
-  ...measurement,
-});
 
 export const createOpenAIAudioTranscriptionsEntry = () =>
   compile(compose({
@@ -55,47 +39,10 @@ export const createOpenAIAudioTranscriptionsEntry = () =>
       createRecordMeteringStage('openaiAudioTranscriptions', {
         operation: 'audio_transcription',
         isInBandError: item => isOpenAIErrorPayload(item.event),
-        usage: {
-          extractFromError: (error, ctx) => (
-            error.kind === 'transport' && ctx.head !== null && ctx.head.status >= 200 && ctx.head.status < 300
-              ? [requestOnlyUsageEntry(ctx.identity)]
-              : []
-          ),
-          extractFromResult: (body, ctx) => {
-            const contentType = ctx.head === null ? undefined : getHeader(ctx.head.headers, 'content-type');
-            if (!isJsonMediaType(contentType)) {
-              return [requestOnlyUsageEntry(ctx.identity)];
-            }
-            if (body.kind !== 'json') {
-              console.warn(
-                `audio-transcription: failed to parse 2xx upstream body for ${SOURCE_API}; usage row will be request-only`,
-                `expected JSON body, received ${body.kind}`,
-              );
-              return [requestOnlyUsageEntry(ctx.identity)];
-            }
-            return [usageEntryFromMeasurement(ctx.identity, measureOpenAIAudioTranscriptionUsage(body.value, SOURCE_API))];
-          },
-          createStreamAccumulator: ctx => {
-            let measurement: UsageMeasurement | null = null;
-            return {
-              observe: item => {
-                if (isOpenAIAudioTranscriptionDoneEvent(item.event)) {
-                  measurement = measureOpenAIAudioTranscriptionUsage(item.event, SOURCE_API);
-                }
-              },
-              finish: ({ completedNormally, aborted, panicked }) => {
-                if (measurement !== null) {
-                  return [usageEntryFromMeasurement(ctx.identity, measurement)];
-                }
-                if (completedNormally || (!aborted && !panicked)) {
-                  return [requestOnlyUsageEntry(ctx.identity)];
-                }
-                return [];
-              },
-            };
-          },
-        },
+        usage: openaiAudioTranscriptionsUsageOptions,
       }),
-      createDispatchUpstreamStage('openaiAudioTranscriptions'),
+      createDispatchUpstreamStage('openaiAudioTranscriptions', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiAudioTranscriptions'),
+      }),
     ],
   }));

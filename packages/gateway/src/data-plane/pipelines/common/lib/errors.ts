@@ -1,6 +1,9 @@
+import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import {
+  err,
   filterHeaders,
   getHeader,
+  ok,
   setHeader,
   type HttpHeaders,
   type Result,
@@ -8,15 +11,25 @@ import {
 import {
   isJsonMediaType,
   type BufferedHttpBody,
+  type OpenAIErrorBody,
 } from '@floway-dev/protocols/common';
 import {
   protocolErrorResponse,
   type HttpResponseHead,
   type HttpTransportFailure,
   type OperationError,
+  type OperationErrorResponse,
 } from '@floway-dev/upstream';
 
 export { protocolErrorResponse };
+
+export const badGatewayProtocolResponse = (
+  head: HttpResponseHead,
+  error: unknown,
+): OperationErrorResponse<OpenAIErrorBody> => ({
+  'outbound.http.head': ok({ status: 502, headers: head.headers }),
+  response: err({ kind: 'protocol' as const, error: { error: { ...toInternalDebugError(error) } } }),
+});
 
 // Headers that intermediaries must strip, that describe transport framing we
 // re-encode, or that would bind an upstream session cookie to a gateway client.

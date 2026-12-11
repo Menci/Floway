@@ -4,6 +4,7 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from './lib/affinity.ts';
 import {
+  anthropicMessagesGatewayError,
   anthropicMessagesMissingModelError,
   anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
@@ -33,6 +34,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
+  affinityCodecFor,
   CHAT_ANTHROPIC_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
@@ -70,7 +72,14 @@ export const createAnthropicMessagesTarget = () =>
         missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
         createTracker: createAnthropicMessagesStreamCompletenessTracker,
       }),
-      createDispatchUpstreamStage('anthropicMessages'),
+      createDispatchUpstreamStage('anthropicMessages', {
+        unsupportedUpstreamError: upstreamKind =>
+          anthropicMessagesGatewayError(
+            400,
+            'invalid_request_error',
+            `Upstream kind '${upstreamKind}' does not support operation 'anthropicMessages'.`,
+          ),
+      }),
     ],
   });
 
@@ -93,7 +102,7 @@ export const buildAnthropicMessagesEntries = (
         unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages'),
       }),
       createUnwrapAffinityStage('anthropicMessages', {
-        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
+        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services)),
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
       runFailoverStage,

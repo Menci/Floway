@@ -22,6 +22,10 @@ export {
   applyRulesToOpenAIResponses,
 } from './lib/alias-rules.ts';
 export {
+  affinityCodecFor,
+  sidecarCodecFactoryFor,
+} from './lib/codecs.ts';
+export {
   collectStream,
   type StreamCollector,
 } from './lib/collect.ts';

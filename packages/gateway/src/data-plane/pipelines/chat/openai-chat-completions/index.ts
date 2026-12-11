@@ -24,9 +24,11 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  openaiUnsupportedUpstreamError,
   runFailoverStage,
 } from '../../common/index.ts';
 import {
+  affinityCodecFor,
   CHAT_TARGET_REQUEST,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -55,7 +57,9 @@ export const createOpenAIChatCompletionsTarget = () =>
       }),
       shapeOpenAIChatCompletionsRequestStage,
       normalizeOpenAIChatCompletionsStreamStage,
-      createDispatchUpstreamStage('openaiChatCompletions'),
+      createDispatchUpstreamStage('openaiChatCompletions', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiChatCompletions'),
+      }),
     ],
   });
 
@@ -75,7 +79,7 @@ export const buildOpenAIChatCompletionsEntries = (targets: ChatTargetPipelines) 
         unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
       }),
       createUnwrapAffinityStage('openaiChatCompletions', {
-        unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, scope.services.affinityCodec),
+        unwrap: (payload, scope) => unwrapOpenAIChatCompletionsAffinity(payload, affinityCodecFor(scope.services)),
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
       runFailoverStage,

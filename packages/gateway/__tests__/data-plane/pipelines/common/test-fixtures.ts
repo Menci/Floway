@@ -5,7 +5,7 @@ import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
 import { initGatewayRuntimeBindingsResolver, type GatewayRuntimeBindings } from '../../../../src/runtime/bindings.ts';
 import { installDumpStubs, type DumpStubHandle } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import { createInMemoryImageProcessor, MemoryFileStore, type ImageCacheStore } from '@floway-dev/platform';
+import { createInMemoryImageProcessor } from '@floway-dev/platform';
 import {
   OPTIONAL_FLAG_IDS,
   upstreamRegistry,
@@ -83,15 +83,6 @@ export const makeTestCandidate = (overrides: {
   ...(overrides.rules !== undefined ? { rules: overrides.rules } : {}),
 });
 
-export const makeInMemoryImageCacheStore = (): ImageCacheStore => {
-  const entries = new Map<string, Uint8Array>();
-  return {
-    get: async key => entries.get(key) ?? null,
-    put: async (key, value) => { entries.set(key, value); },
-    sweepExpired: async () => {},
-  };
-};
-
 export interface TestPipelineEnv {
   readonly repo: InMemoryRepo;
   readonly dumpStubs: DumpStubHandle;
@@ -110,10 +101,9 @@ export const createTestPipelineEnv = (options: {
   const bindings: GatewayRuntimeBindings = {
     repo: repo as Repo,
     imageProcessor: createInMemoryImageProcessor(),
-    imageCacheStore: makeInMemoryImageCacheStore(),
+    externalResourceFetcher: async () => new Response(null, { status: 404 }),
     dumpStore: dumpStubs.store,
     dumpBroker: dumpStubs.broker,
-    fileStore: new MemoryFileStore(),
   };
   initGatewayRuntimeBindingsResolver(() => bindings);
   const services = createGatewayServices({
@@ -122,7 +112,6 @@ export const createTestPipelineEnv = (options: {
     runtimeLocation: options.runtimeLocation ?? 'LOCAL',
     bindings,
     dump: options.dump ?? null,
-    externalResourceFetcher: async () => new Response(null, { status: 404 }),
   });
   return { repo, dumpStubs, bindings, services };
 };

@@ -12,6 +12,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   jsonErrorHttpResponse,
+  openaiUnsupportedUpstreamError,
   protocolErrorResponse,
   runFailoverStage,
   type InboundHttpResponse,
@@ -56,7 +57,9 @@ export const createOpenAICompletionsEntries = () => ({
         usage: openaiCompletionsUsageOptions,
       }),
       forceOpenAICompletionsStreamUsageStage,
-      createDispatchUpstreamStage('openaiCompletions'),
+      createDispatchUpstreamStage('openaiCompletions', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiCompletions'),
+      }),
     ],
   })),
   panicResponse: openaiCompletionsPanicResponse,

@@ -24,6 +24,7 @@ import {
   initSocketDial,
   initTimingSafeEqual,
   type ChannelBroker,
+  type ExternalResourceFetcher,
   type FileStore,
   type ImageCacheStore,
   type ImageProcessor,
@@ -35,6 +36,7 @@ export interface NodePlatformRuntime {
   readonly fileStore: FileStore;
   readonly imageCacheStore: ImageCacheStore;
   readonly imageProcessor: ImageProcessor;
+  readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly dumpStore: FileDumpStore;
   readonly dumpBroker: ChannelBroker<DumpMetadata>;
 }
@@ -43,7 +45,8 @@ export const bootstrapNodePlatform = (): NodePlatformRuntime => {
   initEnv(name => process.env[name]);
   initRuntimeKind('node');
   initTimingSafeEqual(timingSafeEqual);
-  initExternalResourceFetcher(createNodeExternalResourceFetcher());
+  const externalResourceFetcher = createNodeExternalResourceFetcher();
+  initExternalResourceFetcher(externalResourceFetcher);
   initFetch(nodeFetch, nodeHttpContentDecoders);
 
   const filesDir = getEnvOptional('FLOWAY_FILES_DIR', './data/files');
@@ -66,6 +69,7 @@ export const bootstrapNodePlatform = (): NodePlatformRuntime => {
     fileStore,
     imageCacheStore,
     imageProcessor,
+    externalResourceFetcher,
     dumpStore,
     dumpBroker,
   };

@@ -3,6 +3,7 @@ import {
   chatTargetPicker,
   chatTranslatedResponseEdge,
   reshapeTranslatedCountTokens,
+  sidecarCodecFactoryFor,
   SidecarDomain,
 } from '../../../common/index.ts';
 import {
@@ -61,7 +62,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
     const trip = await routeAnthropicMessagesViaGeminiGenerateContent(
       { ...req.payload, stream: true },
       {
-        sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
+        sidecarCodec: sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.TranslatedAssistantTurn),
         fallbackModel: req.model.id,
       },
     );

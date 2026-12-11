@@ -1,5 +1,6 @@
 import type { GatewayServices } from '../../../common/index.ts';
 import {
+  affinityCodecFor,
   affinityIdentity,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
@@ -211,7 +212,7 @@ export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
     if (!res.response.ok) return res;
 
     const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, res.response.value, {
-      codec: scope.services.affinityCodec,
+      codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
     return {

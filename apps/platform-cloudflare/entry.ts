@@ -35,10 +35,9 @@ export default {
     requestRuntimeBindings.set(req, {
       repo,
       imageProcessor: platform.imageProcessor,
-      imageCacheStore: platform.imageCacheStore,
+      externalResourceFetcher: platform.externalResourceFetcher,
       dumpStore: platform.dumpStore,
       dumpBroker: platform.dumpBroker,
-      fileStore: platform.fileStore,
     });
     return app.fetch(req, env, ctx);
   },

@@ -14,17 +14,23 @@ import type {
   GatewayServices,
   UsageEntry,
 } from '../space.ts';
-import type { Result, StageScope } from '@floway-dev/pipeline';
+import {
+  transformStream,
+  type Result,
+  type StageScope,
+  type Stream,
+} from '@floway-dev/pipeline';
 import type {
   HttpResponseHead,
   OperationError,
-  UpstreamModel,
+  OperationStreamError,
   ProtocolOp,
   ProtocolOperationError,
   ProtocolOpMap,
   ProtocolScalarResponse,
-  UpstreamSnapshot,
   ProtocolStreamEvent,
+  UpstreamModel,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const telemetryIdentity = (
@@ -73,24 +79,30 @@ export interface StreamUsageAccumulator<TEvent> {
   finish(status: StreamUsageCompletionStatus): readonly UsageEntry[];
 }
 
-export interface MeteringUsageContext<Op extends ProtocolOp> {
+export type MeteringUsageContext<
+  Op extends ProtocolOp,
+  ExtraResponse extends Record<string, unknown> = Record<never, never>,
+> = {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly identity: TelemetryModelIdentity;
   readonly payload: ProtocolOpMap[Op]['request']['payload'];
   readonly head: HttpResponseHead | null;
-}
+} & ExtraResponse;
 
-export interface MeteringUsageOptions<Op extends ProtocolOp> {
+export interface MeteringUsageOptions<
+  Op extends ProtocolOp,
+  ExtraResponse extends Record<string, unknown> = Record<never, never>,
+> {
   readonly createStreamAccumulator?: [ProtocolStreamEvent<Op>] extends [never]
     ? never
-    : (context: MeteringUsageContext<Op>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>;
+    : (context: MeteringUsageContext<Op, ExtraResponse>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>;
   readonly extractFromResult?: [ProtocolScalarResponse<Op>] extends [never]
     ? never
-    : (result: ProtocolScalarResponse<Op>, context: MeteringUsageContext<Op>) => readonly UsageEntry[];
+    : (result: ProtocolScalarResponse<Op>, context: MeteringUsageContext<Op, ExtraResponse>) => readonly UsageEntry[];
   readonly extractFromError?: (
     error: ProtocolOperationError<Op>,
-    context: MeteringUsageContext<Op>,
+    context: MeteringUsageContext<Op, ExtraResponse>,
   ) => readonly UsageEntry[];
 }
 
@@ -174,4 +186,115 @@ export const recordScalarMetering = (
       requestFinishedAt: finishedAt,
     });
   });
+};
+
+export const wrapMeteredStream = <TEvent>(
+  scope: StageScope<GatewayServices>,
+  stream: Stream<TEvent, OperationStreamError>,
+  options: {
+    readonly telemetry: PerformanceTelemetryContext;
+    readonly dialStartedAt: number | null;
+    readonly isFirstOutputToken?: ((event: TEvent) => boolean) | undefined;
+    readonly isInBandError?: ((event: TEvent) => boolean) | undefined;
+    readonly accumulator: StreamUsageAccumulator<TEvent> | null;
+  },
+): Stream<TEvent, OperationStreamError> => {
+  const {
+    telemetry,
+    dialStartedAt: upstreamCallStartedAt,
+    isFirstOutputToken,
+    isInBandError,
+    accumulator,
+  } = options;
+  let firstOutputTokenAt: number | null = null;
+
+  return transformStream(scope, stream, (reader, producer) => (async function* () {
+    let reachedNativeDone = false;
+    let sawErr = false;
+    let sawNonAbortErr = false;
+    let sawInBandError = false;
+    let panicked = false;
+    let ttftMs: number | null = null;
+
+    try {
+      for await (const item of reader) {
+        if (!item.ok) {
+          sawErr = true;
+          const isAbortErr = item.error.kind === 'aborted'
+            || (item.error.kind === 'transport' && item.error.error.kind === 'aborted');
+          if (!isAbortErr && !producer.signal.aborted) sawNonAbortErr = true;
+          yield item;
+          return;
+        }
+        if (firstOutputTokenAt === null && isFirstOutputToken?.(item.value)) {
+          firstOutputTokenAt = performance.now();
+          ttftMs = upstreamCallStartedAt !== null
+            ? Math.round(firstOutputTokenAt - upstreamCallStartedAt)
+            : null;
+          producer.services.dump?.setTtftMs(ttftMs);
+        }
+        if (isInBandError?.(item.value)) {
+          sawInBandError = true;
+        }
+        accumulator?.observe(item.value);
+        yield item;
+      }
+      reachedNativeDone = true;
+    } catch (error) {
+      panicked = true;
+      throw error;
+    } finally {
+      reader.discard();
+      let entries: readonly UsageEntry[] = [];
+      let hasUsageFinishError = false;
+      let usageFinishError: unknown = null;
+
+      if (accumulator !== null) {
+        try {
+          entries = accumulator.finish({
+            completedNormally: reachedNativeDone,
+            aborted: !sawNonAbortErr && producer.signal.aborted,
+            panicked,
+          });
+        } catch (finishError) {
+          hasUsageFinishError = true;
+          usageFinishError = finishError;
+        }
+        emitUsageEntries(producer, entries);
+      }
+      if (firstOutputTokenAt === null) {
+        producer.services.dump?.setTtftMs(null);
+      }
+
+      if (!panicked) {
+        const finishedAt = performance.now();
+        const succeeded = reachedNativeDone && !sawErr && !sawInBandError;
+        // Abort-first three-state rule:
+        // 1. succeeded -> record success even if signal.aborted is true;
+        // 2. sawNonAbortErr -> record error (already failed before any teardown abort);
+        // 3. !succeeded && signal.aborted -> exclude from performance recording;
+        // 4. !succeeded && !signal.aborted -> record error.
+        if (succeeded || sawNonAbortErr || !producer.signal.aborted) {
+          const failed = !succeeded;
+          const recordedTtftMs = ttftMs;
+          const recordedFirstOutputTokenAt = firstOutputTokenAt;
+          const outputTokens = sumOutputTokens(entries);
+          producer.detach(async services => {
+            await persistPerformanceSample(services.gatewayRepo, {
+              telemetry,
+              failed,
+              ttftMs: recordedTtftMs,
+              firstOutputTokenAt: recordedFirstOutputTokenAt,
+              outputTokens,
+              requestFinishedAt: finishedAt,
+            });
+          });
+        }
+      }
+
+      if (hasUsageFinishError && !panicked) {
+        throw usageFinishError;
+      }
+    }
+  })());
 };

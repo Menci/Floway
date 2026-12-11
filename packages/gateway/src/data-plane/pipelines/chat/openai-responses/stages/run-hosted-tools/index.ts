@@ -11,7 +11,7 @@ import {
 import { createOpenAIImagesEditsSubRequestEntry } from '../../../../image/openai-images/edits/index.ts';
 import { createOpenAIImagesGenerationsSubRequestEntry } from '../../../../image/openai-images/generations/index.ts';
 import { createAlphaSearchSubRequestEntry } from '../../../../search/alpha-search/index.ts';
-import { SidecarDomain } from '../../../common/index.ts';
+import { sidecarCodecFactoryFor, SidecarDomain } from '../../../common/index.ts';
 import {
   openaiResponsesInputError,
   openaiResponsesStreamErrorMessage,
@@ -1299,7 +1299,7 @@ export const prepareHostedToolsRequest = async (
   }
 
   const canonicalInput = workingPayload.input;
-  const replayCodec = scope.services.sidecarCodecFactory.codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
+  const replayCodec = sidecarCodecFactoryFor(scope.services).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
   const expandedInput = await expandServerToolHistory(canonicalInput, active, replayCodec);
   return {
     kind: 'active',

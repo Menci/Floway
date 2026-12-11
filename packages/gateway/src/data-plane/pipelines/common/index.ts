@@ -3,40 +3,49 @@ export {
   type AsyncMessageQueue,
 } from './lib/async-queue.ts';
 export {
+  badGatewayProtocolResponse,
   filterResponseHeaders,
   protocolErrorResponse,
   renderOperationErrorResponse,
   type RenderedHttpError,
 } from './lib/errors.ts';
 export {
-  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
-  encodeOpenAISseFailure,
-  isAbortedOperationStreamError,
   jsonErrorHttpResponse,
   jsonHttpBody,
   jsonResponseHeaders,
   localApiError,
-  operationStreamErrorToError,
+  openaiUnsupportedUpstreamError,
   sseHttpBody,
   sseResponseHeaders,
-  waitForStreamStepOrKeepAlive,
   wrapNonJsonApiError,
-  wrapSseStream,
-  type SseStreamHandlers,
+} from './lib/http-response.ts';
+export {
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  waitForStreamStepOrKeepAlive,
   type StreamStepOrKeepAlive,
-} from './lib/http-encode.ts';
+} from './lib/keepalive.ts';
 export {
   performanceTelemetry,
   recordScalarMetering,
   requestOnlyUsageEntry,
   telemetryIdentity,
   usageEntryFromTokenUsage,
+  wrapMeteredStream,
   type MeteringUsageContext,
   type MeteringUsageOptions,
   type ScalarMeteringRecord,
   type StreamUsageAccumulator,
   type StreamUsageCompletionStatus,
 } from './lib/metering.ts';
+export {
+  encodeOpenAISseFailure,
+  wrapSseStream,
+  type SseStreamHandlers,
+} from './lib/sse-stream.ts';
+export {
+  isAbortedOperationStreamError,
+  operationStreamErrorToError,
+} from './lib/stream-error.ts';
 export {
   createGatewayServices,
   type SubRequestServicesOverrides,

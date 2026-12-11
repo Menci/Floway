@@ -5,9 +5,11 @@ import {
   sseHttpBody,
   sseResponseHeaders,
   wrapNonJsonApiError,
+} from '../lib/http-response.ts';
+import {
   wrapSseStream,
   type SseStreamHandlers,
-} from '../lib/http-encode.ts';
+} from '../lib/sse-stream.ts';
 import type { GatewayServices } from '../space.ts';
 import {
   defineStep,

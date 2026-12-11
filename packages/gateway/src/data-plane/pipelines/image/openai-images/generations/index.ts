@@ -10,6 +10,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  openaiUnsupportedUpstreamError,
   runFailoverStage,
   usageEntryFromTokenUsage,
 } from '../../../common/index.ts';
@@ -45,7 +46,9 @@ const createOpenAIImagesGenerationsCore = () =>
           createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
         },
       }),
-      createDispatchUpstreamStage('openaiImagesGenerations'),
+      createDispatchUpstreamStage('openaiImagesGenerations', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiImagesGenerations'),
+      }),
     ],
   });
 

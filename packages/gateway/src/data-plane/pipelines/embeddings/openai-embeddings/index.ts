@@ -10,6 +10,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   localApiError,
+  openaiUnsupportedUpstreamError,
   runFailoverStage,
   usageEntryFromTokenUsage,
 } from '../../common/index.ts';
@@ -54,6 +55,8 @@ export const createOpenAIEmbeddingsEntry = () =>
           ],
         },
       }),
-      createDispatchUpstreamStage('openaiEmbeddings'),
+      createDispatchUpstreamStage('openaiEmbeddings', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiEmbeddings'),
+      }),
     ],
   }));

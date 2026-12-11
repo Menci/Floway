@@ -1,16 +1,8 @@
 import type { TokenUsage } from '../../../../repo/types.ts';
-import { toInternalDebugError } from '../../../shared/internal-error.ts';
-import type { TelemetryModelIdentity } from '../../../shared/telemetry/types.ts';
-import { tokenUsage } from '../../../shared/telemetry/usage.ts';
-import {
-  requestOnlyUsageEntry,
-  telemetryIdentity,
-  usageEntryFromTokenUsage,
-  type UsageEntry,
-} from '../../common/index.ts';
+import { badGatewayProtocolResponse } from '../../common/index.ts';
+import { decisionTokenUsage } from '../lib/usage.ts';
 import {
   defineStep,
-  err,
   ok,
   optional,
   required,
@@ -18,61 +10,32 @@ import {
 } from '@floway-dev/pipeline';
 import {
   isJsonObject,
-  splitInclusiveInputTokens,
   type DecisionProtocol,
 } from '@floway-dev/protocols/common';
 import {
   parseDecisionResponse,
   parseDecisionUsage,
   renderDecisionResponse,
-  type DecisionUsage as ProtocolDecisionUsage,
 } from '@floway-dev/protocols/decision';
 import type {
   HttpResponseHead,
   HttpTransportFailure,
-  UpstreamModel,
   ProtocolOperationError,
   ProtocolResponse,
-  UpstreamSnapshot,
+  UpstreamModel,
 } from '@floway-dev/upstream';
-
-// Decision models bill disjoint input and prompt-caching tokens; output tokens
-// carry no charge and are omitted from the settled TokenUsage.
-const decisionTokenUsage = (usage: ProtocolDecisionUsage): TokenUsage | null => {
-  if (usage.inputTokens === undefined) return null;
-  const { input, cacheRead, cacheWrite } = splitInclusiveInputTokens(
-    usage.inputTokens,
-    usage.cachedTokens,
-    usage.cacheWriteTokens,
-  );
-  return tokenUsage({
-    input,
-    input_cache_read: cacheRead,
-    input_cache_write: cacheWrite,
-  });
-};
-
-const decisionUsageEntries = (
-  identity: TelemetryModelIdentity,
-  tokens: TokenUsage | null,
-): readonly UsageEntry[] => [
-  tokens === null
-    ? requestOnlyUsageEntry(identity)
-    : usageEntryFromTokenUsage(identity, tokens),
-];
 
 // Inspects buffered upstream responses (parsed with raw-number preservation)
 // so cross-dialect renders emit probability tokens unchanged. Usage validation
 // (including inclusive prompt-caching bounds) runs before same-protocol pass-
 // through so invalid upstream usage becomes an ordinary 502 error. Cross-
-// dialect parse/render failures also become 502 upstream errors while emitting
-// any already-parsed valid usage for billing.
+// dialect parse/render failures also become 502 upstream errors while passing
+// any already-validated usage to metering via `'decision.usage'`.
 export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
   defineStep({
     name: `gateway:decision:${sourceProtocol}:decode-response`,
     request: {
       needs: {
-        upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
       },
     },
@@ -84,7 +47,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
       provides: {
         'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
         response: required<Result<ProtocolResponse<'decision'>, ProtocolOperationError<'decision'>>>(),
-        usageEntries: optional<readonly UsageEntry[]>(),
+        'decision.usage': optional<TokenUsage | null>(),
       },
     },
     execute: async (req, scope) => {
@@ -101,14 +64,9 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         throw new Error(`Decision model ${req.model.id} has no outbound target`);
       }
 
-      const identity = telemetryIdentity(req.upstream, req.model);
       const head = headResult.value;
       const body = res.response.value;
       const sameProtocol = sourceProtocol === target.protocol;
-      const rejectAsBadGateway = (error: unknown) => ({
-        'outbound.http.head': ok({ status: 502, headers: head.headers }),
-        response: err({ kind: 'protocol' as const, error: { error: { ...toInternalDebugError(error) } } }),
-      });
 
       if (body.kind !== 'json' || !isJsonObject(body.value)) {
         if (sameProtocol) {
@@ -122,7 +80,7 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
               `decision: non-object 2xx upstream body for ${req.model.id}; usage row will be request-only`,
             );
           }
-          return { ...res, usageEntries: decisionUsageEntries(identity, null) };
+          return { ...res, 'decision.usage': null };
         }
 
         const error = new Error(
@@ -132,8 +90,8 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         );
         return {
           ...res,
-          ...rejectAsBadGateway(error),
-          usageEntries: decisionUsageEntries(identity, null),
+          ...badGatewayProtocolResponse(head, error),
+          'decision.usage': null,
         };
       }
 
@@ -143,13 +101,12 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
       } catch (error) {
         return {
           ...res,
-          ...rejectAsBadGateway(error),
+          ...badGatewayProtocolResponse(head, error),
         };
       }
 
-      const usageEntries = decisionUsageEntries(identity, measuredTokens);
       if (sameProtocol) {
-        return { ...res, usageEntries };
+        return { ...res, 'decision.usage': measuredTokens };
       }
 
       try {
@@ -158,13 +115,13 @@ export const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtoc
         return {
           ...res,
           response: ok({ kind: 'json', value: rendered }),
-          usageEntries,
+          'decision.usage': measuredTokens,
         };
       } catch (error) {
         return {
           ...res,
-          ...rejectAsBadGateway(error),
-          usageEntries,
+          ...badGatewayProtocolResponse(head, error),
+          'decision.usage': measuredTokens,
         };
       }
     },
