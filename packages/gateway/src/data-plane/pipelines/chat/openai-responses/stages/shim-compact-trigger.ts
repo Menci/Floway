@@ -26,9 +26,9 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-// Mounted inside `openaiResponsesBody`: unconditionally expands portable
-// gateway-owned compaction containers, and handles `compaction_trigger`
-// RemoteCompactionV2 turns when the compact shim or compact-decrypt is active.
+// Unconditionally expands portable gateway-owned compaction containers, and
+// handles `compaction_trigger` RemoteCompactionV2 turns when the compact shim
+// or compact-decrypt is active.
 export const shimOpenAIResponsesCompactTriggerStage = defineStep({
   name: 'gateway:openai-responses:shim-compact-trigger',
   request: {

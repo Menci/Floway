@@ -1,4 +1,15 @@
-import { createOpenAIResponsesCompactEntry } from './compact/index.ts';
+import { encodeOpenAIResponsesCompactHttpStage } from './compact/stages/encode-http.ts';
+import { manageOpenAIResponsesCompactSessionStage } from './compact/stages/manage-session.ts';
+import { normalizeOpenAIResponsesCompactUsageStage } from './compact/stages/normalize-usage.ts';
+import { parseOpenAIResponsesCompactHttpStage } from './compact/stages/parse-http.ts';
+import { routeOpenAIResponsesCompactTargetStage } from './compact/stages/route-target.ts';
+import {
+  prepareOpenAIResponsesCompactHostedToolsStage,
+  shimOpenAIResponsesCompactCollaborationStage,
+  shimOpenAIResponsesCompactCustomToolStage,
+} from './compact/stages/shim-native.ts';
+import { stampOpenAIResponsesCompactAffinityEgressStage } from './compact/stages/stamp-affinity-egress.ts';
+import { stripOpenAIResponsesCompactRequestFlagsStage } from './compact/stages/strip-request-flags.ts';
 import {
   projectOpenAIResponsesAffinityIngress,
   unwrapOpenAIResponsesAffinity,
@@ -10,30 +21,26 @@ import {
   openaiResponsesUnsupportedModelError,
 } from './lib/encode-http.ts';
 import { openaiResponsesTarget } from './lib/shape.ts';
-import { billableUsageFromOpenAIResponsesEvent } from './lib/usage.ts';
-import { applyOpenAIResponsesAliasRulesStage } from './stages/apply-alias-rules.ts';
-import { applyOpenAIResponsesRoleCompatibilityStage } from './stages/apply-role-compatibility.ts';
-import { disableOpenAIResponsesReasoningOnForcedToolChoiceStage } from './stages/disable-reasoning-on-forced-tool-choice.ts';
+import {
+  billableUsageFromOpenAIResponsesEvent,
+  billableUsageFromOpenAIResponsesResult,
+} from './lib/usage.ts';
 import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
 import { forceOpenAIResponsesStoreFalseStage } from './stages/force-store-false.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
 import { normalizeOpenAIResponsesAssistantInputStage } from './stages/normalize-assistant-input.ts';
-import { normalizeOpenAIResponsesEmptyToolsToolChoiceStage } from './stages/normalize-empty-tools-tool-choice.ts';
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
-import { normalizeOpenAIResponsesVendorDeepSeekStage } from './stages/normalize-vendor-deepseek.ts';
-import { normalizeOpenAIResponsesVendorQwenStage } from './stages/normalize-vendor-qwen.ts';
-import { nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage } from './stages/null-unresolved-function-call-namespace.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { createRunOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { serializeOpenAIResponsesStreamItemsStage } from './stages/serialize-stream-items.ts';
+import { shapeOpenAIResponsesEgressStage } from './stages/shape-egress.ts';
 import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
 import { shimOpenAIResponsesCompactTriggerStage } from './stages/shim-compact-trigger.ts';
 import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
 import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
-import { stripOpenAIResponsesPromptCacheKeyStage } from './stages/strip-prompt-cache-key.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from './websocket/stages/answer-websocket-warmup.ts';
 import { createOpenAIResponsesWebSocketSessionStage } from './websocket/stages/session.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
@@ -78,9 +85,6 @@ export const createOpenAIResponsesEgress = () =>
     response: OPERATION_RESPONSE,
     stages: [
       shimOpenAIResponsesCustomToolStage,
-      disableOpenAIResponsesReasoningOnForcedToolChoiceStage,
-      normalizeOpenAIResponsesEmptyToolsToolChoiceStage,
-      stripOpenAIResponsesPromptCacheKeyStage,
       createRecordMeteringStage('openaiResponses', {
         operation: 'chat',
         isFirstOutputToken: isOpenAIResponsesFirstOutputToken,
@@ -103,13 +107,9 @@ export const createOpenAIResponsesEgress = () =>
           },
         },
       }),
-      applyOpenAIResponsesAliasRulesStage,
-      nullOpenAIResponsesUnresolvedFunctionCallNamespaceStage,
-      applyOpenAIResponsesRoleCompatibilityStage,
+      shapeOpenAIResponsesEgressStage,
       forceOpenAIResponsesStoreFalseStage,
       normalizeOpenAIResponsesUsageStage,
-      normalizeOpenAIResponsesVendorDeepSeekStage,
-      normalizeOpenAIResponsesVendorQwenStage,
       createEnforceStreamCompletenessStage('openaiResponses', {
         missingTerminalMessage: OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
         createTracker: () => {
@@ -125,6 +125,33 @@ export const createOpenAIResponsesEgress = () =>
         },
       }),
       createDispatchUpstreamStage('openaiResponses'),
+    ],
+  });
+
+const createOpenAIResponsesCompactEgress = () =>
+  compose({
+    name: 'gateway:openai-responses-compact:egress',
+    spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
+    request: CHAT_EGRESS_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      shimOpenAIResponsesCompactCollaborationStage,
+      shimOpenAIResponsesCompactCustomToolStage,
+      prepareOpenAIResponsesCompactHostedToolsStage,
+      createRecordMeteringStage('openaiResponsesCompact', {
+        operation: 'chat',
+        usage: {
+          extractFromResult: (result, ctx) => {
+            const billable = billableUsageFromOpenAIResponsesResult(result);
+            if (billable === null) return [requestOnlyUsageEntry(ctx.identity)];
+            return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(billable))];
+          },
+        },
+      }),
+      shapeOpenAIResponsesEgressStage,
+      stripOpenAIResponsesCompactRequestFlagsStage,
+      normalizeOpenAIResponsesCompactUsageStage,
+      createDispatchUpstreamStage('openaiResponsesCompact'),
     ],
   });
 
@@ -199,7 +226,37 @@ export const buildOpenAIResponsesEntries = (egresses: ChatEgressPipelines) => {
         dispatchTail,
       ],
     })),
-    compact: createOpenAIResponsesCompactEntry(egresses),
+    compact: compile(compose({
+      name: 'gateway:openai-responses-compact',
+      spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [
+        parseOpenAIResponsesCompactHttpStage,
+        encodeOpenAIResponsesCompactHttpStage,
+        manageOpenAIResponsesCompactSessionStage,
+        createResolveCandidatesStage({
+          kind: 'chat',
+          supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
+          missingModelError: openaiResponsesMissingModelError,
+          unsupportedModelError: openaiResponsesUnsupportedModelError,
+        }),
+        createUnwrapAffinityStage('openaiResponsesCompact', {
+          unwrap: async (payload, scope) =>
+            await unwrapOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
+          routingUnavailableError: openaiResponsesRoutingUnavailableError,
+        }),
+        runFailoverStage,
+        createProjectAffinityIngressStage('openaiResponsesCompact', {
+          project: projectOpenAIResponsesAffinityIngress,
+        }),
+        stampOpenAIResponsesCompactAffinityEgressStage,
+        routeOpenAIResponsesCompactTargetStage.to({
+          native: createOpenAIResponsesCompactEgress(),
+          generate: dispatchTail,
+        }),
+      ],
+    })),
     webSocket: compile(compose({
       name: 'gateway:openai-responses-websocket',
       spaces: [gatewayWebSocketSpace],
