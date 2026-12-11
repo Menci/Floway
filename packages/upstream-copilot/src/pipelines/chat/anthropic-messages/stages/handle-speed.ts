@@ -10,7 +10,7 @@ import {
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
   operationOk,
-  protocolErrorResponse,
+  protocolError,
   type ProtocolError,
   type ProtocolOperationError,
   type ProtocolOperationResult,
@@ -50,20 +50,22 @@ export const copilotAnthropicMessagesHandleSpeedStage = defineStep({
 
     const stampFast = req.payload.speed === 'fast';
     if (stampFast && !copilotModelSupportsFastVariant(candidates)) {
-      return protocolErrorResponse<ProtocolError<'anthropicMessages'>>(400, {
-        type: 'error',
-        error: {
-          type: 'invalid_request_error',
-          message: `'${req.model.id}' does not support the \`speed\` parameter.`,
-        },
-      });
+      return {
+        response: protocolError<ProtocolError<'anthropicMessages'>>(400, {
+          type: 'error',
+          error: {
+            type: 'invalid_request_error',
+            message: `'${req.model.id}' does not support the \`speed\` parameter.`,
+          },
+        }),
+      };
     }
 
     const res = await scope.next(req);
     if (!stampFast || !res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const stamped = transformStream(scope, value, reader => (async function* () {
+    const { head, body } = res.response.value;
+    const stamped = transformStream(scope, body, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {

@@ -17,7 +17,7 @@ import {
   withUpstreamRegistrations,
 } from '../common/test-fixtures.ts';
 import { compose, defineTerminal, optional, required } from '@floway-dev/pipeline';
-import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import type {
   ModelPricing,
   RerankSourceProtocol,
@@ -32,7 +32,7 @@ import {
   operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
-  rawErrorResponse,
+  rawError,
   UPSTREAM_RERANK_REQUEST,
   upstreamSpace,
   type FlagDefaults,
@@ -140,7 +140,6 @@ const mountRerankApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
-  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
   const rerank = withUpstreamRegistrations(registrations, () => createRerankEntry(sourceProtocol));
@@ -200,10 +199,12 @@ describe('pipelines/rerank', () => {
     const envBad = createTestPipelineEnv();
     const bgBad: Promise<unknown>[] = [];
     await seedRerankModel(envBad, { protocol: 'jina-v1' });
-    const badApp = mountRerankApp(envBad, 'jina-v1', [createMockRerankRegistration(() => rawErrorResponse(
-      { status: 502, headers: [['content-type', 'application/json'], ['x-upstream-trace', 'bad-2xx']] },
-      { kind: 'text', text: 'Rerank response body must be valid JSON' },
-    ))], bgBad);
+    const badApp = mountRerankApp(envBad, 'jina-v1', [createMockRerankRegistration(() => ({
+      response: rawError(
+        { status: 502, headers: [['content-type', 'application/json'], ['x-upstream-trace', 'bad-2xx']] },
+        { kind: 'text', text: 'Rerank response body must be valid JSON' },
+      ),
+    }))], bgBad);
     const badRes = await badApp.request('http://localhost/rerank', {
       method: 'POST',
       body: JSON.stringify({ model: 'public-reranker', query: 'q', documents: ['one'] }),
@@ -436,10 +437,12 @@ describe('pipelines/rerank', () => {
     const validBody = JSON.stringify({ model: 'public-reranker', query: 'q', documents: ['doc-a'] });
 
     // 1. 400 parse error + 404 missing model + 400 unsupported model + 503 non-JSON wrap.
-    const app = mountRerankApp(env, protocol, [createMockRerankRegistration(() => rawErrorResponse(
-      { status: 503, headers: [['content-type', 'text/plain']] },
-      { kind: 'text', text: 'upstream plain error' },
-    ))], bg);
+    const app = mountRerankApp(env, protocol, [createMockRerankRegistration(() => ({
+      response: rawError(
+        { status: 503, headers: [['content-type', 'text/plain']] },
+        { kind: 'text', text: 'upstream plain error' },
+      ),
+    }))], bg);
 
     const parseRes = await app.request('http://localhost/rerank', { method: 'POST', body: '{bad' });
     expect(parseRes.status).toBe(400);

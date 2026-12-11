@@ -17,7 +17,7 @@ import {
   withUpstreamRegistrations,
 } from '../common/test-fixtures.ts';
 import { compose, defineTerminal, optional, required } from '@floway-dev/pipeline';
-import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
   encodeJsonBody,
   modelPricing,
@@ -37,26 +37,27 @@ import {
   operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
-  rawErrorResponse,
+  rawError,
   UPSTREAM_DECISION_REQUEST,
   upstreamSpace,
   type FlagDefaults,
   type OperationResponse,
   type UpstreamRecord,
   type UpstreamRegistration,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
   OPTIONAL_FLAG_IDS.map(id => [id, false]),
 ) as FlagDefaults;
 
-const makeDecisionUpstream = (id = 'up_decision'): UpstreamRecord => ({
+const makeDecisionUpstream = (id = 'up_decision', sortOrder = 0): UpstreamRecord => ({
   id,
   kind: 'custom',
   name: `Decision ${id}`,
   enabled: true,
   usageRefreshIntervalMinutes: 0,
-  sortOrder: 0,
+  sortOrder,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
   flagOverrides: {},
@@ -71,12 +72,13 @@ const makeDecisionUpstream = (id = 'up_decision'): UpstreamRecord => ({
 const seedDecisionModel = async (
   env: ReturnType<typeof createTestPipelineEnv>,
   target: DecisionTarget,
-  pricing?: ModelPricing,
+  options: { upstreamId?: string; sortOrder?: number; pricing?: ModelPricing } = {},
 ): Promise<void> => {
-  await saveUpstreamForTest(env.repo.upstreams, makeDecisionUpstream());
-  const stored = (await env.repo.upstreams.getById('up_decision'))!;
+  const upstreamId = options.upstreamId ?? 'up_decision';
+  await saveUpstreamForTest(env.repo.upstreams, makeDecisionUpstream(upstreamId, options.sortOrder ?? 0));
+  const stored = (await env.repo.upstreams.getById(upstreamId))!;
   await env.repo.upstreams.publishModelsRefresh({
-    id: 'up_decision',
+    id: upstreamId,
     version: stored.version,
     revision: MODEL_CATALOG_REVISION,
     fetchedAt: Date.now(),
@@ -88,14 +90,18 @@ const seedDecisionModel = async (
         kind: 'decision',
         endpoints: { decision: {} },
         decisionTarget: target,
-        ...(pricing !== undefined ? { pricing } : {}),
+        ...(options.pricing !== undefined ? { pricing: options.pricing } : {}),
       }),
     }],
   });
 };
 
 const createMockDecisionRegistration = (
-  handler: (input: { payload: CanonicalDecisionRequest; target: DecisionTarget }) => OperationResponse<'decision'>,
+  handler: (input: {
+    upstream: UpstreamSnapshot;
+    payload: CanonicalDecisionRequest;
+    target: DecisionTarget;
+  }) => OperationResponse<'decision'>,
 ): UpstreamRegistration => {
   const pipeline = compose({
     name: 'mock:decision',
@@ -105,6 +111,7 @@ const createMockDecisionRegistration = (
     stages: [defineTerminal({
       name: 'mock:decision',
       request: {
+        upstream: required<UpstreamSnapshot>(),
         payload: required<CanonicalDecisionRequest>(),
         decisionTarget: required<DecisionTarget>(),
       },
@@ -115,6 +122,7 @@ const createMockDecisionRegistration = (
       execute: async req => ({
         'outbound.http.dialStartedAt': performance.now(),
         ...handler({
+          upstream: req.upstream,
           payload: req.payload,
           target: req.decisionTarget,
         }),
@@ -137,7 +145,6 @@ const mountDecisionApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
-  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
   const decision = withUpstreamRegistrations(registrations, () => createDecisionEntry(sourceProtocol));
@@ -163,7 +170,7 @@ describe('pipelines/decision', () => {
     await seedDecisionModel(
       env,
       { protocol: 'typesafe-systemone' },
-      { entries: [{ rates: { input_tokens: '0.000042' } }] },
+      { pricing: { entries: [{ rates: { input_tokens: '0.000042' } }] } },
     );
 
     let serializedUpstreamRequest = '';
@@ -210,13 +217,15 @@ describe('pipelines/decision', () => {
     await seedDecisionModel(
       env,
       { protocol: 'openai-decisions' },
-      modelPricing(
-        tokenPricingEntry({ input_tokens: '0.1', input_cache_read_tokens: '0.01', input_cache_write_tokens: '0.125' }),
-        tokenPricingEntry(
-          { input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25' },
-          { inputTokens: { operator: 'gt', value: 272000 } },
+      {
+        pricing: modelPricing(
+          tokenPricingEntry({ input_tokens: '0.1', input_cache_read_tokens: '0.01', input_cache_write_tokens: '0.125' }),
+          tokenPricingEntry(
+            { input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25' },
+            { inputTokens: { operator: 'gt', value: 272000 } },
+          ),
         ),
-      ),
+      },
     );
 
     const usages = [
@@ -277,10 +286,12 @@ describe('pipelines/decision', () => {
     const bg: Promise<unknown>[] = [];
     await seedDecisionModel(env, { protocol: 'openai-decisions' });
 
-    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionRegistration(() => rawErrorResponse(
-      { status: 502, headers: [['content-type', 'application/json'], ['x-decision-trace', 'bad-usage']] },
-      { kind: 'text', text: 'Cached tokens (110) exceed input_tokens (100)' },
-    ))], bg);
+    const app = mountDecisionApp(env, 'openai-decisions', [createMockDecisionRegistration(() => ({
+      response: rawError(
+        { status: 502, headers: [['content-type', 'application/json'], ['x-decision-trace', 'bad-usage']] },
+        { kind: 'text', text: 'Cached tokens (110) exceed input_tokens (100)' },
+      ),
+    }))], bg);
 
     const res = await app.request('http://localhost/decision', {
       method: 'POST',
@@ -400,6 +411,7 @@ describe('pipelines/decision', () => {
         { status: 200, headers: [['content-type', 'application/json'], ['x-upstream-trace', 'oai-render']] },
         {
           raw: { usage: { input_tokens: 19, output_tokens: 1 } },
+          usage: { inputTokens: 19, outputTokens: 1 },
           get answers(): never {
             throw new Error('render exploded');
           },
@@ -440,7 +452,7 @@ describe('pipelines/decision', () => {
       errorsNoOutput: 0,
     });
 
-    // 3. Unhandled stage panics use openaiPanicResponse for openai-decisions and internalDebugPanicResponse for typesafe-systemone.
+    // 3. Unhandled stage panics format as OpenAI internal_error on openai-decisions and flat internal_error on typesafe-systemone.
     const envPanic = createTestPipelineEnv();
     const bgPanic: Promise<unknown>[] = [];
     await seedDecisionModel(envPanic, { protocol: 'openai-decisions' });
@@ -493,5 +505,107 @@ describe('pipelines/decision', () => {
     expect('provider_specific_fields' in s1PanicBody.error).toBe(false);
 
     await Promise.all(bgPanic);
+  });
+
+  it('filters incompatible System One candidates before failover, returning 400 when none match and dispatching to an OpenAI candidate when available', async () => {
+    const imageUrlRequest = JSON.stringify({
+      model: 'public-decision',
+      input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'https://example.com/photo.png' }] }],
+      questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+    });
+    const collidingChoiceRequest = JSON.stringify({
+      model: 'public-decision',
+      input: 'Check the flag value.',
+      questions: [{
+        type: 'choice',
+        name: 'flag',
+        instructions: 'Which option?',
+        choices: [
+          { value: true, description: 'Boolean true' },
+          { value: 'true', description: 'String true' },
+        ],
+      }],
+    });
+
+    // 1. System One-only model rejects incompatible OpenAI Decisions requests with 400 without dispatching.
+    const envOnlyS1 = createTestPipelineEnv();
+    const bgOnlyS1: Promise<unknown>[] = [];
+    await seedDecisionModel(envOnlyS1, { protocol: 'typesafe-systemone' }, { upstreamId: 'up_s1', sortOrder: 1 });
+
+    const rejectedDispatches: string[] = [];
+    const onlyS1App = mountDecisionApp(envOnlyS1, 'openai-decisions', [createMockDecisionRegistration(({ upstream }) => {
+      rejectedDispatches.push(upstream.id);
+      throw new Error('must not dispatch to incompatible candidate');
+    })], bgOnlyS1);
+
+    const imageRes = await onlyS1App.request('http://localhost/decision', {
+      method: 'POST',
+      body: imageUrlRequest,
+    });
+    expect(imageRes.status).toBe(400);
+    expect(await imageRes.json()).toEqual({
+      error: {
+        message: 'Model public-decision does not support this decision request: image 0 must be a base64 data URL to reach a System One target.',
+        type: 'invalid_request_error',
+      },
+    });
+
+    const choiceRes = await onlyS1App.request('http://localhost/decision', {
+      method: 'POST',
+      body: collidingChoiceRequest,
+    });
+    expect(choiceRes.status).toBe(400);
+    expect(await choiceRes.json()).toEqual({
+      error: {
+        message: 'Model public-decision does not support this decision request: choice question flag has values that collapse to the same System One label.',
+        type: 'invalid_request_error',
+      },
+    });
+
+    await Promise.all(bgOnlyS1);
+    expect(rejectedDispatches).toEqual([]);
+    expect(await envOnlyS1.repo.usage.listAll()).toHaveLength(0);
+    expect(await envOnlyS1.repo.performance.listAll()).toHaveLength(0);
+    expect(envOnlyS1.dumpStubs.stored[0]!.record.meta).toMatchObject({ status: 400, error: { kind: 'gateway' } });
+
+    // 2. Mixed candidates (System One primary + OpenAI Decisions fallback) filter out System One and succeed on OpenAI Decisions.
+    const envMixed = createTestPipelineEnv();
+    const bgMixed: Promise<unknown>[] = [];
+    await seedDecisionModel(envMixed, { protocol: 'typesafe-systemone' }, { upstreamId: 'up_s1', sortOrder: 1 });
+    await seedDecisionModel(envMixed, { protocol: 'openai-decisions' }, { upstreamId: 'up_oai', sortOrder: 2 });
+
+    const mixedDispatches: string[] = [];
+    const mixedApp = mountDecisionApp(envMixed, 'openai-decisions', [createMockDecisionRegistration(({ upstream, target }) => {
+      mixedDispatches.push(upstream.id);
+      return {
+        response: operationOk(
+          { status: 200, headers: [['content-type', 'application/json']] },
+          parseDecisionResponse(target.protocol, {
+            model: 'gpt-6-luna',
+            answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
+            usage: { input_tokens: 15, output_tokens: 0 },
+          }),
+        ),
+      };
+    })], bgMixed);
+
+    const mixedImageRes = await mixedApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: imageUrlRequest,
+    });
+    expect(mixedImageRes.status).toBe(200);
+    expect(await mixedImageRes.json()).toMatchObject({ model: 'gpt-6-luna' });
+
+    const mixedChoiceRes = await mixedApp.request('http://localhost/decision', {
+      method: 'POST',
+      body: collidingChoiceRequest,
+    });
+    expect(mixedChoiceRes.status).toBe(200);
+
+    await Promise.all(bgMixed);
+    expect(mixedDispatches).toEqual(['up_oai', 'up_oai']);
+    const perfRows = await envMixed.repo.performance.listAll();
+    expect(perfRows).toHaveLength(1);
+    expect(perfRows[0]).toMatchObject({ upstream: 'up_oai', requests: 2, errorsNoOutput: 0 });
   });
 });

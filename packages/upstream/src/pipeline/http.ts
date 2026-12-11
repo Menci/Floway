@@ -14,13 +14,6 @@ export type HttpResponseBody<
   | { readonly kind: 'sse'; readonly stream: Stream<TFrame, TError> }
   | BufferedHttpBody;
 
-export const sseHttpBody = <TFrame = SseReadableFrame, TError = HttpTransportFailure>(
-  stream: Stream<TFrame, TError>,
-): Extract<HttpResponseBody<TFrame, TError>, { readonly kind: 'sse' }> => ({
-  kind: 'sse',
-  stream,
-});
-
 export interface OutboundHttpRawResponse {
   readonly head: HttpResponseHead;
   readonly body: Stream<Uint8Array, HttpTransportFailure> | null;

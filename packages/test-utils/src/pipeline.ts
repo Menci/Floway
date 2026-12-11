@@ -9,14 +9,14 @@ import {
   service,
 } from '@floway-dev/pipeline';
 import type {
+  AnyTypedSlot,
+  ExactKeySpec,
   HostScope,
   KeySpec,
   LogEntry,
   LogSink,
-  OptionalSlot,
   PickSpec,
   Pipeline,
-  RequiredSlot,
   Space,
   SpaceBranch,
   SpaceStep,
@@ -26,12 +26,9 @@ import type {
 
 const CANARY_KEY = '__floway_stage_contract_canary__' as const;
 type DynamicRecord = Record<string, unknown>;
-type ExactSpec<T, Spec> = KeySpec<T> & {
-  readonly [K in keyof Spec]?: K extends keyof T ? typeof required | typeof optional : never;
-};
 
-const toStageSlots = (spec: KeySpec<any>): Record<string, RequiredSlot<any> | OptionalSlot<any>> => {
-  const slots: Record<string, RequiredSlot<any> | OptionalSlot<any>> = {};
+const toStageSlots = (spec: KeySpec<any>): Record<string, AnyTypedSlot> => {
+  const slots: Record<string, AnyTypedSlot> = {};
   for (const [key, presence] of Object.entries(spec)) {
     if (presence === required) {
       slots[key] = required<any>();
@@ -149,15 +146,15 @@ interface StepStageContractOptions<
 // continuation handoffs are verified even when the runtime open remainder is empty.
 export const runStepStageContract = async <
   Req, Res, S,
-  const ReqSpec extends ExactSpec<Req, ReqSpec>,
-  const ResSpec extends ExactSpec<Res, ResSpec>,
-  const ChildReqSpec extends ExactSpec<Req, ChildReqSpec>,
-  const ChildResSpec extends ExactSpec<Res, ChildResSpec>,
+  const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
+  const ResSpec extends ExactKeySpec<Res, ResSpec>,
+  const ChildReqSpec extends ExactKeySpec<Req, ChildReqSpec>,
+  const ChildResSpec extends ExactKeySpec<Res, ChildResSpec>,
 >(
   options: StepStageContractOptions<Req, Res, S, ReqSpec, ResSpec, ChildReqSpec, ChildResSpec>,
 ): Promise<StageContractResult<PickSpec<Res, ResSpec>>> => {
   const canarySpace = defineSpace<any, any, S>();
-  const childResponse: Record<string, RequiredSlot<any> | OptionalSlot<any>> = {
+  const childResponse: Record<string, AnyTypedSlot> = {
     ...toStageSlots(options.childResponseSpec as KeySpec<any>),
     [CANARY_KEY]: required<symbol>(),
   };
@@ -208,8 +205,8 @@ interface BranchStageContractOptions<
 
 export const runBranchStageContract = async <
   Req, Res, S,
-  const ReqSpec extends ExactSpec<Req, ReqSpec>,
-  const ResSpec extends ExactSpec<Res, ResSpec>,
+  const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
+  const ResSpec extends ExactKeySpec<Res, ResSpec>,
 >(
   options: BranchStageContractOptions<Req, Res, S, ReqSpec, ResSpec>,
 ): Promise<StageContractResult<PickSpec<Res, ResSpec>>> => {

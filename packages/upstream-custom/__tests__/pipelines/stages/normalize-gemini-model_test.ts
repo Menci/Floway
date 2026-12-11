@@ -16,7 +16,7 @@ import {
   operationOk,
   OPERATION_RESPONSE,
   protocolOpSpaces,
-  rawErrorResponse,
+  rawError,
   upstreamSpace,
   type ProtocolOperationResult,
   type UpstreamModel,
@@ -74,7 +74,7 @@ describe('customNormalizeGeminiModelStage', () => {
           },
           execute: async req => {
             errDownstreamModelId = req.model.upstreamModelId;
-            return rawErrorResponse({ status: 429, headers: [] }, { kind: 'none' });
+            return { response: rawError({ status: 429, headers: [] }, { kind: 'none' }) };
           },
         }),
       ],

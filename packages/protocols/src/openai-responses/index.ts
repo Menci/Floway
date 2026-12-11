@@ -996,7 +996,13 @@ export type OpenAIResponsesReasoningItem = OpenAIResponsesInputReasoning | OpenA
 
 export { isOpenAIResponsesTerminalEvent, isOpenAIResponsesErrorEvent, openaiResponsesResultFromStreamEvent } from './terminal-event.ts';
 export { isOpenAIResponsesAssistantInputItem } from './assistant-items.ts';
-export { WEB_SEARCH_HOSTED_TYPE_NAMES, collectOpenAIResponsesToolEntries, collectOpenAIResponsesTools, mapOpenAIResponsesTools } from './tools.ts';
+export {
+  WEB_SEARCH_HOSTED_TYPE_NAMES,
+  collectOpenAIResponsesToolEntries,
+  collectOpenAIResponsesTools,
+  fillEmptyNamespaceDescriptions,
+  mapOpenAIResponsesTools,
+} from './tools.ts';
 
 export { type CanonicalOpenAIResponsesCompactPayload, type OpenAIResponsesCompactionResultEx, type OpenAIResponsesStoredItem, type OpenAIResponsesCompactPayloadEx, toCompactPayloadShape, isOpenAIResponsesCompactionItem } from './compact.ts';
 export { openaiResponsesResultToEvents } from './from-result.ts';
@@ -1026,5 +1032,6 @@ export { toOpenAIResponsesInputItem } from './history.ts';
 export {
   decodeOpenAIResponsesError,
   type OpenAIResponsesErrorBody,
+  type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesFlatErrorBody,
 } from './error.ts';

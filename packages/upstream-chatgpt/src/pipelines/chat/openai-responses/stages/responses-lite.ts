@@ -2,7 +2,7 @@ import {
   encodeChatGPTResponsesLiteRequest,
   projectMovedChatGPTResponsesFields,
 } from '../../../../responses-lite.ts';
-import type { ChatGPTResponsesRequestContext } from '../../../space.ts';
+import type { ChatGPTResponsesRequestContext } from '../../../common/lib/codex-request.ts';
 import {
   defineStep,
   required,
@@ -52,8 +52,8 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
       return res;
     }
 
-    const { head, value } = res.response.value;
-    const projected = transformStream(scope, value, reader => (async function* () {
+    const { head, body } = res.response.value;
+    const projected = transformStream(scope, body, reader => (async function* () {
       try {
         for await (const item of projectMovedChatGPTResponsesFields(reader, encoded.movedFields)) {
           yield item;

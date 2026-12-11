@@ -23,8 +23,8 @@ import {
   serializeOpenAIResponsesStream,
   shouldSerializeStreamItems,
 } from '../../../../../../src/data-plane/pipelines/chat/common/lib/stream-compatibility.ts';
-import { chatTargetPicker } from '../../../../../../src/data-plane/pipelines/chat/common/lib/target-picker.ts';
 import { reshapeTranslatedCountTokens } from '../../../../../../src/data-plane/pipelines/chat/common/lib/translated-count-tokens.ts';
+import { chatTargetPicker } from '../../../../../../src/data-plane/pipelines/chat/common/target.ts';
 import {
   makeTestCandidate,
   TEST_SERVER_SECRET,
@@ -43,7 +43,10 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type {
+  GeminiGenerateContentCountTokensResult,
+  GeminiGenerateContentPayload,
+} from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesPayloadEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { operationOk, type OperationStreamError } from '@floway-dev/upstream';
@@ -135,11 +138,11 @@ describe('chat/common domain libraries', () => {
           })());
 
           const anthOut: AnthropicMessagesStreamEventEx[] = [];
-          for await (const item of scope.open(serializeAnthropicMessagesStream(scope, anthSource, true))) {
+          for await (const item of scope.open(serializeAnthropicMessagesStream(scope, anthSource))) {
             if (item.ok) anthOut.push(item.value);
           }
           const respOut: OpenAIResponsesStreamEventEx[] = [];
-          for await (const item of scope.open(serializeOpenAIResponsesStream(scope, respSource, true))) {
+          for await (const item of scope.open(serializeOpenAIResponsesStream(scope, respSource))) {
             if (item.ok) respOut.push(item.value);
           }
 
@@ -186,7 +189,7 @@ describe('chat/common domain libraries', () => {
             }
           })());
           return {
-            stream: serializeAnthropicMessagesStream(scope, bufferedSource, true),
+            stream: serializeAnthropicMessagesStream(scope, bufferedSource),
           };
         },
       })],
@@ -305,7 +308,6 @@ describe('chat/common domain libraries', () => {
         targetApi: 'geminiGenerateContent',
         translateError: () => undefined,
         invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
-        extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
@@ -316,13 +318,15 @@ describe('chat/common domain libraries', () => {
 
     const badCount = reshapeTranslatedCountTokens(
       {
-        response: operationOk({ status: 200, headers: [] }, { totalTokens: 'oops' }),
+        response: operationOk(
+          { status: 200, headers: [] },
+          { totalTokens: 'oops' } as unknown as GeminiGenerateContentCountTokensResult,
+        ),
       },
       {
         targetApi: 'geminiGenerateContent',
         translateError: () => undefined,
         invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
-        extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
@@ -356,7 +360,6 @@ describe('chat/common domain libraries', () => {
           };
         },
         invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
-        extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );
@@ -379,7 +382,6 @@ describe('chat/common domain libraries', () => {
           throw new Error('translateError must not run on transport errors');
         },
         invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
-        extractCount: decoded => decoded.totalTokens,
         encodeCount: count => ({ input_tokens: count }),
       },
     );

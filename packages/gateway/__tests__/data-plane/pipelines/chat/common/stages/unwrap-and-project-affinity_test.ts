@@ -14,7 +14,7 @@ import { createUnwrapAffinityStage } from '../../../../../../src/data-plane/pipe
 import {
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
-  protocolErrorResponse,
+  protocolError,
   runFailoverStage,
   type GatewayServices,
 } from '../../../../../../src/data-plane/pipelines/common/index.ts';
@@ -66,7 +66,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
           })),
         };
       },
-      routingUnavailableError: message => protocolErrorResponse(400, openaiErrorBody(message, 'invalid_request_error')),
+      routingUnavailableError: message => protocolError(400, openaiErrorBody(message, 'invalid_request_error')),
     });
 
     let seenCandidates: readonly GatewayModelCandidate[] = [];
@@ -90,7 +90,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       next: async childReq => {
         seenCandidates = childReq.candidates;
         seenPayload = childReq.payload;
-        return protocolErrorResponse(500, openaiErrorBody('upstream failed', 'api_error'));
+        return { response: protocolError(500, openaiErrorBody('upstream failed', 'api_error')) };
       },
     });
 
@@ -120,7 +120,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
         payload,
         analysis: defineAffinityAnalysis([requiredIdentity], () => ({ kind: 'rejected' })),
       }),
-      routingUnavailableError: message => protocolErrorResponse(400, {
+      routingUnavailableError: message => protocolError(400, {
         type: 'error',
         error: { type: 'invalid_request_error', message },
       }),
@@ -192,7 +192,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       stages: [
         createUnwrapAffinityStage('anthropicMessages', {
           unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services)),
-          routingUnavailableError: message => protocolErrorResponse(400, {
+          routingUnavailableError: message => protocolError(400, {
             type: 'error',
             error: { type: 'invalid_request_error', message },
           }),

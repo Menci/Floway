@@ -11,7 +11,7 @@ export {
 export type { HeaderValue, HttpHeaderEntry, HttpHeaders } from './headers.ts';
 export { createHostScope } from './host.ts';
 export type { HostScopeOptions } from './host.ts';
-export { err, ok } from './result.ts';
+export { err, isResult, ok } from './result.ts';
 export type { Err, Ok, Result } from './result.ts';
 export { isSecret, secret, unwrapSecret } from './secret.ts';
 export type { Secret } from './secret.ts';
@@ -35,6 +35,7 @@ export type {
   AnyTypedSlot,
   BackgroundErrorSource,
   CompiledPipeline,
+  ExactKeySpec,
   HostScope,
   KeySpec,
   LogEntry,
@@ -49,12 +50,10 @@ export type {
   RequiredSlot,
   Resource,
   Scope,
-  SlotValue,
   Space,
   SpaceBranch,
   SpaceStep,
   SpaceTail,
   StageScope,
-  TypedHandoff,
   TypedKeySpec,
 } from '@floway-dev/pipeline-core';

@@ -111,7 +111,7 @@ describe('copilotAnthropicMessagesHandleSpeedStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) events.push(item.value);
           }
         },

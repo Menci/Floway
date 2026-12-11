@@ -1,7 +1,4 @@
-import {
-  gatewayCoreResponseSlots,
-  type GatewayServices,
-} from '../../../common/index.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   chatTranslatedResponseEdge,
   executePairwiseTranslation,
@@ -20,6 +17,7 @@ import {
   routeOpenAIResponsesViaOpenAIChatCompletions,
 } from '@floway-dev/translate';
 import type {
+  ProtocolOperationResult,
   ProtocolOpMap,
   UpstreamModel,
 } from '@floway-dev/upstream';
@@ -31,7 +29,9 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload>(),
   },
-  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+  },
   to: {
     self: {},
     anthropicMessages: {

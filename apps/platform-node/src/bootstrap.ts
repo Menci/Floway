@@ -19,7 +19,6 @@ import {
   initFetch,
   initFileStore,
   initImageCacheStore,
-  initImageProcessor,
   initRuntimeKind,
   initSocketDial,
   initTimingSafeEqual,
@@ -59,7 +58,6 @@ export const bootstrapNodePlatform = (): NodePlatformRuntime => {
   const imageCacheStore = new SqliteImageCacheStore(db, IMAGE_CACHE_POLICY);
   initImageCacheStore(imageCacheStore);
   const imageProcessor = createSharpImageProcessor(imageCacheStore);
-  initImageProcessor(imageProcessor);
   const dumpStore = new FileDumpStore(db, fileStore);
   initDumpStore(dumpStore);
   const dumpBroker = new EventTargetChannelBroker<DumpMetadata>(dumpCodec);

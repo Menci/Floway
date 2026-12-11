@@ -16,7 +16,6 @@ import {
   type GatewayCoreOutput,
   type GatewayCoreRequest,
   type GatewayServices,
-  type GatewayWebSocketServices,
   type WebSocketMessage,
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
@@ -34,8 +33,6 @@ import {
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import type { OperationStreamError } from '@floway-dev/upstream';
 
-export { emitWsError, type ActiveOpenAIResponsesTurnState };
-
 export type OpenAIResponsesWebSocketTurnPipeline = CompiledPipeline<
   GatewayCoreRequest<'openaiResponses'>,
   GatewayCoreOutput<'openaiResponses'>,
@@ -46,7 +43,7 @@ export type OpenAIResponsesWebSocketTurnPipeline = CompiledPipeline<
 // re-authentication, frame parsing, shared session hydration, shared
 // `turnPipeline` invocation, and WebSocket stream delivery.
 export const runOpenAIResponsesWebSocketTurn = async (options: {
-  readonly ctx: WebSocketSessionContext<GatewayWebSocketServices>;
+  readonly ctx: WebSocketSessionContext;
   readonly wsSession: OpenAIResponsesWebSocketSession;
   readonly turnPipeline: OpenAIResponsesWebSocketTurnPipeline;
   readonly rawMessage: WebSocketMessage;
@@ -175,7 +172,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       return;
     }
 
-    reader = ctx.scope.open(res.response.value.value);
+    reader = ctx.scope.open(res.response.value.body);
     await deliverWebSocketTurnStream({
       ctx,
       reader,

@@ -393,7 +393,7 @@ export const rewriteCollaborationShimPayload = (
     if (!projected.ok) {
       return {
         kind: 'error' as const,
-        outcome: openaiResponsesInputError({
+        error: openaiResponsesInputError({
           message: projected.message,
           param: 'input',
           code: 'encrypted_collaboration_history_unsupported',

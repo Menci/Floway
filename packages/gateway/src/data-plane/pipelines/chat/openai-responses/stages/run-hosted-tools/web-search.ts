@@ -35,7 +35,7 @@ import {
 } from '../../../../../tools/web-search/operations.ts';
 import { truncatePreservingCodePoints } from '../../../../../tools/web-search/text.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
-import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
+import { isJsonObject, type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,
@@ -447,7 +447,7 @@ type WebSearchSlotResolution =
   | { readonly kind: 'aborted'; readonly reason?: unknown };
 
 const parseAlphaUpstreamError = (
-  error: Extract<OperationError<OpenAIErrorBody>, { readonly kind: 'protocol' | 'raw' }>,
+  error: Extract<OperationError<OpenAIErrorBodyEx>, { readonly kind: 'protocol' | 'raw' }>,
 ): UpstreamAlphaErrorDetails | undefined => {
   const errObj = error.kind === 'protocol'
     ? error.error.error
@@ -505,7 +505,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
     throw new Error(details?.message ?? `OpenAI search upstream returned HTTP ${status}: ${raw}`);
   }
 
-  const bodyValue = res.response.value.value;
+  const bodyValue = res.response.value.body;
   if (bodyValue.kind !== 'json') {
     throw new Error('OpenAI search upstream returned a non-JSON success body');
   }

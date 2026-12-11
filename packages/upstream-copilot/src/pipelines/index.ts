@@ -7,13 +7,14 @@ import {
   copilotOpenAIResponsesCompactPipeline,
   copilotOpenAIResponsesPipeline,
 } from './chat/openai-responses/index.ts';
-import { copilotAuthenticateRequestStage } from './common/stages/authenticate-request.ts';
+import {
+  copilotAuthenticateRequestStage,
+  copilotAuthSpace,
+} from './common/stages/authenticate-request.ts';
 import { createCopilotBuildHttpRequestStage } from './common/stages/build-http-request.ts';
 import { copilotCaptureQuotaStage } from './common/stages/capture-quota.ts';
 import { createCopilotSelectVariantStage } from './common/stages/select-variant.ts';
-import { copilotAuthSpace } from './space.ts';
-import { compose, required } from '@floway-dev/pipeline';
-import type { DecisionTarget } from '@floway-dev/protocols/common';
+import { compose } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
@@ -125,15 +126,11 @@ export const copilotPipelines = {
     stages: [
       createCopilotSelectVariantStage('decision'),
       copilotAuthenticateRequestStage,
-      createCopilotBuildHttpRequestStage(
-        'decision',
-        ({ model, payload, decisionTarget }) => ({
-          path: decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol],
-          method: 'POST',
-          body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
-        }),
-        { needs: { decisionTarget: required<DecisionTarget>() } },
-      ),
+      createCopilotBuildHttpRequestStage('decision', ({ model, payload, decisionTarget }) => ({
+        path: decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol],
+        method: 'POST',
+        body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+      })),
       createDecodeProtocolResponseStage('decision'),
       copilotCaptureQuotaStage,
       readHttpResponseStage,

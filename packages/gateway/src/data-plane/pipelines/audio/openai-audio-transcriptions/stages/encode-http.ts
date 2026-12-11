@@ -1,4 +1,3 @@
-import { isOpenAIErrorPayload } from '../../../../shared/openai-errors.ts';
 import {
   bufferedScalarEncoder,
   createEncodeStreamOrScalarHttpStage,
@@ -6,6 +5,7 @@ import {
 } from '../../../common/index.ts';
 import {
   eventFrame,
+  openaiErrorPayloadMessage,
   sseCommentFrame,
 } from '@floway-dev/protocols/common';
 
@@ -19,7 +19,7 @@ export const encodeOpenAIAudioTranscriptionsHttpStage = createEncodeStreamOrScal
     panicLogMessage: 'Mid-stream panic while encoding OpenAI Audio Transcriptions SSE',
     onEvent: ({ frame, event }, producer) => {
       producer.services.dump?.frame(eventFrame(event));
-      if (isOpenAIErrorPayload(event)) {
+      if (openaiErrorPayloadMessage(event) !== null) {
         producer.services.dump?.failed('Upstream SSE reported an error');
       }
       return [frame];

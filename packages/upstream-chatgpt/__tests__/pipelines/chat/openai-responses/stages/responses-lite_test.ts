@@ -4,10 +4,8 @@ import {
   chatgptOpenAIResponsesCompactEncodeLiteStage,
   chatgptOpenAIResponsesLiteMembraneStage,
 } from '../../../../../src/pipelines/chat/openai-responses/stages/responses-lite.ts';
-import {
-  chatgptResponsesContextSpace,
-  type ChatGPTResponsesRequestContext,
-} from '../../../../../src/pipelines/space.ts';
+import type { ChatGPTResponsesRequestContext } from '../../../../../src/pipelines/common/lib/codex-request.ts';
+import { chatgptResponsesContextSpace } from '../../../../../src/pipelines/index.ts';
 import {
   compose,
   createStream,
@@ -115,7 +113,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (res.response.ok) {
-            for await (const item of host.open(res.response.value.value)) {
+            for await (const item of host.open(res.response.value.body)) {
               if (item.ok) observed.push(item.value);
             }
           }
@@ -184,7 +182,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const item of host.open(res.response.value.value)) {
+            for await (const item of host.open(res.response.value.body)) {
               if (item.ok) observed.push(item.value);
             }
           }

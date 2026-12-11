@@ -33,7 +33,7 @@ import {
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
   OPTIONAL_FLAG_IDS,
@@ -181,7 +181,6 @@ const mountAlphaSearchApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
-  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
   const alphaSearch = withUpstreamRegistrations(registrations, () => createAlphaSearchEntry());
@@ -264,13 +263,32 @@ describe('pipelines/search/alpha-search', () => {
       output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',
     });
 
-    // 4. Invalid Zod payload returns 400.
+    // 4. Invalid JSON and Zod payloads return 400 in OpenAI invalid_request_error envelope.
+    const badJson = await app.request('http://localhost/alpha/search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{bad',
+    });
+    expect(badJson.status).toBe(400);
+    expect(await badJson.json()).toEqual({
+      error: {
+        message: 'Malformed JSON in request body',
+        type: 'invalid_request_error',
+      },
+    });
+
     const badZod = await app.request('http://localhost/alpha/search', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ settings: { search_context_size: 'gigantic' } }),
     });
     expect(badZod.status).toBe(400);
+    expect(await badZod.json()).toEqual({
+      error: {
+        message: expect.any(String),
+        type: 'invalid_request_error',
+      },
+    });
 
     await Promise.all(bg);
     expect(await env.repo.usage.listAll()).toHaveLength(0);
@@ -347,7 +365,7 @@ describe('pipelines/search/alpha-search', () => {
       body: JSON.stringify({ commands: { search_query: [{ q: 'Floway' }] } }),
     });
     expect(deniedRes.status).toBe(404);
-    expect(await deniedRes.json()).toEqual({ error: { message: 'Search model not found.', type: 'api_error' } });
+    expect(await deniedRes.json()).toEqual({ error: { message: 'Search model not found.', type: 'invalid_request_error' } });
 
     // Sub-request entry runs cleanly with zero model usage rows.
     const subEntry = withUpstreamRegistrations([registration], () => createAlphaSearchSubRequestEntry());

@@ -14,7 +14,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { AliasRules } from '@floway-dev/protocols/common';
 import {
-  abortedOperationError,
+  abortedError,
   type HttpResponseHead,
   type OperationError,
   type OperationOk,
@@ -82,7 +82,7 @@ export const runFailoverStage = defineStep({
     consumes: ['upstreamTranslation'],
   },
   shortCircuit: {
-    response: required<Result<never, ReturnType<typeof abortedOperationError>>>(),
+    response: required<Result<never, OperationError<never>>>(),
   },
   execute: async (req, scope) => {
     const { candidates, ...rest } = req;
@@ -102,7 +102,7 @@ export const runFailoverStage = defineStep({
             selected = null;
           }
           return {
-            response: err(abortedOperationError(scope.signal)),
+            response: abortedError(scope.signal),
           };
         }
 
@@ -135,7 +135,7 @@ export const runFailoverStage = defineStep({
           }
           scope.cancel(call);
           return {
-            response: err(error.kind === 'aborted' ? error : abortedOperationError(scope.signal)),
+            response: error.kind === 'aborted' ? err(error) : abortedError(scope.signal),
           };
         }
 

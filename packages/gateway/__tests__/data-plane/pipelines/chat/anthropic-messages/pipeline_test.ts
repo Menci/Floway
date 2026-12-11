@@ -6,12 +6,12 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/lib/web-search-shim.ts';
 import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
-  protocolErrorResponse,
+  protocolError,
+  serializeBufferedHttpResponseBody,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
-import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { createDataPlanePipelines } from '../../../../../src/data-plane/pipelines/index.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
@@ -269,7 +269,7 @@ const upstreamStagePipelines = {
 };
 
 const runHttpEntry = async (
-  entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
+  route: { readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> },
   services: GatewayServices,
   request: {
     readonly url?: string;
@@ -285,7 +285,7 @@ const runHttpEntry = async (
     waitUntil: p => { bg.push(p); },
     ...(options.logs !== undefined ? { onLog: logEntry => { options.logs!.push(logEntry); } } : {}),
   });
-  const call = host.run(entry, {
+  const call = host.run(route.entry, {
     'inbound.http.url': request.url ?? 'http://localhost/v1/messages',
     'inbound.http.method': request.method ?? 'POST',
     'inbound.http.headers': request.headers ?? [['content-type', 'application/json']],
@@ -511,7 +511,7 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(truncRes.bodyText).toContain('event: error');
     expect(truncRes.bodyText).toContain('message_stop');
 
-    const preHeaderPanic = entries.panicResponse(new Error('pre-header crash'))['inbound.http.response'];
+    const preHeaderPanic = entries.generate.panicResponse(new Error('pre-header crash'))['inbound.http.response'];
     expect(preHeaderPanic.head.status).toBe(502);
     expect(preHeaderPanic.body).toMatchObject({
       kind: 'json',
@@ -768,11 +768,13 @@ describe('chat/anthropic-messages pipeline', () => {
       anthropicMessages: upstreamStagePipelines.anthropicMessages(async (req, scope) => {
         dialed.push(req.upstream.id);
         if (failFirst && req.upstream.id === 'up_a') {
-          return protocolErrorResponse(
-            503,
-            { type: 'error', error: { type: 'overloaded_error', message: 'retry' } },
-            [['retry-after', '5']],
-          );
+          return {
+            response: protocolError(
+              503,
+              { type: 'error', error: { type: 'overloaded_error', message: 'retry' } },
+              [['retry-after', '5']],
+            ),
+          };
         }
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
           yield ok(makeAnthropicEvents()[0]!);

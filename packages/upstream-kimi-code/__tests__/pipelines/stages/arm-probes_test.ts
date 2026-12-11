@@ -6,25 +6,30 @@ import {
 } from '../../../src/pipelines/stages/arm-probes.ts';
 import { config as fixtureConfig, profile, recentState, record, usage } from '../../fixtures.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { compose, defineTerminal, required, type Logger } from '@floway-dev/pipeline';
+import {
+  compose,
+  defineTerminal,
+  err,
+  ok,
+  required,
+  type Logger,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
   runPipeline,
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
 import {
-  operationOk,
-  protocolOpSpaces,
-  rawErrorResponse,
   toUpstreamSnapshot,
-  transportErrorResponse,
   upstreamSpace,
-  type ProtocolOperationResult,
+  type HttpTransportFailure,
+  type OutboundHttpFramedResponse,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 
 describe('Kimi Code arm-probes stage', () => {
-  test('kimiCodeArmProbesStage arms probes on 2xx/403/429, skips other statuses and transport errors, and rejects non-kimi-code snapshots', async () => {
+  test('kimiCodeArmProbesStage arms probes on framed 2xx/403/429, skips other statuses and transport/body errors, and rejects non-kimi-code snapshots', async () => {
     expect(kimiCodeArmProbesStage.name).toBe('kimi-code:arm-probes');
 
     const makeRepo = (initial: unknown, version = 1): UpstreamRuntimeRepo => {
@@ -38,55 +43,74 @@ describe('Kimi Code arm-probes stage', () => {
       };
     };
 
-    const composeArmProbes = (response: ProtocolOperationResult<'anthropicMessagesCountTokens'>) =>
+    const composeArmProbes = (framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>) =>
       compose({
         name: 'test:arm-probes',
-        spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+        spaces: [upstreamSpace],
         request: { upstream: required },
-        response: { response: required },
+        response: { 'outbound.http.framed': required },
         stages: [
           kimiCodeArmProbesStage,
           defineTerminal({
-            name: 'test:emit-response',
-            response: { response: required<ProtocolOperationResult<'anthropicMessagesCountTokens'>>() },
-            execute: async () => ({ response }),
+            name: 'test:emit-framed',
+            response: {
+              'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
+            },
+            execute: async () => ({ 'outbound.http.framed': framed }),
           }),
         ],
       });
 
-    const runWithStatus = async (status: number | 'transport'): Promise<string[]> => {
+    const runWithOutcome = async (
+      framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>,
+      initialState: unknown = null,
+    ): Promise<string[]> => {
       const probePaths: string[] = [];
       const fetcher: Fetcher = async url => {
         probePaths.push(new URL(url).pathname);
         return Response.json(url.endsWith('/usages') ? usage() : profile);
       };
-      const pipeline = composeArmProbes(
-        status === 'transport'
-          ? transportErrorResponse(new Error('boom')).response
-          : status >= 200 && status < 300
-            ? operationOk({ status, headers: [] }, { input_tokens: 1 })
-            : rawErrorResponse({ status, headers: [] }, { kind: 'none' }).response,
-      );
       await runPipeline(
-        pipeline,
+        composeArmProbes(framed),
         { upstream: toUpstreamSnapshot({ ...record(), version: 1 }) },
         stubUpstreamServices({
           http: { fetcher: () => fetcher },
-          repo: makeRepo(status === 403 || status === 429 ? recentState() : null),
+          repo: makeRepo(initialState),
         }),
       );
       return probePaths.sort();
     };
 
-    expect(await runWithStatus(200)).toEqual(['/coding/v1/me', '/coding/v1/usages']);
-    expect(await runWithStatus(403)).toEqual(['/coding/v1/usages']);
-    expect(await runWithStatus(429)).toEqual(['/coding/v1/usages']);
-    expect(await runWithStatus(400)).toEqual([]);
-    expect(await runWithStatus(500)).toEqual([]);
-    expect(await runWithStatus('transport')).toEqual([]);
+    expect(await runWithOutcome(ok({ kind: 'ok', head: { status: 200, headers: [] }, body: { kind: 'none' } })))
+      .toEqual(['/coding/v1/me', '/coding/v1/usages']);
+    expect(await runWithOutcome(ok({ kind: 'error-body', head: { status: 403, headers: [] }, body: { kind: 'none' } }), recentState()))
+      .toEqual(['/coding/v1/usages']);
+    expect(await runWithOutcome(ok({ kind: 'error-body', head: { status: 429, headers: [] }, body: { kind: 'none' } }), recentState()))
+      .toEqual(['/coding/v1/usages']);
+    expect(await runWithOutcome(ok({ kind: 'error-body', head: { status: 400, headers: [] }, body: { kind: 'none' } })))
+      .toEqual([]);
+    expect(await runWithOutcome(ok({ kind: 'error-body', head: { status: 500, headers: [] }, body: { kind: 'none' } })))
+      .toEqual([]);
+    expect(await runWithOutcome(err({ kind: 'transport', error: new Error('boom') })))
+      .toEqual([]);
+    expect(await runWithOutcome(err({ kind: 'aborted' })))
+      .toEqual([]);
+
+    // Post-head body-read transport failure must NOT arm probes even when the
+    // initial response head reported 200 or 429.
+    expect(await runWithOutcome(ok({
+      kind: 'body-error',
+      head: { status: 200, headers: [] },
+      error: { kind: 'transport', error: new Error('connection reset mid-body') },
+    }))).toEqual([]);
+    expect(await runWithOutcome(ok({
+      kind: 'body-error',
+      head: { status: 429, headers: [] },
+      error: { kind: 'transport', error: new Error('connection reset mid-body') },
+    }), recentState())).toEqual([]);
 
     await expect(runPipeline(
-      composeArmProbes(operationOk({ status: 200, headers: [] }, { input_tokens: 1 })),
+      composeArmProbes(ok({ kind: 'ok', head: { status: 200, headers: [] }, body: { kind: 'none' } })),
       { upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }) },
       stubUpstreamServices(),
     )).rejects.toThrow('Expected kimi-code upstream record, got custom');

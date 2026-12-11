@@ -10,7 +10,10 @@ import type {
   HostedToolSlotReturn,
 } from './index.ts';
 import { sleep } from '../../../../../../shared/sleep.ts';
-import { isAbortedOperationStreamError } from '../../../../common/index.ts';
+import {
+  isAbortedOperationStreamError,
+  toOwnedBytes,
+} from '../../../../common/index.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
 import {
   createExternalImageFetcher,
@@ -31,7 +34,7 @@ import {
   isImageMediaType,
   isJsonObject,
   mediaTypeEssence,
-  type OpenAIErrorBody,
+  type OpenAIErrorBodyEx,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIImagesCompletedEvent,
@@ -39,7 +42,7 @@ import {
   isOpenAIImagesPartialImageEvent,
   type OpenAIImagesEditsRequest,
   type OpenAIImagesGenerationsPayload,
-  type OpenAIImagesResult,
+  type OpenAIImagesResultEx,
   type OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 import {
@@ -135,15 +138,6 @@ type ImageSourceReference = ImageSource | RemoteImageSource;
 const isRemoteImageSource = (source: ImageSourceReference): source is RemoteImageSource =>
   'wireUrl' in source;
 
-const toOwnedUint8Array = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
-  if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
-    return new Uint8Array(bytes.buffer);
-  }
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy;
-};
-
 const prepareEditSources = async (
   sources: readonly ImageSource[],
   imageProcessor: ImageProcessor,
@@ -169,7 +163,7 @@ const prepareEditSources = async (
     if (prepared === undefined) {
       // https://github.com/openai/openai-node/blob/ec2f57fd0d66e94782656b986d7b3eb03225369c/src/resources/images.ts#L560-L572
       prepared = imageProcessor.compressToWebp(source.bytes, null).then(encoded => ({
-        bytes: toOwnedUint8Array(encoded),
+        bytes: toOwnedBytes(encoded),
         mimeType: 'image/webp' as const,
       }));
       preparedByContent.set(key, prepared);
@@ -201,7 +195,7 @@ const decodeInlineImage = (
 
   let decoded: ImageSource | null;
   try {
-    decoded = { bytes: toOwnedUint8Array(decodeForgivingBase64(payload)), mimeType };
+    decoded = { bytes: toOwnedBytes(decodeForgivingBase64(payload)), mimeType };
   } catch {
     decoded = null;
   }
@@ -241,7 +235,7 @@ const decodeInputImageDataUrl = (
   }
 
   try {
-    const source: ImageSource = { bytes: toOwnedUint8Array(decodeForgivingBase64(payload)), mimeType };
+    const source: ImageSource = { bytes: toOwnedBytes(decodeForgivingBase64(payload)), mimeType };
     decodedSources.set(cacheKey, source);
     return { ok: true, source };
   } catch {
@@ -605,7 +599,7 @@ const createRemoteImageMaterializer = (
     }
 
     materializedBytes += fetched.data.byteLength;
-    const result: ImageSource = { bytes: toOwnedUint8Array(fetched.data), mimeType };
+    const result: ImageSource = { bytes: toOwnedBytes(fetched.data), mimeType };
     materializedByData.set(fetched.data, result);
     return { ok: true, source: result };
   };
@@ -839,7 +833,7 @@ const isRetryableImageError = (code: string | null, type?: string): boolean =>
   || (type !== undefined && RETRYABLE_IMAGE_ERROR_CODES.has(type));
 
 const imageOutcomeFromOperationError = (
-  error: Extract<OperationError<OpenAIErrorBody>, { readonly kind: 'protocol' | 'raw' }>,
+  error: Extract<OperationError<OpenAIErrorBodyEx>, { readonly kind: 'protocol' | 'raw' }>,
 ): ImageOutcome => {
   const { status } = error.head;
   let parsedType: string | undefined;
@@ -864,7 +858,7 @@ const imageOutcomeFromOperationError = (
   };
 };
 
-const extractImageOutcomeFromResult = (parsed: OpenAIImagesResult): ImageOutcome => {
+const extractImageOutcomeFromResult = (parsed: OpenAIImagesResultEx): ImageOutcome => {
   const first = Array.isArray(parsed.data) && parsed.data.length > 0
     ? parsed.data[0]
     : undefined;
@@ -1132,10 +1126,10 @@ const runImageSubRequestWithRetries = async function* (args: {
     try {
       const { response: res } = sub;
       if (res.response.ok) {
-        const value = res.response.value.value;
-        if (isStream(value)) {
+        const { body } = res.response.value;
+        if (isStream(body)) {
           const outcome = yield* consumeImageStream(
-            producerCtx.producer.open(value),
+            producerCtx.producer.open(body),
             producerCtx.producer.signal,
           );
           if ('aborted' in outcome) {
@@ -1143,7 +1137,7 @@ const runImageSubRequestWithRetries = async function* (args: {
           }
           return imageTerminal(prompt, action, outcome);
         }
-        return imageTerminal(prompt, action, extractImageOutcomeFromResult(value));
+        return imageTerminal(prompt, action, extractImageOutcomeFromResult(body));
       }
 
       const error = res.response.error;

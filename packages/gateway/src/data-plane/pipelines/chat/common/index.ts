@@ -37,15 +37,14 @@ export {
 } from './lib/first-output-token.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';
 export {
-  openaiStreamUsageSpace,
-  type OpenAIStreamUsageRequest,
-} from './space.ts';
-export {
   CHAT_ANTHROPIC_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
+  chatStreamSpace,
+  chatTargetPicker,
   chatTranslatedResponseEdge,
+  openaiStreamUsageSpace,
   type ChatCountTokensTargetPipelines,
-  type ChatTargetPipeline,
+  type ChatTargetApi,
   type ChatTargetPipelines,
 } from './target.ts';
 export { createEncodeDualModeChatHttpStage } from './stages/encode-http.ts';
@@ -61,6 +60,5 @@ export {
   serializeOpenAIResponsesStream,
   shouldSerializeStreamItems,
 } from './lib/stream-compatibility.ts';
-export { chatTargetPicker } from './lib/target-picker.ts';
 export { executePairwiseTranslation } from './lib/translate.ts';
 export { reshapeTranslatedCountTokens } from './lib/translated-count-tokens.ts';

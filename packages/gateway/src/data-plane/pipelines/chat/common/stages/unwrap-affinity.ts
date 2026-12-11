@@ -8,11 +8,12 @@ import {
   defineStep,
   required,
   service,
+  type Err,
   type Scope,
 } from '@floway-dev/pipeline';
 import {
   PROTOCOL_OPS,
-  type OperationErrorResponse,
+  type OperationError,
   type ProtocolError,
   type ProtocolOp,
   type ProtocolOperationResult,
@@ -33,7 +34,7 @@ export const createUnwrapAffinityStage = <Op extends ProtocolOp>(
     ) =>
       | Promise<AffinityUnwrapResult<ProtocolOpMap[Op]['request']['payload']>>
       | AffinityUnwrapResult<ProtocolOpMap[Op]['request']['payload']>;
-    readonly routingUnavailableError: (message: string) => OperationErrorResponse<ProtocolError<Op>>;
+    readonly routingUnavailableError: (message: string) => Err<OperationError<ProtocolError<Op>>>;
   },
 ) => {
   const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:unwrap-affinity`;
@@ -59,7 +60,7 @@ export const createUnwrapAffinityStage = <Op extends ProtocolOp>(
       const candidates = selectAffinityCandidates(req.candidates, unwrapped.analysis);
       if ('kind' in candidates) {
         scope.services.dump?.error('gateway');
-        return options.routingUnavailableError(candidates.message);
+        return { response: options.routingUnavailableError(candidates.message) };
       }
       return await scope.next({
         ...req,

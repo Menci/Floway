@@ -1,17 +1,20 @@
 import { sidecarCodecFactoryFor } from './codecs.ts';
 import { SidecarDomain } from './sidecar-codec.ts';
-import type { ChatTargetApi } from './target-picker.ts';
-import { serializeBufferedHttpResponseBody } from '../../../common/lib/http-body.ts';
-import type {
-  GatewayCoreOutput,
-  GatewayServices,
-  UpstreamTranslationMeta,
-} from '../../../common/space.ts';
+import type { DumpTargetApi } from '../../../../../dump/types.ts';
+import {
+  protocolError,
+  serializeBufferedHttpResponseBody,
+  type GatewayCoreOutput,
+  type GatewayServices,
+  type UpstreamTranslationMeta,
+} from '../../../common/index.ts';
+import type { ChatTargetApi } from '../target.ts';
 import {
   err,
   headersToPlainEntries,
   ok,
   transformStream,
+  type Err,
   type Result,
   type StageScope,
   type Stream,
@@ -24,9 +27,10 @@ import {
 } from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
 import {
+  formatBufferedBodySnippet,
   operationOk,
+  rawError,
   type OperationError,
-  type OperationErrorResponse,
   type OperationStreamError,
   type ProtocolError,
   type ProtocolOpMap,
@@ -35,10 +39,77 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-const dumpBytesForError = (error: Extract<OperationError<unknown>, { readonly kind: 'protocol' | 'raw' }>): Uint8Array | null =>
-  error.kind === 'protocol'
-    ? encodeJsonBody(error.error)
-    : serializeBufferedHttpResponseBody(error.body);
+export const translateUpstreamError = <TSourceError>(
+  upstreamError: OperationError<unknown>,
+  options: {
+    readonly targetApi: DumpTargetApi;
+    readonly translateError: TranslateTrip<unknown, unknown, unknown>['error'];
+    readonly fallbackErrorBody?: (status: number, message: string) => TSourceError;
+    readonly fallbackEmptyMessage?: string;
+  },
+): {
+  readonly response: Err<OperationError<TSourceError>>;
+  readonly upstreamTranslation: UpstreamTranslationMeta;
+} => {
+  const { targetApi } = options;
+  if (upstreamError.kind === 'transport' || upstreamError.kind === 'aborted') {
+    return {
+      response: err(upstreamError),
+      upstreamTranslation: { targetApi },
+    };
+  }
+
+  const { status, headers: rawHeaders } = upstreamError.head;
+  // Every `protocol` or `raw` error returned by a target-protocol pipeline is
+  // in target-protocol shape and flows unconditionally through verbatim error
+  // envelope capture and `translateError` translation.
+  const upstreamTranslation: UpstreamTranslationMeta = {
+    targetApi,
+    errorEnvelope: {
+      status,
+      headers: headersToPlainEntries(rawHeaders),
+      body: upstreamError.kind === 'protocol'
+        ? encodeJsonBody(upstreamError.error)
+        : serializeBufferedHttpResponseBody(upstreamError.body),
+    },
+  };
+
+  const jsonBody = upstreamError.kind === 'protocol'
+    ? upstreamError.error
+    : upstreamError.body.kind === 'json'
+      ? upstreamError.body.value
+      : undefined;
+  if (jsonBody !== undefined) {
+    const rewritten = options.translateError(status, jsonBody);
+    if (rewritten !== undefined) {
+      return {
+        response: protocolError(rewritten.status, rewritten.body as TSourceError, rawHeaders),
+        upstreamTranslation,
+      };
+    }
+  }
+
+  if (options.fallbackErrorBody !== undefined) {
+    const text = upstreamError.kind === 'raw'
+      ? (upstreamError.body.kind === 'text' ? upstreamError.body.text.trim() : formatBufferedBodySnippet(upstreamError.body))
+      : JSON.stringify(upstreamError.error);
+    return {
+      response: protocolError(
+        status,
+        options.fallbackErrorBody(status, text || (options.fallbackEmptyMessage ?? 'Upstream request failed.')),
+        rawHeaders,
+      ),
+      upstreamTranslation,
+    };
+  }
+
+  return {
+    response: upstreamError.kind === 'raw'
+      ? err(upstreamError)
+      : rawError(upstreamError.head, { kind: 'json', value: upstreamError.error }),
+    upstreamTranslation,
+  };
+};
 
 // Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip across a
 // cross-space branch boundary. Per-attempt translation metadata (`targetApi`
@@ -68,11 +139,11 @@ export const executePairwiseTranslation = async <
       >
       | TranslateInputError
     >;
-    readonly renderInputError: (error: TranslateInputError) => OperationErrorResponse<ProtocolError<SourceOp>>;
+    readonly renderInputError: (error: TranslateInputError) => Err<OperationError<ProtocolError<SourceOp>>>;
     readonly callTarget: (targetPayload: ProtocolOpMap[TargetOp]['request']['payload']) => Promise<TargetRes>;
   },
 ): Promise<
-  | OperationErrorResponse<ProtocolError<SourceOp>>
+  | { readonly response: Err<OperationError<ProtocolError<SourceOp>>> }
   | (Omit<TargetRes, 'response'>
     & GatewayCoreOutput<SourceOp>
     & { readonly upstreamTranslation?: UpstreamTranslationMeta })
@@ -88,14 +159,14 @@ export const executePairwiseTranslation = async <
 
   const trip = await options.translate(options.payload, translateOptions);
   if (trip.type === 'input-error') {
-    return options.renderInputError(trip);
+    return { response: options.renderInputError(trip) };
   }
 
   const targetRes = await options.callTarget(trip.target);
 
   if (targetRes.response.ok) {
-    const { head, value } = targetRes.response.value;
-    const targetStream = value as Stream<ProtocolStreamEvent<TargetOp>, OperationStreamError>;
+    const { head, body } = targetRes.response.value;
+    const targetStream = body as Stream<ProtocolStreamEvent<TargetOp>, OperationStreamError>;
     const translatedStream = transformStream(scope, targetStream, (reader, producer) =>
       (async function* (): AsyncGenerator<Result<ProtocolStreamEvent<SourceOp>, OperationStreamError>> {
         let sourceErr: OperationStreamError | null = null;
@@ -161,56 +232,11 @@ export const executePairwiseTranslation = async <
     };
   }
 
-  const upstreamError = targetRes.response.error;
-  if (upstreamError.kind === 'transport' || upstreamError.kind === 'aborted') {
-    return {
-      ...targetRes,
-      upstreamTranslation: { targetApi },
-      response: err(upstreamError),
-    };
-  }
-
-  const { status, headers: rawHeaders } = upstreamError.head;
-  // Every `protocol` or `raw` error returned by a target-protocol pipeline is
-  // in target-protocol shape and flows unconditionally through verbatim error
-  // envelope capture and `trip.error` translation.
-  const upstreamTranslation: UpstreamTranslationMeta = {
-    targetApi,
-    errorEnvelope: {
-      status,
-      headers: headersToPlainEntries(rawHeaders),
-      body: dumpBytesForError(upstreamError),
-    },
-  };
-
-  const jsonBody = upstreamError.kind === 'protocol'
-    ? upstreamError.error
-    : upstreamError.body.kind === 'json'
-      ? upstreamError.body.value
-      : undefined;
-  if (jsonBody !== undefined) {
-    const rewritten = trip.error(status, jsonBody);
-    if (rewritten !== undefined) {
-      const effectiveHead = rewritten.status === status
-        ? upstreamError.head
-        : { status: rewritten.status, headers: rawHeaders };
-      return {
-        ...targetRes,
-        response: err({
-          kind: 'protocol',
-          head: effectiveHead,
-          error: rewritten.body as ProtocolError<SourceOp>,
-        }),
-        upstreamTranslation,
-      };
-    }
-  }
-
   return {
     ...targetRes,
-    response: err(upstreamError.kind === 'raw'
-      ? upstreamError
-      : { kind: 'raw', head: upstreamError.head, body: { kind: 'json', value: upstreamError.error } }),
-    upstreamTranslation,
+    ...translateUpstreamError<ProtocolError<SourceOp>>(targetRes.response.error, {
+      targetApi,
+      translateError: trip.error,
+    }),
   };
 };

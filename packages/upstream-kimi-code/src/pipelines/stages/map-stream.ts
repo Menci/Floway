@@ -24,7 +24,7 @@ const mapStreamResponse = <TEvent, TError>(
   mapEvent: (event: TEvent) => TEvent,
 ): Result<OperationOk<Stream<TEvent, OperationStreamError>>, TError> => {
   if (!result.ok) return result;
-  const { head, value: stream } = result.value;
+  const { head, body: stream } = result.value;
   const mapped = transformStream(scope, stream, reader => (async function* () {
     try {
       for await (const item of reader) {

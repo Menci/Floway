@@ -1,11 +1,11 @@
 import { createAsyncMessageQueue } from '../lib/async-queue.ts';
-import { inboundWebSocketResponseValue } from '../lib/http-response.ts';
 import type {
   GatewayWebSocketServices,
   InboundWebSocketResponseValue,
   WebSocketMessage,
 } from '../space.ts';
 import {
+  carryResources,
   defineTerminal,
   ok,
   required,
@@ -30,8 +30,8 @@ export const webSocketMessageBytes = (message: WebSocketMessage): Uint8Array =>
 export const webSocketMessageText = (message: WebSocketMessage): string =>
   message.kind === 'text' ? message.text : UTF8_DECODER.decode(message.bytes);
 
-export interface WebSocketSessionContext<S = GatewayWebSocketServices> {
-  readonly scope: StageScope<S>;
+export interface WebSocketSessionContext {
+  readonly scope: StageScope<GatewayWebSocketServices>;
   readonly url: string;
   readonly headers: HttpHeaders;
   readonly emit: (message: WebSocketMessage) => boolean;
@@ -43,11 +43,11 @@ export interface WebSocketSessionContext<S = GatewayWebSocketServices> {
 // `inbound.ws.response` carrying 101 handshake headers and the outbound stream,
 // keeping child `scope.run()` / `scope.cancel()` custody bounded to the
 // connection's producer scope.
-export const createWebSocketSessionStage = <S = GatewayWebSocketServices>(
+export const createWebSocketSessionStage = (
   options: {
     readonly name: string;
     readonly headers?: HttpHeaders;
-    readonly createSession: (ctx: WebSocketSessionContext<S>) => {
+    readonly createSession: (ctx: WebSocketSessionContext) => {
       // Invoked for every inbound frame as soon as it arrives so control frames
       // (e.g. interrupts) execute without waiting behind long-running turns.
       readonly onMessage: (message: WebSocketMessage) => void | Promise<void>;
@@ -59,7 +59,7 @@ export const createWebSocketSessionStage = <S = GatewayWebSocketServices>(
   },
 ) => defineTerminal({
   name: options.name,
-  services: service<S>(),
+  services: service<GatewayWebSocketServices>(),
   request: {
     'inbound.http.url': required<string>(),
     'inbound.http.headers': required<HttpHeaders>(),
@@ -99,7 +99,7 @@ export const createWebSocketSessionStage = <S = GatewayWebSocketServices>(
           try {
             for await (const item of inboundReader) {
               if (producer.signal.aborted) break;
-              if (!item.ok) break;
+              if (!item.ok) throw new Error('Invariant broken: infallible WebSocket stream emitted Err');
               await handler.onMessage(item.value);
             }
           } catch (error) {
@@ -135,8 +135,9 @@ export const createWebSocketSessionStage = <S = GatewayWebSocketServices>(
       })(),
     );
 
+    const headers = options.headers ?? [];
     return {
-      'inbound.ws.response': inboundWebSocketResponseValue(options.headers ?? [], outboundStream),
+      'inbound.ws.response': carryResources({ headers, messages: outboundStream }, outboundStream),
     };
   },
 });

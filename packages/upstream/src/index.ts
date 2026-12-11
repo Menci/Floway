@@ -69,21 +69,19 @@ export type {
 } from './oauth.ts';
 
 export {
-  abortedErrorResponse,
+  abortedError,
   abortedOperationError,
   operationErrorFromTransportFailure,
   operationOk,
-  protocolErrorResponse,
-  rawErrorResponse,
-  transportErrorResponse,
+  protocolError,
+  rawError,
+  transportError,
 } from './pipeline/error.ts';
 export type {
   OperationError,
-  OperationErrorResponse,
   OperationOk,
 } from './pipeline/error.ts';
 
-export { sseHttpBody } from './pipeline/http.ts';
 export type {
   AbortedFailure,
   HttpResponseBody,
@@ -94,34 +92,25 @@ export type {
 export { attachAnthropicBetaHeaderStage } from './pipeline/stages/attach-anthropic-beta-header.ts';
 
 export { createFilterInboundHeadersStage } from './pipeline/stages/filter-inbound-headers.ts';
-export type { FilterInboundHeadersStageOptions } from './pipeline/stages/filter-inbound-headers.ts';
 
 export { createBuildHttpRequestStage } from './pipeline/stages/build-http-request.ts';
-export type {
-  BuildHttpRequestInput,
-  BuildHttpRequestStageOptions,
-} from './pipeline/stages/build-http-request.ts';
+export type { BuildHttpRequestInput } from './pipeline/stages/build-http-request.ts';
 
 export { sendHttpStage } from './pipeline/stages/send-http.ts';
 
 export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 
 export { createDecodeProtocolResponseStage } from './pipeline/stages/decode-protocol-response.ts';
-export type { DecodeProtocolResponseStageOptions } from './pipeline/stages/decode-protocol-response.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {
-  DecodeProtocolScalarContext,
   DecodeProtocolScalarFn,
-  DecodeProtocolStepRequest,
-  DecodeProtocolStreamContext,
   DecodeProtocolStreamFn,
   OperationStreamError,
   ProtocolError,
   ProtocolOp,
   ProtocolOperationError,
   ProtocolOpMap,
-  ProtocolOpSpec,
   ProtocolResponse,
   ProtocolScalarResponse,
   ProtocolStreamEvent,

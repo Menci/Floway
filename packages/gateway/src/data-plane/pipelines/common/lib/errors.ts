@@ -1,6 +1,4 @@
-import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import {
-  err,
   filterHeaders,
   getHeader,
   setHeader,
@@ -9,27 +7,15 @@ import {
 import {
   isJsonMediaType,
   type BufferedHttpBody,
-  type OpenAIErrorBody,
 } from '@floway-dev/protocols/common';
 import {
-  protocolErrorResponse,
+  protocolError,
   type HttpResponseHead,
   type OperationError,
-  type OperationErrorResponse,
+  type OperationStreamError,
 } from '@floway-dev/upstream';
 
-export { protocolErrorResponse };
-
-export const badGatewayProtocolResponse = (
-  head: HttpResponseHead,
-  error: unknown,
-): OperationErrorResponse<OpenAIErrorBody> => ({
-  response: err({
-    kind: 'protocol' as const,
-    head: { status: 502, headers: head.headers },
-    error: { error: { ...toInternalDebugError(error) } },
-  }),
-});
+export { protocolError };
 
 // Headers that intermediaries must strip, that describe transport framing we
 // re-encode, or that would bind an upstream session cookie to a gateway client.
@@ -113,4 +99,38 @@ export const renderOperationErrorResponse = (
     },
     body: { kind: 'json', value: options.wrapNonJson(text, status) },
   };
+};
+
+export const isAbortedOperationStreamError = (error: OperationStreamError): boolean =>
+  error.kind === 'aborted'
+  || (error.kind === 'transport' && error.error.kind === 'aborted');
+
+export const abortedOperationStreamReason = (error: OperationStreamError, signal: AbortSignal): unknown => {
+  if (error.kind === 'aborted' && error.reason !== undefined) return error.reason;
+  if (error.kind === 'transport' && error.error.kind === 'aborted' && error.error.reason !== undefined) {
+    return error.error.reason;
+  }
+  return signal.aborted ? signal.reason : undefined;
+};
+
+export const operationStreamErrorToError = (error: OperationStreamError): Error => {
+  switch (error.kind) {
+  case 'aborted':
+    return error.reason instanceof Error
+      ? error.reason
+      : new DOMException('Stream aborted', 'AbortError');
+  case 'transport':
+    if (error.error.kind === 'aborted') {
+      return error.error.reason instanceof Error
+        ? error.error.reason
+        : new DOMException('Stream aborted', 'AbortError');
+    }
+    return error.error.error;
+  case 'parse':
+    return error.cause instanceof Error
+      ? new Error(error.message, { cause: error.cause })
+      : new Error(error.message);
+  case 'incomplete':
+    return new Error(error.message);
+  }
 };

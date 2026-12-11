@@ -76,8 +76,8 @@ const runTypedPipeline = async <Op extends KimiCodeOp, Req>(
   const events: Result<ProtocolStreamEvent<Op>, OperationStreamError>[] = [];
   const result = await runPipeline(pipeline, request, services, {
     onResponse: async (res: OperationResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value.value)) {
-        const stream = res.response.value.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
+      if (res.response.ok && isStream(res.response.value.body)) {
+        const stream = res.response.value.body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
         for await (const item of host.open(stream)) events.push(item);
       }
     },
@@ -496,7 +496,7 @@ for (const speed of ['standard', 'fast'] as const) {
         expect(run.response.response.ok).toBe(true);
         if (run.response.response.ok) {
           expect(run.response.response.value.head.status).toBe(200);
-          expect(run.response.response.value.value).toEqual({ input_tokens: 7 });
+          expect(run.response.response.value.body).toEqual({ input_tokens: 7 });
         }
       } else {
         expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();

@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 
 import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
-import { openaiResponsesPanicResponse } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/encode-http.ts';
 import type {
   GatewayServices,
   InboundHttpRequest,
@@ -122,13 +121,18 @@ export interface StubResponsesHandlers {
     readonly model: UpstreamModel;
     readonly payload: CanonicalOpenAIResponsesPayload;
     readonly headers: HttpHeaders;
-  }) => Promise<{
-    readonly head?: HttpResponseHead;
-    readonly response:
-      | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] }
-      | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> }
-      | { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
-  }>;
+  }) => Promise<
+    | {
+      readonly head?: HttpResponseHead;
+      readonly response:
+        | { readonly kind: 'events'; readonly events: readonly Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] }
+        | { readonly kind: 'generator'; readonly create: () => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> };
+    }
+    | {
+      readonly head?: never;
+      readonly response: { readonly kind: 'error'; readonly error: ProtocolOperationError<'openaiResponses'> };
+    }
+  >;
   readonly onCompact?: (args: {
     readonly upstreamId: string;
     readonly model: UpstreamModel;
@@ -542,8 +546,13 @@ export const buildTestResponsesEntries = (
 ) =>
   withUpstreamRegistrations(registrations, () => createDataPlanePipelines().openaiResponses);
 
+export interface HttpRouteEntry {
+  readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
+  readonly panicResponse: (error: unknown) => InboundHttpResponse;
+}
+
 export const mountHttpEntryApp = (
-  entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
+  route: HttpRouteEntry,
   env: TestPipelineEnv,
   options: {
     readonly path?: string;
@@ -562,15 +571,12 @@ export const mountHttpEntryApp = (
     c.set('user', env.services.auth.user);
     return await next();
   });
-  app.post(path, c => servePipelineHttp(c, {
-    entry,
-    panicResponse: openaiResponsesPanicResponse,
-  }));
+  app.post(path, c => servePipelineHttp(c, route));
   return app;
 };
 
 export const invokeHttpEntry = async (
-  entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
+  route: HttpRouteEntry,
   env: TestPipelineEnv,
   options: {
     readonly path?: string;
@@ -586,7 +592,7 @@ export const invokeHttpEntry = async (
 }> => {
   const bg: Promise<unknown>[] = [];
   const path = options.path ?? '/v1/responses';
-  const app = mountHttpEntryApp(entry, env, { path, bg });
+  const app = mountHttpEntryApp(route, env, { path, bg });
 
   try {
     const raw = options.rawBody ?? JSON.stringify(options.body);

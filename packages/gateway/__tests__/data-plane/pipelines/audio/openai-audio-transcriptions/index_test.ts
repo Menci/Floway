@@ -31,7 +31,7 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type {
   OpenAIAudioTranscriptionRequest,
@@ -156,7 +156,6 @@ const mountAudioApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
-  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
   const audio = withUpstreamRegistrations(registrations, () => createOpenAIAudioTranscriptionsEntry());
@@ -297,6 +296,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
       body: '{}',
     });
     expect(badMedia.status).toBe(400);
+    expect(await badMedia.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
 
     const noFileForm = new FormData();
     noFileForm.append('model', 'gpt-4o-transcribe');
@@ -305,6 +305,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
       body: noFileForm,
     });
     expect(noFileRes.status).toBe(400);
+    expect(await noFileRes.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
     await Promise.all(bg);
   });
 
@@ -407,6 +408,37 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await Promise.all(bgWireErr);
     expect((await envWireErr.repo.performance.listAll())[0]!.errorsNoOutput).toBe(1);
     expect(envWireErr.dumpStubs.stored[0]!.record.meta.error).toMatchObject({ kind: 'failed' });
+
+    // Bare string SSE error payload (`{ "error": "rate limited" }`) is also treated as an in-band error.
+    const envStrErr = createTestPipelineEnv();
+    const bgStrErr: Promise<unknown>[] = [];
+    await seedAudioModel(envStrErr);
+    const strErrApp = mountAudioApp(envStrErr, [createMockAudioRegistration((_payload, scope) => {
+      const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, OperationStreamError>>(scope, () => (async function* () {
+        const stringErrorEvent = { error: 'rate limited' } as unknown as OpenAIAudioTranscriptionStreamItem['event'];
+        yield ok({ frame: sseFrame(JSON.stringify(stringErrorEvent)), event: stringErrorEvent });
+      })());
+      return {
+        response: operationOk(
+          { status: 200, headers: [['content-type', 'text/event-stream']] },
+          stream,
+        ),
+      };
+    })], bgStrErr);
+
+    const strErrRes = await strErrApp.request('http://localhost/v1/audio/transcriptions', {
+      method: 'POST',
+      body: makeTranscriptionForm([['stream', 'true']]),
+    });
+    expect(strErrRes.status).toBe(200);
+    expect(await strErrRes.text()).toContain('"rate limited"');
+    await Promise.all(bgStrErr);
+    expect((await envStrErr.repo.performance.listAll())[0]).toMatchObject({
+      operation: 'audio_transcription',
+      neutral: 0,
+      errorsNoOutput: 1,
+    });
+    expect(envStrErr.dumpStubs.stored[0]!.record.meta.error).toMatchObject({ kind: 'failed' });
   });
 
   it('handles terminal stream Err and catches mid-stream panics cleanly inside encode-http', async () => {

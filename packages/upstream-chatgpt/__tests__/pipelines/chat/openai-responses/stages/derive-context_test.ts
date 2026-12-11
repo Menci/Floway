@@ -2,12 +2,14 @@ import { describe, expect, test } from 'vitest';
 
 import { CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY } from '../../../../../src/constants.ts';
 import { chatgptOpenAIResponsesDeriveContextStage } from '../../../../../src/pipelines/chat/openai-responses/stages/derive-context.ts';
-import type { ChatGPTActiveAccount } from '../../../../../src/pipelines/common/lib/codex-request.ts';
+import type {
+  ChatGPTActiveAccount,
+  ChatGPTResponsesRequestContext,
+} from '../../../../../src/pipelines/common/lib/codex-request.ts';
 import {
   chatgptAccountSpace,
   chatgptResponsesContextSpace,
-  type ChatGPTResponsesRequestContext,
-} from '../../../../../src/pipelines/space.ts';
+} from '../../../../../src/pipelines/index.ts';
 import {
   compose,
   defineTerminal,

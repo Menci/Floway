@@ -1,6 +1,9 @@
-import { decisionUsageOptions } from './lib/usage.ts';
+import { createFilterDecisionCandidatesStage } from './stages/filter-candidates.ts';
 import { createParseDecisionHttpStage } from './stages/parse-http.ts';
 import { createTranslateDecisionStage } from './stages/translate-response.ts';
+import type { TokenUsage } from '../../../repo/types.ts';
+import { toInternalDebugError } from '../../shared/internal-error.ts';
+import { tokenUsage } from '../../shared/telemetry/usage.ts';
 import {
   createDispatchUpstreamStage,
   createEncodeJsonHttpStage,
@@ -10,11 +13,12 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  internalDebugPanicResponse,
+  jsonErrorHttpResponse,
   localApiError,
   openaiPanicResponse,
   openaiUnsupportedUpstreamError,
   runFailoverStage,
+  usageEntryFromTokenUsage,
 } from '../common/index.ts';
 import {
   compile,
@@ -23,8 +27,14 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type { DecisionProtocol } from '@floway-dev/protocols/common';
-import type { CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
+import {
+  splitInclusiveInputTokens,
+  type DecisionProtocol,
+} from '@floway-dev/protocols/common';
+import type {
+  CanonicalDecisionRequest,
+  DecisionUsage,
+} from '@floway-dev/protocols/decision';
 import {
   protocolOpSpaces,
   type OperationOk,
@@ -44,6 +54,22 @@ const DECISION_TARGET_REQUEST = {
   decisionTarget: required,
 } as const;
 
+// Decision models bill disjoint input and prompt-caching tokens; output tokens
+// carry no charge and are omitted from the settled TokenUsage.
+const decisionTokenUsage = (usage: DecisionUsage): TokenUsage | null => {
+  if (usage.inputTokens === undefined) return null;
+  const { input, cacheRead, cacheWrite } = splitInclusiveInputTokens(
+    usage.inputTokens,
+    usage.cachedTokens,
+    usage.cacheWriteTokens,
+  );
+  return tokenUsage({
+    input,
+    input_cache_read: cacheRead,
+    input_cache_write: cacheWrite,
+  });
+};
+
 const createDecisionTarget = () =>
   compose({
     name: 'gateway:decision:target',
@@ -53,7 +79,11 @@ const createDecisionTarget = () =>
     stages: [
       createRecordMeteringStage('decision', {
         operation: 'decision',
-        usage: decisionUsageOptions,
+        usage: {
+          extractFromResult: (result, ctx) => [
+            usageEntryFromTokenUsage(ctx.identity, decisionTokenUsage(result.usage)),
+          ],
+        },
       }),
       createDispatchUpstreamStage('decision', {
         unsupportedUpstreamError: openaiUnsupportedUpstreamError('decision'),
@@ -82,6 +112,7 @@ export const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support decision.`),
       }),
+      createFilterDecisionCandidatesStage(sourceProtocol),
       runFailoverStage,
       createTranslateDecisionStage(sourceProtocol).to({
         target: createDecisionTarget(),
@@ -90,5 +121,5 @@ export const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
   })),
   panicResponse: sourceProtocol === 'openai-decisions'
     ? openaiPanicResponse
-    : internalDebugPanicResponse,
+    : (error: unknown) => jsonErrorHttpResponse(502, { error: toInternalDebugError(error) }),
 });

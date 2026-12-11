@@ -10,15 +10,14 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  inboundHttpResponse,
-  internalDebugPanicResponse,
+  inboundHttpResponseValue,
   jsonErrorHttpResponse,
   openaiPanicResponse,
-  sseHttpBody,
+  serializeBufferedHttpResponseBody,
   type GatewayServices,
   type InboundHttpResponse,
+  type InboundHttpResponseValue,
 } from '../../../src/data-plane/pipelines/common/index.ts';
-import { serializeBufferedHttpResponseBody } from '../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { DumpAccumulator } from '../../../src/dump/accumulator.ts';
 import type { AuthVars } from '../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../src/runtime/background.ts';
@@ -44,10 +43,6 @@ import {
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
-
-const inboundHttpResponseSlots = () => ({
-  'inbound.http.response': required<InboundHttpResponse['inbound.http.response']>(),
-});
 
 const mountAuthedTestRoute = (
   handler: (c: Parameters<typeof servePipelineHttp>[0]) => Promise<Response>,
@@ -90,21 +85,23 @@ describe('servePipelineHttp & DumpAccumulator', () => {
           'inbound.http.headers': required<HttpHeaders>(),
           'inbound.http.body': required<HttpRequestBody>(),
         },
-        response: inboundHttpResponseSlots(),
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (req, scope): Promise<InboundHttpResponse> => {
           observedHeaders = req['inbound.http.headers'];
           observedBody = req['inbound.http.body'];
           scope.services.dump?.requestedModel('gpt-test');
-          return inboundHttpResponse(
-            {
-              status: 200,
-              headers: [['content-type', 'application/json'], ['x-upstream', 'yes']],
-            },
-            {
-              kind: 'json',
-              value: parseJSONWithRawNumbers('{"ok":true,"id":9007199254740993}'),
-            },
-          );
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              {
+                status: 200,
+                headers: [['content-type', 'application/json'], ['x-upstream', 'yes']],
+              },
+              {
+                kind: 'json',
+                value: parseJSONWithRawNumbers('{"ok":true,"id":9007199254740993}'),
+              },
+            ),
+          };
         },
       })],
     }));
@@ -154,20 +151,22 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:stream',
-        response: inboundHttpResponseSlots(),
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(sseFrame('chunk-1'));
             yield ok(sseRawFrame(''));
             yield ok(sseFrame('chunk-2'));
           })());
-          return inboundHttpResponse(
-            {
-              status: 200,
-              headers: [['content-type', 'text/event-stream']],
-            },
-            sseHttpBody(stream),
-          );
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              {
+                status: 200,
+                headers: [['content-type', 'text/event-stream']],
+              },
+              { kind: 'sse', stream },
+            ),
+          };
         },
       })],
     }));
@@ -204,11 +203,13 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:204',
-        response: inboundHttpResponseSlots(),
-        execute: async (): Promise<InboundHttpResponse> => inboundHttpResponse(
-          { status: 204, headers: [] },
-          { kind: 'text', text: 'must-be-stripped' },
-        ),
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async (): Promise<InboundHttpResponse> => ({
+          'inbound.http.response': inboundHttpResponseValue(
+            { status: 204, headers: [] },
+            { kind: 'text', text: 'must-be-stripped' },
+          ),
+        }),
       })],
     }));
 
@@ -227,7 +228,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:panic',
-        response: inboundHttpResponseSlots(),
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async () => {
           throw new Error('pre-header boom');
         },
@@ -242,15 +243,6 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(openaiRes.status).toBe(502);
     const openaiJson = await openaiRes.json() as { error: { message: string } };
     expect(openaiJson.error.message).toContain('pre-header boom');
-
-    const internalDebugPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
-      entry: panicEntry,
-      panicResponse: internalDebugPanicResponse,
-    }));
-    const debugRes = await internalDebugPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
-    expect(debugRes.status).toBe(502);
-    const debugJson = await debugRes.json() as { error: { message: string } };
-    expect(debugJson.error.message).toContain('pre-header boom');
 
     const geminiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: panicEntry,
@@ -274,7 +266,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:pre-header-abort',
-        response: inboundHttpResponseSlots(),
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope) => {
           abortController.abort(new DOMException('client disconnected', 'AbortError'));
           throw scope.signal.reason ?? new DOMException('client disconnected', 'AbortError');
@@ -316,11 +308,13 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         response: INBOUND_HTTP_RESPONSE,
         stages: [defineTerminal({
           name: 'test:ok',
-          response: inboundHttpResponseSlots(),
-          execute: async (): Promise<InboundHttpResponse> => inboundHttpResponse(
-            { status: 200, headers: [] },
-            { kind: 'text', text: 'ok' },
-          ),
+          response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+          execute: async (): Promise<InboundHttpResponse> => ({
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [] },
+              { kind: 'text', text: 'ok' },
+            ),
+          }),
         })],
       }));
 
@@ -395,16 +389,18 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:stream-abort',
-        response: inboundHttpResponseSlots(),
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(sseRawFrame('part-1'));
             yield err({ kind: 'aborted' as const });
           })());
-          return inboundHttpResponse(
-            { status: 200, headers: [['content-type', 'text/event-stream']] },
-            sseHttpBody(stream),
-          );
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [['content-type', 'text/event-stream']] },
+              { kind: 'sse', stream },
+            ),
+          };
         },
       })],
     }));
@@ -435,16 +431,18 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [defineTerminal({
         name: 'test:stream-throw',
-        response: inboundHttpResponseSlots(),
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(sseRawFrame('part-1'));
             throw new Error('broken pipe');
           })());
-          return inboundHttpResponse(
-            { status: 200, headers: [['content-type', 'text/event-stream']] },
-            sseHttpBody(stream),
-          );
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [['content-type', 'text/event-stream']] },
+              { kind: 'sse', stream },
+            ),
+          };
         },
       })],
     }));

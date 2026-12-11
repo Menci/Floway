@@ -1,4 +1,3 @@
-import { gatewayCoreResponseSlots } from '../../../common/index.ts';
 import { openaiResponsesInputError } from '../lib/encode-http.ts';
 import { lowerStandaloneToolOutputContent } from '../lib/items.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
@@ -9,6 +8,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
+  type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -28,7 +28,9 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
-  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+  },
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
     if (targetApi === 'openaiResponses' && !hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
@@ -46,7 +48,7 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
       }
       const lowered = lowerStandaloneToolOutputContent(item, index);
       if (!lowered.ok) {
-        return openaiResponsesInputError({ message: lowered.message, param: lowered.param });
+        return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
       }
       loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
     }

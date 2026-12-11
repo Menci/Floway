@@ -30,11 +30,11 @@ const KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping
 // https://github.com/anthropics/anthropic-sdk-typescript/blob/3f13f60335f8bcf91a782785f4f16e4267c999ad/src/resources/shared.ts#L247-L255
 const encodeAnthropicSseFailure = (
   error: unknown,
-  recordFrame?: (frame: ReturnType<typeof eventFrame>) => void,
+  dump: GatewayServices['dump'],
 ): SseWritableFrame => {
   const payload = internalAnthropicMessagesErrorPayload(toInternalDebugError(error));
   const event = { ...payload, error: { ...payload.error, type: 'api_error' } };
-  recordFrame?.(eventFrame(event));
+  dump?.frame(eventFrame(event));
   return sseFrame(JSON.stringify(event), 'error');
 };
 
@@ -110,11 +110,7 @@ export const encodeAnthropicMessagesHttpStage = createEncodeDualModeChatHttpStag
       const sse = anthropicMessagesProtocolFrameToSSEFrame(frame);
       return sse === null ? [] : [sse];
     },
-    onStreamError: (streamError, producer) => [
-      encodeAnthropicSseFailure(streamError, frame => producer.services.dump?.frame(frame)),
-    ],
-    onPanic: (panic, producer) => [
-      encodeAnthropicSseFailure(panic, frame => producer.services.dump?.frame(frame)),
-    ],
+    onStreamError: (streamError, producer) => [encodeAnthropicSseFailure(streamError, producer.services.dump)],
+    onPanic: (panic, producer) => [encodeAnthropicSseFailure(panic, producer.services.dump)],
   }),
 });

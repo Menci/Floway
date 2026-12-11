@@ -678,7 +678,7 @@ export const rewriteCustomToolShimPayload = (
     if (error instanceof CustomToolInputError) {
       return {
         kind: 'error' as const,
-        outcome: openaiResponsesInputError({ message: error.message, param: error.param }),
+        error: openaiResponsesInputError({ message: error.message, param: error.param }),
       };
     }
     throw error;

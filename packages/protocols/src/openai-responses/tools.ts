@@ -53,3 +53,17 @@ export const mapOpenAIResponsesTools = (
     ...(Array.isArray(payload.tools) ? { tools: mapTools(payload.tools) } : {}),
   };
 };
+
+// OpenAI Responses removed the former minLength on namespace tool descriptions
+// and now permits an empty string. Upstreams that still enforce the older
+// schema constraint call this helper to supply a deterministic description.
+// https://github.com/openai/openai-openapi/commit/466c74a42f51c02f1927bc666815251dc53845dc
+const fillEmptyNamespaceDescription = (tool: OpenAIResponsesTool): OpenAIResponsesTool =>
+  tool.type === 'namespace' && tool.description === ''
+    ? { ...tool, description: `Tools in the ${tool.name} namespace.` }
+    : tool;
+
+export const fillEmptyNamespaceDescriptions = (
+  payload: CanonicalOpenAIResponsesPayload,
+): CanonicalOpenAIResponsesPayload =>
+  mapOpenAIResponsesTools(payload, fillEmptyNamespaceDescription);

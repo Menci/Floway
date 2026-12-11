@@ -84,7 +84,7 @@ export type PickSpec<T, Spec extends KeySpec<T>> = Simplify<
   & { [K in OptionalSpecKeys<T, Spec>]?: T[K] }
 >;
 
-export type SlotValue<Slot> =
+type SlotValue<Slot> =
   Slot extends RequiredSlot<infer T>
     ? T
     : Slot extends OptionalSlot<infer T>

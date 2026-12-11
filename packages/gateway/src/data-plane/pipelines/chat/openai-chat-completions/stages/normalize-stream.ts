@@ -47,8 +47,8 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const wrapped = transformStream(scope, value, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
+    const { head, body } = res.response.value;
+    const wrapped = transformStream(scope, body, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {

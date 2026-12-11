@@ -9,7 +9,6 @@ import {
   createRecordMeteringStage,
   createResolveCandidatesStage,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreResponseSlots,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -44,6 +43,7 @@ import { compile, compose, defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import {
   protocolOpSpaces,
+  type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -63,7 +63,9 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
       payload: required<AnthropicMessagesPayloadEx>(),
     },
   },
-  shortCircuit: gatewayCoreResponseSlots<'anthropicMessagesCountTokens'>(),
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'anthropicMessagesCountTokens'>>(),
+  },
   execute: async (req, scope) => {
     const targetApi = anthropicMessagesCountTokensTargetPicker.pick(req.model.endpoints);
     if (!shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
@@ -71,7 +73,7 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
     }
     const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload);
     if (prepared.type === 'invalid-request') {
-      return buildWebSearchInvalidRequestError(prepared.message);
+      return { response: buildWebSearchInvalidRequestError(prepared.message) };
     }
     return await scope.next(
       prepared.payload === req.payload

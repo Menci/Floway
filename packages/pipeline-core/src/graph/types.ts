@@ -20,6 +20,9 @@ import type {
 type UnionToIntersection<U> = (U extends any ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type DistributivePick<T, K extends PropertyKey> = [K] extends [never]
+  ? EmptyRecord
+  : T extends unknown ? Pick<T, K & keyof T> : never;
 type KeysOf<T> = T extends unknown ? keyof T & string : never;
 type DistributiveKeySlice<T> = T extends unknown ? KeySlice<T> : never;
 
@@ -42,7 +45,7 @@ export interface BranchEdgeDecl {
   };
 }
 
-export type EdgeSpec<Edge, Dir extends 'request' | 'response', Field extends 'needs' | 'provides'> =
+type EdgeSpec<Edge, Dir extends 'request' | 'response', Field extends 'needs' | 'provides'> =
   Edge extends Record<Dir, Record<Field, infer S>> ? S : EmptyRecord;
 
 export type EdgeConsumes<Edge, Dir extends 'request' | 'response'> =
@@ -79,7 +82,9 @@ type PassthroughTargetOut<Edge, TOut> = DistributiveOmit<TOut, EdgeGuaranteedRes
 // consumed-without-reprovide key is required by `TIn`; evaluates to `never` at
 // the outer target slot (outside contravariant `Pipeline<in Req>`) otherwise.
 type ValidTargetForEdge<Edge, TIn, Target> =
-  TypedKeySlice<EdgeSpec<Edge, 'request', 'provides'>> extends KeySlice<Pick<TIn, keyof EdgeSpec<Edge, 'request', 'provides'> & keyof TIn>>
+  TypedKeySlice<EdgeSpec<Edge, 'request', 'provides'>> extends UnionToIntersection<
+    DistributiveKeySlice<DistributivePick<TIn, keyof EdgeSpec<Edge, 'request', 'provides'>>>
+  >
     ? (Exclude<EdgeConsumes<Edge, 'request'>[number], RequiredTypedKeys<EdgeSpec<Edge, 'request', 'provides'>> & string> & RequiredKeysOf<TIn> extends never
         ? Target
         : never)
@@ -113,11 +118,11 @@ export interface StaticBranch<
     },
   >(
     targets: Targets & {
-      readonly [K in keyof Edges]: ValidTargetForEdge<
+      readonly [K in keyof Edges]: NoInfer<ValidTargetForEdge<
         Edges[K],
-        NoInfer<TargetInOf<Targets[K]>>,
+        TargetInOf<Targets[K]>,
         PipelineTarget<any, PickTypedSpec<EdgeSpec<Edges[K], 'response', 'needs'>>, any>
-      >;
+      >>;
     },
   ) => Tail<
     OwnReqRead & UnionToIntersection<{ [K in keyof Edges]: EdgeTargetReqRead<Edges[K], TargetInOf<Targets[K]>> }[keyof Edges]>,
@@ -143,7 +148,7 @@ export interface DynamicBranch<
     TS = unknown,
   >(
     targets: Readonly<Record<string, PipelineTarget<TIn, TOut, TS>>>
-      & Readonly<Record<string, ValidTargetForEdge<Edge, NoInfer<TIn>, PipelineTarget<TIn, TOut, TS>>>>,
+      & Readonly<Record<string, NoInfer<ValidTargetForEdge<Edge, TIn, PipelineTarget<TIn, TOut, TS>>>>>,
   ) => Tail<
     OwnReqRead & EdgeTargetReqRead<Edge, TIn>,
     OwnReqKeys | EdgeTargetReqKeys<Edge, TIn>,
@@ -180,9 +185,9 @@ export type SpaceTail<Req, Res, S> = Tail<
 export type SpaceComposeTail<Req, Res, S, Candidate> =
   [Candidate] extends [Pipeline<infer SubReq, infer SubRes, any>]
     ? (Exclude<RequiredKeysOf<SubReq>, keyof Req & string> extends never
-        ? (Exclude<keyof SubRes & string, keyof Res & string> extends never
+        ? (Exclude<KeysOf<SubRes>, keyof Res & string> extends never
             ? ([KeySlice<Req>] extends [KeySlice<SubReq>]
-                ? ([KeySlice<SubRes>] extends [KeySlice<Res>]
+                ? ([DistributiveKeySlice<SubRes>] extends [KeySlice<Res>]
                     ? Pipeline<never, unknown, S>
                     : never)
                 : never)

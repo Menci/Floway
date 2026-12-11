@@ -1,7 +1,6 @@
 import {
   createWebSocketSessionStage,
   webSocketMessageText,
-  type GatewayWebSocketServices,
 } from '../../../../common/index.ts';
 import {
   createOpenAIResponsesResponseId,
@@ -19,8 +18,10 @@ import {
 } from '../lib/protocol.ts';
 import {
   emitWsError,
-  runOpenAIResponsesWebSocketTurn,
   type ActiveOpenAIResponsesTurnState,
+} from '../lib/stream.ts';
+import {
+  runOpenAIResponsesWebSocketTurn,
   type OpenAIResponsesWebSocketTurnPipeline,
 } from '../lib/turn.ts';
 
@@ -29,7 +30,7 @@ import {
 // and target routing stay shared with HTTP in `../../lib/` and `turnPipeline`.
 export const createOpenAIResponsesWebSocketSessionStage = (
   turnPipeline: OpenAIResponsesWebSocketTurnPipeline,
-) => createWebSocketSessionStage<GatewayWebSocketServices>({
+) => createWebSocketSessionStage({
   name: 'gateway:openai-responses-websocket:session',
   headers: [[OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]],
   createSession: ctx => {

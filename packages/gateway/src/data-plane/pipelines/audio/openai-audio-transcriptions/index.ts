@@ -1,7 +1,6 @@
 import { openaiAudioTranscriptionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAIAudioTranscriptionsHttpStage } from './stages/encode-http.ts';
 import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
-import { isOpenAIErrorPayload } from '../../../shared/openai-errors.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -15,6 +14,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
+import { openaiErrorPayloadMessage } from '@floway-dev/protocols/common';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const SOURCE_API = '/audio/transcriptions';
@@ -39,7 +39,7 @@ export const createOpenAIAudioTranscriptionsEntry = () => ({
       runFailoverStage,
       createRecordMeteringStage('openaiAudioTranscriptions', {
         operation: 'audio_transcription',
-        isInBandError: item => isOpenAIErrorPayload(item.event),
+        isInBandError: item => openaiErrorPayloadMessage(item.event) !== null,
         usage: openaiAudioTranscriptionsUsageOptions,
       }),
       createDispatchUpstreamStage('openaiAudioTranscriptions', {

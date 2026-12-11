@@ -1,11 +1,12 @@
-import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
+import type { Err } from '@floway-dev/pipeline';
+import type { AnthropicErrorBodyEx } from '@floway-dev/protocols/anthropic-messages';
 import {
-  protocolErrorResponse,
-  type OperationErrorResponse,
+  protocolError,
+  type OperationError,
 } from '@floway-dev/upstream';
 
-export const claudeCodeSynthetic503 = (message: string): OperationErrorResponse<AnthropicErrorBody> =>
-  protocolErrorResponse(503, {
+export const claudeCodeSynthetic503 = (message: string): Err<OperationError<AnthropicErrorBodyEx>> =>
+  protocolError(503, {
     type: 'error',
     error: { type: 'claude_code_upstream_unavailable', message },
   });
@@ -14,9 +15,9 @@ export const claudeCodeSynthetic429 = (
   message: string,
   retryAtIso: string,
   now: Date,
-): OperationErrorResponse<AnthropicErrorBody> => {
+): Err<OperationError<AnthropicErrorBodyEx>> => {
   const retryAfterSeconds = Math.max(0, Math.ceil((new Date(retryAtIso).getTime() - now.getTime()) / 1000));
-  return protocolErrorResponse(
+  return protocolError(
     429,
     {
       type: 'error',

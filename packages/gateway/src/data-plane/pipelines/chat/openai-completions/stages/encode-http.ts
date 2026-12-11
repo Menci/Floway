@@ -2,6 +2,7 @@ import {
   createEncodeStreamOrScalarHttpStage,
   encodeOpenAISseFailure,
   jsonScalarEncoder,
+  wrapNonJsonApiError,
 } from '../../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
 import {
@@ -19,12 +20,7 @@ const DONE_FRAME = sseFrame('[DONE]');
 export const encodeOpenAICompletionsHttpStage = createEncodeStreamOrScalarHttpStage('openaiCompletions', {
   name: 'gateway:openai-completions:encode-http',
   needs: { includeUsage: required<boolean>() },
-  wrapNonJson: (text, status) => ({
-    error: {
-      message: text.trim() || `Upstream returned HTTP ${status}.`,
-      type: 'api_error',
-    },
-  }),
+  wrapNonJson: wrapNonJsonApiError,
   encodeScalar: jsonScalarEncoder,
   createSseHandlers: ({ includeUsage }) => {
     let sawErrorEvent = false;

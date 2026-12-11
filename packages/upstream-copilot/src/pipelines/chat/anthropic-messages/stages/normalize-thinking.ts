@@ -46,8 +46,8 @@ export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
     });
     if (!shouldExposeOmitted || !res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const filtered = transformStream(scope, value, reader => (async function* () {
+    const { head, body } = res.response.value;
+    const filtered = transformStream(scope, body, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {

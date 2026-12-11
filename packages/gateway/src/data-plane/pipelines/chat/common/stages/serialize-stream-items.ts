@@ -21,7 +21,6 @@ export const createSerializeStreamItemsStage = <
   serialize: <S>(
     scope: StageScope<S>,
     source: ProtocolResponse<Op>,
-    enabled: boolean,
   ) => ProtocolResponse<Op>,
 ) =>
   defineStep({
@@ -47,8 +46,8 @@ export const createSerializeStreamItemsStage = <
       if (!shouldSerializeStreamItems(req.model.enabledFlags, op, userAgent)) {
         return res;
       }
-      const { head, value } = res.response.value;
-      const serialized = serialize(scope, value, true);
+      const { head, body } = res.response.value;
+      const serialized = serialize(scope, body);
       return {
         ...res,
         response: operationOk(head, serialized),

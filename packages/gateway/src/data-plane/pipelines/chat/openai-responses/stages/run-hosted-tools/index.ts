@@ -4,7 +4,6 @@ import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
 import {
-  gatewayCoreResponseSlots,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
   type GatewayServices,
@@ -26,20 +25,21 @@ import {
   service,
   transformStream,
   type CompiledPipeline,
+  type Err,
   type HttpHeaders,
   type Result,
   type Scope,
   type StageScope,
   type StreamReader,
 } from '@floway-dev/pipeline';
-import { isJsonObject, type OpenAIErrorBody } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
   isOpenAIResponsesTerminalEvent,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesErrorBody,
+  type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesErrorEx,
   type OpenAIResponsesErrorPayload,
   type OpenAIResponsesFunctionCallOutputItem,
@@ -56,8 +56,8 @@ import type { SidecarCodec } from '@floway-dev/translate';
 import {
   operationOk,
   type OperationError,
-  type OperationErrorResponse,
   type OperationStreamError,
+  type ProtocolOperationResult,
   type UpstreamModel,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -1038,7 +1038,7 @@ const consumeTurnStreaming = async function* (args: {
 };
 
 const errorEventFromOperationError = (
-  error: Exclude<OperationError<OpenAIResponsesErrorBody>, { readonly kind: 'aborted' }>,
+  error: Exclude<OperationError<OpenAIResponsesErrorBodyEx>, { readonly kind: 'aborted' }>,
 ): Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> => {
   if (error.kind === 'transport') {
     throw error.error;
@@ -1181,7 +1181,7 @@ async function* materializeServerToolItems(
 
 type PreparedHostedToolsRequest =
   | { readonly kind: 'inactive' }
-  | { readonly kind: 'error'; readonly outcome: OperationErrorResponse<OpenAIErrorBody> }
+  | { readonly kind: 'error'; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> }
   | {
     readonly kind: 'active';
     readonly active: readonly ActiveHostedTool[];
@@ -1211,7 +1211,7 @@ export const prepareHostedToolsRequest = async (
     if (prepared.type === 'invalid-request') {
       return {
         kind: 'error',
-        outcome: openaiResponsesInputError({
+        error: openaiResponsesInputError({
           message: prepared.message,
           param: prepared.param,
           code: prepared.code === undefined ? 'invalid_request_error' : prepared.code,
@@ -1321,15 +1321,17 @@ export const createRunOpenAIResponsesHostedToolsStage = () => {
       },
     },
     response: {
-      needs: gatewayCoreResponseSlots<'openaiResponses'>(),
-      provides: gatewayCoreResponseSlots<'openaiResponses'>(),
+      needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+      provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
     },
-    shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
+    shortCircuit: {
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
+    },
     execute: async (req, scope) => {
       const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
       if (prepared.kind === 'inactive') return await scope.next(req);
       if (prepared.kind === 'error') {
-        return prepared.outcome;
+        return { response: prepared.error };
       }
 
       const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
@@ -1347,7 +1349,7 @@ export const createRunOpenAIResponsesHostedToolsStage = () => {
       const firstRes = await scope.next(turn1Req);
       if (!firstRes.response.ok) return firstRes;
 
-      const { head: firstHead, value: firstStream } = firstRes.response.value;
+      const { head: firstHead, body: firstStream } = firstRes.response.value;
       const demoteForcedServerToolChoiceAfterFirstTurn = isForcedServerToolChoice(
         turn1Payload.tool_choice,
         dispatchers,
@@ -1596,7 +1598,7 @@ export const createRunOpenAIResponsesHostedToolsStage = () => {
                 return;
               }
 
-              const nextReader = producer.open(nextRes.response.value.value);
+              const nextReader = producer.open(nextRes.response.value.body);
               activeReaders.add(nextReader);
               currentReader = nextReader;
             }

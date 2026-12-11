@@ -1,5 +1,3 @@
-import type { OpenAIErrorBody } from '../common/error.ts';
-
 // Official Cohere v1/v2 API error envelope (`BadRequest`, `InternalServerError`,
 // `ServiceUnavailableErrorBody`).
 // https://github.com/cohere-ai/cohere-developer-experience/blob/22f1c6a53104c3c941605bcf8b6bbd546b3056ec/cohere-openapi.yaml
@@ -49,5 +47,4 @@ export interface VoyageErrorBodyEx extends VoyageErrorBody {
 export type RerankErrorBody =
   | CohereErrorBodyEx
   | JinaErrorBodyEx
-  | VoyageErrorBodyEx
-  | OpenAIErrorBody;
+  | VoyageErrorBodyEx;

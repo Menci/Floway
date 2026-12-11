@@ -20,6 +20,7 @@ import {
 import {
   operationOk,
   PROTOCOL_OPS,
+  type HttpResponseHead,
   type OperationStreamError,
   type ProtocolOp,
   type ProtocolOperationResult,
@@ -87,7 +88,7 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
 
       if (!response.ok) {
         const errorHead = response.error.kind === 'aborted' ? null : (response.error.head ?? null);
-        const context: MeteringUsageContext<Op> = {
+        const context: MeteringUsageContext<Op, HttpResponseHead | null> = {
           upstream: req.upstream,
           model: req.model,
           identity: telemetryIdentity(req.upstream, req.model),
@@ -106,7 +107,7 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         return rest;
       }
 
-      const { head, value } = response.value;
+      const { head, body } = response.value;
       const context: MeteringUsageContext<Op> = {
         upstream: req.upstream,
         model: req.model,
@@ -115,14 +116,14 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         head,
       };
 
-      if (!isStream(value)) {
+      if (!isStream(body)) {
         // Runs synchronously so fail-loud validation errors (such as
         // `foldsExclusiveCacheTokens` RangeError) propagate as stage panics.
         const extractFromResult = usageOptions?.extractFromResult as
           | ((result: ProtocolScalarResponse<Op>, ctx: MeteringUsageContext<Op>) => readonly UsageEntry[])
           | undefined;
         const entries = extractFromResult !== undefined
-          ? extractFromResult(value as ProtocolScalarResponse<Op>, context)
+          ? extractFromResult(body as ProtocolScalarResponse<Op>, context)
           : [];
         recordScalarMetering(scope, {
           telemetry,
@@ -133,7 +134,7 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         return rest;
       }
 
-      const stream = value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
+      const stream = body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
       const isFirstOutputToken = options.isFirstOutputToken as
         | ((event: ProtocolStreamEvent<Op>) => boolean)
         | undefined;

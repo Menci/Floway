@@ -107,7 +107,7 @@ export const normalizeOpenAIChatUsageObject = (
   return next ?? usage;
 };
 
-export const billableUsageFromOpenAIChatCompletionsUsage = (
+const billableUsageFromOpenAIChatCompletionsUsage = (
   usage: OpenAIChatCompletionsUsage,
   serviceTier: string | null | undefined,
 ): BillableUsage => {
@@ -131,7 +131,7 @@ export const billableUsageFromOpenAIChatCompletionsUsage = (
   };
 };
 
-export const billableUsageFromOpenAIChatCompletionsEvent = (
+const billableUsageFromOpenAIChatCompletionsEvent = (
   event: OpenAIChatCompletionsStreamEventEx,
 ): BillableUsage | null => {
   if (isOpenAIChatCompletionsErrorEvent(event)) return null;

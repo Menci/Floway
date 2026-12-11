@@ -8,7 +8,7 @@ import {
   resolveOAuthAccessToken,
   type OAuthAccountState,
 } from '../src/oauth.ts';
-import { rawErrorResponse } from '../src/pipeline/error.ts';
+import { rawError } from '../src/pipeline/error.ts';
 import { isFailoverTransportError } from '@floway-dev/http';
 import { getHeader } from '@floway-dev/pipeline';
 
@@ -404,7 +404,7 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
     expect(isFailoverTransportError(new AggregateError([error]))).toBe(true);
   });
 
-  test('preserves OAuth /token 429, Retry-After, and buffered body for rawErrorResponse mapping', () => {
+  test('preserves OAuth /token 429, Retry-After, and buffered body for rawError mapping', () => {
     const jsonBody = { kind: 'json' as const, value: { error: 'rate_limit_exceeded' } };
     const rateLimitError = new OAuthTokenRateLimitError({
       status: 429,
@@ -421,11 +421,11 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
     expect(getHeader(rateLimitError.headers, 'content-type')).toBe('application/json');
     expect(getHeader(rateLimitError.headers, 'retry-after')).toBe('45');
 
-    const outcome = rawErrorResponse(
+    const outcome = rawError(
       { status: rateLimitError.status, headers: rateLimitError.headers },
       rateLimitError.body,
     );
-    expect(outcome.response).toEqual({
+    expect(outcome).toEqual({
       ok: false,
       error: {
         kind: 'raw',
@@ -433,10 +433,10 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
         body: jsonBody,
       },
     });
-    expect(outcome.response.error.kind).toBe('raw');
-    if (outcome.response.error.kind === 'raw') {
-      expect(getHeader(outcome.response.error.head.headers, 'content-type')).toBe('application/json');
-      expect(getHeader(outcome.response.error.head.headers, 'retry-after')).toBe('45');
+    expect(outcome.error.kind).toBe('raw');
+    if (outcome.error.kind === 'raw') {
+      expect(getHeader(outcome.error.head.headers, 'content-type')).toBe('application/json');
+      expect(getHeader(outcome.error.head.headers, 'retry-after')).toBe('45');
     }
 
     const textBody = { kind: 'text' as const, text: 'slow down' };
@@ -451,11 +451,11 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
     expect(directError.body).toEqual(textBody);
     expect(getHeader(directError.headers, 'retry-after')).toBe('12');
 
-    const direct = rawErrorResponse(
+    const direct = rawError(
       { status: directError.status, headers: directError.headers },
       directError.body,
     );
-    expect(direct.response).toEqual({
+    expect(direct).toEqual({
       ok: false,
       error: {
         kind: 'raw',
@@ -463,9 +463,9 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
         body: textBody,
       },
     });
-    expect(direct.response.error.kind).toBe('raw');
-    if (direct.response.error.kind === 'raw') {
-      expect(getHeader(direct.response.error.head.headers, 'retry-after')).toBe('12');
+    expect(direct.error.kind).toBe('raw');
+    if (direct.error.kind === 'raw') {
+      expect(getHeader(direct.error.head.headers, 'retry-after')).toBe('12');
     }
 
     const defaultError = new OAuthTokenRateLimitError({ message: 'Rate limited default' });
@@ -474,11 +474,11 @@ describe('resolveOAuthAccessToken and OAuthTokenRateLimitError', () => {
     expect(defaultError.headers).toEqual([]);
     expect(defaultError.body).toEqual({ kind: 'none' });
 
-    const defaults = rawErrorResponse(
+    const defaults = rawError(
       { status: defaultError.status, headers: defaultError.headers },
       defaultError.body,
     );
-    expect(defaults.response).toEqual({
+    expect(defaults).toEqual({
       ok: false,
       error: {
         kind: 'raw',

@@ -30,6 +30,7 @@ import {
 import {
   affinityCodecFor,
   CHAT_TARGET_REQUEST,
+  chatStreamSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
   isOpenAIChatCompletionsFirstOutputToken,
@@ -64,10 +65,10 @@ export const createOpenAIChatCompletionsTarget = () =>
     ],
   });
 
-export const buildOpenAIChatCompletionsEntries = (targets: ChatTargetPipelines) => ({
-  generate: compile(compose({
+export const buildOpenAIChatCompletionsEntry = (targets: ChatTargetPipelines) => ({
+  entry: compile(compose({
     name: 'gateway:openai-chat-completions',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, openaiStreamUsageSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions, chatStreamSpace, openaiStreamUsageSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

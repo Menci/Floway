@@ -7,16 +7,15 @@ import {
   shimOpenAIResponsesCompactCollaborationStage,
   shimOpenAIResponsesCompactCustomToolStage,
   shimOpenAIResponsesCompactInputStage,
+  stripOpenAIResponsesCompactRequestFlagsStage,
 } from './compact/stages/shim-native.ts';
 import { stampOpenAIResponsesCompactAffinityEgressStage } from './compact/stages/stamp-affinity-egress.ts';
-import { stripOpenAIResponsesCompactRequestFlagsStage } from './compact/stages/strip-request-flags.ts';
 import {
   projectOpenAIResponsesAffinityIngress,
   unwrapOpenAIResponsesAffinity,
 } from './lib/affinity.ts';
 import {
   openaiResponsesMissingModelError,
-  openaiResponsesPanicResponse,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesUnsupportedModelError,
   wrapNonJsonOpenAIResponsesError,
@@ -55,6 +54,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   INBOUND_WS_REQUEST,
   INBOUND_WS_RESPONSE,
+  openaiPanicResponse,
   openaiUnsupportedUpstreamError,
   requestOnlyUsageEntry,
   runFailoverStage,
@@ -63,6 +63,7 @@ import {
 import {
   affinityCodecFor,
   CHAT_TARGET_REQUEST,
+  chatStreamSpace,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
@@ -179,8 +180,7 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
     }),
     createUnwrapAffinityStage('openaiResponses', {
       ...(namePrefix !== undefined ? { name: `${namePrefix}:unwrap-affinity` } : {}),
-      unwrap: async (payload, scope) =>
-        await unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
+      unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
       routingUnavailableError: openaiResponsesRoutingUnavailableError,
     }),
     runFailoverStage,
@@ -224,53 +224,58 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
   }));
 
   return {
-    generate: compile(compose({
-      name: 'gateway:openai-responses',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
-      request: INBOUND_HTTP_REQUEST,
-      response: INBOUND_HTTP_RESPONSE,
-      stages: [
-        parseOpenAIResponsesHttpStage,
-        encodeOpenAIResponsesHttpStage,
-        manageOpenAIResponsesHttpSessionStage,
-        ...routingStages(),
-        dispatchTail,
-      ],
-    })),
-    compact: compile(compose({
-      name: 'gateway:openai-responses-compact',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
-      request: INBOUND_HTTP_REQUEST,
-      response: INBOUND_HTTP_RESPONSE,
-      stages: [
-        parseOpenAIResponsesCompactHttpStage,
-        createEncodeJsonHttpStage({
-          name: 'gateway:openai-responses-compact:encode-http',
-          wrapNonJson: wrapNonJsonOpenAIResponsesError,
-        }),
-        manageOpenAIResponsesCompactSessionStage,
-        createResolveCandidatesStage({
-          kind: 'chat',
-          supports: candidate => openaiResponsesTargetPicker.canServe(candidate.model.endpoints),
-          missingModelError: openaiResponsesMissingModelError,
-          unsupportedModelError: openaiResponsesUnsupportedModelError,
-        }),
-        createUnwrapAffinityStage('openaiResponsesCompact', {
-          unwrap: async (payload, scope) =>
-            await unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
-          routingUnavailableError: openaiResponsesRoutingUnavailableError,
-        }),
-        runFailoverStage,
-        createProjectAffinityIngressStage('openaiResponsesCompact', {
-          project: projectOpenAIResponsesAffinityIngress,
-        }),
-        stampOpenAIResponsesCompactAffinityEgressStage,
-        routeOpenAIResponsesCompactTargetStage.to({
-          native: createOpenAIResponsesCompactTarget(),
-          generate: dispatchTail,
-        }),
-      ],
-    })),
+    generate: {
+      entry: compile(compose({
+        name: 'gateway:openai-responses',
+        spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatStreamSpace],
+        request: INBOUND_HTTP_REQUEST,
+        response: INBOUND_HTTP_RESPONSE,
+        stages: [
+          parseOpenAIResponsesHttpStage,
+          encodeOpenAIResponsesHttpStage,
+          manageOpenAIResponsesHttpSessionStage,
+          ...routingStages(),
+          dispatchTail,
+        ],
+      })),
+      panicResponse: openaiPanicResponse,
+    },
+    compact: {
+      entry: compile(compose({
+        name: 'gateway:openai-responses-compact',
+        spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
+        request: INBOUND_HTTP_REQUEST,
+        response: INBOUND_HTTP_RESPONSE,
+        stages: [
+          parseOpenAIResponsesCompactHttpStage,
+          createEncodeJsonHttpStage({
+            name: 'gateway:openai-responses-compact:encode-http',
+            wrapNonJson: wrapNonJsonOpenAIResponsesError,
+          }),
+          manageOpenAIResponsesCompactSessionStage,
+          createResolveCandidatesStage({
+            kind: 'chat',
+            supports: candidate => openaiResponsesTargetPicker.canServe(candidate.model.endpoints),
+            missingModelError: openaiResponsesMissingModelError,
+            unsupportedModelError: openaiResponsesUnsupportedModelError,
+          }),
+          createUnwrapAffinityStage('openaiResponsesCompact', {
+            unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services)),
+            routingUnavailableError: openaiResponsesRoutingUnavailableError,
+          }),
+          runFailoverStage,
+          createProjectAffinityIngressStage('openaiResponsesCompact', {
+            project: projectOpenAIResponsesAffinityIngress,
+          }),
+          stampOpenAIResponsesCompactAffinityEgressStage,
+          routeOpenAIResponsesCompactTargetStage.to({
+            native: createOpenAIResponsesCompactTarget(),
+            generate: dispatchTail,
+          }),
+        ],
+      })),
+      panicResponse: openaiPanicResponse,
+    },
     webSocket: compile(compose({
       name: 'gateway:openai-responses-websocket',
       spaces: [gatewayWebSocketSpace],
@@ -278,6 +283,5 @@ export const buildOpenAIResponsesEntries = (targets: ChatTargetPipelines) => {
       response: INBOUND_WS_RESPONSE,
       stages: [createOpenAIResponsesWebSocketSessionStage(webSocketTurn)],
     })),
-    panicResponse: openaiResponsesPanicResponse,
   };
 };

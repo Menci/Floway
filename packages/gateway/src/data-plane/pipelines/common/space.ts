@@ -21,7 +21,6 @@ import type {
   HttpResponseHead,
   OperationResponse,
   ProtocolOp,
-  ProtocolOperationResult,
   ProtocolOpMap,
   UpstreamModel,
   UpstreamSnapshot,
@@ -90,7 +89,6 @@ export interface InboundWebSocketResponse {
 }
 
 export interface GatewayRequest extends InboundHttpRequest {
-  stream: boolean;
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
   upstream: UpstreamSnapshot;
@@ -98,7 +96,7 @@ export interface GatewayRequest extends InboundHttpRequest {
   aliasRules: AliasRules;
 }
 
-export interface GatewayResponse extends InboundHttpResponse {
+interface GatewayResponse extends InboundHttpResponse {
   'outbound.http.dialStartedAt': number;
   upstreamTranslation: UpstreamTranslationMeta;
 }
@@ -111,8 +109,8 @@ export type GatewayCoreOutput<Op extends ProtocolOp> =
   Pick<OperationResponse<Op>, 'response'>;
 
 // Unified gateway infrastructure vocabulary: inbound HTTP boundaries,
-// streaming delivery intent, candidate routing, failover attempt state,
-// outbound dial timing, translation metadata, and `GatewayServices`.
+// candidate routing, failover attempt state, outbound dial timing, translation
+// metadata, and `GatewayServices`.
 // Key presence for each pipeline (HTTP entry, sub-request, shared target) is
 // governed by `compose({ request, response })` and verified by `compile()`.
 // Additional Space tokens composed alongside `gatewaySpace` and
@@ -149,11 +147,6 @@ export const INBOUND_WS_RESPONSE = {
   'inbound.ws.response': required,
 } as const;
 
-export const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
-  'inbound.http.headers': required,
-  payload: required,
-} as const;
-
 export const GATEWAY_CORE_REQUEST = {
   'inbound.http.headers': required,
   modelId: required,
@@ -163,7 +156,3 @@ export const GATEWAY_CORE_REQUEST = {
 export const GATEWAY_CORE_RESPONSE = {
   response: required,
 } as const;
-
-export const gatewayCoreResponseSlots = <Op extends ProtocolOp>() => ({
-  response: required<ProtocolOperationResult<Op>>(),
-});

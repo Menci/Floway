@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
+import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-response.ts';
 
 const textDecoder = new TextDecoder();
 

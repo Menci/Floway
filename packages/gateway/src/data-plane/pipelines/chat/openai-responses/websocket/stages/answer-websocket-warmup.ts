@@ -1,10 +1,9 @@
 import {
-  gatewayCoreResponseSlots,
+  emitUsageEntries,
   requestOnlyUsageEntry,
   telemetryIdentity,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import { emitUsageEntries } from '../../../../common/lib/metering.ts';
 import {
   createStream,
   defineStep,
@@ -22,6 +21,7 @@ import {
 import {
   operationOk,
   type OperationStreamError,
+  type ProtocolOperationResult,
   type UpstreamModel,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -41,7 +41,9 @@ export const answerOpenAIResponsesWebSocketWarmupStage = defineStep({
       payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
-  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+  },
   execute: async (req, scope) => {
     if (req.payload.generate !== false) return await scope.next(req);
 

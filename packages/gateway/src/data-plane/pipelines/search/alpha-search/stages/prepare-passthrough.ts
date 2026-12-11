@@ -1,9 +1,12 @@
-import type { GatewayModelCandidate } from '../../../../upstreams/resolution.ts';
-import type { GatewayServices } from '../../../common/index.ts';
+import type { WebSearchConfig } from '../../../../tools/web-search/types.ts';
 import {
-  resolvePassthroughCandidates,
-  searchModelNotFoundError,
-} from '../lib/passthrough.ts';
+  enumerateModelCandidates,
+  type GatewayModelCandidate,
+} from '../../../../upstreams/resolution.ts';
+import {
+  localApiError,
+  type GatewayServices,
+} from '../../../common/index.ts';
 import {
   defineStep,
   filterHeaders,
@@ -13,6 +16,26 @@ import {
 } from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import type { ProtocolOperationResult } from '@floway-dev/upstream';
+
+const resolvePassthroughCandidates = async (
+  config: WebSearchConfig['passthroughOpenAiSearch'],
+  services: GatewayServices,
+): Promise<readonly GatewayModelCandidate[]> => {
+  if (!config.enabled) return [];
+  const allowedUpstreamIds = services.auth.upstreamIds;
+  if (allowedUpstreamIds !== null && !allowedUpstreamIds.includes(config.upstreamId)) {
+    return [];
+  }
+  const { candidates } = await enumerateModelCandidates({
+    subject: services.auth.user,
+    upstreamIds: [config.upstreamId],
+    randomizeUpstreams: false,
+    model: config.model,
+    kind: 'chat',
+    repo: services.gatewayRepo,
+  });
+  return candidates.filter(candidate => candidate.upstream.id === config.upstreamId);
+};
 
 // Shared passthrough preparation for both the HTTP passthrough branch and the
 // hosted web-search sub-request entry: resolves the private passthrough model,
@@ -42,7 +65,9 @@ export const prepareAlphaSearchPassthroughStage = defineStep({
     );
     if (candidates.length === 0) {
       scope.services.dump?.error('gateway');
-      return searchModelNotFoundError();
+      // The configured passthrough model is private; missing models, disabled
+      // passthrough, and missing caller grants share the same 404 response.
+      return { response: localApiError(404, 'Search model not found.') };
     }
 
     const forwardedHeaders = filterHeaders(

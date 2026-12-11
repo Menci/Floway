@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { createOpenAICompletionsEntries } from '../../../../../src/data-plane/pipelines/chat/openai-completions/index.ts';
-import type {
-  GatewayServices,
-  InboundHttpRequest,
-  InboundHttpResponse,
+import { createOpenAICompletionsEntry } from '../../../../../src/data-plane/pipelines/chat/openai-completions/index.ts';
+import {
+  serializeBufferedHttpResponseBody,
+  type GatewayServices,
+  type InboundHttpRequest,
+  type InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
-import { serializeBufferedHttpResponseBody } from '../../../../../src/data-plane/pipelines/common/lib/http-body.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import type { InMemoryRepo } from '../../../../repo/memory.ts';
@@ -130,7 +130,7 @@ const makeCompletionsRegistration = (
 });
 
 const runHttpEntry = async (
-  entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
+  route: { readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices> },
   services: GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
@@ -144,7 +144,7 @@ const runHttpEntry = async (
     waitUntil: p => { bg.push(p); },
     ...(options.logs !== undefined ? { onLog: logEntry => { options.logs!.push(logEntry); } } : {}),
   });
-  const call = host.run(entry, {
+  const call = host.run(route.entry, {
     'inbound.http.url': 'http://localhost/v1/completions',
     'inbound.http.method': 'POST',
     'inbound.http.headers': request.headers ?? [['content-type', 'application/json']],
@@ -193,24 +193,24 @@ describe('chat/openai-completions flat pipeline', () => {
       }),
     }));
 
-    const entries = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntries());
+    const route = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntry());
 
-    const invalidJson = await runHttpEntry(entries.generate, env.services, {
+    const invalidJson = await runHttpEntry(route, env.services, {
       body: { kind: 'text', text: 'not-json' },
     });
     expect(invalidJson.status).toBe(400);
 
-    const missingModel = await runHttpEntry(entries.generate, env.services, {
+    const missingModel = await runHttpEntry(route, env.services, {
       body: { kind: 'json', value: { model: 'does-not-exist', prompt: 'hi' } },
     });
     expect(missingModel.status).toBe(404);
 
-    const unsupported = await runHttpEntry(entries.generate, env.services, {
+    const unsupported = await runHttpEntry(route, env.services, {
       body: { kind: 'json', value: { model: 'chat-only', prompt: 'hi' } },
     });
     expect(unsupported.status).toBe(400);
 
-    const okRes = await runHttpEntry(entries.generate, env.services, {
+    const okRes = await runHttpEntry(route, env.services, {
       body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi' } },
     });
     expect(okRes.status).toBe(200);
@@ -275,10 +275,10 @@ describe('chat/openai-completions flat pipeline', () => {
       };
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntries());
+    const route = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntry());
 
     // Client omits stream_options.include_usage -> stripped from client SSE, preserved in dump & billing.
-    const res = await runHttpEntry(entries.generate, env.services, {
+    const res = await runHttpEntry(route, env.services, {
       body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi', stream: true } },
     });
     expect(res.status).toBe(200);
@@ -312,7 +312,7 @@ describe('chat/openai-completions flat pipeline', () => {
 
     // Client opts in -> usage chunk is forwarded.
     const optedInEnv = createTestPipelineEnv({ repo: baseEnv.repo });
-    const withUsage = await runHttpEntry(entries.generate, optedInEnv.services, {
+    const withUsage = await runHttpEntry(route, optedInEnv.services, {
       body: { kind: 'json', value: { model: 'davinci-002', prompt: 'hi', stream: true, stream_options: { include_usage: true } } },
     });
     expect(withUsage.bodyText).toContain('"prompt_tokens":7');
@@ -372,17 +372,17 @@ describe('chat/openai-completions flat pipeline', () => {
       };
     });
 
-    const entries = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntries());
+    const route = withUpstreamRegistrations([registration], () => createOpenAICompletionsEntry());
 
     // Non-streaming: RangeError propagates out of computeUsage synchronously.
-    await expect(runHttpEntry(entries.generate, env.services, {
+    await expect(runHttpEntry(route, env.services, {
       body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi' } },
     })).rejects.toThrow(RangeError);
 
     // Streaming: RangeError in finish() panics stream -> caught by encode-http, logged, SSE error emitted.
     mode = 'sse-bad-flag';
     const logs: LogEntry[] = [];
-    const ssePanic = await runHttpEntry(entries.generate, env.services, {
+    const ssePanic = await runHttpEntry(route, env.services, {
       body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
     }, { logs });
     expect(ssePanic.status).toBe(200);
@@ -391,7 +391,7 @@ describe('chat/openai-completions flat pipeline', () => {
 
     // Premature EOF Err -> emits OpenAI SSE error frame without [DONE].
     mode = 'sse-incomplete';
-    const incomplete = await runHttpEntry(entries.generate, env.services, {
+    const incomplete = await runHttpEntry(route, env.services, {
       body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
     });
     expect(incomplete.bodyText).toContain('without a [DONE] sentinel');
@@ -399,13 +399,13 @@ describe('chat/openai-completions flat pipeline', () => {
 
     // Native in-band error event -> forwarded verbatim without [DONE].
     mode = 'sse-native-error';
-    const nativeErr = await runHttpEntry(entries.generate, env.services, {
+    const nativeErr = await runHttpEntry(route, env.services, {
       body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
     });
     expect(nativeErr.bodyText).toContain('"vendor_failure"');
     expect(nativeErr.bodyText).not.toContain('data: [DONE]');
 
-    const panicResp = entries.panicResponse(new Error('completions panic'))['inbound.http.response'];
+    const panicResp = route.panicResponse(new Error('completions panic'))['inbound.http.response'];
     expect(panicResp.head.status).toBe(502);
   });
 });

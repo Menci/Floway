@@ -20,7 +20,6 @@ import {
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,
-  err,
   ok,
   required,
   secret,
@@ -31,15 +30,14 @@ import {
   type Result,
   type Secret,
 } from '@floway-dev/pipeline';
-import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
+import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
-  abortedErrorResponse,
+  abortedError,
   isOAuthTokenRateLimitError,
-  rawErrorResponse,
-  transportErrorResponse,
+  rawError,
+  transportError,
   type OAuthDetach,
   type OperationError,
-  type OperationErrorResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -82,13 +80,13 @@ export const chatgptAuthenticateRequestStage = defineStep({
     },
   },
   shortCircuit: {
-    response: required<Err<OperationError<OpenAIErrorBody>>>(),
+    response: required<Err<OperationError<OpenAIErrorBodyEx>>>(),
   },
   execute: async (req, scope) => {
     const { 'chatgpt.account': activeAccount, ...nextReq } = req;
 
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return { response: abortedError(scope.signal) };
     }
 
     const { identity, account } = activeAccount;
@@ -112,12 +110,12 @@ export const chatgptAuthenticateRequestStage = defineStep({
 
     const classifyAuthError = async (
       error: unknown,
-    ): Promise<OperationErrorResponse<OpenAIErrorBody> | null> => {
+    ): Promise<Err<OperationError<OpenAIErrorBodyEx>> | null> => {
       if (scope.signal.aborted) {
-        return abortedErrorResponse(scope.signal, error);
+        return abortedError(scope.signal, error);
       }
       if (isOAuthTokenRateLimitError(error)) {
-        return rawErrorResponse(
+        return rawError(
           { status: error.status, headers: error.headers },
           error.body,
         );
@@ -130,10 +128,10 @@ export const chatgptAuthenticateRequestStage = defineStep({
         return chatgptSynthetic503(error.message);
       }
       if (isFailoverTransportError(error)) {
-        return transportErrorResponse(error);
+        return transportError(error);
       }
       if (isAbortError(error)) {
-        return abortedErrorResponse(scope.signal, error);
+        return abortedError(scope.signal, error);
       }
       return null;
     };
@@ -149,8 +147,8 @@ export const chatgptAuthenticateRequestStage = defineStep({
         { signal: scope.signal, detach, initialAccount: account },
       );
     } catch (error) {
-      const authOutcome = await classifyAuthError(error);
-      if (authOutcome !== null) return authOutcome;
+      const authError = await classifyAuthError(error);
+      if (authError !== null) return { response: authError };
       throw error;
     }
 
@@ -199,22 +197,22 @@ export const chatgptAuthenticateRequestStage = defineStep({
     if (firstErr.code === 'token_invalidated') {
       scope.cancel(firstCall);
       await persistTerminal('session_terminated', firstErr.message);
-      return chatgptSynthetic503(`ChatGPT session terminated: ${firstErr.message}`);
+      return { response: chatgptSynthetic503(`ChatGPT session terminated: ${firstErr.message}`) };
     }
 
     scope.cancel(firstCall);
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return { response: abortedError(scope.signal) };
     }
 
     const resolveRetryToken = async (): Promise<Result<{
       readonly entry: ChatGPTAccessTokenEntry;
       readonly authorizationHeader: Secret<string>;
-    }, OperationErrorResponse<OpenAIErrorBody>>> => {
+    }, OperationError<OpenAIErrorBodyEx>>> => {
       try {
         const sibling = await initialLease.invalidateAndCheckSibling();
         if (scope.signal.aborted) {
-          return err(abortedErrorResponse(scope.signal));
+          return abortedError(scope.signal);
         }
         if (sibling !== null) {
           return ok({ entry: sibling, authorizationHeader: secret(`Bearer ${sibling.token}`) });
@@ -232,19 +230,19 @@ export const chatgptAuthenticateRequestStage = defineStep({
           { signal: scope.signal, detach },
         );
         if (scope.signal.aborted) {
-          return err(abortedErrorResponse(scope.signal));
+          return abortedError(scope.signal);
         }
         return ok({ entry: retryLease.entry, authorizationHeader: retryLease.authorizationHeader });
       } catch (error) {
-        const authOutcome = await classifyAuthError(error);
-        if (authOutcome !== null) return err(authOutcome);
+        const authError = await classifyAuthError(error);
+        if (authError !== null) return authError;
         throw error;
       }
     };
 
     const retryToken = await resolveRetryToken();
     if (!retryToken.ok) {
-      return retryToken.error;
+      return { response: retryToken };
     }
 
     const refreshedPlan = chatgptPlanObservation(retryToken.value.entry) ?? effectivePlan;
@@ -265,7 +263,7 @@ export const chatgptAuthenticateRequestStage = defineStep({
       if (retryErr.code === 'token_invalidated') {
         scope.cancel(retryCall);
         await persistTerminal('session_terminated', retryErr.message);
-        return chatgptSynthetic503(`ChatGPT session terminated: ${retryErr.message}`);
+        return { response: chatgptSynthetic503(`ChatGPT session terminated: ${retryErr.message}`) };
       }
     }
 

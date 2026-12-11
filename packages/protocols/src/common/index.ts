@@ -60,7 +60,9 @@ export {
   openaiErrorBody,
   type DecodedProtocolError,
   type OpenAIErrorBody,
+  type OpenAIErrorBodyEx,
   type OpenAIErrorDetail,
+  type OpenAIErrorDetailEx,
   type OpenAIErrorExtra,
 } from './error.ts';
 export { captureExtras } from './reassemble-extras.ts';

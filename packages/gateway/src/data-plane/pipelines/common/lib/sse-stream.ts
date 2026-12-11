@@ -1,11 +1,10 @@
-import { waitForStreamStepOrKeepAlive } from './keepalive.ts';
 import {
   abortedOperationStreamReason,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
-} from './stream-error.ts';
-import { toInternalDebugError } from '../../../shared/internal-error.ts';
-import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
+} from './errors.ts';
+import { waitForStreamStepOrKeepAlive } from './keepalive.ts';
+import { openaiInternalErrorPayload } from '../../../shared/internal-error.ts';
 import type { GatewayServices } from '../space.ts';
 import {
   err,
@@ -31,7 +30,7 @@ export const encodeOpenAISseFailure = (
   error: unknown,
   dump: GatewayServices['dump'],
 ): SseWritableFrame => {
-  const payload = openaiInternalErrorPayload(toInternalDebugError(error));
+  const payload = openaiInternalErrorPayload(error);
   dump?.frame(eventFrame(payload));
   return sseFrame(JSON.stringify(payload));
 };

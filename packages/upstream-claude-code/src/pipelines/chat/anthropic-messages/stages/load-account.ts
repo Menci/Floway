@@ -10,9 +10,9 @@ import {
   service,
   type Err,
 } from '@floway-dev/pipeline';
-import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicErrorBodyEx } from '@floway-dev/protocols/anthropic-messages';
 import {
-  abortedErrorResponse,
+  abortedError,
   type OperationError,
   type UpstreamModel,
   type UpstreamServices,
@@ -34,11 +34,11 @@ export const claudeCodeLoadAccountStage = defineStep({
     },
   },
   shortCircuit: {
-    response: required<Err<OperationError<AnthropicErrorBody>>>(),
+    response: required<Err<OperationError<AnthropicErrorBodyEx>>>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return { response: abortedError(scope.signal) };
     }
 
     const fresh = await scope.services.repo.upstreams.getById(req.upstream.id);
@@ -46,19 +46,23 @@ export const claudeCodeLoadAccountStage = defineStep({
     const account = readClaudeCodeUpstreamState(fresh.state).accounts[0];
 
     if (account.state !== 'active') {
-      return claudeCodeSynthetic503(
-        `Claude Code account is ${account.state}: ${account.stateMessage}`,
-      );
+      return {
+        response: claudeCodeSynthetic503(
+          `Claude Code account is ${account.state}: ${account.stateMessage}`,
+        ),
+      };
     }
 
     const now = new Date();
     const resetIso = claudeCodeRateLimitedUntil(account.quotaSnapshot, now.getTime(), req.model.upstreamModelId);
     if (resetIso !== null) {
-      return claudeCodeSynthetic429(
-        `Claude Code upstream rate-limited until ${resetIso}`,
-        resetIso,
-        now,
-      );
+      return {
+        response: claudeCodeSynthetic429(
+          `Claude Code upstream rate-limited until ${resetIso}`,
+          resetIso,
+          now,
+        ),
+      };
     }
 
     return await scope.next({

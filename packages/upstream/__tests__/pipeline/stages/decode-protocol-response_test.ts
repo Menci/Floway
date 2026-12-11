@@ -361,7 +361,7 @@ describe('createDecodeProtocolResponseStage', () => {
           if (!res.response.ok) return;
           expect(res.response.value.head.status).toBe(200);
           expect(getHeader(res.response.value.head.headers, 'x-upstream-req')).toBe('req-77');
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok && 'choices' in item.value) {
               contents.push(item.value.choices[0]?.delta.content ?? '');
             }
@@ -416,7 +416,7 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) chatEvents.push(item.value);
           }
         },
@@ -450,7 +450,7 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) responsesEventTypes.push(item.value.type);
           }
         },
@@ -509,7 +509,7 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) anthropicEvents.push(item.value.type);
           }
         },
@@ -541,7 +541,7 @@ describe('createDecodeProtocolResponseStage', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok && 'candidates' in item.value) {
               const part = item.value.candidates?.[0]?.content?.parts?.[0];
               if (part && 'text' in part && typeof part.text === 'string') {
@@ -595,7 +595,7 @@ describe('createDecodeProtocolResponseStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok && 'candidates' in item.value) {
               const part = item.value.candidates?.[0]?.content?.parts?.[0];
               if (part && 'text' in part && typeof part.text === 'string') {
@@ -636,7 +636,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(compactRun.response.response.ok).toBe(true);
     if (compactRun.response.response.ok) {
       expect(compactRun.response.response.value.head.status).toBe(200);
-      expect(compactRun.response.response.value.value).toEqual(compactionBody);
+      expect(compactRun.response.response.value.body).toEqual(compactionBody);
     }
 
     const reshapedCompactPipeline = compose({
@@ -680,7 +680,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(reshapedRun.response.response.ok).toBe(true);
     if (reshapedRun.response.response.ok) {
       expect(reshapedRun.response.response.value.head.status).toBe(200);
-      expect(reshapedRun.response.response.value.value.id).toBe('reshaped-raw-9');
+      expect(reshapedRun.response.response.value.body.id).toBe('reshaped-raw-9');
     }
 
     // 2. Count tokens & embeddings scalar JSON objects
@@ -703,7 +703,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(embeddingsRun.response.response.ok).toBe(true);
     if (embeddingsRun.response.response.ok) {
       expect(embeddingsRun.response.response.value.head.status).toBe(200);
-      expect(embeddingsRun.response.response.value.value).toEqual({ object: 'list', data: [] });
+      expect(embeddingsRun.response.response.value.body).toEqual({ object: 'list', data: [] });
     }
 
     const geminiCountRun = await runPipeline(
@@ -725,7 +725,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(geminiCountRun.response.response.ok).toBe(true);
     if (geminiCountRun.response.response.ok) {
       expect(geminiCountRun.response.response.value.head.status).toBe(200);
-      expect(geminiCountRun.response.response.value.value).toEqual({ totalTokens: 12 });
+      expect(geminiCountRun.response.response.value.body).toEqual({ totalTokens: 12 });
     }
 
     // 3. Passthrough BufferedHttpBody scalar op: alphaSearch
@@ -745,7 +745,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(alphaRun.response.response.ok).toBe(true);
     if (alphaRun.response.response.ok) {
       expect(alphaRun.response.response.value.head.status).toBe(204);
-      expect(alphaRun.response.response.value.value).toEqual({ kind: 'none' });
+      expect(alphaRun.response.response.value.body).toEqual({ kind: 'none' });
     }
 
     // 4. Malformed / empty / non-object JSON on JSON-object scalar op throws UpstreamContractError.
@@ -789,7 +789,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(cmplScalar.response.response.ok && !isStream(cmplScalar.response.response.value.value)).toBe(true);
+    expect(cmplScalar.response.response.ok && !isStream(cmplScalar.response.response.value.body)).toBe(true);
 
     const cmplTexts: string[] = [];
     await runPipeline(
@@ -809,8 +809,8 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          if (!res.response.ok || !isStream(res.response.value.value)) return;
-          for await (const item of host.open(res.response.value.value)) {
+          if (!res.response.ok || !isStream(res.response.value.body)) return;
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok && 'choices' in item.value) cmplTexts.push(item.value.choices[0]?.text ?? '');
           }
         },
@@ -834,7 +834,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(jsonForStreamingPayload.response.response.ok && !isStream(jsonForStreamingPayload.response.response.value.value)).toBe(true);
+    expect(jsonForStreamingPayload.response.response.ok && !isStream(jsonForStreamingPayload.response.response.value.body)).toBe(true);
 
     // 2. openaiImagesGenerations
     const imgGenPipeline = defaultPipelines.openaiImagesGenerations;
@@ -854,7 +854,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(imgGenScalar.response.response.ok && !isStream(imgGenScalar.response.response.value.value)).toBe(true);
+    expect(imgGenScalar.response.response.ok && !isStream(imgGenScalar.response.response.value.body)).toBe(true);
 
     const imgGenEvents: string[] = [];
     await runPipeline(
@@ -874,8 +874,8 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          if (!res.response.ok || !isStream(res.response.value.value)) return;
-          for await (const item of host.open(res.response.value.value)) {
+          if (!res.response.ok || !isStream(res.response.value.body)) return;
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok && typeof item.value.event.type === 'string') imgGenEvents.push(item.value.event.type);
           }
         },
@@ -901,7 +901,7 @@ describe('createDecodeProtocolResponseStage', () => {
         },
       }),
     );
-    expect(imgEditScalar.response.response.ok && !isStream(imgEditScalar.response.response.value.value)).toBe(true);
+    expect(imgEditScalar.response.response.ok && !isStream(imgEditScalar.response.response.value.body)).toBe(true);
 
     for (const streamFlag of [true, 'true'] as const) {
       const editEvents: string[] = [];
@@ -922,8 +922,8 @@ describe('createDecodeProtocolResponseStage', () => {
         }),
         {
           onResponse: async (res, host) => {
-            if (!res.response.ok || !isStream(res.response.value.value)) return;
-            for await (const item of host.open(res.response.value.value)) {
+            if (!res.response.ok || !isStream(res.response.value.body)) return;
+            for await (const item of host.open(res.response.value.body)) {
               if (item.ok && typeof item.value.event.type === 'string') editEvents.push(item.value.event.type);
             }
           },
@@ -953,7 +953,7 @@ describe('createDecodeProtocolResponseStage', () => {
     expect(audioScalar.response.response.ok).toBe(true);
     if (audioScalar.response.response.ok) {
       expect(audioScalar.response.response.value.head.status).toBe(200);
-      expect(audioScalar.response.response.value.value).toEqual({ kind: 'text', text: 'transcribed hello' });
+      expect(audioScalar.response.response.value.body).toEqual({ kind: 'text', text: 'transcribed hello' });
     }
 
     const audioEvents: string[] = [];
@@ -974,8 +974,8 @@ describe('createDecodeProtocolResponseStage', () => {
       }),
       {
         onResponse: async (res, host) => {
-          if (!res.response.ok || !isStream(res.response.value.value)) return;
-          for await (const item of host.open(res.response.value.value)) {
+          if (!res.response.ok || !isStream(res.response.value.body)) return;
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) audioEvents.push(item.value.event.type);
           }
         },
@@ -1382,7 +1382,7 @@ describe('createDecodeProtocolResponseStage', () => {
     if (cohereRun.response.response.ok) {
       expect(cohereRun.response.response.value.head.status).toBe(200);
       expect(getHeader(cohereRun.response.response.value.head.headers, 'x-rerank-trace')).toBe('rr-cohere');
-      expect(cohereRun.response.response.value.value).toEqual({
+      expect(cohereRun.response.response.value.body).toEqual({
         raw: cohereRaw,
         id: 'rr-1',
         results: [{ index: 0, relevanceScore: 0.9 }],
@@ -1416,7 +1416,7 @@ describe('createDecodeProtocolResponseStage', () => {
     );
     expect(voyageRun.response.response.ok).toBe(true);
     if (voyageRun.response.response.ok) {
-      expect(voyageRun.response.response.value.value).toEqual({
+      expect(voyageRun.response.response.value.body).toEqual({
         raw: voyageRaw,
         model: 'rerank-2',
         results: [{ index: 1, relevanceScore: 0.75 }],
@@ -1488,9 +1488,15 @@ describe('createDecodeProtocolResponseStage', () => {
     if (openaiDecisionRun.response.response.ok) {
       expect(openaiDecisionRun.response.response.value.head.status).toBe(200);
       expect(getHeader(openaiDecisionRun.response.response.value.head.headers, 'x-decision-trace')).toBe('dec-oai');
-      expect(openaiDecisionRun.response.response.value.value.model).toBe('decision-v1');
-      expect(openaiDecisionRun.response.response.value.value.answers).toHaveLength(1);
-      const answer = openaiDecisionRun.response.response.value.value.answers[0];
+      expect(openaiDecisionRun.response.response.value.body.model).toBe('decision-v1');
+      expect(openaiDecisionRun.response.response.value.body.usage).toEqual({
+        inputTokens: 100,
+        cachedTokens: 40,
+        cacheWriteTokens: 10,
+        outputTokens: 5,
+      });
+      expect(openaiDecisionRun.response.response.value.body.answers).toHaveLength(1);
+      const answer = openaiDecisionRun.response.response.value.body.answers[0];
       expect(answer?.type).toBe('noul');
       if (answer?.type === 'noul') {
         expect(answer.name).toBe('safe');
@@ -1527,10 +1533,11 @@ describe('createDecodeProtocolResponseStage', () => {
     );
     expect(systemOneRun.response.response.ok).toBe(true);
     if (systemOneRun.response.response.ok) {
-      expect(systemOneRun.response.response.value.value).toEqual({
+      expect(systemOneRun.response.response.value.body).toEqual({
         raw: systemOneRaw,
         model: 'sysone-1',
         answers: [{ type: 'noul', name: 'approved', noul: 0.8 }],
+        usage: {},
       });
     }
 
@@ -1907,7 +1914,7 @@ describe('createDecodeProtocolResponseStage', () => {
         signal: e3AbortController.signal,
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             e3AbortItems.push(item);
           }
         },
@@ -1951,7 +1958,7 @@ describe('createDecodeProtocolResponseStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             e3ResetItems.push(item);
           }
         },

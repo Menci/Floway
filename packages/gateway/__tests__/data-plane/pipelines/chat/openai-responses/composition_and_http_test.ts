@@ -9,7 +9,7 @@ import {
   parseSseEvents,
   seedUpstreamModel,
 } from './fixtures.ts';
-import { openaiResponsesPanicResponse } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/encode-http.ts';
+import { chatStreamSpace } from '../../../../../src/data-plane/pipelines/chat/common/index.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
@@ -22,6 +22,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  openaiPanicResponse,
   type GatewayCoreOutput,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/background.ts';
@@ -124,7 +125,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     expect(usageRows[0]!.metrics).toContainEqual(expect.objectContaining({ metric: 'input_tokens', quantity: '12' }));
   });
 
-  it('returns 400 on invalid JSON/schema, 404 on missing model, and 502 from openaiResponsesPanicResponse', async () => {
+  it('returns 400 on invalid JSON/schema, 404 on missing model, and 502 from openaiPanicResponse', async () => {
     const env = createTestPipelineEnv();
     const entries = buildTestResponsesEntries();
 
@@ -140,7 +141,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     });
     expect(missingModel.response.status).toBe(404);
 
-    const panicResp = openaiResponsesPanicResponse(new Error('boom'))['inbound.http.response'];
+    const panicResp = openaiPanicResponse(new Error('boom'))['inbound.http.response'];
     expect(panicResp.head.status).toBe(502);
     expect(panicResp.body.kind).toBe('json');
     const panicBody = (panicResp.body as { readonly kind: 'json'; readonly value: unknown }).value as {
@@ -201,6 +202,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       spaces: [
         gatewaySpace,
         protocolOpSpaces.openaiResponses,
+        chatStreamSpace,
       ],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
@@ -228,7 +230,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       ],
     }));
 
-    const app = mountHttpEntryApp(miniEntry, env, { bg });
+    const app = mountHttpEntryApp({ entry: miniEntry, panicResponse: openaiPanicResponse }, env, { bg });
     const response = await app.fetch(new Request('https://gateway.test/v1/responses', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

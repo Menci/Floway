@@ -33,7 +33,7 @@ export const parseOpenAIEmbeddingsHttpStage = defineStep({
     const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
-      return jsonErrorHttpResponse(400, openaiErrorBody(message, 'api_error'));
+      return jsonErrorHttpResponse(400, openaiErrorBody(message));
     };
 
     if (rawBody.kind !== 'json') {

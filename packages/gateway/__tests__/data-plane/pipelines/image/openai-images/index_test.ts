@@ -25,7 +25,7 @@ import {
   withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import { compose, createHostScope, defineTerminal, optional, required } from '@floway-dev/pipeline';
-import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
   OPTIONAL_FLAG_IDS,
@@ -148,7 +148,6 @@ const mountImagesApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
-  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
   const { generations, edits } = withUpstreamRegistrations(registrations, () => ({
@@ -242,7 +241,7 @@ describe('pipelines/image/openai-images', () => {
       ok: true,
       value: {
         head: { status: 200 },
-        value: { data: [{ b64_json: 'aGVsbG8=' }] },
+        body: { data: [{ b64_json: 'aGVsbG8=' }] },
       },
     });
     expect((await env.repo.usage.listAll())[0]!.requests).toBe(2);
@@ -339,6 +338,7 @@ describe('pipelines/image/openai-images', () => {
       body: 'hello',
     });
     expect(badType.status).toBe(400);
+    expect(await badType.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
 
     // 4. Sub-request edits entry invoked directly via host.run.
     const subEntry = withUpstreamRegistrations([registration], () => createOpenAIImagesEditsSubRequestEntry());

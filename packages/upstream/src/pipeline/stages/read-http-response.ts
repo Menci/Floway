@@ -1,9 +1,8 @@
 import { parseBufferedHttpBody } from '../../http/body.ts';
 import type { HttpTransportFailure } from '../../http/types.ts';
-import {
-  sseHttpBody,
-  type OutboundHttpFramedResponse,
-  type OutboundHttpRawResponse,
+import type {
+  OutboundHttpFramedResponse,
+  OutboundHttpRawResponse,
 } from '../http.ts';
 import {
   carryResources,
@@ -86,7 +85,7 @@ export const readHttpResponseStage = defineStep({
       return {
         ...rest,
         'outbound.http.framed': carryResources(
-          ok({ kind: 'ok', head, body: sseHttpBody(stream) }),
+          ok({ kind: 'ok', head, body: { kind: 'sse', stream } }),
           stream,
         ),
       };

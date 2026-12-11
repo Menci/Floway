@@ -8,10 +8,7 @@ import type { ApiKey, Repo, User } from '../../../repo/types.ts';
 import type { GatewayRuntimeBindings } from '../../../runtime/bindings.ts';
 import { createLocalWebSearchService, type LocalWebSearchService } from '../../tools/web-search/service.ts';
 import type { Fetcher } from '@floway-dev/http';
-import type {
-  ExternalResourceFetcher,
-  ImageProcessor,
-} from '@floway-dev/platform';
+import type { ExternalResourceFetcher } from '@floway-dev/platform';
 import type {
   UpstreamHttpService,
   UpstreamServices,
@@ -25,20 +22,15 @@ export interface GatewayAuth {
   readonly randomizeUpstreams: boolean;
 }
 
-export interface SubRequestServicesOverrides {
-  readonly startedAt?: number;
-}
-
 export interface GatewayServices extends UpstreamServices {
   readonly auth: GatewayAuth;
   readonly startedAt: number;
   readonly runtimeLocation: string;
   readonly gatewayRepo: Repo;
-  readonly imageProcessor: ImageProcessor;
   readonly dump: DumpAccumulator | null;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
-  readonly subRequestServices: (overrides?: SubRequestServicesOverrides) => GatewayServices;
+  readonly subRequestServices: () => GatewayServices;
 }
 
 export interface GatewayWebSocketServices {
@@ -77,10 +69,10 @@ export const createGatewayServices = (options: {
     ? { fetcher }
     : { fetcher, capture: dump.httpCapture };
 
-  const subRequestServices = (overrides?: SubRequestServicesOverrides): GatewayServices =>
+  const subRequestServices = (): GatewayServices =>
     createGatewayServices({
       auth,
-      startedAt: overrides?.startedAt ?? Date.now(),
+      startedAt: Date.now(),
       runtimeLocation,
       bindings,
       // Sub-requests omit the parent dump collector while reusing shared

@@ -33,8 +33,8 @@ export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const guarded = transformStream(scope, value, (reader, producer) => (async function* () {
+    const { head, body } = res.response.value;
+    const guarded = transformStream(scope, body, (reader, producer) => (async function* () {
       const whitespaceByOutputIndex = new Map<number, number>();
       try {
         for await (const item of reader) {

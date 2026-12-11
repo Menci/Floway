@@ -73,7 +73,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         let text = '';
         const collected = await collectStream(
           scope,
-          response.value.value,
+          response.value.body,
           {
             push: event => {
               if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -212,7 +212,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         if (res.response.ok) {
           observedStatus = res.response.value.head.status;
           observedHeaders = res.response.value.head.headers;
-          for await (const item of host.open(res.response.value.value)) truncatedItems.push(item);
+          for await (const item of host.open(res.response.value.body)) truncatedItems.push(item);
         }
       },
     });
@@ -247,7 +247,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value.value)) abortedItems.push(item);
+          for await (const item of host.open(res.response.value.body)) abortedItems.push(item);
         }
       },
     });
@@ -303,7 +303,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     try {
       const res = await call;
       if (res.response.ok) {
-        const reader = host.open(res.response.value.value);
+        const reader = host.open(res.response.value.body);
         const first = await reader.next();
         if (!first.done) cancelledItems.push(first.value);
         const secondPull = reader.next();

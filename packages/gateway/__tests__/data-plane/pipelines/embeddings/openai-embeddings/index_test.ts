@@ -17,7 +17,7 @@ import {
   withUpstreamRegistrations,
 } from '../../common/test-fixtures.ts';
 import { compose, defineTerminal, err, optional, required } from '@floway-dev/pipeline';
-import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
   OPTIONAL_FLAG_IDS,
   operationOk,
@@ -121,7 +121,6 @@ const mountEmbeddingsApp = (
 ) => {
   initRuntimeKind('node');
   initEnv(() => undefined);
-  initExternalResourceFetcher(async () => new Response(null, { status: 404 }));
   initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
   initGatewayRuntimeBindingsResolver(() => env.bindings);
   const embeddings = withUpstreamRegistrations(registrations, () => createOpenAIEmbeddingsEntry());
@@ -254,27 +253,28 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       body: '{bad',
     });
     expect(invalidJson.status).toBe(400);
-    expect(await invalidJson.json()).toMatchObject({ error: { type: 'api_error' } });
+    expect(await invalidJson.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
 
     const missingModelField = await app.request('http://localhost/v1/embeddings', {
       method: 'POST',
       body: JSON.stringify({ input: 'hi' }),
     });
     expect(missingModelField.status).toBe(400);
+    expect(await missingModelField.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
 
     const missingCatalog = await app.request('http://localhost/v1/embeddings', {
       method: 'POST',
       body: JSON.stringify({ model: 'unknown-embed', input: 'hi' }),
     });
     expect(missingCatalog.status).toBe(404);
-    expect(await missingCatalog.json()).toMatchObject({ error: { type: 'api_error' } });
+    expect(await missingCatalog.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
 
     const wrongKind = await app.request('http://localhost/v1/embeddings', {
       method: 'POST',
       body: JSON.stringify({ model: 'gpt-chat-only', input: 'hi' }),
     });
     expect(wrongKind.status).toBe(400);
-    expect(await wrongKind.json()).toMatchObject({ error: { type: 'api_error' } });
+    expect(await wrongKind.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
 
     await Promise.all(bg);
     expect(await env.repo.usage.listAll()).toHaveLength(0);

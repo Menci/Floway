@@ -1,6 +1,6 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
-  protocolErrorResponse,
+  protocolError,
   type GatewayServices,
 } from '../../../common/index.ts';
 import { internalAnthropicMessagesErrorPayload } from '../lib/encode-http.ts';
@@ -61,7 +61,7 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
 
     const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload);
     if (prepared.type === 'invalid-request') {
-      return buildWebSearchInvalidRequestError(prepared.message);
+      return { response: buildWebSearchInvalidRequestError(prepared.message) };
     }
     if (prepared.state.mode === 'inactive') {
       return await scope.next(req);
@@ -74,10 +74,12 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
         const message = configured.type === 'disabled'
           ? 'Native Anthropic Messages web search requires an enabled search backend.'
           : `Native Anthropic Messages web search is missing the configured ${configured.backend} credential.`;
-        return protocolErrorResponse(
-          500,
-          internalAnthropicMessagesErrorPayload(toInternalDebugError(new Error(message))),
-        );
+        return {
+          response: protocolError(
+            500,
+            internalAnthropicMessagesErrorPayload(toInternalDebugError(new Error(message))),
+          ),
+        };
       }
       activeBackend = {
         backendName: configured.backend,
@@ -93,10 +95,10 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
     });
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
+    const { head, body } = res.response.value;
     const rewritten = rewriteAnthropicMessagesWebSearchStreamToNative(
       scope,
-      value,
+      body,
       prepared.state,
       activeBackend,
     );

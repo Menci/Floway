@@ -36,7 +36,7 @@ import {
   operationOk,
   OPERATION_RESPONSE,
   protocolOpSpaces,
-  rawErrorResponse,
+  rawError,
   toUpstreamSnapshot,
   UPSTREAM_REQUEST,
   upstreamSpace,
@@ -145,7 +145,7 @@ describe('vertexUpstreamRegistration', () => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
           expect(res.response.value.head.status).toBe(200);
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             expect(item.ok).toBe(true);
             if (item.ok && 'candidates' in item.value) {
               const part = item.value.candidates?.[0]?.content?.parts?.[0];
@@ -182,7 +182,7 @@ describe('vertexUpstreamRegistration', () => {
         services(fetcher),
         {
           onResponse: async (res, scope) => {
-            if (res.response.ok) scope.discard(res.response.value.value);
+            if (res.response.ok) scope.discard(res.response.value.body);
           },
         },
       );
@@ -203,7 +203,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
       expect(response.response.value.head.status).toBe(200);
-      expect(response.response.value.value).toEqual({ totalTokens: 7 });
+      expect(response.response.value.body).toEqual({ totalTokens: 7 });
     }
     expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-2.5-pro:countTokens');
     expect(JSON.parse(api[0]!.body)).toEqual({
@@ -240,7 +240,7 @@ describe('vertexUpstreamRegistration', () => {
         onResponse: async (res, host) => {
           expect(res.response.ok).toBe(true);
           if (!res.response.ok) return;
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             expect(item.ok).toBe(true);
             if (item.ok) eventTypes.push(item.value.type);
           }
@@ -277,7 +277,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
       expect(response.response.value.head.status).toBe(200);
-      expect(response.response.value.value).toEqual({ input_tokens: 3 });
+      expect(response.response.value.body).toEqual({ input_tokens: 3 });
     }
     expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/anthropic/models/count-tokens:rawPredict');
     expect(api[0]!.headers.get('anthropic-beta')).toBe('context-1m-2025-08-07,interleaved-thinking-2025-05-14');
@@ -341,7 +341,7 @@ describe('vertexUpstreamRegistration', () => {
           onResponse: async (res, host) => {
             expect(res.response.ok).toBe(true);
             if (!res.response.ok) return;
-            for await (const item of host.open(res.response.value.value)) {
+            for await (const item of host.open(res.response.value.body)) {
               expect(item.ok).toBe(true);
               if (item.ok && 'choices' in item.value && item.value.choices[0]?.delta.content) {
                 deltas.push(item.value.choices[0].delta.content);
@@ -492,7 +492,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
       expect(response.response.value.head.status).toBe(200);
-      expect(response.response.value.value).toEqual({ totalTokens: 7 });
+      expect(response.response.value.body).toEqual({ totalTokens: 7 });
     }
     expect(token).toHaveLength(1);
     expect(api.map(request => request.headers.get('authorization'))).toEqual([
@@ -532,7 +532,7 @@ describe('vertexUpstreamRegistration', () => {
             childSignals.push(childScope.signal);
             if (childSignals.length === 1) {
               return {
-                ...rawErrorResponse({ status: 401, headers: [] }, { kind: 'text', text: 'unauthorized' }),
+                response: rawError({ status: 401, headers: [] }, { kind: 'text', text: 'unauthorized' }),
                 'outbound.http.dialStartedAt': 10,
               };
             }

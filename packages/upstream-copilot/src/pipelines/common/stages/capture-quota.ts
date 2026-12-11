@@ -22,7 +22,7 @@ import type {
 // `scope.detach`. Responses lacking quota headers leave any persisted snapshot
 // intact, and parse or storage faults log warnings while returning the caller's
 // response intact.
-export const detachCopilotQuotaCapture = (
+const detachCopilotQuotaCapture = (
   upstreamId: string,
   headers: QuotaHeaderSource,
   scope: Pick<StageScope<UpstreamServices>, 'detach' | 'log'>,
@@ -44,7 +44,8 @@ export const detachCopilotQuotaCapture = (
   });
 };
 
-// Mounted downstream of `copilotAuthenticateRequestStage` so passive quota
+// Mounted below `decode-protocol-response` reading `'outbound.http.framed'`
+// (and downstream of `copilotAuthenticateRequestStage`) so passive quota
 // harvesting observes strictly data-plane responses and skips token-exchange
 // short-circuits.
 export const copilotCaptureQuotaStage = defineStep({

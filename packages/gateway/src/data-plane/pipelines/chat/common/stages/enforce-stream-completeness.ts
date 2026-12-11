@@ -47,10 +47,10 @@ export const createEnforceStreamCompletenessStage = <Op extends ProtocolStreamOp
     execute: async (req, scope) => {
       const res = await scope.next(req);
       if (!res.response.ok) return res;
-      const { head, value } = res.response.value;
-      if (!isStream(value)) return res;
+      const { head, body } = res.response.value;
+      if (!isStream(body)) return res;
 
-      const stream = value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
+      const stream = body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
       const wrappedStream = transformStream(scope, stream, (reader, producer) => (async function* () {
         const tracker = options.createTracker();
         try {

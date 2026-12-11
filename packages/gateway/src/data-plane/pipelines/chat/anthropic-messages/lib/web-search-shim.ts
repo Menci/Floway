@@ -6,17 +6,18 @@ import type {
   WebSearchBackendRequest,
   WebSearchBackendResult,
 } from '../../../../tools/web-search/types.ts';
-import { protocolErrorResponse } from '../../../common/index.ts';
+import { protocolError } from '../../../common/index.ts';
 import {
   ok,
   transformStream,
+  type Err,
   type Result,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES,
-  type AnthropicErrorBody,
+  type AnthropicErrorBodyEx,
   type AnthropicMessagesAssistantContentBlock,
   type AnthropicMessagesAssistantInputContentBlock,
   type AnthropicMessagesClientTool,
@@ -39,7 +40,7 @@ import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   hasFlag,
   type FlagId,
-  type OperationErrorResponse,
+  type OperationError,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
@@ -851,8 +852,8 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
 
 export const buildWebSearchInvalidRequestError = (
   message: string,
-): OperationErrorResponse<AnthropicErrorBody> =>
-  protocolErrorResponse(400, {
+): Err<OperationError<AnthropicErrorBodyEx>> =>
+  protocolError(400, {
     type: 'error',
     error: {
       type: 'invalid_request_error',

@@ -57,7 +57,7 @@ const createRepoAndClearCache = (): UpstreamRuntimeRepo => {
   });
 };
 
-test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller aborts to OperationErrorResponse values', async () => {
+test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller aborts to OperationError values', async () => {
   const repo = createRepoAndClearCache();
   let attempts = 0;
   const httpResult = await resolveCopilotToken(
@@ -75,8 +75,8 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
 
   expect(attempts).toBe(1);
   expect(httpResult.ok).toBe(false);
-  if (httpResult.ok) throw new Error('expected 429 OperationErrorResponse');
-  const httpError = httpResult.error.response.error;
+  if (httpResult.ok) throw new Error('expected 429 OperationError');
+  const httpError = httpResult.error;
   if (httpError.kind !== 'raw') throw new Error('expected raw 429 OperationError');
   expect(httpError.head.status).toBe(429);
   expect(getHeader(httpError.head.headers, 'retry-after')).toBe('42');
@@ -97,8 +97,8 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
   vi.restoreAllMocks();
 
   expect(transportResult.ok).toBe(false);
-  if (transportResult.ok) throw new Error('expected transport OperationErrorResponse');
-  expect(transportResult.error.response).toEqual({
+  if (transportResult.ok) throw new Error('expected transport OperationError');
+  expect(transportResult).toEqual({
     ok: false,
     error: { kind: 'transport', error: transportErr },
   });
@@ -119,8 +119,8 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
   );
   expect(dialedOnPreAbort).toBe(false);
   expect(preAbortedResult.ok).toBe(false);
-  if (preAbortedResult.ok) throw new Error('expected aborted OperationErrorResponse');
-  expect(preAbortedResult.error.response).toEqual({
+  if (preAbortedResult.ok) throw new Error('expected aborted OperationError');
+  expect(preAbortedResult).toEqual({
     ok: false,
     error: { kind: 'aborted', reason: preAbortReason },
   });
@@ -138,8 +138,8 @@ test('resolveCopilotToken maps 429 + Retry-After, transport errors, and caller a
     midAbortController.signal,
   );
   expect(midAbortedResult.ok).toBe(false);
-  if (midAbortedResult.ok) throw new Error('expected mid-dial aborted OperationErrorResponse');
-  expect(midAbortedResult.error.response).toEqual({
+  if (midAbortedResult.ok) throw new Error('expected mid-dial aborted OperationError');
+  expect(midAbortedResult).toEqual({
     ok: false,
     error: { kind: 'aborted', reason: midAbortReason },
   });

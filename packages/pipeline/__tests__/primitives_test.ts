@@ -16,6 +16,7 @@ import {
   hasHeader,
   headersFromWebHeaders,
   headersToPlainEntries,
+  isResult,
   isSecret,
   ok,
   required,
@@ -24,7 +25,6 @@ import {
   unwrapSecret,
 } from '../src/index.ts';
 import type { HttpHeaders, LogEntry, Result, Secret, Stream } from '../src/index.ts';
-import { isResult } from '../src/result.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 

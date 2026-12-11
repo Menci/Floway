@@ -16,7 +16,7 @@ import {
   usageEntryFromTokenUsage,
 } from '../../../common/index.ts';
 import { createOpenAIImagesStreamUsageAccumulator } from '../lib/usage.ts';
-import { encodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
+import { createEncodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
@@ -64,7 +64,7 @@ export const createOpenAIImagesGenerationsEntry = () => ({
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIImagesGenerationsHttpStage,
-      encodeOpenAIImagesHttpStage,
+      createEncodeOpenAIImagesHttpStage('openaiImagesGenerations'),
       createOpenAIImagesGenerationsCore(),
     ],
   })),

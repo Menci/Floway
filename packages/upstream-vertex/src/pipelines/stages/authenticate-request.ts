@@ -10,6 +10,7 @@ import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,
   headersFromWebHeaders,
+  ok,
   required,
   secret,
   service,
@@ -20,11 +21,10 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import {
-  abortedErrorResponse,
-  rawErrorResponse,
-  transportErrorResponse,
+  abortedError,
+  rawError,
+  transportError,
   type OperationError,
-  type OperationErrorResponse,
   type OperationOk,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -45,10 +45,6 @@ const attachAuthHeaders = (
   return setHeader(nextHeaders, 'authorization', secret(`Bearer ${token}`));
 };
 
-type AcquireLeaseResult =
-  | { readonly ok: true; readonly lease: VertexAccessTokenLease }
-  | { readonly ok: false; readonly response: OperationErrorResponse<never> };
-
 const isRetryableUnauthorized = (
   response: Result<OperationOk<unknown>, OperationError<unknown>>,
 ): boolean =>
@@ -61,7 +57,7 @@ const acquireLease = async (
   credentials: VertexCredentials,
   scope: Pick<StageScope<UpstreamServices>, 'services' | 'signal' | 'detach' | 'log'>,
   forceRefresh: boolean,
-): Promise<AcquireLeaseResult> => {
+): Promise<Result<VertexAccessTokenLease, OperationError<never>>> => {
   try {
     const lease = await acquireVertexAccessToken({
       upstreamId: upstream.id,
@@ -80,31 +76,28 @@ const acquireLease = async (
         scope.log.warn('Failed to persist Vertex access token', { upstreamId: upstream.id, error });
       },
     });
-    return { ok: true, lease };
+    return ok(lease);
   } catch (error) {
     if (scope.signal.aborted || isAbortError(error)) {
-      return { ok: false, response: abortedErrorResponse(scope.signal, error) };
+      return abortedError(scope.signal, error);
     }
     if (error instanceof VertexTokenExchangeError) {
-      return {
-        ok: false,
-        response: rawErrorResponse(
-          { status: error.status, headers: headersFromWebHeaders(error.headers) },
-          error.body,
-        ),
-      };
+      return rawError(
+        { status: error.status, headers: headersFromWebHeaders(error.headers) },
+        error.body,
+      );
     }
     if (isFailoverTransportError(error)) {
-      return { ok: false, response: transportErrorResponse(error) };
+      return transportError(error);
     }
     throw error;
   }
 };
 
 // Mounts above protocol response decoding so Google OAuth2 token-exchange
-// failures return typed `OperationErrorResponse` outcomes directly, and 401
-// retries inspect decoded `response` before invalidating and minting a
-// replacement token.
+// failures return typed `OperationError` outcomes directly, and 401 retries
+// inspect decoded `response` before invalidating and minting a replacement
+// token.
 export const vertexAuthenticateRequestStage = defineStep({
   name: 'vertex:authenticate-request',
   services: service<UpstreamServices>(),
@@ -127,15 +120,15 @@ export const vertexAuthenticateRequestStage = defineStep({
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return { response: abortedError(scope.signal) };
     }
 
     const { config, credentials } = parseVertexUpstreamSnapshot(req.upstream);
 
     const firstAttempt = await acquireLease(req.upstream, credentials, scope, false);
-    if (!firstAttempt.ok) return firstAttempt.response;
+    if (!firstAttempt.ok) return { response: firstAttempt };
 
-    const firstLease = firstAttempt.lease;
+    const firstLease = firstAttempt.value;
     const firstCall = scope.next({
       ...req,
       'outbound.http.headers': attachAuthHeaders(req['outbound.http.headers'], config, credentials, firstLease.token),
@@ -154,13 +147,13 @@ export const vertexAuthenticateRequestStage = defineStep({
     scope.cancel(firstCall);
     await firstLease.invalidate();
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return { response: abortedError(scope.signal) };
     }
 
     const retryAttempt = await acquireLease(req.upstream, credentials, scope, true);
-    if (!retryAttempt.ok) return retryAttempt.response;
+    if (!retryAttempt.ok) return { response: retryAttempt };
 
-    const retryLease = retryAttempt.lease;
+    const retryLease = retryAttempt.value;
     const retryRes = await scope.next({
       ...req,
       'outbound.http.headers': attachAuthHeaders(req['outbound.http.headers'], config, credentials, retryLease.token),

@@ -14,14 +14,13 @@ import {
 } from '../../../common/index.ts';
 import {
   createStream,
-  err,
   ok,
+  type Err,
   type Result,
   type Scope,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import { isOpenAIErrorBody, type OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesCompactionItem,
@@ -32,7 +31,7 @@ import {
   type ClientOpenAIResponsesCompaction,
   type OpenAIResponsesCompactionItem,
   type OpenAIResponsesCompactionResultEx,
-  type OpenAIResponsesErrorBody,
+  type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStoredItem,
@@ -42,7 +41,7 @@ import {
   hasFlag,
   type FlagId,
   type HttpResponseHead,
-  type OperationErrorResponse,
+  type OperationError,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
@@ -247,30 +246,10 @@ type OpenAIResponsesCompactAttemptOutput = GatewayCoreOutput<'openaiResponses'> 
   readonly upstreamTranslation?: UpstreamTranslationMeta;
 };
 
-export const toCompactErrorOutcome = (
-  outcome: OperationErrorResponse<OpenAIResponsesErrorBody> & {
-    readonly upstreamTranslation?: UpstreamTranslationMeta;
-  },
-): OperationErrorResponse<OpenAIErrorBody> & {
+interface OpenAIResponsesErrorOutcome {
+  readonly response: Err<OperationError<OpenAIResponsesErrorBodyEx>>;
   readonly upstreamTranslation?: UpstreamTranslationMeta;
-} => {
-  const translation = outcome.upstreamTranslation === undefined
-    ? {}
-    : { upstreamTranslation: outcome.upstreamTranslation };
-  const error = outcome.response.error;
-  if (error.kind !== 'protocol') {
-    return {
-      response: err(error),
-      ...translation,
-    };
-  }
-  return {
-    response: err(isOpenAIErrorBody(error.error)
-      ? { kind: 'protocol', head: error.head, error: error.error }
-      : { kind: 'raw', head: error.head, body: { kind: 'json', value: error.error } }),
-    ...translation,
-  };
-};
+}
 
 export const syntheticStreamFromResult = <S>(
   scope: StageScope<S>,
@@ -304,9 +283,7 @@ export const runSimulatedCompaction = async (args: {
   }
   | {
     readonly kind: 'error';
-    readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> & {
-      readonly upstreamTranslation?: UpstreamTranslationMeta;
-    };
+    readonly outcome: OpenAIResponsesErrorOutcome;
   }
 > => {
   const { originalPayload, scope, runGenerate } = args;
@@ -324,9 +301,7 @@ export const runSimulatedCompaction = async (args: {
     }
     | {
       readonly kind: 'error';
-      readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> & {
-        readonly upstreamTranslation?: UpstreamTranslationMeta;
-      };
+      readonly outcome: OpenAIResponsesErrorOutcome;
     }
   > => {
     const call = runGenerate({ ...originalPayload, input, store: false });
@@ -344,8 +319,8 @@ export const runSimulatedCompaction = async (args: {
           },
         };
       }
-      const { head, value } = res.response.value;
-      const turn = await collectSummaryTurnFromStream(scope, value);
+      const { head, body } = res.response.value;
+      const turn = await collectSummaryTurnFromStream(scope, body);
       return {
         kind: 'turn',
         head,
@@ -428,9 +403,7 @@ export const runDecryptCompactionOutput = async <
   }
   | {
     readonly kind: 'error';
-    readonly outcome: OperationErrorResponse<OpenAIResponsesErrorBody> & {
-      readonly upstreamTranslation?: UpstreamTranslationMeta;
-    };
+    readonly outcome: OpenAIResponsesErrorOutcome;
   }
 > => {
   const { nativeResult, scope, runReplay } = args;
@@ -468,7 +441,7 @@ export const runDecryptCompactionOutput = async <
           },
         };
       }
-      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value.value));
+      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value.body));
     } finally {
       scope.cancel(call);
     }
@@ -501,7 +474,7 @@ export const runDecryptCompactionOutput = async <
 export const lowerCompactInputShims = (
   payload: CanonicalOpenAIResponsesPayload,
   model: { readonly enabledFlags: readonly FlagId[] },
-): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly outcome: OperationErrorResponse<OpenAIErrorBody> } => {
+): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> } => {
   let input = payload.input;
 
   if (
@@ -516,7 +489,7 @@ export const lowerCompactInputShims = (
       }
       const result = lowerAgentMessageContent(item);
       if (!result.ok) {
-        return { ok: false, outcome: openaiResponsesInputError({ message: result.message, param: result.param }) };
+        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
       }
       lowered.push({ type: 'message', role: 'user', content: result.content });
     }
@@ -535,7 +508,7 @@ export const lowerCompactInputShims = (
       }
       const result = lowerStandaloneToolOutputContent(item, index);
       if (!result.ok) {
-        return { ok: false, outcome: openaiResponsesInputError({ message: result.message, param: result.param }) };
+        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
       }
       lowered.push({ type: 'message', role: 'user', content: result.content });
     }

@@ -8,7 +8,6 @@ import { applyCustomProtocolHeaders } from './lib/headers.ts';
 import { customFilterInboundHeadersStage } from './stages/filter-inbound-headers.ts';
 import { customNormalizeGeminiModelStage } from './stages/normalize-gemini-model.ts';
 import { compose, required } from '@floway-dev/pipeline';
-import type { DecisionTarget, RerankTarget } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -322,19 +321,14 @@ export const customPipelines = {
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      createBuildHttpRequestStage('rerank', {
-        name: `custom:${PROTOCOL_OPS.rerank.slug}:build-http-request`,
-        needs: { rerankTarget: required<RerankTarget>() },
-        build: ({ upstream, model, payload, headers, rerankTarget }) => {
-          const config = parseCustomConfigFromSnapshot(upstream);
-          const path = rerankTarget.path ?? DEFAULT_RERANK_PATHS[rerankTarget.protocol];
-          return {
-            url: joinBaseAndPath(config.baseUrl, path),
-            method: 'POST',
-            headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-            body: { kind: 'json', value: serializeRerankRequest(rerankTarget.protocol, model.upstreamModelId, payload) },
-          };
-        },
+      buildCustomHttpRequest('rerank', ({ model, payload, headers, rerankTarget }, config) => {
+        const path = rerankTarget.path ?? DEFAULT_RERANK_PATHS[rerankTarget.protocol];
+        return {
+          url: joinBaseAndPath(config.baseUrl, path),
+          method: 'POST',
+          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+          body: { kind: 'json', value: serializeRerankRequest(rerankTarget.protocol, model.upstreamModelId, payload) },
+        };
       }),
       createDecodeProtocolResponseStage('rerank'),
       readHttpResponseStage,
@@ -349,19 +343,14 @@ export const customPipelines = {
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      createBuildHttpRequestStage('decision', {
-        name: `custom:${PROTOCOL_OPS.decision.slug}:build-http-request`,
-        needs: { decisionTarget: required<DecisionTarget>() },
-        build: ({ upstream, model, payload, headers, decisionTarget }) => {
-          const config = parseCustomConfigFromSnapshot(upstream);
-          const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
-          return {
-            url: joinBaseAndPath(config.baseUrl, path),
-            method: 'POST',
-            headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-            body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
-          };
-        },
+      buildCustomHttpRequest('decision', ({ model, payload, headers, decisionTarget }, config) => {
+        const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
+        return {
+          url: joinBaseAndPath(config.baseUrl, path),
+          method: 'POST',
+          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+          body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+        };
       }),
       createDecodeProtocolResponseStage('decision'),
       readHttpResponseStage,

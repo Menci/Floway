@@ -36,6 +36,7 @@ import {
 import {
   affinityCodecFor,
   CHAT_ANTHROPIC_TARGET_REQUEST,
+  chatStreamSpace,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
@@ -87,41 +88,46 @@ export const buildAnthropicMessagesEntries = (
   targets: ChatTargetPipelines,
   countTokensTargets: ChatCountTokensTargetPipelines,
 ) => ({
-  generate: compile(compose({
-    name: 'gateway:anthropic-messages',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
-    request: INBOUND_HTTP_REQUEST,
-    response: INBOUND_HTTP_RESPONSE,
-    stages: [
-      parseAnthropicMessagesHttpStage,
-      encodeAnthropicMessagesHttpStage,
-      createResolveCandidatesStage({
-        kind: 'chat',
-        supports: candidate => anthropicMessagesGenerateTargetPicker.canServe(candidate.model.endpoints),
-        missingModelError: anthropicMessagesMissingModelError,
-        unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages'),
-      }),
-      createUnwrapAffinityStage('anthropicMessages', {
-        unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services)),
-        routingUnavailableError: anthropicMessagesRoutingUnavailableError,
-      }),
-      runFailoverStage,
-      createProjectAffinityIngressStage('anthropicMessages', {
-        project: projectAnthropicMessagesAffinityIngress,
-      }),
-      stampAnthropicMessagesAffinityEgressStage,
-      createSerializeStreamItemsStage('anthropicMessages', serializeAnthropicMessagesStream),
-      answerClaudeCodeProbeStage,
-      shimAnthropicMessagesWebSearchStage,
-      stripAnthropicMessagesBillingAttributionStage,
-      routeAnthropicMessagesTargetStage.to({
-        self: targets.anthropicMessages,
-        openaiResponses: targets.openaiResponses,
-        openaiChatCompletions: targets.openaiChatCompletions,
-        geminiGenerateContent: targets.geminiGenerateContent,
-      }),
-    ],
-  })),
-  countTokens: createAnthropicMessagesCountTokensEntry(countTokensTargets),
-  panicResponse: anthropicMessagesPanicResponse,
+  generate: {
+    entry: compile(compose({
+      name: 'gateway:anthropic-messages',
+      spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatStreamSpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [
+        parseAnthropicMessagesHttpStage,
+        encodeAnthropicMessagesHttpStage,
+        createResolveCandidatesStage({
+          kind: 'chat',
+          supports: candidate => anthropicMessagesGenerateTargetPicker.canServe(candidate.model.endpoints),
+          missingModelError: anthropicMessagesMissingModelError,
+          unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages'),
+        }),
+        createUnwrapAffinityStage('anthropicMessages', {
+          unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services)),
+          routingUnavailableError: anthropicMessagesRoutingUnavailableError,
+        }),
+        runFailoverStage,
+        createProjectAffinityIngressStage('anthropicMessages', {
+          project: projectAnthropicMessagesAffinityIngress,
+        }),
+        stampAnthropicMessagesAffinityEgressStage,
+        createSerializeStreamItemsStage('anthropicMessages', serializeAnthropicMessagesStream),
+        answerClaudeCodeProbeStage,
+        shimAnthropicMessagesWebSearchStage,
+        stripAnthropicMessagesBillingAttributionStage,
+        routeAnthropicMessagesTargetStage.to({
+          self: targets.anthropicMessages,
+          openaiResponses: targets.openaiResponses,
+          openaiChatCompletions: targets.openaiChatCompletions,
+          geminiGenerateContent: targets.geminiGenerateContent,
+        }),
+      ],
+    })),
+    panicResponse: anthropicMessagesPanicResponse,
+  },
+  countTokens: {
+    entry: createAnthropicMessagesCountTokensEntry(countTokensTargets),
+    panicResponse: anthropicMessagesPanicResponse,
+  },
 });

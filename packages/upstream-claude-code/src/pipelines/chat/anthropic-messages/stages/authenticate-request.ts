@@ -8,7 +8,6 @@ import { claudeCodeSynthetic503 } from '../lib/errors.ts';
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,
-  err,
   ok,
   required,
   service,
@@ -17,15 +16,14 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicErrorBodyEx } from '@floway-dev/protocols/anthropic-messages';
 import {
-  abortedErrorResponse,
+  abortedError,
   isOAuthTokenRateLimitError,
-  rawErrorResponse,
-  transportErrorResponse,
+  rawError,
+  transportError,
   type OAuthDetach,
   type OperationError,
-  type OperationErrorResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -49,17 +47,17 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<unknown, OperationError<AnthropicErrorBody>>>(),
+      response: required<Result<unknown, OperationError<AnthropicErrorBodyEx>>>(),
     },
   },
   shortCircuit: {
-    response: required<Err<OperationError<AnthropicErrorBody>>>(),
+    response: required<Err<OperationError<AnthropicErrorBodyEx>>>(),
   },
   execute: async (req, scope) => {
     const { 'claudeCode.account': account, ...nextReq } = req;
 
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return { response: abortedError(scope.signal) };
     }
 
     const upstreamsRepo = scope.services.repo.upstreams;
@@ -74,7 +72,7 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
 
     const acquireLease = async (
       initialAccount?: ClaudeCodeAccountCredential,
-    ): Promise<Result<ClaudeCodeAccessTokenLease, OperationErrorResponse<AnthropicErrorBody>>> => {
+    ): Promise<Result<ClaudeCodeAccessTokenLease, OperationError<AnthropicErrorBodyEx>>> => {
       try {
         const lease = await acquireClaudeCodeAccessTokenLease({
           upstreamId: req.upstream.id,
@@ -87,22 +85,22 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
         return ok(lease);
       } catch (error) {
         if (scope.signal.aborted) {
-          return err(abortedErrorResponse(scope.signal, error));
+          return abortedError(scope.signal, error);
         }
         if (isOAuthTokenRateLimitError(error)) {
-          return err(rawErrorResponse(
+          return rawError(
             { status: error.status, headers: error.headers },
             error.body,
-          ));
+          );
         }
         if (error instanceof ClaudeCodeOAuthSessionTerminatedError) {
-          return err(claudeCodeSynthetic503(`Claude Code refresh failed: ${error.upstreamMessage}`));
+          return claudeCodeSynthetic503(`Claude Code refresh failed: ${error.upstreamMessage}`);
         }
         if (isFailoverTransportError(error)) {
-          return err(transportErrorResponse(error));
+          return transportError(error);
         }
         if (isAbortError(error)) {
-          return err(abortedErrorResponse(scope.signal, error));
+          return abortedError(scope.signal, error);
         }
         throw error;
       }
@@ -110,7 +108,7 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
 
     const initialLeaseResult = await acquireLease(account);
     if (!initialLeaseResult.ok) {
-      return initialLeaseResult.error;
+      return { response: initialLeaseResult };
     }
     const lease = initialLeaseResult.value;
     const baseHeaders = nextReq['outbound.http.headers'];
@@ -133,19 +131,19 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
       // prepared request fields. Setup tokens remain untouched on 401.
       scope.cancel(firstCall);
       if (scope.signal.aborted) {
-        return abortedErrorResponse(scope.signal);
+        return { response: abortedError(scope.signal) };
       }
       await lease.invalidate();
       if (scope.signal.aborted) {
-        return abortedErrorResponse(scope.signal);
+        return { response: abortedError(scope.signal) };
       }
 
       const retryLeaseResult = await acquireLease();
       if (!retryLeaseResult.ok) {
-        return retryLeaseResult.error;
+        return { response: retryLeaseResult };
       }
       if (scope.signal.aborted) {
-        return abortedErrorResponse(scope.signal);
+        return { response: abortedError(scope.signal) };
       }
 
       return await scope.next({

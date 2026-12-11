@@ -1,10 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
 import { chatgptOpenAIResponsesShapePayloadStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shape-payload.ts';
-import {
-  chatgptResponsesContextSpace,
-  type ChatGPTResponsesRequestContext,
-} from '../../../../../src/pipelines/space.ts';
+import type { ChatGPTResponsesRequestContext } from '../../../../../src/pipelines/common/lib/codex-request.ts';
+import { chatgptResponsesContextSpace } from '../../../../../src/pipelines/index.ts';
 import {
   compose,
   defineTerminal,

@@ -34,22 +34,30 @@ export const createFilterRerankCandidatesStage = (sourceProtocol: RerankSourcePr
       response: required<Result<OperationOk<Record<string, unknown>>, ProtocolOperationError<'rerank'>>>(),
     },
     execute: async (req, scope) => {
-      const viable = req.candidates.filter(candidate =>
-        candidate.model.rerankTarget !== undefined
-        && rerankRequestIncompatibility(candidate.model.rerankTarget.protocol, req.payload) === null);
+      const viable: GatewayModelCandidate[] = [];
+      const reasons: string[] = [];
+      for (const candidate of req.candidates) {
+        const target = candidate.model.rerankTarget;
+        if (target === undefined) {
+          throw new Error(`Rerank model ${candidate.model.id} has no outbound target`);
+        }
+        const reason = rerankRequestIncompatibility(target.protocol, req.payload);
+        if (reason === null) {
+          viable.push(candidate);
+        } else if (!reasons.includes(reason)) {
+          reasons.push(reason);
+        }
+      }
+
       if (viable.length === 0) {
-        const reasons = [...new Set(req.candidates.flatMap(candidate => {
-          const target = candidate.model.rerankTarget;
-          if (target === undefined) return [];
-          const reason = rerankRequestIncompatibility(target.protocol, req.payload);
-          return reason === null ? [] : [reason];
-        }))];
         scope.services.dump?.error('gateway');
-        return rerankGatewayError(
-          sourceProtocol,
-          400,
-          `Model ${req.candidates[0]!.model.id} does not support this rerank request: ${reasons.join('; ')}.`,
-        );
+        return {
+          response: rerankGatewayError(
+            sourceProtocol,
+            400,
+            `Model ${req.candidates[0]!.model.id} does not support this rerank request: ${reasons.join('; ')}.`,
+          ),
+        };
       }
 
       return await scope.next({

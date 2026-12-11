@@ -1652,6 +1652,82 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         // @ts-expect-error union target arms carry colliding `extra: number` and foreign `foreign: boolean`
         stages: [dynamicBridge.to(unionTargets)],
       });
+
+      // Union target inputs in ValidTargetForEdge must distribute edge-provides and edge-consumes validation over every union arm.
+      const unionPartialShadowTarget = {} as
+        | Pipeline<{ x: string; shadow: string }, { ok: boolean }, unknown>
+        | Pipeline<{ x: string }, { ok: boolean }, unknown>;
+      providesBadShadowBranch.to({
+        // @ts-expect-error edge provides `shadow: number`, incompatible with first union arm expecting `shadow: string`
+        go: unionPartialShadowTarget,
+      });
+
+      const consumesShadowBranch = defineBranch({
+        name: 'consumes-shadow',
+        request: { x: required<string>(), shadow: required<string>() },
+        to: {
+          go: {
+            request: { consumes: ['shadow'] },
+            response: { needs: { ok: required<boolean>() } },
+          },
+        },
+        execute: async (req, scope) => {
+          const { shadow: _s, ...rest } = req;
+          return await scope.to.go(rest);
+        },
+      });
+      consumesShadowBranch.to({
+        // @ts-expect-error edge consumes `shadow` while first union arm requires `shadow: string`
+        go: unionPartialShadowTarget,
+      });
+
+      const providesStringShadowBranch = defineBranch({
+        name: 'provides-string-shadow',
+        request: { x: required<string>() },
+        to: {
+          go: {
+            request: { provides: { shadow: required<string>() } },
+            response: { needs: { ok: required<boolean>() } },
+          },
+        },
+        execute: async (req, scope) => await scope.to.go({ ...req, shadow: 'ok' }),
+      });
+      const unionDisjointShadowTarget = {} as
+        | Pipeline<{ x: string; shadow: string }, { ok: boolean }, unknown>
+        | Pipeline<{ x: string; shadow: boolean }, { ok: boolean }, unknown>;
+      providesStringShadowBranch.to({
+        // @ts-expect-error edge provides `shadow: string`, incompatible with second union arm expecting `shadow: boolean`
+        go: unionDisjointShadowTarget,
+      });
+
+      // Positive: edge-provided `shadow: string` fits every arm of both partial and compatible union target inputs.
+      providesStringShadowBranch.to({ go: unionPartialShadowTarget });
+      const unionCompatibleShadowTarget = {} as
+        | Pipeline<{ x: string; shadow: string | number }, { ok: boolean }, unknown>
+        | Pipeline<{ x: string; shadow: string | boolean }, { ok: boolean }, unknown>;
+      providesStringShadowBranch.to({ go: unionCompatibleShadowTarget });
+
+      const dynamicProvidesNumShadow = defineBranch({
+        name: 'dynamic-provides-num-shadow',
+        request: { x: required<string>() },
+        to: dynamic({
+          request: { provides: { shadow: required<number>() } },
+          response: { needs: { ok: required<boolean>() } },
+        }),
+        execute: async (req, scope) => await scope.to.any!({ ...req, shadow: 123 }),
+      });
+      const dynamicBadUnionInTargets = {} as Readonly<Record<
+        string,
+        Pipeline<{ x: string; shadow: string } | { x: string }, { ok: boolean }, unknown>
+      >>;
+      // @ts-expect-error dynamic edge provides `shadow: number`, incompatible with union arm expecting `shadow: string`
+      dynamicProvidesNumShadow.to(dynamicBadUnionInTargets);
+
+      const dynamicValidUnionInTargets = {} as Readonly<Record<
+        string,
+        Pipeline<{ x: string; shadow: number } | { x: string }, { ok: boolean }, unknown>
+      >>;
+      dynamicProvidesNumShadow.to(dynamicValidUnionInTargets);
     };
     void _crossSpaceSoundness;
   });
@@ -1918,6 +1994,72 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         response: { result: required },
         // @ts-expect-error sub-pipeline requires `{ extra: boolean }` service not provided by outerSpace
         stages: [extraSvcPipe],
+      });
+
+      // Union response arms on a composed Pipeline tail must all validate keys and types against the enclosing Space.
+      const unionForeignResPipe = {} as Pipeline<
+        { modelId: string },
+        { result: string } | { result: string; bogus: number },
+        OuterSvc
+      >;
+      compose({
+        name: 'reject-union-foreign-res',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error second union response arm introduces foreign key `bogus` absent from outerSpace
+        stages: [unionForeignResPipe],
+      });
+
+      const unionBranchForeignResPipe = {} as
+        | Pipeline<{ modelId: string }, { result: string; httpBody: string }, OuterSvc>
+        | Pipeline<{ modelId: string }, { result: string; bogus: number }, OuterSvc>;
+      compose({
+        name: 'reject-union-branch-foreign-res',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error second pipeline union arm introduces foreign response key `bogus` absent from outerSpace
+        stages: [unionBranchForeignResPipe],
+      });
+
+      const unionCollidingExtraResPipe = {} as Pipeline<
+        { modelId: string },
+        { result: string } | { result: string; httpBody: number },
+        OuterSvc
+      >;
+      compose({
+        name: 'reject-union-colliding-extra-res',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error second union response arm carries `httpBody: number`, incompatible with outerSpace `httpBody: string`
+        stages: [unionCollidingExtraResPipe],
+      });
+
+      const unionCollidingSharedResPipe = {} as Pipeline<
+        { modelId: string },
+        { result: string } | { result: number },
+        OuterSvc
+      >;
+      compose({
+        name: 'reject-union-colliding-shared-res',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required },
+        // @ts-expect-error second union response arm carries `result: number`, incompatible with outerSpace `result: string`
+        stages: [unionCollidingSharedResPipe],
+      });
+
+      const validUnionResPipe = {} as
+        | Pipeline<{ modelId: string }, { result: string }, OuterSvc>
+        | Pipeline<{ modelId: string }, { result: string; httpBody: string }, OuterSvc>;
+      compose({
+        name: 'allow-valid-union-res',
+        spaces: [outerSpace],
+        request: { modelId: required },
+        response: { result: required, httpBody: optional },
+        stages: [validUnionResPipe],
       });
     };
     void _pipelineTailStatic;

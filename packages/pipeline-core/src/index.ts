@@ -28,6 +28,7 @@ export { dynamic, optional, required, service } from './spec.ts';
 export type {
   AnyTypedSlot,
   CompiledPipeline,
+  ExactKeySpec,
   KeySpec,
   OptionalSlot,
   PickSpec,
@@ -35,8 +36,6 @@ export type {
   Pipeline,
   PipelineTarget,
   RequiredSlot,
-  SlotValue,
   Space,
-  TypedHandoff,
   TypedKeySpec,
 } from './spec.ts';

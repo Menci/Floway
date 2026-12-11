@@ -1,7 +1,4 @@
-import {
-  gatewayCoreResponseSlots,
-  type UpstreamTranslationMeta,
-} from '../../../common/index.ts';
+import type { UpstreamTranslationMeta } from '../../../common/index.ts';
 import {
   collectSummaryTurnFromStream,
   containsCompactionTrigger,
@@ -24,11 +21,12 @@ import {
   hasFlag,
   operationOk,
   type HttpResponseHead,
+  type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
 const compactTriggerResponseSlots = () => ({
-  ...gatewayCoreResponseSlots<'openaiResponses'>(),
+  response: required<ProtocolOperationResult<'openaiResponses'>>(),
   upstreamTranslation: optional<UpstreamTranslationMeta>(),
 });
 
@@ -96,7 +94,7 @@ export const shimOpenAIResponsesCompactTriggerStage = defineStep({
         };
       }
       nativeHead = nativeRes.response.value.head;
-      nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.response.value.value).then(t => t.response);
+      nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.response.value.body).then(t => t.response);
     } finally {
       scope.cancel(nativeCall);
     }

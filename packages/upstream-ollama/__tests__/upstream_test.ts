@@ -188,7 +188,7 @@ describe('ollamaUpstreamRegistration', () => {
 
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
-      expect(run.response.response.value.value).toEqual({ kind: 'json', value: { text: 'hello' } });
+      expect(run.response.response.value.body).toEqual({ kind: 'json', value: { text: 'hello' } });
     }
     expect(observedForm?.get('model')).toBe('qwen-audio:latest');
     expect(observedHeaders?.get('authorization')).toBe('Bearer ollama_test');
@@ -229,7 +229,7 @@ describe('ollamaUpstreamRegistration', () => {
         onResponse: async (result, host) => {
           expect(result.response.ok).toBe(true);
           if (!result.response.ok) return;
-          for await (const item of host.open(result.response.value.value)) {
+          for await (const item of host.open(result.response.value.body)) {
             if (!item.ok) errors.push(item.error.kind);
           }
         },
@@ -289,7 +289,7 @@ describe('ollamaUpstreamRegistration', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+            for await (const _item of host.open(res.response.value.body)) { /* drain */ }
           }
         },
       },
@@ -362,10 +362,72 @@ describe('ollamaUpstreamRegistration', () => {
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
       expect(run.response.response.value.head.status).toBe(200);
-      expect(JSON.stringify(run.response.response.value.value.raw)).toBe(rawBody);
-      expect(run.response.response.value.value.answers).toHaveLength(1);
-      expect(run.response.response.value.value.answers[0]).toMatchObject({ type: 'noul', name: 'ok' });
+      expect(JSON.stringify(run.response.response.value.body.raw)).toBe(rawBody);
+      expect(run.response.response.value.body.answers).toHaveLength(1);
+      expect(run.response.response.value.body.answers[0]).toMatchObject({ type: 'noul', name: 'ok' });
     }
+  });
+
+  test('malformed 2xx decision response returns 502 raw error while still arming probes from framed upstream 200', async () => {
+    const record = buildRecord({
+      id: 'up_ollama_decision_malformed_200',
+      config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
+    });
+    const models = await withMockedFetch(
+      request => new URL(request.url).pathname === '/api/tags' ? jsonResponse({ models: [] }) : new Response('', { status: 404 }),
+      async () => await ollamaUpstreamRegistration.getModels(record, {
+        fetcher: testFetcher,
+        repo: stubUpstreamRuntimeRepo(),
+        manualModels: [{ upstreamModelId: 'decision-m', kind: 'decision', endpoints: { decision: {} } }],
+      }),
+    );
+    const seenPaths: string[] = [];
+    let state: unknown = null;
+    const repo: UpstreamRuntimeRepo = {
+      recordUpstreamMetric: async () => {},
+      upstreams: {
+        getById: async () => ({ ...record, version: 1, state }),
+        saveState: async (_id, mutate) => { state = mutate(state, 1); },
+      },
+    };
+
+    const run = await runPipeline(
+      ollamaPipelines.decision,
+      {
+        upstream: toUpstreamSnapshot({ ...record, version: 1 }),
+        model: models[0]!,
+        decisionTarget: models[0]!.decisionTarget!,
+        payload: parseDecisionRequest('typesafe-systemone', {
+          model: 'decision-m',
+          state: 'evidence',
+          questions: { ok: { type: 'noul', instructions: 'ok?' } },
+        }).request,
+      },
+      stubUpstreamServices({
+        repo,
+        http: {
+          fetcher: () => async url => {
+            const path = new URL(url).pathname;
+            seenPaths.push(path);
+            if (path === '/api/usage') return Response.json(USAGE_TOTALS);
+            if (path === '/api/balance') return Response.json(CREDIT_BALANCE);
+            if (path === '/api/me') return Response.json({ Plan: 'pro', Name: 'op', Email: 'op@example.com' });
+            return new Response('not valid json', { status: 200, headers: { 'content-type': 'text/plain' } });
+          },
+        },
+      }),
+    );
+
+    expect(run.response.response.ok).toBe(false);
+    if (!run.response.response.ok) {
+      expect(run.response.response.error.kind).toBe('raw');
+      if (run.response.response.error.kind === 'raw') {
+        expect(run.response.response.error.head.status).toBe(502);
+      }
+    }
+    expect(run.background).toHaveLength(1);
+    expect(run.background[0]!.status).toBe('fulfilled');
+    expect(seenPaths.slice(1).sort()).toEqual(['/api/balance', '/api/me', '/api/usage']);
   });
 
   test('covers openaiResponses, openaiResponsesCompact, anthropicMessages, openaiCompletions, and openaiEmbeddings pipelines', async () => {
@@ -394,8 +456,8 @@ describe('ollamaUpstreamRegistration', () => {
 
     const services = stubUpstreamServices({ http: { fetcher: () => fetcher } });
     const drain = async <Op extends ProtocolOp>(res: OperationResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value.value)) {
-        for await (const item of host.open(res.response.value.value)) expect(item.ok).toBe(true);
+      if (res.response.ok && isStream(res.response.value.body)) {
+        for await (const item of host.open(res.response.value.body)) expect(item.ok).toBe(true);
       }
     };
 

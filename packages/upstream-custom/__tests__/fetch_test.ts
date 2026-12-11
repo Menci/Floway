@@ -137,7 +137,7 @@ describe('custom transport URLs and auth styles', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
         }
       },
     );
@@ -183,7 +183,7 @@ describe('custom transport URLs and auth styles', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
         }
       },
     );
@@ -244,7 +244,7 @@ describe('custom transport URLs and auth styles', () => {
       },
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
         }
       },
     );
@@ -286,7 +286,7 @@ describe('custom transport URLs and auth styles', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
         }
       },
     );
@@ -302,7 +302,7 @@ describe('custom transport URLs and auth styles', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
         }
       },
     );

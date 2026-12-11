@@ -232,3 +232,29 @@ test('/v1/audio/transcriptions counts a bodyless SSE response as a failed reques
   const [performance] = await repo.performance.listAll();
   assertEquals(performance.errorsNoOutput, 1);
 });
+
+test('/v1/audio/transcriptions treats a string-valued SSE error event as an in-band failure', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await registerAudioModel(repo);
+  await withMockedFetch(
+    () => new Response(
+      'data: {"error":"rate limited"}\n\n',
+      { headers: { 'content-type': 'text/event-stream' } },
+    ),
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { 'x-api-key': apiKey.key },
+        body: transcriptionForm([['stream', 'true']]),
+      });
+      assertEquals(response.status, 200);
+      assertEquals(await response.text(), 'data: {"error":"rate limited"}\n\n');
+    },
+  );
+  await flushAsyncWork();
+  const [usage] = await repo.usage.listAll();
+  assertEquals(usage.requests, 1);
+  const [performance] = await repo.performance.listAll();
+  assertEquals(performance.neutral, 0);
+  assertEquals(performance.errorsNoOutput, 1);
+});

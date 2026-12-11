@@ -1,7 +1,7 @@
 import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../config.ts';
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
-import { compose, required, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
-import type { DecisionTarget, HttpRequestBody } from '@floway-dev/protocols/common';
+import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -79,8 +79,8 @@ export const ollamaPipelines = {
         headers: ollamaHeaders(config),
         body: { kind: 'json', value: { ...renameOutputCap(payload), stream: true, model: model.upstreamModelId } },
       })),
-      ollamaArmProbesStage,
       createDecodeProtocolResponseStage('openaiChatCompletions'),
+      ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -98,8 +98,8 @@ export const ollamaPipelines = {
         headers: ollamaHeaders(config),
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
-      ollamaArmProbesStage,
       createDecodeProtocolResponseStage('openaiResponses'),
+      ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -117,8 +117,8 @@ export const ollamaPipelines = {
         headers: ollamaHeaders(config),
         body: { kind: 'json', value: { ...toCompactPayloadShape(payload), model: model.upstreamModelId } },
       })),
-      ollamaArmProbesStage,
       createDecodeProtocolResponseStage('openaiResponsesCompact'),
+      ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -137,8 +137,8 @@ export const ollamaPipelines = {
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
       attachAnthropicBetaHeaderStage,
-      ollamaArmProbesStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
+      ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -177,8 +177,8 @@ export const ollamaPipelines = {
         headers: ollamaHeaders(config),
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
-      ollamaArmProbesStage,
       createDecodeProtocolResponseStage('openaiCompletions'),
+      ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -196,8 +196,8 @@ export const ollamaPipelines = {
         headers: ollamaHeaders(config),
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
-      ollamaArmProbesStage,
       createDecodeProtocolResponseStage('openaiEmbeddings'),
+      ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -222,8 +222,8 @@ export const ollamaPipelines = {
           body,
         };
       }),
-      ollamaArmProbesStage,
       createDecodeProtocolResponseStage('openaiAudioTranscriptions'),
+      ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -235,22 +235,17 @@ export const ollamaPipelines = {
     request: UPSTREAM_DECISION_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      createBuildHttpRequestStage('decision', {
-        name: `ollama:${PROTOCOL_OPS.decision.slug}:build-http-request`,
-        needs: { decisionTarget: required<DecisionTarget>() },
-        build: ({ upstream, model, payload, decisionTarget }) => {
-          const config = parseOllamaConfigFromSnapshot(upstream);
-          const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
-          return {
-            url: joinBaseAndPath(config.baseUrl, path),
-            method: 'POST',
-            headers: ollamaHeaders(config),
-            body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
-          };
-        },
+      buildOllamaHttpRequest('decision', ({ model, payload, decisionTarget }, config) => {
+        const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
+        return {
+          url: joinBaseAndPath(config.baseUrl, path),
+          method: 'POST',
+          headers: ollamaHeaders(config),
+          body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+        };
       }),
-      ollamaArmProbesStage,
       createDecodeProtocolResponseStage('decision'),
+      ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
     ],

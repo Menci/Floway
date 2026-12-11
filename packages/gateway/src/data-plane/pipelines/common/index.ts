@@ -1,35 +1,30 @@
+export { createAsyncMessageQueue } from './lib/async-queue.ts';
 export {
-  createAsyncMessageQueue,
-  type AsyncMessageQueue,
-} from './lib/async-queue.ts';
-export {
-  badGatewayProtocolResponse,
   filterResponseHeaders,
-  protocolErrorResponse,
+  isAbortedOperationStreamError,
+  operationStreamErrorToError,
+  protocolError,
   renderOperationErrorResponse,
   type RenderedHttpError,
 } from './lib/errors.ts';
 export {
-  inboundHttpResponse,
   inboundHttpResponseValue,
-  inboundWebSocketResponseValue,
-  internalDebugPanicResponse,
   jsonErrorHttpResponse,
-  jsonHttpBody,
   jsonResponseHeaders,
   localApiError,
   openaiPanicResponse,
   openaiUnsupportedUpstreamError,
-  sseHttpBody,
+  serializeBufferedHttpResponseBody,
   sseResponseHeaders,
+  toOwnedBytes,
   wrapNonJsonApiError,
 } from './lib/http-response.ts';
 export {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   waitForStreamStepOrKeepAlive,
-  type StreamStepOrKeepAlive,
 } from './lib/keepalive.ts';
 export {
+  emitUsageEntries,
   performanceTelemetry,
   recordScalarMetering,
   requestOnlyUsageEntry,
@@ -38,28 +33,17 @@ export {
   wrapMeteredStream,
   type MeteringUsageContext,
   type MeteringUsageOptions,
-  type ScalarMeteringRecord,
   type StreamUsageAccumulator,
-  type StreamUsageCompletionStatus,
 } from './lib/metering.ts';
 export {
   encodeOpenAISseFailure,
   wrapSseStream,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';
+export { createGatewayServices } from './services.ts';
 export {
-  isAbortedOperationStreamError,
-  operationStreamErrorToError,
-} from './lib/stream-error.ts';
-export {
-  createGatewayServices,
-  type SubRequestServicesOverrides,
-} from './services.ts';
-export {
-  GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreResponseSlots,
   gatewaySpace,
   gatewayWebSocketSpace,
   INBOUND_HTTP_REQUEST,
@@ -70,7 +54,6 @@ export {
   type GatewayCoreOutput,
   type GatewayCoreRequest,
   type GatewayRequest,
-  type GatewayResponse,
   type GatewayServices,
   type GatewayWebSocketServices,
   type InboundHttpRequest,
@@ -90,7 +73,6 @@ export {
   createEncodeStreamOrScalarHttpStage,
   encodeBufferedHttpStage,
   jsonScalarEncoder,
-  type EncodedScalarHttpResponse,
 } from './stages/encode-scalar-http.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';

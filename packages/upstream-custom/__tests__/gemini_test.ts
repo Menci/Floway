@@ -100,7 +100,7 @@ describe('custom Gemini support', () => {
       async (result, host) => {
         expect(result.response.ok).toBe(true);
         if (!result.response.ok) return;
-        for await (const item of host.open(result.response.value.value)) {
+        for await (const item of host.open(result.response.value.body)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -142,7 +142,7 @@ describe('custom Gemini support', () => {
       },
       async (result, host) => {
         if (result.response.ok) {
-          for await (const _item of host.open(result.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(result.response.value.body)) { /* drain */ }
         }
       },
     );
@@ -183,7 +183,7 @@ describe('custom Gemini support', () => {
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
       expect(res.response.value.head.status).toBe(200);
-      expect(res.response.value.value).toEqual({ totalTokens: 12 });
+      expect(res.response.value.body).toEqual({ totalTokens: 12 });
     }
     expect(observedUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:countTokens');
     expect(observedBody).toEqual({

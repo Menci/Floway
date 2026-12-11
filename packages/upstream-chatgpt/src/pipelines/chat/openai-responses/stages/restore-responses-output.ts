@@ -25,8 +25,8 @@ export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const restored = transformStream(scope, value, reader => (async function* () {
+    const { head, body } = res.response.value;
+    const restored = transformStream(scope, body, reader => (async function* () {
       try {
         for await (const item of restoreChatGPTResponsesOutput(reader)) {
           yield item;

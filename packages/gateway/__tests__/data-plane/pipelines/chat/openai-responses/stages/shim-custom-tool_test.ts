@@ -143,7 +143,7 @@ const runCustomToolShim = async (args: {
           return;
         }
         status = res.response.value.head.status;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.body)) {
           if (item.ok) events.push(item.value);
         }
       },

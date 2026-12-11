@@ -1,4 +1,4 @@
-export interface AsyncMessageQueue<T> {
+interface AsyncMessageQueue<T> {
   push(value: T): boolean;
   close(): void;
   abort(): void;

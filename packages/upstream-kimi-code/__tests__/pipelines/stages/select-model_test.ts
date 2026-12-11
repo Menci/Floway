@@ -15,7 +15,7 @@ import {
   operationOk,
   OPERATION_RESPONSE,
   protocolOpSpaces,
-  rawErrorResponse,
+  rawError,
   UPSTREAM_ANTHROPIC_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
@@ -48,7 +48,7 @@ describe('Kimi Code select-model stages', () => {
           },
           execute: async req => {
             downstreamModelId = req.model.upstreamModelId;
-            return rawErrorResponse({ status: 400, headers: [] }, { kind: 'none' });
+            return { response: rawError({ status: 400, headers: [] }, { kind: 'none' }) };
           },
         }),
       ],
@@ -86,7 +86,7 @@ describe('Kimi Code select-model stages', () => {
           },
           execute: async () => {
             calledNext = true;
-            return rawErrorResponse({ status: 500, headers: [] }, { kind: 'none' });
+            return { response: rawError({ status: 500, headers: [] }, { kind: 'none' }) };
           },
         }),
       ],
@@ -177,7 +177,7 @@ describe('Kimi Code select-model stages', () => {
           },
           execute: async () => {
             calledNext = true;
-            return rawErrorResponse({ status: 500, headers: [] }, { kind: 'none' });
+            return { response: rawError({ status: 500, headers: [] }, { kind: 'none' }) };
           },
         }),
       ],

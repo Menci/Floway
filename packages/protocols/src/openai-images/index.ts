@@ -57,29 +57,52 @@ export interface OpenAIImage {
 }
 
 export interface OpenAIImagesUsageTokensDetails {
-  text_tokens?: number;
-  image_tokens?: number;
+  text_tokens: number;
+  image_tokens: number;
   [key: string]: unknown;
 }
 
 export interface OpenAIImagesUsage {
-  total_tokens?: number;
-  input_tokens?: number;
-  output_tokens?: number;
-  input_tokens_details?: OpenAIImagesUsageTokensDetails;
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  input_tokens_details: OpenAIImagesUsageTokensDetails;
   output_tokens_details?: OpenAIImagesUsageTokensDetails;
   [key: string]: unknown;
 }
 
-export interface OpenAIImagesResult {
+interface OpenAIImagesResultBase {
   created: number;
   data?: OpenAIImage[];
   background?: 'transparent' | 'opaque' | (string & {});
   output_format?: 'png' | 'webp' | 'jpeg' | (string & {});
   size?: string;
   quality?: string;
-  usage?: OpenAIImagesUsage;
   [key: string]: unknown;
+}
+
+export interface OpenAIImagesResult extends OpenAIImagesResultBase {
+  usage?: OpenAIImagesUsage;
+}
+
+// Sparse image usage reported by compatible providers and partial envelopes.
+export interface OpenAIImagesUsageTokensDetailsEx {
+  text_tokens?: number;
+  image_tokens?: number;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesUsageEx {
+  total_tokens?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  input_tokens_details?: OpenAIImagesUsageTokensDetailsEx;
+  output_tokens_details?: OpenAIImagesUsageTokensDetailsEx;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesResultEx extends OpenAIImagesResultBase {
+  usage?: OpenAIImagesUsageEx;
 }
 
 // Streaming SSE events emitted by POST /v1/images/generations and

@@ -294,5 +294,7 @@ export { PROMPT_TOO_LONG_MESSAGE, buildPromptTooLongBody } from './context-windo
 export {
   decodeAnthropicError,
   type AnthropicErrorBody,
+  type AnthropicErrorBodyEx,
   type AnthropicErrorDetail,
+  type AnthropicErrorDetailEx,
 } from './error.ts';

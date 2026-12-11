@@ -228,7 +228,7 @@ describe('customUpstreamRegistration', () => {
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
       expect(res.response.value.head.status).toBe(200);
-      expect(res.response.value.value).toEqual({ raw: { results: [] }, results: [] });
+      expect(res.response.value.body).toEqual({ raw: { results: [] }, results: [] });
     }
   });
 
@@ -272,9 +272,9 @@ describe('customUpstreamRegistration', () => {
       { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
       fetcher,
       async (res, host) => {
-        expect(res.response.ok && isStream(res.response.value.value)).toBe(true);
+        expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.body)) {
           expect(item.ok).toBe(true);
           if (item.ok) seenResponseEvents.push(item.value.type);
         }
@@ -294,9 +294,9 @@ describe('customUpstreamRegistration', () => {
       { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
       fetcher,
     );
-    expect(compactRes.response.ok && !isStream(compactRes.response.value.value)).toBe(true);
+    expect(compactRes.response.ok && !isStream(compactRes.response.value.body)).toBe(true);
     if (compactRes.response.ok) {
-      expect(compactRes.response.value.value).toEqual({
+      expect(compactRes.response.value.body).toEqual({
         id: 'cmp_1',
         object: 'response.compaction',
         output: [],
@@ -348,7 +348,7 @@ describe('customUpstreamRegistration', () => {
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.body)) {
           if (!item.ok) chatErrors.push(item.error.kind);
         }
       },
@@ -361,7 +361,7 @@ describe('customUpstreamRegistration', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value.value)) expect(item.ok).toBe(true);
+          for await (const item of host.open(res.response.value.body)) expect(item.ok).toBe(true);
         }
       },
     );
@@ -377,7 +377,7 @@ describe('customUpstreamRegistration', () => {
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value.value)) expect(item.ok).toBe(true);
+          for await (const item of host.open(res.response.value.body)) expect(item.ok).toBe(true);
         }
       },
     );

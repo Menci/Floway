@@ -100,8 +100,8 @@ export const adaptGeminiGenerateContentTranslatedStage = defineStep({
       return res;
     }
 
-    const { head, value } = res.response.value;
-    const suppressed = suppressThoughtPartsStream(scope, value);
+    const { head, body } = res.response.value;
+    const suppressed = suppressThoughtPartsStream(scope, body);
     return {
       ...res,
       response: operationOk(head, suppressed),

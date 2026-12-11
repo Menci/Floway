@@ -14,25 +14,27 @@ import {
   type OpenAIResponsesWebSocketSession,
 } from './session-store.ts';
 import type { StoredOpenAIResponsesItem } from '../../../../../repo/types.ts';
-import { protocolErrorResponse, type GatewayServices } from '../../../common/index.ts';
+import { protocolError, type GatewayServices } from '../../../common/index.ts';
 import {
   ok,
   transformStream,
+  type Err,
   type Result,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
+import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
   type ClientOpenAIResponsesStreamEvent,
   type OpenAIResponsesCompactionResultEx,
+  type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { OperationErrorResponse, OperationStreamError } from '@floway-dev/upstream';
+import type { OperationError, OperationStreamError } from '@floway-dev/upstream';
 
 export type OpenAIResponsesSessionError =
   | { readonly kind: 'previous_response_not_found'; readonly previousResponseId: string }
@@ -40,7 +42,7 @@ export type OpenAIResponsesSessionError =
 
 export interface DescribedSessionError {
   readonly status: 400 | 404;
-  readonly error: OpenAIErrorBody['error'];
+  readonly error: OpenAIErrorBodyEx['error'];
 }
 
 // Structured domain error descriptors matching OpenAI Responses wire status and
@@ -73,11 +75,11 @@ export const describeOpenAIResponsesSessionError = (
       }
 );
 
-export const sessionErrorToOperationResponse = (
+export const sessionErrorToOperationError = (
   error: OpenAIResponsesSessionError,
-): OperationErrorResponse<OpenAIErrorBody> => {
+): Err<OperationError<OpenAIResponsesErrorBodyEx>> => {
   const described = describeOpenAIResponsesSessionError(error);
-  return protocolErrorResponse(described.status, { error: described.error });
+  return protocolError(described.status, { error: described.error });
 };
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {

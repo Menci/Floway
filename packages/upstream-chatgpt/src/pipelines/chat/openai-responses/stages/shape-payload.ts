@@ -1,4 +1,4 @@
-import type { ChatGPTResponsesRequestContext } from '../../../space.ts';
+import type { ChatGPTResponsesRequestContext } from '../../../common/lib/codex-request.ts';
 import {
   injectChatGPTDefaultInstructions,
   stripChatGPTUnsupportedFields,

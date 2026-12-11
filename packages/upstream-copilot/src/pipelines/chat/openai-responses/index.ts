@@ -1,7 +1,6 @@
 import { deriveOpenAIResponsesWireHeaders } from './lib/headers.ts';
 import {
   compressResponsesPayload,
-  fillEmptyNamespaceDescriptions,
   stripImageGenerationFromPayload,
   stripServiceTier,
 } from './lib/payload.ts';
@@ -15,15 +14,18 @@ import {
   copilotOpenAIResponsesSelectVariantStage,
 } from './stages/select-variant.ts';
 import { COMPACTION_TRIGGER, compactionResponse } from '../../../compaction.ts';
-import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
+import {
+  copilotAuthenticateRequestStage,
+  copilotAuthSpace,
+} from '../../common/stages/authenticate-request.ts';
 import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
-import { copilotAuthSpace } from '../../space.ts';
 import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose, getHeader, ok } from '@floway-dev/pipeline';
-import type {
-  CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesResultEx,
+import {
+  fillEmptyNamespaceDescriptions,
+  type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesResultEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
   createDecodeProtocolResponseStage,

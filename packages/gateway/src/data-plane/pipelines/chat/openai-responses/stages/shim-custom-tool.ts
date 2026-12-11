@@ -1,4 +1,3 @@
-import { gatewayCoreResponseSlots } from '../../../common/index.ts';
 import {
   createCustomToolStreamRestorer,
   rewriteCustomToolShimPayload,
@@ -17,6 +16,7 @@ import type {
 import {
   operationOk,
   type OperationStreamError,
+  type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -36,15 +36,17 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     },
   },
   response: {
-    needs: gatewayCoreResponseSlots<'openaiResponses'>(),
-    provides: gatewayCoreResponseSlots<'openaiResponses'>(),
+    needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+    provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
   },
-  shortCircuit: gatewayCoreResponseSlots<'openaiResponses'>(),
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+  },
   execute: async (req, scope) => {
     const rewritten = rewriteCustomToolShimPayload(req.payload, req.model);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
-      return rewritten.outcome;
+      return { response: rewritten.error };
     }
 
     const res = await scope.next({
@@ -53,7 +55,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     });
     if (!res.response.ok) return res;
 
-    const { head, value: stream } = res.response.value;
+    const { head, body: stream } = res.response.value;
     const restoreEvent = createCustomToolStreamRestorer(rewritten.plan);
     const wrappedStream = transformStream(scope, stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {

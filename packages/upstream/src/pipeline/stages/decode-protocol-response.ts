@@ -3,21 +3,21 @@ import {
   UpstreamContractError,
   type HttpTransportFailure,
 } from '../../http/types.ts';
-import type { UpstreamModel } from '../../model.ts';
-import type { UpstreamSnapshot } from '../../record.ts';
 import {
   operationErrorFromTransportFailure,
   operationOk,
+  protocolError,
+  rawError,
+  transportError,
 } from '../error.ts';
 import type { OutboundHttpFramedResponse } from '../http.ts';
 import {
   PROTOCOL_OPS,
+  protocolOpRequestNeeds,
   type DecodeProtocolScalarFn,
   type DecodeProtocolStepRequest,
   type DecodeProtocolStreamFn,
   type ProtocolOp,
-  type ProtocolOperationError,
-  type ProtocolOpMap,
   type ProtocolOpSpec,
   type ProtocolResponse,
   type ProtocolScalarResponse,
@@ -30,14 +30,9 @@ import {
   getHeader,
   required,
   transformStream,
-  type RequiredSlot,
   type Result,
 } from '@floway-dev/pipeline';
-import {
-  isEventStreamMediaType,
-  type DecisionTarget,
-  type RerankTarget,
-} from '@floway-dev/protocols/common';
+import { isEventStreamMediaType } from '@floway-dev/protocols/common';
 
 export type DecodeProtocolResponseStageOptions<Op extends ProtocolOp> = {
   readonly name?: string;
@@ -47,24 +42,6 @@ export type DecodeProtocolResponseStageOptions<Op extends ProtocolOp> = {
   & ([ProtocolScalarResponse<Op>] extends [never]
     ? { readonly scalar?: never }
     : { readonly scalar?: DecodeProtocolScalarFn<Op> });
-
-type DecodeProtocolRequestNeeds<Op extends ProtocolOp> = {
-  readonly upstream: RequiredSlot<UpstreamSnapshot>;
-  readonly model: RequiredSlot<UpstreamModel>;
-  readonly payload: RequiredSlot<ProtocolOpMap[Op]['request']['payload']>;
-} & (Op extends 'decision'
-  ? { readonly decisionTarget: RequiredSlot<DecisionTarget> }
-  : Op extends 'rerank'
-    ? { readonly rerankTarget: RequiredSlot<RerankTarget> }
-    : Record<never, never>);
-
-const buildDecodeRequestNeeds = <Op extends ProtocolOp>(op: Op): DecodeProtocolRequestNeeds<Op> => ({
-  upstream: required<UpstreamSnapshot>(),
-  model: required<UpstreamModel>(),
-  payload: required<ProtocolOpMap[Op]['request']['payload']>(),
-  ...(op === 'decision' ? { decisionTarget: required<DecisionTarget>() } : {}),
-  ...(op === 'rerank' ? { rerankTarget: required<RerankTarget>() } : {}),
-}) as DecodeProtocolRequestNeeds<Op>;
 
 export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
   op: Op,
@@ -78,7 +55,7 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
   return defineStep({
     name: stageName,
     request: {
-      needs: buildDecodeRequestNeeds(op),
+      needs: protocolOpRequestNeeds(op),
     },
     response: {
       needs: {
@@ -96,7 +73,7 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
       if (!framedResult.ok) {
         return {
           ...rest,
-          response: err<ProtocolOperationError<Op>>(operationErrorFromTransportFailure(framedResult.error)),
+          response: err(operationErrorFromTransportFailure(framedResult.error)),
         };
       }
 
@@ -104,7 +81,7 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
       if (framed.kind === 'body-error') {
         return {
           ...rest,
-          response: err<ProtocolOperationError<Op>>(operationErrorFromTransportFailure(framed.error, framed.head)),
+          response: err(operationErrorFromTransportFailure(framed.error, framed.head)),
         };
       }
 
@@ -113,15 +90,16 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
         if (decoded === null) {
           return {
             ...rest,
-            response: err<ProtocolOperationError<Op>>({ kind: 'raw', head: framed.head, body: framed.body }),
+            response: rawError(framed.head, framed.body),
           };
         }
-        const effectiveHead = decoded.httpStatus !== undefined && decoded.httpStatus !== framed.head.status
-          ? { status: decoded.httpStatus, headers: framed.head.headers }
-          : framed.head;
         return {
           ...rest,
-          response: err<ProtocolOperationError<Op>>({ kind: 'protocol', head: effectiveHead, error: decoded.error }),
+          response: protocolError(
+            decoded.httpStatus ?? framed.head.status,
+            decoded.error,
+            framed.head.headers,
+          ),
         };
       }
 
@@ -162,14 +140,13 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
       ) {
         return {
           ...rest,
-          response: err<ProtocolOperationError<Op>>({
-            kind: 'transport',
-            head,
-            error: new UpstreamContractError(
+          response: transportError(
+            new UpstreamContractError(
               `Upstream returned ${head.status} text/event-stream with empty body`,
               { status: head.status, contentType, bodySnippet: '<empty>', headers: head.headers },
             ),
-          }),
+            head,
+          ),
         };
       }
 

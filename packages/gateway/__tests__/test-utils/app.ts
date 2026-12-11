@@ -12,12 +12,10 @@ import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import {
   getExternalResourceFetcher,
-  getImageProcessor,
   initEnv,
   initExternalResourceFetcher,
   initFileStore,
   initImageCacheStore,
-  initImageProcessor,
   initSocketDial,
   type ImageCacheStore,
 } from '@floway-dev/platform';
@@ -206,11 +204,11 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
   initExternalResourceFetcher(() => Promise.resolve(new Response(null, { status: 404 })));
   initFileStore(new MemoryFileStore());
   initImageCacheStore(createInMemoryImageCacheStore());
-  initImageProcessor(createInMemoryImageProcessor());
+  const imageProcessor = createInMemoryImageProcessor();
   installDumpStubs(initDumpStore, initDumpBroker);
   initGatewayRuntimeBindingsResolver(() => ({
     repo: getRepo(),
-    imageProcessor: getImageProcessor(),
+    imageProcessor,
     externalResourceFetcher: getExternalResourceFetcher(),
     dumpStore: getDumpStore(),
     dumpBroker: getDumpBroker(),

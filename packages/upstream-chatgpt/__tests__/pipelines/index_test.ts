@@ -181,8 +181,8 @@ const runOp = async <Op extends ChatGPTOp>(
     }),
     {
       onResponse: async (res, host) => {
-        if (res.response.ok && isStream(res.response.value.value)) {
-          for await (const item of host.open(res.response.value.value)) {
+        if (res.response.ok && isStream(res.response.value.body)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (!item.ok) throw new Error(`Stream failed: ${JSON.stringify(item.error)}`);
             events.push(item.value as OpenAIResponsesStreamEventEx);
           }
@@ -625,7 +625,7 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
       expect(response.response.value.head.status).toBe(200);
-      expect(response.response.value.value).toEqual({
+      expect(response.response.value.body).toEqual({
         kind: 'json',
         value: { encrypted_output: null, output: 'Search result', results: [] },
       });

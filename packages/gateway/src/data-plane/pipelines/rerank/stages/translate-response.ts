@@ -1,4 +1,3 @@
-import { gatewayCoreResponseSlots } from '../../common/index.ts';
 import { rerankBadGatewayError } from '../lib/errors.ts';
 import {
   defineBranch,
@@ -14,6 +13,7 @@ import {
   operationOk,
   type OperationOk,
   type ProtocolOperationError,
+  type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -37,7 +37,9 @@ export const createTranslateRerankStage = (sourceProtocol: RerankSourceProtocol)
           },
         },
         response: {
-          needs: gatewayCoreResponseSlots<'rerank'>(),
+          needs: {
+            response: required<ProtocolOperationResult<'rerank'>>(),
+          },
           provides: {
             response: required<Result<OperationOk<Record<string, unknown>>, ProtocolOperationError<'rerank'>>>(),
           },
@@ -55,31 +57,19 @@ export const createTranslateRerankStage = (sourceProtocol: RerankSourceProtocol)
         rerankTarget,
       });
       if (!res.response.ok) {
-        return {
-          ...res,
-          response: res.response,
-        };
+        return { ...res, response: res.response };
       }
 
-      const { head, value: canonical } = res.response.value;
+      const { head, body: canonical } = res.response.value;
       if (sourceProtocol === rerankTarget.protocol) {
-        return {
-          ...res,
-          response: operationOk(head, canonical.raw),
-        };
+        return { ...res, response: operationOk(head, canonical.raw) };
       }
 
       try {
         const rendered = renderRerankResponse(sourceProtocol, rerankTarget.protocol, canonical, req.payload);
-        return {
-          ...res,
-          response: operationOk(head, rendered),
-        };
+        return { ...res, response: operationOk(head, rendered) };
       } catch (error) {
-        return {
-          ...res,
-          ...rerankBadGatewayError(sourceProtocol, head, error),
-        };
+        return { ...res, response: rerankBadGatewayError(sourceProtocol, head, error) };
       }
     },
   });

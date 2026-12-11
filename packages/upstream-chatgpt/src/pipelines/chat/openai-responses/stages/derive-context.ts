@@ -5,8 +5,8 @@ import {
   callerTurnMetadata,
   clientChatGPTClientMetadata,
   type ChatGPTActiveAccount,
+  type ChatGPTResponsesRequestContext,
 } from '../../../common/lib/codex-request.ts';
-import type { ChatGPTResponsesRequestContext } from '../../../space.ts';
 import {
   defineStep,
   required,

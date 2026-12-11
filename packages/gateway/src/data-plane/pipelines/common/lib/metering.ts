@@ -1,3 +1,4 @@
+import { isAbortedOperationStreamError } from './errors.ts';
 import type { TokenUsage } from '../../../../repo/types.ts';
 import { mergeUsageQuantities } from '../../../../repo/usage-metrics.ts';
 import { persistPerformanceSample } from '../../../shared/telemetry/performance.ts';
@@ -68,7 +69,7 @@ export const requestOnlyUsageEntry = (identity: TelemetryModelIdentity): UsageEn
   quantities: {},
 });
 
-export interface StreamUsageCompletionStatus {
+interface StreamUsageCompletionStatus {
   readonly completedNormally: boolean;
   readonly aborted: boolean;
   readonly panicked: boolean;
@@ -79,12 +80,15 @@ export interface StreamUsageAccumulator<TEvent> {
   finish(status: StreamUsageCompletionStatus): readonly UsageEntry[];
 }
 
-export interface MeteringUsageContext<Op extends ProtocolOp> {
+export interface MeteringUsageContext<
+  Op extends ProtocolOp,
+  THead extends HttpResponseHead | null = HttpResponseHead,
+> {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly identity: TelemetryModelIdentity;
   readonly payload: ProtocolOpMap[Op]['request']['payload'];
-  readonly head: HttpResponseHead | null;
+  readonly head: THead;
 }
 
 export interface MeteringUsageOptions<Op extends ProtocolOp> {
@@ -96,18 +100,18 @@ export interface MeteringUsageOptions<Op extends ProtocolOp> {
     : (result: ProtocolScalarResponse<Op>, context: MeteringUsageContext<Op>) => readonly UsageEntry[];
   readonly extractFromError?: (
     error: ProtocolOperationError<Op>,
-    context: MeteringUsageContext<Op>,
+    context: MeteringUsageContext<Op, HttpResponseHead | null>,
   ) => readonly UsageEntry[];
 }
 
-export interface ScalarMeteringRecord {
+interface ScalarMeteringRecord {
   readonly telemetry: PerformanceTelemetryContext;
   readonly response: Result<unknown, OperationError<unknown>>;
   readonly entries: readonly UsageEntry[];
   readonly finishedAt: number;
 }
 
-export const sumOutputTokens = (entries: readonly UsageEntry[]): number => {
+const sumOutputTokens = (entries: readonly UsageEntry[]): number => {
   let total = 0;
   for (const entry of entries) {
     const raw = entry.quantities.output_tokens;
@@ -214,9 +218,7 @@ export const wrapMeteredStream = <TEvent>(
       for await (const item of reader) {
         if (!item.ok) {
           sawErr = true;
-          const isAbortErr = item.error.kind === 'aborted'
-            || (item.error.kind === 'transport' && item.error.error.kind === 'aborted');
-          if (!isAbortErr && !producer.signal.aborted) sawNonAbortErr = true;
+          if (!isAbortedOperationStreamError(item.error) && !producer.signal.aborted) sawNonAbortErr = true;
           yield item;
           return;
         }

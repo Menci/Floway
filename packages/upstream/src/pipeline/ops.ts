@@ -1,18 +1,20 @@
-import type { OperationError } from './error.ts';
+import { rawError, type OperationError } from './error.ts';
 import { parseJsonObjectFromBufferedBody } from '../http/body.ts';
 import type { HttpResponseHead, HttpTransportFailure } from '../http/types.ts';
 import type { UpstreamModel } from '../model.ts';
 import type { UpstreamSnapshot } from '../record.ts';
 import {
-  err,
   ok,
+  required,
+  type PickTypedSpec,
+  type RequiredSlot,
   type Result,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
   decodeAnthropicError,
   decodeAnthropicMessagesStream,
-  type AnthropicErrorBody,
+  type AnthropicErrorBodyEx,
   type AnthropicMessagesCountTokensResultEx,
   type AnthropicMessagesPayloadEx,
   type AnthropicMessagesStreamEventEx,
@@ -24,14 +26,13 @@ import {
   type BufferedHttpBody,
   type DecodedProtocolError,
   type DecisionTarget,
-  type OpenAIErrorBody,
+  type OpenAIErrorBodyEx,
   type ProtocolStreamError,
   type RerankTarget,
   type SseReadableFrame,
 } from '@floway-dev/protocols/common';
 import {
   parseDecisionResponse,
-  parseDecisionUsage,
   type CanonicalDecisionRequest,
   type CanonicalDecisionResponse,
 } from '@floway-dev/protocols/decision';
@@ -68,7 +69,7 @@ import {
   decodeOpenAIImagesStream,
   type OpenAIImagesEditsRequest,
   type OpenAIImagesGenerationsPayload,
-  type OpenAIImagesResult,
+  type OpenAIImagesResultEx,
   type OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
 import {
@@ -76,7 +77,7 @@ import {
   decodeOpenAIResponsesStream,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesCompactionResultEx,
-  type OpenAIResponsesErrorBody,
+  type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
@@ -102,17 +103,17 @@ export interface ProtocolOpMap {
   readonly openaiChatCompletions: {
     readonly request: { payload: OpenAIChatCompletionsPayloadEx };
     readonly response: Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError>;
-    readonly error: OpenAIErrorBody;
+    readonly error: OpenAIErrorBodyEx;
   };
   readonly openaiResponses: {
     readonly request: { payload: CanonicalOpenAIResponsesPayload };
     readonly response: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>;
-    readonly error: OpenAIResponsesErrorBody;
+    readonly error: OpenAIResponsesErrorBodyEx;
   };
   readonly openaiResponsesCompact: {
     readonly request: { payload: CanonicalOpenAIResponsesPayload };
     readonly response: OpenAIResponsesCompactionResultEx;
-    readonly error: OpenAIErrorBody;
+    readonly error: OpenAIResponsesErrorBodyEx;
   };
   readonly anthropicMessages: {
     readonly request: {
@@ -120,7 +121,7 @@ export interface ProtocolOpMap {
       anthropicBeta: readonly string[];
     };
     readonly response: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>;
-    readonly error: AnthropicErrorBody;
+    readonly error: AnthropicErrorBodyEx;
   };
   readonly anthropicMessagesCountTokens: {
     readonly request: {
@@ -128,7 +129,7 @@ export interface ProtocolOpMap {
       anthropicBeta: readonly string[];
     };
     readonly response: AnthropicMessagesCountTokensResultEx;
-    readonly error: AnthropicErrorBody;
+    readonly error: AnthropicErrorBodyEx;
   };
   readonly geminiGenerateContent: {
     readonly request: { payload: GeminiGenerateContentPayloadEx };
@@ -143,27 +144,27 @@ export interface ProtocolOpMap {
   readonly openaiCompletions: {
     readonly request: { payload: OpenAICompletionsPayload };
     readonly response: Stream<OpenAICompletionsStreamEventEx, OperationStreamError> | OpenAICompletionsResult;
-    readonly error: OpenAIErrorBody;
+    readonly error: OpenAIErrorBodyEx;
   };
   readonly openaiEmbeddings: {
     readonly request: { payload: OpenAIEmbeddingsPayload };
     readonly response: OpenAIEmbeddingsResultEx;
-    readonly error: OpenAIErrorBody;
+    readonly error: OpenAIErrorBodyEx;
   };
   readonly openaiImagesGenerations: {
     readonly request: { payload: OpenAIImagesGenerationsPayload };
-    readonly response: Stream<OpenAIImagesStreamItem, OperationStreamError> | OpenAIImagesResult;
-    readonly error: OpenAIErrorBody;
+    readonly response: Stream<OpenAIImagesStreamItem, OperationStreamError> | OpenAIImagesResultEx;
+    readonly error: OpenAIErrorBodyEx;
   };
   readonly openaiImagesEdits: {
     readonly request: { payload: OpenAIImagesEditsRequest };
-    readonly response: Stream<OpenAIImagesStreamItem, OperationStreamError> | OpenAIImagesResult;
-    readonly error: OpenAIErrorBody;
+    readonly response: Stream<OpenAIImagesStreamItem, OperationStreamError> | OpenAIImagesResultEx;
+    readonly error: OpenAIErrorBodyEx;
   };
   readonly openaiAudioTranscriptions: {
     readonly request: { payload: OpenAIAudioTranscriptionRequest };
     readonly response: Stream<OpenAIAudioTranscriptionStreamItem, OperationStreamError> | BufferedHttpBody;
-    readonly error: OpenAIErrorBody;
+    readonly error: OpenAIErrorBodyEx;
   };
   readonly rerank: {
     readonly request: {
@@ -179,12 +180,12 @@ export interface ProtocolOpMap {
       decisionTarget: DecisionTarget;
     };
     readonly response: CanonicalDecisionResponse;
-    readonly error: OpenAIErrorBody;
+    readonly error: OpenAIErrorBodyEx | Record<string, unknown>;
   };
   readonly alphaSearch: {
     readonly request: { payload: OpenAIAlphaSearchPayload };
     readonly response: BufferedHttpBody;
-    readonly error: OpenAIErrorBody;
+    readonly error: OpenAIErrorBodyEx;
   };
 }
 
@@ -204,15 +205,43 @@ export type ProtocolStreamOp = {
 export type ProtocolError<Op extends ProtocolOp> = ProtocolOpMap[Op]['error'];
 export type ProtocolOperationError<Op extends ProtocolOp> = OperationError<ProtocolError<Op>>;
 
+export type ProtocolOpTargetNeeds<Op extends ProtocolOp> =
+  Op extends 'decision'
+    ? { readonly decisionTarget: RequiredSlot<DecisionTarget> }
+    : Op extends 'rerank'
+      ? { readonly rerankTarget: RequiredSlot<RerankTarget> }
+      : Record<never, never>;
+
+export const protocolOpTargetNeeds = <Op extends ProtocolOp>(
+  op: Op,
+): ProtocolOpTargetNeeds<Op> => (
+  op === 'decision'
+    ? { decisionTarget: required<DecisionTarget>() }
+    : op === 'rerank'
+      ? { rerankTarget: required<RerankTarget>() }
+      : {}
+) as ProtocolOpTargetNeeds<Op>;
+
+export type ProtocolOpRequestNeeds<Op extends ProtocolOp> = {
+  readonly upstream: RequiredSlot<UpstreamSnapshot>;
+  readonly model: RequiredSlot<UpstreamModel>;
+  readonly payload: RequiredSlot<ProtocolOpMap[Op]['request']['payload']>;
+} & ProtocolOpTargetNeeds<Op>;
+
+export const protocolOpRequestNeeds = <Op extends ProtocolOp>(
+  op: Op,
+): ProtocolOpRequestNeeds<Op> => ({
+  upstream: required<UpstreamSnapshot>(),
+  model: required<UpstreamModel>(),
+  payload: required<ProtocolOpMap[Op]['request']['payload']>(),
+  ...protocolOpTargetNeeds(op),
+});
+
 export type DecodeProtocolStepRequest<Op extends ProtocolOp> = {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly payload: ProtocolOpMap[Op]['request']['payload'];
-} & (Op extends 'decision'
-  ? { readonly decisionTarget: DecisionTarget }
-  : Op extends 'rerank'
-    ? { readonly rerankTarget: RerankTarget }
-    : Record<never, never>);
+} & Readonly<PickTypedSpec<ProtocolOpTargetNeeds<Op>>>;
 
 export interface DecodeProtocolStreamContext<Op extends ProtocolOp> {
   readonly req: DecodeProtocolStepRequest<Op>;
@@ -257,11 +286,10 @@ const passthroughBufferedBody = (body: BufferedHttpBody): Result<BufferedHttpBod
 const badGatewayTextError = (
   head: HttpResponseHead,
   message: string,
-): Result<never, OperationError<never>> => err({
-  kind: 'raw',
-  head: { status: 502, headers: head.headers },
-  body: { kind: 'text', text: message },
-});
+): Result<never, OperationError<never>> => rawError(
+  { status: 502, headers: head.headers },
+  { kind: 'text', text: message },
+);
 
 const decodeDecisionScalar: DecodeProtocolScalarFn<'decision'> = (body, { req, head }) => {
   if (body.kind !== 'json' || !isJsonObject(body.value)) {
@@ -273,11 +301,15 @@ const decodeDecisionScalar: DecodeProtocolScalarFn<'decision'> = (body, { req, h
     );
   }
   try {
-    const usage = parseDecisionUsage(body.value);
-    if (usage.inputTokens !== undefined) {
-      splitInclusiveInputTokens(usage.inputTokens, usage.cachedTokens, usage.cacheWriteTokens);
+    const parsed = parseDecisionResponse(req.decisionTarget.protocol, body.value);
+    if (parsed.usage.inputTokens !== undefined) {
+      splitInclusiveInputTokens(
+        parsed.usage.inputTokens,
+        parsed.usage.cachedTokens,
+        parsed.usage.cacheWriteTokens,
+      );
     }
-    return ok(parseDecisionResponse(req.decisionTarget.protocol, body.value));
+    return ok(parsed);
   } catch (error) {
     return badGatewayTextError(head, error instanceof Error ? error.message : String(error));
   }
@@ -315,7 +347,7 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   openaiResponsesCompact: {
     slug: 'openai-responses-compact',
     decodeScalar: decodeJsonObject<OpenAIResponsesCompactionResultEx>,
-    decodeError: decodeOpenAIError,
+    decodeError: decodeOpenAIResponsesError,
   },
   anthropicMessages: {
     slug: 'anthropic-messages',
@@ -351,13 +383,13 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   openaiImagesGenerations: {
     slug: 'openai-images-generations',
     decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
-    decodeScalar: decodeJsonObject<OpenAIImagesResult>,
+    decodeScalar: decodeJsonObject<OpenAIImagesResultEx>,
     decodeError: decodeOpenAIError,
   },
   openaiImagesEdits: {
     slug: 'openai-images-edits',
     decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
-    decodeScalar: decodeJsonObject<OpenAIImagesResult>,
+    decodeScalar: decodeJsonObject<OpenAIImagesResultEx>,
     decodeError: decodeOpenAIError,
   },
   openaiAudioTranscriptions: {

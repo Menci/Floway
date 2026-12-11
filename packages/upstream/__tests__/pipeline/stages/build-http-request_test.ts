@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest';
 
 import {
   protocolOpSpaces,
+  UPSTREAM_DECISION_REQUEST,
   UPSTREAM_REQUEST,
+  UPSTREAM_RERANK_REQUEST,
   upstreamSpace,
 } from '../../../src/pipeline/space.ts';
 import { createBuildHttpRequestStage } from '../../../src/pipeline/stages/build-http-request.ts';
@@ -14,7 +16,11 @@ import {
   stubUpstreamSnapshot,
 } from '../helpers.ts';
 import { compose, defineSpace, defineTerminal, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
+import type {
+  DecisionTarget,
+  HttpRequestBody,
+  RerankTarget,
+} from '@floway-dev/protocols/common';
 
 describe('createBuildHttpRequestStage', () => {
   test('composes cleanly with or without preceding outbound.http.headers and projects outbound HTTP fields synchronously', async () => {
@@ -201,5 +207,111 @@ describe('createBuildHttpRequestStage', () => {
     expect(observedUrl).toBe('https://provider.example.test/v1/embeddings');
     expect(observedAccountId).toBe('acct_42');
     expect(observedHasBaseUrl).toBe(false);
+  });
+
+  test('provides decisionTarget and rerankTarget natively without ExtraNeeds while preserving them downstream', async () => {
+    let builtDecisionUrl: string | undefined;
+    let downstreamDecisionTarget: DecisionTarget | undefined;
+
+    const decisionPipeline = compose({
+      name: 'test:build-http-decision',
+      spaces: [upstreamSpace, protocolOpSpaces.decision],
+      request: UPSTREAM_DECISION_REQUEST,
+      response: {},
+      stages: [
+        createBuildHttpRequestStage('decision', {
+          build: ({ decisionTarget, model, headers }) => ({
+            url: `https://api.example.test/${decisionTarget.protocol}/${model.upstreamModelId}`,
+            method: 'POST',
+            headers,
+            body: { kind: 'none' },
+          }),
+        }),
+        defineTerminal({
+          name: 'test:capture-decision',
+          request: {
+            'outbound.http.url': required<string>(),
+            decisionTarget: required<DecisionTarget>(),
+          },
+          response: {},
+          execute: async req => {
+            builtDecisionUrl = req['outbound.http.url'];
+            downstreamDecisionTarget = req.decisionTarget;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      decisionPipeline,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel({ upstreamModelId: 'dec-1' }),
+        payload: {
+          sourceProtocol: 'openai-decisions',
+          raw: {},
+          state: { kind: 'text', value: 'hello' },
+          questions: [],
+        },
+        decisionTarget: { protocol: 'typesafe-systemone', path: '/decisions' },
+      },
+      stubUpstreamServices(),
+    );
+
+    expect(builtDecisionUrl).toBe('https://api.example.test/typesafe-systemone/dec-1');
+    expect(downstreamDecisionTarget).toEqual({ protocol: 'typesafe-systemone', path: '/decisions' });
+
+    let builtRerankUrl: string | undefined;
+    let downstreamRerankTarget: RerankTarget | undefined;
+
+    const rerankPipeline = compose({
+      name: 'test:build-http-rerank',
+      spaces: [upstreamSpace, protocolOpSpaces.rerank],
+      request: UPSTREAM_RERANK_REQUEST,
+      response: {},
+      stages: [
+        createBuildHttpRequestStage('rerank', {
+          build: ({ rerankTarget, model, headers }) => ({
+            url: `https://api.example.test/${rerankTarget.protocol}/${model.upstreamModelId}`,
+            method: 'POST',
+            headers,
+            body: { kind: 'none' },
+          }),
+        }),
+        defineTerminal({
+          name: 'test:capture-rerank',
+          request: {
+            'outbound.http.url': required<string>(),
+            rerankTarget: required<RerankTarget>(),
+          },
+          response: {},
+          execute: async req => {
+            builtRerankUrl = req['outbound.http.url'];
+            downstreamRerankTarget = req.rerankTarget;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      rerankPipeline,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel({ upstreamModelId: 'rr-1' }),
+        payload: {
+          sourceProtocol: 'cohere-v2',
+          raw: {},
+          query: 'q',
+          documents: ['d'],
+        },
+        rerankTarget: { protocol: 'voyage-v1', path: '/v1/rerank' },
+      },
+      stubUpstreamServices(),
+    );
+
+    expect(builtRerankUrl).toBe('https://api.example.test/voyage-v1/rr-1');
+    expect(downstreamRerankTarget).toEqual({ protocol: 'voyage-v1', path: '/v1/rerank' });
   });
 });

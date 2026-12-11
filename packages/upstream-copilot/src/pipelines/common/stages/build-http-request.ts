@@ -4,8 +4,6 @@ import {
   deleteHeader,
   required,
   type HttpHeaders,
-  type RequiredSlot,
-  type TypedKeySpec,
 } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
@@ -25,28 +23,19 @@ export interface CopilotHttpRequestSpec {
 // Consumes `copilot.auth` to produce the complete absolute Copilot endpoint URL
 // and Copilot identity headers with `Authorization` owned exclusively by the
 // minted Bearer token.
-export const createCopilotBuildHttpRequestStage = <
-  Op extends ProtocolOp,
-  const ExtraNeeds extends TypedKeySpec = Record<never, never>,
->(
+export const createCopilotBuildHttpRequestStage = <Op extends ProtocolOp>(
   op: Op,
-  build: (input: BuildHttpRequestInput<Op, ExtraNeeds>) => CopilotHttpRequestSpec,
-  options?: { readonly needs?: ExtraNeeds },
+  build: (input: BuildHttpRequestInput<Op>) => CopilotHttpRequestSpec,
 ) =>
-  createBuildHttpRequestStage<
-    Op,
-    { readonly 'copilot.auth': RequiredSlot<CopilotTokenEntry> } & ExtraNeeds,
-    readonly ['copilot.auth']
-  >(op, {
+  createBuildHttpRequestStage(op, {
     name: `copilot:${PROTOCOL_OPS[op].slug}:build-http-request`,
     needs: {
       'copilot.auth': required<CopilotTokenEntry>(),
-      ...options?.needs,
-    } as { readonly 'copilot.auth': RequiredSlot<CopilotTokenEntry> } & ExtraNeeds,
+    },
     consumes: ['copilot.auth'],
     build: input => {
-      const auth = (input as unknown as { readonly 'copilot.auth': CopilotTokenEntry })['copilot.auth'];
-      const spec = build(input as unknown as BuildHttpRequestInput<Op, ExtraNeeds>);
+      const auth = input['copilot.auth'];
+      const spec = build(input);
       const extraHeaders = deleteHeader(spec.headers ?? [], 'authorization');
       return {
         url: `${auth.baseUrl}${spec.path}`,

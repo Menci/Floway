@@ -8,9 +8,8 @@ import {
 } from '../../../../../../src/data-plane/pipelines/chat/common/index.ts';
 import {
   GATEWAY_CORE_RESPONSE,
-  gatewayCoreResponseSlots,
   gatewaySpace,
-  protocolErrorResponse,
+  protocolError,
   type GatewayServices,
 } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { DumpAccumulator } from '../../../../../../src/dump/accumulator.ts';
@@ -53,6 +52,7 @@ import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/tran
 import {
   operationOk,
   protocolOpSpaces,
+  type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -79,7 +79,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         response: GATEWAY_CORE_RESPONSE,
         stages: [defineTerminal({
           name: 'target:responses',
-          response: gatewayCoreResponseSlots<'openaiResponses'>(),
+          response: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
           execute: async (_req, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
@@ -123,7 +123,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             model: required<UpstreamModel>(),
             payload: required<OpenAIChatCompletionsPayloadEx>(),
           },
-          shortCircuit: gatewayCoreResponseSlots<'openaiChatCompletions'>(),
+          shortCircuit: { response: required<ProtocolOperationResult<'openaiChatCompletions'>>() },
           to: {
             openaiResponses: {
               request: {
@@ -178,7 +178,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
                 },
               };
             },
-            renderInputError: inputErr => protocolErrorResponse(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
+            renderInputError: inputErr => protocolError(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
             callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
           }),
         }).to({ openaiResponses: targetBody })],
@@ -194,7 +194,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       const res = await call;
       const items: Array<{ ok: boolean; value?: unknown; error?: unknown }> = [];
       if (res.response.ok) {
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.body)) {
           items.push(item);
         }
       }
@@ -280,7 +280,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       response: GATEWAY_CORE_RESPONSE,
       stages: [defineTerminal({
         name: 'target:responses-dispose',
-        response: gatewayCoreResponseSlots<'openaiResponses'>(),
+        response: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
         execute: async (_req, scope) => {
           const stream = createStream(scope, producer => (async function* () {
             yield ok({
@@ -318,7 +318,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           model: required<UpstreamModel>(),
           payload: required<OpenAIChatCompletionsPayloadEx>(),
         },
-        shortCircuit: gatewayCoreResponseSlots<'openaiChatCompletions'>(),
+        shortCircuit: { response: required<ProtocolOperationResult<'openaiChatCompletions'>>() },
         to: {
           openaiResponses: {
             request: {
@@ -361,7 +361,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             },
             error: () => undefined,
           }),
-          renderInputError: inputErr => protocolErrorResponse(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
+          renderInputError: inputErr => protocolError(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
           callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
         }),
       }).to({ openaiResponses: targetBody })],
@@ -384,7 +384,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         dump.setUpstreamTargetApi(res.upstreamTranslation.targetApi);
       }
 
-      const reader = host.open(res.response.value.value);
+      const reader = host.open(res.response.value.body);
       const first = await reader.next();
       expect(first.done).toBe(false);
 
@@ -438,7 +438,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         request: {
           payload: required<GeminiGenerateContentPayload>(),
         },
-        response: gatewayCoreResponseSlots<'geminiGenerateContent'>(),
+        response: { response: required<ProtocolOperationResult<'geminiGenerateContent'>>() },
         execute: async (req, scope) => {
           targetSawAnthropicBeta = 'anthropicBeta' in req;
           expect('model' in req.payload).toBe(false);
@@ -469,7 +469,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           model: required<UpstreamModel>(),
           payload: required<AnthropicMessagesPayload>(),
         },
-        shortCircuit: gatewayCoreResponseSlots<'anthropicMessages'>(),
+        shortCircuit: { response: required<ProtocolOperationResult<'anthropicMessages'>>() },
         to: {
           geminiGenerateContent: {
             request: {
@@ -490,7 +490,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             { ...payload, stream: true },
             options,
           ),
-          renderInputError: inputErr => protocolErrorResponse(400, {
+          renderInputError: inputErr => protocolError(400, {
             type: 'error',
             error: { type: 'invalid_request_error', message: inputErr.message },
           }),
@@ -510,7 +510,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const res1 = await call1;
     const anthEvents: AnthropicMessagesStreamEventEx[] = [];
     if (res1.response.ok) {
-      for await (const item of host1.open(res1.response.value.value)) {
+      for await (const item of host1.open(res1.response.value.body)) {
         if (item.ok) anthEvents.push(item.value);
       }
     }
@@ -534,7 +534,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         request: {
           anthropicBeta: required<readonly string[]>(),
         },
-        response: gatewayCoreResponseSlots<'anthropicMessages'>(),
+        response: { response: required<ProtocolOperationResult<'anthropicMessages'>>() },
         execute: async (req, scope) => {
           receivedBeta = req.anthropicBeta;
           const stream = createStream(scope, () => (async function* () {
@@ -559,7 +559,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           model: required<UpstreamModel>(),
           payload: required<OpenAIChatCompletionsPayloadEx>(),
         },
-        shortCircuit: gatewayCoreResponseSlots<'openaiChatCompletions'>(),
+        shortCircuit: { response: required<ProtocolOperationResult<'openaiChatCompletions'>>() },
         to: {
           anthropicMessages: {
             request: {
@@ -587,7 +587,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
             },
             error: () => undefined,
           }),
-          renderInputError: inputErr => protocolErrorResponse(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
+          renderInputError: inputErr => protocolError(400, openaiErrorBody(inputErr.message, 'invalid_request_error')),
           callTarget: targetPayload => scope.to.anthropicMessages({
             ...req,
             payload: targetPayload,
@@ -606,7 +606,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     }, env.services);
     const res2 = await call2;
     if (res2.response.ok) {
-      for await (const _item of host2.open(res2.response.value.value)) { /* drain */ }
+      for await (const _item of host2.open(res2.response.value.body)) { /* drain */ }
     }
     host2.cancel(call2);
     host2.close();

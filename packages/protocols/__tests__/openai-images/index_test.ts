@@ -6,6 +6,8 @@ import {
   isOpenAIImagesCompletedEvent,
   isOpenAIImagesErrorEvent,
   isOpenAIImagesPartialImageEvent,
+  type OpenAIImagesResult,
+  type OpenAIImagesResultEx,
 } from '../../src/openai-images/index.ts';
 
 const encoder = new TextEncoder();
@@ -70,5 +72,31 @@ describe('decodeOpenAIImagesStream', () => {
     if (items[1] && !items[1].ok) {
       expect(items[1].error.kind).toBe('incomplete');
     }
+  });
+});
+
+describe('OpenAIImagesResult vs OpenAIImagesResultEx types', () => {
+  it('keeps strict vendor usage assignable to sparse Ex usage while preserving named result fields', () => {
+    const strictResult = {
+      created: 1_700_000_000,
+      data: [{ b64_json: 'AAA=' }],
+      usage: {
+        total_tokens: 30,
+        input_tokens: 10,
+        output_tokens: 20,
+        input_tokens_details: { text_tokens: 10, image_tokens: 0 },
+      },
+    } satisfies OpenAIImagesResult;
+    const sparseResult = {
+      created: strictResult.created,
+      data: strictResult.data,
+      usage: { input_tokens: 10, input_tokens_details: { text_tokens: 10 } },
+    } satisfies OpenAIImagesResultEx;
+    const widened: OpenAIImagesResultEx = strictResult;
+    const created: number = widened.created;
+    const b64: string | undefined = sparseResult.data?.[0]?.b64_json;
+
+    expect(created).toBe(1_700_000_000);
+    expect(b64).toBe('AAA=');
   });
 });

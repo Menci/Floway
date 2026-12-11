@@ -74,7 +74,7 @@ const wrapReasoningDetails = async (value: unknown, options: AffinityEgressOptio
   }));
 };
 
-export const wrapOpenAIChatCompletionsAffinityEgress = <S>(
+const wrapOpenAIChatCompletionsAffinityEgress = <S>(
   scope: StageScope<S>,
   source: Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError>,
   options: AffinityEgressOptions,
@@ -210,8 +210,8 @@ export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, value, {
+    const { head, body } = res.response.value;
+    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, body, {
       codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });

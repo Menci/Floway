@@ -1,12 +1,10 @@
-import {
-  gatewayCoreResponseSlots,
-  type GatewayServices,
-  type UpstreamTranslationMeta,
+import type {
+  GatewayServices,
+  UpstreamTranslationMeta,
 } from '../../../../common/index.ts';
 import {
   runDecryptCompactionOutput,
   runSimulatedCompaction,
-  toCompactErrorOutcome,
 } from '../../lib/compact.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import {
@@ -23,6 +21,7 @@ import {
   hasFlag,
   operationOk,
   type HttpResponseHead,
+  type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -34,14 +33,14 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
     payload: required<CanonicalOpenAIResponsesPayload>(),
   },
   shortCircuit: {
-    ...gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+    response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
     upstreamTranslation: optional<UpstreamTranslationMeta>(),
   },
   to: {
     native: {
       response: {
-        needs: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
-        provides: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+        needs: { response: required<ProtocolOperationResult<'openaiResponsesCompact'>>() },
+        provides: { response: required<ProtocolOperationResult<'openaiResponsesCompact'>>() },
       },
     },
     generate: {
@@ -50,11 +49,11 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
       },
       response: {
         needs: {
-          ...gatewayCoreResponseSlots<'openaiResponses'>(),
+          response: required<ProtocolOperationResult<'openaiResponses'>>(),
           upstreamTranslation: optional<UpstreamTranslationMeta>(),
         },
         provides: {
-          ...gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+          response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
           upstreamTranslation: optional<UpstreamTranslationMeta>(),
         },
       },
@@ -73,7 +72,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
         runGenerate: payload => scope.to.generate({ ...req, payload }),
       });
       if (simulated.kind === 'error') {
-        return toCompactErrorOutcome(simulated.outcome);
+        return simulated.outcome;
       }
       return {
         response: operationOk(simulated.head, simulated.result),
@@ -96,7 +95,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
         };
       }
       nativeHead = nativeRes.response.value.head;
-      nativeResult = nativeRes.response.value.value;
+      nativeResult = nativeRes.response.value.body;
     } finally {
       scope.cancel(nativeCall);
     }
@@ -107,7 +106,7 @@ export const routeOpenAIResponsesCompactTargetStage = defineBranch({
       runReplay: payload => scope.to.generate({ ...req, payload }),
     });
     if (decrypted.kind === 'error') {
-      return toCompactErrorOutcome(decrypted.outcome);
+      return decrypted.outcome;
     }
     return {
       response: operationOk(nativeHead, decrypted.result),

@@ -6,11 +6,11 @@ import {
 import {
   filterResponseHeaders,
   jsonErrorHttpResponse,
-  protocolErrorResponse,
+  protocolError,
   type InboundHttpResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
-import { setHeader } from '@floway-dev/pipeline';
+import { setHeader, type Err } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   geminiGenerateContentStatusForHttpStatus,
@@ -18,10 +18,7 @@ import {
   type GeminiGenerateContentErrorResponse,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { TranslateInputError } from '@floway-dev/translate';
-import type {
-  OperationError,
-  OperationErrorResponse,
-} from '@floway-dev/upstream';
+import type { OperationError } from '@floway-dev/upstream';
 
 const gatewayErrorStatus = (status: number): string => {
   switch (status) {
@@ -93,14 +90,14 @@ export const geminiGenerateContentGatewayError = (
   status: number,
   message: string,
   extension?: Record<string, unknown>,
-): OperationErrorResponse<GeminiGenerateContentErrorResponse> => protocolErrorResponse(
+): Err<OperationError<GeminiGenerateContentErrorResponse>> => protocolError(
   googleRpcHttpStatusCode(status),
   geminiGenerateContentRpcErrorPayload(status, message, extension),
 );
 
 export const geminiGenerateContentInputError = (
   error: TranslateInputError,
-): OperationErrorResponse<GeminiGenerateContentErrorResponse> => {
+): Err<OperationError<GeminiGenerateContentErrorResponse>> => {
   const fields = {
     ...(error.param === undefined ? {} : { param: error.param }),
     ...(error.code === undefined ? {} : { code: error.code }),
@@ -114,12 +111,12 @@ export const geminiGenerateContentInputError = (
 
 export const geminiGenerateContentMissingModelError = (
   modelId: string,
-): OperationErrorResponse<GeminiGenerateContentErrorResponse> =>
+): Err<OperationError<GeminiGenerateContentErrorResponse>> =>
   geminiGenerateContentGatewayError(404, `Model ${modelId} is not available on any configured upstream.`);
 
 export const geminiGenerateContentUnsupportedModelError = (
   endpoint: 'generate' | 'countTokens',
-) => (modelId: string): OperationErrorResponse<GeminiGenerateContentErrorResponse> =>
+) => (modelId: string): Err<OperationError<GeminiGenerateContentErrorResponse>> =>
   geminiGenerateContentGatewayError(
     400,
     `Model ${modelId} does not support ${endpoint === 'countTokens' ? 'countTokens' : 'the Gemini generateContent endpoint'}.`,
@@ -127,7 +124,7 @@ export const geminiGenerateContentUnsupportedModelError = (
 
 export const geminiGenerateContentRoutingUnavailableError = (
   message: string,
-): OperationErrorResponse<GeminiGenerateContentErrorResponse> =>
+): Err<OperationError<GeminiGenerateContentErrorResponse>> =>
   geminiGenerateContentGatewayError(400, message);
 
 const rawErrorSnippet = (body: BufferedHttpBody): string => {

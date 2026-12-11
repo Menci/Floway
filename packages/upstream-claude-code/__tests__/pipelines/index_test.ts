@@ -175,7 +175,7 @@ const runMessages = async (args: {
     {
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
             events.push(item.value);
           }

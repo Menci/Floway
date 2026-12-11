@@ -97,7 +97,7 @@ test('Claude Code SDK compact request preserves x-initiator: agent, overrides x-
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) return;
-          for await (const _item of host.open(res.response.value.value)) {
+          for await (const _item of host.open(res.response.value.body)) {
             // drain
           }
         },
@@ -184,7 +184,7 @@ test('fused stream transform restores omitted thinking display and stamps usage.
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok');
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) observedEvents.push(item.value);
           }
         },

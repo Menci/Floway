@@ -3,12 +3,13 @@ import {
   dynamic,
   optional,
   required,
+  type Err,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import {
   PROTOCOL_OPS,
   upstreamRegistry,
-  type OperationErrorResponse,
+  type OperationError,
   type ProtocolError,
   type ProtocolOp,
   type ProtocolOperationResult,
@@ -39,7 +40,7 @@ const buildUpstreamTargetsForOp = <Op extends ProtocolOp>(
 export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
   op: Op,
   options: {
-    readonly unsupportedUpstreamError: (upstreamKind: string) => OperationErrorResponse<ProtocolError<Op>>;
+    readonly unsupportedUpstreamError: (upstreamKind: string) => Err<OperationError<ProtocolError<Op>>>;
   },
 ) =>
   defineBranch({
@@ -64,7 +65,7 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
     execute: async (req, scope) => {
       const target = scope.to[req.upstream.kind];
       if (target === undefined) {
-        return options.unsupportedUpstreamError(req.upstream.kind);
+        return { response: options.unsupportedUpstreamError(req.upstream.kind) };
       }
       return await target(req);
     },

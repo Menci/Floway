@@ -11,7 +11,7 @@ import {
   service,
   type Result,
 } from '@floway-dev/pipeline';
-import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicErrorBodyEx } from '@floway-dev/protocols/anthropic-messages';
 import {
   formatBufferedBodySnippet,
   PROTOCOL_OPS,
@@ -21,7 +21,7 @@ import {
   type UpstreamStateRepo,
 } from '@floway-dev/upstream';
 
-const extractErrorBodyText = (error: OperationError<AnthropicErrorBody>): string | null => {
+const extractErrorBodyText = (error: OperationError<AnthropicErrorBodyEx>): string | null => {
   if (error.kind === 'protocol') return JSON.stringify(error.error);
   if (error.kind === 'raw') {
     if (error.body.kind === 'json') return JSON.stringify(error.body.value);
@@ -78,7 +78,7 @@ export const claudeCodeObserveTerminalSentinelStage = defineStep({
   },
   response: {
     needs: {
-      response: required<Result<unknown, OperationError<AnthropicErrorBody>>>(),
+      response: required<Result<unknown, OperationError<AnthropicErrorBodyEx>>>(),
     },
   },
   execute: async (req, scope) => {

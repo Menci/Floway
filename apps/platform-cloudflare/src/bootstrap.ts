@@ -17,7 +17,6 @@ import {
   initFetch,
   initFileStore,
   initImageCacheStore,
-  initImageProcessor,
   initRuntimeKind,
   initSocketDial,
   initTimingSafeEqual,
@@ -80,7 +79,6 @@ export const bootstrapCloudflarePlatform = (env: CloudflareEnv): CloudflarePlatf
   const imageCacheStore = new KvImageCacheStore(env.KV, IMAGE_CACHE_POLICY);
   initImageCacheStore(imageCacheStore);
   const imageProcessor = createCloudflareImageProcessor(env.IMAGES, imageCacheStore);
-  initImageProcessor(imageProcessor);
   initSocketDial(cloudflareSocketDial);
   const dumpStore = new FileDumpStore(env.DB, fileStore);
   initDumpStore(dumpStore);

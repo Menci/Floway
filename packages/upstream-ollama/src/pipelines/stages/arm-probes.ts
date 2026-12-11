@@ -10,25 +10,18 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type {
-  HttpResponseHead,
-  OperationError,
-  OperationOk,
+  HttpTransportFailure,
+  OutboundHttpFramedResponse,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-const responseHeadOf = (
-  response: Result<OperationOk<unknown>, OperationError<unknown>>,
-): HttpResponseHead | undefined => {
-  if (response.ok) return response.value.head;
-  return response.error.kind === 'aborted' ? undefined : response.error.head;
-};
-
 const shouldArmOllamaProbes = (
-  response: Result<OperationOk<unknown>, OperationError<unknown>>,
+  framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>,
 ): boolean => {
-  const head = responseHeadOf(response);
-  return head !== undefined && ((head.status >= 200 && head.status < 300) || head.status === 429);
+  if (!framed.ok) return false;
+  if (framed.value.kind === 'ok') return true;
+  return framed.value.kind === 'error-body' && framed.value.head.status === 429;
 };
 
 // Billable cloud inference schedules a detached usage/balance refresh (1m debounce)
@@ -78,12 +71,14 @@ export const ollamaArmProbesStage = defineStep({
     needs: { upstream: required<UpstreamSnapshot>() },
   },
   response: {
-    needs: { response: required<Result<OperationOk<unknown>, OperationError<unknown>>>() },
+    needs: {
+      'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
+    },
   },
   execute: async (req, scope) => {
     const config = parseOllamaConfigFromSnapshot(req.upstream);
     const res = await scope.next(req);
-    if (shouldArmOllamaProbes(res.response)) {
+    if (shouldArmOllamaProbes(res['outbound.http.framed'])) {
       armOllamaProbes(req.upstream, config, scope);
     }
     return res;

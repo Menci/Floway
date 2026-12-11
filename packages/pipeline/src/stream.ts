@@ -121,7 +121,7 @@ const buildStream = <
               return stepPromise;
             },
             return: () => Promise.resolve({ done: true as const, value: undefined }),
-            discard: () => { softDiscard(); },
+            discard: softDiscard,
             [Symbol.asyncIterator]() { return reader; },
           };
           return reader;

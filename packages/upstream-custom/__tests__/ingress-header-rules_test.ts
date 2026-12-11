@@ -120,7 +120,7 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHead
     },
     async (res, host) => {
       if (res.response.ok) {
-        for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+        for await (const _item of host.open(res.response.value.body)) { /* drain */ }
       }
     },
   );
@@ -194,8 +194,8 @@ describe('custom ingress header rules', () => {
 
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
     const drain = async <Op extends ProtocolOp>(res: OperationResponse<Op>, host: HostScope) => {
-      if (res.response.ok && isStream(res.response.value.value)) {
-        for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+      if (res.response.ok && isStream(res.response.value.body)) {
+        for await (const _item of host.open(res.response.value.body)) { /* drain */ }
       }
     };
     const anthropicPayload = { max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] };

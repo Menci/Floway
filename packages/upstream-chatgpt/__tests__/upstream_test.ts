@@ -170,7 +170,7 @@ describe('chatgptUpstreamRegistration', () => {
       {
         onResponse: async (res, host) => {
           if (res.response.ok) {
-            for await (const _item of host.open(res.response.value.value)) {
+            for await (const _item of host.open(res.response.value.body)) {
               // Drain stream to completion.
             }
           }
@@ -226,7 +226,7 @@ describe('chatgptUpstreamRegistration', () => {
     expect(response.response.ok).toBe(true);
     if (response.response.ok) {
       expect(response.response.value.head.status).toBe(200);
-      expect(isStream(response.response.value.value)).toBe(false);
+      expect(isStream(response.response.value.body)).toBe(false);
     }
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe('https://chatgpt.com/backend-api/codex/images/edits');

@@ -133,7 +133,7 @@ const callChat = async (
     {
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const _item of host.open(res.response.value.value)) { /* drain */ }
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
         }
       },
     },
@@ -267,7 +267,7 @@ describe('Ollama usage probe', () => {
 
     expect(run.response.response.ok).toBe(true);
     if (run.response.response.ok) {
-      expect(run.response.response.value.value).toEqual({ input_tokens: 5 });
+      expect(run.response.response.value.body).toEqual({ input_tokens: 5 });
     }
     expect(seenPaths).toEqual(['/v1/messages/count_tokens']);
     expect(run.background).toHaveLength(0);

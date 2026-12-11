@@ -42,8 +42,8 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
     });
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const normalized = transformStream(scope, value, reader => (async function* () {
+    const { head, body } = res.response.value;
+    const normalized = transformStream(scope, body, reader => (async function* () {
       const itemIdState = createStreamItemIdState();
       try {
         for await (const item of reader) {
@@ -90,10 +90,10 @@ export const copilotOpenAIResponsesCompactItemIdMembraneStage = defineStep({
     });
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
+    const { head, body } = res.response.value;
     return {
       ...res,
-      response: operationOk(head, normalizeCompactionResult(value)),
+      response: operationOk(head, normalizeCompactionResult(body)),
     };
   },
 });

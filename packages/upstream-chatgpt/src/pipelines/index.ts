@@ -32,18 +32,15 @@ import {
   trimHeader,
   type ChatGPTActiveAccount,
   type ChatGPTRequestIdentity,
+  type ChatGPTResponsesRequestContext,
 } from './common/lib/codex-request.ts';
 import { chatgptAuthenticateRequestStage } from './common/stages/authenticate-request.ts';
 import { chatgptCaptureQuotaStage } from './common/stages/capture-quota.ts';
 import { chatgptCheckImagePlanStage } from './common/stages/check-image-plan.ts';
 import { chatgptLoadAccountStage } from './common/stages/load-account.ts';
 import {
-  chatgptAccountSpace,
-  chatgptResponsesContextSpace,
-  type ChatGPTResponsesRequestContext,
-} from './space.ts';
-import {
   compose,
+  defineSpace,
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
@@ -65,6 +62,15 @@ import {
   type ProtocolOpMap,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
+
+export const chatgptAccountSpace = defineSpace<{
+  'chatgpt.account': ChatGPTActiveAccount;
+  'chatgpt.planType': string;
+}>();
+
+export const chatgptResponsesContextSpace = defineSpace<{
+  'chatgpt.responsesContext': ChatGPTResponsesRequestContext;
+}>();
 
 const CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS = [
   'x-codex-turn-metadata',

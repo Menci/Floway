@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  badGatewayProtocolResponse,
   filterResponseHeaders,
-  protocolErrorResponse,
+  protocolError,
   renderOperationErrorResponse,
 } from '../../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import {
@@ -60,7 +59,7 @@ describe('common/errors', () => {
   });
 
   it('renders protocol, raw text/empty, aborted, and transport operation errors', () => {
-    const protocol = protocolErrorResponse(
+    const protocol = protocolError(
       404,
       openaiErrorBody('bad model', 'invalid_request_error', {
         param: 'model',
@@ -68,17 +67,16 @@ describe('common/errors', () => {
       }),
       [['content-type', 'text/plain'], ['x-trace', 'p1']],
     );
-    expect(protocol.response.ok).toBe(false);
-    if (protocol.response.ok) throw new Error('expected error response');
-    expect(protocol.response.error.kind).toBe('protocol');
-    if (protocol.response.error.kind === 'protocol') {
-      expect(protocol.response.error.head).toEqual({
+    expect(protocol.ok).toBe(false);
+    expect(protocol.error.kind).toBe('protocol');
+    if (protocol.error.kind === 'protocol') {
+      expect(protocol.error.head).toEqual({
         status: 404,
         headers: [['content-type', 'text/plain'], ['x-trace', 'p1']],
       });
     }
     const protocolRendered = renderOperationErrorResponse(
-      protocol.response.error,
+      protocol.error,
       { wrapNonJson: text => ({ error: { message: text } }) },
     );
     expect(protocolRendered.head.status).toBe(404);
@@ -91,33 +89,6 @@ describe('common/errors', () => {
       value: {
         error: { message: 'bad model', type: 'invalid_request_error', param: 'model', code: 'model_not_found' },
       },
-    });
-
-    const badGateway = badGatewayProtocolResponse(
-      { status: 200, headers: [['content-type', 'text/plain'], ['x-upstream', 'u1']] },
-      new Error('bad upstream payload'),
-    );
-    expect(Object.keys(badGateway)).toEqual(['response']);
-    expect(badGateway.response.ok).toBe(false);
-    if (badGateway.response.ok) throw new Error('expected bad gateway error response');
-    expect(badGateway.response.error.kind).toBe('protocol');
-    if (badGateway.response.error.kind === 'protocol') {
-      expect(badGateway.response.error.head).toEqual({
-        status: 502,
-        headers: [['content-type', 'text/plain'], ['x-upstream', 'u1']],
-      });
-    }
-    const badGatewayRendered = renderOperationErrorResponse(
-      badGateway.response.error,
-      { wrapNonJson: text => ({ error: { message: text } }) },
-    );
-    expect(badGatewayRendered.head).toEqual({
-      status: 502,
-      headers: [['x-upstream', 'u1'], ['content-type', 'application/json']],
-    });
-    expect(badGatewayRendered.body).toMatchObject({
-      kind: 'json',
-      value: { error: { message: expect.stringContaining('bad upstream payload') } },
     });
 
     const htmlRendered = renderOperationErrorResponse(

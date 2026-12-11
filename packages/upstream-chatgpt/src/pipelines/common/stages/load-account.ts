@@ -11,9 +11,9 @@ import {
   service,
   type Err,
 } from '@floway-dev/pipeline';
-import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
+import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
-  abortedErrorResponse,
+  abortedError,
   type OperationError,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -44,23 +44,23 @@ export const chatgptLoadAccountStage = defineStep({
     },
   },
   shortCircuit: {
-    response: required<Err<OperationError<OpenAIErrorBody>>>(),
+    response: required<Err<OperationError<OpenAIErrorBodyEx>>>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
-      return abortedErrorResponse(scope.signal);
+      return { response: abortedError(scope.signal) };
     }
 
     const activeAccount = await readChatGPTActiveAccount(scope.services.repo.upstreams, req.upstream);
     const { account } = activeAccount;
 
     if (account.state !== 'active') {
-      return chatgptSynthetic503(`ChatGPT upstream is ${account.state}`);
+      return { response: chatgptSynthetic503(`ChatGPT upstream is ${account.state}`) };
     }
 
     const accessOnlyFailure = unusableAccessOnlyReason(account);
     if (accessOnlyFailure !== null) {
-      return chatgptSynthetic503(accessOnlyFailure);
+      return { response: chatgptSynthetic503(accessOnlyFailure) };
     }
 
     return await scope.next({

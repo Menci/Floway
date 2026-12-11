@@ -14,15 +14,15 @@ import {
 } from '../../../state.ts';
 import {
   getHeader,
+  type Err,
   type HttpHeaderEntry,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
+import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import {
-  protocolErrorResponse,
+  protocolError,
   type OperationError,
-  type OperationErrorResponse,
   type UpstreamSnapshot,
   type UpstreamStateRepo,
 } from '@floway-dev/upstream';
@@ -58,6 +58,13 @@ export interface ChatGPTRequestIdentity {
   readonly clientRequestId: string;
   readonly turnId: string;
   readonly windowId: string;
+}
+
+export interface ChatGPTResponsesRequestContext {
+  readonly identity: ChatGPTRequestIdentity;
+  readonly clientMetadata: Record<string, unknown>;
+  readonly clientTurnMetadata: Record<string, unknown> | null;
+  readonly responsesLite: boolean;
 }
 
 export interface ChatGPTCompactionTurnMetadata {
@@ -338,13 +345,5 @@ export const parseChatGPTUpstreamError = (
   }
 };
 
-export const chatgptSynthetic503 = (message: string): OperationErrorResponse<OpenAIErrorBody> =>
-  protocolErrorResponse(503, { error: { type: 'chatgpt_upstream_unavailable', message } });
-
-export const chatgptImageUnavailableError = (): OperationErrorResponse<OpenAIErrorBody> =>
-  protocolErrorResponse(403, {
-    error: {
-      type: 'image_tools_unavailable',
-      message: 'ChatGPT Free accounts do not provide Codex image tools.',
-    },
-  });
+export const chatgptSynthetic503 = (message: string): Err<OperationError<OpenAIErrorBodyEx>> =>
+  protocolError(503, { error: { type: 'chatgpt_upstream_unavailable', message } });

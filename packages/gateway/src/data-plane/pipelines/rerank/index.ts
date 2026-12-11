@@ -4,10 +4,10 @@ import {
   rerankUnsupportedUpstreamError,
   rerankWrapNonJsonError,
 } from './lib/errors.ts';
-import { rerankUsageOptions } from './lib/usage.ts';
 import { createFilterRerankCandidatesStage } from './stages/filter-candidates.ts';
 import { createParseRerankHttpStage } from './stages/parse-http.ts';
 import { createTranslateRerankStage } from './stages/translate-response.ts';
+import type { UsageQuantities } from '../../../repo/types.ts';
 import {
   createDispatchUpstreamStage,
   createEncodeJsonHttpStage,
@@ -26,7 +26,10 @@ import {
   required,
   type Result,
 } from '@floway-dev/pipeline';
-import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
+import {
+  parseDecimalString,
+  type RerankSourceProtocol,
+} from '@floway-dev/protocols/common';
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 import {
   protocolOpSpaces,
@@ -56,7 +59,21 @@ const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
     stages: [
       createRecordMeteringStage('rerank', {
         operation: 'rerank',
-        usage: rerankUsageOptions,
+        usage: {
+          extractFromResult: (result, ctx) => {
+            const quantities: UsageQuantities = {};
+            if (result.searchUnits !== undefined) {
+              quantities.rerank_searches = parseDecimalString(String(result.searchUnits));
+            }
+            if (result.totalTokens !== undefined) {
+              quantities.input_tokens = parseDecimalString(String(result.totalTokens));
+            }
+            return [{
+              identity: ctx.identity,
+              quantities,
+            }];
+          },
+        },
       }),
       createDispatchUpstreamStage('rerank', {
         unsupportedUpstreamError: rerankUnsupportedUpstreamError(sourceProtocol),

@@ -369,3 +369,84 @@ test('/v1/decisions and /v1/systemone format transport panic 502 with their resp
     },
   );
 });
+
+test('/v1/decisions rejects System One-incompatible requests without dispatch and routes to an OpenAI candidate when available', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveDecisionUpstream(repo, { protocol: 'typesafe-systemone' });
+
+  const imageUrlBody = JSON.stringify({
+    model: 'public-decision',
+    input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'https://example.com/photo.png' }] }],
+    questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
+  });
+
+  let fetchCalls = 0;
+  await withMockedFetch(
+    () => {
+      fetchCalls++;
+      return jsonResponse({});
+    },
+    async () => {
+      const rejected = await requestAppWithWarmModels('/v1/decisions', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: imageUrlBody,
+      });
+      assertEquals(rejected.status, 400);
+      assertEquals(await rejected.json(), {
+        error: {
+          message: 'Model public-decision does not support this decision request: image 0 must be a base64 data URL to reach a System One target.',
+          type: 'invalid_request_error',
+        },
+      });
+    },
+  );
+  assertEquals(fetchCalls, 0);
+
+  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    id: 'up_decision_openai',
+    name: 'OpenAI Decision Provider',
+    sortOrder: 2,
+    config: {
+      baseUrl: 'https://openai-decision.example.com',
+      ingressHeadersRules: [],
+      apiKey: 'sk-oai-decision',
+      endpoints: {},
+      modelsFetch: { enabled: false, authStyle: 'bearer' },
+    },
+  }), {
+    manualModels: [{
+      upstreamModelId: 'raw-oai-decision',
+      publicModelId: 'public-decision',
+      kind: 'decision',
+      endpoints: { decision: {} },
+      decisionTarget: { protocol: 'openai-decisions' },
+    }],
+  });
+
+  const dialedUrls: string[] = [];
+  await withMockedFetch(
+    request => {
+      dialedUrls.push(request.url);
+      return jsonResponse({
+        model: 'gpt-6-luna',
+        answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
+        usage: { input_tokens: 12, output_tokens: 0 },
+      });
+    },
+    async () => {
+      const ok = await requestAppWithWarmModels('/v1/decisions', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: imageUrlBody,
+      });
+      assertEquals(ok.status, 200);
+      assertEquals(await ok.json(), {
+        model: 'gpt-6-luna',
+        answers: [{ type: 'predicate', name: 'is_bug', probability: 0.9 }],
+        usage: { input_tokens: 12, output_tokens: 0 },
+      });
+    },
+  );
+  assertEquals(dialedUrls, ['https://openai-decision.example.com/v1/decisions']);
+});

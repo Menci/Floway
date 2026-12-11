@@ -12,7 +12,6 @@ import {
   operationStreamErrorToError,
   waitForStreamStepOrKeepAlive,
   wsTextMessage,
-  type GatewayWebSocketServices,
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
 import {
@@ -49,7 +48,7 @@ export interface ActiveOpenAIResponsesTurnState {
 const UTF8_ENCODER = new TextEncoder();
 
 export const emitWsJson = (
-  ctx: WebSocketSessionContext<GatewayWebSocketServices>,
+  ctx: WebSocketSessionContext,
   value: unknown,
   eventId?: string,
   dump?: DumpAccumulator | null,
@@ -61,7 +60,7 @@ export const emitWsJson = (
 };
 
 export const emitWsError = (
-  ctx: WebSocketSessionContext<GatewayWebSocketServices>,
+  ctx: WebSocketSessionContext,
   status: number,
   error: Record<string, unknown>,
   eventId?: string,
@@ -76,7 +75,7 @@ export const emitWsError = (
 // handles `response.interrupt` cancellation and incomplete-envelope synthesis,
 // and renumbers outbound sequence numbers.
 export const deliverWebSocketTurnStream = async (options: {
-  readonly ctx: WebSocketSessionContext<GatewayWebSocketServices>;
+  readonly ctx: WebSocketSessionContext;
   readonly reader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>;
   readonly turn: ActiveOpenAIResponsesTurnState;
   readonly committer: OpenAIResponsesTurnCommitter;

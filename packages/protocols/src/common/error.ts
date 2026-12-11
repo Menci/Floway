@@ -14,9 +14,19 @@ export interface OpenAIErrorDetail {
   readonly [key: string]: unknown;
 }
 
+// Floway uses a LiteLLM-inspired namespace for structured internal diagnostics.
+// https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/proxy/common_request_processing.py#L943-L975
+export interface OpenAIErrorDetailEx extends OpenAIErrorDetail {
+  readonly provider_specific_fields?: Record<string, unknown>;
+}
+
 export interface OpenAIErrorBody {
   readonly error: OpenAIErrorDetail;
   readonly [key: string]: unknown;
+}
+
+export interface OpenAIErrorBodyEx extends OpenAIErrorBody {
+  readonly error: OpenAIErrorDetailEx;
 }
 
 export interface OpenAIErrorExtra {

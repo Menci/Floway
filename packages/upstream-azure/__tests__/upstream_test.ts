@@ -258,7 +258,7 @@ describe('azureUpstreamRegistration', () => {
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.body)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -288,7 +288,7 @@ describe('azureUpstreamRegistration', () => {
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.body)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -305,7 +305,7 @@ describe('azureUpstreamRegistration', () => {
     );
     expect(embRes.response.ok).toBe(true);
     if (embRes.response.ok) {
-      expect(embRes.response.value.value).toEqual({ object: 'list', data: [], model: 'gpt-prod' });
+      expect(embRes.response.value.body).toEqual({ object: 'list', data: [], model: 'gpt-prod' });
     }
 
     expect(seen.map(item => item.url)).toEqual([
@@ -346,7 +346,7 @@ describe('azureUpstreamRegistration', () => {
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.body)) {
           if (!item.ok) errors.push(item.error.kind);
         }
       },
@@ -400,7 +400,7 @@ describe('azureUpstreamRegistration', () => {
     });
     expect(okRes.response.ok).toBe(true);
     if (okRes.response.ok) {
-      expect(okRes.response.value.value).toEqual({ id: 'cmp_1', object: 'response.compaction', output: [] });
+      expect(okRes.response.value.body).toEqual({ id: 'cmp_1', object: 'response.compaction', output: [] });
     }
 
     const errRes = await runAzurePipeline(
@@ -475,7 +475,7 @@ describe('azureUpstreamRegistration', () => {
       async (res, host) => {
         expect(res.response.ok).toBe(true);
         if (!res.response.ok) return;
-        for await (const item of host.open(res.response.value.value)) {
+        for await (const item of host.open(res.response.value.body)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -493,7 +493,7 @@ describe('azureUpstreamRegistration', () => {
     );
     expect(countRes.response.ok).toBe(true);
     if (countRes.response.ok) {
-      expect(countRes.response.value.value).toEqual({ input_tokens: 10 });
+      expect(countRes.response.value.body).toEqual({ input_tokens: 10 });
     }
 
     expect(seen).toEqual([
@@ -562,7 +562,7 @@ describe('azureUpstreamRegistration', () => {
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
       expect(res.response.value.head.status).toBe(200);
-      expect(isStream(res.response.value.value)).toBe(false);
+      expect(isStream(res.response.value.body)).toBe(false);
     }
     expect(observedUrl).toBe('https://example.openai.azure.com/openai/v1/images/edits?api-version=preview');
     expect(observedForm?.get('model')).toBe('gpt-image-2');
@@ -614,7 +614,7 @@ describe('azureUpstreamRegistration', () => {
     expect(observedForm?.get('model')).toBeNull();
     expect(bytesRes.response.ok).toBe(true);
     if (bytesRes.response.ok) {
-      expect(bytesRes.response.value.value).toEqual({ kind: 'text', text: 'hello world' });
+      expect(bytesRes.response.value.body).toEqual({ kind: 'text', text: 'hello world' });
     }
 
     const events: string[] = [];
@@ -635,9 +635,9 @@ describe('azureUpstreamRegistration', () => {
         + 'event: transcript.text.done\ndata: {"type":"transcript.text.done","text":"hi"}\n\n',
       ),
       async (res, host) => {
-        expect(res.response.ok && isStream(res.response.value.value)).toBe(true);
-        if (!res.response.ok || !isStream(res.response.value.value)) return;
-        for await (const item of host.open(res.response.value.value)) {
+        expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
+        if (!res.response.ok || !isStream(res.response.value.body)) return;
+        for await (const item of host.open(res.response.value.body)) {
           expect(item.ok).toBe(true);
           if (item.ok) events.push(item.value.event.type);
         }
@@ -687,9 +687,9 @@ describe('azureUpstreamRegistration', () => {
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
       expect(res.response.value.head.status).toBe(200);
-      expect(JSON.stringify(res.response.value.value.raw)).toBe(rawBody);
-      expect(res.response.value.value.answers).toHaveLength(1);
-      expect(res.response.value.value.answers[0]).toMatchObject({ type: 'noul', name: 'ok' });
+      expect(JSON.stringify(res.response.value.body.raw)).toBe(rawBody);
+      expect(res.response.value.body.answers).toHaveLength(1);
+      expect(res.response.value.body.answers[0]).toMatchObject({ type: 'noul', name: 'ok' });
     }
   });
 
@@ -711,7 +711,7 @@ describe('azureUpstreamRegistration', () => {
       { upstream: snapshot, model: model!, payload: { prompt: 'hi' } },
       async () => jsonResponse({ id: 'cmpl-1', object: 'text_completion', created: 1, model: 'gpt-prod', choices: [] }),
     );
-    expect(jsonCompletion.response.ok && !isStream(jsonCompletion.response.value.value)).toBe(true);
+    expect(jsonCompletion.response.ok && !isStream(jsonCompletion.response.value.body)).toBe(true);
 
     const streamChunks: string[] = [];
     await runAzurePipeline(
@@ -722,9 +722,9 @@ describe('azureUpstreamRegistration', () => {
         + 'data: [DONE]\n\n',
       ),
       async (res, host) => {
-        expect(res.response.ok && isStream(res.response.value.value)).toBe(true);
-        if (!res.response.ok || !isStream(res.response.value.value)) return;
-        for await (const item of host.open(res.response.value.value)) {
+        expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
+        if (!res.response.ok || !isStream(res.response.value.body)) return;
+        for await (const item of host.open(res.response.value.body)) {
           expect(item.ok).toBe(true);
           if (item.ok && 'choices' in item.value) streamChunks.push(item.value.choices[0]?.text ?? '');
         }
@@ -744,7 +744,7 @@ describe('azureUpstreamRegistration', () => {
     expect(imageUrl).toBe('https://example.openai.azure.com/openai/v1/images/generations?api-version=preview');
     expect(imageRes.response.ok).toBe(true);
     if (imageRes.response.ok) {
-      expect(imageRes.response.value.value).toEqual({ created: 1, data: [] });
+      expect(imageRes.response.value.body).toEqual({ created: 1, data: [] });
     }
   });
 });

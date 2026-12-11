@@ -16,6 +16,7 @@ import {
 import {
   createAsyncMessageQueue,
   createGatewayServices,
+  toOwnedBytes,
   wsBinaryMessage,
   wsTextMessage,
   type GatewayAuth,
@@ -54,15 +55,6 @@ const rawDataToWebSocketMessage = (data: unknown): WebSocketMessage => {
     return wsBinaryMessage(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   }
   throw new TypeError(`Unsupported WebSocket message data: ${typeof data}`);
-};
-
-const toOwnedUint8Array = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
-  if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
-    return bytes as Uint8Array<ArrayBuffer>;
-  }
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy;
 };
 
 // Protocol-agnostic WebSocket host: one upgrade maps to one `host.run(...)`
@@ -221,9 +213,6 @@ export const servePipelineWebSocket = async (
 
   const { headers: upgradeHeaders, messages: outboundMessages } = wsResponse['inbound.ws.response'];
   const plainUpgradeHeaders = headersToPlainEntries(upgradeHeaders);
-  for (const [name, value] of plainUpgradeHeaders) {
-    c.header(name, value);
-  }
 
   const outboundPump = (async () => {
     let outReader: StreamReader<WebSocketMessage, never> | null = null;
@@ -231,7 +220,8 @@ export const servePipelineWebSocket = async (
       outReader = host.open(outboundMessages);
 
       for await (const item of outReader) {
-        if (closed || !item.ok) break;
+        if (closed) break;
+        if (!item.ok) throw new Error('Invariant broken: infallible WebSocket stream emitted Err');
         const socket = activeSocket ?? await socketReady;
         if (closed || socket?.readyState !== 1) {
           closeConnection();
@@ -241,7 +231,7 @@ export const servePipelineWebSocket = async (
           socket.send(
             item.value.kind === 'text'
               ? item.value.text
-              : toOwnedUint8Array(item.value.bytes),
+              : toOwnedBytes(item.value.bytes),
           );
         } catch {
           closeConnection();
@@ -282,6 +272,9 @@ export const servePipelineWebSocket = async (
 
   const upgradeResolver = webSocketUpgradeResolver();
   if (upgradeResolver !== null) {
+    for (const [name, value] of plainUpgradeHeaders) {
+      c.header(name, value, { append: true });
+    }
     try {
       return await upgradeResolver(c, events);
     } catch (error) {

@@ -1,9 +1,7 @@
 import { filterResponseHeaders, renderOperationErrorResponse } from '../lib/errors.ts';
 import {
   inboundHttpResponseValue,
-  jsonHttpBody,
   jsonResponseHeaders,
-  sseHttpBody,
   sseResponseHeaders,
   wrapNonJsonApiError,
 } from '../lib/http-response.ts';
@@ -24,18 +22,40 @@ import {
   type Stream,
   type TypedKeySpec,
 } from '@floway-dev/pipeline';
-import type { BufferedHttpBody, SseWritableFrame } from '@floway-dev/protocols/common';
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import type {
-  AbortedFailure,
-  HttpResponseBody,
   HttpResponseHead,
   OperationError,
   OperationOk,
   OperationStreamError,
   ProtocolOp,
   ProtocolOperationResult,
-  ProtocolResponse,
+  ProtocolScalarResponse,
+  ProtocolStreamEvent,
 } from '@floway-dev/upstream';
+
+interface EncodedScalarHttpResponse {
+  readonly headers: HttpHeaders;
+  readonly body: BufferedHttpBody;
+}
+
+export const jsonScalarEncoder = (
+  value: unknown,
+  head: HttpResponseHead,
+): EncodedScalarHttpResponse => ({
+  headers: jsonResponseHeaders(head),
+  body: { kind: 'json', value },
+});
+
+export const bufferedScalarEncoder = (
+  value: BufferedHttpBody,
+  head: HttpResponseHead,
+): EncodedScalarHttpResponse => ({
+  headers: value.kind === 'json'
+    ? jsonResponseHeaders(head)
+    : filterResponseHeaders(head.headers),
+  body: value,
+});
 
 const ENCODE_BUFFERED_HTTP_STAGE_NAME = 'gateway:encode-buffered-http';
 
@@ -55,27 +75,25 @@ export const encodeBufferedHttpStage = defineStep({
     const { response, ...rest } = res;
 
     if (!response.ok) {
-      const rendered = renderOperationErrorResponse(response.error, {
-        wrapNonJson: wrapNonJsonApiError,
-      });
       return {
         ...rest,
-        'inbound.http.response': inboundHttpResponseValue(rendered.head, rendered.body),
+        'inbound.http.response': renderOperationErrorResponse(response.error, {
+          wrapNonJson: wrapNonJsonApiError,
+        }),
       };
     }
 
-    const { head: upstreamHead, value: body } = response.value;
+    const { head: upstreamHead, body } = response.value;
+    const scalar = bufferedScalarEncoder(body, upstreamHead);
     return {
       ...rest,
-      'inbound.http.response': inboundHttpResponseValue(
-        {
+      'inbound.http.response': {
+        head: {
           status: upstreamHead.status,
-          headers: body.kind === 'json'
-            ? jsonResponseHeaders(upstreamHead)
-            : filterResponseHeaders(upstreamHead.headers),
+          headers: scalar.headers,
         },
-        body,
-      ),
+        body: scalar.body,
+      },
     };
   },
 });
@@ -103,66 +121,39 @@ export const createEncodeJsonHttpStage = (options?: {
       const { response, ...rest } = res;
 
       if (!response.ok) {
-        const rendered = renderOperationErrorResponse(response.error, { wrapNonJson });
         return {
           ...rest,
-          'inbound.http.response': inboundHttpResponseValue(rendered.head, rendered.body),
+          'inbound.http.response': renderOperationErrorResponse(response.error, { wrapNonJson }),
         };
       }
 
-      const { head: upstreamHead, value } = response.value;
-      if (isStream(value)) {
+      const { head: upstreamHead, body } = response.value;
+      if (isStream(body)) {
         throw new Error(`${stageName}: expected scalar response`);
       }
 
+      const scalar = jsonScalarEncoder(body, upstreamHead);
       return {
         ...rest,
-        'inbound.http.response': inboundHttpResponseValue(
-          {
+        'inbound.http.response': {
+          head: {
             status: upstreamHead.status,
-            headers: jsonResponseHeaders(upstreamHead),
+            headers: scalar.headers,
           },
-          jsonHttpBody(value),
-        ),
+          body: scalar.body,
+        },
       };
     },
   });
 };
 
-export interface EncodedScalarHttpResponse {
-  readonly headers: HttpHeaders;
-  readonly body: HttpResponseBody<SseWritableFrame, AbortedFailure>;
-}
-
-export const jsonScalarEncoder = (
-  value: unknown,
-  head: HttpResponseHead,
-): EncodedScalarHttpResponse => ({
-  headers: jsonResponseHeaders(head),
-  body: jsonHttpBody(value),
-});
-
-export const bufferedScalarEncoder = (
-  value: BufferedHttpBody,
-  head: HttpResponseHead,
-): EncodedScalarHttpResponse => ({
-  headers: filterResponseHeaders(head.headers),
-  body: value,
-});
-
 type StreamOrScalarOp = {
-  [K in ProtocolOp]: Extract<ProtocolResponse<K>, Stream<any, OperationStreamError>> extends never
+  [Op in ProtocolOp]: [ProtocolStreamEvent<Op>] extends [never]
     ? never
-    : Exclude<ProtocolResponse<K>, Stream<any, OperationStreamError>> extends never
-      ? never
-      : K;
+    : [ProtocolScalarResponse<Op>] extends [never]
+        ? never
+        : Op;
 }[ProtocolOp];
-
-type StreamItemOf<T> = Extract<T, Stream<any, OperationStreamError>> extends Stream<infer TItem, OperationStreamError>
-  ? TItem
-  : never;
-
-type ScalarOf<T> = Exclude<T, Stream<any, OperationStreamError>>;
 
 export const createEncodeStreamOrScalarHttpStage = <
   Op extends StreamOrScalarOp,
@@ -176,17 +167,15 @@ export const createEncodeStreamOrScalarHttpStage = <
     readonly consumes?: ExtraConsumes;
     readonly wrapNonJson?: (text: string, status: number) => unknown;
     readonly encodeScalar: (
-      value: ScalarOf<ProtocolResponse<Op>>,
+      value: ProtocolScalarResponse<Op>,
       head: HttpResponseHead,
     ) => EncodedScalarHttpResponse;
     readonly createSseHandlers: (
       request: PickTypedSpec<ExtraNeeds>,
       producer: StageScope<GatewayServices>,
-    ) => SseStreamHandlers<StreamItemOf<ProtocolResponse<Op>>>;
+    ) => SseStreamHandlers<ProtocolStreamEvent<Op>>;
   },
 ) => {
-  type TEvent = StreamItemOf<ProtocolResponse<Op>>;
-  type TScalar = ScalarOf<ProtocolResponse<Op>>;
   const wrapNonJson = options.wrapNonJson ?? wrapNonJsonApiError;
   const extraNeedKeys = options.needs === undefined ? [] : Object.keys(options.needs);
   const needs = (options.needs ?? {}) as ExtraNeeds;
@@ -226,30 +215,32 @@ export const createEncodeStreamOrScalarHttpStage = <
       const { response, ...rest } = res;
 
       if (!response.ok) {
-        const rendered = renderOperationErrorResponse(response.error, { wrapNonJson });
         return {
           ...rest,
-          'inbound.http.response': inboundHttpResponseValue(rendered.head, rendered.body),
+          'inbound.http.response': renderOperationErrorResponse(response.error, { wrapNonJson }),
         };
       }
 
-      const { head: upstreamHead, value } = response.value;
-      if (!isStream(value)) {
-        const scalar = options.encodeScalar(value as TScalar, upstreamHead);
+      const { head: upstreamHead, body } = response.value;
+      if (!isStream(body)) {
+        const scalar = options.encodeScalar(body as ProtocolScalarResponse<Op>, upstreamHead);
         return {
           ...rest,
-          'inbound.http.response': inboundHttpResponseValue(
-            {
+          'inbound.http.response': {
+            head: {
               status: upstreamHead.status,
               headers: scalar.headers,
             },
-            scalar.body,
-          ),
+            body: scalar.body,
+          },
         };
       }
 
-      const sseStream = wrapSseStream(scope, value as Stream<TEvent, OperationStreamError>, producer =>
-        options.createSseHandlers(extraInput as PickTypedSpec<ExtraNeeds>, producer));
+      const sseStream = wrapSseStream(
+        scope,
+        body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>,
+        producer => options.createSseHandlers(extraInput as PickTypedSpec<ExtraNeeds>, producer),
+      );
 
       // Server-Sent Events clients accept only HTTP 200 for `text/event-stream`.
       // https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
@@ -260,7 +251,7 @@ export const createEncodeStreamOrScalarHttpStage = <
             status: 200,
             headers: sseResponseHeaders(upstreamHead),
           },
-          sseHttpBody(sseStream),
+          { kind: 'sse', stream: sseStream },
         ),
       };
     },

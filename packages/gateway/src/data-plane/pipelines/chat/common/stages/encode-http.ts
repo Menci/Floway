@@ -1,10 +1,8 @@
 import {
   inboundHttpResponseValue,
   isAbortedOperationStreamError,
-  jsonHttpBody,
   jsonResponseHeaders,
   operationStreamErrorToError,
-  sseHttpBody,
   sseResponseHeaders,
   wrapSseStream,
   type GatewayServices,
@@ -34,13 +32,12 @@ import type {
   ProtocolOperationError,
   ProtocolOperationResult,
   ProtocolResponse,
+  ProtocolStreamEvent,
 } from '@floway-dev/upstream';
 
 type DualModeChatOp = {
   [K in ProtocolOp]: ProtocolResponse<K> extends Stream<any, OperationStreamError> ? K : never;
 }[ProtocolOp];
-
-type StreamItemOf<T> = T extends Stream<infer TItem, OperationStreamError> ? TItem : never;
 
 interface DualModeChatBaseNeeds {
   readonly stream: RequiredSlot<boolean>;
@@ -65,17 +62,17 @@ export const createEncodeDualModeChatHttpStage = <
     readonly createCollector: (
       head: HttpResponseHead,
       dump: GatewayServices['dump'],
-    ) => StreamCollector<StreamItemOf<ProtocolResponse<Op>>, TCollected>;
+    ) => StreamCollector<ProtocolStreamEvent<Op>, TCollected>;
     readonly renderStreamError: (cause: Error) => RenderedHttpError;
     readonly createSseHandlers: (
       request: PickTypedSpec<ExtraNeeds>,
       producer: StageScope<GatewayServices>,
-    ) => SseStreamHandlers<StreamItemOf<ProtocolResponse<Op>>>;
+    ) => SseStreamHandlers<ProtocolStreamEvent<Op>>;
     readonly jsonHeaders?: (head: HttpResponseHead) => HttpHeaders;
     readonly sseHeaders?: (head: HttpResponseHead) => HttpHeaders;
   },
 ) => {
-  type TEvent = StreamItemOf<ProtocolResponse<Op>>;
+  type TEvent = ProtocolStreamEvent<Op>;
   const extraNeedKeys = options.needs === undefined ? [] : Object.keys(options.needs);
   const extraConsumes = options.consumes ?? [];
   const needs = {
@@ -121,15 +118,14 @@ export const createEncodeDualModeChatHttpStage = <
       const { response, ...restRes } = res;
 
       if (!response.ok) {
-        const rendered = options.renderError(response.error);
         return {
           ...restRes,
-          'inbound.http.response': inboundHttpResponseValue(rendered.head, rendered.body),
+          'inbound.http.response': options.renderError(response.error),
         };
       }
 
-      const { head: upstreamHead, value } = response.value;
-      const stream = value as Stream<TEvent, OperationStreamError>;
+      const { head: upstreamHead, body } = response.value;
+      const stream = body as Stream<TEvent, OperationStreamError>;
 
       if (!wantsStream) {
         const collected = await collectStream(
@@ -148,18 +144,18 @@ export const createEncodeDualModeChatHttpStage = <
         if (!collected.ok) {
           return {
             ...restRes,
-            'inbound.http.response': inboundHttpResponseValue(collected.error.head, collected.error.body),
+            'inbound.http.response': collected.error,
           };
         }
         return {
           ...restRes,
-          'inbound.http.response': inboundHttpResponseValue(
-            {
+          'inbound.http.response': {
+            head: {
               status: upstreamHead.status,
               headers: buildJsonHeaders(upstreamHead),
             },
-            jsonHttpBody(collected.value),
-          ),
+            body: { kind: 'json' as const, value: collected.value },
+          },
         };
       }
 
@@ -173,7 +169,7 @@ export const createEncodeDualModeChatHttpStage = <
             status: upstreamHead.status,
             headers: buildSseHeaders(upstreamHead),
           },
-          sseHttpBody(sseStream),
+          { kind: 'sse', stream: sseStream },
         ),
       };
     },

@@ -65,7 +65,7 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
       },
     );
     if (trip.type === 'input-error') {
-      return anthropicMessagesInputError(trip);
+      return { response: anthropicMessagesInputError(trip) };
     }
 
     const targetRes = await scope.to.geminiGenerateContent({
@@ -77,7 +77,6 @@ export const routeAnthropicMessagesCountTokensTargetStage = defineBranch({
       targetApi: 'geminiGenerateContent',
       translateError: trip.error,
       invalidResponseError: message => anthropicMessagesErrorBody('api_error', message),
-      extractCount: decoded => decoded.totalTokens,
       encodeCount: (input_tokens): AnthropicMessagesCountTokensResultEx => ({ input_tokens }),
     });
     return {

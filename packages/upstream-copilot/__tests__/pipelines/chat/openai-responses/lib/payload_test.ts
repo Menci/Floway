@@ -2,7 +2,6 @@ import { test } from 'vitest';
 
 import {
   compressResponsesInlineImages,
-  fillEmptyNamespaceDescriptions,
   stripImageGenerationFromPayload,
   stripServiceTier,
 } from '../../../../../src/pipelines/chat/openai-responses/lib/payload.ts';
@@ -87,41 +86,6 @@ test('compressResponsesInlineImages deduplicates identical data URLs and skips r
   const second = await compressResponsesInlineImages(first, 'gpt-test', processor);
   assertEquals(calls, 2);
   assertEquals(imageUrlOf(second[0]!), 'data:image/webp;base64,AQID');
-});
-
-test('fillEmptyNamespaceDescriptions fills empty namespace descriptions and preserves non-empty ones', () => {
-  const describedNamespace = {
-    type: 'namespace' as const,
-    name: 'collaboration',
-    description: 'Tools for spawning and managing sub-agents.',
-    tools: [{ type: 'function' as const, name: 'spawn_agent', description: 'Spawn an agent.' }],
-  };
-  const result = fillEmptyNamespaceDescriptions({
-    input: [{
-      type: 'additional_tools',
-      role: 'developer',
-      tools: [
-        {
-          type: 'namespace',
-          name: 'functions',
-          description: '',
-          tools: [{ type: 'custom', name: 'exec', description: 'Execute code.' }],
-        },
-        describedNamespace,
-      ],
-    }],
-  });
-  const [item] = result.input;
-  if (item?.type !== 'additional_tools') throw new Error('expected additional_tools');
-  assertEquals(item.tools, [
-    {
-      type: 'namespace',
-      name: 'functions',
-      description: 'Tools in the functions namespace.',
-      tools: [{ type: 'custom', name: 'exec', description: 'Execute code.' }],
-    },
-    describedNamespace,
-  ]);
 });
 
 test('stripServiceTier removes service_tier unconditionally', () => {

@@ -7,21 +7,19 @@ import {
   defineStep,
   required,
   service,
+  type Err,
   type Result,
 } from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
-import type {
-  OperationError,
-  OperationErrorResponse,
-} from '@floway-dev/upstream';
+import type { OperationError } from '@floway-dev/upstream';
 
 export const createResolveCandidatesStage = <TError>(
   options: {
     readonly name?: string;
     readonly kind: ModelKind;
     readonly supports?: (candidate: GatewayModelCandidate) => boolean;
-    readonly missingModelError: (modelId: string) => OperationErrorResponse<TError>;
-    readonly unsupportedModelError: (modelId: string) => OperationErrorResponse<TError>;
+    readonly missingModelError: (modelId: string) => Err<OperationError<TError>>;
+    readonly unsupportedModelError: (modelId: string) => Err<OperationError<TError>>;
   },
 ) => {
   const stageName = options.name ?? 'gateway:resolve-candidates';
@@ -56,9 +54,11 @@ export const createResolveCandidatesStage = <TError>(
 
       if (viable.length === 0) {
         scope.services.dump?.error('gateway');
-        return sawModel
-          ? options.unsupportedModelError(modelId)
-          : options.missingModelError(modelId);
+        return {
+          response: sawModel
+            ? options.unsupportedModelError(modelId)
+            : options.missingModelError(modelId),
+        };
       }
 
       return await scope.next({

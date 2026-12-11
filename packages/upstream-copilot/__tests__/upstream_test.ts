@@ -12,7 +12,6 @@ import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import {
   assertEquals,
   assertRejects,
-  createInMemoryImageProcessor,
   jsonResponse,
   runPipeline,
   sseResponse,
@@ -126,7 +125,6 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
       ...(capture === undefined ? {} : { capture }),
     },
     repo,
-    imageProcessor: createInMemoryImageProcessor(),
   });
   const events: Result<ProtocolStreamEvent<Op>, OperationStreamError>[] = [];
   const request: ClosedRequest = {
@@ -140,8 +138,8 @@ const runCopilotPipeline = async <Op extends CopilotPipelineOp>(
     services,
     {
       onResponse: async (res, host) => {
-        if (res.response.ok && isStream(res.response.value.value)) {
-          const stream = res.response.value.value as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
+        if (res.response.ok && isStream(res.response.value.body)) {
+          const stream = res.response.value.body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
           for await (const item of host.open(stream)) events.push(item);
         }
       },
@@ -390,7 +388,7 @@ test('Copilot plugin runs OpenAI Responses prep on compact and sends x-initiator
       });
 
       if (!response.response.ok) throw new Error(`expected compaction result, got error: ${JSON.stringify(response.response.error)}`);
-      assertEquals(response.response.value.value.object, 'response.compaction');
+      assertEquals(response.response.value.body.object, 'response.compaction');
     },
   );
 
@@ -600,7 +598,7 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
         anthropicBeta: betaIntent,
       });
       if (!countRun.response.response.ok) throw new Error('expected ok');
-      assertEquals(countRun.response.response.value.value, { input_tokens: 42 });
+      assertEquals(countRun.response.response.value.body, { input_tokens: 42 });
     },
   );
 
@@ -636,7 +634,7 @@ test('Copilot plugin routes speed=fast to the -fast raw variant and stamps usage
       });
 
       if (!response.response.ok) throw new Error('expected ok');
-      assertEquals(isStream(response.response.value.value), true);
+      assertEquals(isStream(response.response.value.body), true);
 
       const okVals = events.flatMap(item => (item.ok ? [item.value] : []));
       const messageStart = okVals.find(e => e.type === 'message_start');
@@ -813,7 +811,7 @@ test('Copilot image edits keeps multipart uploads with pure Uint8Array serializa
       });
       if (!response.response.ok) throw new Error('expected ok');
       assertEquals(response.response.value.head.status, 200);
-      assertEquals(response.response.value.value, { created: 1, data: [{ b64_json: 'AAAA' }] });
+      assertEquals(response.response.value.body, { created: 1, data: [{ b64_json: 'AAAA' }] });
     },
   );
 
@@ -881,7 +879,7 @@ test('Copilot plugin returns the upstream response when passive quota headers ar
       const { response } = await runCopilotPipeline('openaiChatCompletions', harness.copilotUpstream, harness.repo, model, {
         payload: { messages: [{ role: 'user', content: 'hi' }] },
       });
-      assertEquals(response.response.ok && isStream(response.response.value.value), true);
+      assertEquals(response.response.ok && isStream(response.response.value.body), true);
     },
   );
 
@@ -989,7 +987,7 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       });
       if (!sysOneRun.response.response.ok) throw new Error('expected decoded decision result');
       assertEquals(sysOneRun.response.response.value.head.status, 200);
-      expect(sysOneRun.response.response.value.value).toMatchObject({
+      expect(sysOneRun.response.response.value.body).toMatchObject({
         model: 'microsoft-decision-1',
         raw: { model: 'microsoft-decision-1' },
       });
@@ -1008,7 +1006,7 @@ test('Copilot plugin derives decision endpoints and returns parsed buffered bodi
       });
       if (!openaiRun.response.response.ok) throw new Error('expected decoded decision result');
       assertEquals(openaiRun.response.response.value.head.status, 200);
-      expect(openaiRun.response.response.value.value).toMatchObject({
+      expect(openaiRun.response.response.value.body).toMatchObject({
         model: 'gpt-6-luna',
         raw: { model: 'gpt-6-luna' },
       });

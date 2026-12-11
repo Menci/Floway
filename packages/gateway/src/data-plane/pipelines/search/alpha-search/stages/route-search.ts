@@ -1,7 +1,4 @@
-import {
-  gatewayCoreResponseSlots,
-  type GatewayServices,
-} from '../../../common/index.ts';
+import type { GatewayServices } from '../../../common/index.ts';
 import {
   defineBranch,
   required,
@@ -9,6 +6,7 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
+import type { ProtocolOperationResult } from '@floway-dev/upstream';
 
 export const routeAlphaSearchStage = defineBranch({
   name: 'gateway:alpha-search:route-search',
@@ -19,11 +17,19 @@ export const routeAlphaSearchStage = defineBranch({
   },
   to: {
     passthrough: {
-      response: { needs: gatewayCoreResponseSlots<'alphaSearch'>() },
+      response: {
+        needs: {
+          response: required<ProtocolOperationResult<'alphaSearch'>>(),
+        },
+      },
     },
     local: {
       request: { consumes: ['inbound.http.headers'] },
-      response: { needs: gatewayCoreResponseSlots<'alphaSearch'>() },
+      response: {
+        needs: {
+          response: required<ProtocolOperationResult<'alphaSearch'>>(),
+        },
+      },
     },
   },
   execute: async (req, scope) => {

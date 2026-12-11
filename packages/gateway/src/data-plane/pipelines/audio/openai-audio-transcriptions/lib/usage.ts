@@ -6,7 +6,6 @@ import {
 import {
   requestOnlyUsageEntry,
   type MeteringUsageOptions,
-  type UsageEntry,
 } from '../../../common/index.ts';
 import { getHeader } from '@floway-dev/pipeline';
 import {
@@ -113,7 +112,7 @@ export const openaiAudioTranscriptionUsageMeasurement = (body: unknown): UsageMe
   };
 };
 
-export const measureOpenAIAudioTranscriptionUsage = (value: unknown, sourceApi: string): UsageMeasurement => {
+const measureOpenAIAudioTranscriptionUsage = (value: unknown, sourceApi: string): UsageMeasurement => {
   try {
     return openaiAudioTranscriptionUsageMeasurement(value);
   } catch (error) {
@@ -127,14 +126,6 @@ export const measureOpenAIAudioTranscriptionUsage = (value: unknown, sourceApi: 
 
 const SOURCE_API = '/audio/transcriptions';
 
-const usageEntryFromMeasurement = (
-  identity: UsageEntry['identity'],
-  measurement: UsageMeasurement,
-): UsageEntry => ({
-  identity,
-  ...measurement,
-});
-
 export const openaiAudioTranscriptionsUsageOptions: MeteringUsageOptions<'openaiAudioTranscriptions'> = {
   extractFromError: (error, ctx) => (
     error.kind === 'transport' && ctx.head !== null && ctx.head.status >= 200 && ctx.head.status < 300
@@ -142,7 +133,7 @@ export const openaiAudioTranscriptionsUsageOptions: MeteringUsageOptions<'openai
       : []
   ),
   extractFromResult: (body, ctx) => {
-    const contentType = ctx.head === null ? undefined : getHeader(ctx.head.headers, 'content-type');
+    const contentType = getHeader(ctx.head.headers, 'content-type');
     if (!isJsonMediaType(contentType)) {
       return [requestOnlyUsageEntry(ctx.identity)];
     }
@@ -153,7 +144,7 @@ export const openaiAudioTranscriptionsUsageOptions: MeteringUsageOptions<'openai
       );
       return [requestOnlyUsageEntry(ctx.identity)];
     }
-    return [usageEntryFromMeasurement(ctx.identity, measureOpenAIAudioTranscriptionUsage(body.value, SOURCE_API))];
+    return [{ identity: ctx.identity, ...measureOpenAIAudioTranscriptionUsage(body.value, SOURCE_API) }];
   },
   createStreamAccumulator: ctx => {
     let measurement: UsageMeasurement | null = null;
@@ -165,7 +156,7 @@ export const openaiAudioTranscriptionsUsageOptions: MeteringUsageOptions<'openai
       },
       finish: ({ completedNormally, aborted, panicked }) => {
         if (measurement !== null) {
-          return [usageEntryFromMeasurement(ctx.identity, measurement)];
+          return [{ identity: ctx.identity, ...measurement }];
         }
         if (completedNormally || (!aborted && !panicked)) {
           return [requestOnlyUsageEntry(ctx.identity)];

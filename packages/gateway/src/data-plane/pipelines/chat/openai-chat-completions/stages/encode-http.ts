@@ -1,5 +1,4 @@
-import { toInternalDebugError } from '../../../../shared/internal-error.ts';
-import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
+import { openaiInternalErrorPayload } from '../../../../shared/internal-error.ts';
 import {
   encodeOpenAISseFailure,
   type GatewayServices,
@@ -56,7 +55,7 @@ const createOpenAIChatCompletionsCollector = (
           error: renderOpenAIChatCompletionsError({
             kind: 'protocol',
             head: { status: 502, headers: [] },
-            error: openaiInternalErrorPayload(toInternalDebugError(cause)),
+            error: openaiInternalErrorPayload(cause),
           }),
         };
       }
@@ -74,7 +73,7 @@ export const encodeOpenAIChatCompletionsHttpStage = createEncodeDualModeChatHttp
   renderStreamError: cause => renderOpenAIChatCompletionsError({
     kind: 'protocol',
     head: { status: 502, headers: [] },
-    error: openaiInternalErrorPayload(toInternalDebugError(cause)),
+    error: openaiInternalErrorPayload(cause),
   }),
   createSseHandlers: ({ includeUsage }) => {
     let sawErrorEvent = false;

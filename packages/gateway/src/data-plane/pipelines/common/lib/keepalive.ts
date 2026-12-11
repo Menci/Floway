@@ -3,7 +3,7 @@ import type { OperationStreamError } from '@floway-dev/upstream';
 
 export const DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS = 15_000;
 
-export type StreamStepOrKeepAlive<TEvent, TError = OperationStreamError> =
+type StreamStepOrKeepAlive<TEvent, TError = OperationStreamError> =
   | { readonly kind: 'step'; readonly step: IteratorResult<Result<TEvent, TError>> }
   | { readonly kind: 'keepalive' }
   | { readonly kind: 'aborted' };

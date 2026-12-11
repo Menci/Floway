@@ -6,13 +6,14 @@ import {
   azureResourceRootUrl,
 } from '../endpoint.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
-import { fillEmptyNamespaceDescriptions } from './lib/namespace-descriptions.ts';
-import { compose, required } from '@floway-dev/pipeline';
-import type { DecisionTarget } from '@floway-dev/protocols/common';
+import { compose } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
-import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
+import {
+  fillEmptyNamespaceDescriptions,
+  toCompactPayloadShape,
+} from '@floway-dev/protocols/openai-responses';
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
@@ -84,6 +85,8 @@ export const azurePipelines = {
     ],
   }),
 
+  // Azure OpenAI still enforces the former namespace-description minLength.
+  // https://github.com/openai/codex/issues/37380
   openaiResponses: compose({
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
@@ -251,19 +254,14 @@ export const azurePipelines = {
     request: UPSTREAM_DECISION_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      createBuildHttpRequestStage('decision', {
-        name: `azure:${PROTOCOL_OPS.decision.slug}:build-http-request`,
-        needs: { decisionTarget: required<DecisionTarget>() },
-        build: ({ upstream, model, payload, decisionTarget }) => {
-          const config = parseAzureConfigFromSnapshot(upstream);
-          const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
-          return {
-            url: joinBaseAndPath(azureResourceRootUrl(config.endpoint), path),
-            method: 'POST',
-            headers: openAIHeaders(config),
-            body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
-          };
-        },
+      buildAzureHttpRequest('decision', ({ model, payload, decisionTarget }, config) => {
+        const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
+        return {
+          url: joinBaseAndPath(azureResourceRootUrl(config.endpoint), path),
+          method: 'POST',
+          headers: openAIHeaders(config),
+          body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+        };
       }),
       createDecodeProtocolResponseStage('decision'),
       readHttpResponseStage,

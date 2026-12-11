@@ -13,12 +13,13 @@ import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import {
   createGatewayServices,
   filterResponseHeaders,
+  serializeBufferedHttpResponseBody,
+  toOwnedBytes,
   type GatewayAuth,
   type GatewayServices,
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../pipelines/common/index.ts';
-import { serializeBufferedHttpResponseBody } from '../pipelines/common/lib/http-body.ts';
 import { isAbortError } from '@floway-dev/http';
 import {
   createHostScope,
@@ -54,15 +55,6 @@ const readRequestBody = async (c: Context): Promise<{ bytes: Uint8Array; readonl
     const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
     return { bytes: new Uint8Array(), streamError: msg.length > 500 ? `${msg.slice(0, 497)}…` : msg };
   }
-};
-
-const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
-  if (bytes.buffer instanceof ArrayBuffer) {
-    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  }
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy;
 };
 
 const fileToUploadedFile = async (file: File): Promise<UploadedFile> => ({

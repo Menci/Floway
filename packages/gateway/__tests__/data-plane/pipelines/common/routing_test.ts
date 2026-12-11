@@ -8,11 +8,10 @@ import {
   makeTestUpstreamRegistration,
   withUpstreamRegistrations,
 } from './test-fixtures.ts';
-import { protocolErrorResponse } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
+import { protocolError } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import {
-  inboundHttpResponse,
+  inboundHttpResponseValue,
   openaiUnsupportedUpstreamError,
-  sseHttpBody,
 } from '../../../../src/data-plane/pipelines/common/lib/http-response.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/data-plane/pipelines/common/lib/keepalive.ts';
 import { wrapSseStream } from '../../../../src/data-plane/pipelines/common/lib/sse-stream.ts';
@@ -122,8 +121,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     >();
     const stage = createResolveCandidatesStage({
       kind: 'chat',
-      missingModelError: model => protocolErrorResponse(404, openaiErrorBody(`missing:${model}`, 'invalid_request_error')),
-      unsupportedModelError: model => protocolErrorResponse(400, openaiErrorBody(`unsupported:${model}`, 'invalid_request_error')),
+      missingModelError: model => protocolError(404, openaiErrorBody(`missing:${model}`, 'invalid_request_error')),
+      unsupportedModelError: model => protocolError(400, openaiErrorBody(`unsupported:${model}`, 'invalid_request_error')),
     });
 
     const missingResult = await runStepStageContract({
@@ -205,7 +204,6 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       OperationResponse<'openaiChatCompletions'> & { upstreamTranslation: UpstreamTranslationMeta },
       GatewayServices
     >();
-    const failover = runFailoverStage;
 
     const failoverChildResponseSpec = {
       ...GATEWAY_CORE_RESPONSE,
@@ -230,7 +228,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     const allFail = await runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -313,7 +311,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const nativeWinEnv = createTestPipelineEnv({ repo: nativeWinBaseEnv.repo, dump: nativeWinDump });
     await runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -343,8 +341,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         };
       },
       onResponse: async (res, host) => {
-        if (res.response.ok && isStream(res.response.value.value)) {
-          for await (const _item of host.open(res.response.value.value)) {
+        if (res.response.ok && isStream(res.response.value.body)) {
+          for await (const _item of host.open(res.response.value.body)) {
             // drain
           }
         }
@@ -370,7 +368,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const preDialEnv = createTestPipelineEnv({ repo: preDialBaseEnv.repo, dump: preDialDump });
     const rejectedExhausted = await runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -378,10 +376,12 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       request: { candidates: [c1, c2] },
       services: preDialEnv.services,
       allowShortCircuit: true,
-      next: async childReq => protocolErrorResponse(
-        400,
-        openaiErrorBody(`rejectedBy:${childReq.upstream.id}`, 'invalid_request_error'),
-      ),
+      next: async childReq => ({
+        response: protocolError(
+          400,
+          openaiErrorBody(`rejectedBy:${childReq.upstream.id}`, 'invalid_request_error'),
+        ),
+      }),
     });
     expect(rejectedExhausted.response.response.ok).toBe(false);
     if (!rejectedExhausted.response.response.ok && rejectedExhausted.response.response.error.kind === 'protocol') {
@@ -399,7 +399,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const transportErr = new Error('tcp connection refused');
     const preHeadTransportVsNoRetryHttp = runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -426,7 +426,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     // 4. Pre-head transport loses to an earlier Retry-After HTTP winner.
     const retryAfterBeatsTransport = await runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -463,7 +463,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const post2xxAttempted: string[] = [];
     await expect(runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -492,7 +492,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       const fatalAttempted: string[] = [];
       await expect(runStepStageContract({
         space,
-        stage: failover,
+        stage: runFailoverStage,
         requestSpec: { candidates: required },
         responseSpec: GATEWAY_CORE_RESPONSE,
         childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -514,7 +514,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const abortAttempted: string[] = [];
     const midAbortResult = await runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -542,7 +542,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     preAbortedController.abort(abortReason);
     const preAbortResult = await runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional },
@@ -561,7 +561,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const sharedPayload = { messages: [{ role: 'user' as const, content: 'hello' }] };
     await runStepStageContract({
       space,
-      stage: failover,
+      stage: runFailoverStage,
       requestSpec: { candidates: required, payload: required },
       responseSpec: GATEWAY_CORE_RESPONSE,
       childRequestSpec: { upstream: required, model: required, aliasRules: optional, payload: required },
@@ -594,8 +594,8 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       },
       onResponse: async (res, host) => {
         expect(res.response.ok).toBe(true);
-        if (res.response.ok && isStream(res.response.value.value)) {
-          for await (const item of host.open(res.response.value.value)) {
+        if (res.response.ok && isStream(res.response.value.body)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) drainedEvents += 1;
           }
         }
@@ -681,7 +681,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
         }),
         createDispatchUpstreamStage('anthropicMessagesCountTokens', {
           unsupportedUpstreamError: upstreamKind =>
-            protocolErrorResponse(400, {
+            protocolError(400, {
               type: 'error',
               error: {
                 type: 'invalid_request_error',
@@ -707,7 +707,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(res.response.ok).toBe(true);
     if (res.response.ok) {
       expect(res.response.value.head).toEqual({ status: 200, headers: [] });
-      expect(res.response.value.value).toEqual({ input_tokens: 42 });
+      expect(res.response.value.body).toEqual({ input_tokens: 42 });
     }
     expect(res['outbound.http.dialStartedAt']).toBe(100);
 
@@ -856,10 +856,12 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
               return [];
             },
           }));
-          return inboundHttpResponse(
-            { status: 200, headers: [['content-type', 'text/event-stream']] },
-            sseHttpBody(wrapped),
-          );
+          return {
+            'inbound.http.response': inboundHttpResponseValue(
+              { status: 200, headers: [['content-type', 'text/event-stream']] },
+              { kind: 'sse', stream: wrapped },
+            ),
+          };
         },
       })],
     });

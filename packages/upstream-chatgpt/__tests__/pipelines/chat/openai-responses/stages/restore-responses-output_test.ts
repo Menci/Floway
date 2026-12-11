@@ -71,7 +71,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
     await runPipeline(pipeline, {}, undefined, {
       onResponse: async (res, host) => {
         if (res.response.ok) {
-          for await (const chunk of host.open(res.response.value.value)) {
+          for await (const chunk of host.open(res.response.value.body)) {
             if (chunk.ok) observed.push(chunk.value);
           }
         }

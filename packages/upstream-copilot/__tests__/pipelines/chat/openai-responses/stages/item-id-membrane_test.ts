@@ -90,7 +90,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) events.push(item.value);
           }
         },
@@ -173,7 +173,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
     expect(restored.encrypted_content).toBe('old-blob');
 
     if (!result.response.response.ok) throw new Error('expected ok compaction');
-    const out = result.response.response.value.value.output[0];
+    const out = result.response.response.value.body.output[0];
     if (!out || !isOpenAIResponsesCompactionItem(out) || typeof out.encrypted_content !== 'string') {
       throw new Error('expected compaction output');
     }

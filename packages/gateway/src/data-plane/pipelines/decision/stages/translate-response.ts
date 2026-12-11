@@ -1,10 +1,8 @@
-import { toInternalDebugError } from '../../../shared/internal-error.ts';
-import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import {
-  badGatewayProtocolResponse,
-  gatewayCoreResponseSlots,
-  protocolErrorResponse,
-} from '../../common/index.ts';
+  openaiInternalErrorPayload,
+  toInternalDebugError,
+} from '../../../shared/internal-error.ts';
+import { protocolError } from '../../common/index.ts';
 import {
   defineBranch,
   required,
@@ -13,7 +11,7 @@ import {
 import type {
   DecisionProtocol,
   DecisionTarget,
-  OpenAIErrorBody,
+  OpenAIErrorBodyEx,
 } from '@floway-dev/protocols/common';
 import {
   renderDecisionResponse,
@@ -23,6 +21,7 @@ import {
   operationOk,
   type OperationOk,
   type ProtocolOperationError,
+  type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -47,7 +46,9 @@ export const createTranslateDecisionStage = (sourceProtocol: DecisionProtocol) =
           },
         },
         response: {
-          needs: gatewayCoreResponseSlots<'decision'>(),
+          needs: {
+            response: required<ProtocolOperationResult<'decision'>>(),
+          },
           provides: {
             response: required<Result<OperationOk<Record<string, unknown>>, ProtocolOperationError<'decision'>>>(),
           },
@@ -65,38 +66,30 @@ export const createTranslateDecisionStage = (sourceProtocol: DecisionProtocol) =
         decisionTarget,
       });
       if (!res.response.ok) {
-        return {
-          ...res,
-          response: res.response,
-        };
+        return { ...res, response: res.response };
       }
 
-      const { head, value: canonical } = res.response.value;
+      const { head, body: canonical } = res.response.value;
       if (sourceProtocol === decisionTarget.protocol) {
-        return {
-          ...res,
-          response: operationOk(head, canonical.raw),
-        };
+        return { ...res, response: operationOk(head, canonical.raw) };
       }
 
       try {
         const rendered = renderDecisionResponse(sourceProtocol, canonical);
-        return {
-          ...res,
-          response: operationOk(head, rendered),
-        };
+        return { ...res, response: operationOk(head, rendered) };
       } catch (error) {
         const badGateway = sourceProtocol === 'openai-decisions'
-          ? protocolErrorResponse<OpenAIErrorBody>(
+          ? protocolError<OpenAIErrorBodyEx>(
               502,
-              openaiInternalErrorPayload(toInternalDebugError(error)),
+              openaiInternalErrorPayload(error),
               head.headers,
             )
-          : badGatewayProtocolResponse(head, error);
-        return {
-          ...res,
-          ...badGateway,
-        };
+          : protocolError<Record<string, unknown>>(
+              502,
+              { error: toInternalDebugError(error) },
+              head.headers,
+            );
+        return { ...res, response: badGateway };
       }
     },
   });

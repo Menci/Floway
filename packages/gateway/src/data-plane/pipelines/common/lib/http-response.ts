@@ -1,47 +1,59 @@
-import { filterResponseHeaders, protocolErrorResponse } from './errors.ts';
-import { toInternalDebugError } from '../../../shared/internal-error.ts';
-import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
+import { filterResponseHeaders, protocolError } from './errors.ts';
+import { openaiInternalErrorPayload } from '../../../shared/internal-error.ts';
 import type {
   InboundHttpResponse,
   InboundHttpResponseValue,
-  InboundWebSocketResponseValue,
-  WebSocketMessage,
 } from '../space.ts';
 import {
   carryResources,
   getHeader,
   setHeader,
+  type Err,
   type HttpHeaders,
-  type Stream,
 } from '@floway-dev/pipeline';
 import {
+  encodeJsonBody,
   isJsonMediaType,
   openaiErrorBody,
   type BufferedHttpBody,
-  type OpenAIErrorBody,
+  type OpenAIErrorBodyEx,
   type OpenAIErrorExtra,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
-import {
-  sseHttpBody,
-  type AbortedFailure,
-  type HttpResponseBody,
-  type HttpResponseHead,
-  type OperationErrorResponse,
-  type ProtocolOp,
+import type {
+  AbortedFailure,
+  HttpResponseBody,
+  HttpResponseHead,
+  OperationError,
+  ProtocolOp,
 } from '@floway-dev/upstream';
 
-export { sseHttpBody };
+const textEncoder = new TextEncoder();
 
-export const jsonHttpBody = (
-  value: unknown,
-): Extract<BufferedHttpBody, { readonly kind: 'json' }> => ({
-  kind: 'json',
-  value,
-});
+export const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+};
 
-// Top-level Space value constructors for inbound HTTP and WebSocket responses,
-// attaching linear resource custody directly on the Space slot object.
+export const serializeBufferedHttpResponseBody = (
+  body: BufferedHttpBody,
+): Uint8Array<ArrayBuffer> | null => {
+  switch (body.kind) {
+  case 'none':
+    return null;
+  case 'json':
+    return toOwnedBytes(encodeJsonBody(body.value));
+  case 'text':
+    return toOwnedBytes(textEncoder.encode(body.text));
+  }
+};
+
+// Top-level Space value constructor for inbound HTTP responses, attaching
+// linear resource custody directly on the Space slot object for SSE streams.
 export const inboundHttpResponseValue = (
   head: HttpResponseHead,
   body: HttpResponseBody<SseWritableFrame, AbortedFailure>,
@@ -50,47 +62,34 @@ export const inboundHttpResponseValue = (
     ? carryResources({ head, body }, body.stream)
     : { head, body };
 
-export const inboundHttpResponse = (
-  head: HttpResponseHead,
-  body: HttpResponseBody<SseWritableFrame, AbortedFailure>,
-): InboundHttpResponse => ({
-  'inbound.http.response': inboundHttpResponseValue(head, body),
-});
-
-export const inboundWebSocketResponseValue = (
-  headers: HttpHeaders,
-  messages: Stream<WebSocketMessage>,
-): InboundWebSocketResponseValue =>
-  carryResources({ headers, messages }, messages);
-
 export const jsonErrorHttpResponse = (
   status: number,
-  value: unknown,
-): InboundHttpResponse => inboundHttpResponse(
-  {
-    status,
-    headers: [['content-type', 'application/json']],
+  body: unknown,
+  headers: HttpHeaders = [],
+): InboundHttpResponse => ({
+  'inbound.http.response': {
+    head: {
+      status,
+      headers: setHeader(headers, 'content-type', 'application/json'),
+    },
+    body: { kind: 'json', value: body },
   },
-  jsonHttpBody(value),
-);
+});
 
 export const openaiPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(502, openaiInternalErrorPayload(toInternalDebugError(error)));
-
-export const internalDebugPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(502, { error: toInternalDebugError(error) });
+  jsonErrorHttpResponse(502, openaiInternalErrorPayload(error));
 
 export const localApiError = (
   status: number,
   message: string,
   extra?: OpenAIErrorExtra,
-): OperationErrorResponse<OpenAIErrorBody> =>
-  protocolErrorResponse(status, openaiErrorBody(message, 'api_error', extra));
+): Err<OperationError<OpenAIErrorBodyEx>> =>
+  protocolError(status, openaiErrorBody(message, 'invalid_request_error', extra));
 
 export const openaiUnsupportedUpstreamError = (
   op: ProtocolOp,
-) => (upstreamKind: string): OperationErrorResponse<OpenAIErrorBody> =>
-  protocolErrorResponse(
+) => (upstreamKind: string): Err<OperationError<OpenAIErrorBodyEx>> =>
+  protocolError(
     400,
     openaiErrorBody(
       `Upstream kind '${upstreamKind}' does not support operation '${op}'.`,
@@ -99,16 +98,19 @@ export const openaiUnsupportedUpstreamError = (
     ),
   );
 
-export const wrapNonJsonApiError = (text: string, status: number): OpenAIErrorBody => ({
-  error: {
-    message: text.length > 0 ? text : `Upstream returned HTTP ${status}`,
-    type: 'api_error',
-  },
-});
+export const wrapNonJsonApiError = (text: string, status: number): OpenAIErrorBodyEx => {
+  const trimmed = text.trim();
+  return {
+    error: {
+      message: trimmed.length > 0 ? trimmed : `Upstream returned HTTP ${status}`,
+      type: 'api_error',
+    },
+  };
+};
 
-export const sseResponseHeaders = (head: Pick<HttpResponseHead, 'headers'> | null): HttpHeaders => setHeader(
+export const sseResponseHeaders = (head: Pick<HttpResponseHead, 'headers'>): HttpHeaders => setHeader(
   setHeader(
-    filterResponseHeaders(head?.headers ?? [], { stripContentType: true }),
+    filterResponseHeaders(head.headers, { stripContentType: true }),
     'content-type',
     'text/event-stream; charset=utf-8',
   ),
@@ -116,8 +118,8 @@ export const sseResponseHeaders = (head: Pick<HttpResponseHead, 'headers'> | nul
   'no-cache',
 );
 
-export const jsonResponseHeaders = (head: HttpResponseHead | null): HttpHeaders => {
-  const filtered = filterResponseHeaders(head?.headers ?? []);
+export const jsonResponseHeaders = (head: HttpResponseHead): HttpHeaders => {
+  const filtered = filterResponseHeaders(head.headers);
   const contentType = getHeader(filtered, 'content-type') ?? null;
   return contentType !== null && isJsonMediaType(contentType)
     ? filtered

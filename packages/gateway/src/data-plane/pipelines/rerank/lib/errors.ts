@@ -4,10 +4,10 @@ import {
 } from '../../../shared/internal-error.ts';
 import {
   jsonErrorHttpResponse,
-  protocolErrorResponse,
+  protocolError,
   type InboundHttpResponse,
 } from '../../common/index.ts';
-import type { HttpHeaders } from '@floway-dev/pipeline';
+import type { Err } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
 import type {
   CohereErrorBodyEx,
@@ -15,7 +15,7 @@ import type {
   RerankErrorBody,
   VoyageErrorBodyEx,
 } from '@floway-dev/protocols/rerank';
-import type { HttpResponseHead, OperationErrorResponse } from '@floway-dev/upstream';
+import type { HttpResponseHead, OperationError } from '@floway-dev/upstream';
 
 export const rerankProtocolErrorBody = (
   sourceProtocol: RerankSourceProtocol,
@@ -30,10 +30,6 @@ export const rerankProtocolErrorBody = (
       ...(extension === undefined ? {} : { provider_specific_fields: extension }),
     };
   case 'jina-v1':
-    return {
-      detail: message,
-      ...(extension === undefined ? {} : { provider_specific_fields: extension }),
-    };
   case 'voyage-v1':
     return {
       detail: message,
@@ -49,17 +45,15 @@ export const rerankGatewayError = (
   sourceProtocol: RerankSourceProtocol,
   status: number,
   message: string,
-  headers: HttpHeaders = [],
-): OperationErrorResponse<RerankErrorBody> =>
-  protocolErrorResponse<RerankErrorBody>(
+): Err<OperationError<RerankErrorBody>> =>
+  protocolError<RerankErrorBody>(
     status,
     rerankProtocolErrorBody(sourceProtocol, message),
-    headers,
   );
 
 export const rerankUnsupportedUpstreamError = (
   sourceProtocol: RerankSourceProtocol,
-) => (upstreamKind: string): OperationErrorResponse<RerankErrorBody> =>
+) => (upstreamKind: string): Err<OperationError<RerankErrorBody>> =>
   rerankGatewayError(
     sourceProtocol,
     400,
@@ -74,31 +68,29 @@ export const rerankWrapNonJsonError = (
     text.trim().length > 0 ? text : `Upstream returned HTTP ${status}`,
   );
 
+const rerankInternalErrorBody = (
+  sourceProtocol: RerankSourceProtocol,
+  error: unknown,
+): CohereErrorBodyEx | JinaErrorBodyEx | VoyageErrorBodyEx => {
+  const debug = toInternalDebugError(error);
+  return rerankProtocolErrorBody(sourceProtocol, debug.message, {
+    type: debug.type,
+    ...internalDebugErrorFields(debug),
+  });
+};
+
 export const rerankBadGatewayError = (
   sourceProtocol: RerankSourceProtocol,
   head: HttpResponseHead,
   error: unknown,
-): OperationErrorResponse<RerankErrorBody> => {
-  const debug = toInternalDebugError(error);
-  return protocolErrorResponse<RerankErrorBody>(
+): Err<OperationError<RerankErrorBody>> =>
+  protocolError<RerankErrorBody>(
     502,
-    rerankProtocolErrorBody(sourceProtocol, debug.message, {
-      type: debug.type,
-      ...internalDebugErrorFields(debug),
-    }),
+    rerankInternalErrorBody(sourceProtocol, error),
     head.headers,
   );
-};
 
 export const rerankPanicResponse = (
   sourceProtocol: RerankSourceProtocol,
-) => (error: unknown): InboundHttpResponse => {
-  const debug = toInternalDebugError(error);
-  return jsonErrorHttpResponse(
-    502,
-    rerankProtocolErrorBody(sourceProtocol, debug.message, {
-      type: debug.type,
-      ...internalDebugErrorFields(debug),
-    }),
-  );
-};
+) => (error: unknown): InboundHttpResponse =>
+  jsonErrorHttpResponse(502, rerankInternalErrorBody(sourceProtocol, error));

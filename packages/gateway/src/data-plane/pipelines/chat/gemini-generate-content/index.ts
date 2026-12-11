@@ -35,6 +35,7 @@ import {
 import {
   affinityCodecFor,
   CHAT_TARGET_REQUEST,
+  chatStreamSpace,
   createEnforceStreamCompletenessStage,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -79,13 +80,13 @@ export const createGeminiGenerateContentTarget = () =>
     ],
   });
 
-export const buildGeminiGenerateContentEntries = (
+export const buildGeminiGenerateContentEntry = (
   targets: ChatTargetPipelines,
   countTokensTargets: ChatCountTokensTargetPipelines,
 ) => {
   const generatePipeline = compose({
     name: 'gateway:gemini-generate-content',
-    spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
+    spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent, chatStreamSpace],
     request: {
       'inbound.http.headers': required,
       'inbound.http.body': required,
@@ -124,9 +125,9 @@ export const buildGeminiGenerateContentEntries = (
   const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline(countTokensTargets);
 
   return {
-    action: compile(compose({
+    entry: compile(compose({
       name: 'gateway:gemini-generate-content:action',
-      spaces: [gatewaySpace],
+      spaces: [gatewaySpace, chatStreamSpace],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [

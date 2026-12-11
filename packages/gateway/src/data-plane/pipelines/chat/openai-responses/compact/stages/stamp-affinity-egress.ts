@@ -1,7 +1,4 @@
-import {
-  gatewayCoreResponseSlots,
-  type GatewayServices,
-} from '../../../../common/index.ts';
+import type { GatewayServices } from '../../../../common/index.ts';
 import {
   affinityCodecFor,
   affinityIdentity,
@@ -17,6 +14,7 @@ import {
 import type { AliasRules } from '@floway-dev/protocols/common';
 import {
   operationOk,
+  type ProtocolOperationResult,
   type UpstreamModel,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -32,8 +30,8 @@ export const stampOpenAIResponsesCompactAffinityEgressStage = defineStep({
     },
   },
   response: {
-    needs: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
-    provides: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+    needs: { response: required<ProtocolOperationResult<'openaiResponsesCompact'>>() },
+    provides: { response: required<ProtocolOperationResult<'openaiResponsesCompact'>>() },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
@@ -42,10 +40,10 @@ export const stampOpenAIResponsesCompactAffinityEgressStage = defineStep({
       codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     };
-    const { head, value } = res.response.value;
+    const { head, body } = res.response.value;
     return {
       ...res,
-      response: operationOk(head, await applyOpenAIResponsesAffinityToCompaction(value, options)),
+      response: operationOk(head, await applyOpenAIResponsesAffinityToCompaction(body, options)),
     };
   },
 });

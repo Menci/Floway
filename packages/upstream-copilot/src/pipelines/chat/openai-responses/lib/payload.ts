@@ -1,10 +1,11 @@
-import { memoizedDataUrlCompressor } from '../../common/lib/image-compression.ts';
-import { targetSizeForOpenAIResponsesChat } from '../../common/lib/image-size.ts';
+import {
+  memoizedDataUrlCompressor,
+  targetSizeForOpenAIResponsesChat,
+} from '../../common/lib/image-compression.ts';
 import type { ImageProcessor } from '@floway-dev/platform';
 import { isBase64ImageDataUrl } from '@floway-dev/protocols/common';
 import {
   collectOpenAIResponsesTools,
-  mapOpenAIResponsesTools,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesAssistantInputContent,
@@ -103,22 +104,6 @@ export const compressResponsesPayload = async (
     ? payload
     : { ...payload, input: compressedInput };
 };
-
-// Some Copilot data planes reject empty namespace descriptions permitted by
-// OpenAI's schema.
-// References:
-// - https://github.com/openai/openai-openapi/commit/466c74a42f51c02f1927bc666815251dc53845dc
-// - https://github.com/caozhiyuan/copilot-api/issues/345
-// - https://github.com/engineersamuel/copilot-proxy-rs/commit/1c23d7237bd1bd7c24045d0d426412851bfd57f6
-const fillEmptyNamespaceDescription = (tool: OpenAIResponsesTool): OpenAIResponsesTool =>
-  tool.type === 'namespace' && tool.description === ''
-    ? { ...tool, description: `Tools in the ${tool.name} namespace.` }
-    : tool;
-
-export const fillEmptyNamespaceDescriptions = (
-  payload: CanonicalOpenAIResponsesPayload,
-): CanonicalOpenAIResponsesPayload =>
-  mapOpenAIResponsesTools(payload, fillEmptyNamespaceDescription);
 
 // Copilot rejects any `service_tier` value on `/responses` with HTTP 400
 // `unsupported_value`, even on `-fast` variants.

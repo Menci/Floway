@@ -496,8 +496,8 @@ export const stampGeminiGenerateContentAffinityEgressStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, value, {
+    const { head, body } = res.response.value;
+    const wrapped = wrapGeminiGenerateContentAffinityEgress(scope, body, {
       codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });

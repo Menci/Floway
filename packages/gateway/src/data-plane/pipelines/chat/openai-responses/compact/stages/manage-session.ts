@@ -1,17 +1,14 @@
-import {
-  gatewayCoreResponseSlots,
-  type GatewayServices,
-} from '../../../../common/index.ts';
+import type { GatewayServices } from '../../../../common/index.ts';
 import { completeOpenAIResponsesCompaction } from '../../lib/compact.ts';
 import { createOpenAIResponsesResponseId } from '../../lib/items.ts';
 import {
   persistCompactionOutput,
   resolveSessionInput,
-  sessionErrorToOperationResponse,
+  sessionErrorToOperationError,
 } from '../../lib/session.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { operationOk } from '@floway-dev/upstream';
+import { operationOk, type ProtocolOperationResult } from '@floway-dev/upstream';
 
 export const manageOpenAIResponsesCompactSessionStage = defineStep({
   name: 'gateway:openai-responses-compact:manage-session',
@@ -25,15 +22,17 @@ export const manageOpenAIResponsesCompactSessionStage = defineStep({
     },
   },
   response: {
-    needs: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
-    provides: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+    needs: { response: required<ProtocolOperationResult<'openaiResponsesCompact'>>() },
+    provides: { response: required<ProtocolOperationResult<'openaiResponsesCompact'>>() },
   },
-  shortCircuit: gatewayCoreResponseSlots<'openaiResponsesCompact'>(),
+  shortCircuit: {
+    response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
+  },
   execute: async (req, scope) => {
     const originalPayload = req.payload;
     const resolved = await resolveSessionInput(originalPayload, scope.services);
     if (!resolved.ok) {
-      return sessionErrorToOperationResponse(resolved.error);
+      return { response: sessionErrorToOperationError(resolved.error) };
     }
 
     const res = await scope.next({
@@ -42,10 +41,10 @@ export const manageOpenAIResponsesCompactSessionStage = defineStep({
     });
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
+    const { head, body } = res.response.value;
     const persisted = await persistCompactionOutput(
       resolved.session.store,
-      value,
+      body,
       createOpenAIResponsesResponseId(),
     );
     if ('status' in persisted && persisted.status === 'failed') {

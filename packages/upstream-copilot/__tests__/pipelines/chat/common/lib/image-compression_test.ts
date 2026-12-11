@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { targetSizeForOpenAIResponsesChat } from '../../../../../src/pipelines/chat/common/lib/image-size.ts';
+import { targetSizeForOpenAIResponsesChat } from '../../../../../src/pipelines/chat/common/lib/image-compression.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test('gpt-4o / gpt-4.1 use the 2048 box + 768 short edge', () => {

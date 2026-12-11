@@ -11,16 +11,15 @@ import {
   type Fetcher,
 } from '@floway-dev/http';
 import {
-  err,
   ok,
   type Logger,
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  abortedErrorResponse,
-  rawErrorResponse,
-  transportErrorResponse,
-  type OperationErrorResponse,
+  abortedError,
+  rawError,
+  transportError,
+  type OperationError,
   type UpstreamRuntimeRepo,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -43,30 +42,30 @@ export const parseCopilotSnapshotAuth = (upstream: UpstreamSnapshot): CopilotAut
 
 // Pipeline-facing token resolver: keeps cache/DB/contract failures loud while
 // converting caller aborts, token-exchange HTTP errors (including 401/403/429
-// + Retry-After), and failover-eligible transport failures into
-// OperationErrorResponse values.
+// + Retry-After), and failover-eligible transport failures into typed
+// `OperationError` failures.
 export const resolveCopilotToken = async (
   auth: CopilotAuth,
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
   signal: AbortSignal,
   log?: Logger,
-): Promise<Result<CopilotTokenEntry, OperationErrorResponse<never>>> => {
+): Promise<Result<CopilotTokenEntry, OperationError<never>>> => {
   if (signal.aborted) {
-    return err(abortedErrorResponse(signal));
+    return abortedError(signal);
   }
 
   try {
     return ok(await getCopilotToken(auth, fetcher, repo, signal, log));
   } catch (error) {
     if (signal.aborted || isAbortError(error)) {
-      return err(abortedErrorResponse(signal, error));
+      return abortedError(signal, error);
     }
     if (isCopilotTokenFetchError(error)) {
-      return err(rawErrorResponse(error.head, error.body));
+      return rawError(error.head, error.body);
     }
     if (isFailoverTransportError(error)) {
-      return err(transportErrorResponse(error));
+      return transportError(error);
     }
     throw error;
   }

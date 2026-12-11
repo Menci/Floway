@@ -5,7 +5,6 @@ import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
   createDispatchUpstreamStage,
   encodeBufferedHttpStage,
-  GATEWAY_ALPHA_SEARCH_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -17,7 +16,10 @@ import {
 import { compile, compose, defineStep, optional, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export { alphaSearchRequestSchema } from './lib/schema.ts';
+const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
+  'inbound.http.headers': required,
+  payload: required,
+} as const;
 
 // `alphaSearch` is an unmetered passthrough op with no `record-metering` stage;
 // consume `outbound.http.dialStartedAt` at its dispatch boundary.

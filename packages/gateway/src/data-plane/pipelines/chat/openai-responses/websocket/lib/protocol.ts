@@ -4,7 +4,7 @@ import {
   canonicalizeOpenAIResponsesPayload,
   type CanonicalOpenAIResponsesPayload,
   type ClientOpenAIResponsesStreamEvent,
-  type OpenAIResponsesErrorBody,
+  type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesRequestPayloadEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { OperationError } from '@floway-dev/upstream';
@@ -147,7 +147,7 @@ const errorPayloadFromBufferedBody = (body: BufferedHttpBody): unknown => {
 };
 
 export const errorPayloadFromOperationError = (
-  error: Extract<OperationError<OpenAIResponsesErrorBody>, { readonly kind: 'protocol' | 'raw' }>,
+  error: Extract<OperationError<OpenAIResponsesErrorBodyEx>, { readonly kind: 'protocol' | 'raw' }>,
 ): unknown =>
   error.kind === 'protocol' ? error.error : errorPayloadFromBufferedBody(error.body);
 

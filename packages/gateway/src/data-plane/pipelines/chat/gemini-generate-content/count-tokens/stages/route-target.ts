@@ -73,7 +73,7 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
       },
     );
     if (trip.type === 'input-error') {
-      return geminiGenerateContentInputError(trip);
+      return { response: geminiGenerateContentInputError(trip) };
     }
 
     const { stream: _stream, ...anthropicBody } = trip.target;
@@ -88,8 +88,6 @@ export const routeGeminiGenerateContentCountTokensTargetStage = defineBranch({
       translateError: trip.error,
       fallbackErrorBody: geminiGenerateContentRpcErrorPayload,
       invalidResponseError: message => geminiGenerateContentRpcErrorPayload(502, message),
-      // Anthropic emits `{ input_tokens }`; Copilot's translated count emits `{ total_tokens }`.
-      extractCount: decoded => (typeof decoded.input_tokens === 'number' ? decoded.input_tokens : decoded.total_tokens),
       encodeCount: (totalTokens): GeminiGenerateContentCountTokensResult => ({ totalTokens }),
     });
     return {

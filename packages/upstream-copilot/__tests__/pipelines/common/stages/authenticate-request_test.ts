@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
 import { clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
-import { copilotAuthenticateRequestStage } from '../../../../src/pipelines/common/stages/authenticate-request.ts';
+import {
+  copilotAuthenticateRequestStage,
+  copilotAuthSpace,
+} from '../../../../src/pipelines/common/stages/authenticate-request.ts';
 import { createCopilotBuildHttpRequestStage } from '../../../../src/pipelines/common/stages/build-http-request.ts';
-import { copilotAuthSpace } from '../../../../src/pipelines/space.ts';
 import {
   compose,
   defineTerminal,
@@ -172,7 +174,7 @@ describe('copilotAuthenticateRequestStage', () => {
     expect(getHeader(observedHeaders, 'x-interaction-type')).toBe('conversation-compaction');
   });
 
-  test('short-circuits directly with typed OperationErrorResponse when token exchange fails', async () => {
+  test('short-circuits directly with typed OperationError when token exchange fails', async () => {
     clearInProcessCopilotTokenCache();
     const snapshot = copilotSnapshot();
     let calledNext = false;

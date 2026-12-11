@@ -79,7 +79,7 @@ describe('Kimi Code map-stream stages', () => {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
           expect(res.response.value.head).toEqual({ status: 200, headers: [] });
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) events.push(item.value);
           }
         },
@@ -160,7 +160,7 @@ describe('Kimi Code map-stream stages', () => {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
           expect(res.response.value.head).toEqual({ status: 200, headers: [] });
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) events.push(item.value);
           }
         },
@@ -238,7 +238,7 @@ describe('Kimi Code map-stream stages', () => {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
           expect(res.response.value.head).toEqual({ status: 200, headers: [] });
-          for await (const item of host.open(res.response.value.value)) {
+          for await (const item of host.open(res.response.value.body)) {
             if (item.ok) events.push(item.value);
           }
         },

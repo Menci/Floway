@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ChatGPTActiveAccount } from '../../../../src/pipelines/common/lib/codex-request.ts';
 import { chatgptAuthenticateRequestStage } from '../../../../src/pipelines/common/stages/authenticate-request.ts';
 import { chatgptCheckImagePlanStage } from '../../../../src/pipelines/common/stages/check-image-plan.ts';
-import { chatgptAccountSpace } from '../../../../src/pipelines/space.ts';
+import { chatgptAccountSpace } from '../../../../src/pipelines/index.ts';
 import type {
   ChatGPTAccessTokenEntry,
   ChatGPTAccountCredential,

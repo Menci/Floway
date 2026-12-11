@@ -84,7 +84,7 @@ describe('copilotOpenAIChatCompletionsGuardWhitespaceStage', () => {
       {
         onResponse: async (res, host) => {
           if (!res.response.ok) throw new Error('expected ok stream');
-          for await (const item of host.open(res.response.value.value)) observed.push(item);
+          for await (const item of host.open(res.response.value.body)) observed.push(item);
         },
       },
     );

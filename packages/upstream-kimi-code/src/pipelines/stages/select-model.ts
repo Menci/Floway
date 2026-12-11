@@ -10,21 +10,10 @@ import {
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
 import {
-  protocolErrorResponse,
+  protocolError,
   type OperationError,
   type UpstreamModel,
 } from '@floway-dev/upstream';
-
-const openAIBadRequest = (message: string) =>
-  protocolErrorResponse<OpenAIErrorBody>(400, {
-    error: { type: 'invalid_request_error', message },
-  });
-
-const anthropicBadRequest = (message: string) =>
-  protocolErrorResponse<AnthropicErrorBody>(400, {
-    type: 'error',
-    error: { type: 'invalid_request_error', message },
-  });
 
 export const kimiCodeSelectOpenAIModelStage = defineStep({
   name: 'kimi-code:select-openai-model',
@@ -42,7 +31,13 @@ export const kimiCodeSelectOpenAIModelStage = defineStep({
   },
   execute: async (req, scope) => {
     const selection = selectKimiCodeOpenAIModel(req.model, req.payload.service_tier);
-    if (!selection.ok) return openAIBadRequest(selection.error);
+    if (!selection.ok) {
+      return {
+        response: protocolError<OpenAIErrorBody>(400, {
+          error: { type: 'invalid_request_error', message: selection.error },
+        }),
+      };
+    }
     const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
     return await scope.next({ ...req, model: resolvedModel });
   },
@@ -64,7 +59,14 @@ export const kimiCodeSelectAnthropicModelStage = defineStep({
   },
   execute: async (req, scope) => {
     const selection = selectKimiCodeMessagesModel(req.model, req.payload.speed);
-    if (!selection.ok) return anthropicBadRequest(selection.error);
+    if (!selection.ok) {
+      return {
+        response: protocolError<AnthropicErrorBody>(400, {
+          type: 'error',
+          error: { type: 'invalid_request_error', message: selection.error },
+        }),
+      };
+    }
     const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
     return await scope.next({ ...req, model: resolvedModel });
   },

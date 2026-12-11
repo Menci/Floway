@@ -5,15 +5,15 @@ import {
   createAnthropicMessagesTarget,
 } from './chat/anthropic-messages/index.ts';
 import {
-  buildGeminiGenerateContentEntries,
+  buildGeminiGenerateContentEntry,
   createGeminiGenerateContentCountTokensTarget,
   createGeminiGenerateContentTarget,
 } from './chat/gemini-generate-content/index.ts';
 import {
-  buildOpenAIChatCompletionsEntries,
+  buildOpenAIChatCompletionsEntry,
   createOpenAIChatCompletionsTarget,
 } from './chat/openai-chat-completions/index.ts';
-import { createOpenAICompletionsEntries } from './chat/openai-completions/index.ts';
+import { createOpenAICompletionsEntry } from './chat/openai-completions/index.ts';
 import {
   buildOpenAIResponsesEntries,
   createOpenAIResponsesTarget,
@@ -40,10 +40,10 @@ export const createDataPlanePipelines = () => {
 
   return {
     anthropicMessages: buildAnthropicMessagesEntries(chatTargets, chatCountTokensTargets),
-    geminiGenerateContent: buildGeminiGenerateContentEntries(chatTargets, chatCountTokensTargets),
-    openaiChatCompletions: buildOpenAIChatCompletionsEntries(chatTargets),
+    geminiGenerateContent: buildGeminiGenerateContentEntry(chatTargets, chatCountTokensTargets),
+    openaiChatCompletions: buildOpenAIChatCompletionsEntry(chatTargets),
     openaiResponses: buildOpenAIResponsesEntries(chatTargets),
-    openaiCompletions: createOpenAICompletionsEntries(),
+    openaiCompletions: createOpenAICompletionsEntry(),
     openaiEmbeddings: createOpenAIEmbeddingsEntry(),
     openaiImagesGenerations: createOpenAIImagesGenerationsEntry(),
     openaiImagesEdits: createOpenAIImagesEditsEntry(),

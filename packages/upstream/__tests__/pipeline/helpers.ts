@@ -7,12 +7,11 @@ import {
   compile,
   compose,
   createHostScope,
+  type ExactKeySpec,
   type HostScope,
   type KeySpec,
-  type optional,
   type PickSpec,
   type Pipeline,
-  type required,
   type Space,
   type SpaceTail,
 } from '@floway-dev/pipeline';
@@ -109,16 +108,12 @@ export const runPipeline = async <Req, Res, S>(
   return { response, background };
 };
 
-type ExactSpec<T, Spec> = KeySpec<T> & {
-  readonly [K in keyof Spec]?: K extends keyof T ? typeof required | typeof optional : never;
-};
-
 export const runTerminalStage = async <
   Req,
   Res,
   S,
-  const ReqSpec extends ExactSpec<Req, ReqSpec>,
-  const ResSpec extends ExactSpec<Res, ResSpec>,
+  const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
+  const ResSpec extends ExactKeySpec<Res, ResSpec>,
 >(options: {
   readonly space: Space<Req, Res, S>;
   readonly stage: SpaceTail<Req, Res, S>;

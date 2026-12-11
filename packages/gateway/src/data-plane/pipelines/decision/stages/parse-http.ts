@@ -45,7 +45,7 @@ export const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =
       } catch (error) {
         scope.services.dump?.error('gateway');
         const message = error instanceof Error ? error.message : String(error);
-        return jsonErrorHttpResponse(400, openaiErrorBody(message, 'api_error'));
+        return jsonErrorHttpResponse(400, openaiErrorBody(message));
       }
 
       return await scope.next({

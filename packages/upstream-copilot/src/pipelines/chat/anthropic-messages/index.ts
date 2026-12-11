@@ -18,10 +18,12 @@ import {
   copilotAnthropicMessagesCountTokensSelectVariantStage,
   copilotAnthropicMessagesSelectVariantStage,
 } from './stages/select-variant.ts';
-import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
+import {
+  copilotAuthenticateRequestStage,
+  copilotAuthSpace,
+} from '../../common/stages/authenticate-request.ts';
 import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
-import { copilotAuthSpace } from '../../space.ts';
 import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose } from '@floway-dev/pipeline';
 import {

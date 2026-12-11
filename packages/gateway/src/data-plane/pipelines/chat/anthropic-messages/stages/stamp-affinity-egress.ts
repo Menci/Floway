@@ -225,8 +225,8 @@ export const stampAnthropicMessagesAffinityEgressStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const { head, value } = res.response.value;
-    const wrapped = wrapAnthropicMessagesAffinityEgress(scope, value, {
+    const { head, body } = res.response.value;
+    const wrapped = wrapAnthropicMessagesAffinityEgress(scope, body, {
       codec: affinityCodecFor(scope.services),
       affinity: affinityIdentity(req.upstream, req.model, req.aliasRules),
     });
