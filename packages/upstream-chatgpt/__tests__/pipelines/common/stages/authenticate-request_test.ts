@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { ChatGPTActiveAccount } from '../../../../src/pipelines/common/lib/codex-request.ts';
-import {
-  chatgptAuthenticateImageRequestStage,
-  chatgptAuthenticateRequestStage,
-} from '../../../../src/pipelines/common/stages/authenticate-request.ts';
+import { chatgptAuthenticateRequestStage } from '../../../../src/pipelines/common/stages/authenticate-request.ts';
+import { chatgptCheckImagePlanStage } from '../../../../src/pipelines/common/stages/check-image-plan.ts';
 import { chatgptAccountSpace } from '../../../../src/pipelines/space.ts';
 import type {
   ChatGPTAccessTokenEntry,
@@ -143,7 +141,8 @@ const makeImageAuthPipeline = (next: AuthNext<'openaiImagesGenerations'>) =>
     },
     response: OPERATION_RESPONSE,
     stages: [
-      chatgptAuthenticateImageRequestStage,
+      chatgptAuthenticateRequestStage,
+      chatgptCheckImagePlanStage,
       defineTerminal({
         name: 'test:next-image',
         request: { 'outbound.http.headers': required<HttpHeaders>() },

@@ -19,12 +19,13 @@ import {
   copilotAnthropicMessagesSelectVariantStage,
 } from './stages/select-variant.ts';
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
+import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { copilotAuthSpace } from '../../space.ts';
 import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose } from '@floway-dev/pipeline';
 import {
   attachAnthropicBetaHeaderStage,
-  createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   protocolOpSpaces,
   readHttpResponseStage,
@@ -42,7 +43,7 @@ const copilotAnthropicMessagesCompressImagesStage = createCopilotCompressImagesS
 
 export const copilotAnthropicMessagesPipeline = compose({
   name: `copilot:${PROTOCOL_OPS.anthropicMessages.slug}`,
-  spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
+  spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages, copilotAuthSpace],
   request: UPSTREAM_ANTHROPIC_REQUEST,
   response: OPERATION_RESPONSE,
   stages: [
@@ -51,25 +52,22 @@ export const copilotAnthropicMessagesPipeline = compose({
     copilotAnthropicMessagesCompressImagesStage,
     copilotAnthropicMessagesNormalizeThinkingStage,
     copilotAnthropicMessagesNormalizeBetaStage,
-    createBuildHttpRequestStage('anthropicMessages', {
-      name: `copilot:${PROTOCOL_OPS.anthropicMessages.slug}:build-http-request`,
-      build: ({ model, payload }) => {
-        const wireBody = stripEagerInputStreaming(
-          stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
-        );
-        return {
-          url: '/v1/messages',
-          method: 'POST',
-          headers: deriveAnthropicMessagesWireHeaders(payload, wireBody),
-          body: { kind: 'json', value: { ...wireBody, model: model.upstreamModelId, stream: true } },
-        };
-      },
+    copilotAuthenticateRequestStage,
+    createCopilotBuildHttpRequestStage('anthropicMessages', ({ model, payload }) => {
+      const wireBody = stripEagerInputStreaming(
+        stripCacheControlExtensions(applyTopLevelCacheControl(stripKnownSpeed(payload).body)),
+      );
+      return {
+        path: '/v1/messages',
+        method: 'POST',
+        headers: deriveAnthropicMessagesWireHeaders(payload, wireBody),
+        body: { kind: 'json', value: { ...wireBody, model: model.upstreamModelId, stream: true } },
+      };
     }),
     attachAnthropicBetaHeaderStage,
+    copilotAnthropicMessagesApplyIdentityStage,
     copilotAnthropicMessagesRewriteContextErrorStage,
     createDecodeProtocolResponseStage('anthropicMessages'),
-    copilotAuthenticateRequestStage,
-    copilotAnthropicMessagesApplyIdentityStage,
     copilotCaptureQuotaStage,
     readHttpResponseStage,
     sendHttpStage,
@@ -78,25 +76,22 @@ export const copilotAnthropicMessagesPipeline = compose({
 
 export const copilotAnthropicMessagesCountTokensPipeline = compose({
   name: `copilot:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
-  spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+  spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens, copilotAuthSpace],
   request: UPSTREAM_ANTHROPIC_REQUEST,
   response: OPERATION_RESPONSE,
   stages: [
     copilotAnthropicMessagesCountTokensSelectVariantStage,
     copilotAnthropicMessagesCompressImagesStage,
     copilotAnthropicMessagesNormalizeBetaStage,
-    createBuildHttpRequestStage('anthropicMessagesCountTokens', {
-      name: `copilot:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}:build-http-request`,
-      build: ({ model, payload }) => ({
-        url: '/v1/messages/count_tokens',
-        method: 'POST',
-        headers: deriveAnthropicCountTokensWireHeaders(payload),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      }),
-    }),
+    copilotAuthenticateRequestStage,
+    createCopilotBuildHttpRequestStage('anthropicMessagesCountTokens', ({ model, payload }) => ({
+      path: '/v1/messages/count_tokens',
+      method: 'POST',
+      headers: deriveAnthropicCountTokensWireHeaders(payload),
+      body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+    })),
     attachAnthropicBetaHeaderStage,
     createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
-    copilotAuthenticateRequestStage,
     copilotCaptureQuotaStage,
     readHttpResponseStage,
     sendHttpStage,

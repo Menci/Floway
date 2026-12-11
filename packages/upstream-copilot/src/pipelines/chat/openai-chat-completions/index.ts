@@ -7,11 +7,12 @@ import {
 import { copilotOpenAIChatCompletionsGuardWhitespaceStage } from './stages/guard-whitespace.ts';
 import { copilotOpenAIChatCompletionsSelectVariantStage } from './stages/select-variant.ts';
 import { copilotAuthenticateRequestStage } from '../../common/stages/authenticate-request.ts';
+import { createCopilotBuildHttpRequestStage } from '../../common/stages/build-http-request.ts';
 import { copilotCaptureQuotaStage } from '../../common/stages/capture-quota.ts';
+import { copilotAuthSpace } from '../../space.ts';
 import { createCopilotCompressImagesStage } from '../common/stages/compress-images.ts';
 import { compose } from '@floway-dev/pipeline';
 import {
-  createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   protocolOpSpaces,
   readHttpResponseStage,
@@ -24,7 +25,7 @@ import {
 
 export const copilotOpenAIChatCompletionsPipeline = compose({
   name: `copilot:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
-  spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
+  spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions, copilotAuthSpace],
   request: UPSTREAM_REQUEST,
   response: OPERATION_RESPONSE,
   stages: [
@@ -33,23 +34,20 @@ export const copilotOpenAIChatCompletionsPipeline = compose({
       name: 'copilot:openai-chat-completions:compress-images',
       compress: compressChatCompletionsInlineImages,
     }),
-    createBuildHttpRequestStage('openaiChatCompletions', {
-      name: `copilot:${PROTOCOL_OPS.openaiChatCompletions.slug}:build-http-request`,
-      build: ({ model, payload }) => {
-        const prepared = attachCacheControlMarkers(
-          splitGeminiToolCallContent(payload, model.upstreamModelId),
-        );
-        return {
-          url: '/chat/completions',
-          method: 'POST',
-          headers: deriveOpenAIChatCompletionsWireHeaders(prepared.messages),
-          body: { kind: 'json', value: { ...prepared, model: model.upstreamModelId, stream: true } },
-        };
-      },
+    copilotAuthenticateRequestStage,
+    createCopilotBuildHttpRequestStage('openaiChatCompletions', ({ model, payload }) => {
+      const prepared = attachCacheControlMarkers(
+        splitGeminiToolCallContent(payload, model.upstreamModelId),
+      );
+      return {
+        path: '/chat/completions',
+        method: 'POST',
+        headers: deriveOpenAIChatCompletionsWireHeaders(prepared.messages),
+        body: { kind: 'json', value: { ...prepared, model: model.upstreamModelId, stream: true } },
+      };
     }),
     copilotOpenAIChatCompletionsGuardWhitespaceStage,
     createDecodeProtocolResponseStage('openaiChatCompletions'),
-    copilotAuthenticateRequestStage,
     copilotCaptureQuotaStage,
     readHttpResponseStage,
     sendHttpStage,

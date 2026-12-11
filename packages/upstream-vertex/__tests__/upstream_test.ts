@@ -25,7 +25,6 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { SseReadableFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import {
   jsonResponse,
@@ -43,9 +42,10 @@ import {
   upstreamSpace,
   type HttpCapture,
   type HttpCaptureRequest,
-  type HttpResponseBody,
   type HttpResponseHead,
   type HttpTransportFailure,
+  type ProtocolOperationError,
+  type ProtocolResponse,
   type UpstreamModel,
   type UpstreamModelConfig,
   type ProtocolOpMap,
@@ -525,13 +525,9 @@ describe('vertexUpstreamRegistration', () => {
 
     const authCancelPipeline = compose({
       name: 'test:vertex-auth-cancel',
-      spaces: [upstreamSpace],
+      spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
       request: { upstream: required, 'outbound.http.headers': required },
-      response: {
-        'outbound.http.head': required,
-        'outbound.http.body': optional,
-        'outbound.http.dialStartedAt': optional,
-      },
+      response: OPERATION_RESPONSE,
       stages: [
         vertexAuthenticateRequestStage,
         defineTerminal({
@@ -541,24 +537,24 @@ describe('vertexUpstreamRegistration', () => {
             'outbound.http.headers': required<HttpHeaders>(),
           },
           response: {
+            response: required<Result<ProtocolResponse<'geminiGenerateContentCountTokens'>, ProtocolOperationError<'geminiGenerateContentCountTokens'>>>(),
             'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-            'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async (_childReq, childScope) => {
             childSignals.push(childScope.signal);
             if (childSignals.length === 1) {
               return {
+                response: err({ kind: 'raw' as const, body: { kind: 'text' as const, text: 'unauthorized' } }),
                 'outbound.http.head': ok({ status: 401, headers: [] }),
-                'outbound.http.body': ok({ kind: 'text', text: 'unauthorized' }),
                 'outbound.http.dialStartedAt': 10,
               };
             }
             // Attempt 1's child scope must already be cancelled via scope.cancel(firstCall).
             expect(childSignals[0]!.aborted).toBe(true);
             return {
+              response: ok({ totalTokens: 7 }),
               'outbound.http.head': ok({ status: 200, headers: [] }),
-              'outbound.http.body': ok({ kind: 'json', value: { ok: true } }),
               'outbound.http.dialStartedAt': 20,
             };
           },
@@ -578,7 +574,7 @@ describe('vertexUpstreamRegistration', () => {
     expect(childSignals).toHaveLength(2);
     expect(token).toHaveLength(1);
     expect(response['outbound.http.head'].ok).toBe(true);
-    expect(response['outbound.http.body']?.ok).toBe(true);
+    expect(response.response).toEqual(ok({ totalTokens: 7 }));
     expect(response['outbound.http.dialStartedAt']).toBe(20);
   });
 

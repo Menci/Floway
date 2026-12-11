@@ -39,30 +39,29 @@ export const chatgptOpenAIResponsesDeriveContextStage = defineStep({
       'chatgpt.account': required<ChatGPTActiveAccount>(),
       'outbound.http.headers': required<HttpHeaders>(),
     },
-    consumes: ['outbound.http.headers'],
     provides: {
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
   },
   execute: async (req, scope) => {
-    const { 'outbound.http.headers': headers, ...nextReq } = req;
-    const responsesLite = chatgptModelUsesResponsesLite(nextReq.model);
+    const headers = req['outbound.http.headers'];
+    const responsesLite = chatgptModelUsesResponsesLite(req.model);
 
-    const clientMetadata = { ...clientChatGPTClientMetadata(nextReq.payload) };
+    const clientMetadata = { ...clientChatGPTClientMetadata(req.payload) };
     delete clientMetadata[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY];
     const clientTurnMetadata = callerTurnMetadata(headers, clientMetadata);
 
     const identity = buildChatGPTRequestIdentity({
       headers,
-      openaiDeviceId: nextReq['chatgpt.account'].account.openaiDeviceId,
-      input: nextReq.payload.input,
-      instructions: nextReq.payload.instructions,
+      openaiDeviceId: req['chatgpt.account'].account.openaiDeviceId,
+      input: req.payload.input,
+      instructions: req.payload.instructions,
       clientMetadata,
       clientTurnMetadata,
     });
 
     return await scope.next({
-      ...nextReq,
+      ...req,
       'chatgpt.responsesContext': {
         identity,
         clientMetadata,

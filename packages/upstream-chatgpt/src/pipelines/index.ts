@@ -33,11 +33,9 @@ import {
   type ChatGPTActiveAccount,
   type ChatGPTRequestIdentity,
 } from './common/lib/codex-request.ts';
-import {
-  chatgptAuthenticateImageRequestStage,
-  chatgptAuthenticateRequestStage,
-} from './common/stages/authenticate-request.ts';
+import { chatgptAuthenticateRequestStage } from './common/stages/authenticate-request.ts';
 import { chatgptCaptureQuotaStage } from './common/stages/capture-quota.ts';
+import { chatgptCheckImagePlanStage } from './common/stages/check-image-plan.ts';
 import { chatgptLoadAccountStage } from './common/stages/load-account.ts';
 import {
   chatgptAccountSpace,
@@ -46,12 +44,9 @@ import {
 } from './space.ts';
 import {
   compose,
-  defineStep,
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import type { HttpRequestBody } from '@floway-dev/protocols/common';
-import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
 import {
   createBuildHttpRequestStage,
@@ -99,37 +94,13 @@ const buildChatGPTResponsesHttpRequest = <Op extends 'openaiResponses' | 'openai
     readonly context: ChatGPTResponsesRequestContext;
   }) => OutboundHttpRequest,
 ) =>
-  defineStep({
+  createBuildHttpRequestStage(op, {
     name: `chatgpt:${PROTOCOL_OPS[op].slug}:build-http-request`,
-    request: {
-      needs: {
-        model: required<UpstreamModel>(),
-        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
-        'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
-      },
-      consumes: ['chatgpt.responsesContext'],
-      provides: {
-        'outbound.http.url': required<string>(),
-        'outbound.http.method': required<string>(),
-        'outbound.http.headers': required<HttpHeaders>(),
-        'outbound.http.body': required<HttpRequestBody>(),
-      },
+    needs: {
+      'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
-    execute: async (req, scope) => {
-      const { 'chatgpt.responsesContext': context, ...nextReq } = req;
-      const built = build({
-        model: nextReq.model,
-        payload: nextReq.payload,
-        context,
-      });
-      return await scope.next({
-        ...nextReq,
-        'outbound.http.url': built.url,
-        'outbound.http.method': built.method,
-        'outbound.http.headers': built.headers,
-        'outbound.http.body': built.body,
-      });
-    },
+    consumes: ['chatgpt.responsesContext'],
+    build: ({ model, payload, 'chatgpt.responsesContext': context }) => build({ model, payload, context }),
   });
 
 const buildChatGPTImageHttpRequest = <Op extends 'openaiImagesGenerations' | 'openaiImagesEdits'>(
@@ -272,50 +243,38 @@ export const chatgptPipelines = {
         allow: CHATGPT_ALPHA_SEARCH_ALLOWED_INBOUND_HEADERS,
       }),
       chatgptLoadAccountStage,
-      defineStep({
+      createBuildHttpRequestStage('alphaSearch', {
         name: `chatgpt:${PROTOCOL_OPS.alphaSearch.slug}:build-http-request`,
-        request: {
-          needs: {
-            model: required<UpstreamModel>(),
-            payload: required<OpenAIAlphaSearchPayload>(),
-            'chatgpt.account': required<ChatGPTActiveAccount>(),
-            'outbound.http.headers': required<HttpHeaders>(),
-          },
-          provides: {
-            'outbound.http.url': required<string>(),
-            'outbound.http.method': required<string>(),
-            'outbound.http.headers': required<HttpHeaders>(),
-            'outbound.http.body': required<HttpRequestBody>(),
-          },
+        needs: {
+          'chatgpt.account': required<ChatGPTActiveAccount>(),
         },
-        execute: async (req, scope) => {
-          const trimmedId = req.payload.id?.trim();
+        build: ({ model, payload, headers, 'chatgpt.account': activeAccount }) => {
+          const trimmedId = payload.id?.trim();
           const requestId = trimmedId !== undefined && trimmedId.length > 0 ? trimmedId : uuidV7();
           const identity: ChatGPTRequestIdentity = {
-            installationId: req['chatgpt.account'].account.openaiDeviceId,
+            installationId: activeAccount.account.openaiDeviceId,
             sessionId: requestId,
             threadId: requestId,
             clientRequestId: requestId,
             turnId: uuidV7(),
             windowId: `${requestId}:0`,
           };
-          const turnMetadataJson = trimHeader(req['outbound.http.headers'], 'x-codex-turn-metadata');
+          const turnMetadataJson = trimHeader(headers, 'x-codex-turn-metadata');
 
-          return await scope.next({
-            ...req,
-            'outbound.http.url': `${CHATGPT_BACKEND_BASE}${CHATGPT_ALPHA_SEARCH_PATH}`,
-            'outbound.http.method': 'POST',
-            'outbound.http.headers': buildCodexWireHeaders({
+          return {
+            url: `${CHATGPT_BACKEND_BASE}${CHATGPT_ALPHA_SEARCH_PATH}`,
+            method: 'POST',
+            headers: buildCodexWireHeaders({
               accept: 'application/json',
               identity,
               turnMetadataJson,
               responsesLite: false,
             }),
-            'outbound.http.body': {
+            body: {
               kind: 'json',
-              value: { ...req.payload, id: requestId, model: req.model.id },
+              value: { ...payload, id: requestId, model: model.id },
             },
-          });
+          };
         },
       }),
       chatgptAuthenticateRequestStage,
@@ -346,7 +305,8 @@ export const chatgptPipelines = {
         CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH,
         ({ model, payload }) => ({ ...payload, model: model.id }),
       ),
-      chatgptAuthenticateImageRequestStage,
+      chatgptAuthenticateRequestStage,
+      chatgptCheckImagePlanStage,
       chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('openaiImagesGenerations'),
       readHttpResponseStage,
@@ -374,7 +334,8 @@ export const chatgptPipelines = {
         CHATGPT_OPENAI_IMAGES_EDITS_PATH,
         ({ model, payload }) => serializeOpenAIImagesEditsJsonPayload(payload, model.id),
       ),
-      chatgptAuthenticateImageRequestStage,
+      chatgptAuthenticateRequestStage,
+      chatgptCheckImagePlanStage,
       chatgptCaptureQuotaStage,
       createDecodeProtocolResponseStage('openaiImagesEdits'),
       readHttpResponseStage,

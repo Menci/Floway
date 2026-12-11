@@ -13,6 +13,7 @@ export interface ChatGPTResponsesRequestContext {
 
 export const chatgptAccountSpace = defineSpace<{
   'chatgpt.account': ChatGPTActiveAccount;
+  'chatgpt.planType': string;
 }>();
 
 export const chatgptResponsesContextSpace = defineSpace<{

@@ -1,49 +1,39 @@
-import { buildCopilotHeaders } from '../../../auth.ts';
+import type { CopilotTokenEntry } from '../../../state.ts';
 import { parseCopilotSnapshotAuth, resolveCopilotToken } from '../lib/auth.ts';
 import {
   defineStep,
-  deleteHeader,
-  ok,
-  optional,
   required,
   service,
-  type HttpHeaders,
+  type Err,
   type Result,
 } from '@floway-dev/pipeline';
-import type { SseReadableFrame } from '@floway-dev/protocols/common';
 import type {
-  HttpResponseBody,
   HttpResponseHead,
   HttpTransportFailure,
+  OperationError,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-// Mounts between protocol response decoding and `copilotCaptureQuotaStage` /
-// `readHttpResponseStage`: resolves a Copilot session token through the raw
-// per-upstream fetcher so token exchanges stay outside request dumps, prefixes
-// relative endpoint paths with `token.baseUrl`, layers protocol-specific
-// headers over Copilot's default identity headers while keeping `Authorization`
-// owned by the minted Bearer token, and short-circuits token-exchange failures
-// through the standard response decoder while bypassing downstream quota
-// capture.
+// Mounts before `build-http-request`, protocol response decoding, and passive
+// quota capture: resolves a Copilot session token through the raw per-upstream
+// fetcher, returns typed `OperationErrorResponse` directly on token-exchange
+// failure, and supplies `copilot.auth` so `build-http-request` constructs the
+// complete absolute endpoint URL and sealed Bearer headers.
 export const copilotAuthenticateRequestStage = defineStep({
   name: 'copilot:authenticate-request',
   services: service<UpstreamServices>(),
   request: {
     needs: {
       upstream: required<UpstreamSnapshot>(),
-      'outbound.http.url': required<string>(),
-      'outbound.http.headers': required<HttpHeaders>(),
     },
     provides: {
-      'outbound.http.url': required<string>(),
-      'outbound.http.headers': required<HttpHeaders>(),
+      'copilot.auth': required<CopilotTokenEntry>(),
     },
   },
   shortCircuit: {
+    response: required<Err<OperationError<never>>>(),
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
   },
   execute: async (req, scope) => {
     const auth = parseCopilotSnapshotAuth(req.upstream);
@@ -55,24 +45,12 @@ export const copilotAuthenticateRequestStage = defineStep({
       scope.log,
     );
     if (!tokenResult.ok) {
-      const failure = tokenResult.error;
-      return {
-        'outbound.http.head': failure['outbound.http.head'],
-        ...(failure.response.error.kind === 'raw'
-          ? { 'outbound.http.body': ok(failure.response.error.body) }
-          : {}),
-      };
+      return tokenResult.error;
     }
-
-    const rawUrl = req['outbound.http.url'];
-    const url = rawUrl.startsWith('/') ? `${tokenResult.value.baseUrl}${rawUrl}` : rawUrl;
-    const extraHeaders = deleteHeader(req['outbound.http.headers'], 'authorization');
-    const headers = buildCopilotHeaders(tokenResult.value.token, { extraHeaders });
 
     return await scope.next({
       ...req,
-      'outbound.http.url': url,
-      'outbound.http.headers': headers,
+      'copilot.auth': tokenResult.value,
     });
   },
 });

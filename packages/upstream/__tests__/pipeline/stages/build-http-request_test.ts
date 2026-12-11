@@ -13,7 +13,7 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '../helpers.ts';
-import { compose, defineTerminal, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { compose, defineSpace, defineTerminal, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 describe('createBuildHttpRequestStage', () => {
@@ -133,5 +133,73 @@ describe('createBuildHttpRequestStage', () => {
       ['x-trace-id', 'trace-9'],
       ['content-type', 'application/json'],
     ]);
+  });
+
+  test('reads and optionally consumes provider-private Space keys declared via needs and consumes', async () => {
+    const privateSpace = defineSpace<{
+      'provider.baseUrl': string;
+      'provider.accountId': string;
+    }>();
+
+    let observedUrl: string | undefined;
+    let observedAccountId: string | undefined;
+    let observedHasBaseUrl = true;
+
+    const privatePipeline = compose({
+      name: 'test:build-http-private',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings, privateSpace],
+      request: {
+        ...UPSTREAM_REQUEST,
+        'provider.baseUrl': required,
+        'provider.accountId': required,
+      },
+      response: {},
+      stages: [
+        createBuildHttpRequestStage('openaiEmbeddings', {
+          name: 'provider:openai-embeddings:build-http-request',
+          needs: {
+            'provider.baseUrl': required<string>(),
+            'provider.accountId': required<string>(),
+          },
+          consumes: ['provider.baseUrl'],
+          build: ({ model, payload, 'provider.baseUrl': baseUrl, 'provider.accountId': accountId }) => ({
+            url: `${baseUrl}/v1/embeddings`,
+            method: 'POST',
+            headers: [['x-account-id', accountId]],
+            body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+          }),
+        }),
+        defineTerminal({
+          name: 'test:capture-private',
+          request: {
+            'outbound.http.url': required<string>(),
+            'provider.accountId': required<string>(),
+          },
+          response: {},
+          execute: async req => {
+            observedUrl = req['outbound.http.url'];
+            observedAccountId = req['provider.accountId'];
+            observedHasBaseUrl = 'provider.baseUrl' in req;
+            return {};
+          },
+        }),
+      ],
+    });
+
+    await runPipeline(
+      privatePipeline,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel({ upstreamModelId: 'text-embedding-3-small' }),
+        payload: { input: 'hello' },
+        'provider.baseUrl': 'https://provider.example.test',
+        'provider.accountId': 'acct_42',
+      },
+      stubUpstreamServices(),
+    );
+
+    expect(observedUrl).toBe('https://provider.example.test/v1/embeddings');
+    expect(observedAccountId).toBe('acct_42');
+    expect(observedHasBaseUrl).toBe(false);
   });
 });

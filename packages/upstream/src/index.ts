@@ -97,6 +97,8 @@ export type { FilterInboundHeadersStageOptions } from './pipeline/stages/filter-
 
 export { createBuildHttpRequestStage } from './pipeline/stages/build-http-request.ts';
 export type {
+  BuildHttpRequestExtraNeeds,
+  BuildHttpRequestExtraSlot,
   BuildHttpRequestInput,
   BuildHttpRequestStageOptions,
 } from './pipeline/stages/build-http-request.ts';

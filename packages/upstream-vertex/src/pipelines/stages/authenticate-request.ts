@@ -9,24 +9,24 @@ import {
 import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,
-  err,
   headersFromWebHeaders,
-  ok,
-  optional,
   required,
   secret,
   service,
   setHeader,
+  type Err,
   type HttpHeaders,
   type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
-import type { SseReadableFrame } from '@floway-dev/protocols/common';
 import {
-  abortedHttpTransportFailure,
-  type HttpResponseBody,
+  abortedErrorResponse,
+  rawErrorResponse,
+  transportErrorResponse,
   type HttpResponseHead,
   type HttpTransportFailure,
+  type OperationError,
+  type OperationErrorResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -46,14 +46,18 @@ const attachAuthHeaders = (
   return setHeader(nextHeaders, 'authorization', secret(`Bearer ${token}`));
 };
 
-interface AuthFailureShortCircuit {
-  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
-  readonly 'outbound.http.body'?: Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>;
-}
-
 type AcquireLeaseResult =
   | { readonly ok: true; readonly lease: VertexAccessTokenLease }
-  | { readonly ok: false; readonly response: AuthFailureShortCircuit };
+  | { readonly ok: false; readonly response: OperationErrorResponse<never> };
+
+const isRetryableUnauthorized = (res: {
+  readonly response: Result<unknown, OperationError<unknown>>;
+  readonly 'outbound.http.head': Result<HttpResponseHead, HttpTransportFailure>;
+}): boolean =>
+  !res.response.ok
+  && res['outbound.http.head'].ok
+  && res['outbound.http.head'].value.status === 401
+  && (res.response.error.kind === 'protocol' || res.response.error.kind === 'raw');
 
 const acquireLease = async (
   upstream: UpstreamSnapshot,
@@ -82,40 +86,28 @@ const acquireLease = async (
     return { ok: true, lease };
   } catch (error) {
     if (scope.signal.aborted || isAbortError(error)) {
-      return {
-        ok: false,
-        response: {
-          'outbound.http.head': err(abortedHttpTransportFailure(scope.signal, error)),
-        },
-      };
+      return { ok: false, response: abortedErrorResponse(scope.signal, error) };
     }
     if (error instanceof VertexTokenExchangeError) {
       return {
         ok: false,
-        response: {
-          'outbound.http.head': ok({
-            status: error.status,
-            headers: headersFromWebHeaders(error.headers),
-          }),
-          'outbound.http.body': ok(error.body),
-        },
+        response: rawErrorResponse(
+          { status: error.status, headers: headersFromWebHeaders(error.headers) },
+          error.body,
+        ),
       };
     }
     if (isFailoverTransportError(error)) {
-      return {
-        ok: false,
-        response: {
-          'outbound.http.head': err({ kind: 'transport', error }),
-        },
-      };
+      return { ok: false, response: transportErrorResponse(error) };
     }
     throw error;
   }
 };
 
-// Mounts between protocol response decoding and `readHttpResponseStage` so auth
-// retries inspect `outbound.http.head` directly and token-exchange failures flow
-// through the standard response decoder.
+// Mounts above protocol response decoding so Google OAuth2 token-exchange
+// failures return typed `OperationErrorResponse` outcomes directly, and 401
+// retries inspect decoded `response` plus `outbound.http.head` before
+// invalidating and minting a replacement token.
 export const vertexAuthenticateRequestStage = defineStep({
   name: 'vertex:authenticate-request',
   services: service<UpstreamServices>(),
@@ -130,19 +122,17 @@ export const vertexAuthenticateRequestStage = defineStep({
   },
   response: {
     needs: {
+      response: required<Result<unknown, OperationError<unknown>>>(),
       'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-      'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
     },
   },
   shortCircuit: {
+    response: required<Err<OperationError<never>>>(),
     'outbound.http.head': required<Result<HttpResponseHead, HttpTransportFailure>>(),
-    'outbound.http.body': optional<Result<HttpResponseBody<SseReadableFrame>, HttpTransportFailure>>(),
   },
   execute: async (req, scope) => {
     if (scope.signal.aborted) {
-      return {
-        'outbound.http.head': err(abortedHttpTransportFailure(scope.signal)),
-      };
+      return abortedErrorResponse(scope.signal);
     }
 
     const { config, credentials } = parseVertexUpstreamSnapshot(req.upstream);
@@ -157,10 +147,7 @@ export const vertexAuthenticateRequestStage = defineStep({
     });
     const firstRes = await firstCall;
 
-    if (
-      !firstRes['outbound.http.head'].ok
-      || firstRes['outbound.http.head'].value.status !== 401
-    ) {
+    if (!isRetryableUnauthorized(firstRes)) {
       return firstRes;
     }
 
@@ -172,9 +159,7 @@ export const vertexAuthenticateRequestStage = defineStep({
     scope.cancel(firstCall);
     await firstLease.invalidate();
     if (scope.signal.aborted) {
-      return {
-        'outbound.http.head': err(abortedHttpTransportFailure(scope.signal)),
-      };
+      return abortedErrorResponse(scope.signal);
     }
 
     const retryAttempt = await acquireLease(req.upstream, credentials, scope, true);
@@ -185,10 +170,7 @@ export const vertexAuthenticateRequestStage = defineStep({
       ...req,
       'outbound.http.headers': attachAuthHeaders(req['outbound.http.headers'], config, credentials, retryLease.token),
     });
-    if (
-      retryRes['outbound.http.head'].ok
-      && retryRes['outbound.http.head'].value.status === 401
-    ) {
+    if (isRetryableUnauthorized(retryRes)) {
       await retryLease.invalidate();
     }
     return retryRes;
