@@ -2223,7 +2223,7 @@ const en = {
         },
         openaiResponsesPingKeepAlive: {
           title: 'OpenAI Responses SSE ping keep-alive',
-          description: 'Send {"type":"ping"} events instead of SSE comments for clients like Codex',
+          description: 'Send {"type":"ping"} events instead of SSE comments to reset client idle timers',
         },
         protocols: {
           openaiResponses: 'OpenAI Responses',

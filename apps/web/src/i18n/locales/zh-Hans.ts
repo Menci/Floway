@@ -2189,7 +2189,7 @@ const zhHansCN = {
         },
         openaiResponsesPingKeepAlive: {
           title: 'OpenAI Responses SSE ping 保活',
-          description: '发送 {"type":"ping"} 事件替代保活注释，适配 Codex 等客户端',
+          description: '发送 {"type":"ping"} 事件替代 SSE 注释，重置客户端空闲超时',
         },
         protocols: {
           openaiResponses: 'OpenAI Responses',
