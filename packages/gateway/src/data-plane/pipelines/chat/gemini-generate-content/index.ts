@@ -28,7 +28,6 @@ import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -40,7 +39,7 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const geminiGenerateContentGeneratePipeline = compose({
   name: 'gateway:gemini-generate-content',
-  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent, chatStreamSpace, chatTranslationSpace],
+  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent, chatTranslationSpace],
   request: {
     'inbound.http.headers': required,
     'inbound.http.body': required,
@@ -80,7 +79,7 @@ const geminiGenerateContentGeneratePipeline = compose({
 export const geminiGenerateContentEntry = {
   entry: compile(compose({
     name: 'gateway:gemini-generate-content:action',
-    spaces: [gatewaySpace, chatStreamSpace],
+    spaces: [gatewaySpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

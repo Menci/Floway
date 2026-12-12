@@ -5,6 +5,7 @@ export {
   operationStreamErrorToError,
   panicHttpStatus,
   protocolError,
+  renderedErrorText,
   renderOperationErrorResponse,
   type RenderedHttpError,
 } from './lib/errors.ts';
@@ -36,6 +37,9 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export {
+  COMMENT_KEEP_ALIVE,
+  EARLY_STREAM_GRACE_PERIOD_MS,
+  wrapEarlySseStream,
   wrapSseStream,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';
