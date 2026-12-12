@@ -9,7 +9,7 @@ import { Dropdown, LISTBOX_POSITIONING } from '../ui/fluent-form-controls';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { RegexInput } from '../ui/regex-input';
 import { moveItem, ReorderHandle, useReorderList } from '../ui/reorder-list';
-import { SettingsCard, SettingsExpander } from '../ui/settings-card';
+import { SettingsExpander } from '../ui/settings-card';
 import { TooltipIconButton } from '../ui/tooltip-icon-button';
 import {
   DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
@@ -120,7 +120,6 @@ export function CodexAutoApprovalCard({
 }: CodexAutoApprovalCardProps) {
   const styles = useStyles();
   const { t } = useTranslation();
-  const [openOnCustomSelect, setOpenOnCustomSelect] = useState(false);
   // Tracks whether Custom was chosen deliberately (via the mode dropdown or a
   // previously saved override) rather than forked implicitly by editing an
   // inherited rule list. Implicit forks snap back to Inherit when edited back
@@ -189,18 +188,15 @@ export function CodexAutoApprovalCard({
   const handleModeSelect = (selected: CodexApprovalMode) => {
     setTouched(new Set());
     if (selected === 'inherit') {
-      setOpenOnCustomSelect(false);
       setExplicitCustom(false);
       onChange(undefined);
       return;
     }
     if (selected === 'auto') {
-      setOpenOnCustomSelect(false);
       setExplicitCustom(false);
       onChange([]);
       return;
     }
-    setOpenOnCustomSelect(true);
     setExplicitCustom(true);
     if (value !== undefined && value.length > 0) return;
     const seeded = value === undefined && parent.value.length > 0
@@ -282,16 +278,6 @@ export function CodexAutoApprovalCard({
   );
 
   const expandable = mode === 'custom' || (mode === 'inherit' && parent.value.length > 0);
-  if (!expandable) {
-    return (
-      <SettingsCard
-        action={action}
-        description={description}
-        header={header}
-        icon={<ShieldCheckmark24Regular />}
-      />
-    );
-  }
 
   const showTrailingRow = effectiveRules.length === 0
     || effectiveRules[effectiveRules.length - 1]!.trim() !== '';
@@ -332,111 +318,113 @@ export function CodexAutoApprovalCard({
   return (
     <SettingsExpander
       action={action}
-      defaultOpen={openOnCustomSelect}
       description={description}
+      expandable={expandable}
       header={header}
       icon={<ShieldCheckmark24Regular />}
-      revealOn={openOnCustomSelect || hasInvalid}
+      revealOn={mode === 'custom' || hasInvalid}
     >
-      <div className={styles.body}>
-        {preview?.status === 'error' && (
-          <OutcomeMessageBar intent="warning">{preview.message}</OutcomeMessageBar>
-        )}
+      {expandable && (
+        <div className={styles.body}>
+          {preview?.status === 'error' && (
+            <OutcomeMessageBar intent="warning">{preview.message}</OutcomeMessageBar>
+          )}
 
-        <ol
-          aria-label={t('settings.client.codexAutoApproval.rules')}
-          {...reorder.listProps(styles.list)}
-        >
-          {[
-            ...effectiveRules.map((pattern, index) => ({
-              kind: 'rule' as const,
-              key: rowIds[index] ?? index,
-              index,
-              pattern,
-            })),
-            ...(showTrailingRow ? [{ kind: 'trailing' as const, key: trailingKey }] : []),
-          ].map(entry => {
-            if (entry.kind === 'trailing') {
+          <ol
+            aria-label={t('settings.client.codexAutoApproval.rules')}
+            {...reorder.listProps(styles.list)}
+          >
+            {[
+              ...effectiveRules.map((pattern, index) => ({
+                kind: 'rule' as const,
+                key: rowIds[index] ?? index,
+                index,
+                pattern,
+              })),
+              ...(showTrailingRow ? [{ kind: 'trailing' as const, key: trailingKey }] : []),
+            ].map(entry => {
+              if (entry.kind === 'trailing') {
+                return (
+                  <li className={styles.row} key={entry.key}>
+                    <Field className={styles.ruleField}>
+                      <RegexInput
+                        aria-label={t('settings.client.codexAutoApproval.rule', { number: effectiveRules.length + 1 })}
+                        disabled={disabled}
+                        onChange={handleTrailingChange}
+                        placeholder={t('settings.client.codexAutoApproval.addRulePlaceholder')}
+                        value=""
+                      />
+                    </Field>
+                    <div aria-hidden className={`${styles.rowActions} ${actionsWidthClass}`} />
+                  </li>
+                );
+              }
+              const { index, pattern } = entry;
+              const valid = isValidCodexAutoApprovalPattern(pattern);
+              const showError = value !== undefined && !valid && (touched.has(index) || pattern !== '');
+              const isWinner = matched?.ruleIndex === index;
               return (
-                <li className={styles.row} key={entry.key}>
-                  <Field className={styles.ruleField}>
+                <li
+                  {...reorder.itemProps(index, styles.row)}
+                  key={entry.key}
+                >
+                  <Field
+                    className={styles.ruleField}
+                    validationMessage={showError
+                      ? t(pattern.trim() === ''
+                          ? 'settings.client.codexAutoApproval.required'
+                          : 'settings.client.codexAutoApproval.invalidRegex')
+                      : undefined}
+                    validationState={showError ? 'error' : 'none'}
+                  >
                     <RegexInput
-                      aria-label={t('settings.client.codexAutoApproval.rule', { number: effectiveRules.length + 1 })}
+                      aria-label={t('settings.client.codexAutoApproval.rule', { number: index + 1 })}
                       disabled={disabled}
-                      onChange={handleTrailingChange}
-                      placeholder={t('settings.client.codexAutoApproval.addRulePlaceholder')}
-                      value=""
+                      inputRef={node => {
+                        inputRefs.current[index] = node;
+                      }}
+                      onBlur={() => setTouched(prev => new Set(prev).add(index))}
+                      onChange={nextPattern => updateRule(index, nextPattern)}
+                      placeholder="gpt-.*-luna"
+                      value={pattern}
                     />
                   </Field>
-                  <div aria-hidden className={`${styles.rowActions} ${actionsWidthClass}`} />
+                  <div className={`${styles.rowActions} ${actionsWidthClass}`}>
+                    {effectiveRules.length > 1 && (
+                      <ReorderHandle
+                        {...reorder.handleProps(index)}
+                        label={t('settings.client.codexAutoApproval.reorderRule', { number: index + 1 })}
+                      />
+                    )}
+                    <TooltipIconButton
+                      danger
+                      disabled={disabled || effectiveRules.length <= 1}
+                      icon={<DeleteRegular />}
+                      label={t('settings.client.codexAutoApproval.removeRule', { number: index + 1 })}
+                      onClick={() => removeRule(index)}
+                    />
+                  </div>
+                  {isWinner && <span aria-hidden className={styles.winnerPill} />}
                 </li>
               );
-            }
-            const { index, pattern } = entry;
-            const valid = isValidCodexAutoApprovalPattern(pattern);
-            const showError = value !== undefined && !valid && (touched.has(index) || pattern !== '');
-            const isWinner = matched?.ruleIndex === index;
-            return (
-              <li
-                {...reorder.itemProps(index, styles.row)}
-                key={entry.key}
-              >
-                <Field
-                  className={styles.ruleField}
-                  validationMessage={showError
-                    ? t(pattern.trim() === ''
-                        ? 'settings.client.codexAutoApproval.required'
-                        : 'settings.client.codexAutoApproval.invalidRegex')
-                    : undefined}
-                  validationState={showError ? 'error' : 'none'}
-                >
-                  <RegexInput
-                    aria-label={t('settings.client.codexAutoApproval.rule', { number: index + 1 })}
-                    disabled={disabled}
-                    inputRef={node => {
-                      inputRefs.current[index] = node;
-                    }}
-                    onBlur={() => setTouched(prev => new Set(prev).add(index))}
-                    onChange={nextPattern => updateRule(index, nextPattern)}
-                    placeholder="gpt-.*-luna"
-                    value={pattern}
-                  />
-                </Field>
-                <div className={`${styles.rowActions} ${actionsWidthClass}`}>
-                  {effectiveRules.length > 1 && (
-                    <ReorderHandle
-                      {...reorder.handleProps(index)}
-                      label={t('settings.client.codexAutoApproval.reorderRule', { number: index + 1 })}
-                    />
-                  )}
-                  <TooltipIconButton
-                    danger
-                    disabled={disabled || effectiveRules.length <= 1}
-                    icon={<DeleteRegular />}
-                    label={t('settings.client.codexAutoApproval.removeRule', { number: index + 1 })}
-                    onClick={() => removeRule(index)}
-                  />
-                </div>
-                {isWinner && <span aria-hidden className={styles.winnerPill} />}
-              </li>
-            );
-          })}
-        </ol>
+            })}
+          </ol>
 
-        <div className={styles.statusLine}>
-          <Tooltip content={t('settings.client.codexAutoApproval.rulesHint')} relationship="description">
-            <Button
-              appearance="subtle"
-              aria-label={t('settings.client.codexAutoApproval.rulesHintLabel')}
-              className={styles.infoButton}
-              icon={<Info16Regular />}
-              size="small"
-              type="button"
-            />
-          </Tooltip>
-          {renderStatusText()}
+          <div className={styles.statusLine}>
+            <Tooltip content={t('settings.client.codexAutoApproval.rulesHint')} relationship="description">
+              <Button
+                appearance="subtle"
+                aria-label={t('settings.client.codexAutoApproval.rulesHintLabel')}
+                className={styles.infoButton}
+                icon={<Info16Regular />}
+                size="small"
+                type="button"
+              />
+            </Tooltip>
+            {renderStatusText()}
+          </div>
         </div>
-      </div>
+      )}
     </SettingsExpander>
   );
 }
