@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { chatTargetPicker } from '../../src/data-plane/chat/shared/target-picker.ts';
+import { chatTargetPicker } from '../../src/data-plane/pipelines/chat/common/index.ts';
 import { decodeUpstreamConfig, decodeUpstreamManualModel } from '../../src/repo/upstream-codecs.ts';
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';

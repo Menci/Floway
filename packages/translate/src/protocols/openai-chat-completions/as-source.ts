@@ -3,11 +3,11 @@ import { writeOpenAIChatCompletionsEvents } from './as-source/events.ts';
 import { readOpenAIChatCompletionsRequest } from './as-source/input-to.ts';
 import { collectOpenAIChatCompletionsReplayContents, findOpenAIChatCompletionsSidecarOccurrences, verifyOpenAIChatCompletionsTurnDigest } from './as-source/round-trip.ts';
 import type { SourceProtocol } from '../../composition/index.ts';
-import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
 /** Chat sidecars authenticate one native assistant message. */
 export const openaiChatCompletionsSourceProtocol: SourceProtocol<
-  'openaiChatCompletions', OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent
+  'openaiChatCompletions', OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx
 > = {
   name: 'openaiChatCompletions',
   read: readOpenAIChatCompletionsRequest,

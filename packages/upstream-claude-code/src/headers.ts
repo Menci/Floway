@@ -19,22 +19,39 @@
 
 export const CLAUDE_CLI_VERSION = '2.1.280';
 
+// Curated inbound header allowlist forwarded when an incoming request already
+// matches genuine Claude Code traffic.
+// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
+export const ALLOWED_PASSTHROUGH_HEADER_NAMES = [
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'anthropic-dangerous-direct-browser-access',
+  'anthropic-version',
+  'content-type',
+  'sec-fetch-mode',
+  'user-agent',
+  'x-app',
+  'x-claude-code-session-id',
+  'x-client-request-id',
+] as const;
+
+export const ALLOWED_STAINLESS_HEADER_RE = /^x-stainless-(?:retry-count|timeout|lang|package-version|os|arch|runtime|runtime-version|helper-method)$/;
+
 // `@anthropic-ai/sdk` version bundled inside Claude Code v2.1.280; surfaces
 // on the wire as `X-Stainless-Package-Version`.
 // https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.280.tgz
 const STAINLESS_PACKAGE_VERSION = '0.112.1';
 
 // Stable subset of `X-Stainless-*` headers shared across both model groups.
-// `X-Stainless-OS` keeps its uppercase 'Linux' value verbatim — the real CLI
-// emits it that way. OS / Arch / Runtime values verified against the macOS
-// arm64 CC binary 2026-06-19; cross-platform CC builds (Windows / x86_64)
-// would emit different values, so re-capture on any platform bump.
+// `X-Stainless-OS` keeps its uppercase 'Linux' value verbatim — pinned to
+// sub2api's Linux arm64 Node surface; re-capture on any platform bump.
 //
 // `X-Stainless-Helper-Method: stream` is always set: every /v1/messages
-// call we make to Anthropic is a streaming call (see `wireBody.stream =
-// true` in fetch.ts), so this matches real CC's wire output captured in
-// `@anthropic-ai/claude-code@2.1.10` cli.js and sub2api's pinned set
-// (gateway_service.go:7427-7429 / allowedHeaders list at :432).
+// call we make to Anthropic is a streaming call (`stream: true` on the wire),
+// matching real CC's wire output captured in `@anthropic-ai/claude-code@2.1.10`
+// cli.js and sub2api's pinned set:
+// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
 const STAINLESS_BASE = {
   'X-Stainless-Lang': 'js',
   'X-Stainless-Package-Version': STAINLESS_PACKAGE_VERSION,

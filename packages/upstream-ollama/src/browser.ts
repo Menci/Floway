@@ -1,3 +1,3 @@
-export { ollamaMetrics, resolveUpstreamMetricDisplay, resolveUpstreamMetricDisplays } from './upstream-metrics.ts';
+export { resolveUpstreamMetricDisplays } from './upstream-metrics.ts';
 
-export { readOllamaAccountUsage, type OllamaAccountUsage, type OllamaUsageData } from './account-usage.ts';
+export { readOllamaAccountUsage, type OllamaAccountUsage } from './account-usage.ts';

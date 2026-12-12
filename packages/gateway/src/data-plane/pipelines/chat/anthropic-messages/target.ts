@@ -1,0 +1,72 @@
+import { anthropicMessagesGatewayError } from './lib/encode-http.ts';
+import {
+  anthropicMessagesUsageOptions,
+  createAnthropicMessagesStreamCompletenessTracker,
+} from './lib/usage.ts';
+import { shapeAnthropicMessagesRequestStage } from './stages/shape-request.ts';
+import {
+  createDispatchUpstreamStage,
+  createRecordMeteringStage,
+  GATEWAY_CORE_RESPONSE,
+  gatewaySpace,
+} from '../../common/index.ts';
+import {
+  CHAT_ANTHROPIC_TARGET_REQUEST,
+  createEnforceStreamCompletenessStage,
+  isAnthropicMessagesFirstOutputToken,
+} from '../common/index.ts';
+import { compose } from '@floway-dev/pipeline';
+import {
+  ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
+  isAnthropicMessagesErrorEvent,
+} from '@floway-dev/protocols/anthropic-messages';
+import { protocolOpSpaces } from '@floway-dev/upstream';
+
+export const anthropicMessagesTarget = compose({
+  name: 'gateway:anthropic-messages:target',
+  spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
+  request: CHAT_ANTHROPIC_TARGET_REQUEST,
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    createRecordMeteringStage('anthropicMessages', {
+      operation: 'chat',
+      isFirstOutputToken: isAnthropicMessagesFirstOutputToken,
+      isInBandError: isAnthropicMessagesErrorEvent,
+      usage: anthropicMessagesUsageOptions,
+    }),
+    shapeAnthropicMessagesRequestStage,
+    createEnforceStreamCompletenessStage('anthropicMessages', {
+      missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
+      createTracker: createAnthropicMessagesStreamCompletenessTracker,
+    }),
+    createDispatchUpstreamStage('anthropicMessages', {
+      unsupportedUpstreamError: upstreamKind =>
+        anthropicMessagesGatewayError(
+          400,
+          'invalid_request_error',
+          `Upstream kind '${upstreamKind}' does not support operation 'anthropicMessages'.`,
+        ),
+    }),
+  ],
+});
+
+export const anthropicMessagesCountTokensTarget = compose({
+  name: 'gateway:anthropic-messages-count-tokens:target',
+  spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
+  request: CHAT_ANTHROPIC_TARGET_REQUEST,
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    createRecordMeteringStage('anthropicMessagesCountTokens', {
+      operation: 'chat',
+    }),
+    shapeAnthropicMessagesRequestStage,
+    createDispatchUpstreamStage('anthropicMessagesCountTokens', {
+      unsupportedUpstreamError: upstreamKind =>
+        anthropicMessagesGatewayError(
+          400,
+          'invalid_request_error',
+          `Upstream kind '${upstreamKind}' does not support operation 'anthropicMessagesCountTokens'.`,
+        ),
+    }),
+  ],
+});

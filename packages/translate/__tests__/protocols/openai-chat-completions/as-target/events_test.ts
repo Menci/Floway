@@ -8,7 +8,7 @@ import { appendEmittedField, collectEmittedFieldPlacements, createEmittedFieldSt
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { restoreAssistantTurn } from '../../../../src/round-trip/reference/restore.ts';
 import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
-import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
 const chunk = (choices: OpenAIChatCompletionsStreamEvent['choices']) => eventFrame<OpenAIChatCompletionsStreamEvent>({
   id: 'chatcmpl', object: 'chat.completion.chunk', created: 1, model: 'model', choices,
@@ -175,7 +175,7 @@ test('keeps choices open across empty-string finish_reason chunks and rejects st
 });
 
 test('preserves string-valued SSE error messages and ignores empty or null error fields', async () => {
-  const collectRecords = async (streamFrames: ReturnType<typeof chunk>[]) => {
+  const collectRecords = async (streamFrames: ReturnType<typeof eventFrame<OpenAIChatCompletionsStreamEventEx>>[]) => {
     const records: IRRecord[] = [];
     const roundTrip: RoundTripReader<'openaiChatCompletions'> = {
       builder: createReferenceBuilder(),
@@ -188,7 +188,7 @@ test('preserves string-valued SSE error messages and ignores empty or null error
   };
 
   const errorRecords = await collectRecords([
-    eventFrame({ error: 'rate limit' } as unknown as OpenAIChatCompletionsStreamEvent),
+    eventFrame<OpenAIChatCompletionsStreamEventEx>({ error: 'rate limit' }),
   ]);
   expect(errorRecords).toEqual([{ type: 'error', error: { message: 'rate limit' } }]);
 

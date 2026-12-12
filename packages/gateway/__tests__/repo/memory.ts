@@ -86,6 +86,7 @@ import type {
   UpstreamCatalogFilter,
   UpstreamInsertInput,
   UpstreamModelEntry,
+  UpstreamModelSource,
   UpstreamModelsCacheAction,
   UpstreamModelsCacheState,
   UpstreamModelsRepo,
@@ -110,7 +111,7 @@ import { assertWebSearchBackendName, type WebSearchConfig } from '../../src/shar
 import { hasLocalManualCatalog } from '../../src/upstreams/models-refresh.ts';
 import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
 import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, isEmptyClientSettingsOverrides, multiplyDecimalStrings, normalizeClientSettingsOverrides, parseClientSettingsOverrides, parseUserPreferences, resolveClientSettings, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type ClientSettingsOverrideScope, type ClientSettingsOverrides, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
-import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamModelSource, type UpstreamRecord } from '@floway-dev/upstream';
+import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 const SEED_ADMIN_USER: User = {
   id: SEED_ADMIN_USER_ID,

@@ -1,6 +1,6 @@
 import { v5 as uuidV5 } from 'uuid';
 
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
+import { ok, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesInputAdditionalToolsItem,
@@ -10,10 +10,8 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-export type ChatGPTResponsesBody = Omit<CanonicalOpenAIResponsesPayload, 'model'>;
-
 export interface ChatGPTResponsesLiteRequest {
-  body: ChatGPTResponsesBody;
+  body: CanonicalOpenAIResponsesPayload;
   movedFields: {
     tools?: OpenAIResponsesTool[];
     instructions?: string;
@@ -143,25 +141,33 @@ const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): Canonic
   return item;
 };
 
+const extractMovedFields = (
+  body: CanonicalOpenAIResponsesPayload,
+): ChatGPTResponsesLiteRequest['movedFields'] => ({
+  ...(Array.isArray(body.tools) ? { tools: body.tools } : {}),
+  ...(typeof body.instructions === 'string' && body.instructions.length > 0 ? { instructions: body.instructions } : {}),
+});
+
 export const encodeChatGPTResponsesLiteRequest = (
-  body: ChatGPTResponsesBody,
+  body: CanonicalOpenAIResponsesPayload,
   threadId: string,
 ): ChatGPTResponsesLiteRequest => {
-  const next: ChatGPTResponsesBody = { ...body };
+  const next: CanonicalOpenAIResponsesPayload = { ...body };
   const topLevelTools = Array.isArray(body.tools) ? body.tools : [];
   const input: CanonicalOpenAIResponsesInputItem[] = [...body.input];
   const threadNamespace = uuidV5(threadId, UUID_NAMESPACE_OID);
 
   // Existing `additional_tools` items are positional Responses input. A new
-  // prefix contains only tools that came from the request's top-level field.
+  // prefix contains only tools that came from the request's top-level field,
+  // or an empty prefix when neither top-level tools nor any positional
+  // `additional_tools` item is present.
   // https://developers.openai.com/api/docs/guides/tools-tool-search#add-tools-at-a-specific-point-in-the-input
-  const needsToolsPrefix = Array.isArray(body.tools) || !body.input.some(isAdditionalToolsItem)
-    || (typeof body.instructions === 'string' && body.instructions.length > 0);
+  const needsToolsPrefix = Array.isArray(body.tools) || !body.input.some(isAdditionalToolsItem);
   if (needsToolsPrefix) input.unshift(makeAdditionalToolsItem(toolsForLite(topLevelTools), threadNamespace));
   if (Array.isArray(body.tools) || body.tools === null) delete next.tools;
 
   if (typeof body.instructions === 'string' && body.instructions.length > 0) {
-    input.splice(1, 0, makeBaseInstructionsMessage(body.instructions, threadNamespace));
+    input.splice(needsToolsPrefix ? 1 : 0, 0, makeBaseInstructionsMessage(body.instructions, threadNamespace));
     delete next.instructions;
   } else if (body.instructions === undefined || body.instructions === null || body.instructions === '') {
     delete next.instructions;
@@ -178,10 +184,7 @@ export const encodeChatGPTResponsesLiteRequest = (
   };
   return {
     body: next,
-    movedFields: {
-      ...(Array.isArray(body.tools) ? { tools: body.tools } : {}),
-      ...(typeof body.instructions === 'string' && body.instructions.length > 0 ? { instructions: body.instructions } : {}),
-    },
+    movedFields: extractMovedFields(body),
   };
 };
 
@@ -189,19 +192,21 @@ export const encodeChatGPTResponsesLiteRequest = (
 // those fields in its response resource; preserve output items, event families,
 // and all other response fields. Positional Lite callers move no top-level
 // fields and bypass this projection entirely.
-export const projectMovedChatGPTResponsesFields = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
+export const projectMovedChatGPTResponsesFields = async function* <E>(
+  items: AsyncIterable<Result<OpenAIResponsesStreamEventEx, E>>,
   movedFields: ChatGPTResponsesLiteRequest['movedFields'],
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  for await (const frame of frames) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
+): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, E>> {
+  for await (const item of items) {
+    if (!item.ok) {
+      yield item;
+      return;
     }
-    const event = frame.event;
+    const event = item.value;
     if (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress'
       || event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
-      yield { ...frame, event: { ...event, response: { ...event.response, ...movedFields } } };
-    } else yield frame;
+      yield ok({ ...event, response: { ...event.response, ...movedFields } });
+    } else {
+      yield item;
+    }
   }
 };

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { restoreChatGPTResponsesOutput } from '../src/responses-output.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { ok, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 const reasoning: OpenAIResponsesOutputItemEx = { type: 'reasoning', id: 'rs_0', summary: [], encrypted_content: 'reasoning' };
@@ -15,14 +15,15 @@ const response = (output: OpenAIResponsesOutputItemEx[], status: OpenAIResponses
   usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
 });
 
-const restore = async (events: OpenAIResponsesStreamEventEx[]): Promise<ProtocolFrame<OpenAIResponsesStreamEventEx>[]> => {
-  const source = async function* () {
-    for (const event of events) yield eventFrame(event);
-    yield doneFrame();
+const restore = async (events: OpenAIResponsesStreamEventEx[]): Promise<OpenAIResponsesStreamEventEx[]> => {
+  const source = async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, never>> {
+    for (const event of events) yield ok(event);
   };
-  const frames: ProtocolFrame<OpenAIResponsesStreamEventEx>[] = [];
-  for await (const frame of restoreChatGPTResponsesOutput(source())) frames.push(frame);
-  return frames;
+  const out: OpenAIResponsesStreamEventEx[] = [];
+  for await (const item of restoreChatGPTResponsesOutput(source())) {
+    if (item.ok) out.push(item.value);
+  }
+  return out;
 };
 
 test('restores an empty Codex terminal in output_index order without changing item events or response metadata', async () => {
@@ -33,11 +34,10 @@ test('restores an empty Codex terminal in output_index order without changing it
     { type: 'response.output_item.done', output_index: 0, item: reasoning },
     { type: 'response.completed', sequence_number: 12, response: terminal },
   ];
-  const frames = await restore(events);
-  expect(frames.slice(0, 3)).toEqual(events.slice(0, 3).map(eventFrame));
-  expect(frames[3]).toEqual(eventFrame({ ...events[3], response: { ...terminal, output: [reasoning, message] } } as OpenAIResponsesStreamEventEx));
+  const restored = await restore(events);
+  expect(restored.slice(0, 3)).toEqual(events.slice(0, 3));
+  expect(restored[3]).toEqual({ ...events[3], response: { ...terminal, output: [reasoning, message] } });
   expect(terminal.output).toEqual([]);
-  expect(frames[4]).toEqual(doneFrame());
 });
 
 test.each([
@@ -52,12 +52,12 @@ test.each([
       ? { incomplete_details: { reason: 'max_output_tokens' } }
       : { error: { type: 'server_error', message: 'upstream failed' } }),
   };
-  const frames = await restore([
+  const restored = await restore([
     { type: 'response.output_item.done', output_index: 0, item: reasoning },
     { type: 'response.output_item.added', output_index: 1, item: pending },
     { type, response: terminal } as OpenAIResponsesStreamEventEx,
   ]);
-  expect(frames[2]).toEqual(eventFrame({ type, response: { ...terminal, output: [reasoning, terminalItem] } } as OpenAIResponsesStreamEventEx));
+  expect(restored[2]).toEqual({ type, response: { ...terminal, output: [reasoning, terminalItem] } });
 });
 
 test('rejects a terminal-only item whose position cannot be determined during omission repair', async () => {

@@ -10,7 +10,7 @@ const buildWithTestSidecar = (payload: OpenAIChatCompletionsPayloadEx) =>
 
 test.each(['none', { name: 'lookup' }] as const)('translates legacy declarations and choice %j into modern tooling', async function_call => {
   const result = await buildWithTestSidecar({
-    model: 'model', messages: [],
+    messages: [],
     functions: [{ name: 'lookup', description: 'Look up facts', parameters: { type: 'object', properties: {} } }],
     function_call,
   });
@@ -22,7 +22,6 @@ test.each(['none', { name: 'lookup' }] as const)('translates legacy declarations
 
 test('buildTargetPayload maps native custom tool declarations and choices', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     messages: [{ role: 'user', content: 'hello' }],
     tools: [{ type: 'custom', custom: { name: 'apply_patch', format: { type: 'text' } } }],
     tool_choice: { type: 'custom', custom: { name: 'apply_patch' } },
@@ -33,7 +32,6 @@ test('buildTargetPayload maps native custom tool declarations and choices', asyn
 
 test('buildTargetPayload maps custom tool history and its output', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     messages: [
       { role: 'assistant', tool_calls: [{ id: 'call_patch', type: 'custom', custom: { name: 'apply_patch', input: 'patch text' } }] },
       { role: 'tool', tool_call_id: 'call_patch', content: 'applied' },
@@ -47,7 +45,6 @@ test('buildTargetPayload maps custom tool history and its output', async () => {
 
 test('buildTargetPayload preserves translated OpenAI request fields', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     messages: [{ role: 'user', content: 'hello' }],
     response_format: { type: 'json_schema', json_schema: { name: 'shape', schema: {} } },
     metadata: { trace_id: 'abc' },
@@ -72,7 +69,6 @@ test('buildTargetPayload preserves translated OpenAI request fields', async () =
 
 test('buildTargetPayload keeps historical system and developer messages inline', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     messages: [
       { role: 'system', content: 'sys-1' },
       { role: 'system', content: 'sys-2' },
@@ -100,7 +96,7 @@ test('buildTargetPayload keeps historical system and developer messages inline',
 
 test('allowed_tools retains both native callable kinds', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test', messages: [], tools: [
+    messages: [], tools: [
       { type: 'function', function: { name: 'lookup' } }, { type: 'custom', custom: { name: 'edit' } },
     ], tool_choice: {
       type: 'allowed_tools', allowed_tools: {

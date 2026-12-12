@@ -3,7 +3,7 @@ import type { ChatGPTUpstreamState } from '../state.ts';
 import { normalizeChatGPTCredential, type ChatGPTCredentialInput, type NormalizedChatGPTCredential } from './credential.ts';
 import { isObject, optionalString, requireObject, requireString } from './guards.ts';
 import { chatgptTokenExpiresAt, exchangeChatGPTAuthorizationCode } from './oauth.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
 
 export interface ChatGPTImportResult {
   config: ChatGPTUpstreamConfig;

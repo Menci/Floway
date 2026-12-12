@@ -21,21 +21,41 @@ const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
   './apps/web/src/auth',
   './apps/web/src/stores',
   './apps/web/src/routes',
+  './apps/web/src/components/access-control',
   './apps/web/src/components/api-docs',
   './apps/web/src/components/api-keys',
   './apps/web/src/components/backup-restore',
   './apps/web/src/components/charts',
   './apps/web/src/components/client-settings',
+  './apps/web/src/components/groups',
   './apps/web/src/components/model-alias',
   './apps/web/src/components/models',
   './apps/web/src/components/performance',
   './apps/web/src/components/playground',
   './apps/web/src/components/proxy',
   './apps/web/src/components/requests',
+  './apps/web/src/components/search',
+  './apps/web/src/components/sidebar',
+  './apps/web/src/components/telemetry',
+  './apps/web/src/components/ui-text-editor',
   './apps/web/src/components/upstream-editor',
+  './apps/web/src/components/upstream-metrics',
   './apps/web/src/components/upstreams',
   './apps/web/src/components/usage',
+  './apps/web/src/components/users',
 ];
+
+const TEST_ONLY_IMPORT_RESTRICTION = {
+  group: [
+    '@floway-dev/test-utils',
+    '@floway-dev/test-utils/**',
+    '@floway-dev/*/testing',
+    '@floway-dev/*/testing/**',
+    '**/__tests__',
+    '**/__tests__/**',
+  ],
+  message: 'Production code cannot import test-only packages or __tests__ helpers.',
+};
 
 const RESTRICTED_IMPORT_PATTERNS = [
   {
@@ -51,12 +71,26 @@ const RESTRICTED_IMPORT_PATTERNS = [
     ],
     message: 'Platform implementations are deployment-target apps, not libraries. They are reachable only from their own entry.ts via relative imports.',
   },
+  TEST_ONLY_IMPORT_RESTRICTION,
 ];
+
+const WEB_REACT_I18NEXT_RESTRICTION = {
+  name: 'react-i18next',
+  message: 'Reach react-i18next through src/i18n/translation.tsx so locale keys and interpolation values remain type-checked.',
+};
 
 const WEB_RESTRICTED_IMPORT_PATTERNS = [
   ...RESTRICTED_IMPORT_PATTERNS,
   {
     regex: '^@floway-dev/[^/]+(?:$|/(?!browser$))',
+    message: 'apps/web must reach workspace packages through their /browser exports.',
+  },
+];
+
+const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
+  ...RESTRICTED_IMPORT_PATTERNS.filter(pattern => pattern !== TEST_ONLY_IMPORT_RESTRICTION),
+  {
+    regex: '^@floway-dev/(?!test-utils(?:$|/))[^/]+(?:$|/(?!browser$))',
     message: 'apps/web must reach workspace packages through their /browser exports.',
   },
 ];
@@ -70,7 +104,7 @@ const projectList = [
   './packages/agent-setup/tsconfig.scripts.json',
   './packages/gateway/tsconfig.json',
   './packages/http/tsconfig.json',
-  './packages/interceptor/tsconfig.json',
+  './packages/pipeline/tsconfig.json',
   './packages/platform/tsconfig.json',
   './packages/protocols/tsconfig.json',
   './packages/proxy/tsconfig.json',
@@ -250,6 +284,51 @@ const config: Linter.Config[] = [
     },
   },
   {
+    files: ['packages/pipeline/src/core/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['../*', '@floway-dev/pipeline'],
+            message: 'packages/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+          },
+        ],
+      }],
+    },
+  },
+  {
+    files: ['packages/pipeline/src/core/*/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['../../*', '@floway-dev/pipeline'],
+            message: 'packages/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+          },
+        ],
+      }],
+    },
+  },
+  {
+    files: [
+      'packages/gateway/src/data-plane/pipelines/**/*.ts',
+      'packages/gateway/src/data-plane/routes.ts',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['@floway-dev/upstream-*'],
+            message: 'Gateway data-plane pipelines, routes, and GatewayServices must have no static dependency on @floway-dev/upstream-*; read registered upstreams from upstreamRegistry in @floway-dev/upstream.',
+          },
+        ],
+      }],
+    },
+  },
+  {
     // Custom hooks live in plain .ts files, so scoping the React rules to .tsx
     // would leave rules-of-hooks unenforced exactly where it matters most.
     files: ['apps/web/**/*.{ts,tsx}'],
@@ -282,12 +361,7 @@ const config: Linter.Config[] = [
     files: ['apps/web/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': ['error', {
-        paths: [
-          {
-            name: 'react-i18next',
-            message: 'Reach react-i18next through src/i18n/translation.tsx so locale keys and interpolation values remain type-checked.',
-          },
-        ],
+        paths: [WEB_REACT_I18NEXT_RESTRICTION],
         patterns: WEB_RESTRICTED_IMPORT_PATTERNS,
       }],
       // Inline type specifiers leave the declaration's importKind as value;
@@ -357,6 +431,26 @@ const config: Linter.Config[] = [
           message: 'The typed translation boundary owns only Trans and useTranslation.',
         }],
         patterns: WEB_RESTRICTED_IMPORT_PATTERNS,
+      }],
+    },
+  },
+  {
+    files: [
+      '**/__tests__/**/*.{ts,tsx}',
+      'packages/test-utils/**/*.ts',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: RESTRICTED_IMPORT_PATTERNS.filter(pattern => pattern !== TEST_ONLY_IMPORT_RESTRICTION),
+      }],
+    },
+  },
+  {
+    files: ['apps/web/__tests__/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [WEB_REACT_I18NEXT_RESTRICTION],
+        patterns: WEB_TEST_RESTRICTED_IMPORT_PATTERNS,
       }],
     },
   },

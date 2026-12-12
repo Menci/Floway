@@ -10,7 +10,6 @@ const itemsOf = (turns: readonly IRInputTurn[]) => turns.flatMap(turn => [...tur
 
 test('a tool result keeps the call kind even when a sidecar states the turn that made the call', () => {
   const reading = readOpenAIChatCompletionsRequest({
-    model: 'gpt-test',
     messages: [
       { role: 'user', content: 'go' },
       { role: 'assistant', tool_calls: [{ id: 'call_patch', type: 'custom', custom: { name: 'apply_patch', input: 'x' } }] },
@@ -30,7 +29,7 @@ test('a tool result keeps the call kind even when a sidecar states the turn that
 test('preserves unrecognized Chat custom format until target writing', async () => {
   const format = { type: 'future_format', definition: 'future syntax' };
   const payload = {
-    model: 'm', stream: true, messages: [],
+    stream: true, messages: [],
     tools: [{ type: 'custom' as const, custom: { name: 'edit', format: format as never } }],
   };
   const tool = readOpenAIChatCompletionsRequest(payload).request.tools?.[0];

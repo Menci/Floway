@@ -1,21 +1,35 @@
-import { test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
-import { assertCustomUpstreamRecord } from '../src/config.ts';
+import { assertCustomUpstreamRecord, parseCustomUpstreamConfig } from '../src/config.ts';
 import {
-  customFetchAlphaSearch,
-  customFetchOpenAIChatCompletions,
-  customFetchAnthropicMessages,
-  customFetchAnthropicMessagesCountTokens,
   customFetchModels,
-  customFetchOpenAIResponsesCompact,
+  derivedPathFor,
+  geminiGenerateContentPath,
+  geminiModelIdOf,
 } from '../src/fetch.ts';
-import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
-import { directFetcher, identityWrapUpstreamCall } from '@floway-dev/upstream';
+import { customUpstreamRegistration } from '../src/index.ts';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
+import type { HostScope } from '@floway-dev/pipeline';
+import {
+  jsonResponse,
+  runPipeline,
+  sseResponse,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import {
+  toUpstreamSnapshot,
+  type ProtocolOp,
+  type UpstreamPipelineRequest,
+  type OperationResponse,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
-const baseRecord: UpstreamRecord = {
+const baseRecord: UpstreamRecord & { readonly version: number } = {
   id: 'up_test',
   kind: 'custom',
+  version: 1,
   name: 'Test Custom',
   enabled: true,
   usageRefreshIntervalMinutes: 0,
@@ -36,103 +50,266 @@ const baseRecord: UpstreamRecord = {
   hue: 210,
 };
 
-test('admin pathOverrides replace defaults and propagate to derived sub-paths', async () => {
-  const { config } = assertCustomUpstreamRecord({
-    ...baseRecord,
-    config: {
-      ...(baseRecord.config as Record<string, unknown>),
+const runCustomPipeline = async <Op extends ProtocolOp>(
+  op: Op,
+  req: UpstreamPipelineRequest<Op>,
+  fetcher: Fetcher,
+  onResponse?: (res: OperationResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<OperationResponse<Op>> => {
+  const result = await runPipeline(
+    customUpstreamRegistration.pipelines[op]!,
+    req,
+    stubUpstreamServices({ http: { fetcher: () => fetcher } }),
+    onResponse === undefined ? {} : { onResponse },
+  );
+  expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
+  return result.response;
+};
+
+describe('custom transport URLs and auth styles', () => {
+  test('geminiModelIdOf strips a single leading models/ prefix and throws when empty', () => {
+    expect(geminiModelIdOf('gemini-3-flash')).toBe('gemini-3-flash');
+    expect(geminiModelIdOf('models/gemini-3-flash')).toBe('gemini-3-flash');
+    expect(geminiModelIdOf('models/models/gemini-3-flash')).toBe('models/gemini-3-flash');
+    expect(() => geminiModelIdOf('')).toThrow('Invalid Gemini upstream model id');
+    expect(() => geminiModelIdOf('models/')).toThrow('Invalid Gemini upstream model id');
+    expect(() => geminiModelIdOf('models/   ')).toThrow('Invalid Gemini upstream model id');
+  });
+
+  test('geminiGenerateContentPath and derivedPathFor strip trailing slashes from pathOverrides before appending segments', () => {
+    const configWithTrailingSlashes = parseCustomUpstreamConfig({
+      ...baseRecord.config as Record<string, unknown>,
       pathOverrides: {
-        '/messages': '/api/v1/messages',
-        '/responses': '/api/v1/responses',
-        '/alpha/search': '/api/search',
+        '/v1beta/models': '/v1beta/models/',
+        '/responses': '/api/v1/responses/',
+        '/messages': '/api/v1/messages/',
       },
-    },
-  });
-  const seen: string[] = [];
-  await withMockedFetch(
-    request => {
-      seen.push(request.url);
-      return new Response('{}', { status: 200 });
-    },
-    async () => {
-      await customFetchAnthropicMessages(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-      // count_tokens / compact follow their parent override.
-      await customFetchAnthropicMessagesCountTokens(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-      await customFetchOpenAIResponsesCompact(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-      await customFetchAlphaSearch(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-      // Endpoints without an override fall back to the OpenAI default.
-      await customFetchOpenAIChatCompletions(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-    },
-  );
+    });
+    expect(geminiGenerateContentPath(configWithTrailingSlashes, 'gemini-3-flash', 'streamGenerateContent'))
+      .toBe('/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse');
+    expect(geminiGenerateContentPath(configWithTrailingSlashes, 'gemini-3-flash', 'countTokens'))
+      .toBe('/v1beta/models/gemini-3-flash:countTokens');
+    expect(derivedPathFor(configWithTrailingSlashes, '/responses', '/compact'))
+      .toBe('/api/v1/responses/compact');
+    expect(derivedPathFor(configWithTrailingSlashes, '/messages', '/count_tokens'))
+      .toBe('/api/v1/messages/count_tokens');
 
-  assertEquals(seen, [
-    'https://custom.example.com/api/v1/messages',
-    'https://custom.example.com/api/v1/messages/count_tokens',
-    'https://custom.example.com/api/v1/responses/compact',
-    'https://custom.example.com/api/search',
-    'https://custom.example.com/v1/chat/completions',
-  ]);
-});
-
-test('customFetchModels uses modelsFetch.authStyle independently from the inference protocol', async () => {
-  const { config: stored } = assertCustomUpstreamRecord(baseRecord);
-  const { config } = assertCustomUpstreamRecord({
-    ...baseRecord,
-    config: {
-      ...stored,
-      endpoints: { anthropicMessages: {} },
-      modelsFetch: { enabled: true, authStyle: 'bearer' },
-    },
+    const rootOverrideConfig = parseCustomUpstreamConfig({
+      ...baseRecord.config as Record<string, unknown>,
+      pathOverrides: { '/v1beta/models': '/' },
+    });
+    expect(geminiGenerateContentPath(rootOverrideConfig, 'gemini-3-flash', 'streamGenerateContent'))
+      .toBe('/gemini-3-flash:streamGenerateContent?alt=sse');
   });
-  const observed: { hostname: string; authorization: string | null; xApiKey: string | null }[] = [];
-  await withMockedFetch(
-    request => {
+
+  test('admin pathOverrides replace defaults and propagate cleanly to derived sub-paths', async () => {
+    const record: UpstreamRecord & { readonly version: number } = {
+      ...baseRecord,
+      config: {
+        ...(baseRecord.config as Record<string, unknown>),
+        pathOverrides: {
+          '/messages': '/api/v1/messages/',
+          '/responses': '/api/v1/responses/',
+          '/alpha/search': '/api/search',
+        },
+      },
+    };
+    const snapshot = toUpstreamSnapshot(record);
+    const model = stubUpstreamModel({ upstreamModelId: 'm-1' });
+    const seen: string[] = [];
+
+    const fetcher: Fetcher = async url => {
+      seen.push(url);
+      if (url.endsWith('/messages/')) return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      if (url.endsWith('/chat/completions')) return sseResponse('data: [DONE]\n\n');
+      return jsonResponse({});
+    };
+
+    await runCustomPipeline(
+      'anthropicMessages',
+      {
+        'inbound.http.headers': [],
+        upstream: snapshot,
+        model,
+        payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
+      },
+      fetcher,
+      async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+        }
+      },
+    );
+    await runCustomPipeline(
+      'anthropicMessagesCountTokens',
+      {
+        'inbound.http.headers': [],
+        upstream: snapshot,
+        model,
+        payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
+      },
+      fetcher,
+    );
+    await runCustomPipeline(
+      'openaiResponsesCompact',
+      {
+        'inbound.http.headers': [],
+        upstream: snapshot,
+        model,
+        payload: { input: [] },
+      },
+      fetcher,
+    );
+    await runCustomPipeline(
+      'alphaSearch',
+      {
+        'inbound.http.headers': [],
+        upstream: snapshot,
+        model,
+        payload: { query: 'hi' },
+      },
+      fetcher,
+    );
+    await runCustomPipeline(
+      'openaiChatCompletions',
+      {
+        'inbound.http.headers': [],
+        upstream: snapshot,
+        model,
+        payload: { messages: [{ role: 'user', content: 'hi' }] },
+      },
+      fetcher,
+      async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+        }
+      },
+    );
+
+    expect(seen).toEqual([
+      'https://custom.example.com/api/v1/messages/',
+      'https://custom.example.com/api/v1/messages/count_tokens',
+      'https://custom.example.com/api/v1/responses/compact',
+      'https://custom.example.com/api/search',
+      'https://custom.example.com/v1/chat/completions',
+    ]);
+  });
+
+  test('customFetchModels uses modelsFetch.authStyle independently from the inference protocol', async () => {
+    const { config: stored } = assertCustomUpstreamRecord(baseRecord);
+    const record: UpstreamRecord & { readonly version: number } = {
+      ...baseRecord,
+      config: {
+        ...stored,
+        endpoints: { anthropicMessages: {} },
+        modelsFetch: { enabled: true, authStyle: 'bearer' },
+      },
+    };
+    const { config } = assertCustomUpstreamRecord(record);
+    const observed: { hostname: string; authorization: string | null; xApiKey: string | null }[] = [];
+
+    await withMockedFetch(
+      request => {
+        observed.push({
+          hostname: new URL(request.url).hostname,
+          authorization: request.headers.get('authorization'),
+          xApiKey: request.headers.get('x-api-key'),
+        });
+        return new Response('{}', { status: 200 });
+      },
+      async () => {
+        await customFetchModels(config, { method: 'GET' }, directFetcher);
+      },
+    );
+
+    await runCustomPipeline(
+      'anthropicMessages',
+      {
+        'inbound.http.headers': [],
+        upstream: toUpstreamSnapshot(record),
+        model: stubUpstreamModel({ upstreamModelId: 'claude' }),
+        payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
+      },
+      async (url, init) => {
+        const headers = new Headers(init.headers);
+        observed.push({
+          hostname: new URL(url).hostname,
+          authorization: headers.get('authorization'),
+          xApiKey: headers.get('x-api-key'),
+        });
+        return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      },
+      async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+        }
+      },
+    );
+
+    expect(observed).toEqual([
+      { hostname: 'custom.example.com', authorization: 'Bearer sk-test', xApiKey: null },
+      { hostname: 'custom.example.com', authorization: null, xApiKey: 'sk-test' },
+    ]);
+  });
+
+  test('an empty apiKey sends neither Authorization, x-api-key, nor anthropic-version', async () => {
+    const record: UpstreamRecord & { readonly version: number } = {
+      ...baseRecord,
+      config: {
+        baseUrl: 'https://internal.example.com',
+        apiKey: '',
+        endpoints: { openaiChatCompletions: {} },
+        ingressHeadersRules: [],
+      },
+    };
+    const snapshot = toUpstreamSnapshot(record);
+    const model = stubUpstreamModel({ upstreamModelId: 'local' });
+    const observed: Array<{ auth: string | null; xApiKey: string | null; anthropicVersion: string | null }> = [];
+
+    const fetcher: Fetcher = async (url, init) => {
+      const headers = new Headers(init.headers);
       observed.push({
-        hostname: new URL(request.url).hostname,
-        authorization: request.headers.get('authorization'),
-        xApiKey: request.headers.get('x-api-key'),
+        auth: headers.get('authorization'),
+        xApiKey: headers.get('x-api-key'),
+        anthropicVersion: headers.get('anthropic-version'),
       });
-      return new Response('{}', { status: 200 });
-    },
-    async () => {
-      await customFetchModels(config, { method: 'GET' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-      await customFetchAnthropicMessages(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-    },
-  );
+      if (url.endsWith('/messages')) return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      return sseResponse('data: [DONE]\n\n');
+    };
 
-  assertEquals(observed, [
-    { hostname: 'custom.example.com', authorization: 'Bearer sk-test', xApiKey: null },
-    { hostname: 'custom.example.com', authorization: null, xApiKey: 'sk-test' },
-  ]);
-});
+    await runCustomPipeline(
+      'openaiChatCompletions',
+      { 'inbound.http.headers': [], upstream: snapshot, model, payload: { messages: [{ role: 'user', content: 'hi' }] } },
+      fetcher,
+      async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+        }
+      },
+    );
+    await runCustomPipeline(
+      'anthropicMessages',
+      {
+        'inbound.http.headers': [],
+        upstream: snapshot,
+        model,
+        payload: { max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
+      },
+      fetcher,
+      async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+        }
+      },
+    );
 
-test('an empty apiKey sends neither Authorization nor x-api-key', async () => {
-  const { config } = assertCustomUpstreamRecord({
-    ...baseRecord,
-    config: {
-      baseUrl: 'https://internal.example.com',
-      apiKey: '',
-      endpoints: { openaiChatCompletions: {} },
-      ingressHeadersRules: [],
-    },
+    expect(observed).toEqual([
+      { auth: null, xApiKey: null, anthropicVersion: null },
+      { auth: null, xApiKey: null, anthropicVersion: null },
+    ]);
   });
-  let authHeader: string | null = null;
-  let xApiKey: string | null = null;
-  let anthropicVersion: string | null = null;
-  await withMockedFetch(
-    request => {
-      authHeader = request.headers.get('authorization');
-      xApiKey = request.headers.get('x-api-key');
-      anthropicVersion = request.headers.get('anthropic-version');
-      return new Response('{}', { status: 200 });
-    },
-    async () => {
-      await customFetchOpenAIChatCompletions(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-      await customFetchAnthropicMessages(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
-    },
-  );
-
-  assertEquals(authHeader, null);
-  assertEquals(xApiKey, null);
-  assertEquals(anthropicVersion, null);
 });

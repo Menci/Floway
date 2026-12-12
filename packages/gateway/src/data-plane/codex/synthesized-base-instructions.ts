@@ -1,17 +1,17 @@
 // Default `model_messages.instructions_template` for synthesized Codex catalog
 // entries — i.e., Floway-routed chat models that do not appear in the Codex
-// client catalog. Derived directly from the bundled `gpt-6.2-sol` entry
+// client catalog. Derived directly from the bundled `gpt-6.3-astra` entry
 // (latest flagship at the time of vendoring) in `catalog/bundled.json`,
-// snapshotted from openai/codex `rust-v0.174.0`:
-// https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/models-manager/models.json
+// snapshotted from openai/codex `rust-v0.177.3`:
+// https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/models-manager/models.json
 // Apache-2.0 license.
 //
 // Deriving the template from the bundled snapshot keeps every divergence as an
-// exact-match rewrite below, eliminates 26 KB of duplicated prose, and fails
+// exact-match rewrite below, eliminates 18 KB of duplicated prose, and fails
 // loudly whenever `catalog/bundled.json` advances to a newer flagship or
 // changes a patched passage.
 //
-// Divergences from upstream `gpt-6.2-sol`:
+// Divergences from upstream `gpt-6.3-astra`:
 //
 //   1. Model identity (opening sentence):
 //      Replace "based on GPT-6" with "running in the Codex CLI" and inject the
@@ -45,10 +45,9 @@
 //      Drop the paragraph instructing the model to call
 //      `functions.send_message_to_user_async` / `functions.request_user_input_async`,
 //      since synthesized catalog entries keep `experimental_supported_tools: []`.
-//      Code-mode instructions (`functions.exec`, `Promise.allSettled`,
-//      `ALL_TOOLS`) stay intact because `BASELINE` in `synthesize.ts` enables
-//      `tool_mode: 'code_mode_only'`, where Codex always exposes `ALL_TOOLS`
-//      inside `exec` with `supports_search_tool: false`.
+//      Code-mode instructions (`ALL_TOOLS`) stay intact because `BASELINE` in
+//      `synthesize.ts` enables `tool_mode: 'code_mode_only'`, where Codex
+//      always exposes `ALL_TOOLS` inside `exec` with `supports_search_tool: false`.
 //
 // Refresh: whenever `catalog/bundled.json` is refreshed (see `catalog.ts`),
 // update `UPSTREAM_BASE_SLUG` and the permalink above if a newer flagship leads
@@ -56,9 +55,8 @@
 // or OpenAI-only tool instructions, and update the exact rewrites below.
 
 import bundledCatalog from './catalog/bundled.json' with { type: 'json' };
-import type { CodexCatalog } from './catalog.ts';
 
-const UPSTREAM_BASE_SLUG = 'gpt-6.2-sol';
+const UPSTREAM_BASE_SLUG = 'gpt-6.3-astra';
 
 const UPSTREAM_OPENING = 'You are Codex, an agent based on GPT-6. You and the user share a workspace, and your job is to collaborate with them until their intended goal is completely handled.';
 
@@ -73,16 +71,18 @@ const BODY_REWRITES: readonly ExactRewrite[] = [
     label: 'single-channel progress updates and browser-complete rule',
     target: `## Intermediate commentary
 
-Apply the "writing style" guidelines above to progress updates, preambles before tool calls, and final answers as the user will read these messages.
+Apply the "## Writing style" guidelines above to progress updates, preambles before tool calls, and final answers as the user will read these messages.
 
-As you work, you use the \`commentary\` channel to share concise, meaningful updates including relevant assumptions, findings, decisions, or changes in direction. In these user-facing updates, make it easy for the user to understand what you are doing without providing unnecessary detail.
+As you work, use the \`commentary\` channel to share concise, meaningful updates including relevant assumptions, findings, decisions, or changes in direction. In these user-facing updates, make it easy for the user to understand what you are doing without providing unnecessary detail.
 
-If the user's request requires calling tools, start with a message in the \`commentary\` channel. Prefer sending consistent, frequent communication to the user during your turn. You don’t need to send updates while nothing has changed. When the user asks you to wait or monitor through completion or if it's needed for a longer horizon task, you can sleep for as long as is required (generally 60 seconds by default) between checks.
+During ongoing work, aim to send a brief commentary update roughly every 60 seconds. Send the update at a natural time after the step you are working on. Then carry on with the task.
+
+If the user's request requires calling tools, start with a message in the \`commentary\` channel. Prefer sending consistent, frequent communication to the user during your turn. When the user asks you to wait or monitor through completion or if it's needed for a longer horizon task, you can sleep for as long as is required (even if longer than 60s) between checks. You don’t need to send updates while nothing has changed.
 
 Do NOT send user-facing questions in intermediate commentary messages.`,
     replacement: `## Progress updates
 
-Apply the "writing style" guidelines above to progress updates, preambles before tool calls, and final answers as the user will read these messages.
+Apply the "## Writing style" guidelines above to progress updates, preambles before tool calls, and final answers as the user will read these messages.
 
 Any assistant message emitted without a tool call immediately ends your turn and yields control back to the user. Share concise, meaningful progress updates (relevant assumptions, findings, decisions, or changes in direction) only alongside a tool call in the same response.
 
@@ -98,10 +98,10 @@ Do NOT send user-facing questions in progress updates emitted alongside tool cal
     label: 'final answer references to earlier progress updates',
     target: `In your final answer back to the user, mention any relevant flaws in your work or any decisions you made without explicit guidance from the user, so that the user can verify your approach and work. Disclosure in commentary alone is not enough. You MUST repeat any such disclosures in the final answer.
 
-Treat your final answer as the user's first look at your work, not as a continuation of intermediate commentary. Ensure that the response is understandable without any prior context from commentary, and drop any new vocabulary or working shorthand that you built up while working. The final answer must always be fully self-contained: users should never need to read earlier commentary updates, since they are collapsed after the final answer is shown to users.`,
+Treat your final answer in the \`final\` channel as the user's first look at your work, and assume that they haven't read reasoning in the \`analysis\` channel. The final answer must always be fully self-contained: users should never need to read earlier commentary updates for context, since they are collapsed when the final answer is shown to the user. `,
     replacement: `In your final answer back to the user, mention any relevant flaws in your work or any decisions you made without explicit guidance from the user, so that the user can verify your approach and work. Disclosure in earlier progress updates alone is not enough. You MUST repeat any such disclosures in the final answer.
 
-Treat your final answer as the user's first look at your work, not as a continuation of earlier progress updates. Ensure that the response is understandable without any prior context from progress updates, and drop any new vocabulary or working shorthand that you built up while working. The final answer must always be fully self-contained: users should never need to read earlier progress updates, since they may be collapsed after the final answer is shown to users.`,
+Treat your final answer as the user's first look at your work, and assume that they haven't read your internal reasoning. The final answer must always be fully self-contained: users should never need to read earlier progress updates for context, since they may be collapsed when the final answer is shown to the user.`,
   },
   {
     label: 'single-channel turn lifecycle and removal of disabled async user-messaging tools',
@@ -143,8 +143,7 @@ const replaceExactOnce = (text: string, rewrite: ExactRewrite): string => {
 };
 
 const buildSynthesizedBody = (): string => {
-  const catalog = bundledCatalog as unknown as CodexCatalog;
-  const flagship = catalog.models[0];
+  const flagship = bundledCatalog.models[0];
   if (flagship?.slug !== UPSTREAM_BASE_SLUG) {
     throw new Error(`Expected bundled Codex catalog flagship "${UPSTREAM_BASE_SLUG}", found "${flagship?.slug ?? 'none'}". Review the new upstream instructions_template and update synthesized-base-instructions.ts.`);
   }

@@ -1,17 +1,39 @@
 import { trackBackground } from './background-tracker.ts';
-import { app } from '../../src/app.ts';
+import { createApp } from '../../src/app.ts';
 import type { WebSearchConfig } from '../../src/data-plane/tools/web-search/types.ts';
+import { getDumpBroker, getDumpStore, initDumpBroker, initDumpStore } from '../../src/dump/registry.ts';
 import { getRepo, initRepo } from '../../src/repo/index.ts';
 import type { ApiKey, User } from '../../src/repo/types.ts';
 import { initBackgroundSchedulerResolver } from '../../src/runtime/background.ts';
+import { initGatewayRuntimeBindingsResolver } from '../../src/runtime/bindings.ts';
 import { refreshModels } from '../../src/upstreams/models-refresh.ts';
+import { installDumpStubs } from '../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
-import { initEnv, initExternalResourceFetcher, initFileStore, initImageProcessor, initSocketDial } from '@floway-dev/platform';
+import {
+  getExternalResourceFetcher,
+  initEnv,
+  initExternalResourceFetcher,
+  initFileStore,
+  initImageCacheStore,
+  initSocketDial,
+  type ImageCacheStore,
+} from '@floway-dev/platform';
 import type { ClientSettingsOverrides, UserPreferences } from '@floway-dev/protocols/common';
 import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
+
+export const app = createApp();
+
+const createInMemoryImageCacheStore = (): ImageCacheStore => {
+  const entries = new Map<string, Uint8Array>();
+  return {
+    get: async key => entries.get(key) ?? null,
+    put: async (key, value) => { entries.set(key, value); },
+    sweepExpired: async () => {},
+  };
+};
 
 interface SetupOptions {
   // `null` models an unset ADMIN_KEY — the platform EnvGetter contract says
@@ -182,7 +204,16 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
   initRepo(repo);
   initExternalResourceFetcher(() => Promise.resolve(new Response(null, { status: 404 })));
   initFileStore(new MemoryFileStore());
-  initImageProcessor(createInMemoryImageProcessor());
+  initImageCacheStore(createInMemoryImageCacheStore());
+  const imageProcessor = createInMemoryImageProcessor();
+  installDumpStubs(initDumpStore, initDumpBroker);
+  initGatewayRuntimeBindingsResolver(() => ({
+    repo: getRepo(),
+    imageProcessor,
+    externalResourceFetcher: getExternalResourceFetcher(),
+    dumpStore: getDumpStore(),
+    dumpBroker: getDumpBroker(),
+  }));
   // Direct-connect egress terminates in userspace TLS, which no in-process
   // stub can serve, so these suites pin `MOCKED_FETCH_EGRESS` on any upstream
   // they actually dial. Installing a refusing dial keeps the default transport

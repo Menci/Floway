@@ -1,9 +1,7 @@
-import type { HttpErrorResponse } from '../../../composition/index.ts';
 import type { IRErrorPayload } from '../../../ir/output/error.ts';
 import {
   extractStandardIRError,
   mergeErrorExtensions,
-  parseJSONErrorBody,
   unwrapErrorEnvelope,
 } from '../../../shared/api-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
@@ -82,11 +80,10 @@ const googleRpcErrorToIR = (
   };
 };
 
-export const readGeminiGenerateContentErrorBody = ({ body }: HttpErrorResponse): IRErrorPayload | undefined => {
-  const parsed = parseJSONErrorBody(body);
+export const readGeminiGenerateContentErrorBody = (body: unknown): IRErrorPayload | undefined => {
   // Non-SSE `:streamGenerateContent` responses stream a JSON array, so HTTP errors arrive as `[{ error: ... }]`.
   // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
-  const unwrapped = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
+  const unwrapped = Array.isArray(body) && body.length === 1 ? body[0] : body;
   if (!isPlainJSONObject(unwrapped)) return undefined;
   const { source, envelopeDetails } = unwrapErrorEnvelope(unwrapped);
   return googleRpcErrorToIR(source, envelopeDetails, true);

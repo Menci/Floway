@@ -1,15 +1,15 @@
 import { HTTPException } from 'hono/http-exception';
 
-import { flagDefaultsForKind } from '../../data-plane/upstreams/registry.ts';
 import { getRepo } from '../../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../../repo/models-cache-contract.ts';
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '../../repo/types.ts';
 import { serializeStoredConfig, serializeStoredState } from '../../repo/upstream-json.ts';
-import { hasLocalManualCatalog, projectLocalManualCatalog, scheduleUpstreamModelsRefresh, supportsManualModels, upstreamRequiresNetworkForModels } from '../../upstreams/models-refresh.ts';
+import { scheduleUpstreamModelsRefresh, supportsManualModels, upstreamRequiresNetworkForModels } from '../../upstreams/models-refresh.ts';
+import { flagDefaultsForKind, getUpstreamRegistration } from '../../upstreams/registry.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import { resolveEffectiveFlags, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-import { assertCustomUpstreamRecord, projectCustomManualModels } from '@floway-dev/upstream-custom';
-import { assertOllamaUpstreamRecord, projectOllamaManualModels } from '@floway-dev/upstream-ollama';
+import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
+import { assertOllamaUpstreamRecord } from '@floway-dev/upstream-ollama';
 
 export interface SaveRefreshContext {
   readonly runtimeLocation: string | null;
@@ -44,18 +44,9 @@ const sameRemoteConnection = (previous: UpstreamRecord, next: UpstreamRecord): b
 const projectManualEntries = (
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
-): UpstreamModelEntry[] => {
-  if (hasLocalManualCatalog(record.kind)) {
-    return projectLocalManualCatalog(record, manualModels).map(model => ({ source: 'manual', model }));
-  }
-  if (record.kind === 'custom') {
-    return projectCustomManualModels(record, manualModels).map(model => ({ source: 'manual', model }));
-  }
-  if (record.kind === 'ollama') {
-    return projectOllamaManualModels(record, manualModels).map(model => ({ source: 'manual', model }));
-  }
-  return [];
-};
+): UpstreamModelEntry[] =>
+  (getUpstreamRegistration(record.kind).projectManualModels?.(record, manualModels) ?? [])
+    .map(model => ({ source: 'manual', model }));
 
 const planInsertModelsWrite = (
   next: UpstreamRecord,

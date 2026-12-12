@@ -186,8 +186,10 @@ const requireSchema = (format: IRInputOutputFormat): Readonly<Record<string, unk
 // `properties`, which is a target-side constraint rather than something the IR
 // states.
 const normalizeParameters = (schema: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> => {
-  const target: Record<string, unknown> = schema === undefined ? { type: 'object' } : { ...schema };
-  return target.type === 'object' && target.properties === undefined ? { ...target, properties: {} } : target;
+  if (schema === undefined) return { type: 'object', properties: {} };
+  return schema.type === 'object' && schema.properties === undefined
+    ? { ...schema, properties: {} }
+    : schema as Record<string, unknown>;
 };
 
 const toolFromIR = (tool: IRInputTool): OpenAIResponsesTool => {
@@ -244,7 +246,6 @@ export const openaiResponsesHeaderFromIR = (request: IRInputRequestHeader): Omit
   const choice = tools === undefined || tools.length === 0 ? undefined : request.tool_choice;
   return {
     ...openaiResponsesSettingsFromIR(settings),
-    model: settings.model,
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(settings),

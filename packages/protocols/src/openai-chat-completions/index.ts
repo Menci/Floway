@@ -1,11 +1,11 @@
 import type * as Official from './sdk.ts';
+import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
 // Request, response and chunk shapes follow the official Chat Completions wire contracts.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/chat/completions/completions.ts
 
 export type OpenAIChatCompletionsPayload = Omit<OpenWire<Official.ChatCompletionCreateParamsBase>, 'model' | 'messages' | 'tools' | 'tool_choice' | 'functions' | 'prediction'> & {
-  model: string;
   messages: OpenAIChatCompletionsMessage[];
   tools?: OpenAIChatCompletionsTool[];
   tool_choice?: OpenAIChatCompletionsToolChoice;
@@ -22,7 +22,8 @@ export interface OpenAIChatCompletionsStreamOptionsEx extends OpenAIChatCompleti
 
 // OpenAI-compatible clients send an explicit `null` for every absent control,
 // including the two the request contract declares non-nullable.
-export type OpenAIChatCompletionsPayloadEx = Omit<OpenAIChatCompletionsPayload, 'stream_options' | 'prompt_cache_options' | 'user'> & {
+export type OpenAIChatCompletionsPayloadEx = Omit<OpenAIChatCompletionsPayload, 'messages' | 'stream_options' | 'prompt_cache_options' | 'user'> & {
+  messages: OpenAIChatCompletionsMessageEx[];
   stream_options?: OpenAIChatCompletionsStreamOptionsEx | null;
   prompt_cache_options?: OpenAIChatCompletionsPayload['prompt_cache_options'] | null;
   user?: string | null;
@@ -43,6 +44,7 @@ export type OpenAIChatCompletionsToolMessage = OpenWire<Official.ChatCompletionT
 export type OpenAIChatCompletionsFunctionMessage = OpenWire<Official.ChatCompletionFunctionMessageParam>;
 export type OpenAIChatCompletionsAssistantMessage = OpenWire<Official.ChatCompletionAssistantMessageParam>;
 export type OpenAIChatCompletionsMessage = OpenAIChatCompletionsSystemMessage | OpenAIChatCompletionsDeveloperMessage | OpenAIChatCompletionsUserMessage | OpenAIChatCompletionsAssistantMessage | OpenAIChatCompletionsToolMessage | OpenAIChatCompletionsFunctionMessage;
+export type OpenAIChatCompletionsMessageEx = OpenAIChatCompletionsSystemMessage | OpenAIChatCompletionsDeveloperMessage | OpenAIChatCompletionsUserMessage | OpenAIChatCompletionsAssistantMessageEx | OpenAIChatCompletionsToolMessage | OpenAIChatCompletionsFunctionMessage;
 
 export type OpenAIChatCompletionsAssistantOutputMessage = OpenWire<Official.ChatCompletionMessage>;
 export type OpenAIChatCompletionsAnnotation = OpenWire<Official.ChatCompletionMessage.Annotation>;
@@ -59,6 +61,14 @@ export type OpenAIChatCompletionsFilePart = OpenWire<Official.ChatCompletionCont
 export type OpenAIChatCompletionsRefusalPart = OpenWire<Official.ChatCompletionContentPartRefusal>;
 export type OpenAIChatCompletionsUserContentPart = OpenAIChatCompletionsTextPart | OpenAIChatCompletionsImagePart | OpenAIChatCompletionsInputAudioPart | OpenAIChatCompletionsFilePart;
 export type OpenAIChatCompletionsAssistantContentPart = OpenAIChatCompletionsTextPart | OpenAIChatCompletionsRefusalPart;
+
+export interface OpenAIChatCompletionsEncryptedReasoningDetail extends Record<string, unknown> {
+  type: 'reasoning.encrypted';
+  data: string;
+}
+
+export interface OpenAIChatCompletionsEncryptedReasoningDetailEx
+  extends OpenAIChatCompletionsEncryptedReasoningDetail, WithOpaqueBlobAffinity<'data'> {}
 
 // Provider extension types belong only at the assistant boundary.
 export interface OpenAIChatCompletionsAssistantExtensions {
@@ -77,7 +87,7 @@ export interface OpenAIChatCompletionsAssistantExtensions {
   [field: string]: unknown;
 }
 export interface OpenAIChatCompletionsAssistantOutputMessageEx extends OpenAIChatCompletionsAssistantOutputMessage, OpenAIChatCompletionsAssistantExtensions { tool_calls?: OpenAIChatCompletionsToolCallEx[] }
-export interface OpenAIChatCompletionsAssistantMessageEx extends OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantExtensions { tool_calls?: OpenAIChatCompletionsToolCallEx[] }
+export interface OpenAIChatCompletionsAssistantMessageEx extends OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantExtensions, WithOpaqueBlobAffinity<'reasoning_opaque'> { tool_calls?: OpenAIChatCompletionsToolCallEx[] }
 export type OpenAIChatCompletionsToolCallEx = OpenAIChatCompletionsToolCall & {
   // Gemini-compatible upstreams and signature proxies: https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures#openai
   extra_content?: unknown;
@@ -128,8 +138,28 @@ export type OpenAIChatCompletionsStreamEvent = Omit<OpenWire<Official.ChatComple
   system_fingerprint?: string | null;
 };
 
+export interface OpenAIChatCompletionsErrorPayload {
+  message?: string;
+  type?: string;
+  code?: string | number | null;
+  param?: string | null;
+  provider_specific_fields?: Record<string, unknown>;
+  [field: string]: unknown;
+}
+
+export interface OpenAIChatCompletionsErrorEvent {
+  error: OpenAIChatCompletionsErrorPayload | string;
+}
+
+export type OpenAIChatCompletionsStreamEventEx =
+  | OpenAIChatCompletionsStreamEvent
+  | OpenAIChatCompletionsErrorEvent;
+
 export * from './errors.ts';
-export { parseOpenAIChatCompletionsStream, type ParseOpenAIChatCompletionsStreamOptions } from './stream.ts';
+export {
+  decodeOpenAIChatCompletionsStream,
+  type DecodeOpenAIChatCompletionsStreamOptions,
+} from './stream.ts';
 export { collectOpenAIChatCompletionsProtocolEventsToResult } from './to-result.ts';
 export { createOpenAIChatCompletionsEventAccumulator, isOpenAIChatCompletionsTerminalFinishReason, reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsEventAccumulator } from './reassemble.ts';
 export { openaiChatCompletionsProtocolFrameToSSEFrame } from './to-sse.ts';

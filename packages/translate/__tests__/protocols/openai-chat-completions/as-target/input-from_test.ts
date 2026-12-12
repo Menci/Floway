@@ -19,9 +19,9 @@ test.each([
   { limits: { max_visible_output_tokens: 32, max_output_tokens: 0 }, expected: { max_completion_tokens: 0 } },
   { limits: { max_visible_output_tokens: 32, max_output_tokens: null }, expected: { max_completion_tokens: null } },
 ])('Chat Completions projects $limits onto the modern output cap alone', ({ limits, expected }) => {
-  const settings: IRInputSettings = { model: 'm', stream: true, ...limits };
+  const settings: IRInputSettings = { stream: true, ...limits };
   const result = openaiChatCompletionsSettingsFromIR(settings);
   assertEquals(result, expected);
   assertEquals('max_tokens' in result, false);
-  assertEquals(settings, { model: 'm', stream: true, ...limits });
+  assertEquals(settings, { stream: true, ...limits });
 });

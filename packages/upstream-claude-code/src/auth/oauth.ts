@@ -8,7 +8,11 @@ import {
   CLAUDE_CODE_REDIRECT_URI,
   CLAUDE_CODE_SETUP_TOKEN_EXPIRES_IN_SECONDS,
 } from '../constants.ts';
-import { type Fetcher } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import { headersFromWebHeaders } from '@floway-dev/pipeline';
+import { OAuthTokenRateLimitError, parseBufferedHttpBody } from '@floway-dev/upstream';
+
+const textDecoder = new TextDecoder();
 
 // Discriminates the two PKCE flows. `oauth` is the full Claude Code CLI
 // sign-in: three-scope grant that mints a short-lived access token + rotating
@@ -68,10 +72,37 @@ const REFRESH_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
   'access_denied',
 ]);
 
+const extractOAuthError = (
+  root: Record<string, unknown> | null,
+  rawText: string,
+): { readonly code: string | null; readonly message: string } => {
+  let code: string | null = null;
+  let nestedMessage: string | null = null;
+  if (typeof root?.error === 'string') {
+    code = root.error;
+  } else if (typeof root?.error === 'object' && root.error !== null && !Array.isArray(root.error)) {
+    const err = root.error as Record<string, unknown>;
+    if (typeof err.code === 'string') code = err.code;
+    if (typeof err.message === 'string') nestedMessage = err.message;
+  }
+  // Anthropic's OAuth surfaces a human-readable message in
+  // `error_description`; prefer that over the nested error object's
+  // message and over the bare `error` code so the operator sees
+  // "Refresh token revoked" rather than "invalid_grant".
+  const message =
+    (typeof root?.error_description === 'string' ? root.error_description : null)
+    ?? (typeof root?.detail === 'string' ? root.detail : null)
+    ?? nestedMessage
+    ?? code
+    ?? rawText.slice(0, 256);
+  return { code, message };
+};
+
 const claudeCodeTokenRequest = async (
   body: Record<string, string | number>,
   terminalCodes: ReadonlySet<string>,
   fetcher: Fetcher,
+  signal?: AbortSignal,
 ): Promise<ClaudeCodeOAuthTokenResponse> => {
   const response = await fetcher(CLAUDE_CODE_OAUTH_TOKEN_URL, {
     method: 'POST',
@@ -81,41 +112,45 @@ const claudeCodeTokenRequest = async (
       accept: 'application/json',
     },
     body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
   });
 
-  const rawText = await response.text();
+  const rawBytes = new Uint8Array(await response.arrayBuffer());
+  const rawText = textDecoder.decode(rawBytes);
   let parsed: unknown;
+  let parseCause: unknown;
+  let parsedOk = false;
   try {
     parsed = rawText.length > 0 ? JSON.parse(rawText) : {};
+    parsedOk = true;
   } catch (cause) {
+    parseCause = cause;
+  }
+
+  const root = (parsedOk && typeof parsed === 'object' && parsed !== null)
+    ? (parsed as Record<string, unknown>)
+    : null;
+
+  if (response.status === 429) {
+    const { message } = extractOAuthError(root, rawText);
+    throw new OAuthTokenRateLimitError({
+      status: 429,
+      message: `Claude Code OAuth /token returned 429: ${message}`,
+      body: parseBufferedHttpBody(rawBytes, response.headers.get('content-type')),
+      retryAfter: response.headers.get('retry-after'),
+      headers: headersFromWebHeaders(response.headers),
+    });
+  }
+
+  if (!parsedOk) {
     throw new Error(
       `Claude Code OAuth /token returned ${response.status} with non-JSON body: ${rawText.slice(0, 256)}`,
-      { cause },
+      { cause: parseCause },
     );
   }
 
-  const root = (typeof parsed === 'object' && parsed !== null) ? (parsed as Record<string, unknown>) : null;
-
   if (!response.ok) {
-    let code: string | null = null;
-    let nestedMessage: string | null = null;
-    if (typeof root?.error === 'string') {
-      code = root.error;
-    } else if (typeof root?.error === 'object' && root.error !== null && !Array.isArray(root.error)) {
-      const err = root.error as Record<string, unknown>;
-      if (typeof err.code === 'string') code = err.code;
-      if (typeof err.message === 'string') nestedMessage = err.message;
-    }
-    // Anthropic's OAuth surfaces a human-readable message in
-    // `error_description`; prefer that over the nested error object's
-    // message and over the bare `error` code so the operator sees
-    // "Refresh token revoked" rather than "invalid_grant".
-    const message =
-      (typeof root?.error_description === 'string' ? root.error_description : null)
-      ?? (typeof root?.detail === 'string' ? root.detail : null)
-      ?? nestedMessage
-      ?? code
-      ?? rawText.slice(0, 256);
+    const { code, message } = extractOAuthError(root, rawText);
     if (code && terminalCodes.has(code)) {
       throw new ClaudeCodeOAuthSessionTerminatedError({ code, message });
     }
@@ -160,6 +195,7 @@ export const exchangeClaudeCodeAuthorizationCode = async (opts: {
   state: string;
   kind: ClaudeCodeOAuthFlowKind;
   fetcher: Fetcher;
+  signal?: AbortSignal;
 }): Promise<ClaudeCodeOAuthTokenResponse> => {
   const body: Record<string, string | number> = {
     grant_type: 'authorization_code',
@@ -176,7 +212,7 @@ export const exchangeClaudeCodeAuthorizationCode = async (opts: {
   if (opts.kind === 'setup-token') {
     body.expires_in = CLAUDE_CODE_SETUP_TOKEN_EXPIRES_IN_SECONDS;
   }
-  return await claudeCodeTokenRequest(body, EXCHANGE_TERMINAL_OAUTH_CODES, opts.fetcher);
+  return await claudeCodeTokenRequest(body, EXCHANGE_TERMINAL_OAUTH_CODES, opts.fetcher, opts.signal);
 };
 
 // `fetcher` is required because the refresh has an associated upstream
@@ -185,13 +221,14 @@ export const exchangeClaudeCodeAuthorizationCode = async (opts: {
 export const refreshClaudeCodeAccessToken = async (
   refreshToken: string,
   fetcher: Fetcher,
+  signal?: AbortSignal,
 ): Promise<ClaudeCodeOAuthTokenResponse> => {
   const body = {
     grant_type: 'refresh_token',
     refresh_token: refreshToken,
     client_id: CLAUDE_CODE_CLIENT_ID,
   };
-  return await claudeCodeTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher);
+  return await claudeCodeTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher, signal);
 };
 
 // The literal `code=true` query param matches what the real Claude Code CLI

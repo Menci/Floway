@@ -1,7 +1,7 @@
 import type { WebSearchBackendName } from './types.ts';
 import { getRepo } from '../../../repo/index.ts';
-import type { WebSearchUsageAction } from '../../../repo/types.ts';
-import { currentHour } from '../../shared/telemetry/hour.ts';
+import type { Repo, WebSearchUsageAction } from '../../../repo/types.ts';
+import { currentHour } from '../../shared/telemetry/types.ts';
 
 // Records a single usage row. Hour is computed at write time; `requests`
 // defaults to 1. Throws if the repo write fails — callers wrap this in
@@ -12,7 +12,8 @@ export const recordWebSearchUsage = (args: {
   keyId: string;
   action: WebSearchUsageAction;
   requests?: number;
-}): Promise<void> => getRepo().webSearchUsage.record({
+  repo?: Repo;
+}): Promise<void> => (args.repo ?? getRepo()).webSearchUsage.record({
   backend: args.backend,
   keyId: args.keyId,
   action: args.action,

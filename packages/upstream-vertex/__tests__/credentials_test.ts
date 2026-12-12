@@ -2,16 +2,21 @@ import { expect, test } from 'vitest';
 
 import { recordingFetcher, serviceAccountKeyPair, userCredentials, vertexRecord, vertexRuntimeRepo } from './fixtures.ts';
 import {
+  acquireVertexAccessToken,
   credentialsRequestHeaders,
-  ensureVertexAccessToken,
   invalidateVertexAccessToken,
   parseVertexCredentials,
   VertexTokenExchangeError,
 } from '../src/credentials.ts';
 import { readVertexUpstreamState, type VertexUpstreamState } from '../src/state.ts';
 import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
+import type { OAuthDetach } from '@floway-dev/upstream';
 
 const base64UrlDecode = (value: string): Uint8Array<ArrayBuffer> => Uint8Array.from(Buffer.from(value, 'base64url'));
+
+const immediateDetach: OAuthDetach = worker => {
+  void worker();
+};
 
 test('gcloud user credentials parse and bill to their quota project', () => {
   const credentials = parseVertexCredentials(userCredentials({ refresh_token: 'rt-1' }));
@@ -44,23 +49,24 @@ test('malformed and unsupported credential documents are refused', () => {
   expect(() => parseVertexCredentials(JSON.stringify({ type: 'service_account', client_email: 'a@b', private_key: '-----BEGIN PRIVATE KEY-----\n   \n-----END PRIVATE KEY-----' }))).toThrow();
 });
 
-test('a user credential exchanges once, persists into state_json, and hydrates across a cold isolate', async () => {
+test('a user credential exchanges once, persists into state_json, hydrates across a cold isolate, and invalidates L1 on version change', async () => {
   const raw = userCredentials({ refresh_token: 'rt-exchange' });
   const record = vertexRecord({ projectId: 'quota-project', location: 'global', credentials: raw });
-  const { repo, getState } = vertexRuntimeRepo(record);
+  const { repo, getState, getByIdCount, setVersion } = vertexRuntimeRepo(record);
   const credentials = parseVertexCredentials(raw);
   const { fetcher, token } = recordingFetcher();
 
   const [first, second] = await Promise.all([
-    ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo }),
-    ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo }),
+    acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach }),
+    acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach }),
   ]);
-  const third = await ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo });
+  const third = await acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach });
 
-  expect([first.entry.token, second.entry.token, third.entry.token]).toEqual(['ya29.token-1', 'ya29.token-1', 'ya29.token-1']);
+  expect([first.token, second.token, third.token]).toEqual(['ya29.token-1', 'ya29.token-1', 'ya29.token-1']);
   expect(first.freshlyMinted).toBe(true);
   expect(third.freshlyMinted).toBe(false);
   expect(token).toHaveLength(1);
+  expect(getByIdCount()).toBe(1);
   expect(token[0]!.headers.get('content-type')).toBe('application/x-www-form-urlencoded');
   expect(Object.fromEntries(new URLSearchParams(token[0]!.body))).toEqual({
     grant_type: 'refresh_token',
@@ -74,10 +80,18 @@ test('a user credential exchanges once, persists into state_json, and hydrates a
 
   const coldRecord = vertexRecord({ projectId: 'quota-project', location: 'global', credentials: raw }, undefined, persisted);
   const { repo: coldRepo } = vertexRuntimeRepo(coldRecord);
-  const hydrated = await ensureVertexAccessToken({ upstreamId: coldRecord.id, credentials, fetcher, repo: coldRepo });
-  expect(hydrated.entry.token).toBe('ya29.token-1');
+  const hydrated = await acquireVertexAccessToken({ upstreamId: coldRecord.id, version: coldRecord.version, credentials, fetcher, repo: coldRepo, detach: immediateDetach });
+  expect(hydrated.token).toBe('ya29.token-1');
   expect(hydrated.freshlyMinted).toBe(false);
   expect(token).toHaveLength(1);
+
+  // Incrementing version misses L1 even within the 60s in-process TTL.
+  setVersion(2, null);
+  const afterVersionBump = await acquireVertexAccessToken({ upstreamId: record.id, version: 2, credentials, fetcher, repo, detach: immediateDetach });
+  expect(afterVersionBump.token).toBe('ya29.token-2');
+  expect(afterVersionBump.freshlyMinted).toBe(true);
+  expect(token).toHaveLength(2);
+  expect(getByIdCount()).toBe(2);
 });
 
 test('a service account signs an RS256 JWT bearer assertion with kid for the cloud-platform scope', async () => {
@@ -89,8 +103,8 @@ test('a service account signs an RS256 JWT bearer assertion with kid for the clo
   const { fetcher, token } = recordingFetcher();
 
   const before = Math.floor(Date.now() / 1000);
-  const ensured = await ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo });
-  expect(ensured.entry.token).toBe('ya29.token-1');
+  const lease = await acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach });
+  expect(lease.token).toBe('ya29.token-1');
 
   const form = new URLSearchParams(token[0]!.body);
   expect(form.get('grant_type')).toBe('urn:ietf:params:oauth:grant-type:jwt-bearer');
@@ -108,29 +122,34 @@ test('a service account signs an RS256 JWT bearer assertion with kid for the clo
   expect(verified).toBe(true);
 });
 
-test('a refused exchange preserves full Google status, headers, and body without caching', async () => {
+test('a refused exchange preserves full Google status, headers, and parsed body without caching', async () => {
   const raw = userCredentials({ refresh_token: 'rt-revoked' });
   const record = vertexRecord({ projectId: 'quota-project', location: 'global', credentials: raw });
   const { repo } = vertexRuntimeRepo(record);
   const credentials = parseVertexCredentials(raw);
+  const errorPayload = { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' };
+  const rawBody = JSON.stringify(errorPayload);
   let calls = 0;
   const fetcher = () => {
     calls += 1;
-    return Promise.resolve(Response.json(
-      { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' },
-      { status: 400, headers: { 'x-google-trace': 'trace-1' } },
-    ));
+    return Promise.resolve(new Response(rawBody, {
+      status: 400,
+      headers: { 'content-type': 'application/json', 'x-google-trace': 'trace-1' },
+    }));
   };
 
-  const failure = await ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo }).catch((error: unknown) => error);
+  const failure = await acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach })
+    .catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(VertexTokenExchangeError);
-  expect((failure as VertexTokenExchangeError).status).toBe(400);
-  expect((failure as VertexTokenExchangeError).headers.get('x-google-trace')).toBe('trace-1');
-  expect((failure as VertexTokenExchangeError).body).toContain('Token has been expired or revoked.');
-  expect((failure as Error).message).toContain('invalid_grant');
-  expect((failure as Error).message).toContain('Token has been expired or revoked.');
+  const tokenError = failure as VertexTokenExchangeError;
+  expect(tokenError.status).toBe(400);
+  expect(tokenError.headers.get('x-google-trace')).toBe('trace-1');
+  expect(tokenError.body).toEqual({ kind: 'json', value: errorPayload });
+  expect(tokenError.message).toContain('invalid_grant');
+  expect(tokenError.message).toContain('Token has been expired or revoked.');
 
-  await expect(ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo })).rejects.toThrow(VertexTokenExchangeError);
+  await expect(acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach }))
+    .rejects.toThrow(VertexTokenExchangeError);
   expect(calls).toBe(2);
 });
 
@@ -140,21 +159,25 @@ test('non-JSON or malformed token payloads preserve original error cause and res
   const { repo } = vertexRuntimeRepo(record);
   const credentials = parseVertexCredentials(raw);
 
-  const nonJson = await ensureVertexAccessToken({
+  const nonJson = await acquireVertexAccessToken({
     upstreamId: record.id,
+    version: record.version,
     credentials,
     fetcher: () => Promise.resolve(new Response('<html>bad gateway</html>', { status: 200 })),
     repo,
+    detach: immediateDetach,
   }).catch((error: unknown) => error);
   expect(nonJson).toBeInstanceOf(Error);
   expect((nonJson as Error).message).toContain('<html>bad gateway</html>');
   expect((nonJson as Error).cause).toBeInstanceOf(SyntaxError);
 
-  await expect(ensureVertexAccessToken({
+  await expect(acquireVertexAccessToken({
     upstreamId: record.id,
+    version: record.version,
     credentials,
     fetcher: () => Promise.resolve(Response.json({ access_token: 'ya29.bad', expires_in: 0, token_type: 'Bearer' })),
     repo,
+    detach: immediateDetach,
   })).rejects.toThrow();
 });
 
@@ -168,17 +191,17 @@ test('invalidating a rejected token clears both isolate and persisted state with
   await invalidateVertexAccessToken({ upstreamId: record.id, rejectedToken: 'ya29.missing', repo });
   expect(getState()).toBeNull();
 
-  const firstToken = (await ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo })).entry.token;
-  await invalidateVertexAccessToken({ upstreamId: record.id, rejectedToken: firstToken, repo });
+  const firstLease = await acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach });
+  await firstLease.invalidate();
   expect((getState() as VertexUpstreamState).accessToken).toBeNull();
 
-  const refreshed = await ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo });
-  expect(refreshed.entry.token).toBe('ya29.token-2');
+  const refreshed = await acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach });
+  expect(refreshed.token).toBe('ya29.token-2');
   expect(token).toHaveLength(2);
 
-  await invalidateVertexAccessToken({ upstreamId: record.id, rejectedToken: firstToken, repo });
-  const stillFresh = await ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo });
-  expect(stillFresh.entry.token).toBe('ya29.token-2');
+  await firstLease.invalidate();
+  const stillFresh = await acquireVertexAccessToken({ upstreamId: record.id, version: record.version, credentials, fetcher, repo, detach: immediateDetach });
+  expect(stillFresh.token).toBe('ya29.token-2');
   expect((getState() as VertexUpstreamState).accessToken?.token).toBe('ya29.token-2');
   expect(token).toHaveLength(2);
 

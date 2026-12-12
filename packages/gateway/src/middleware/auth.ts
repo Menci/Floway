@@ -1,7 +1,7 @@
 import type { Context, Next } from 'hono';
 
-import { getRepo } from '../repo/index.ts';
-import type { ApiKey, User } from '../repo/types.ts';
+import type { ApiKey, Repo, User } from '../repo/types.ts';
+import { gatewayRuntimeBindingsFromContext } from '../runtime/bindings.ts';
 import { getEnvOptional, timingSafeEqual } from '@floway-dev/platform';
 import { resolveClientSettings, type ResolvedClientSettings } from '@floway-dev/protocols/common';
 
@@ -43,11 +43,12 @@ export const authMiddleware = async (c: AuthedContext, next: Next) => {
     if (!(path.startsWith('/api/') || path.startsWith('/auth/'))) {
       return c.json({ error: 'Session tokens are only valid on dashboard routes; data-plane requests must use an API key.' }, 401);
     }
-    const session = await getRepo().sessions.getByIdAndTouch(sessionToken);
+    const { repo } = gatewayRuntimeBindingsFromContext(c);
+    const session = await repo.sessions.getByIdAndTouch(sessionToken);
     if (!session) return c.json({ error: 'Invalid session' }, 401);
-    const user = await getRepo().users.getById(session.userId);
+    const user = await repo.users.getById(session.userId);
     if (!user) {
-      await getRepo().sessions.deleteById(sessionToken);
+      await repo.sessions.deleteById(sessionToken);
       return c.json({ error: 'Invalid session' }, 401);
     }
     c.set('user', user);
@@ -66,23 +67,30 @@ export const authMiddleware = async (c: AuthedContext, next: Next) => {
     }
   }
 
-  if (!(await authenticateApiKey(c, rawKey))) return c.json({ error: 'Unauthorized' }, 401);
+  const resolved = await resolveAuthenticatedApiKey(gatewayRuntimeBindingsFromContext(c).repo, rawKey);
+  if (resolved === null) return c.json({ error: 'Unauthorized' }, 401);
+  c.set('apiKey', resolved.apiKey);
+  c.set('user', resolved.user);
+  c.set('clientSettings', resolved.clientSettings);
   await next();
 };
 
 // Re-resolving the presented credential at each logical WebSocket request
 // revokes rotated/deleted keys and applies the current key and user policies.
-export const authenticateApiKey = async (c: AuthedContext, rawKey: string): Promise<boolean> => {
-  const repo = getRepo();
+export const resolveAuthenticatedApiKey = async (
+  repo: Pick<Repo, 'apiKeys' | 'users' | 'clientSettings'>,
+  rawKey: string,
+): Promise<{
+  readonly apiKey: ApiKey;
+  readonly user: User;
+  readonly clientSettings: ResolvedClientSettings;
+} | null> => {
   const apiKey = await repo.apiKeys.findByRawKey(rawKey);
-  if (!apiKey) return false;
+  if (!apiKey) return null;
   const user = await repo.users.getById(apiKey.userId);
-  if (!user) return false;
+  if (!user) return null;
   const clientSettings = resolveClientSettings(await repo.clientSettings.getEffectiveLayers(user.id, apiKey.id));
-  c.set('apiKey', apiKey);
-  c.set('user', user);
-  c.set('clientSettings', clientSettings);
-  return true;
+  return { apiKey, user, clientSettings };
 };
 
 // Normalize a present-but-empty / whitespace-only credential source to

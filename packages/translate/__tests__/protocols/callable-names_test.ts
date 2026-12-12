@@ -13,7 +13,7 @@ import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/ope
 const request = (namespace: string | undefined): IRInputRequestHeader => {
   const grouped = namespace === undefined ? {} : { namespace };
   return {
-    settings: { model: 'm', stream: true },
+    settings: { stream: true },
     tools: [{ type: 'function', ...grouped, name: 'edit', parameters: { type: 'object', properties: {} } }, { type: 'custom', ...grouped, name: 'edit' }],
   };
 };

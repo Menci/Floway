@@ -1,6 +1,6 @@
+import { isReplayableBody, readReplayableBody, type FetchInit } from '@floway-dev/http';
 import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
-import type { FetchInit, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
-import { isReplayableBody } from '@floway-dev/upstream';
+import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 let counter = 0;
 
@@ -39,7 +39,14 @@ export const serviceAccountKeyPair = async (): Promise<{ credentials: string; pr
   return { credentials, privateKeyId, publicKey: pair.publicKey };
 };
 
-export const vertexRecord = (config: Record<string, unknown>, id = nextUpstreamId(), state: unknown = null): UpstreamRecord => ({
+export type VertexTestRecord = UpstreamRecord & { version: number };
+
+export const vertexRecord = (
+  config: Record<string, unknown>,
+  id = nextUpstreamId(),
+  state: unknown = null,
+  version = 1,
+): VertexTestRecord => ({
   id,
   kind: 'vertex',
   name: 'Vertex AI',
@@ -55,53 +62,90 @@ export const vertexRecord = (config: Record<string, unknown>, id = nextUpstreamI
   proxyFallbackList: [],
   modelPrefix: null,
   hue: 210,
+  version,
 });
 
-export const vertexRuntimeRepo = (initial: UpstreamRecord): {
+export const vertexRuntimeRepo = (initial: VertexTestRecord): {
   repo: UpstreamRuntimeRepo;
   getState: () => unknown;
+  getVersion: () => number;
+  getByIdCount: () => number;
+  saveStateCount: () => number;
+  setVersion: (version: number, state?: unknown) => void;
 } => {
-  let stored: UpstreamRecord & { version: number } = { ...structuredClone(initial), version: 1 };
+  let stored: VertexTestRecord = structuredClone(initial);
+  let getByIdCalls = 0;
+  let saveStateCalls = 0;
+
   const repo = stubUpstreamRuntimeRepo({
     upstreams: {
-      getById: async id => (id === stored.id ? structuredClone(stored) : null),
+      getById: async id => {
+        getByIdCalls += 1;
+        return id === stored.id ? structuredClone(stored) : null;
+      },
       saveState: async (id, mutate) => {
+        saveStateCalls += 1;
         if (id !== stored.id) return;
         const resolved = mutate(structuredClone(stored.state), stored.version);
-        stored = { ...stored, state: structuredClone(resolved), version: stored.version + 1 };
+        stored = { ...stored, state: structuredClone(resolved) };
       },
     },
   });
+
   return {
     repo,
     getState: () => structuredClone(stored.state),
+    getVersion: () => stored.version,
+    getByIdCount: () => getByIdCalls,
+    saveStateCount: () => saveStateCalls,
+    setVersion: (version, state) => {
+      stored = {
+        ...stored,
+        version,
+        ...(state !== undefined ? { state: structuredClone(state) } : {}),
+      };
+    },
   };
 };
 
+const textDecoder = new TextDecoder();
+
 const bodyText = async (init: FetchInit): Promise<string> => {
   const body = init.body;
+  if (body === undefined || body === null) return '';
   if (typeof body === 'string') return body;
-  if (isReplayableBody(body)) return await new Response(body.open()).text();
+  if (body instanceof Uint8Array) return textDecoder.decode(body);
+  if (isReplayableBody(body)) return textDecoder.decode(await readReplayableBody(body));
   throw new Error(`Unexpected request body: ${String(body)}`);
 };
 
 export interface SeenRequest {
   url: string;
+  method: string;
   headers: Headers;
   body: string;
 }
 
-export const recordingFetcher = (respond: (request: SeenRequest) => Response = () => new Response('{"error":"stop"}', { status: 400 })) => {
+export const recordingFetcher = (
+  respond: (request: SeenRequest) => Response | Promise<Response> = () => new Response('{"error":"stop"}', { status: 400 }),
+  tokenRespond?: (request: SeenRequest, callIndex: number) => Response | Promise<Response>,
+) => {
   const token: SeenRequest[] = [];
   const api: SeenRequest[] = [];
   const fetcher = async (url: string, init: FetchInit): Promise<Response> => {
-    const request = { url, headers: new Headers(init.headers), body: await bodyText(init) };
+    const request: SeenRequest = {
+      url,
+      method: init.method ?? 'GET',
+      headers: new Headers(init.headers),
+      body: await bodyText(init),
+    };
     if (url === 'https://oauth2.googleapis.com/token' || url === 'https://accounts.google.com/o/oauth2/token') {
       token.push(request);
+      if (tokenRespond !== undefined) return await tokenRespond(request, token.length);
       return Response.json({ access_token: `ya29.token-${token.length}`, expires_in: 3599, token_type: 'Bearer' });
     }
     api.push(request);
-    return respond(request);
+    return await respond(request);
   };
   return { fetcher, token, api };
 };

@@ -1,3 +1,4 @@
+import { logWarn } from './log.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
 // Decide whether an inbound /v1/messages request is already shaped like a
@@ -126,9 +127,9 @@ const looksLikeBillingBlock = (text: string): boolean =>
   text.startsWith('x-anthropic-billing-header') && text.includes('cc_entrypoint=cli');
 
 // Real Claude Code's periodic connectivity probe carries max_tokens=1 against
-// a Haiku id and no system block.
-const detectHaikuProbe = (body: AnthropicMessagesPayload): boolean =>
-  body.model.includes('haiku') && body.max_tokens === 1;
+// a Haiku wire model id and omits `system` and `metadata.user_id`.
+const detectHaikuProbe = (upstreamModelId: string, body: AnthropicMessagesPayload): boolean =>
+  upstreamModelId.includes('haiku') && body.max_tokens === 1;
 
 const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
   const { system } = body;
@@ -145,19 +146,20 @@ const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
 export interface ClaudeCodeShapedRequestInput {
   headers: Headers;
   body: AnthropicMessagesPayload;
+  upstreamModelId: string;
 }
 
 export const isClaudeCodeShapedRequest = (input: ClaudeCodeShapedRequestInput): boolean => {
   const ua = input.headers.get('user-agent');
   if (!ua || !UA_PATTERN.test(ua)) return false;
 
-  // Real CC's periodic Haiku connectivity probe sends max_tokens=1 with no
-  // system; surface it as CC-shaped without further checks.
-  if (detectHaikuProbe(input.body)) return true;
-
   if (!input.headers.get('x-app')) return false;
   if (!input.headers.get('anthropic-beta')) return false;
   if (!input.headers.get('anthropic-version')) return false;
+
+  // Real CC's periodic Haiku connectivity probe sends max_tokens=1 with the
+  // required CLI headers but no system prompt or metadata.user_id.
+  if (detectHaikuProbe(input.upstreamModelId, input.body)) return true;
 
   const systemTexts = extractSystemTexts(input.body);
   if (systemTexts.length === 0) return false;
@@ -169,4 +171,64 @@ export const isClaudeCodeShapedRequest = (input: ClaudeCodeShapedRequestInput): 
   if (!parseMetadataUserID(userId)) return false;
 
   return true;
+};
+
+// Credential-class terminal sentinels on the data-plane response body. Both
+// signal a permanently disabled org that no retry, refresh, or re-import
+// can recover — the operator must contact Anthropic. Matching the
+// lowercased `error.message` substring mirrors sub2api
+// `ratelimit_service.go:208-214` (400 path) and CRS
+// `claudeRelayService.js:140-153` (`_isOrganizationDisabledError`, both
+// 400 and 403). We match on "organization has been disabled" rather than
+// CRS's slightly longer "this organization has been disabled" so a body
+// that omits the leading "this" still matches (sub2api uses the shorter
+// form too).
+const ORG_DISABLED_400_SENTINEL = 'organization has been disabled';
+const ORG_BANNED_403_SENTINEL = 'oauth authentication is currently not allowed';
+
+interface ParsedAnthropicErrorShape {
+  error?: { type?: unknown; message?: unknown };
+}
+
+export interface ClaudeCodeTerminalSentinel {
+  readonly reason: 'org_disabled_400_sentinel' | 'org_banned_403_sentinel';
+  readonly message: string;
+}
+
+// Returns the operator-facing terminal sentinel classification when a 400/403
+// response matches one of the credential-class sentinels, or `null` otherwise.
+// Non-JSON bodies or unrelated `{error:{type,message}}` payloads (such as
+// `max_tokens` validation or beta-feature gating) must not trigger a flip.
+export const detectClaudeCodeTerminalSentinel = (
+  status: number,
+  bodyText: string,
+): ClaudeCodeTerminalSentinel | null => {
+  if (status !== 400 && status !== 403) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    logWarn('claude_code_unparseable_error_body', { status, body_snippet: bodyText.slice(0, 256) });
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const error = (parsed as ParsedAnthropicErrorShape).error;
+  if (typeof error !== 'object' || error === null) return null;
+  const type = error.type;
+  const message = error.message;
+  if (typeof type !== 'string' || typeof message !== 'string') return null;
+  const lowered = message.toLowerCase();
+  if (status === 400 && type === 'invalid_request_error' && lowered.includes(ORG_DISABLED_400_SENTINEL)) {
+    return {
+      reason: 'org_disabled_400_sentinel',
+      message: `Organization disabled by Anthropic — re-import will not recover; contact support: ${message}`,
+    };
+  }
+  if (status === 403 && type === 'permission_error' && lowered.includes(ORG_BANNED_403_SENTINEL)) {
+    return {
+      reason: 'org_banned_403_sentinel',
+      message: `Organization banned from OAuth by Anthropic — re-import will not recover; contact support: ${message}`,
+    };
+  }
+  return null;
 };

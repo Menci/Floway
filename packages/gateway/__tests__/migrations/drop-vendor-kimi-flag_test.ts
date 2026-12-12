@@ -70,11 +70,11 @@ test('migration 0104 removes vendor-kimi from upstreams, manual models, and cach
 
   const cached = db.prepare("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_kimi' AND model_id = 'm-cached'").get() as { model_json: string };
   const decodedCached = decodeUpstreamModel(cached.model_json, 'up_kimi');
-  expect(decodedCached.enabledFlags).toEqual(new Set(['strip-billing-attribution']));
+  expect(decodedCached.enabledFlags).toEqual(['strip-billing-attribution']);
   expect(decodedCached.flagOverrides).toEqual({ 'strip-billing-attribution': true });
 
   const onlyKimi = db.prepare("SELECT model_json FROM upstream_models WHERE upstream_id = 'up_kimi' AND model_id = 'm-only-kimi'").get() as { model_json: string };
-  expect(decodeUpstreamModel(onlyKimi.model_json, 'up_kimi').enabledFlags).toEqual(new Set());
+  expect(decodeUpstreamModel(onlyKimi.model_json, 'up_kimi').enabledFlags).toEqual([]);
 
   db.close();
 });

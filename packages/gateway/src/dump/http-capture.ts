@@ -1,103 +1,114 @@
 import type { DumpCapture } from './types.ts';
 import { encodeBodyForWire } from './wire.ts';
-import { isReplayableBody, toRequestInit, type Fetcher } from '@floway-dev/http';
+import { isSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import type {
+  HttpCapture,
+  HttpCaptureRecorder,
+  HttpCaptureRequest,
+  HttpResponseHead,
+} from '@floway-dev/upstream';
 
-const errorText = (error: unknown): string => error instanceof Error ? error.stack ?? error.message : String(error);
+const REDACTED_SECRET_VALUE = '[redacted]';
 
-export class HttpCapture {
-  readonly exchanges: DumpCapture['exchanges'] = [];
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.stack ?? error.message : String(error);
 
-  wrapFetcher(fetcher: Fetcher, upstreamId: string): Fetcher {
-    return async (url, init) => {
-      const body = isReplayableBody(init.body) ? init.body.open() : init.body;
-      const requestInit: RequestInit & { duplex: 'half' } = { ...toRequestInit(init, body), duplex: 'half' };
-      const request = new Request(url, requestInit);
-      const bytes = new Uint8Array(await request.arrayBuffer());
-      const exchange: DumpCapture['exchanges'][number] = {
-        upstreamId,
-        request: {
-          url,
-          method: request.method,
-          headers: [...request.headers],
-          body: encodeBodyForWire(bytes, request.headers.get('content-type') ?? ''),
-        },
-        response: null,
-        error: null,
+const redactHeadersAtRest = (headers: HttpHeaders): Array<[string, string]> =>
+  headers.map(([name, value]): [string, string] => [name, isSecret(value) ? REDACTED_SECRET_VALUE : value]);
+
+const contentTypeOf = (headers: ReadonlyArray<readonly [string, string]>): string =>
+  headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';
+
+const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
+  if (totalBytes === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};
+
+export const createHttpCapture = (exchanges: DumpCapture['exchanges']): HttpCapture =>
+  (request: HttpCaptureRequest): HttpCaptureRecorder => {
+    const requestHeaders = redactHeadersAtRest(request.headers);
+    const requestBytes = request.body === undefined ? new Uint8Array(0) : request.body.slice();
+    const exchange: DumpCapture['exchanges'][number] = {
+      upstreamId: request.upstreamId,
+      request: {
+        url: request.url,
+        method: request.method,
+        headers: requestHeaders,
+        body: encodeBodyForWire(requestBytes, contentTypeOf(requestHeaders)),
+      },
+      response: null,
+      error: null,
+    };
+    exchanges.push(exchange);
+
+    let responseHead: { readonly status: number; readonly headers: Array<[string, string]> } | null = null;
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let complete = false;
+    let responseError: string | null = null;
+    let terminated = false;
+
+    const snapshotResponse = (): NonNullable<DumpCapture['exchanges'][number]['response']> => {
+      const head = responseHead!;
+      return {
+        status: head.status,
+        headers: head.headers,
+        body: encodeBodyForWire(concatChunks(chunks, totalBytes), contentTypeOf(head.headers)),
+        complete,
+        error: responseError,
       };
-      this.exchanges.push(exchange);
-      try {
-        const response = await fetcher(url, { ...init, headers: request.headers, body: body == null ? null : bytes });
-        const capture = new RawResponseCapture(response);
-        Object.defineProperty(exchange, 'response', { enumerable: true, get: () => capture.snapshot() });
-        return capture.wrap();
-      } catch (error) {
-        exchange.error = errorText(error);
-        throw error;
-      }
     };
-  }
-}
 
-class RawResponseCapture {
-  private readonly chunks: Uint8Array[] = [];
-  private complete = false;
-  private cancelled = false;
-  private error: string | null = null;
-
-  constructor(private readonly response: Response) {}
-
-  snapshot(): NonNullable<DumpCapture['exchanges'][number]['response']> {
-    const bytes = new Uint8Array(this.chunks.reduce((size, chunk) => size + chunk.byteLength, 0));
-    let offset = 0;
-    for (const chunk of this.chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
     return {
-      status: this.response.status,
-      headers: [...this.response.headers],
-      body: encodeBodyForWire(bytes, this.response.headers.get('content-type') ?? ''),
-      complete: this.complete,
-      error: this.error,
-    };
-  }
-
-  wrap(): Response {
-    if (this.response.body === null) {
-      this.complete = true;
-      return this.response;
-    }
-    const reader = this.response.body.getReader();
-    let released = false;
-    const finish = () => {
-      if (!released) { released = true; reader.releaseLock(); }
-    };
-    const stream = new ReadableStream<Uint8Array>({
-      pull: async controller => {
-        try {
-          const { value, done } = await reader.read();
-          if (this.cancelled) return;
-          if (done) {
-            this.complete = true;
-            finish();
-            controller.close();
+      recordResponse: (head: HttpResponseHead): void => {
+        responseHead = {
+          status: head.status,
+          headers: redactHeadersAtRest(head.headers),
+        };
+        Object.defineProperty(exchange, 'response', {
+          enumerable: true,
+          configurable: true,
+          get: () => snapshotResponse(),
+        });
+      },
+      recordChunk: (chunk: Uint8Array): void => {
+        if (terminated || chunk.byteLength === 0) return;
+        const copy = chunk.slice();
+        chunks.push(copy);
+        totalBytes += copy.byteLength;
+      },
+      finish: (): void => {
+        if (terminated) return;
+        terminated = true;
+        complete = true;
+      },
+      cancel: (reason?: unknown): void => {
+        if (terminated) return;
+        terminated = true;
+        if (reason !== undefined) {
+          if (responseHead !== null) {
+            responseError = errorText(reason);
           } else {
-            this.chunks.push(value.slice());
-            controller.enqueue(value);
+            exchange.error = errorText(reason);
           }
-        } catch (error) {
-          if (this.cancelled) return;
-          this.error = errorText(error);
-          finish();
-          controller.error(error);
         }
       },
-      cancel: async reason => {
-        this.cancelled = true;
-        if (reason !== undefined) this.error = errorText(reason);
-        try { await reader.cancel(reason); } finally { finish(); }
+      fail: (error: unknown): void => {
+        if (terminated) return;
+        terminated = true;
+        const message = errorText(error);
+        if (responseHead !== null) {
+          responseError = message;
+        } else {
+          exchange.error = message;
+        }
       },
-    }, { highWaterMark: 0 });
-    return new Response(stream, { status: this.response.status, statusText: this.response.statusText, headers: this.response.headers });
-  }
-}
+    };
+  };

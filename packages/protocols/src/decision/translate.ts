@@ -76,15 +76,29 @@ const collectAssetImages = (value: unknown, assets: unknown): DecisionImagePart[
   return found;
 };
 
+type SystemOneImageAssetResult =
+  | { readonly ok: true; readonly format: 'png' | 'jpg'; readonly dataBase64: string }
+  | { readonly ok: false; readonly reason: string };
+
 // A base64 data URL becomes a System One asset. An http(s) URL has no asset
 // form — the contract holds images by value only.
-const dataUrlAsset = (imageUrl: string, index: number): { format: string; dataBase64: string } => {
+const parseSystemOneDataUrlAsset = (imageUrl: string, index: number): SystemOneImageAssetResult => {
   const match = /^data:image\/([a-zA-Z0-9.+-]+);base64,(.*)$/s.exec(imageUrl);
-  if (match === null) throw new Error(`image ${index} must be a base64 data URL to reach a System One target`);
+  if (match === null) {
+    return { ok: false, reason: `image ${index} must be a base64 data URL to reach a System One target` };
+  }
   const subtype = match[1].toLowerCase();
   const format = subtype === 'jpeg' ? 'jpg' : subtype;
-  if (format !== 'png' && format !== 'jpg') throw new Error(`image ${index} must be png or jpg to reach a System One target`);
-  return { format, dataBase64: match[2].replace(/\s+/g, '') };
+  if (format !== 'png' && format !== 'jpg') {
+    return { ok: false, reason: `image ${index} must be png or jpg to reach a System One target` };
+  }
+  return { ok: true, format, dataBase64: match[2].replace(/\s+/g, '') };
+};
+
+const dataUrlAsset = (imageUrl: string, index: number): { format: 'png' | 'jpg'; dataBase64: string } => {
+  const parsed = parseSystemOneDataUrlAsset(imageUrl, index);
+  if (!parsed.ok) throw new Error(parsed.reason);
+  return { format: parsed.format, dataBase64: parsed.dataBase64 };
 };
 
 // --- OpenAI content parts -> canonical parts ------------------------------
@@ -475,11 +489,68 @@ const serializeOpenAIDecisions = (model: string, request: CanonicalDecisionReque
   }),
 });
 
+const systemOnePartsIncompatibility = (parts: readonly DecisionContentPart[]): string | null => {
+  for (const [index, part] of parts.entries()) {
+    if (part.type !== 'image') continue;
+    const parsed = parseSystemOneDataUrlAsset(part.imageUrl, index);
+    if (!parsed.ok) return parsed.reason;
+  }
+  return null;
+};
+
+const systemOneChoiceCollision = (question: DecisionChoiceQuestion): string | null => {
+  const seen = new Set<string>();
+  for (const option of question.options) {
+    const key = String(option.value);
+    // System One keys options by string, so two typed values that read the
+    // same cannot be carried without merging them.
+    if (seen.has(key)) return `choice question ${question.name} has values that collapse to the same System One label`;
+    seen.add(key);
+  }
+  return null;
+};
+
+export const decisionRequestIncompatibility = (
+  targetProtocol: DecisionProtocol,
+  request: CanonicalDecisionRequest,
+): string | null => {
+  if (targetProtocol === request.sourceProtocol) return null;
+  switch (targetProtocol) {
+  case 'openai-decisions':
+    return null;
+  case 'typesafe-systemone': {
+    for (const question of request.questions) {
+      if (question.type === 'choice') {
+        const collision = systemOneChoiceCollision(question);
+        if (collision !== null) return collision;
+      }
+      if (request.sourceProtocol === 'openai-decisions' && Array.isArray(question.instructions)) {
+        const incompatibility = systemOnePartsIncompatibility(question.instructions as readonly DecisionContentPart[]);
+        if (incompatibility !== null) return incompatibility;
+      }
+    }
+    if (request.state.kind === 'json') {
+      const incompatibility = systemOnePartsIncompatibility(request.state.images ?? []);
+      if (incompatibility !== null) return incompatibility;
+    } else if (request.state.kind === 'parts') {
+      const incompatibility = systemOnePartsIncompatibility(request.state.parts);
+      if (incompatibility !== null) return incompatibility;
+    }
+    return null;
+  }
+  default:
+    targetProtocol satisfies never;
+    throw new Error(`Unhandled decision protocol: ${targetProtocol as string}`);
+  }
+};
+
 // A target on the client's own dialect receives the body as sent, so vendor
 // extensions the canonical form does not model survive verbatim; only the
 // model is replaced. A target on another dialect gets the canonical fields
 // re-serialized into that dialect.
 export const serializeDecisionRequest = (protocol: DecisionProtocol, model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
+  const incompatibility = decisionRequestIncompatibility(protocol, request);
+  if (incompatibility !== null) throw new Error(incompatibility);
   if (protocol === request.sourceProtocol) return { ...request.raw, model };
   switch (protocol) {
   case 'typesafe-systemone': return serializeSystemOne(model, request);
@@ -555,12 +626,13 @@ const typesafeSystemOneAnswer = (name: string, value: unknown): DecisionAnswer =
   throw new Error(`answers.${name}.type must be one of noul, choice, score`);
 };
 
-const parseSystemOneResponse = (body: Record<string, unknown>): CanonicalDecisionResponse => {
+const parseSystemOneResponse = (body: Record<string, unknown>, usage: DecisionUsage): CanonicalDecisionResponse => {
   if (!isRecord(body.answers)) throw new Error('answers must be an object keyed by question name');
   return {
     raw: body,
     ...(typeof body.model === 'string' ? { model: body.model } : {}),
     answers: Object.entries(body.answers).map(([name, entry]) => typesafeSystemOneAnswer(name, entry)),
+    usage,
   };
 };
 
@@ -591,7 +663,7 @@ const openAIScoreProbabilities = (value: unknown, field: string): readonly { val
   });
 };
 
-const parseOpenAIDecisionsResponse = (body: Record<string, unknown>): CanonicalDecisionResponse => {
+const parseOpenAIDecisionsResponse = (body: Record<string, unknown>, usage: DecisionUsage): CanonicalDecisionResponse => {
   if (!Array.isArray(body.answers)) throw new Error('answers must be an array');
   const answers: DecisionAnswer[] = body.answers.map((entry, index) => {
     if (!isRecord(entry)) throw new Error(`answers[${index}] must be an object`);
@@ -636,22 +708,15 @@ const parseOpenAIDecisionsResponse = (body: Record<string, unknown>): CanonicalD
     raw: body,
     ...(typeof body.model === 'string' ? { model: body.model } : {}),
     answers,
+    usage,
   };
-};
-
-export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<string, unknown>): CanonicalDecisionResponse => {
-  switch (protocol) {
-  case 'typesafe-systemone': return parseSystemOneResponse(body);
-  case 'openai-decisions': return parseOpenAIDecisionsResponse(body);
-  default: protocol satisfies never; throw new Error(`Unhandled decision protocol: ${protocol as string}`);
-  }
 };
 
 // Both dialects carry `input_tokens` and `output_tokens`; OpenAI Decisions
 // also reports `input_tokens_details.{cached_tokens, cache_write_tokens}` as
 // subsets of `input_tokens`.
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
-const usageNumbers = (body: Record<string, unknown>): DecisionUsage => {
+export const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => {
   if (!isRecord(body.usage)) return {};
   const inputTokens = optionalNumber(body.usage.input_tokens);
   const outputTokens = optionalNumber(body.usage.output_tokens);
@@ -666,12 +731,19 @@ const usageNumbers = (body: Record<string, unknown>): DecisionUsage => {
   };
 };
 
-export const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => usageNumbers(body);
+export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<string, unknown>): CanonicalDecisionResponse => {
+  const usage = parseDecisionUsage(body);
+  switch (protocol) {
+  case 'typesafe-systemone': return parseSystemOneResponse(body, usage);
+  case 'openai-decisions': return parseOpenAIDecisionsResponse(body, usage);
+  default: protocol satisfies never; throw new Error(`Unhandled decision protocol: ${protocol as string}`);
+  }
+};
 
 // --- rendering ------------------------------------------------------------
 
 const renderUsage = (response: CanonicalDecisionResponse, protocol: DecisionProtocol): Record<string, unknown> | undefined => {
-  const usage = usageNumbers(response.raw);
+  const { usage } = response;
   const inputDetails = protocol === 'openai-decisions' && (usage.cachedTokens !== undefined || usage.cacheWriteTokens !== undefined)
     ? {
         ...(usage.cachedTokens === undefined ? {} : { cached_tokens: usage.cachedTokens }),

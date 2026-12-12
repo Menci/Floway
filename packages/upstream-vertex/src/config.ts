@@ -1,6 +1,12 @@
 import { credentialsProjectId, parseVertexCredentials, type VertexCredentials } from './credentials.ts';
 import { assertVertexManualModel } from './model-id.ts';
-import { type UpstreamModelConfig, type UpstreamRecord, isRecord, modelsField } from '@floway-dev/upstream';
+import {
+  createSnapshotConfigReader,
+  isRecord,
+  modelsField,
+  type UpstreamModelConfig,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
 export interface VertexUpstreamConfig {
   // Target Google Cloud project for Vertex resource paths, and fallback quota
@@ -31,7 +37,7 @@ const optionalTrimmedString = (value: unknown, label: string): string | undefine
   return trimmed === '' ? undefined : trimmed;
 };
 
-const parseVertexConfig = (value: unknown): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
+export const parseVertexUpstreamConfig = (value: unknown): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
   if (!isRecord(value)) throw new Error('Malformed vertex upstream config: config must be an object');
 
   const rawCredentials = optionalTrimmedString(value.credentials, 'credentials');
@@ -53,17 +59,19 @@ const parseVertexConfig = (value: unknown): { config: VertexUpstreamConfig; cred
 
 export const parseVertexUpstreamRecord = (record: UpstreamRecord): { record: VertexUpstreamRecord; credentials: VertexCredentials } => {
   if (record.kind !== 'vertex') throw new Error(`Expected vertex upstream record, got ${record.kind}`);
-  const { config, credentials } = parseVertexConfig(record.config);
+  const { config, credentials } = parseVertexUpstreamConfig(record.config);
   return { record: { ...record, kind: 'vertex', config }, credentials };
 };
 
 export const assertVertexUpstreamRecord = (record: UpstreamRecord): VertexUpstreamRecord =>
   parseVertexUpstreamRecord(record).record;
 
+export const parseVertexUpstreamSnapshot = createSnapshotConfigReader('vertex', parseVertexUpstreamConfig);
+
 // The cached OAuth access token belongs to the stored ADC document, not to
 // location or project overrides, so editing anything else preserves it.
 export const vertexStateSurvivesConfigChange = (previous: unknown, next: VertexUpstreamConfig): boolean =>
-  parseVertexConfig(previous).config.credentials === next.credentials;
+  parseVertexUpstreamConfig(previous).config.credentials === next.credentials;
 
 export const validateVertexManualModels = (value: unknown): UpstreamModelConfig[] => {
   const models = modelsField(value, 'vertex');

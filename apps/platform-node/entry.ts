@@ -6,12 +6,14 @@ import { applyMigrations } from './src/migrate.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import {
-  app,
+  createApp,
   initBackgroundSchedulerResolver,
+  initGatewayRuntimeBindingsResolver,
   initRepo,
-  initOpenAIResponsesWebSocketUpgradeResolver,
+  initWebSocketUpgradeResolver,
   runScheduledMaintenance,
   SqlRepo,
+  type GatewayRuntimeBindings,
 } from '@floway-dev/gateway';
 import { getEnvOptional } from '@floway-dev/platform';
 
@@ -23,14 +25,17 @@ initBackgroundSchedulerResolver(_c => promise => {
   promise.catch(err => console.error('[background]', err));
 });
 
-initOpenAIResponsesWebSocketUpgradeResolver((c, events) =>
-  upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) }));
+initWebSocketUpgradeResolver((c, events, upgradeHeaders) => {
+  for (const [name, value] of upgradeHeaders ?? []) {
+    c.header(name, value, { append: true });
+  }
+  return upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) });
+});
 
-const { db } = bootstrapNodePlatform();
+const platform = bootstrapNodePlatform();
 const port = Number(getEnvOptional('PORT', '8788'));
 const scheduledRuntimeLocation = getEnvOptional('RUNTIME_LOCATION', 'LOCAL').toUpperCase() || 'LOCAL';
 const hostname = getEnvOptional('HOST', '127.0.0.1');
-const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 
 // Passwordless admin login is a dev-only shortcut (empty ADMIN_KEY on a
 // local instance grants seed-admin access). Refuse to boot the Node
@@ -42,8 +47,22 @@ if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_KEY) {
   process.exit(1);
 }
 
-await applyMigrations(db);
-initRepo(new SqlRepo(db));
+await applyMigrations(platform.db);
+const repo = new SqlRepo(platform.db, platform.fileStore);
+initRepo(repo);
+
+const runtimeBindings: GatewayRuntimeBindings = {
+  repo,
+  imageProcessor: platform.imageProcessor,
+  externalResourceFetcher: platform.externalResourceFetcher,
+  dumpStore: platform.dumpStore,
+  dumpBroker: platform.dumpBroker,
+};
+initGatewayRuntimeBindingsResolver(() => runtimeBindings);
+
+const app = createApp();
+
+const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 
 const scheduleBackground = (promise: Promise<unknown>): void => {
   promise.catch(err => console.error('[scheduled-maintenance background]', err));

@@ -1,5 +1,5 @@
 import { normalizeGitHubHost } from './github-host.ts';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import { createSnapshotConfigReader, type UpstreamRecord } from '@floway-dev/upstream';
 
 export interface CopilotUpstreamUser {
   login: string;
@@ -79,14 +79,14 @@ export const parseCopilotUpstreamConfig = (value: unknown, err: FieldErrorBuilde
 
 export const assertCopilotUpstreamRecord = (record: UpstreamRecord): CopilotUpstreamRecord => {
   if (record.kind !== 'copilot') throw new Error(`Expected copilot upstream record, got ${record.kind}`);
-  if (!isRecord(record.config)) throw malformedConfig('config', 'an object');
   return {
     ...record,
     kind: 'copilot',
-    config: {
-      githubHost: githubHostField(record.config.githubHost, malformedConfig),
-      githubToken: stringField(record.config.githubToken, 'githubToken', malformedConfig),
-      user: copilotUserField(record.config.user, malformedConfig),
-    },
+    config: parseCopilotUpstreamConfig(record.config, malformedConfig),
   };
 };
+
+export const parseCopilotConfigFromSnapshot = createSnapshotConfigReader(
+  'copilot',
+  config => parseCopilotUpstreamConfig(config, malformedConfig),
+);

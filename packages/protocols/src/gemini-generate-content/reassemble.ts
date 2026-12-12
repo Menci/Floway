@@ -1,4 +1,4 @@
-import { isGeminiGenerateContentErrorEvent } from './error-event.ts';
+import { isGeminiGenerateContentErrorEvent } from './error.ts';
 import { GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, GEMINI_GENERATE_CONTENT_RESULT_KEYS } from './field-keys.ts';
 import type { GeminiGenerateContentCandidate, GeminiGenerateContentContent, GeminiGenerateContentFinishReason, GeminiGenerateContentPart, GeminiGenerateContentResult, GeminiGenerateContentStreamEvent } from './index.ts';
 import { captureExtras } from '../common/reassemble-extras.ts';
@@ -82,11 +82,11 @@ export const createGeminiGenerateContentEventAccumulator = (): GeminiGenerateCon
       if (finishReason !== undefined && (isGeminiGenerateContentTerminalFinishReason(finishReason) || !isGeminiGenerateContentTerminalFinishReason(state.candidate.finishReason))) {
         state.candidate.finishReason = finishReason;
       }
-      captureExtras(incoming as unknown as Record<string, unknown>, GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, state.extras);
+      captureExtras(incoming, GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, state.extras);
     }
     const { candidates: _candidates, ...fields } = event;
     Object.assign(resultFields, fields);
-    captureExtras(event as unknown as Record<string, unknown>, GEMINI_GENERATE_CONTENT_RESULT_KEYS, resultExtras);
+    captureExtras(event, GEMINI_GENERATE_CONTENT_RESULT_KEYS, resultExtras);
   };
 
   const candidate = (index: number): GeminiGenerateContentCandidate | undefined => {

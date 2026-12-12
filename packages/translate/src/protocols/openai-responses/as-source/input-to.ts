@@ -1,5 +1,3 @@
-import { klona } from 'klona/json';
-
 import { requireCallableSelector } from './allowed-tools.ts';
 import { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } from './conversation-turns.ts';
 import { rejectProgramCaller, rejectProgrammaticOpenAIResponsesPayload } from './programmatic-tooling.ts';
@@ -24,13 +22,11 @@ import type {
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
-import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesInputContent,
   OpenAIResponsesInputMessage,
-  OpenAIResponsesRequestPayloadEx,
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
@@ -212,7 +208,7 @@ const toolToIR = (tool: Extract<OpenAIResponsesTool, { type: 'function' | 'custo
     name: tool.name,
     ...identity,
     ...(tool.description == null ? {} : { description: tool.description }),
-    ...(tool.parameters == null ? {} : { parameters: klona(tool.parameters) }),
+    ...(tool.parameters == null ? {} : { parameters: tool.parameters }),
     ...(tool.strict == null ? {} : { strict: tool.strict }),
   };
 };
@@ -336,14 +332,13 @@ const openaiResponsesSettingsToIR = (payload: CanonicalOpenAIResponsesPayload): 
           ...('name' in format && typeof format.name === 'string' ? { name: format.name } : {}),
           ...('description' in format && typeof format.description === 'string' ? { description: format.description } : {}),
           ...('schema' in format && format.schema !== undefined && format.schema !== null && typeof format.schema === 'object'
-            ? { schema: klona(format.schema) as Record<string, unknown> }
+            ? { schema: format.schema as Record<string, unknown> }
             : {}),
           ...('strict' in format && format.strict !== undefined ? { strict: format.strict } : {}),
         }
       : { type: format.type };
 
   return {
-    model: payload.model,
     stream: payload.stream === true,
     ...(payload.temperature === undefined ? {} : { temperature: payload.temperature }),
     ...(payload.top_p === undefined ? {} : { top_p: payload.top_p }),
@@ -381,9 +376,7 @@ const openaiResponsesCallIds = (turn: OpenAIResponsesSourceAssistantTurn): reado
   return callIds;
 };
 
-export const readOpenAIResponsesRequest = (source: OpenAIResponsesRequestPayloadEx): SourceReading<OpenAIResponsesSourceAssistantTurn> => {
-  const canonical = canonicalizeOpenAIResponsesPayload(source);
-  if (!('input' in canonical)) throw new TranslateInputException(canonical.error.message, canonical.error);
+export const readOpenAIResponsesRequest = (canonical: CanonicalOpenAIResponsesPayload): SourceReading<OpenAIResponsesSourceAssistantTurn> => {
   rejectProgrammaticOpenAIResponsesPayload(canonical);
 
   const instruction = openaiResponsesInstructionsToIR(canonical.instructions);

@@ -65,7 +65,7 @@ describe('chatFromCapabilities', () => {
 });
 
 describe('buildClaudeCodeCatalog', () => {
-  const models = buildClaudeCodeCatalog(SAMPLE_API_MODELS, new Set<FlagId>());
+  const models = buildClaudeCodeCatalog(SAMPLE_API_MODELS, [] as readonly FlagId[]);
 
   test('preserves the original upstream id under upstreamData.upstreamModelId', () => {
     const byAlias = new Map(models.map(m => [m.id, m]));

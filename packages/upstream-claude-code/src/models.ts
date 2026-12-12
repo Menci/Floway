@@ -12,9 +12,22 @@
 // always the alias; the original /v1/models id rides on
 // `upstreamData.upstreamModelId` for the wire fetch in `fetch.ts`.
 
+import { ensureClaudeCodeAccessToken } from './access-token.ts';
+import { assertClaudeCodeUpstreamRecord } from './config.ts';
+import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
 import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from './headers.ts';
 import { pricingForClaudeCodePublicModelId } from './pricing.ts';
-import { UpstreamModelsUnavailableError, type Fetcher, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
+import { assertClaudeCodeUpstreamState } from './state.ts';
+import type { Fetcher } from '@floway-dev/http';
+import {
+  resolveEffectiveFlags,
+  UpstreamModelsUnavailableError,
+  type FlagId,
+  type UpstreamChatModelConfig,
+  type UpstreamGetModelsOptions,
+  type UpstreamModel,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
 export interface ClaudeCodeUpstreamData {
   readonly upstreamModelId: string;
@@ -191,7 +204,7 @@ export const chatFromCapabilities = (
 
 export const buildClaudeCodeCatalog = (
   apiModels: readonly ClaudeCodeApiModel[],
-  enabledFlags: ReadonlySet<FlagId>,
+  enabledFlags: readonly FlagId[],
 ): UpstreamModel[] => apiModels.map(api => {
   const alias = aliasFromApiId(api.id);
   const pricing = pricingForClaudeCodePublicModelId(alias);
@@ -212,3 +225,25 @@ export const buildClaudeCodeCatalog = (
     ...(chat ? { chat } : {}),
   };
 });
+
+export const getClaudeCodeModels = async (
+  record: UpstreamRecord,
+  options: UpstreamGetModelsOptions,
+): Promise<readonly UpstreamModel[]> => {
+  assertClaudeCodeUpstreamRecord(record);
+  assertClaudeCodeUpstreamState(record.state);
+  const enabledFlags = resolveEffectiveFlags([CLAUDE_CODE_DEFAULT_FLAGS, record.flagOverrides]);
+
+  // Catalog refresh mints an access token and hits /v1/models on every
+  // dispatcher poll. `ensureClaudeCodeAccessToken` flips the row to
+  // `refresh_failed` and throws `ClaudeCodeOAuthSessionTerminatedError`
+  // when the refresh_token has died; the throw propagates so the catalog
+  // cache records the failure and surfaces it on the dashboard.
+  const access = await ensureClaudeCodeAccessToken({
+    upstreamId: record.id,
+    repo: options.repo.upstreams,
+    fetcher: options.fetcher,
+  });
+  const apiModels = await fetchClaudeCodeModelsList(access.entry.token, options.fetcher);
+  return buildClaudeCodeCatalog(apiModels, enabledFlags);
+};
