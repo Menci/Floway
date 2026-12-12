@@ -17,6 +17,7 @@ import {
 import {
   toUpstreamSnapshot,
   type HttpCaptureRequest,
+  type OpenAIResponsesAction,
   type UpstreamModel,
   type ProtocolOpMap,
   type OperationResponse,
@@ -36,6 +37,7 @@ const frames = {
 };
 
 interface ExecuteOptions {
+  readonly action?: OpenAIResponsesAction;
   readonly anthropicBeta?: readonly string[];
   readonly repo?: UpstreamRuntimeRepo;
   readonly fetcher?: Fetcher;
@@ -116,6 +118,7 @@ const runResponses = (
       upstream: toUpstreamSnapshot({ ...upstreamRecord, version: options.version ?? 1 }),
       model,
       payload,
+      action: options.action ?? 'generate',
     },
     options,
   );
@@ -168,14 +171,37 @@ const createStatefulRepo = (initialState: unknown, version = 1) => {
   return { repo, read: () => readKimiCodeUpstreamState(state) };
 };
 
-test('plugin pipelines statically omit openaiResponsesCompact', () => {
+test('plugin pipelines expose the 4 coding ops and reject native OpenAI Responses compaction before dialing upstream', async () => {
   expect(Object.keys(kimiCodeUpstreamRegistration.pipelines).sort()).toEqual([
     'anthropicMessages',
     'anthropicMessagesCountTokens',
     'openaiChatCompletions',
     'openaiResponses',
   ]);
-  expect('openaiResponsesCompact' in kimiCodeUpstreamRegistration.pipelines).toBe(false);
+
+  const rec = record();
+  let requests = 0;
+  await withMockedFetch(request => {
+    requests += 1;
+    expect(request.url).toBe('https://api.kimi.com/coding/v1/models');
+    return Response.json({ data: [rawModel({ id: 'kimi-for-coding', display_name: 'K9.9 Preview' })] });
+  }, async () => {
+    const [model] = await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
+    const run = await runResponses(rec, model!, { input: [] }, { action: 'compact' });
+    expect(run.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(run.backgroundCount).toBe(0);
+    expect(run.response.response.ok).toBe(false);
+    if (!run.response.response.ok) {
+      expect(run.response.response.error.kind).toBe('protocol');
+      if (run.response.response.error.kind === 'protocol') {
+        expect(run.response.response.error.head).toEqual({ status: 400, headers: [] });
+        expect(run.response.response.error.error).toMatchObject({
+          error: { type: 'invalid_request_error' },
+        });
+      }
+    }
+    expect(requests).toBe(1);
+  });
 });
 
 for (const protocol of ['chat', 'responses', 'messages'] as const) {

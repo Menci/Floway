@@ -52,6 +52,7 @@ import type { SidecarCodec } from '@floway-dev/translate';
 import {
   formatBufferedBodySnippet,
   operationOk,
+  type OpenAIResponsesAction,
   type OperationError,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -1181,7 +1182,7 @@ const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   imageGenerationHostedTool,
 ];
 
-export const prepareHostedToolsRequest = async (
+const prepareHostedToolsRequest = async (
   payload: CanonicalOpenAIResponsesPayload,
   model: UpstreamModel,
   scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
@@ -1306,6 +1307,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     needs: {
       model: required<UpstreamModel>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
+      action: required<OpenAIResponsesAction>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -1327,6 +1329,12 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
 
     const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
     const turn1Req = { ...req, payload: turn1Payload };
+
+    // Native compaction returns a compacted snapshot that may echo recent
+    // history items; only request-side hosted-tool rewriting applies.
+    if (req.action === 'compact') {
+      return await scope.next(turn1Req);
+    }
 
     const hostedActive = active.filter(
       (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>

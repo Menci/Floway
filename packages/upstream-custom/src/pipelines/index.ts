@@ -17,6 +17,7 @@ import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protoc
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
+  createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
@@ -27,6 +28,7 @@ import {
   requireRerankTarget,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
@@ -105,36 +107,28 @@ export const customPipelines = {
   openaiResponses: compose({
     name: `custom:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
       customFilterInboundHeadersStage,
-      buildCustomHttpRequest('openaiResponses', ({ model, payload, headers }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
-        method: 'POST',
-        headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-        body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiResponses'),
-      readHttpResponseStage,
-      sendHttpStage,
-    ],
-  }),
-
-  openaiResponsesCompact: compose({
-    name: `custom:${PROTOCOL_OPS.openaiResponsesCompact.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      customFilterInboundHeadersStage,
-      buildCustomHttpRequest('openaiResponsesCompact', ({ model, payload, headers }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, derivedPathFor(config, '/responses', '/compact')),
-        method: 'POST',
-        headers: applyCustomProtocolHeaders(config, 'bearer', headers),
-        body: { kind: 'json', value: { ...toCompactPayloadShape(payload), model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiResponsesCompact'),
+      buildCustomHttpRequest('openaiResponses', ({ model, payload, headers, action }, config) => {
+        const isCompact = action === 'compact';
+        return {
+          url: joinBaseAndPath(
+            config.baseUrl,
+            isCompact ? derivedPathFor(config, '/responses', '/compact') : pathOverrideFor(config, '/responses'),
+          ),
+          method: 'POST',
+          headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+          body: {
+            kind: 'json',
+            value: isCompact
+              ? { ...toCompactPayloadShape(payload), model: model.upstreamModelId }
+              : { ...payload, stream: true, model: model.upstreamModelId },
+          },
+        };
+      }),
+      createDecodeOpenAIResponsesStage(),
       readHttpResponseStage,
       sendHttpStage,
     ],

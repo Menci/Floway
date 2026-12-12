@@ -37,7 +37,6 @@ import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesOutputReasoning,
   type OpenAIResponsesResultEx,
@@ -654,51 +653,3 @@ export const wrapOpenAIResponsesAffinityEgress = <S>(
         reader.discard();
       }
     })(), { moveResources: [source] });
-
-export const applyOpenAIResponsesAffinityToCompaction = async (
-  result: OpenAIResponsesCompactionResultEx,
-  options: AffinityEgressOptions,
-): Promise<OpenAIResponsesCompactionResultEx> => {
-  const { wrapItem } = createNaturalItemWrapper(options);
-  const output = await Promise.all(
-    result.output.map(async (item, index) => await wrapItem(item as OpenAIResponsesOutputItemEx, index)),
-  );
-  const first = output[0];
-  if (first !== undefined && canCarryAffinity(first)) {
-    if (opaqueSlots(first).length === 0) {
-      const slot = first.type === 'program'
-        ? 'fingerprint'
-        : first.type === 'agent_message'
-          ? `content.${first.content.length}.encrypted_content`
-          : 'encrypted_content';
-      const wrapped = await options.codec.wrap(undefined, options.affinity, carrierDomain(first.type, slot));
-      if (first.type === 'program') {
-        output[0] = { ...first, fingerprint: wrapped };
-      } else if (first.type === 'agent_message') {
-        output[0] = {
-          ...first,
-          content: [...first.content, { type: 'encrypted_content', encrypted_content: wrapped }],
-        };
-      } else {
-        output[0] = { ...first, encrypted_content: wrapped } as OpenAIResponsesOutputItemEx;
-      }
-    }
-    return { ...result, output };
-  }
-
-  const syntheticReasoning: OpenAIResponsesOutputReasoning = {
-    type: 'reasoning',
-    id: createRandomOpenAIResponsesItemId('reasoning'),
-    summary: [],
-    encrypted_content: await options.codec.wrap(
-      undefined,
-      options.affinity,
-      carrierDomain('reasoning', 'encrypted_content'),
-      { syntheticItem: true },
-    ),
-  };
-  return {
-    ...result,
-    output: [syntheticReasoning, ...output],
-  };
-};

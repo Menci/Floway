@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  copilotOpenAIResponsesCompactSelectVariantStage,
-  copilotOpenAIResponsesSelectVariantStage,
-} from '../../../../../src/pipelines/chat/openai-responses/stages/select-variant.ts';
+import { copilotOpenAIResponsesSelectVariantStage } from '../../../../../src/pipelines/chat/openai-responses/stages/select-variant.ts';
 import { stubCopilotServices } from '../../../../helpers.ts';
 import { compose, defineTerminal, required } from '@floway-dev/pipeline';
 import {
@@ -13,15 +10,14 @@ import {
 } from '@floway-dev/test-utils';
 import {
   protocolOpSpaces,
-  UPSTREAM_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   upstreamSpace,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-describe('Copilot OpenAI Responses select-variant stages', () => {
-  test('selects fast variant on priority service_tier and preserves base model id when tier is omitted', async () => {
+describe('Copilot OpenAI Responses select-variant stage', () => {
+  test('selects fast and reasoning variants on generate while ignoring reasoning effort on compact', async () => {
     expect(copilotOpenAIResponsesSelectVariantStage.name).toBe('copilot:openai-responses:select-variant');
-    expect(copilotOpenAIResponsesCompactSelectVariantStage.name).toBe('copilot:openai-responses-compact:select-variant');
 
     const model = stubUpstreamModel({
       id: 'gpt-5.6-sol',
@@ -30,6 +26,7 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
         rawModels: [
           { id: 'gpt-5.6-sol', supported_endpoints: ['/responses'] },
           { id: 'gpt-5.6-sol-fast', supported_endpoints: ['/responses'] },
+          { id: 'gpt-5.6-sol-xhigh', supported_endpoints: ['/responses'], capabilities: { supports: { reasoning_effort: ['xhigh'] } } },
         ],
       },
     });
@@ -38,7 +35,7 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
     const responsesPipeline = compose({
       name: 'test:copilot-responses-select-variant',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-      request: UPSTREAM_REQUEST,
+      request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
       response: {},
       stages: [
         copilotOpenAIResponsesSelectVariantStage,
@@ -58,40 +55,35 @@ describe('Copilot OpenAI Responses select-variant stages', () => {
       {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model,
+        action: 'generate',
         payload: { input: [], service_tier: 'priority' },
       },
       stubCopilotServices(),
     );
     expect(downstreamModelId).toBe('gpt-5.6-sol-fast');
 
-    let compactDownstreamModelId: string | undefined;
-    const compactPipeline = compose({
-      name: 'test:copilot-responses-compact-select-variant',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-      request: UPSTREAM_REQUEST,
-      response: {},
-      stages: [
-        copilotOpenAIResponsesCompactSelectVariantStage,
-        defineTerminal({
-          name: 'test:capture',
-          request: { model: required<UpstreamModel>() },
-          response: {},
-          execute: async req => {
-            compactDownstreamModelId = req.model.upstreamModelId;
-            return {};
-          },
-        }),
-      ],
-    });
     await runPipeline(
-      compactPipeline,
+      responsesPipeline,
       {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model,
-        payload: { input: [] },
+        action: 'generate',
+        payload: { input: [], reasoning: { effort: 'xhigh' } },
       },
       stubCopilotServices(),
     );
-    expect(compactDownstreamModelId).toBe('gpt-5.6-sol');
+    expect(downstreamModelId).toBe('gpt-5.6-sol-xhigh');
+
+    await runPipeline(
+      responsesPipeline,
+      {
+        upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
+        model,
+        action: 'compact',
+        payload: { input: [], reasoning: { effort: 'xhigh' } },
+      },
+      stubCopilotServices(),
+    );
+    expect(downstreamModelId).toBe('gpt-5.6-sol');
   });
 });

@@ -69,6 +69,11 @@ export const CHAT_ANTHROPIC_TARGET_REQUEST = {
   anthropicBeta: required,
 } as const;
 
+export const CHAT_OPENAI_RESPONSES_TARGET_REQUEST = {
+  ...CHAT_TARGET_REQUEST,
+  action: required,
+} as const;
+
 export const chatTranslatedResponseEdge = <
   SourceOp extends ProtocolOp,
   TargetOp extends ProtocolOp,

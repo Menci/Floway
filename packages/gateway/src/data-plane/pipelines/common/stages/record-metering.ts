@@ -16,7 +16,10 @@ import {
   optional,
   required,
   service,
+  type PickTypedSpec,
+  type RequiredSlot,
   type Stream,
+  type TypedKeySpec,
 } from '@floway-dev/pipeline';
 import {
   operationOk,
@@ -33,16 +36,29 @@ import {
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
+type RecordMeteringBaseNeeds<Op extends ProtocolOp> = {
+  readonly upstream: RequiredSlot<UpstreamSnapshot>;
+  readonly model: RequiredSlot<UpstreamModel>;
+  readonly payload: RequiredSlot<ProtocolOpMap[Op]['request']['payload']>;
+};
+
 // Unified metering, TTFT, and performance stage sitting at the upstream
 // attempt boundary. Every non-aborted failure passing through this stage
 // records an upstream attempt failure (`errorsNoOutput`), and
 // `'outbound.http.dialStartedAt'` is consumed here solely to compute streaming
 // TTFT.
-export const createRecordMeteringStage = <Op extends ProtocolOp>(
+export const createRecordMeteringStage = <
+  Op extends ProtocolOp,
+  const ExtraNeeds extends TypedKeySpec = Record<never, never>,
+>(
   op: Op,
   options: {
     readonly name?: string;
     readonly operation: PerformanceOperation;
+    readonly needs?: ExtraNeeds;
+    readonly measureStreamingTiming?: [ProtocolStreamEvent<Op>] extends [never]
+      ? never
+      : (request: PickTypedSpec<ExtraNeeds>) => boolean;
     readonly isFirstOutputToken?: [ProtocolStreamEvent<Op>] extends [never]
       ? never
       : (event: ProtocolStreamEvent<Op>) => boolean;
@@ -54,16 +70,20 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
 ) => {
   const stageName = options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:record-metering`;
   const usageOptions = options.usage;
+  const baseNeeds: RecordMeteringBaseNeeds<Op> = {
+    upstream: required<UpstreamSnapshot>(),
+    model: required<UpstreamModel>(),
+    payload: required<ProtocolOpMap[Op]['request']['payload']>(),
+  };
+  const requestNeeds = (options.needs === undefined
+    ? baseNeeds
+    : { ...baseNeeds, ...options.needs }) as unknown as RecordMeteringBaseNeeds<Op> & ExtraNeeds;
 
   return defineStep({
     name: stageName,
     services: service<GatewayServices>(),
     request: {
-      needs: {
-        upstream: required<UpstreamSnapshot>(),
-        model: required<UpstreamModel>(),
-        payload: required<ProtocolOpMap[Op]['request']['payload']>(),
-      },
+      needs: requestNeeds,
     },
     response: {
       needs: {
@@ -76,13 +96,14 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
       },
     },
     execute: async (req, scope) => {
+      const { upstream, model, payload } = req as unknown as PickTypedSpec<RecordMeteringBaseNeeds<Op>>;
       const res = await scope.next(req);
       const { 'outbound.http.dialStartedAt': dialStartedAt, ...rest } = res;
       const response = rest.response;
 
       const telemetry = performanceTelemetry(
-        req.upstream,
-        req.model,
+        upstream,
+        model,
         options.operation,
         scope.services,
       );
@@ -90,10 +111,10 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
       if (!response.ok) {
         const errorHead = response.error.kind === 'aborted' ? null : (response.error.head ?? null);
         const context: MeteringUsageContext<Op, HttpResponseHead | null> = {
-          upstream: req.upstream,
-          model: req.model,
-          identity: telemetryIdentity(req.upstream, req.model),
-          payload: req.payload,
+          upstream,
+          model,
+          identity: telemetryIdentity(upstream, model),
+          payload,
           head: errorHead,
         };
         const entries = usageOptions?.extractFromError !== undefined
@@ -109,14 +130,14 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
       }
 
       const { head, body } = response.value;
-      const identity = telemetryIdentity(req.upstream, req.model);
+      const identity = telemetryIdentity(upstream, model);
 
       if (!isStream(body)) {
         const context: MeteringUsageContext<Op> = {
-          upstream: req.upstream,
-          model: req.model,
+          upstream,
+          model,
           identity,
-          payload: req.payload,
+          payload,
           head,
         };
         // Runs synchronously so fail-loud validation errors (such as
@@ -139,12 +160,17 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
       // Pass only non-payload metadata into the stream accumulator so `req.payload`
       // becomes eligible for GC as soon as this stage returns.
       const streamContext: MeteringStreamUsageContext = {
-        upstream: req.upstream,
-        model: req.model,
+        upstream,
+        model,
         identity,
         head,
       };
       const stream = body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
+      const measureStreamingTiming = options.measureStreamingTiming as
+        | ((request: PickTypedSpec<ExtraNeeds>) => boolean)
+        | undefined;
+      const recordTiming = measureStreamingTiming === undefined
+        || measureStreamingTiming(req as unknown as PickTypedSpec<ExtraNeeds>);
       const isFirstOutputToken = options.isFirstOutputToken as
         | ((event: ProtocolStreamEvent<Op>) => boolean)
         | undefined;
@@ -158,8 +184,8 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
 
       const wrappedStream = wrapMeteredStream(scope, stream, {
         telemetry,
-        dialStartedAt: dialStartedAt ?? null,
-        isFirstOutputToken,
+        dialStartedAt: recordTiming ? (dialStartedAt ?? null) : null,
+        isFirstOutputToken: recordTiming ? isFirstOutputToken : undefined,
         isInBandError,
         accumulator,
       });
