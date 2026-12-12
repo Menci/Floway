@@ -1,0 +1,41 @@
+{
+  "name": "@floway-dev/upstream-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    },
+    "./locales/en": {
+      "import": "./src/locales/en.ts",
+      "types": "./src/locales/en.ts"
+    },
+    "./locales/zh-Hans": {
+      "import": "./src/locales/zh-Hans.ts",
+      "types": "./src/locales/zh-Hans.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*",
+    "@floway-dev/web-i18n": "workspace:*",
+    "@floway-dev/web-lib": "workspace:*",
+    "@floway-dev/web-ui": "workspace:*",
+    "@floway-dev/web-winui": "workspace:*",
+    "@fluentui/react-components": "^9.74.4",
+    "@fluentui/react-icons": "^2.0.334",
+    "hono": "^4.13.20",
+    "react": "^19.2.8",
+    "react-hook-form": "^7.83.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.17"
+  }
+}

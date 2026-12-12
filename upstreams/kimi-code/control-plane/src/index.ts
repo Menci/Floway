@@ -116,3 +116,5 @@ export const kimiCodeControlPlanePlugin = defineUpstreamControlPlanePlugin<KimiC
   }),
   createRoutes: createKimiCodeControlPlaneRoutes,
 });
+
+export type KimiCodeControlPlaneRoutes = ReturnType<NonNullable<typeof kimiCodeControlPlanePlugin.createRoutes>>;

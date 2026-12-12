@@ -159,3 +159,5 @@ export const ollamaControlPlanePlugin = defineUpstreamControlPlanePlugin<OllamaD
   }),
   createRoutes: createOllamaControlPlaneRoutes,
 });
+
+export type OllamaControlPlaneRoutes = ReturnType<NonNullable<typeof ollamaControlPlanePlugin.createRoutes>>;

@@ -39,7 +39,7 @@
 | Workspace dependencies | Keep foundation packages runtime-independent and preserve the dependency direction encoded by workspace manifests and ESLint. | Package manifests, ESLint, and typecheck |
 | Cross-package imports | Reach runtime code through declared package exports and keep platform-target apps isolated from one another. | ESLint |
 | Runtime composition | Keep deployment-specific implementations and entrypoints in `platforms/*` and portable contracts in `core/platform`. | Package manifests and typecheck |
-| Browser boundary | Keep browser-shared workspace packages free of server modules and Node builtins, and import `@floway-dev/gateway/app-type` only as types. | ESLint and web build |
+| Browser boundary | Keep browser-shared workspace packages free of server modules and Node builtins, and import `@floway-dev/gateway/app-type` and `@floway-dev/upstream-*-control-plane` only as types. | ESLint and web build |
 | Fluent boundary | Import Fluent values through `@floway-dev/web-winui` (`fluentComponents`), place generic controls in `web/ui`, and keep domain imports outside those controls. | ESLint and component tests |
 | WinUI derivation | Ground WinUI values and intentional departures in permalinks at their owning rules. | UI source review |
 | Localization | Route user-visible strings through the typed i18n boundary and keep `en` and `zh-Hans` resources structurally equivalent. | ESLint and locale tests |
@@ -61,5 +61,5 @@
 | Workspace | `gateway/*` | Domain-layered gateway packages (`access-control`, `app`, `catalog`, `contracts`, `control-plane`, `data-plane`, `dial`, `dump`, `repo`, `runtime`, `scheduled`, `web-search`). |
 | Workspace | `platforms/*` | Deployment-target entrypoints (`cloudflare`, `node`). |
 | Workspace | `tools` | Repository operation and verification tooling. |
-| Workspace | `upstreams/*/*` | Upstream contracts (`core/{shared,runtime,control-plane}`) and vendor integrations (`<vendor>/{shared,runtime,control-plane}`). |
+| Workspace | `upstreams/*/*` | Upstream contracts (`core/{shared,runtime,control-plane,web}`) and vendor integrations (`<vendor>/{shared,runtime,control-plane,web}`). |
 | Workspace | `web/*` | Layered operator dashboard packages (`app`, `charts`, `i18n`, `lib`, `ui`, `ui-text-editor`, `winui`). |

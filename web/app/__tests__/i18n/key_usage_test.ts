@@ -10,6 +10,8 @@ import { ALL_UPSTREAM_KINDS, OPTIONAL_FLAG_IDS } from '@floway-dev/upstream-shar
 import { isPlural, leafKeys, pluralBase } from '@floway-dev/web-i18n/testing';
 
 const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const REPO_ROOT = resolve(WEB_ROOT, '..');
+const UPSTREAMS_ROOT = join(REPO_ROOT, 'upstreams');
 
 const isLocalesDir = (dir: string): boolean =>
   dir.endsWith('/locales') || dir.endsWith('\\locales');
@@ -21,12 +23,20 @@ const sourceFilesIn = (dir: string): string[] =>
     return /\.tsx?$/.test(entry.name) ? [path] : [];
   });
 
-const sourceFiles = (): string[] =>
-  readdirSync(WEB_ROOT, { withFileTypes: true }).flatMap(entry => {
+const sourceFiles = (): string[] => [
+  ...readdirSync(WEB_ROOT, { withFileTypes: true }).flatMap(entry => {
     if (!entry.isDirectory()) return [];
     const srcDir = join(WEB_ROOT, entry.name, 'src');
     return readdirSync(join(WEB_ROOT, entry.name)).includes('src') ? sourceFilesIn(srcDir) : [];
-  });
+  }),
+  ...readdirSync(UPSTREAMS_ROOT, { withFileTypes: true }).flatMap(entry => {
+    if (!entry.isDirectory()) return [];
+    const webDir = join(UPSTREAMS_ROOT, entry.name, 'web');
+    if (!readdirSync(join(UPSTREAMS_ROOT, entry.name)).includes('web')) return [];
+    const srcDir = join(webDir, 'src');
+    return readdirSync(webDir).includes('src') ? sourceFilesIn(srcDir) : [];
+  }),
+];
 
 // A key reaches i18next three ways: `t('a.b')`, `<Trans i18nKey="a.b">`, and a
 // literal sitting behind a ternary inside either. Anchoring on `t(` alone
@@ -99,7 +109,7 @@ describe('translation key usage', () => {
         // A literal that names no leaf but prefixes one is a stem the call site
         // completes -- `t(`${prefix}Disable`)` passes the stem and appends.
         if (resolves(key) || [...defined].some(leaf => leaf.startsWith(`${key}.`) || leaf.startsWith(key))) continue;
-        unresolved.push(`${key} (${file.slice(WEB_ROOT.length + 1)})`);
+        unresolved.push(`${key} (${file.slice(REPO_ROOT.length + 1)})`);
       }
     }
     // An unresolved key renders as the key itself, which reads as a broken

@@ -1,5 +1,5 @@
-import type { KimiCodeRecord } from '../../../src/components/upstreams/kimi-code-account';
 import { upstreamRecord } from '../../api/upstream-fixture';
+import type { KimiCodeRecord } from '@floway-dev/upstream-kimi-code-web';
 
 interface KimiCodeUsageData {
   [field: string]: unknown;

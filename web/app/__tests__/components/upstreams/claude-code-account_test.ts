@@ -1,18 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import type {
-  ClaudeCodeAccountCredentialSummary,
-  ClaudeCodeQuotaSnapshotData,
-  UpstreamRecord,
-} from '../../../src/api/types';
 import {
   accountStatus,
   actionableDisabledReason,
   findCredential,
   quotaWindows,
-} from '../../../src/components/upstreams/claude-code-account';
-
-type ClaudeCodeRecord = Extract<UpstreamRecord, { kind: 'claude-code' }>;
+  type ClaudeCodeAccountCredentialSummary,
+  type ClaudeCodeQuotaSnapshotData,
+  type ClaudeCodeRecord,
+} from '@floway-dev/upstream-claude-code-web';
 
 const ACCOUNT_UUID = '11111111-2222-3333-4444-555555555555';
 const NOW = Date.parse('2026-07-28T12:00:00.000Z');

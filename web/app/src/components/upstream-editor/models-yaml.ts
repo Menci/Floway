@@ -2,8 +2,9 @@ import { parse, stringify } from 'yaml';
 
 import { i18n } from '../../i18n';
 import type { TFunction } from '../../i18n/translation';
+import { upstreamWebRegistry } from '../../upstreams';
 import { modelsField, type UpstreamKind, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
-import { isAnthropicVertexModelId, isValidVertexModelId, isVertexEndpointKey } from '@floway-dev/upstream-vertex-shared';
+import type { UpstreamTranslator } from '@floway-dev/upstream-web';
 import { errorMessage } from '@floway-dev/web-lib';
 
 export const serializeModels = (models: UpstreamModelConfig[]): string => stringify(models, {
@@ -16,8 +17,6 @@ export type ParsedModels =
   | { ok: false; message: string };
 
 const defaultTranslate = i18n.t.bind(i18n) as unknown as TFunction;
-
-const stripInlineCode = (text: string): string => text.replace(/`([^`]+)`/g, '$1');
 
 const sanitizeReason = (reason: string): string => reason.replace(/\s*===\s*/g, ' is ');
 
@@ -41,31 +40,6 @@ const formatSchemaError = (error: unknown, t: TFunction): string => {
     .replace(/^Malformed dashboard upstream config:\s*/, '')
     .replace(/^Malformed dashboard\s+/, '');
   return sanitizeReason(stripped);
-};
-
-const vertexModelError = (
-  model: UpstreamModelConfig,
-  index: number,
-  t: TFunction,
-): string | null => {
-  const itemError = (field: string, reason: string) =>
-    t('models.editor.yamlErrors.invalidItem', {
-      path: `models[${index}].${field}`,
-      reason: stripInlineCode(reason),
-    });
-  if (!isValidVertexModelId(model.upstreamModelId)) {
-    return itemError('upstreamModelId', t('models.editor.vertexModelIdInvalid'));
-  }
-  if (model.kind !== 'chat') {
-    return itemError('kind', t('models.editor.vertexChatOnly'));
-  }
-  if (Object.keys(model.endpoints).some(key => !isVertexEndpointKey(key))) {
-    return itemError('endpoints', t('models.editor.vertexEndpointsInvalid'));
-  }
-  if (model.endpoints.anthropicMessages !== undefined && !isAnthropicVertexModelId(model.upstreamModelId)) {
-    return itemError('endpoints', t('models.editor.vertexAnthropicPublisher'));
-  }
-  return null;
 };
 
 export const parseModels = (
@@ -94,15 +68,14 @@ export const parseModels = (
     return { ok: false, message: formatSchemaError(error, t) };
   }
 
-  if (upstreamKind !== 'custom' && models.some(model => model.kind === 'rerank')) {
+  const plugin = upstreamWebRegistry.get(upstreamKind);
+  if (plugin.supportsRerank !== true && models.some(model => model.kind === 'rerank')) {
     return { ok: false, message: t('models.editor.yamlErrors.rerankRequiresCustom') };
   }
 
-  if (upstreamKind === 'vertex') {
-    for (const [index, model] of models.entries()) {
-      const message = vertexModelError(model, index, t);
-      if (message !== null) return { ok: false, message };
-    }
+  if (plugin.validateModelsYaml !== undefined) {
+    const message = plugin.validateModelsYaml(models, t as unknown as UpstreamTranslator);
+    if (message !== null) return { ok: false, message };
   }
 
   return { ok: true, models };

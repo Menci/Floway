@@ -18,17 +18,15 @@ import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { abortOptions, api, callApi } from '../api/client';
 import type { ListedUpstreamRecord } from '../api/types';
-import { shortAccountId } from '../components/upstreams/account-id';
-import { planLabel } from '../components/upstreams/chatgpt-account';
-import { kimiCodeAccountName } from '../components/upstreams/kimi-code-account';
 import { MODEL_ERROR_TOOLTIP_LENGTH, modelErrorExcerpt } from '../components/upstreams/model-error';
 import { UpstreamSignals } from '../components/upstreams/signals';
 import { UpstreamTelemetryRow, loadUpstreamTelemetry, type UpstreamTelemetryData, type UpstreamTelemetryQuery } from '../components/upstreams/telemetry';
 import { UpstreamBadge, UpstreamKindIcon } from '../components/upstreams/upstream-kind-badge';
 import { createUsageOverviewLoader } from '../components/usage/data';
 import { type TFunction, useTranslation } from '../i18n/translation';
+import { upstreamWebRegistry } from '../upstreams';
 import { usageUpstreamDimensionValue } from '@floway-dev/protocols/common';
-import { ALL_UPSTREAM_KINDS, type UpstreamKind } from '@floway-dev/upstream-shared';
+import type { UpstreamTranslator } from '@floway-dev/upstream-web';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useEntryRewrite } from '@floway-dev/web-lib';
 import {
@@ -156,23 +154,7 @@ interface ReorderPlan {
   next: ListedUpstreamRecord[];
 }
 
-const PROVIDER_MENU_ORDER: readonly UpstreamKind[] = [
-  'custom',
-  'azure',
-  'vertex',
-  'copilot',
-  'chatgpt',
-  'claude-code',
-  'kimi-code',
-  'ollama',
-];
-
-const menuRank = (kind: UpstreamKind) => {
-  const index = PROVIDER_MENU_ORDER.indexOf(kind);
-  return index === -1 ? PROVIDER_MENU_ORDER.length : index;
-};
-
-const providers = ALL_UPSTREAM_KINDS.toSorted((a, b) => menuRank(a) - menuRank(b));
+const providers = upstreamWebRegistry.kinds();
 
 // Both affordances that open a record — the row's name and its edit button —
 // address it from here, so the two cannot come apart.
@@ -810,31 +792,5 @@ export const planReorder = (snapshot: readonly ListedUpstreamRecord[], from: num
 
 // Who the upstream connects as. A subscription names an account; an endpoint
 // the operator configured names itself.
-const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string => {
-  switch (record.kind) {
-  case 'custom': return record.config.baseUrl;
-  case 'azure': return record.config.endpoint;
-  case 'vertex': return `${record.config.projectId}/${record.config.location}`;
-  // A cloud key belongs to an account, and that account says more than the one
-  // endpoint every cloud upstream shares. A self-hosted daemon has no account,
-  // so its address is the whole identity.
-  case 'ollama': return record.state?.account?.email ?? (record.config.baseUrl || t('upstreams.summary.ollama'));
-  case 'kimi-code': {
-    const account = record.state?.accountProbe?.observation?.data;
-    return account ? kimiCodeAccountName(account) : t(`upstreams.editor.kimiCode.regions.${record.config.region}`);
-  }
-  case 'copilot': return record.config.user.login ? `${record.config.githubHost}/${record.config.user.login}` : t('upstreams.summary.copilot');
-  case 'chatgpt': {
-    const account = record.config.accounts[0];
-    if (!account) return t('upstreams.summary.noAccount');
-    const identity = account.email
-      ?? (account.chatgptAccountId === null ? null : shortAccountId(account.chatgptAccountId));
-    return identity ?? planLabel(account) ?? t('upstreams.summary.noAccount');
-  }
-  case 'claude-code': {
-    const account = record.config.accounts[0];
-    if (!account) return t('upstreams.summary.noAccount');
-    return account.email ?? shortAccountId(account.accountUuid);
-  }
-  }
-};
+const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string =>
+  upstreamWebRegistry.get(record.kind).formatSummary(record, t as unknown as UpstreamTranslator);

@@ -1,0 +1,19 @@
+import type { chatgptEditorLocaleEn, chatgptSignalsLocaleEn } from './locales/en';
+import type { upstreamWebLocaleEn } from '@floway-dev/upstream-web/locales/en';
+import { createTypedTranslation, type FlattenCatalog } from '@floway-dev/web-i18n';
+import type { uiEn } from '@floway-dev/web-ui/locales/en';
+
+type Texts = FlattenCatalog<
+  typeof upstreamWebLocaleEn
+  & { ui: typeof uiEn }
+  & {
+    upstreams: {
+      signals: typeof chatgptSignalsLocaleEn;
+      editor: {
+        chatgpt: typeof chatgptEditorLocaleEn;
+      };
+    };
+  }
+>;
+
+export const { useTranslation } = createTypedTranslation<Texts>();

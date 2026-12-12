@@ -22,6 +22,7 @@ import { modelValidationIssues } from './model-validation';
 import { parseModels, serializeModels } from './models-yaml';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
+import { upstreamWebRegistry } from '../../upstreams';
 import { MODEL_ERROR_EDITOR_LENGTH, modelErrorExcerpt } from '../upstreams/model-error';
 import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
@@ -332,8 +333,8 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const copyLabel = useCopyLabel();
   const listLayout = useMediaQuery(MODEL_LIST_QUERY);
   const narrowItem = useNarrowListItemClass();
-  const autoFetchEnabled = record.kind !== 'custom'
-    || (config as Extract<UpstreamRecord, { kind: 'custom' }>['config']).modelsFetch.enabled;
+  const autoFetchCheck = upstreamWebRegistry.get(record.kind).autoFetchEnabled;
+  const autoFetchEnabled = autoFetchCheck === undefined ? true : autoFetchCheck(config);
   const canFetch = canFetchModelCatalog(record, config);
   const rows = useMemo<ModelRow[]>(() => {
     const visibleDiscovered = autoFetchEnabled ? discovered : [];

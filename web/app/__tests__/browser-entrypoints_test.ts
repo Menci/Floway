@@ -44,6 +44,10 @@ const discoverWorkspacePackages = (): Map<string, WorkspacePackage> => {
   return byName;
 };
 
+const isWebPackageDir = (relDir: string): boolean =>
+  relDir.startsWith('web/')
+  || /^upstreams\/[^/]+\/web$/.test(relDir);
+
 const isBrowserSafeSharedDir = (relDir: string): boolean =>
   relDir === 'core/protocols'
   || relDir === 'core/proxy-config'
@@ -77,7 +81,7 @@ const discoverBrowserEntries = (): {
     }
     runtimeWorkspaceDeps.push(pkg);
 
-    if (depName.startsWith('@floway-dev/web-')) continue;
+    if (isWebPackageDir(pkg.relDir)) continue;
 
     const shortName = depName.replace(/^@floway-dev\//, '');
     const packageExports = pkg.manifest.exports ?? {};
@@ -111,12 +115,12 @@ const browserGuard = (): Plugin => ({
   },
 });
 
-test('web/app runtime workspace dependencies are restricted to web/* and browser-safe shared packages', () => {
+test('web/app runtime workspace dependencies are restricted to web/*, upstreams/*/web, and browser-safe shared packages', () => {
   const { runtimeWorkspaceDeps } = discoverBrowserEntries();
   expect(runtimeWorkspaceDeps.length).toBeGreaterThan(0);
 
   const unexpected = runtimeWorkspaceDeps
-    .filter(pkg => !pkg.relDir.startsWith('web/') && !isBrowserSafeSharedDir(pkg.relDir))
+    .filter(pkg => !isWebPackageDir(pkg.relDir) && !isBrowserSafeSharedDir(pkg.relDir))
     .map(pkg => `${pkg.name} (${pkg.relDir})`);
   expect(unexpected).toEqual([]);
 });

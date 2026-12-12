@@ -6,7 +6,6 @@ import { useBlocker, useNavigate, useSearchParams, type BlockerFunction } from '
 import { z } from 'zod';
 
 import { UpstreamConfigSidebar } from './config-sidebar';
-import { refineCustomIngressHeaderRules } from './custom-ingress-header-rules-validation';
 import {
   canFetchModelCatalog,
   createBody,
@@ -28,6 +27,7 @@ import { configSectionSearch, isConfigSectionError, UpstreamWorkspace, type Mode
 import { api, callApi } from '../../api/client';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
+import { upstreamWebRegistry } from '../../upstreams';
 import { canonicalJson, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { BackNavigationButton, ConfirmDialog, PANE_GAP_CLASS, PINNED_CARD_FILL_CLASS, OutcomeMessageBar, useOutcomeToasts, Panel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { fluentComponents } from '@floway-dev/web-winui';
@@ -91,15 +91,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     if (values.modelPrefix && !modelPrefixIsValid(values.modelPrefix.prefix)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.prefixInvalid', path: ['modelPrefix'] });
     if (values.modelPrefix?.addressable.length === 0) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.prefix', path: ['modelPrefix'] });
     if (!modelsAreValid(values.manualModels, record.kind)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.models', path: ['manualModels'] });
-    if (record.kind === 'custom') {
-      const config = values.config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
-      refineCustomIngressHeaderRules(config.ingressHeadersRules, ctx);
-    }
-    // An upstream that already exists keeps the credential it was created
-    // with, and the editor never sends it back.
-    if (data.mode !== 'create') return;
-    if (record.kind === 'copilot' && !values.config.githubToken) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.copilot', path: ['config'] });
-    if ((record.kind === 'chatgpt' || record.kind === 'claude-code') && values.config.accounts.length === 0) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.credential', path: ['config'] });
+    upstreamWebRegistry.get(record.kind).validateForm?.(values, data.mode, ctx);
   }), [data.mode, record.kind]);
   const form = useForm<UpstreamEditorValues>({
     defaultValues: initialValues,
@@ -150,8 +142,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
   }, [hasUnsavedChanges]);
 
   const manualModelsDirty = Boolean(formState.dirtyFields.manualModels);
-  const manualOverridesShadowAuto = record.kind === 'ollama'
-    || (record.kind === 'custom' && record.config.modelsFetch.enabled);
+  const manualOverridesShadowAuto = upstreamWebRegistry.get(record.kind).manualOverridesShadowAuto?.(record.config) === true;
   const discoveryInputsDirty = hasUnsavedDiscoveryInputs(formState.dirtyFields)
     || (manualOverridesShadowAuto && manualModelsDirty);
   const oauth = isOAuthUpstream(record);

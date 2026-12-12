@@ -148,3 +148,5 @@ export const chatgptControlPlanePlugin = defineUpstreamControlPlanePlugin<ChatGP
   },
   createRoutes: createChatGPTControlPlaneRoutes,
 });
+
+export type ChatGPTControlPlaneRoutes = ReturnType<typeof createChatGPTControlPlaneRoutes>;
