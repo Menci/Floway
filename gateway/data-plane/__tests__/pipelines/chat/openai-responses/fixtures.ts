@@ -1,11 +1,9 @@
 import { Hono } from 'hono';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
-import {
-  compileHttpRoute,
-  type CompiledGatewayHttpRoute,
-  type GatewayHttpRoute,
-  type GatewayServices,
+import type {
+  CompiledGatewayHttpRoute,
+  GatewayServices,
 } from '../../../../src/pipelines/common/index.ts';
 import {
   makeTestUpstreamModel,
@@ -420,17 +418,14 @@ export const withStubResponses = async <T>(
   fn: () => T | Promise<T>,
 ): Promise<T> => await withUpstreamHandlers(createStubResponsesHandlers(handlers), fn);
 
-export type HttpRouteEntry = GatewayHttpRoute | CompiledGatewayHttpRoute;
-
 export const mountHttpEntryApp = (
-  route: HttpRouteEntry,
+  compiled: CompiledGatewayHttpRoute,
   env: TestPipelineEnv,
   options: {
     readonly path?: string;
     readonly bg: Promise<unknown>[];
   },
 ): Hono<{ Variables: AuthVars }> => {
-  const compiled = 'pipeline' in route ? compileHttpRoute(route) : route;
   initRuntimeKind('node');
   initEnv(() => undefined);
   initExternalResourceFetcher(env.services.externalResourceFetcher);
@@ -448,7 +443,7 @@ export const mountHttpEntryApp = (
 };
 
 export const invokeHttpEntry = async (
-  route: HttpRouteEntry,
+  compiled: CompiledGatewayHttpRoute,
   env: TestPipelineEnv,
   options: {
     readonly path?: string;
@@ -464,7 +459,7 @@ export const invokeHttpEntry = async (
 }> => {
   const bg: Promise<unknown>[] = [];
   const path = options.path ?? '/v1/responses';
-  const app = mountHttpEntryApp(route, env, { path, bg });
+  const app = mountHttpEntryApp(compiled, env, { path, bg });
 
   try {
     const raw = options.rawBody ?? JSON.stringify(options.body);

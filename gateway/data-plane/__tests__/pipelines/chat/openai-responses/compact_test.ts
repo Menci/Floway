@@ -6,10 +6,7 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from './fixtures.ts';
-import {
-  compileOpenAIResponsesCompactRoute,
-  compileOpenAIResponsesRoute,
-} from '../../../../src/pipelines/chat/openai-responses/index.ts';
+import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { ok } from '@floway-dev/pipeline';
 import type {
@@ -64,13 +61,13 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       },
     }, async () => {
       // Seed an initial stored turn so compact can consume previous_response_id.
-      const seedTurn = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+      const seedTurn = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: { model: 'gpt-compact-native', stream: false, store: true, input: 'Initial conversation' },
       });
       expect(seedTurn.response.status, seedTurn.bodyText).toBe(200);
       const seedId = (JSON.parse(seedTurn.bodyText) as { id: string }).id;
 
-      const compactRes = await invokeHttpEntry(compileOpenAIResponsesCompactRoute(), env, {
+      const compactRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesCompact, env, {
         path: '/v1/responses/compact',
         body: {
           model: 'gpt-compact-native',
@@ -97,7 +94,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       expect(compactJson.usage.total_tokens).toBe(95);
 
       // Follow-up turn referencing the compacted response id sees the replaced snapshot (compaction item), not old history.
-      const followUp = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+      const followUp = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: {
           model: 'gpt-compact-native',
           stream: false,
@@ -139,7 +136,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
           response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
         };
       },
-    }, async () => await invokeHttpEntry(compileOpenAIResponsesCompactRoute(), env, {
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesCompact, env, {
       path: '/v1/responses/compact',
       body: { model: 'gpt-compact-bad-usage', input: 'compact me' },
     }));
@@ -202,7 +199,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     }, async () => {
-      const compactRes = await invokeHttpEntry(compileOpenAIResponsesCompactRoute(), env, {
+      const compactRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesCompact, env, {
         path: '/v1/responses/compact',
         body: {
           model: 'gpt-compact-shim',
@@ -224,7 +221,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       expect(compactionItem).toBeDefined();
 
       // Feed the portable shim compaction item back into /v1/responses -> expands into plaintext handoff message!
-      const nextTurn = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+      const nextTurn = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: {
           model: 'gpt-compact-shim',
           stream: false,
@@ -261,7 +258,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
           }).map(e => ok(e)),
         },
       }),
-    }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
       body: {
         model: 'gpt-trigger-shim',
         stream: false,
@@ -309,7 +306,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     }, async () => {
-      const accepted = await invokeHttpEntry(compileOpenAIResponsesCompactRoute(), env, {
+      const accepted = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesCompact, env, {
         path: '/v1/responses/compact',
         body: {
           model: 'gpt-compact-collab',
@@ -404,7 +401,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     }, async () => {
-      const compactRes = await invokeHttpEntry(compileOpenAIResponsesCompactRoute(), env, {
+      const compactRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesCompact, env, {
         path: '/v1/responses/compact',
         body: {
           model: 'gpt-compact-unified',
@@ -510,7 +507,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
       },
     }, async () => {
-      const compactRes = await invokeHttpEntry(compileOpenAIResponsesCompactRoute(), env, {
+      const compactRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponsesCompact, env, {
         path: '/v1/responses/compact',
         body: { model: 'gpt-compact-decrypt', input: 'Long history' },
       });
@@ -529,7 +526,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       expect(item).toBeDefined();
       expect(item!.encrypted_content).not.toBe('upstream_opaque_cipher');
 
-      const nextRes = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+      const nextRes = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: {
           model: 'gpt-compact-decrypt',
           stream: false,

@@ -9,10 +9,7 @@ import {
 } from './lib/encode-http.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
-import {
-  createRunOpenAIResponsesHostedToolsStage,
-  type HostedToolSubRequestEntries,
-} from './stages/run-hosted-tools/index.ts';
+import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiResponsesTarget } from './target.ts';
@@ -61,14 +58,14 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
   stampOpenAIResponsesAffinityEgressStage,
 ] as const;
 
-export const createOpenAIResponsesDispatchTail = (subRequests: HostedToolSubRequestEntries) => compose({
+export const openaiResponsesDispatchTail = compose({
   name: 'gateway:openai-responses:dispatch',
   spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
   request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
   stages: [
     shimOpenAIResponsesCompactStage,
-    createRunOpenAIResponsesHostedToolsStage(subRequests),
+    runOpenAIResponsesHostedToolsStage,
     routeOpenAIResponsesTargetStage.to({
       self: openaiResponsesTarget,
       anthropicMessages: anthropicMessagesTarget,

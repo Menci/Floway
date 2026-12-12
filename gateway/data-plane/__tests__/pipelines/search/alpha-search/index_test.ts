@@ -2,11 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
-import { compileHttpRoute } from '../../../../src/pipelines/common/index.ts';
-import {
-  alphaSearchRoute,
-  alphaSearchSubRequestPipeline,
-} from '../../../../src/pipelines/search/alpha-search/index.ts';
+import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -26,7 +22,6 @@ import type {
 } from '@floway-dev/gateway-web-search';
 import type { resolveConfiguredWebSearchBackend } from '@floway-dev/gateway-web-search/testing';
 import {
-  compile,
   createHostScope,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
@@ -160,7 +155,7 @@ const mountAlphaSearchApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  app.post('/alpha/search', c => servePipelineHttp(c, compileHttpRoute(alphaSearchRoute)));
+  app.post('/alpha/search', c => servePipelineHttp(c, getCompiledDataPlane().httpRoutes.alphaSearch));
   return app;
 };
 
@@ -345,7 +340,7 @@ describe('pipelines/search/alpha-search', () => {
       // Sub-request entry runs cleanly with zero model usage rows.
       const subBg: Promise<unknown>[] = [];
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const call = host.run(compile(alphaSearchSubRequestPipeline), {
+      const call = host.run(getCompiledDataPlane().subRequests.alphaSearch, {
         'inbound.http.headers': [],
         payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
       }, env.services.subRequestServices());
@@ -406,7 +401,7 @@ describe('pipelines/search/alpha-search', () => {
       // Sub-request entry preserves optional outbound.http.dialStartedAt as a transport fact.
       const subBg: Promise<unknown>[] = [];
       const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const subCall = subHost.run(compile(alphaSearchSubRequestPipeline), {
+      const subCall = subHost.run(getCompiledDataPlane().subRequests.alphaSearch, {
         'inbound.http.headers': [],
         payload: { id: 'sub-dial', commands: { search_query: [{ q: 'dial timing' }] } },
       }, env.services.subRequestServices());
@@ -421,7 +416,7 @@ describe('pipelines/search/alpha-search', () => {
       // Compiled HTTP entry consumes outbound.http.dialStartedAt at route-search without leaking it.
       const entryBg: Promise<unknown>[] = [];
       const entryHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { entryBg.push(p); } });
-      const entryCall = entryHost.run(compileHttpRoute(alphaSearchRoute).entry, {
+      const entryCall = entryHost.run(getCompiledDataPlane().httpRoutes.alphaSearch.entry, {
         'inbound.http.url': 'http://localhost/alpha/search',
         'inbound.http.method': 'POST',
         'inbound.http.headers': [['content-type', 'application/json']],
@@ -464,7 +459,7 @@ describe('pipelines/search/alpha-search', () => {
     }, async () => {
       const subBg: Promise<unknown>[] = [];
       const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const subCall = subHost.run(compile(alphaSearchSubRequestPipeline), {
+      const subCall = subHost.run(getCompiledDataPlane().subRequests.alphaSearch, {
         'inbound.http.headers': [],
         payload: { id: 'sub-no-dial', commands: { search_query: [{ q: 'no dial' }] } },
       }, env.services.subRequestServices());

@@ -31,6 +31,10 @@ import { createDispatchUpstreamStage } from '../../../src/pipelines/common/stage
 import { createEncodeJsonHttpStage } from '../../../src/pipelines/common/stages/encode-http.ts';
 import { createResolveCandidatesStage } from '../../../src/pipelines/common/stages/resolve-candidates.ts';
 import { runFailoverStage } from '../../../src/pipelines/common/stages/run-failover.ts';
+import {
+  getCompiledDataPlane,
+  resetCompiledDataPlaneForTesting,
+} from '../../../src/pipelines/compiled.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
@@ -61,6 +65,7 @@ import {
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
   UpstreamContractError,
+  upstreamRegistry,
   upstreamSpace,
   type UpstreamModel,
   type ProtocolOpMap,
@@ -1028,5 +1033,35 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
 
     expect(eofCalls).toBe(0);
     expect(panicCalls).toBe(0);
+  });
+
+  it('getCompiledDataPlane compiles all pipelines once, returns the cached singleton, and resets cleanly via resetCompiledDataPlaneForTesting', () => {
+    createTestPipelineEnv();
+    const listSpy = vi.spyOn(upstreamRegistry, 'list');
+    try {
+      const first = getCompiledDataPlane();
+      const firstCompileListCalls = listSpy.mock.calls.length;
+      expect(firstCompileListCalls).toBeGreaterThan(0);
+
+      const second = getCompiledDataPlane();
+      expect(second).toBe(first);
+      expect(second.httpRoutes).toBe(first.httpRoutes);
+      expect(second.subRequests).toBe(first.subRequests);
+      expect(second.openaiResponsesWebSocket).toBe(first.openaiResponsesWebSocket);
+      expect(second.openaiResponsesWebSocketTurn).toBe(first.openaiResponsesWebSocketTurn);
+      expect(listSpy.mock.calls.length).toBe(firstCompileListCalls);
+
+      resetCompiledDataPlaneForTesting();
+      const third = getCompiledDataPlane();
+      expect(third).not.toBe(first);
+      expect(third.httpRoutes).not.toBe(first.httpRoutes);
+      expect(listSpy.mock.calls.length).toBe(firstCompileListCalls * 2);
+
+      const fourth = getCompiledDataPlane();
+      expect(fourth).toBe(third);
+      expect(listSpy.mock.calls.length).toBe(firstCompileListCalls * 2);
+    } finally {
+      listSpy.mockRestore();
+    }
   });
 });

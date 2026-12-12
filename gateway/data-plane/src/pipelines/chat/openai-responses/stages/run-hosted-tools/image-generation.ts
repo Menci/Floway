@@ -13,6 +13,7 @@ import {
   isAbortedOperationStreamError,
   toOwnedBytes,
 } from '../../../../common/index.ts';
+import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
 import {
   createExternalImageFetcher,
@@ -1133,12 +1134,12 @@ const runImageSubRequestWithRetries = async function* (args: {
       if (signal.aborted) return abortedSlotReturn(signal);
 
       const sub = isEdit
-        ? await producerCtx.openSubRequest(producerCtx.subRequests.openaiImagesEdits, {
+        ? await producerCtx.openSubRequest(getCompiledDataPlane().subRequests.openaiImagesEdits, {
             'inbound.http.headers': [],
             modelId: config.model,
             payload: editRequest!,
           })
-        : await producerCtx.openSubRequest(producerCtx.subRequests.openaiImagesGenerations, {
+        : await producerCtx.openSubRequest(getCompiledDataPlane().subRequests.openaiImagesGenerations, {
             'inbound.http.headers': [],
             modelId: config.model,
             payload: generationsPayload!,

@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { compileOpenAIResponsesRoute } from '../../../../../src/pipelines/chat/openai-responses/index.ts';
 import { shimOpenAIResponsesCustomToolStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shim-custom-tool.ts';
 import { gatewaySpace } from '../../../../../src/pipelines/common/index.ts';
+import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
@@ -637,7 +637,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
       return jsonResponse({ results: [{ title: 'Kimi', url: 'https://kimi.ai', content: 'Kimi AI' }] });
     }
     throw new Error(`Unexpected fetch: ${request.url}`);
-  }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+  }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
     body: {
       model: 'kimi-k2.8-preview',
       stream: true,

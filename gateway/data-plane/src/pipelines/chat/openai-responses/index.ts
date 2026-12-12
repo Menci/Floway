@@ -1,5 +1,5 @@
 import {
-  createOpenAIResponsesDispatchTail,
+  openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
@@ -10,17 +10,10 @@ import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.t
 import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-compact-http.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import {
-  compileHostedToolSubRequests,
-  type HostedToolSubRequestEntries,
-} from './stages/run-hosted-tools/index.ts';
-import {
-  compileHttpRoute,
   defineHttpRoute,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  type CompiledGatewayHttpRoute,
-  type GatewayHttpRoute,
 } from '../../common/index.ts';
 import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
 import {
@@ -30,12 +23,7 @@ import {
 import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export { compileHostedToolSubRequests, type HostedToolSubRequestEntries } from './stages/run-hosted-tools/index.ts';
-export { compileOpenAIResponsesWebSocketEntry } from './websocket/index.ts';
-
-export const createOpenAIResponsesRoute = (
-  subRequests: HostedToolSubRequestEntries,
-): GatewayHttpRoute => defineHttpRoute(
+export const openaiResponsesRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-responses',
     spaces: [
@@ -53,19 +41,13 @@ export const createOpenAIResponsesRoute = (
       manageOpenAIResponsesHttpSessionStage,
       ...openaiResponsesRoutingStages(),
       serializeOpenAIResponsesStreamItemsStage,
-      createOpenAIResponsesDispatchTail(subRequests),
+      openaiResponsesDispatchTail,
     ],
   }),
   renderOpenAIHostError,
 );
 
-export const compileOpenAIResponsesRoute = (
-  subRequests: HostedToolSubRequestEntries = compileHostedToolSubRequests(),
-): CompiledGatewayHttpRoute => compileHttpRoute(createOpenAIResponsesRoute(subRequests));
-
-export const createOpenAIResponsesCompactRoute = (
-  subRequests: HostedToolSubRequestEntries,
-): GatewayHttpRoute => defineHttpRoute(
+export const openaiResponsesCompactRoute = defineHttpRoute(
   compose({
     name: 'gateway:openai-responses-compact',
     spaces: [
@@ -80,12 +62,8 @@ export const createOpenAIResponsesCompactRoute = (
       encodeOpenAIResponsesCompactHttpStage,
       manageOpenAIResponsesHttpSessionStage,
       ...openaiResponsesRoutingStages('gateway:openai-responses-compact'),
-      createOpenAIResponsesDispatchTail(subRequests),
+      openaiResponsesDispatchTail,
     ],
   }),
   renderOpenAIHostError,
 );
-
-export const compileOpenAIResponsesCompactRoute = (
-  subRequests: HostedToolSubRequestEntries = compileHostedToolSubRequests(),
-): CompiledGatewayHttpRoute => compileHttpRoute(createOpenAIResponsesCompactRoute(subRequests));
