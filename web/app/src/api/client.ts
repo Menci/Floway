@@ -5,7 +5,7 @@ import {
   getSessionToken,
   invalidateSession,
 } from '../auth/session';
-import type { ControlPlaneAppType as AppType } from '@floway-dev/gateway-control-plane/app-type';
+import type { ControlPlaneAppType as AppType } from '@floway-dev/gateway/app-type';
 import { errorMessage, errorMessageFromPayload } from '@floway-dev/web-lib';
 
 export interface GlobalError<TRaw = unknown> {

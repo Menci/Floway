@@ -42,7 +42,7 @@ import {
   type ModelKind,
   type ModelPrefixConfig,
 } from '@floway-dev/protocols/common';
-import { normalizeOptionOverrides, publicModelId, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { normalizeOptionOverrides, publicModelId, UpstreamGoneError, upstreamRequiresNetworkForModels, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 // Losing once is ordinary on a row this contended, losing four times in a row
 // is not — and the attempts run back-to-back with no delay, so they observe
@@ -508,33 +508,42 @@ export class SqlUpstreamRepo implements UpstreamRepo {
     const staleBefore = nowMs - AUTOMATIC_REFRESH_INTERVAL_MS;
     const { results } = await this.db
       .prepare(
-        `SELECT id, version
+        `SELECT id, version, kind, config_json, models_cache_revision, models_cache_fetched_at
          FROM upstreams
          WHERE enabled = 1
-           AND (
-             models_cache_revision IS NOT ?
-             OR models_cache_fetched_at IS NULL
-             OR (
-               kind NOT IN ('azure', 'vertex')
-               AND NOT (kind = 'custom' AND coalesce(json_extract(config_json, '$.modelsFetch.enabled'), 1) = 0)
-               AND models_cache_fetched_at <= ?
-             )
-           )
            AND (
              models_cache_failure_count = 0
              OR models_cache_error_at + ${BACKOFF_DELAY_SQL} <= ?
            )
          ORDER BY sort_order, created_at, id`,
       )
-      .bind(revision, staleBefore, nowMs)
+      .bind(nowMs)
       .all<{
       id: string;
       version: number;
+      kind: string;
+      config_json: string;
+      models_cache_revision: number | null;
+      models_cache_fetched_at: number | null;
     }>();
-    return results.map(row => ({
-      id: row.id,
-      version: row.version,
-    }));
+    const due: DueModelsRefreshCandidate[] = [];
+    for (const row of results) {
+      const isDue = row.models_cache_revision !== revision
+        || row.models_cache_fetched_at === null
+        || (
+          row.models_cache_fetched_at <= staleBefore
+          && upstreamRequiresNetworkForModels({
+            kind: parseUpstreamKind(row.id, row.kind),
+            config: decodeUpstreamConfig(row.config_json, row.id),
+          })
+        );
+      if (!isDue) continue;
+      due.push({
+        id: row.id,
+        version: row.version,
+      });
+    }
+    return due;
   }
 
   async reorder(

@@ -32,6 +32,7 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
 const stubRegistration = (kind: UpstreamRegistration['kind']): UpstreamRegistration => ({
   kind,
   defaultOptions: EMPTY_OPTION_DEFAULTS,
+  catalogMode: 'remote',
   pipelines: {},
   getModels: async () => [],
 });

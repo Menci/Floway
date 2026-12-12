@@ -1,6 +1,6 @@
 import { test, vi } from 'vitest';
 
-import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
@@ -25,8 +25,8 @@ test('GET /api/keys never exposes the server secret', async () => {
 
 test('PATCH /api/keys/:id stores existing upstreams even when the user ACL currently excludes one', async () => {
   const { repo, apiKey } = await setupAppTest();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_a', name: 'A' }));
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_b', name: 'B' }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'up_a', name: 'A' }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'up_b', name: 'B' }));
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: apiKey.userId });
   await repo.accessRecords.save({
     principal: { kind: 'user', id: apiKey.userId },
@@ -42,7 +42,7 @@ test('PATCH /api/keys/:id stores existing upstreams even when the user ACL curre
 
 test('PATCH /api/keys/:id keeps a stored deleted-upstream id but hides it from the response', async () => {
   const { repo, apiKey } = await setupAppTest();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_x', name: 'X' }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'up_x', name: 'X' }));
   // Stale id surviving from a prior write; only touched by writes that target upstream_ids.
   await repo.apiKeys.save({ ...apiKey, upstreamIds: ['up_x', 'up_gone'] });
 
@@ -68,7 +68,7 @@ test('PATCH /api/keys/:id is owner-only — admins are not privileged on other u
 
 test('POST /api/keys creates a key under the actor with optional upstream_ids', async () => {
   const { repo, apiKey } = await setupAppTest();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_x', name: 'X' }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'up_x', name: 'X' }));
 
   const response = await requestApp('/api/keys', {
     method: 'POST',

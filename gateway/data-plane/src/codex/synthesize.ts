@@ -5,8 +5,7 @@
 import type { CatalogModel, CodexCatalogCapabilities, CodexReasoningLevel, CodexServiceTier } from './catalog.ts';
 import { synthesizedBaseInstructions } from './synthesized-base-instructions.ts';
 import type { InternalModel } from '@floway-dev/gateway-catalog';
-import type { UpstreamModel } from '@floway-dev/upstream';
-import type { ChatGPTCodexModelMetadata } from '@floway-dev/upstream-chatgpt';
+import type { CodexModelMetadata, UpstreamModel } from '@floway-dev/upstream';
 
 // Keep the established 128K compaction policy for synthesized models whose
 // provider has no published limit. Operators can replace it with a model limit.
@@ -105,7 +104,7 @@ export const synthesizeCatalogEntry = (
   capabilities: CodexCatalogCapabilities = {},
   catalogServiceTiers: ReadonlyMap<string, CodexServiceTier> = EMPTY_SERVICE_TIERS,
   { metadata: codexMetadata, serviceTiers, chatUpstreamModels }: {
-    metadata?: ChatGPTCodexModelMetadata | undefined;
+    metadata?: CodexModelMetadata | undefined;
     serviceTiers?: CodexServiceTier[] | undefined;
     chatUpstreamModels?: readonly UpstreamModel[] | undefined;
   } = {},

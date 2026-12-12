@@ -19,7 +19,7 @@ import {
   type UpstreamRegistration,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
-import { STUB_UPSTREAM_OPTIONS } from '@floway-dev/upstream/testing';
+import { installMockUpstreamRegistrations, STUB_UPSTREAM_OPTIONS } from '@floway-dev/upstream/testing';
 
 export const TEST_SERVER_SECRET = 'ab'.repeat(32);
 
@@ -102,6 +102,7 @@ export const createTestPipelineEnv = (options: {
   readonly runtimeLocation?: string;
   readonly repo?: InMemoryRepo;
 } = {}): TestPipelineEnv => {
+  installMockUpstreamRegistrations();
   const repo = options.repo ?? new InMemoryRepo();
   const dumpStubs = installDumpStubs(() => {}, () => {});
   const bindings: GatewayRuntimeBindings = {
@@ -128,6 +129,7 @@ export const makeTestUpstreamRegistration = (
 ): UpstreamRegistration => ({
   kind,
   defaultOptions: STUB_UPSTREAM_OPTIONS,
+  catalogMode: 'remote',
   pipelines,
   getModels: async () => [],
 });

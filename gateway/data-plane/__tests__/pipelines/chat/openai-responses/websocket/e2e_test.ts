@@ -4,10 +4,9 @@ import { expect, onTestFinished, test, vi } from 'vitest';
 import { hashOpenAIResponsesItem } from '../../../../../src/pipelines/chat/openai-responses/lib/items.ts';
 import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../src/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/pipelines/common/index.ts';
-import { app, buildChatGPTUpstreamRecord, chatgptModels, copilotModels, setupAppTest, sseResponse, sseOpenAIResponsesResponse, warmModelsForTest } from '../../../../test-utils/app.ts';
+import { app, buildMockUpstreamRecord, mockModelsResponse, setupAppTest, sseResponse, sseOpenAIResponsesResponse, warmModelsForTest } from '../../../../test-utils/app.ts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
-import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { initBackgroundSchedulerResolver } from '@floway-dev/gateway-runtime';
 import { FakeTime, trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { installWorkerWebSocketRuntime, type TestWorkerWebSocket } from '@floway-dev/gateway-runtime/testing';
@@ -134,12 +133,8 @@ const withSuccessfulOpenAIResponsesUpstream = async <T>(run: () => Promise<T>): 
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         return sseOpenAIResponsesResponse({
@@ -161,12 +156,8 @@ test('OpenAI Responses WebSocket forwards stream events, echoes event_id, and en
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         return sseOpenAIResponsesResponse({
@@ -258,12 +249,8 @@ test('OpenAI Responses WebSocket reports a failed turn when an output item canno
     await withMockedFetch(
       async request => {
         const url = new URL(request.url);
-        if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-        if (url.pathname === '/copilot_internal/v2/token') {
-          return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-        }
         if (url.pathname === '/models') {
-          return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+          return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
         }
         if (url.pathname === '/responses') {
           return sseOpenAIResponsesResponse({
@@ -367,12 +354,8 @@ test('OpenAI Responses WebSocket keep-alive waits for the first event and takes 
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         return new Response(new ReadableStream<Uint8Array>({
@@ -477,12 +460,8 @@ test('OpenAI Responses WebSocket interrupts an active turn and continues from it
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         upstreamBodies.push(JSON.parse(await request.clone().text()) as Record<string, unknown>);
@@ -705,12 +684,8 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         upstreamBodies.push(JSON.parse(await request.text()));
@@ -751,7 +726,6 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
         message.type === 'response.output_item.done'
         && (message as { item?: { type?: unknown } }).item?.type === 'message') as { item?: { id?: string } } | undefined;
       assertExists(firstOutput?.item?.id);
-      assert(firstOutput.item.id !== 'assistant_ws_store_false_1', 'expected Copilot to replace the raw message id');
       assertEquals(await repo.openaiResponsesItems.lookupMany(apiKey.id, [firstOutput.item.id], 0), []);
       assertEquals(
         await repo.openaiResponsesItems.lookupManyByItemHash(apiKey.id, [await hashOpenAIResponsesItem({ type: 'message', role: 'user', content: 'first question' })], 0),
@@ -816,12 +790,8 @@ test('OpenAI Responses WebSocket answers a Codex generate:false prewarm locally 
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         upstreamBodies.push(JSON.parse(await request.text()) as Record<string, unknown>);
@@ -900,12 +870,8 @@ test.each([
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         return new Response(JSON.stringify({ error }), {
@@ -948,12 +914,8 @@ test('OpenAI Responses WebSocket evicts a continuation that failed through a str
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         responseCalls += 1;
@@ -1057,12 +1019,8 @@ test.each([
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         responseCalls += 1;
@@ -1104,7 +1062,11 @@ test.each([
 });
 
 test('OpenAI Responses WebSocket makes a done reasoning item reusable from a fresh connection before terminal', async () => {
-  const { apiKey } = await setupAppTest();
+  const { apiKey } = await setupAppTest({
+    upstream: buildMockUpstreamRecord({
+      optionOverrides: { openaiResponsesStore: 'force-false' },
+    }),
+  });
   const encoder = new TextEncoder();
   const originalReasoning = {
     type: 'reasoning' as const,
@@ -1124,12 +1086,8 @@ test('OpenAI Responses WebSocket makes a done reasoning item reusable from a fre
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         const body = JSON.parse(await request.text()) as { store?: unknown; input?: unknown };
@@ -1177,7 +1135,6 @@ test('OpenAI Responses WebSocket makes a done reasoning item reusable from a fre
         const messages = await firstItemDone;
         const done = messages.find(message => message.type === 'response.output_item.done') as { item?: typeof originalReasoning } | undefined;
         assertExists(done?.item);
-        assert(done.item.id !== originalReasoning.id, 'expected Copilot to replace the carried reasoning id');
         assert(done.item.encrypted_content !== originalReasoning.encrypted_content);
         firstClient.close();
 
@@ -1223,12 +1180,8 @@ test('OpenAI Responses WebSocket holds the session lifetime open until a turn th
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         return new Response(new ReadableStream<Uint8Array>({
@@ -1285,10 +1238,11 @@ test('OpenAI Responses WebSocket holds the session lifetime open until a turn th
 });
 
 test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata blob that turn carried', async () => {
-  const { apiKey, repo } = await setupAppTest();
-  await saveUpstreamForTest(repo.upstreams, buildChatGPTUpstreamRecord({
-    optionOverrides: { openaiResponsesCompaction: 'native' },
-  }));
+  const { apiKey } = await setupAppTest({
+    upstream: buildMockUpstreamRecord({
+      optionOverrides: { openaiResponsesCompaction: 'native' },
+    }),
+  });
   const upstreamBodies: Record<string, unknown>[] = [];
 
   // The handshake carries the connection's first turn, exactly as the Codex
@@ -1306,13 +1260,8 @@ test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata bl
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
-      if (url.pathname === '/models') return jsonResponse(copilotModels([]));
-      if (url.pathname === '/backend-api/codex/models') return jsonResponse(chatgptModels([{ slug: 'gpt-5.4' }]));
-      if (url.pathname === '/backend-api/codex/responses') {
+      if (url.pathname === '/models') return jsonResponse(mockModelsResponse([{ id: 'gpt-5.4', endpoints: { openaiResponses: {} } }]));
+      if (url.pathname === '/responses') {
         upstreamBodies.push(JSON.parse(await request.text()) as Record<string, unknown>);
         const turn = upstreamBodies.length;
         return sseOpenAIResponsesResponse({

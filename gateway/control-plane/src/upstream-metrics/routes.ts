@@ -1,8 +1,7 @@
 import { checkMany } from '../access-control/check.ts';
-import type { CtxWithQuery } from '../middleware/zod-validator.ts';
 import type { upstreamMetricsQuery } from '../schemas.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { userFromContext } from '@floway-dev/gateway-runtime';
+import { type CtxWithQuery, userFromContext } from '@floway-dev/gateway-runtime';
 
 export const upstreamMetrics = async (c: CtxWithQuery<typeof upstreamMetricsQuery>) => {
   const { upstream_id, start, end, step } = c.req.valid('query');

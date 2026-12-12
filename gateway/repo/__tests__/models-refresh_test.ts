@@ -1,14 +1,14 @@
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
 import { InMemoryRepo } from './memory.ts';
 import { createSqliteTestDb } from './test-sqlite.ts';
 import { saveUpstreamForTest } from './upstreams.ts';
-import { MODEL_CATALOG_REVISION } from '../src/models-cache-contract.ts';
+import { AUTOMATIC_REFRESH_INTERVAL_MS, MODEL_CATALOG_REVISION } from '../src/models-cache-contract.ts';
 import { modelsRefreshRetryAt } from '../src/models-refresh-backoff.ts';
 import { SqlRepo } from '../src/sql.ts';
 import type { Repo } from '../src/types.ts';
 import type { UpstreamRecord } from '@floway-dev/upstream';
-import { stubUpstreamModel } from '@floway-dev/upstream/testing';
+import { installMockUpstreamRegistrations, stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const record: UpstreamRecord = {
   id: 'up_refresh',
@@ -34,6 +34,10 @@ const factories: [string, () => Promise<Repo>][] = [
 ];
 
 describe.each(factories)('%s models refresh persistence', (_name, createRepo) => {
+  beforeEach(() => {
+    installMockUpstreamRegistrations();
+  });
+
   test('derives exponential retry times from the persisted failure count and filters due list', async () => {
     const repo = (await createRepo()).upstreams;
     await saveUpstreamForTest(repo, record);
@@ -155,5 +159,34 @@ describe.each(factories)('%s models refresh persistence', (_name, createRepo) =>
       manualModels: [{ upstreamModelId: 'stale', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
     })).resolves.toBeNull();
     expect((await fullRepo.upstreamModels.listManualModels(record.id)).map(m => m.upstreamModelId)).toEqual(['winner']);
+  });
+
+  test('stale refresh due check delegates network requirement to upstream registry', async () => {
+    const repo = (await createRepo()).upstreams;
+    const fetchedAt = 1_800_000_000_000;
+    const staleNow = fetchedAt + AUTOMATIC_REFRESH_INTERVAL_MS;
+    const cases: UpstreamRecord[] = [
+      { ...record, id: 'up_remote', kind: 'copilot', sortOrder: 0, config: { baseUrl: 'https://mock.example.com' } },
+      { ...record, id: 'up_hybrid_on', kind: 'custom', sortOrder: 1, config: { baseUrl: 'https://mock.example.com', modelsFetch: { enabled: true } } },
+      { ...record, id: 'up_hybrid_off', kind: 'custom', sortOrder: 2, config: { baseUrl: 'https://mock.example.com', modelsFetch: { enabled: false } } },
+      { ...record, id: 'up_manual', kind: 'azure', sortOrder: 3, config: { baseUrl: 'https://mock.example.com' } },
+    ];
+    for (const item of cases) {
+      await saveUpstreamForTest(repo, item);
+      const stored = (await repo.getById(item.id))!;
+      await repo.publishModelsRefresh({
+        id: item.id,
+        version: stored.version,
+        revision: MODEL_CATALOG_REVISION,
+        fetchedAt,
+        models: [],
+      });
+    }
+
+    expect(await repo.listDueModelsRefresh(MODEL_CATALOG_REVISION, staleNow - 1)).toEqual([]);
+    expect((await repo.listDueModelsRefresh(MODEL_CATALOG_REVISION, staleNow)).map(c => c.id)).toEqual([
+      'up_remote',
+      'up_hybrid_on',
+    ]);
   });
 });

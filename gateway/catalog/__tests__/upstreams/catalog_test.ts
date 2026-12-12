@@ -6,7 +6,7 @@ import { sortByModelId } from '../../src/upstreams/catalog.ts';
 import { enumerateModelCandidates as enumerateModelCandidatesRaw } from '../../src/upstreams/resolution.ts';
 import { warmModelsForTest } from '../warm-models.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { buildCustomUpstreamRecord, copilotModels, setupAppTest, testAdminUser } from '@floway-dev/gateway-runtime/testing';
+import { buildMockUpstreamRecord, mockModelsResponse, setupAppTest, testAdminUser } from '@floway-dev/gateway-runtime/testing';
 import { assertEquals, jsonResponse, withMockedFetch as withMockedFetchRaw } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
 
@@ -46,50 +46,49 @@ test('sortByModelId orders isolated single digits descending element by element'
 });
 
 test('catalog assembly returns the merged catalog plus the per-id upstream index', async () => {
-  const { repo } = await setupAppTest();
+  const { repo } = await setupAppTest({ upstream: null });
 
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord());
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_disabled', enabled: false, usageRefreshIntervalMinutes: 0, sortOrder: 50 }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'up_remote',
+    kind: 'copilot',
+    name: 'Remote Upstream',
+    sortOrder: 1,
+    config: { baseUrl: 'https://remote.example.com', apiKey: 'sk-remote' },
+  }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'up_hybrid',
+    kind: 'custom',
+    name: 'Hybrid Upstream',
+    sortOrder: 2,
+    config: { baseUrl: 'https://hybrid.example.com', apiKey: 'sk-hybrid' },
+  }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'up_disabled',
+    enabled: false,
+    sortOrder: 50,
+  }));
 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-
-      if (url.hostname === 'update.code.visualstudio.com') {
-        return jsonResponse(['1.110.1']);
+      if (url.hostname === 'remote.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([
+          {
+            id: 'shared-model',
+            display_name: 'Shared Model',
+            endpoints: { anthropicMessages: {} },
+          },
+        ]));
       }
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
+      if (url.hostname === 'hybrid.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([
+          {
+            id: 'shared-model',
+            endpoints: { openaiChatCompletions: {} },
+            chat: { image_detail_original: true },
+          },
+        ]));
       }
-      if (url.hostname === 'api.individual.githubcopilot.com' && url.pathname === '/models') {
-        return jsonResponse(
-          copilotModels([
-            {
-              id: 'shared-model',
-              display_name: 'Shared Model',
-              supported_endpoints: ['/v1/messages'],
-            },
-          ]),
-        );
-      }
-      if (url.hostname === 'custom.example.com' && url.pathname === '/v1/models') {
-        return jsonResponse({
-          object: 'list',
-          data: [
-            {
-              id: 'shared-model',
-              supported_endpoints: ['/chat/completions'],
-              chat: { image_detail_original: true },
-            },
-          ],
-        });
-      }
-
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
@@ -105,21 +104,21 @@ test('catalog assembly returns the merged catalog plus the per-id upstream index
       assertEquals(model?.opaqueBlobCompatibilityScope, { bindToUpstream: true });
       assertEquals(model && toPublicModel(model).opaqueBlobCompatibilityScope, { bindToUpstream: true });
       // The reverse index lists every upstream that surfaced this id, in
-      // enumeration order — copilot first, then custom.
-      assertEquals(upstreamsByPublicId.get('shared-model')?.map(p => p.id), ['up_copilot', 'up_custom']);
+      // enumeration order.
+      assertEquals(upstreamsByPublicId.get('shared-model')?.map(p => p.id), ['up_remote', 'up_hybrid']);
       // Every contributing upstream keeps its own emitted `UpstreamModel`
       // verbatim under `entry.contributions` — merge unions the outer
       // `endpoints` without rewriting per-upstream capabilities.
       const byUpstream = new Map(entry?.contributions.map(c => [c.upstream.id, c.model]) ?? []);
-      assertEquals([...byUpstream.keys()].sort(), ['up_copilot', 'up_custom']);
-      assertEquals(byUpstream.get('up_copilot')?.endpoints, { anthropicMessages: {} });
-      assertEquals(byUpstream.get('up_custom')?.endpoints, { openaiChatCompletions: {} });
-      assertEquals(byUpstream.get('up_copilot')?.chat?.image_detail_original, undefined);
-      assertEquals(byUpstream.get('up_custom')?.chat?.image_detail_original, true);
+      assertEquals([...byUpstream.keys()].sort(), ['up_hybrid', 'up_remote']);
+      assertEquals(byUpstream.get('up_remote')?.endpoints, { anthropicMessages: {} });
+      assertEquals(byUpstream.get('up_hybrid')?.endpoints, { openaiChatCompletions: {} });
+      assertEquals(byUpstream.get('up_remote')?.chat?.image_detail_original, undefined);
+      assertEquals(byUpstream.get('up_hybrid')?.chat?.image_detail_original, true);
 
       const resolved = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'shared-model', kind: 'chat' });
-      assertEquals(resolved.candidates.map(m => m.upstream.id), ['up_copilot', 'up_custom']);
-      // Each match carries its own per-provider endpoints — no merge.
+      assertEquals(resolved.candidates.map(m => m.upstream.id), ['up_remote', 'up_hybrid']);
+      // Each match carries its own per-upstream endpoints — no merge.
       assertEquals(resolved.candidates[0]?.model.endpoints, { anthropicMessages: {} });
       assertEquals(resolved.candidates[1]?.model.endpoints, { openaiChatCompletions: {} });
     },
@@ -127,35 +126,23 @@ test('catalog assembly returns the merged catalog plus the per-id upstream index
 });
 
 test('disabledPublicModelIds hides models from the catalog and routing, per upstream', async () => {
-  const { repo } = await setupAppTest();
-  await repo.upstreams.deleteAll();
+  const { repo } = await setupAppTest({ upstream: null });
 
-  const azureUpstream = (over: { id: string; sortOrder: number; disabledPublicModelIds: string[] }) => ({
-    id: over.id,
-    kind: 'azure' as const,
-    name: over.id,
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
-    sortOrder: over.sortOrder,
-    createdAt: '2026-05-21T00:00:00.000Z',
-    updatedAt: '2026-05-21T00:00:00.000Z',
-    config: {
-      endpoint: 'https://example.openai.azure.com',
-      apiKey: 'az-key',
-    },
-    state: null,
-    optionOverrides: {},
-    disabledPublicModelIds: over.disabledPublicModelIds,
-    proxyFallbackList: [],
-    modelPrefix: null,
-    hue: 210,
-  });
+  const localManualUpstream = (over: { id: string; sortOrder: number; disabledPublicModelIds: string[] }) =>
+    buildMockUpstreamRecord({
+      id: over.id,
+      kind: 'azure',
+      name: over.id,
+      sortOrder: over.sortOrder,
+      disabledPublicModelIds: over.disabledPublicModelIds,
+      proxyFallbackList: [],
+    });
   const toManual = (models: { upstreamModelId: string; publicModelId?: string }[]): UpstreamModelConfig[] =>
     models.map(m => ({ ...m, kind: 'chat', endpoints: { openaiChatCompletions: {} } }));
 
   // up_a disables a solo model and a shared one (by public id, including a
   // publicModelId override); up_b still serves the shared id, enabled.
-  await saveUpstreamForTest(repo.upstreams, azureUpstream({
+  await saveUpstreamForTest(repo.upstreams, localManualUpstream({
     id: 'up_a',
     sortOrder: 1,
     disabledPublicModelIds: ['gpt-solo', 'gpt-shared', 'gpt-override'],
@@ -167,7 +154,7 @@ test('disabledPublicModelIds hides models from the catalog and routing, per upst
       { upstreamModelId: 'dep-x', publicModelId: 'gpt-override' },
     ]),
   });
-  await saveUpstreamForTest(repo.upstreams, azureUpstream({
+  await saveUpstreamForTest(repo.upstreams, localManualUpstream({
     id: 'up_b',
     sortOrder: 2,
     disabledPublicModelIds: [],
@@ -194,20 +181,19 @@ test('disabledPublicModelIds hides models from the catalog and routing, per upst
 
 describe('catalog listing under modelPrefix', () => {
   test('listed=[prefixed] lists only the prefixed surface and routes the prefixed request to the upstream', async () => {
-    const { repo } = await setupAppTest();
-    await repo.upstreams.deleteAll();
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    const { repo } = await setupAppTest({ upstream: null });
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
       id: 'up_prefixed',
       sortOrder: 1,
-      config: { baseUrl: 'https://prefixed.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+      config: { baseUrl: 'https://prefixed.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} } },
       modelPrefix: { prefix: 'or/', addressable: ['prefixed'], listed: ['prefixed'] },
     }));
 
     await withMockedFetch(
       request => {
         const url = new URL(request.url);
-        if (url.hostname === 'prefixed.example.com' && url.pathname === '/v1/models') {
-          return jsonResponse({ object: 'list', data: [{ id: 'gpt-4o', supported_endpoints: ['/chat/completions'] }] });
+        if (url.hostname === 'prefixed.example.com' && url.pathname === '/models') {
+          return jsonResponse(mockModelsResponse([{ id: 'gpt-4o', endpoints: { openaiChatCompletions: {} } }]));
         }
         throw new Error(`Unhandled fetch ${request.url}`);
       },
@@ -217,7 +203,7 @@ describe('catalog listing under modelPrefix', () => {
         // Prefixed surface gets a synthesized display_name prepending the
         // upstream's display name so the dashboard tells the operator at a
         // glance which upstream a prefixed entry came from.
-        assertEquals(catalog[0]?.display_name, 'Custom Provider: gpt-4o');
+        assertEquals(catalog[0]?.display_name, 'Mock Upstream: gpt-4o');
 
         // Regression: with `listed: ['prefixed']` the catalog walk emits only
         // the prefixed surface, so a byId-based routing lookup against the
@@ -236,25 +222,19 @@ describe('catalog listing under modelPrefix', () => {
   });
 
   test('addressable=[unprefixed, prefixed] + listed=[prefixed] routes both surface forms', async () => {
-    // The upstream is bare-id-addressable but only the prefixed form appears
-    // in /v1/models. Routing must still resolve a bare-id request via the
-    // upstream's own catalog (addressable=['unprefixed', 'prefixed'] keeps it
-    // in the candidate set), and a prefixed request via the prefix-strip +
-    // per-provider catalog lookup.
-    const { repo } = await setupAppTest();
-    await repo.upstreams.deleteAll();
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    const { repo } = await setupAppTest({ upstream: null });
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
       id: 'up_dual_addressable',
       sortOrder: 1,
-      config: { baseUrl: 'https://dual.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+      config: { baseUrl: 'https://dual.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} } },
       modelPrefix: { prefix: 'or/', addressable: ['unprefixed', 'prefixed'], listed: ['prefixed'] },
     }));
 
     await withMockedFetch(
       request => {
         const url = new URL(request.url);
-        if (url.hostname === 'dual.example.com' && url.pathname === '/v1/models') {
-          return jsonResponse({ object: 'list', data: [{ id: 'gpt-4o', supported_endpoints: ['/chat/completions'] }] });
+        if (url.hostname === 'dual.example.com' && url.pathname === '/models') {
+          return jsonResponse(mockModelsResponse([{ id: 'gpt-4o', endpoints: { openaiChatCompletions: {} } }]));
         }
         throw new Error(`Unhandled fetch ${request.url}`);
       },
@@ -285,37 +265,36 @@ describe('catalog listing under modelPrefix', () => {
   // an earlier iteration of the resolver returned only the first match and
   // would have shadowed two of them.
   test('three upstreams advertising the same public id via different paths all enumerate as matches', async () => {
-    const { repo } = await setupAppTest();
-    await repo.upstreams.deleteAll();
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    const { repo } = await setupAppTest({ upstream: null });
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
       id: 'up_short_prefix',
       sortOrder: 1,
-      config: { baseUrl: 'https://short.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+      config: { baseUrl: 'https://short.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} } },
       modelPrefix: { prefix: 'aa/', addressable: ['prefixed'], listed: ['prefixed'] },
     }));
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
       id: 'up_long_prefix',
       sortOrder: 2,
-      config: { baseUrl: 'https://long.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+      config: { baseUrl: 'https://long.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} } },
       modelPrefix: { prefix: 'aa/bb/', addressable: ['prefixed'], listed: ['prefixed'] },
     }));
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
       id: 'up_bare',
       sortOrder: 3,
-      config: { baseUrl: 'https://bare.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+      config: { baseUrl: 'https://bare.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} } },
     }));
 
     await withMockedFetch(
       request => {
         const url = new URL(request.url);
-        if (url.hostname === 'short.example.com' && url.pathname === '/v1/models') {
-          return jsonResponse({ object: 'list', data: [{ id: 'bb/gpt-5', supported_endpoints: ['/chat/completions'] }] });
+        if (url.hostname === 'short.example.com' && url.pathname === '/models') {
+          return jsonResponse(mockModelsResponse([{ id: 'bb/gpt-5', endpoints: { openaiChatCompletions: {} } }]));
         }
-        if (url.hostname === 'long.example.com' && url.pathname === '/v1/models') {
-          return jsonResponse({ object: 'list', data: [{ id: 'gpt-5', supported_endpoints: ['/chat/completions'] }] });
+        if (url.hostname === 'long.example.com' && url.pathname === '/models') {
+          return jsonResponse(mockModelsResponse([{ id: 'gpt-5', endpoints: { openaiChatCompletions: {} } }]));
         }
-        if (url.hostname === 'bare.example.com' && url.pathname === '/v1/models') {
-          return jsonResponse({ object: 'list', data: [{ id: 'aa/bb/gpt-5', supported_endpoints: ['/chat/completions'] }] });
+        if (url.hostname === 'bare.example.com' && url.pathname === '/models') {
+          return jsonResponse(mockModelsResponse([{ id: 'aa/bb/gpt-5', endpoints: { openaiChatCompletions: {} } }]));
         }
         throw new Error(`Unhandled fetch ${request.url}`);
       },

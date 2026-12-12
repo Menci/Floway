@@ -1,7 +1,4 @@
-import { chatgptUpstreamRegistration } from './registration.ts';
-import { upstreamRegistry } from '@floway-dev/upstream';
-
-upstreamRegistry.register(chatgptUpstreamRegistration);
+export { chatgptUpstreamRegistration } from './registration.ts';
 
 export {
   ChatGPTAccessOnlyCredentialError,
@@ -25,10 +22,6 @@ export {
   type ChatGPTAccountIdentity,
   type ChatGPTUpstreamConfig,
 } from './config.ts';
-export {
-  chatgptCodexModelMetadata,
-  type ChatGPTCodexModelMetadata,
-} from './models.ts';
 export { pricingForChatGPTPublicModelId } from './pricing.ts';
 export {
   clearChatGPTQuota,

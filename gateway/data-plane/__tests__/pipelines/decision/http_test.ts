@@ -1,13 +1,12 @@
 import { expect, test } from 'vitest';
 
-import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
+import { buildMockUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { modelPricing, tokenPricingEntry, type DecisionTarget, type ModelPricing } from '@floway-dev/protocols/common';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
 const saveDecisionUpstream = async (
   repo: Repo,
@@ -15,16 +14,14 @@ const saveDecisionUpstream = async (
   pricing?: ModelPricing,
 ): Promise<void> => {
   await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_decision',
     name: 'Decision Provider',
     config: {
       baseUrl: 'https://decision.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-decision',
       endpoints: {},
-      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      modelsFetch: { enabled: false },
     },
   }), {
     manualModels: [{
@@ -420,16 +417,15 @@ test('/v1/decisions rejects System One-incompatible requests without dispatch an
   );
   assertEquals(fetchCalls, 0);
 
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_decision_openai',
     name: 'OpenAI Decision Provider',
     sortOrder: 2,
     config: {
       baseUrl: 'https://openai-decision.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-oai-decision',
       endpoints: {},
-      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      modelsFetch: { enabled: false },
     },
   }), {
     manualModels: [{

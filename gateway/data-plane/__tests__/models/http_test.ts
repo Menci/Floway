@@ -1,24 +1,23 @@
 import { test } from 'vitest';
 
 import type { OmpModel } from '../../src/models/omp-catalog.ts';
-import { buildCustomUpstreamRecord, copilotModels, requestAppWithWarmModels, setupAppTest } from '../test-utils/app.ts';
+import { buildMockUpstreamRecord, mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { ModelKind } from '@floway-dev/protocols/common';
 import { jsonResponse, withMockedFetch, assertEquals } from '@floway-dev/test-utils';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
-test('/v1/models returns merged model list from Copilot and custom upstreams', async () => {
+test('/v1/models returns merged model list from multiple upstreams', async () => {
   const { repo, apiKey } = await setupAppTest();
 
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_oai',
     name: 'Test OpenAI',
     sortOrder: 100,
     config: {
       baseUrl: 'https://oai.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-test',
       endpoints: { openaiChatCompletions: {} },
+      modelsFetch: { enabled: true },
     },
   }));
 
@@ -26,33 +25,19 @@ test('/v1/models returns merged model list from Copilot and custom upstreams', a
     request => {
       const url = new URL(request.url);
 
-      if (url.hostname === 'update.code.visualstudio.com') {
-        return jsonResponse(['1.110.1']);
-      }
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
-      }
-      if (url.pathname === '/models' && url.hostname === 'api.individual.githubcopilot.com') {
+      if (url.pathname === '/models' && url.hostname === 'mock-upstream.example.com') {
         return jsonResponse(
-          copilotModels([
+          mockModelsResponse([
             {
               id: 'claude-sonnet-4',
               display_name: 'Claude Sonnet 4',
-              supported_endpoints: ['/v1/messages'],
+              endpoints: { anthropicMessages: {} },
             },
           ]),
         );
       }
-      if (url.pathname === '/v1/models' && url.hostname === 'oai.example.com') {
-        return jsonResponse({
-          object: 'list',
-          data: [{ id: 'gpt-4o' }, { id: 'gpt-4o-mini' }],
-        });
+      if (url.pathname === '/models' && url.hostname === 'oai.example.com') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-4o' }, { id: 'gpt-4o-mini' }]));
       }
 
       throw new Error(`Unhandled fetch ${request.url}`);
@@ -100,18 +85,16 @@ test('/v1/models returns merged model list from Copilot and custom upstreams', a
 });
 
 test('/v1/models secret-free listing survives a failing upstream catalog', async () => {
-  const { repo, apiKey } = await setupAppTest();
-  await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  const { repo, apiKey } = await setupAppTest({ upstream: null });
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_http_secret_provider',
     name: 'HTTP Secret Provider',
     sortOrder: 100,
     config: {
       baseUrl: 'https://http-secret.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-secret',
       endpoints: { openaiChatCompletions: {} },
+      modelsFetch: { enabled: true },
     },
   }));
 
@@ -132,15 +115,15 @@ test('/v1/models secret-free listing survives a failing upstream catalog', async
 test('/v1/models appends visible aliases with their aliasedFrom block and folds alias-id collisions onto the alias entry', async () => {
   const { repo, apiKey } = await setupAppTest();
   await repo.modelAliases.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_oai',
     name: 'Test OpenAI',
     sortOrder: 100,
     config: {
       baseUrl: 'https://oai.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-test',
       endpoints: { openaiChatCompletions: {} },
+      modelsFetch: { enabled: true },
     },
   }));
   // Two aliases: one shadows a real id (`gpt-4o`) so the alias entry must
@@ -189,15 +172,11 @@ test('/v1/models appends visible aliases with their aliasedFrom block and folds 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
+      if (url.pathname === '/models' && url.hostname === 'mock-upstream.example.com') {
+        return jsonResponse(mockModelsResponse([]));
       }
-      if (url.pathname === '/models' && url.hostname === 'api.individual.githubcopilot.com') {
-        return jsonResponse(copilotModels([]));
-      }
-      if (url.pathname === '/v1/models' && url.hostname === 'oai.example.com') {
-        return jsonResponse({ object: 'list', data: [{ id: 'gpt-4o' }, { id: 'gpt-4o-mini' }] });
+      if (url.pathname === '/models' && url.hostname === 'oai.example.com') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-4o' }, { id: 'gpt-4o-mini' }]));
       }
       throw new Error(`Unhandled fetch ${request.url}`);
     },
@@ -242,31 +221,26 @@ test('/v1/models serves Anthropic-shape rows with a [1m] suffix on 1M-capable id
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
-      }
-      if (url.pathname === '/models' && url.hostname === 'api.individual.githubcopilot.com') {
+      if (url.pathname === '/models' && url.hostname === 'mock-upstream.example.com') {
         return jsonResponse(
-          copilotModels([
+          mockModelsResponse([
             {
-              id: 'claude-opus-4.7',
+              id: 'claude-opus-4-7',
               display_name: 'Claude Opus 4.7',
-              supported_endpoints: ['/v1/messages'],
-              maxContextWindowTokens: 1_000_000,
-              maxOutputTokens: 128_000,
+              endpoints: { anthropicMessages: {} },
+              limits: {
+                max_context_window_tokens: 1_000_000,
+                max_output_tokens: 128_000,
+              },
             },
             {
-              id: 'claude-haiku-4.5',
+              id: 'claude-haiku-4-5',
               display_name: 'Claude Haiku 4.5',
-              supported_endpoints: ['/v1/messages'],
-              maxContextWindowTokens: 200_000,
-              maxOutputTokens: 64_000,
+              endpoints: { anthropicMessages: {} },
+              limits: {
+                max_context_window_tokens: 200_000,
+                max_output_tokens: 64_000,
+              },
             },
           ]),
         );
@@ -360,12 +334,13 @@ test('/v1/models serves Anthropic-shape rows with a [1m] suffix on 1M-capable id
 });
 
 test('/v1/models keeps the configured public endpoint when OMP connects through a reverse proxy', async () => {
-  const { repo, apiKey } = await setupAppTest();
-  await repo.upstreams.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  const { repo, apiKey } = await setupAppTest({ upstream: null });
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     config: {
-      baseUrl: 'https://upstream.example', apiKey: 'upstream-key', ingressHeadersRules: [],
-      endpoints: {}, modelsFetch: { enabled: false, authStyle: 'bearer' },
+      baseUrl: 'https://upstream.example',
+      apiKey: 'upstream-key',
+      endpoints: {},
+      modelsFetch: { enabled: false },
     },
   }), {
     manualModels: [
@@ -401,20 +376,17 @@ test('/v1/models keeps the configured public endpoint when OMP connects through 
 });
 
 test('/v1/models serves omp-tailored catalog to omp/* callers and preserves precedence for other callers', async () => {
-  const { repo, apiKey } = await setupAppTest();
-  await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
+  const { repo, apiKey } = await setupAppTest({ upstream: null });
 
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_omp_test',
     name: 'OMP Test Provider',
     sortOrder: 100,
     config: {
       baseUrl: 'https://omp-test.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-omp-test',
       endpoints: {},
-      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      modelsFetch: { enabled: false },
     },
   }), {
     manualModels: [
@@ -475,19 +447,16 @@ test('/v1/models serves omp-tailored catalog to omp/* callers and preserves prec
 });
 
 test('the TypeSafe SDK user agent receives the { models } catalog its parsers require', async () => {
-  const { repo, apiKey } = await setupAppTest();
-  await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
+  const { repo, apiKey } = await setupAppTest({ upstream: null });
 
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_typesafe',
     name: 'Decision Provider',
     config: {
       baseUrl: 'https://decision.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-decision',
       endpoints: {},
-      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      modelsFetch: { enabled: false },
     },
   }), {
     manualModels: [{

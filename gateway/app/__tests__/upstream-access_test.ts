@@ -5,7 +5,7 @@ import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
-import { projectCustomModels } from '@floway-dev/upstream-custom/testing';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const cases: Array<{ name: string; access: 'all' | 'none' | 'up_a' | 'up_b'; keyCap: string[] | null; models: string[] }> = [
   { name: 'all Model.Use grants and an inheriting key', access: 'all', keyCap: null, models: ['model_a', 'model_b'] },
@@ -38,7 +38,12 @@ test.each(cases)('$name controls model visibility and upstream dispatch', async 
       version: stored.version,
       revision: MODEL_CATALOG_REVISION,
       fetchedAt: Date.now(),
-      models: projectCustomModels(stored, manualModels),
+      models: [stubUpstreamModel({
+        id: `model_${suffix}`,
+        upstreamModelId: `model_${suffix}`,
+        kind: 'chat',
+        endpoints: { openaiChatCompletions: {} },
+      })],
     }), true);
   }
 

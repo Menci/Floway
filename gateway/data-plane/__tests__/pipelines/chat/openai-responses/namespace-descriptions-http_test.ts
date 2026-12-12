@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { buildCustomUpstreamRecord, requestAppWithWarmModels as requestApp, setupAppTest, sseResponse } from '../../../test-utils/app.ts';
+import { buildMockUpstreamRecord, mockModelsResponse, requestAppWithWarmModels as requestApp, setupAppTest, sseResponse } from '../../../test-utils/app.ts';
 import { flushBackground } from '@floway-dev/gateway-runtime/testing';
 import type { OpenAIResponsesResultEx } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals, withMockedFetch } from '@floway-dev/test-utils';
@@ -19,9 +19,9 @@ const namespace = {
   ],
 };
 const setup = async (target: TargetApi) => await setupAppTest({
-  copilotUpstream: buildCustomUpstreamRecord({
+  upstream: buildMockUpstreamRecord({
     config: {
-      baseUrl: 'https://custom.example.com', apiKey: '', ingressHeadersRules: [], endpoints: { [target]: {} },
+      baseUrl: 'https://custom.example.com', apiKey: '', endpoints: { [target]: {} }, modelsFetch: { enabled: true },
     },
   }),
 });
@@ -68,8 +68,8 @@ test.each(wireOutcomes)('HTTP $representation preserves namespace allowed_tools 
   const unrepresentable = target === 'anthropicMessages' && mode === 'auto' && selection === 'callable';
   const wire: WireRequest[] = [];
   await withMockedFetch(async request => {
-    if (new URL(request.url).pathname === '/v1/models') return Response.json({ data: [{ id: 'model' }] });
-    assertEquals(new URL(request.url).pathname, target === 'openaiChatCompletions' ? '/v1/chat/completions' : '/v1/messages');
+    if (new URL(request.url).pathname === '/models') return Response.json(mockModelsResponse([{ id: 'model' }]));
+    assertEquals(new URL(request.url).pathname, target === 'openaiChatCompletions' ? '/chat/completions' : '/messages');
     const body = await request.json() as WireRequest;
     wire.push(body);
     return toolCallResponse(target, 'payments_read');

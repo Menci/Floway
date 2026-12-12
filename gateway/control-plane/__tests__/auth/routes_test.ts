@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { hashPassword } from '../../src/shared/passwords.ts';
-import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { initRuntimeKind } from '@floway-dev/platform';
 import { assertEquals } from '@floway-dev/test-utils';
@@ -141,7 +141,7 @@ test('/auth/me exposes upstream navigation only for an existing upstream the use
   const dangling = await requestApp('/auth/me', { headers: { 'x-api-key': apiKey.key } });
   assertEquals((await dangling.json()).user.canViewUpstreams, false);
 
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'deleted-upstream' }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'deleted-upstream' }));
   const visible = await requestApp('/auth/me', { headers: { 'x-api-key': apiKey.key } });
   assertEquals((await visible.json()).user.canViewUpstreams, true);
 });

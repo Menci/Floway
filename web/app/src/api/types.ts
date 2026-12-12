@@ -14,7 +14,7 @@ export type {
   ClaudeCodeQuotaWindow,
   UpstreamModelsFailureResponse,
   UpstreamRecord,
-} from '@floway-dev/gateway-control-plane/app-type';
+} from '@floway-dev/gateway/app-type';
 
 export type UpstreamRecordEnvelope = InferRequestType<
   typeof api.api.upstreams.copilot.quota.$post

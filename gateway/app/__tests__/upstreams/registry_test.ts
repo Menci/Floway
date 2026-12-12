@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { buildCopilotUpstreamRecord, buildCustomUpstreamRecord, MOCKED_FETCH_EGRESS, requestAppWithWarmModels, setupAppTest, sseOpenAIChatCompletionsResponse, sseOpenAIResponsesResponse, sseAnthropicMessagesResponse } from '../test-utils/app.ts';
+import { buildCustomUpstreamRecord, MOCKED_FETCH_EGRESS, requestAppWithWarmModels, setupAppTest, sseOpenAIChatCompletionsResponse, sseOpenAIResponsesResponse, sseAnthropicMessagesResponse } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';
 
 test('listCatalog returns enabled upstreams in sort order and silently drops deleted whitelist ids', async () => {
-  const { githubAccount, repo } = await setupAppTest();
+  const { repo } = await setupAppTest();
   await repo.upstreams.deleteAll();
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_custom', sortOrder: 1 }));
   await saveUpstreamForTest(repo.upstreams, {
@@ -30,19 +30,29 @@ test('listCatalog returns enabled upstreams in sort order and silently drops del
   }, {
     manualModels: [{ upstreamModelId: 'gpt-prod', kind: 'chat', endpoints: { openaiChatCompletions: {} } }],
   });
-  await saveUpstreamForTest(repo.upstreams, buildCopilotUpstreamRecord(githubAccount, { id: 'up_copilot', name: 'Copilot Row', sortOrder: 3 }));
+  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    id: 'up_vertex',
+    kind: 'vertex',
+    name: 'Vertex Row',
+    sortOrder: 3,
+    config: {
+      projectId: 'my-project',
+      location: 'global',
+      credentials: '{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}',
+    },
+  }));
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_disabled', enabled: false, usageRefreshIntervalMinutes: 0, sortOrder: 0 }));
 
   const all = await repo.upstreamModels.listCatalog(null);
-  assertEquals(all.upstreams.map(upstream => upstream.id), ['up_custom', 'up_azure', 'up_copilot']);
+  assertEquals(all.upstreams.map(upstream => upstream.id), ['up_custom', 'up_azure', 'up_vertex']);
 
   // Deleting an upstream does not prune the caps that reference it, so a
   // dangling id narrows the cap instead of failing the principal's requests.
   const filtered = await repo.upstreamModels.listCatalog({
-    include: ['up_ghost', 'up_copilot', 'up_custom'],
+    include: ['up_ghost', 'up_vertex', 'up_custom'],
     preserveIncludeOrder: true,
   });
-  assertEquals(filtered.upstreams.map(upstream => upstream.id), ['up_copilot', 'up_custom']);
+  assertEquals(filtered.upstreams.map(upstream => upstream.id), ['up_vertex', 'up_custom']);
 });
 
 // Lane selection and per-model prices belong to provider-kimi-code; this

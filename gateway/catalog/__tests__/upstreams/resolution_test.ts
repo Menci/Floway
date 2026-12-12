@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { enumerateModelCandidates as enumerateModelCandidatesRaw } from '../../src/upstreams/resolution.ts';
 import { warmModelsForTest } from '../warm-models.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { buildCustomUpstreamRecord, setupAppTest, testAdminUser } from '@floway-dev/gateway-runtime/testing';
+import { buildMockUpstreamRecord, mockModelsResponse, setupAppTest, testAdminUser } from '@floway-dev/gateway-runtime/testing';
 import { assertEquals, jsonResponse, withMockedFetch as withMockedFetchRaw } from '@floway-dev/test-utils';
 
 const withMockedFetch = <T>(
@@ -19,10 +19,9 @@ const enumerateModelCandidates = (
 ) => enumerateModelCandidatesRaw({ subject: testAdminUser, ...input });
 
 test('a cold candidate read returns empty without triggering upstream I/O', async () => {
-  const { repo } = await setupAppTest();
-  await repo.upstreams.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord());
-  const fetch = vi.fn(() => jsonResponse({ object: 'list', data: [{ id: 'eventual-model' }] }));
+  const { repo } = await setupAppTest({ upstream: null });
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord());
+  const fetch = vi.fn(() => jsonResponse(mockModelsResponse([{ id: 'eventual-model' }])));
 
   await withMockedFetchRaw(
     fetch,
@@ -42,14 +41,13 @@ test('a cold candidate read returns empty without triggering upstream I/O', asyn
 });
 
 test('randomizes upstream candidate groups without splitting or reordering a group', async () => {
-  const { repo } = await setupAppTest();
-  await repo.upstreams.deleteAll();
+  const { repo } = await setupAppTest({ upstream: null });
   for (const [id, name, sortOrder] of [['up_a', 'A', 1], ['up_b', 'B', 2]] as const) {
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
       id,
       name,
       sortOrder,
-      config: { baseUrl: `https://${name.toLowerCase()}.example.com`, apiKey: `sk-${name.toLowerCase()}`, endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+      config: { baseUrl: `https://${name.toLowerCase()}.example.com`, apiKey: `sk-${name.toLowerCase()}`, endpoints: { openaiChatCompletions: {} } },
       modelPrefix: { prefix: 'or/', addressable: ['unprefixed', 'prefixed'], listed: ['unprefixed', 'prefixed'] },
     }));
   }
@@ -58,7 +56,7 @@ test('randomizes upstream candidate groups without splitting or reordering a gro
     request => {
       const hostname = new URL(request.url).hostname;
       if (hostname === 'a.example.com' || hostname === 'b.example.com') {
-        return jsonResponse({ object: 'list', data: [{ id: 'or/gpt-4o' }, { id: 'gpt-4o' }] });
+        return jsonResponse(mockModelsResponse([{ id: 'or/gpt-4o' }, { id: 'gpt-4o' }]));
       }
       throw new Error(`Unhandled fetch ${request.url}`);
     },
@@ -84,30 +82,29 @@ test('randomizes upstream candidate groups without splitting or reordering a gro
 });
 
 test('enumerateModelCandidates: healthy upstream still resolves alongside a rejecting one', async () => {
-  const { repo } = await setupAppTest();
-  await repo.upstreams.deleteAll();
+  const { repo } = await setupAppTest({ upstream: null });
 
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_broken',
     name: 'Broken upstream',
     sortOrder: 1,
-    config: { baseUrl: 'https://broken.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+    config: { baseUrl: 'https://broken.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} } },
   }));
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_ok',
     name: 'Healthy upstream',
     sortOrder: 2,
-    config: { baseUrl: 'https://ok.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+    config: { baseUrl: 'https://ok.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} } },
   }));
 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.hostname === 'broken.example.com' && url.pathname === '/v1/models') {
+      if (url.hostname === 'broken.example.com' && url.pathname === '/models') {
         return jsonResponse({ error: 'upstream went down' }, 502);
       }
-      if (url.hostname === 'ok.example.com' && url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'ok-model', supported_endpoints: ['/chat/completions'] }] });
+      if (url.hostname === 'ok.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'ok-model', endpoints: { openaiChatCompletions: {} } }]));
       }
       throw new Error(`Unhandled fetch ${request.url}`);
     },
@@ -139,33 +136,39 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
 
   const buildCatalogFetch = (byModel: Record<string, readonly string[]>) => (request: Request): Response => {
     const url = new URL(request.url);
-    if (url.hostname === 'a.example.com' && url.pathname === '/v1/models') {
-      return jsonResponse({ object: 'list', data: byModel.up_a.map(id => ({ id })) });
+    if (url.hostname === 'a.example.com' && url.pathname === '/models') {
+      return jsonResponse(mockModelsResponse(byModel.up_a.map(id => ({ id }))));
     }
-    if (url.hostname === 'b.example.com' && url.pathname === '/v1/models') {
-      return jsonResponse({ object: 'list', data: byModel.up_b.map(id => ({ id })) });
+    if (url.hostname === 'b.example.com' && url.pathname === '/models') {
+      return jsonResponse(mockModelsResponse(byModel.up_b.map(id => ({ id }))));
     }
     throw new Error(`Unhandled fetch ${request.url}`);
   };
 
   const seedUpstreams = async (repo: Awaited<ReturnType<typeof setupAppTest>>['repo']): Promise<void> => {
     await repo.upstreams.deleteAll();
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
-      id: 'up_a', name: 'A', sortOrder: 1,
-      config: { baseUrl: 'https://a.example.com', apiKey: 'sk-a', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+      id: 'up_a',
+      name: 'A',
+      sortOrder: 1,
+      config: { baseUrl: 'https://a.example.com', apiKey: 'sk-a', endpoints: { openaiChatCompletions: {} } },
     }));
-    await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
-      id: 'up_b', name: 'B', sortOrder: 2,
-      config: { baseUrl: 'https://b.example.com', apiKey: 'sk-b', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+    await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+      id: 'up_b',
+      name: 'B',
+      sortOrder: 2,
+      config: { baseUrl: 'https://b.example.com', apiKey: 'sk-b', endpoints: { openaiChatCompletions: {} } },
     }));
   };
 
   test('keeps the first representative in its original position when duplicate bindings are interleaved', async () => {
-    const { repo } = await setupAppTest();
+    const { repo } = await setupAppTest({ upstream: null });
     await seedUpstreams(repo);
     await repo.modelAliases.insert({
       id: 'alias_interleaved-duplicates',
-      name: 'interleaved-duplicates', kind: 'chat', selection: 'first-available',
+      name: 'interleaved-duplicates',
+      kind: 'chat',
+      selection: 'first-available',
       targets: [
         { target_model_id: 'gpt-5', rules: { reasoning: { effort: 'low' } } },
         { target_model_id: 'claude', rules: { reasoning: { effort: 'high' } } },
@@ -178,7 +181,10 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
       buildCatalogFetch({ up_a: ['gpt-5'], up_b: ['claude'] }),
       async () => {
         const resolved = await enumerateModelCandidates({
-          upstreamIds: null, randomizeUpstreams: false, model: 'interleaved-duplicates', kind: 'chat',
+          upstreamIds: null,
+          randomizeUpstreams: false,
+          model: 'interleaved-duplicates',
+          kind: 'chat',
         });
         expect(resolved.candidates.map(candidate => ({
           binding: `${candidate.model.id}@${candidate.upstream.id}`,
