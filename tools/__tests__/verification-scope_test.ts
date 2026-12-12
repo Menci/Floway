@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { describesExpansion, findRunnerViolations, parseTargets, trapToken, type RunnerFacts } from '../src/verification-scope.ts';
+import { discoverWorkspaceRoots } from '../src/workspace.ts';
 
 const runnerEnv = {
   GITHUB_ACTIONS: 'true',
@@ -61,14 +62,14 @@ describe('parseTargets', () => {
 });
 
 describe('the trap that detects an expanded glob', () => {
-  const trap = 'packages/http/__tests__/lantern_test.ts';
-  const otherTrap = 'packages/proxy/__tests__/yarrow_test.ts';
-  const real = 'packages/http/__tests__/parser_test.ts';
+  const trap = 'core/http/__tests__/lantern_test.ts';
+  const otherTrap = 'core/proxy/__tests__/yarrow_test.ts';
+  const real = 'core/http/__tests__/parser_test.ts';
 
   it('gives every trap an unrelated filename and its own token', async () => {
     const { execFileSync } = await import('node:child_process');
     const found = execFileSync(
-      'find', ['packages', 'apps', 'tools', '-name', '*_test.ts', '-not', '-path', '*/node_modules/*'],
+      'find', [...discoverWorkspaceRoots(), '-name', '*_test.ts', '-not', '-path', '*/node_modules/*'],
       { encoding: 'utf8' },
     ).trim().split('\n').filter(Boolean);
 
@@ -77,7 +78,7 @@ describe('the trap that detects an expanded glob', () => {
 
     expect(traps.length).toBeGreaterThanOrEqual(19);
     expect(traps).toContain(trap);
-    expect(traps).toContain('packages/gateway/__tests__/repo/kestrel_test.ts');
+    expect(traps).toContain('gateway/repo/__tests__/repo/kestrel_test.ts');
     // No shared prefix or suffix, so one `-name` or `grep -v` cannot remove two.
     expect(new Set(names).size).toBe(names.length);
     for (const a of names) {

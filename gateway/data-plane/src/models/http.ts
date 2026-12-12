@@ -1,0 +1,162 @@
+// All model-list paths terminate here, `/v1beta/models` included: the request
+// path is deliberately absent from catalog selection. Codex, Claude Code, Pi,
+// OMP, TypeSafe, and Gemini identify their private discovery formats through
+// the client's own telemetry headers, while every other caller receives
+// Floway's public OpenAI/Anthropic superset.
+
+import { serveGeminiModels } from './gemini.ts';
+import { isOmpUserAgent, toOmpCatalog } from './omp-catalog.ts';
+import { isPiUserAgent, toPiCatalog } from './pi-catalog.ts';
+import { isCodexUserAgent } from '../codex/catalog.ts';
+import { loadCodexCatalog } from '../codex/models.ts';
+import { toInternalDebugError } from '../shared/internal-error.ts';
+import { agentSetupProviderSchema, InvalidAgentSetupEndpointError, normalizeAgentSetupEndpoint } from '@floway-dev/agent-setup';
+import { loadModels } from '@floway-dev/gateway-catalog';
+import { gatewayRuntimeBindingsFromContext } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '@floway-dev/gateway-runtime';
+import type { PublicModelsResponse } from '@floway-dev/protocols/common';
+
+// Anthropic's official /v1/models shape — `{data, first_id, has_more,
+// last_id}` with `ModelInfo` rows — served to Claude Code CLI's `/model`
+// picker. Two picker mechanics dictate the fields below.
+//
+// (1) The CLI's `[1m]` suffix convention — append `[1m]` to a model id and
+// the CLI switches that pick to the 1M-context window — only reaches the
+// picker when the discovered id itself carries the suffix; the CLI does
+// not synthesize the variant on discovered ids in gateway mode. So we
+// rewrite the id of every 1M-capable model on the wire. On inference, the CLI
+// strips `[1m]` from the model id and pairs the request with
+// `anthropic-beta: context-1m-2025-08-07`. Native Anthropic Messages dispatch carries
+// that protocol signal independently of ordinary provider header allowlists;
+// the suffix remains a discovery-protocol representation of the advertised
+// context limit, not a cross-provider header-forwarding policy.
+//
+// (2) Mirroring the official shape (instead of the OpenAI-Anthropic
+// superset the handler serves everyone else) also lets any future
+// Anthropic-native picker consume the payload verbatim. `capabilities`
+// is nullable per the SDK type; we do not track every dimension the
+// SDK declares (batch, citations, code_execution, pdf_input,
+// structured_outputs), so returning null is honest — contrast with
+// fabricating {supported: false} rows for features we do not observe.
+// CLI-side the whole object is `.strip()`ed away regardless. Similarly,
+// `created_at` falls back to the epoch when the upstream never declared
+// one — the least-lossy sentinel, never confuseable with a real release
+// date and stable across catalog fetches.
+//
+// https://code.claude.com/docs/en/llm-gateway-protocol#model-discovery
+// https://docs.claude.com/en/api/models-list
+// https://github.com/anthropics/anthropic-sdk-typescript/blob/main/src/resources/models.ts
+const toClaudeCodeCatalog = (response: PublicModelsResponse) => {
+  const CREATED_AT_UNKNOWN = '1970-01-01T00:00:00Z';
+  const data = response.data.map(model => {
+    const max = model.limits.max_context_window_tokens;
+    return {
+      id: max !== undefined && max >= 1_000_000 ? `${model.id}[1m]` : model.id,
+      type: 'model' as const,
+      display_name: model.display_name,
+      created_at: model.created_at ?? CREATED_AT_UNKNOWN,
+      max_input_tokens: max ?? null,
+      max_tokens: model.limits.max_output_tokens ?? null,
+      capabilities: null,
+    };
+  });
+  return {
+    data,
+    first_id: data[0]?.id ?? null,
+    has_more: false as const,
+    last_id: data[data.length - 1]?.id ?? null,
+  };
+};
+
+const isClaudeCodeUserAgent = (userAgent: string | undefined): boolean =>
+  userAgent?.startsWith('claude-code/') ?? false;
+
+// Both official TypeSafe SDKs (`typesafe-sdk`, `@typesafe-ai/sdk`) parse
+// `/v1/models` as `{ models: [{ name, description, release_date }] }` with all
+// three required, and they identify themselves as `typesafe-sdk/<version>`.
+// Every other caller gets the OpenAI/Anthropic superset.
+//
+// `release_date` must be `YYYY-MM-DD`. A model the catalog gives no date keeps
+// the epoch, the same least-lossy sentinel the Claude Code catalog uses: it
+// cannot be mistaken for a real release and is stable across fetches.
+// https://github.com/typesafe-ai/typesafe-sdk/blob/main/src/_schemas/models.py
+// https://github.com/typesafe-ai/typesafe-typescript/blob/main/src/types.ts
+const toTypeSafeCatalog = (response: PublicModelsResponse) => ({
+  models: response.data.map(model => ({
+    name: model.id,
+    description: model.display_name,
+    release_date: model.created_at?.slice(0, 10) ?? '1970-01-01',
+  })),
+});
+
+const isTypeSafeUserAgent = (userAgent: string | undefined): boolean =>
+  userAgent?.startsWith('typesafe-sdk/') ?? false;
+
+// Gemini's API accepts both `v1beta` and `v1` for the same REST surface, and
+// official SDKs write `google-genai-sdk/<version>` to both telemetry headers
+// while deprecated SDKs identify themselves via `genai-js` / `genai-py/<version>`.
+// https://github.com/googleapis/js-genai/blob/8892aeace095b90805890e0fd5cfa027d87bbc70/src/_api_client.ts#L18-L21
+// https://github.com/googleapis/js-genai/blob/8892aeace095b90805890e0fd5cfa027d87bbc70/src/_api_client.ts#L884-L894
+// https://github.com/googleapis/python-genai/blob/ccd5dd32b14b119f7d3a3254541add6db493222c/google/genai/_api_client.py#L145-L171
+// https://github.com/googleapis/go-genai/blob/9517de6ac48304ba9d0aa9914dbdc1373e7c0aae/api_client.go#L270-L323
+// https://github.com/google-gemini/deprecated-generative-ai-js/blob/22acc9cd0d75d677c70776e1542034f6a106677/src/requests/request.ts#L34-L73
+// https://github.com/google-gemini/deprecated-generative-ai-python/blob/7a7cc5474ddaa0255a4410e05361028a24400abd/google/generativeai/client.py#L34-L35
+const GEMINI_CLIENT_PATTERN = /(?:^|\s)(?:google-genai-sdk|genai-js|genai-py)\//;
+
+const isGeminiClient = (headers: Headers): boolean =>
+  GEMINI_CLIENT_PATTERN.test(`${headers.get('user-agent') ?? ''} ${headers.get('x-goog-api-client') ?? ''}`);
+
+export const serveModels = async (c: AuthedContext): Promise<Response> => {
+  // Gemini SDKs parse `{ models: [{ name: 'models/…' }] }` and nothing else,
+  // so they get the Gemini projection of the same catalog every other caller
+  // reads through this route. The handler owns its own error envelopes, so it
+  // runs ahead of the OpenAI-shaped error paths below.
+  if (isGeminiClient(c.req.raw.headers)) return await serveGeminiModels(c);
+  try {
+    const userAgent = c.req.header('user-agent');
+    const suppliedEndpoint = (isPiUserAgent(userAgent) || isOmpUserAgent(userAgent)) ? c.req.query('endpoint') : undefined;
+    // We use the configured public endpoint so reverse-proxy Host rewrites
+    // cannot redirect native inference to an internal origin.
+    const configuredEndpoint = suppliedEndpoint === undefined ? undefined : normalizeAgentSetupEndpoint(suppliedEndpoint);
+    const suppliedProvider = (isPiUserAgent(userAgent) || isOmpUserAgent(userAgent)) ? c.req.query('provider') : undefined;
+    const providerResult = agentSetupProviderSchema.safeParse(suppliedProvider ?? 'floway');
+    if (!providerResult.success) return Response.json({ error: { type: 'invalid_request_error', message: 'Invalid provider identifier' } }, { status: 400 });
+    const provider = providerResult.data;
+    const upstreamIds = effectiveUpstreamIdsFromContext(c);
+    const { repo } = gatewayRuntimeBindingsFromContext(c);
+
+    if (isCodexUserAgent(userAgent)) {
+      return Response.json(await loadCodexCatalog(userFromContext(c), userAgent, upstreamIds, repo));
+    }
+
+    const publicCatalog = await loadModels(userFromContext(c), upstreamIds, repo);
+    if (isPiUserAgent(userAgent)) {
+      const endpoint = new URL(c.req.url);
+      endpoint.search = '';
+      endpoint.pathname = endpoint.pathname.replace(/\/(?:v1\/)?models$/, '/v1');
+      const baseUrl = configuredEndpoint !== undefined ? `${configuredEndpoint}/v1` : endpoint.toString().replace(/\/$/, '');
+      return Response.json(toPiCatalog(publicCatalog.data, baseUrl, provider));
+    }
+
+    if (isOmpUserAgent(userAgent)) {
+      const url = new URL(c.req.url);
+      const root = url.pathname.replace(/\/(?:v1\/)?models$/, '');
+      return Response.json(toOmpCatalog(publicCatalog, configuredEndpoint ?? `${url.origin}${root}`, provider));
+    }
+
+    if (isTypeSafeUserAgent(userAgent)) return Response.json(toTypeSafeCatalog(publicCatalog));
+
+    // Model discovery uses claude-code/<version>; inference uses claude-cli/*.
+    // Match the discovery UA when selecting Claude Code's catalog format.
+    return Response.json(isClaudeCodeUserAgent(userAgent)
+      ? toClaudeCodeCatalog(publicCatalog)
+      : publicCatalog);
+  } catch (e) {
+    if (e instanceof InvalidAgentSetupEndpointError) {
+      return Response.json({ error: { message: e.message, type: 'invalid_request_error' } }, { status: 400 });
+    }
+    if (isPiUserAgent(c.req.header('user-agent')) || isOmpUserAgent(c.req.header('user-agent'))) return Response.json({ error: toInternalDebugError(e) }, { status: 502 });
+    const message = e instanceof Error ? e.message : String(e);
+    return Response.json({ error: { message, type: 'api_error' } }, { status: 502 });
+  }
+};

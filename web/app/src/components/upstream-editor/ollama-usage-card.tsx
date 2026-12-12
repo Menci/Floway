@@ -1,0 +1,107 @@
+import { useCallback, useState } from 'react';
+
+import { api, callApi } from '../../api/client';
+import type { OllamaUsageRefresh, UpstreamRecordEnvelope } from '../../api/types';
+import { useTranslation } from '../../i18n/translation';
+import { useUserPreferences } from '../../lib/use-preferences';
+import { activityCostHint, activityCostText, activityRangeDays, type OllamaRecord, readWindows } from '../upstreams/ollama-usage';
+import { QuotaProgressRow } from '../upstreams/quota-progress-row';
+import { UpstreamKindIcon } from '../upstreams/upstream-kind-badge';
+import { readOllamaAccountUsage } from '@floway-dev/upstream-ollama-shared';
+import { useLocale } from '@floway-dev/web-i18n';
+import { dateTime } from '@floway-dev/web-lib';
+import { SECTION_STACK_CLASS, OutcomeMessageBar, ResourceListActions, SectionHeader, StatusBadge, useRefresh } from '@floway-dev/web-ui';
+import { fluentComponents } from '@floway-dev/web-winui';
+
+const { InfoLabel, Text } = fluentComponents;
+
+export function OllamaUsageCard({ probeRecord, readOnly = false, record }: { probeRecord: UpstreamRecordEnvelope; readOnly?: boolean | undefined; record: OllamaRecord }) {
+  const { t } = useTranslation();
+  const preferences = useUserPreferences();
+  const locale = useLocale();
+  // A manual refresh persists server-side too; this local copy only avoids
+  // re-fetching the whole record to display the reading it just produced.
+  const [refreshed, setRefreshed] = useState<OllamaUsageRefresh | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const stored = record.state?.usageProbe ?? null;
+  const observation = refreshed?.observation ?? stored?.observation ?? null;
+  const account = refreshed?.account ?? record.state?.account ?? null;
+  const usage = observation === null ? null : readOllamaAccountUsage(observation.data);
+  const windows = usage === null ? [] : readWindows(usage.included);
+  const backgroundError = refreshed === null ? stored?.error ?? null : null;
+  const accountName = account?.name ?? account?.email ?? null;
+
+  const { refresh: load, refreshing: loading } = useRefresh(useCallback(async (signal: AbortSignal) => {
+    setError(null);
+    const { data, error: failure } = await callApi(
+      () => api.api.upstreams.ollama.usage.$post({ json: { record: probeRecord } }, { init: { signal } }),
+    );
+    if (signal.aborted) return;
+    if (failure) {
+      setError(failure.message);
+      return;
+    }
+    setRefreshed(data);
+  }, [probeRecord]));
+
+  return <section className={SECTION_STACK_CLASS}>
+    {accountName !== null && <div className="flex items-center gap-3 min-w-0">
+      <UpstreamKindIcon kind="ollama" className="h-8 w-8 shrink-0" />
+      <div className="grid gap-0.5 min-w-0 flex-1">
+        <Text block weight="semibold" truncate wrap={false}>{accountName}</Text>
+        {account?.email && account.name && <Text block size={200} className="text-fui-fg2" truncate wrap={false}>{account.email}</Text>}
+      </div>
+      {/* Ollama's own word for the tier, shown as it arrives. */}
+      {account?.plan && <StatusBadge tone="accent" className="capitalize">{account.plan}</StatusBadge>}
+    </div>}
+
+    <SectionHeader level={3} title={t('upstreams.editor.ollama.usage.title')} actions={!readOnly &&
+      <ResourceListActions
+        appearance="subtle"
+        onRefresh={() => void load()}
+        refreshLabel={t(`upstreams.editor.ollama.usage.${observation ? 'refresh' : 'load'}`)}
+        refreshing={loading}
+      />
+    } />
+
+    {usage?.included.kind === 'credits' && <div className="grid gap-1">
+      <div className="flex items-baseline justify-between gap-3">
+        <InfoLabel info={t('upstreams.editor.ollama.usage.balanceHint.included')}>{t('upstreams.editor.ollama.usage.balance.included')}</InfoLabel>
+        <Text className="tabular-nums">{activityCostText(usage.included.balanceUsd)}</Text>
+      </div>
+      <div className="flex flex-wrap justify-between gap-x-3">
+        <Text size={200} className="text-fui-fg3 tabular-nums">{t('upstreams.editor.ollama.usage.allowance', { amount: activityCostText(usage.included.allowanceUsd) })}</Text>
+        <Text size={200} className="text-fui-fg3">{t('upstreams.editor.ollama.usage.resets', { time: dateTime(usage.included.until, locale) })}</Text>
+      </div>
+    </div>}
+
+    {windows.map(usageWindow => <QuotaProgressRow
+      key={usageWindow.key}
+      label={t(`upstreams.editor.ollama.usage.window.${usageWindow.key}`)}
+      percent={usageWindow.percent}
+      quotaDisplay={preferences.quotaDisplay}
+      footer={<Text size={200} className="text-fui-fg3 tabular-nums">{t('upstreams.editor.ollama.usage.resets', { time: dateTime(usageWindow.resetsAt, locale) })}</Text>}
+    />)}
+
+    {usage !== null && <div className="flex justify-between gap-3">
+      <InfoLabel info={t('upstreams.editor.ollama.usage.balanceHint.purchased')}>{t('upstreams.editor.ollama.usage.balance.purchased')}</InfoLabel>
+      <Text className="tabular-nums">{activityCostText(usage.purchasedBalanceUsd)}</Text>
+    </div>}
+
+    {usage?.activity.usageUsd != null && <div className="flex justify-between gap-3">
+      <InfoLabel info={activityCostHint(usage.activity, t, locale)}>{t('upstreams.editor.ollama.usage.recentUsage', { count: activityRangeDays(usage.activity.range) })}</InfoLabel>
+      <Text className="tabular-nums">{activityCostText(usage.activity.usageUsd)}</Text>
+    </div>}
+
+    {observation !== null && <Text size={200} align="end" className="text-fui-fg3">{t('upstreams.editor.ollama.usage.observed', { time: dateTime(observation.fetchedAt, locale) })}</Text>}
+
+    {!observation && !loading && <Text size={200} className="text-fui-fg3">{t('upstreams.editor.ollama.usage.empty')}</Text>}
+
+    {backgroundError !== null && <OutcomeMessageBar intent="warning">
+      {t('upstreams.editor.ollama.usage.backgroundFailed', { message: backgroundError })}
+    </OutcomeMessageBar>}
+
+    {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
+  </section>;
+}

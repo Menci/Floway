@@ -7,17 +7,17 @@
 # filter can toggle, so unchecking "Vendored files" drops the whole set from
 # the file tree and the diffs at once.
 # https://docs.github.com/en/repositories/working-with-files/managing-files/customizing-how-changed-files-appear-on-github
-**/__tests__/**            linguist-generated=true linguist-vendored=true
-packages/test-utils/src/** linguist-generated=true linguist-vendored=true
+**/__tests__/**        linguist-generated=true linguist-vendored=true
+core/test-utils/src/** linguist-generated=true linguist-vendored=true
 
 # Checked-in generator output. The `.generated.` infix is what keeps this a
 # pattern rather than a list of paths; output named anything else opts itself
 # out.
-**/*.generated.*           linguist-generated=true linguist-vendored=true
+**/*.generated.*       linguist-generated=true linguist-vendored=true
 
 # Official SDK declarations and licenses; revisions are recorded in the protocol package.
-packages/protocols/src/**/sdk*.ts linguist-vendored=true
-packages/protocols/licenses/**   linguist-vendored=true
+core/protocols/src/**/sdk*.ts linguist-vendored=true
+core/protocols/licenses/**    linguist-vendored=true
 
 # Vendored brand marks; provenance is recorded with the icon assets.
-apps/web/src/assets/icons/** linguist-vendored=true
+web/app/src/assets/icons/** linguist-vendored=true

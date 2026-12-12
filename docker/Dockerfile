@@ -29,10 +29,7 @@ RUN set -eux; \
     rm /tmp/node.tar.xz; \
     corepack enable
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json LICENSE ./
-COPY patches ./patches
-COPY apps ./apps
-COPY packages ./packages
+COPY . .
 
 # The web bundle is platform-independent, so this stage starts from a native
 # Node image for BUILDPLATFORM; inheriting `base` would retain its
@@ -44,10 +41,7 @@ ENV PNPM_HOME=/pnpm
 ENV PATH="$PNPM_HOME:/usr/local/bin:$PATH"
 RUN corepack enable
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json LICENSE ./
-COPY patches ./patches
-COPY apps ./apps
-COPY packages ./packages
+COPY . .
 
 RUN pnpm install --frozen-lockfile --ignore-scripts
 RUN pnpm run build:web
@@ -60,10 +54,10 @@ RUN pnpm run build:web
 # script (sharp 0.33+ ships prebuilts through optional deps).
 FROM base AS server
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts
-COPY --from=web-build /app/apps/web/dist/client ./apps/web/dist/client
+COPY --from=web-build /app/web/app/dist/client ./web/app/dist/client
 # The former nginx dashboard image exposed the repository license at /LICENSE.
 # Keep that public path while the Node static handler owns the web bundle.
-COPY LICENSE ./apps/web/dist/client/LICENSE
+COPY LICENSE ./web/app/dist/client/LICENSE
 
 ENV NODE_ENV=production
 ENV PORT=8788

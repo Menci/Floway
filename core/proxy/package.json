@@ -1,0 +1,24 @@
+{
+  "name": "@floway-dev/proxy",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/http": "workspace:*",
+    "@floway-dev/proxy-config": "workspace:*",
+    "@noble/ciphers": "^2.2.0",
+    "@noble/hashes": "^2.2.0",
+    "@reclaimprotocol/tls": "0.1.5",
+    "@scure/base": "^2.2.0",
+    "ipaddr.js": "2.5.0"
+  }
+}

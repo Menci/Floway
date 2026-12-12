@@ -9,11 +9,11 @@ Maintain the per-token rate cards in:
 
 | Upstream | Table | Live catalog | Preferred rate source |
 |---|---|---|---|
-| Copilot | `packages/upstream-copilot/src/pricing.ts` | Copilot `/models` | model vendor's first-party API |
-| ChatGPT | `packages/upstream-chatgpt/src/pricing.ts` | authenticated `/codex/models` | OpenAI API pricing |
-| Claude Code | `packages/upstream-claude-code/src/pricing.ts` | authenticated Anthropic `/v1/models` | Anthropic API pricing |
-| Kimi Code | `packages/upstream-kimi-code/src/pricing.ts` | Kimi Code `/models` | Moonshot API pricing |
-| Ollama | `packages/upstream-ollama/src/pricing.ts` | `/api/tags` + `/api/show` | Ollama official standard rates; vendor/host valuation for other models |
+| Copilot | `upstreams/copilot/runtime/src/pricing.ts` | Copilot `/models` | model vendor's first-party API |
+| ChatGPT | `upstreams/chatgpt/runtime/src/pricing.ts` | authenticated `/codex/models` | OpenAI API pricing |
+| Claude Code | `upstreams/claude-code/runtime/src/pricing.ts` | authenticated Anthropic `/v1/models` | Anthropic API pricing |
+| Kimi Code | `upstreams/kimi-code/runtime/src/pricing.ts` | Kimi Code `/models` | Moonshot API pricing |
+| Ollama | `upstreams/ollama/runtime/src/pricing.ts` | `/api/tags` + `/api/show` | Ollama official standard rates; vendor/host valuation for other models |
 
 Copilot, ChatGPT, Claude Code and Kimi Code use API-equivalent valuation. Ollama uses its
 published standard token rates for covered models and retains vendor/host
@@ -22,7 +22,7 @@ from `/api/usage` includes Ollama billing adjustments such as off-peak discounts
 
 `ModelPricing.entries[].rates` stores decimal-string USD prices per one base
 `BillingMetric` unit. The ten-member `BILLING_METRICS` array in
-`packages/protocols/src/common/pricing.ts` owns the complete metric domain, and
+`core/protocols/src/common/pricing.ts` owns the complete metric domain, and
 `BillingMetric` is derived from it. Read the array rather than copying its
 members into this procedure; each upstream table may price only the defensible
 subset for a model.
@@ -81,11 +81,11 @@ subset for a model.
    USD per million tokens. `tokenPricingEntry` and `tokenBasePricing` apply the
    existing `perMillionTokenRates` conversion, so their resulting `PriceVector`
    values are USD per base token. Do not divide manually or pass number literals.
-   Follow `packages/upstream-chatgpt/src/pricing.ts` for a complete production
+   Follow `upstreams/chatgpt/runtime/src/pricing.ts` for a complete production
    example instead of copying a rate vector into this skill.
 
    `collectModelPricingIssues` in
-   `packages/protocols/src/common/pricing.ts` enforces the structural invariants
+   `core/protocols/src/common/pricing.ts` enforces the structural invariants
    below, including Base count, matching rate metrics, selector uniqueness, and
    threshold-operator consistency. The source-quality rules still require
    human judgment.
@@ -106,7 +106,7 @@ subset for a model.
    - Return `null` when no defensible price exists. Never extrapolate from an
      adjacent version or similarly named model.
 5. Increment `MODEL_CATALOG_REVISION` in
-   `packages/gateway/src/repo/models-cache-contract.ts`. Static pricing
+   `gateway/repo/src/repo/models-cache-contract.ts`. Static pricing
    is serialized inside cached `UpstreamModel` rows; a mismatch makes every
    older row cold before TTL evaluation.
 6. Add boundary tests for exact ids, aliases, dated releases, RegExp coverage,

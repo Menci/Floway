@@ -8,41 +8,10 @@ import stylisticPlugin from '@stylistic/eslint-plugin';
 import type { Linter } from 'eslint';
 
 import { isEslintCliRun, requireNamedLintFiles } from './tools/src/verification-scope.ts';
+import { discoverWorkspaceTsconfigs } from './tools/src/workspace.ts';
 
 // Local work lints the files it touched; a repository-wide walk belongs to CI.
 if (isEslintCliRun()) requireNamedLintFiles();
-
-// Every sibling of components/ui that carries domain knowledge. Listing the
-// domain component directories individually is deliberate: a bare
-// './apps/web/src/components' zone would also forbid components/ui from
-// importing itself.
-const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
-  './apps/web/src/api',
-  './apps/web/src/auth',
-  './apps/web/src/stores',
-  './apps/web/src/routes',
-  './apps/web/src/components/access-control',
-  './apps/web/src/components/api-docs',
-  './apps/web/src/components/api-keys',
-  './apps/web/src/components/backup-restore',
-  './apps/web/src/components/charts',
-  './apps/web/src/components/groups',
-  './apps/web/src/components/model-alias',
-  './apps/web/src/components/models',
-  './apps/web/src/components/performance',
-  './apps/web/src/components/playground',
-  './apps/web/src/components/proxy',
-  './apps/web/src/components/requests',
-  './apps/web/src/components/search',
-  './apps/web/src/components/sidebar',
-  './apps/web/src/components/telemetry',
-  './apps/web/src/components/ui-text-editor',
-  './apps/web/src/components/upstream-editor',
-  './apps/web/src/components/upstream-metrics',
-  './apps/web/src/components/upstreams',
-  './apps/web/src/components/usage',
-  './apps/web/src/components/users',
-];
 
 const TEST_ONLY_IMPORT_RESTRICTION = {
   group: [
@@ -75,51 +44,33 @@ const RESTRICTED_IMPORT_PATTERNS = [
 
 const WEB_REACT_I18NEXT_RESTRICTION = {
   name: 'react-i18next',
-  message: 'Reach react-i18next through src/i18n/translation.tsx so locale keys and interpolation values remain type-checked.',
+  message: 'Reach react-i18next through @floway-dev/web-i18n or the owning package\'s typed translation boundary so locale keys and interpolation values remain type-checked.',
+};
+
+const WEB_CONTROL_PLANE_PATTERN = {
+  regex: '^@floway-dev/gateway-control-plane(?:$|/(?!app-type$))',
+  message: 'Web packages may only import types from @floway-dev/gateway-control-plane/app-type.',
 };
 
 const WEB_RESTRICTED_IMPORT_PATTERNS = [
   ...RESTRICTED_IMPORT_PATTERNS,
   {
-    regex: '^@floway-dev/[^/]+(?:$|/(?!browser$))',
-    message: 'apps/web must reach workspace packages through their /browser exports.',
+    group: ['@floway-dev/*/browser'],
+    message: 'The /browser subpath pattern has been replaced by dedicated shared workspace packages.',
   },
+  WEB_CONTROL_PLANE_PATTERN,
 ];
 
 const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
   ...RESTRICTED_IMPORT_PATTERNS.filter(pattern => pattern !== TEST_ONLY_IMPORT_RESTRICTION),
   {
-    regex: '^@floway-dev/(?!test-utils(?:$|/))[^/]+(?:$|/(?!browser$))',
-    message: 'apps/web must reach workspace packages through their /browser exports.',
+    group: ['@floway-dev/*/browser'],
+    message: 'The /browser subpath pattern has been replaced by dedicated shared workspace packages.',
   },
+  WEB_CONTROL_PLANE_PATTERN,
 ];
 
-const projectList = [
-  './tsconfig.scripts.json',
-  './apps/platform-cloudflare/tsconfig.json',
-  './apps/platform-node/tsconfig.json',
-  './apps/web/tsconfig.json',
-  './packages/agent-setup/tsconfig.json',
-  './packages/agent-setup/tsconfig.scripts.json',
-  './packages/gateway/tsconfig.json',
-  './packages/http/tsconfig.json',
-  './packages/pipeline/tsconfig.json',
-  './packages/platform/tsconfig.json',
-  './packages/protocols/tsconfig.json',
-  './packages/proxy/tsconfig.json',
-  './packages/test-utils/tsconfig.json',
-  './packages/translate/tsconfig.json',
-  './packages/upstream/tsconfig.json',
-  './packages/upstream-azure/tsconfig.json',
-  './packages/upstream-chatgpt/tsconfig.json',
-  './packages/upstream-claude-code/tsconfig.json',
-  './packages/upstream-copilot/tsconfig.json',
-  './packages/upstream-custom/tsconfig.json',
-  './packages/upstream-kimi-code/tsconfig.json',
-  './packages/upstream-ollama/tsconfig.json',
-  './packages/upstream-vertex/tsconfig.json',
-  './tools/tsconfig.json',
-];
+const projectList = discoverWorkspaceTsconfigs();
 
 const commonConfig: Linter.Config = {
   plugins: {
@@ -146,20 +97,12 @@ const commonConfig: Linter.Config = {
 
     // Belt-and-suspenders for the package-name ban above: relative imports
     // bypass `no-restricted-imports`, so a file inside one platform-target app
-    // could still reach into another via `../../platform-X/...`. Forbid that
-    // sibling crossing here.
+    // could still reach into another via `../node/...`. Forbid that sibling
+    // crossing here.
     'import/no-restricted-paths': ['error', {
       zones: [
-        { target: './apps/platform-cloudflare', from: './apps/platform-node', message: 'Platform-target apps cannot import each other; share via packages/.' },
-        { target: './apps/platform-node', from: './apps/platform-cloudflare', message: 'Platform-target apps cannot import each other; share via packages/.' },
-        // components/ui holds generic primitives. `no-restricted-imports` only
-        // sees package specifiers, so the relative route into a domain module
-        // is closed here instead.
-        ...UI_PRIMITIVE_FORBIDDEN_SOURCES.map(from => ({
-          target: './apps/web/src/components/ui',
-          from,
-          message: 'components/ui holds generic primitives. A primitive that knows a Floway domain concept belongs in its own domain directory.',
-        })),
+        { target: './platforms/cloudflare', from: './platforms/node', message: 'Platform-target apps cannot import each other; share via core/ or gateway/.' },
+        { target: './platforms/node', from: './platforms/cloudflare', message: 'Platform-target apps cannot import each other; share via core/ or gateway/.' },
       ],
     }],
 
@@ -252,9 +195,11 @@ const parserOptions: Linter.ParserOptions = {
   parser: tsParser,
   ecmaVersion: 'latest',
   sourceType: 'module',
-  project: projectList,
-  noWarnOnMultipleProjects: true,
+  project: true,
+  tsconfigRootDir: import.meta.dirname,
 };
+
+const WEB_FILES = ['web/**/*.{ts,tsx}', 'upstreams/*/web/**/*.{ts,tsx}'];
 
 const config: Linter.Config[] = [
   {
@@ -269,42 +214,69 @@ const config: Linter.Config[] = [
     },
   },
   {
-    // Server-side production sources only. `apps/web` runs in a browser, where
+    files: ['scripts/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        ...parserOptions,
+        project: ['./tsconfig.scripts.json'],
+      },
+    },
+  },
+  {
+    files: ['core/agent-setup/scripts/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        ...parserOptions,
+        project: ['./core/agent-setup/tsconfig.scripts.json'],
+      },
+    },
+  },
+  {
+    // Server-side production sources only. `web/*` runs in a browser, where
     // Blob is the ordinary way to hand bytes to a download, and tests construct
     // Blobs deliberately as fixtures for code that must accept a caller-supplied
     // one — the hazard is retention across a long-lived process.
-    files: ['packages/**/*.ts', 'apps/platform-*/**/*.ts', 'tools/**/*.ts', 'scripts/**/*.ts'],
+    files: [
+      'core/**/*.ts',
+      'upstreams/*/shared/**/*.ts',
+      'upstreams/*/runtime/**/*.ts',
+      'upstreams/*/control-plane/**/*.ts',
+      'gateway/**/*.ts',
+      'platforms/**/*.ts',
+      'tools/**/*.ts',
+      'scripts/**/*.ts',
+    ],
     ignores: ['**/__tests__/**'],
     rules: {
       'no-restricted-syntax': ['error', {
         selector: 'NewExpression[callee.name="Blob"]',
-        message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — packages/gateway/src/shared/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
+        message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — gateway/contracts/src/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
       }],
     },
   },
   {
-    files: ['packages/pipeline/src/core/*.ts'],
+    files: ['core/pipeline/src/core/*.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
           {
             group: ['../*', '@floway-dev/pipeline'],
-            message: 'packages/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+            message: 'core/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
           },
         ],
       }],
     },
   },
   {
-    files: ['packages/pipeline/src/core/*/*.ts'],
+    files: ['core/pipeline/src/core/*/*.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
           {
             group: ['../../*', '@floway-dev/pipeline'],
-            message: 'packages/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
+            message: 'core/pipeline/src/core/ must remain a pure kernel with no imports from outer pipeline primitives (host, log redaction, result, secret, stream, headers).',
           },
         ],
       }],
@@ -312,8 +284,8 @@ const config: Linter.Config[] = [
   },
   {
     files: [
-      'packages/gateway/src/data-plane/pipelines/**/*.ts',
-      'packages/gateway/src/data-plane/routes.ts',
+      'gateway/data-plane/src/pipelines/**/*.ts',
+      'gateway/data-plane/src/routes.ts',
     ],
     rules: {
       'no-restricted-imports': ['error', {
@@ -330,7 +302,7 @@ const config: Linter.Config[] = [
   {
     // Custom hooks live in plain .ts files, so scoping the React rules to .tsx
     // would leave rules-of-hooks unenforced exactly where it matters most.
-    files: ['apps/web/**/*.{ts,tsx}'],
+    files: WEB_FILES,
     plugins: {
       react: reactPlugin,
       'react-hooks': reactHooksPlugin,
@@ -357,17 +329,27 @@ const config: Linter.Config[] = [
   {
     // Flat-config replaces each rule's complete options, so web restrictions
     // repeat the shared import patterns.
-    files: ['apps/web/**/*.{ts,tsx}'],
+    files: WEB_FILES,
+    ignores: ['web/winui/**'],
     rules: {
       'no-restricted-imports': ['error', {
         paths: [WEB_REACT_I18NEXT_RESTRICTION],
         patterns: WEB_RESTRICTED_IMPORT_PATTERNS,
       }],
       // Inline type specifiers leave the declaration's importKind as value;
-      // require declaration-level type imports for the types-only entrypoint.
+      // require declaration-level type imports for types-only boundaries.
       'no-restricted-syntax': ['error', {
-        selector: 'ImportDeclaration[importKind!="type"][source.value="@floway-dev/gateway/browser"]',
-        message: 'apps/web must use import type for @floway-dev/gateway/browser.',
+        selector: 'ImportDeclaration[importKind!="type"][source.value="@floway-dev/gateway-control-plane/app-type"]',
+        message: 'Web packages must use import type for @floway-dev/gateway-control-plane/app-type.',
+      }, {
+        selector: 'ExportNamedDeclaration[exportKind!="type"][source.value="@floway-dev/gateway-control-plane/app-type"]',
+        message: 'Web packages must use export type for @floway-dev/gateway-control-plane/app-type.',
+      }, {
+        selector: 'ImportDeclaration[importKind!="type"][source.value="@fluentui/react-components"]',
+        message: 'Import Fluent values through @floway-dev/web-winui (`fluentComponents`) so WinUI appearance, motion, and decorators reach every instance. Use `import type` when only types are needed.',
+      }, {
+        selector: 'ImportDeclaration[importKind!="type"][source.value="@fluentui/react-toast"]',
+        message: 'Import Fluent toast values through @floway-dev/web-winui so the WinUI toaster owns every toast instance.',
       }, {
         // Griffel injects its sheet after the utility sheet, and `Text`'s root
         // states white-space, overflow and text-overflow while `Link`'s states
@@ -408,7 +390,7 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['apps/web/src/i18n/index.ts'],
+    files: ['web/i18n/src/runtime.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         paths: [{
@@ -421,7 +403,7 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['apps/web/src/i18n/translation.tsx'],
+    files: ['web/i18n/src/translation.tsx', 'web/i18n/src/use-locale.ts', 'web/i18n/src/form-issues.ts'],
     rules: {
       'no-restricted-imports': ['error', {
         paths: [{
@@ -436,7 +418,8 @@ const config: Linter.Config[] = [
   {
     files: [
       '**/__tests__/**/*.{ts,tsx}',
-      'packages/test-utils/**/*.ts',
+      'core/test-utils/**/*.ts',
+      '**/src/testing/**/*.{ts,tsx}',
     ],
     rules: {
       'no-restricted-imports': ['error', {
@@ -445,7 +428,8 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['apps/web/__tests__/**/*.{ts,tsx}'],
+    files: ['web/*/__tests__/**/*.{ts,tsx}', 'upstreams/*/web/__tests__/**/*.{ts,tsx}'],
+    ignores: ['web/winui/__tests__/**'],
     rules: {
       'no-restricted-imports': ['error', {
         paths: [WEB_REACT_I18NEXT_RESTRICTION],

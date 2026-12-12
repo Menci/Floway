@@ -1,0 +1,24 @@
+{
+  "name": "@floway-dev/gateway-contracts",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/upstream-shared": "workspace:*",
+    "ulid": "^3.0.2",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@floway-dev/test-utils": "workspace:*"
+  }
+}

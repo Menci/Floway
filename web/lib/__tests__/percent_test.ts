@@ -1,0 +1,16 @@
+import { describe, expect, it } from 'vitest';
+
+import { NO_READING } from '../src/no-reading';
+import { clampPercent, percentText } from '../src/percent';
+
+describe('percentages', () => {
+  // Unknown and zero are different readings, so an unusable one comes back as
+  // null and is written as a dash rather than as 0%.
+  it('reports an unusable reading as unknown rather than as zero', () => {
+    expect(clampPercent(Number.NaN)).toBeNull();
+    expect(clampPercent(Number.POSITIVE_INFINITY)).toBeNull();
+    expect(percentText(null)).toBe(NO_READING);
+    expect(percentText(0)).toBe('0%');
+    expect(percentText(100)).toBe('100%');
+  });
+});

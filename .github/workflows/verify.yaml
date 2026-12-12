@@ -42,16 +42,10 @@ jobs:
   # unnecessary. Passing `--no-sort` lets pnpm fill all runner cores without
   # waiting on dependency barriers.
   #
-  # Two balanced jobs: `apps/*` (`web`, `platform-node`, `platform-cloudflare`)
-  # carry three heavy tsconfigs that each pull in large source graphs, so
-  # placing all three apps together keeps both `typecheck (apps)` and
-  # `typecheck (packages)` well below the workflow floor without adding runners.
-  #
-  # The cost is duplicated work: the apps and `packages/gateway` re-resolve the
-  # same workspace sources. Total CPU rises slightly while wall-clock drops,
-  # which is the trade this workflow makes.
-  #
-  # The root `scripts` config has its own tsconfig and rides with the package job.
+  # Two complementary category-level jobs cover every workspace package without
+  # enumerating individual packages: `web/*` + `platforms/*` on one runner, and
+  # all remaining workspace packages (`!./web/*` & `!./platforms/*`) plus the
+  # root `tsconfig.scripts.json` on the other.
   typecheck:
     permissions:
       contents: read
@@ -60,30 +54,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: typecheck (apps)
-            run: pnpm --filter './apps/*' -r --no-sort run typecheck
-          - name: typecheck (packages)
-            run: pnpm --filter '!./apps/*' -r --no-sort run typecheck && pnpm exec tsc --noEmit -p tsconfig.scripts.json
+          - name: typecheck (web & platforms)
+            run: pnpm --filter './web/*' --filter './platforms/*' -r --no-sort run typecheck
+          - name: typecheck (core, upstreams, gateway & tools)
+            run: pnpm --filter '!./web/*' --filter '!./platforms/*' -r --no-sort run typecheck && pnpm exec tsc --noEmit -p tsconfig.scripts.json
     name: ${{ matrix.name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Set up workspace
         uses: ./.github/actions/setup-workspace
-      # `apps/web`'s own typecheck script runs `react-router typegen` first; no
+      # `web/app`'s own typecheck script runs `react-router typegen` first; no
       # other package reads the generated route types.
       - name: ${{ matrix.name }}
         run: ${{ matrix.run }}
 
   # Lint is type-aware: every file is parsed against its TypeScript project, so
   # its cost scales with file count and loaded TS projects. It runs as three
-  # jobs split by measured cost: `apps`, `packages/gateway`, and the remaining
-  # packages. The target sets are complementary by construction and cover all
-  # lintable files without overlap (`eslint.config.ts` and `vitest.config.ts`
-  # live in ESLint's `ignores` outside any checked TS project).
-  #
-  # A two-way split would push lint past the workflow floor; three jobs keep
-  # every lint runner around 65–90 s total.
+  # category-level jobs (`web` + `platforms`, `gateway`, and `core` + `upstreams`
+  # + `scripts` + `tools`), covering every lintable file without enumerating
+  # individual packages.
   lint:
     permissions:
       contents: read
@@ -92,12 +82,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: lint (apps)
-            targets: apps
+          - name: lint (web & platforms)
+            targets: web platforms
           - name: lint (gateway)
-            targets: packages/gateway
-          - name: lint (other packages)
-            targets: packages/agent-setup packages/http packages/pipeline packages/platform packages/protocols packages/proxy packages/test-utils packages/translate packages/upstream packages/upstream-azure packages/upstream-chatgpt packages/upstream-claude-code packages/upstream-copilot packages/upstream-custom packages/upstream-kimi-code packages/upstream-ollama packages/upstream-vertex scripts tools
+            targets: gateway
+          - name: lint (core, upstreams & tooling)
+            targets: core upstreams scripts tools
     name: ${{ matrix.name }}
     steps:
       - name: Checkout
@@ -142,9 +132,9 @@ jobs:
       - name: test-installers (${{ matrix.shard }}/2)
         run: CODEX_TEST_BIN="$GITHUB_WORKSPACE/data/codex-ci/node_modules/.bin/codex" pnpm exec cross-env NODE_OPTIONS="--max-old-space-size=8192" vitest run --project agent-setup-installers --shard=${{ matrix.shard }}/2
 
-  # Ten shards for the 766 non-installer files, ~77 files each. Per-file module
-  # transform and import dominate over test execution (~85% of Vitest CPU time),
-  # so shrinking case count left wall-clock governed by file count.
+  # Ten shards for all non-installer test suites. Per-file module transform and
+  # import dominate over test execution (~85% of Vitest CPU time), so shrinking
+  # case count left wall-clock governed by file count.
   #
   # Keeping total Verify jobs at 19 (<= 19 so even a `main` push running
   # alongside `build.yaml`'s single job stays within the 20-runner concurrency

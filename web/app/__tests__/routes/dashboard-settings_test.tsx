@@ -1,0 +1,118 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { i18n, setLanguage } from '../../src/i18n';
+import DashboardSettings from '../../src/routes/dashboard-settings';
+import { useAuthStore } from '../../src/stores/auth-store';
+import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { stubLocalStorage } from '@floway-dev/web-lib/testing';
+import { OutcomeToastProvider } from '@floway-dev/web-ui';
+import { __testing as mirrorTesting } from '@floway-dev/web-ui-text-editor';
+import { renderInApp } from '@floway-dev/web-winui/testing';
+
+stubLocalStorage();
+
+const user = {
+  id: 1,
+  username: 'admin',
+  isAdmin: true,
+  canViewPermissions: true,
+  canViewUpstreams: true,
+  preferences: { ...defaultUserPreferences, foldSmallSeries: true },
+};
+
+const renderPage = () => renderInApp(<RouterProvider router={createMemoryRouter([
+  { path: '/dashboard/settings', element: <OutcomeToastProvider><DashboardSettings /></OutcomeToastProvider> },
+], { initialEntries: ['/dashboard/settings'] })} />);
+
+const reload = vi.fn();
+
+beforeEach(async () => {
+  window.localStorage.clear();
+  reload.mockReset();
+  mirrorTesting.setReloadHandler(reload);
+  mirrorTesting.resetBootState(false);
+  await setLanguage('en');
+  useAuthStore.getState().clear();
+  useAuthStore.getState().primeFromLogin({ token: 'session', user });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('preference form', () => {
+  it('saves the draft only after the operator submits it', async () => {
+    const fetch = vi.fn(async () => Response.json({ preferences: { ...defaultUserPreferences, quotaDisplay: 'used', foldSmallSeries: true } }));
+    vi.stubGlobal('fetch', fetch);
+    renderPage();
+
+    const save = screen.getByRole('button', { name: 'Save preferences' });
+    // The button stays operable with nothing to save; pressing it sends no request.
+    expect(save.getAttribute('aria-disabled')).toBeNull();
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Quota display' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Usage' }));
+    // The draft has not reached the session yet: the rest of the dashboard still reads the saved value.
+    expect(useAuthStore.getState().session!.user.preferences.quotaDisplay).toBe('remaining');
+    expect(fetch).not.toHaveBeenCalled();
+
+    fireEvent.click(save);
+    await waitFor(() => expect(useAuthStore.getState().session!.user.preferences).toEqual({ ...defaultUserPreferences, quotaDisplay: 'used', foldSmallSeries: true }));
+
+    const request = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    const url = new URL(request[0], 'http://localhost');
+    expect(url.pathname).toBe('/api/users/me/preferences');
+    expect(request[1].method).toBe('PATCH');
+    expect(JSON.parse(String(request[1].body))).toEqual({ quotaDisplay: 'used', language: null });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('omits a description on Language and places UI text editor under Developer below Security', () => {
+    renderPage();
+    expect(screen.queryByText(/Language used by the dashboard/i)).toBeNull();
+    const headings = screen.getAllByRole('heading', { level: 4 }).map(node => node.textContent);
+    expect(headings).toEqual([
+      i18n.t('settings.account.appearance'),
+      i18n.t('settings.account.security'),
+      i18n.t('settings.account.developer'),
+    ]);
+  });
+
+  it('persists UI text editor mode and reloads when toggled', async () => {
+    const fetch = vi.fn(async () => Response.json({ preferences: { ...defaultUserPreferences, uiTextEditor: true, foldSmallSeries: true } }));
+    vi.stubGlobal('fetch', fetch);
+    renderPage();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'UI text editor' }));
+
+    await waitFor(() => expect(useAuthStore.getState().session!.user.preferences.uiTextEditor).toBe(true));
+    const request = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(request[1].body))).toEqual({ uiTextEditor: true });
+    expect(mirrorTesting.readStored()).toBe(true);
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('keeps the saved value when the server refuses the write', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Unavailable' }, { status: 503 })));
+    renderPage();
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Quota display' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Usage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save preferences' }));
+
+    await waitFor(() => expect(screen.getByText('Unavailable')).toBeTruthy());
+    expect(useAuthStore.getState().session!.user.preferences.quotaDisplay).toBe('remaining');
+    expect(i18n.language).toBe('en');
+  });
+
+  it('keeps UI text editor off and reports an error when the server refuses the toggle', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Developer unavailable' }, { status: 503 })));
+    renderPage();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'UI text editor' }));
+
+    await waitFor(() => expect(screen.getByText('Developer unavailable')).toBeTruthy());
+    expect(useAuthStore.getState().session!.user.preferences.uiTextEditor).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+});

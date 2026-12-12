@@ -1,0 +1,51 @@
+{
+  "name": "@floway-dev/gateway-data-plane",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/access-control": "workspace:*",
+    "@floway-dev/agent-setup": "workspace:*",
+    "@floway-dev/agent-setup-config": "workspace:*",
+    "@floway-dev/gateway-catalog": "workspace:*",
+    "@floway-dev/gateway-contracts": "workspace:*",
+    "@floway-dev/gateway-dial": "workspace:*",
+    "@floway-dev/gateway-dump": "workspace:*",
+    "@floway-dev/gateway-repo": "workspace:*",
+    "@floway-dev/gateway-runtime": "workspace:*",
+    "@floway-dev/gateway-web-search": "workspace:*",
+    "@floway-dev/http": "workspace:*",
+    "@floway-dev/pipeline": "workspace:*",
+    "@floway-dev/platform": "workspace:*",
+    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/translate": "workspace:*",
+    "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-chatgpt": "workspace:*",
+    "cbor-x": "^1.6.6",
+    "es-toolkit": "^1.49.0",
+    "hono": "^4.13.20",
+    "http-dates": "1.2.0",
+    "jsonrepair": "^3.14.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@floway-dev/proxy": "workspace:*",
+    "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream-azure": "workspace:*",
+    "@floway-dev/upstream-claude-code": "workspace:*",
+    "@floway-dev/upstream-copilot": "workspace:*",
+    "@floway-dev/upstream-custom": "workspace:*",
+    "@floway-dev/upstream-kimi-code": "workspace:*",
+    "@floway-dev/upstream-ollama": "workspace:*",
+    "@floway-dev/upstream-vertex": "workspace:*"
+  }
+}
