@@ -2,7 +2,7 @@ import { createOpenAIResponsesStorageKey, hashOpenAIResponsesItem, openaiRespons
 import { getRepo } from '../../../../repo/index.ts';
 import { assertSameStoredOpenAIResponsesItem, cloneStoredOpenAIResponsesItem, cloneStoredOpenAIResponsesSnapshot, compareOpenAIResponsesItemsByFreshness, scopedOpenAIResponsesKey } from '../../../../repo/openai-responses-clone.ts';
 import { quantizeOpenAIResponsesRefreshedAt, openaiResponsesStateCutoff } from '../../../../repo/openai-responses-retention.ts';
-import type { ApiKey, Repo, StoredOpenAIResponsesItem, StoredOpenAIResponsesSnapshot } from '../../../../repo/types.ts';
+import type { Repo, StoredOpenAIResponsesItem, StoredOpenAIResponsesSnapshot } from '../../../../repo/types.ts';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 interface OpenAIResponsesStatefulItemLookup {
@@ -351,7 +351,10 @@ export class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStat
   }
 }
 
-type OpenAIResponsesStatePolicy = Pick<ApiKey, 'id' | 'openaiResponsesRetentionSeconds'>;
+export interface OpenAIResponsesStatePolicy {
+  readonly id: string;
+  readonly openaiResponsesRetentionSeconds: number;
+}
 
 const createDurableBacking = (apiKey: OpenAIResponsesStatePolicy, requestStartedAt: number): RepoOpenAIResponsesStatefulBacking | null =>
   apiKey.openaiResponsesRetentionSeconds === 0

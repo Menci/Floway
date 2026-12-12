@@ -16,6 +16,7 @@ export * from './sse.ts';
 export * from './parse-sse.ts';
 export * from './parse-events.ts';
 export * from './preferences.ts';
+export * from './client-settings.ts';
 
 export { isJsonObject, isRawNumber, jsonInteger, parseJsonNumber, parseJSONWithRawNumbers, type JsonNumber, type JsonObject } from './json.ts';
 export { captureExtras } from './reassemble-extras.ts';

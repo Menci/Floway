@@ -4,6 +4,7 @@ import { createAccessRecord, deleteAccessRecord, getPermissionsData, listAccessR
 import { AGENT_SETUP_ROUTE_PATH, agentSetupControlRoutes } from './agent-setup.ts';
 import { createKey, deleteKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
 import { authLogin, authLogout, authMe } from './auth/routes.ts';
+import { getClientSettings, getCodexModelsPreview, putGlobalClientSettings, putOwnClientSettings } from './client-settings/routes.ts';
 import { exportData, importData } from './data-transfer/routes.ts';
 import { dumpRoutes } from './dump.ts';
 import { createGroup, deleteGroup, listGroups, setGroupMember, updateGroup } from './groups/routes.ts';
@@ -11,10 +12,10 @@ import { createAlias, deleteAlias, listAliases, updateAlias } from './model-alia
 import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
-import { accessRecordBody, adminSiteSettingsBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, updateOwnPreferencesBody, claudeCodeOAuthAuthorizeUrlBody, claudeCodeOAuthExchangeBody, claudeCodeOAuthRefreshBody, claudeCodeProbeBody, claudeCodeSetupTokenAuthorizeUrlBody, claudeCodeSetupTokenExchangeBody, chatgptImportExchangeBody, chatgptImportPreviewBody, chatgptOAuthAuthorizeUrlBody, chatgptOAuthRefreshBody, chatgptRateLimitResetConsumeBody, chatgptRateLimitResetCreditsBody, copilotOAuthDeviceLoginPollBody, copilotOAuthDeviceLoginStartBody, copilotQuotaBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUpstreamBody, createUserBody, exportQuery, importBody, modelsQuery, kimiCodeUsageBody, ollamaUsageBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
+import { accessRecordBody, upstreamMetricsQuery, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, codexModelsQuery, updateOwnPreferencesBody, claudeCodeOAuthAuthorizeUrlBody, claudeCodeOAuthExchangeBody, claudeCodeOAuthRefreshBody, claudeCodeProbeBody, claudeCodeSetupTokenAuthorizeUrlBody, claudeCodeSetupTokenExchangeBody, chatgptImportExchangeBody, chatgptImportPreviewBody, chatgptOAuthAuthorizeUrlBody, chatgptOAuthRefreshBody, chatgptRateLimitResetConsumeBody, chatgptRateLimitResetCreditsBody, copilotOAuthDeviceLoginPollBody, copilotOAuthDeviceLoginStartBody, copilotQuotaBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUpstreamBody, createUserBody, exportQuery, importBody, modelsQuery, kimiCodeUsageBody, ollamaUsageBody, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
-import { getAdminSiteSettings, getAutoReviewPreview, getSiteSettings, putAdminSiteSettings, putSiteSettings } from './site-settings/routes.ts';
+import { getSiteSettings, putSiteSettings } from './site-settings/routes.ts';
 import { tokenUsageOverview } from './token-usage/overview.ts';
 import { tokenUsage } from './token-usage/routes.ts';
 import { upstreamMetrics } from './upstream-metrics/routes.ts';
@@ -53,6 +54,8 @@ export const controlPlaneRoutes = new Hono<{ Variables: AuthVars }>()
   .get('/api/runtime-info', c => c.json(getRuntimeInfo(c.req.raw)))
   // Public read: the sign-in page renders the site name before authentication.
   .get('/api/site-settings', getSiteSettings)
+  .get('/api/client-settings', getClientSettings)
+  .get('/api/client-settings/codex-models', zValidator('query', codexModelsQuery), getCodexModelsPreview)
   .get('/api/keys', listKeys)
   .post('/api/keys', zValidator('json', createKeyBody), createKey)
   .post('/api/keys/:id/rotate', zValidator('json', rotateKeyBody), rotateKey)
@@ -103,6 +106,7 @@ export const controlPlaneRoutes = new Hono<{ Variables: AuthVars }>()
   // passwords through PATCH /api/users/:id below, which is admin-gated.
   .patch('/api/users/me/password', zValidator('json', changeOwnPasswordBody), changeOwnPassword)
   .patch('/api/users/me/preferences', zValidator('json', updateOwnPreferencesBody), updateOwnPreferences)
+  .put('/api/users/me/client-settings', zValidator('json', clientSettingsOverridesBody), putOwnClientSettings)
   .get('/api/permissions', getPermissionsData)
   .get('/api/access-records', listAccessRecords)
   .post('/api/access-resolve', zValidator('json', resolveAccessBody), resolveAccess)
@@ -142,9 +146,7 @@ export const controlPlaneRoutes = new Hono<{ Variables: AuthVars }>()
     .put('/aliases/:id', zValidator('json', updateAliasBody), updateAlias)
     .delete('/aliases/:id', deleteAlias)
     .put('/site-settings', zValidator('json', siteSettingsBody), putSiteSettings)
-    .get('/site-settings/config', getAdminSiteSettings)
-    .put('/site-settings/config', zValidator('json', adminSiteSettingsBody), putAdminSiteSettings)
-    .get('/site-settings/auto-review-preview', getAutoReviewPreview)
+    .put('/client-settings/global', zValidator('json', clientSettingsOverridesBody), putGlobalClientSettings)
     .get('/search-config', getWebSearchConfigRoute)
     .put('/search-config', zValidator('json', webSearchConfigSchema), putWebSearchConfigRoute)
     .post('/search-config/test', zValidator('json', webSearchConfigSchema), testWebSearchConfigRoute)

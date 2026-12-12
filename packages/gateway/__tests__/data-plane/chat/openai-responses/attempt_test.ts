@@ -88,9 +88,9 @@ const installRepo = () => {
   void repo.apiKeys.save({
     id: API_KEY_ID, userId: 1, name: 'OpenAI Responses test key', key: 'raw-responses-test',
     serverSecret: '99'.repeat(32), createdAt: '2026-01-01T00:00:00.000Z',
-    upstreamIds: null, randomizeUpstreams: false, deletedAt: null, dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: TEST_OPENAI_RESPONSES_RETENTION_SECONDS,
+    upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null,
   });
+  void repo.clientSettings.save('key', API_KEY_ID, { openaiResponsesRetentionSeconds: TEST_OPENAI_RESPONSES_RETENTION_SECONDS });
   return repo;
 };
 

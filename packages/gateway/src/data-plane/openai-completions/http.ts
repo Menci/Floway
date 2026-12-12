@@ -8,7 +8,7 @@
 
 import type { Context } from 'hono';
 
-import { respondOpenAICompletionsSse } from './respond.ts';
+import { respondOpenAICompletionsEarlySse, respondOpenAICompletionsSse } from './respond.ts';
 import { tokenUsageFromOpenAICompletionsUsage } from './usage.ts';
 import type { TokenUsage } from '../../repo/types.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
@@ -83,7 +83,14 @@ export const openaiCompletions = async (c: Context): Promise<Response> => {
       return upstream.instance.callOpenAICompletions(model, upstreamBody, ctx.abortSignal, opts);
     },
     response: wantsStream
-      ? { format: 'strategy', respond: context => respondOpenAICompletionsSse(context, transformFrame, settleUsage) }
+      ? {
+          format: 'strategy',
+          respond: context => respondOpenAICompletionsSse(context, transformFrame, settleUsage),
+          earlySse: {
+            protocol: 'openaiCompletions',
+            respond: context => respondOpenAICompletionsEarlySse(context, transformFrame, settleUsage),
+          },
+        }
       : {
           format: 'json',
           extractBilling: (body: unknown) => {

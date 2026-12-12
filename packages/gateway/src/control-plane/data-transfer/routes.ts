@@ -17,18 +17,17 @@ import { type CtxWithJson, type CtxWithQuery } from '../../middleware/zod-valida
 import { groupNameKey } from '../../repo/group-names.ts';
 import { getRepo } from '../../repo/index.ts';
 import { DIRECT_FALLBACK_IDS } from '../../repo/proxy-fallback-list.ts';
-import type { ApiKey, Group, SiteSettings, UpstreamMetricRecord, PerformanceTelemetryRecord, UsageRecord, User, UserPreferencesRepo, WebSearchUsageRecord } from '../../repo/types.ts';
+import type { ApiKey, ClientSettingsRecord, Group, SiteSettings, UpstreamMetricRecord, PerformanceTelemetryRecord, UsageRecord, User, UserPreferencesRepo, WebSearchUsageRecord } from '../../repo/types.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import { supportsManualModels } from '../../upstreams/models-refresh.ts';
 import { type exportQuery, type importBody } from '../schemas.ts';
 import { saveUpstreams } from '../shared/save-upstreams.ts';
 import { type FullSerializedUpstreamRecord, upstreamRecordToFullJson } from '../upstreams/serialize.ts';
-import { DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS } from '@floway-dev/agent-setup';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 
 interface ExportPayload {
-  version: typeof EXPORT_VERSION;
+  version: 29;
   exportedAt: string;
   data: {
     users: User[];
@@ -45,6 +44,7 @@ interface ExportPayload {
     performanceIncluded: boolean;
     searchConfig: WebSearchConfig;
     siteSettings: SiteSettings;
+    clientSettings: ClientSettingsRecord[];
   };
 }
 
@@ -116,7 +116,7 @@ export const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
   const includePerformance = c.req.valid('query').include_performance === '1';
   const memberships = await repo.groups.listMemberships();
 
-  const [users, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings] = await Promise.all([
+  const [users, userPreferences, groups, accessRecords, apiKeys, usage, webSearchUsage, upstreamMetrics, performance, rawWebSearchConfig, upstreams, proxies, siteSettings, clientSettings] = await Promise.all([
     repo.users.listIncludingDeleted(),
     repo.userPreferences.listAll(),
     repo.groups.listIncludingDeleted(),
@@ -130,6 +130,7 @@ export const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
     repo.upstreams.list(),
     repo.proxies.list(),
     repo.siteSettings.get(),
+    repo.clientSettings.listAll(),
   ]);
 
   const manualModelsByUpstream = await repo.upstreamModels.listManualModelsByUpstreams(
@@ -153,6 +154,7 @@ export const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
       performanceIncluded: includePerformance,
       searchConfig: rawWebSearchConfig === null ? parseWebSearchConfigDefault() : parseWebSearchConfigStrict(rawWebSearchConfig),
       siteSettings,
+      clientSettings,
     },
   };
   if (includePerformance) payload.data.performance = performance;
@@ -161,15 +163,10 @@ export const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
 };
 
 export const importData = async (c: CtxWithJson<typeof importBody>) => {
-  const { mode, version, data: rawData } = c.req.valid('json');
+  const { mode, data: rawData } = c.req.valid('json');
   const parsed = parseImportData(rawData);
   if (parsed.type === 'invalid') return c.json({ error: parsed.error }, 400);
-  const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings } = parsed.data;
-
-  if (siteSettings.codexAutoReviewFallbacks === undefined) {
-    if (version !== 28) return c.json({ error: 'siteSettings.codexAutoReviewFallbacks is required' }, 400);
-    if (mode === 'replace') siteSettings.codexAutoReviewFallbacks = [...DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS];
-  }
+  const { users, userPreferences, groups, accessRecords, apiKeys, upstreams, proxies, usage, searchUsage, upstreamMetrics, performance, performanceIncluded, searchConfig, siteSettings, clientSettings } = parsed.data;
 
   const repo = getRepo();
   // Merge mode needs each key's prior dump policy to identify transitions that
@@ -217,6 +214,7 @@ export const importData = async (c: CtxWithJson<typeof importBody>) => {
       repo.openaiResponsesSnapshots.deleteAll(),
       repo.openaiResponsesItems.deleteAll(),
       repo.userPreferences.deleteAll(),
+      repo.clientSettings.deleteAll(),
       repo.accessRecords.deleteAll(),
       repo.groups.deleteAll(),
       repo.users.deleteAll(),
@@ -260,6 +258,7 @@ export const importData = async (c: CtxWithJson<typeof importBody>) => {
   }))));
   for (const record of performance) await repo.performance.set(record);
   await repo.siteSettings.save(siteSettings);
+  for (const record of clientSettings) await repo.clientSettings.save(record.scope, record.scopeId, record.settings);
   await repo.webSearchConfig.save(searchConfig);
 
   return c.json({

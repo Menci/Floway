@@ -8,7 +8,7 @@ import { refreshModels } from '../../src/upstreams/models-refresh.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import { initEnv, initExternalResourceFetcher, initFileStore, initImageProcessor, initSocketDial } from '@floway-dev/platform';
-import type { UserPreferences } from '@floway-dev/protocols/common';
+import type { ClientSettingsOverrides, UserPreferences } from '@floway-dev/protocols/common';
 import { createInMemoryImageProcessor, MemoryFileStore } from '@floway-dev/test-utils';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
@@ -21,6 +21,7 @@ interface SetupOptions {
   // the "no ADMIN_KEY at all" path need this explicit third value.
   adminKey?: string | null;
   apiKey?: ApiKey;
+  clientSettings?: ClientSettingsOverrides;
   githubAccount?: CopilotAccountFixture;
   copilotUpstream?: UpstreamRecord;
   webSearchConfig?: WebSearchConfig;
@@ -222,7 +223,7 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
     values: { 'Model.Use': true },
   });
 
-  const apiKey = options.apiKey ?? {
+  const apiKey: ApiKey = options.apiKey ?? {
     id: `key_${crypto.randomUUID()}`,
     userId: 2,
     name: 'Primary key',
@@ -230,12 +231,11 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
     serverSecret: '00'.repeat(32),
     createdAt: '2026-03-15T00:00:00.000Z',
     upstreamIds: null,
-    randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 30 * 24 * 60 * 60,
   };
   await repo.apiKeys.save(apiKey);
+  await repo.clientSettings.save('key', apiKey.id, options.clientSettings ?? { openaiResponsesRetentionSeconds: 30 * 24 * 60 * 60 });
 
   const githubAccount = options.githubAccount ?? {
     token: `ghu_${crypto.randomUUID().replace(/-/g, '')}`,

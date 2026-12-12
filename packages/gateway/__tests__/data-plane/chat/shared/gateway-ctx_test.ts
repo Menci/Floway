@@ -6,6 +6,7 @@ import { createChatGatewayCtxFromHono } from '../../../../src/data-plane/chat/sh
 import { createSidecarCodecFactory, SidecarDomain } from '../../../../src/data-plane/chat/shared/sidecar-codec.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import type { ApiKey, User } from '../../../../src/repo/types.ts';
+import { resolveClientSettings } from '@floway-dev/protocols/common';
 
 const user: User = {
   id: 1, username: 'owner', passwordHash: null, isAdmin: false,
@@ -14,14 +15,15 @@ const user: User = {
 test('signs sidecars with the authenticated key secret', async () => {
   const apiKey: ApiKey = {
     id: 'key', userId: 1, name: 'test', key: 'test-key', serverSecret: '11'.repeat(32),
-    createdAt: '2026-01-01T00:00:00.000Z', upstreamIds: null, randomizeUpstreams: false, deletedAt: null,
-    dumpRetentionSeconds: null, openaiResponsesRetentionSeconds: 0,
+    createdAt: '2026-01-01T00:00:00.000Z', upstreamIds: null, deletedAt: null,
+    dumpRetentionSeconds: null,
   };
   const app = new Hono<{
     Variables: AuthVars;
   }>().get('/', async c => {
     c.set('apiKey', apiKey);
     c.set('user', user);
+    c.set('clientSettings', resolveClientSettings({}));
     const ctx = createChatGatewayCtxFromHono(c, {
       wantsStream: false, requestBody: { bytes: new Uint8Array(), streamError: null },
       backgroundScheduler: promise => { void promise; },

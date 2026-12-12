@@ -1,7 +1,8 @@
-import { respondOpenAIChatCompletions } from './respond.ts';
+import { respondOpenAIChatCompletions, respondOpenAIChatCompletionsEarlySse } from './respond.ts';
 import { openaiChatCompletionsServe } from './serve.ts';
 import type { AuthedContext } from '../../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
+import { shouldEarlyRespondStream } from '../../shared/client-settings.ts';
 import { createGatewayCtxFromHono, finalizeGatewayResponse, type GatewayCtx } from '../../shared/gateway-ctx.ts';
 import { inboundHeaders } from '../../shared/inbound-headers.ts';
 import { readRequestBody, takeRequestBody, type RequestBody } from '../../shared/request-body.ts';
@@ -55,7 +56,16 @@ export const openaiChatCompletionsHttp = {
       const includeUsageChunk = payload.stream_options?.include_usage === true;
       const expectedChoices = payload.n ?? undefined;
       ctx = createChatGatewayCtxFromHono(c, { wantsStream, requestBody: takeRequestBody(requestBody), model: payload.model, backgroundScheduler: backgroundSchedulerFromContext(c) }, apiKey => createNonOpenAIResponsesSourceStore(apiKey.id));
-      const result = await openaiChatCompletionsServe.generate({ payload, ctx, headers: inboundHeaders(c) });
+      const headers = inboundHeaders(c);
+      if (shouldEarlyRespondStream(ctx, 'openaiChatCompletions')) {
+        const prepared = await openaiChatCompletionsServe.prepareGenerate({ payload, ctx, headers });
+        if (prepared.kind === 'failure') {
+          const response = await respondOpenAIChatCompletions(c, prepared.result, true, includeUsageChunk, ctx, expectedChoices);
+          return finalizeGatewayResponse(ctx, response);
+        }
+        return finalizeGatewayResponse(ctx, await respondOpenAIChatCompletionsEarlySse(c, prepared.execute, includeUsageChunk, ctx, expectedChoices));
+      }
+      const result = await openaiChatCompletionsServe.generate({ payload, ctx, headers });
       const response = await respondOpenAIChatCompletions(c, result, wantsStream, includeUsageChunk, ctx, expectedChoices);
       return finalizeGatewayResponse(ctx, response);
     } catch (error) {

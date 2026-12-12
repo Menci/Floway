@@ -298,6 +298,42 @@ const useStyles = makeStyles({
     boxSizing: 'border-box',
     padding: '16px',
   },
+  contentFlush: {
+    overflow: 'hidden',
+    padding: 0,
+  },
+  // DefaultSettingsExpanderItemStyle: MinHeight 52, top-only 1px border, corner
+  // radius 0, and SettingsExpanderItemPadding 58,8,44,8. Our header icon slot
+  // is 24px wide (4px wider than WinUI's 20px icon box) and our chevron box
+  // sits inside a 4px trailing edge (36px total vs WinUI's 44px), so we align
+  // item text to `16px + ICON_COLUMN` (62px) and trailing controls to `36px` so
+  // nested dropdowns line up directly beneath the expander header's control.
+  // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml#L16-L34
+  expanderItem: {
+    alignItems: 'center',
+    backgroundColor: 'var(--winui-card-background-fill-secondary)',
+    borderTopStyle: 'solid',
+    borderTopWidth: '1px',
+    borderTopColor: 'var(--winui-card-stroke-default)',
+    boxSizing: 'border-box',
+    color: 'var(--winui-text-fill-primary)',
+    display: 'flex',
+    minHeight: '52px',
+    paddingBlock: '8px',
+    paddingInlineEnd: '36px',
+    paddingInlineStart: `calc(16px + ${ICON_COLUMN})`,
+    '&:first-child': {
+      borderTopWidth: 0,
+    },
+    [WRAPPED]: {
+      flexWrap: 'wrap',
+      paddingInlineEnd: '16px',
+      rowGap: '8px',
+    },
+    [WRAPPED_NO_ICON]: {
+      paddingInlineStart: '16px',
+    },
+  },
   // A 32px square holding a 16px glyph, with no margin of its own: the square
   // is what spaces the glyph. It states no pointer states because the whole
   // header row is the button. The glyph names the primary text fill rather than
@@ -411,7 +447,7 @@ export function SettingsSwitch({ checked, disabled, label, onChange }: {
 // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L459-L474
 export function SettingsCard({ action, description, header, icon, onClick }: {
   action?: ReactNode | undefined;
-  description?: string | undefined;
+  description?: ReactNode;
   header: ReactNode;
   icon?: ReactNode | undefined;
   /** Makes the row itself the control that runs this action. */
@@ -440,14 +476,29 @@ export function SettingsCard({ action, description, header, icon, onClick }: {
   </div>;
 }
 
+export function SettingsExpanderItem({ action, description, header, icon }: {
+  action?: ReactNode | undefined;
+  description?: ReactNode;
+  header: ReactNode;
+  icon?: ReactNode | undefined;
+}) {
+  const styles = useStyles();
+  return <div className={styles.expanderItem}>
+    <CardText description={description} header={header} icon={icon} />
+    {action !== undefined && <span className={styles.action}>{action}</span>}
+  </div>;
+}
+
 // The disclosure and the trailing control are independent: the switch can be
 // thrown without opening the row and the row can be opened without touching the
 // switch. In the toolkit that falls out of routed events, which the DOM does
 // not do on its own.
 // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml
-export function SettingsExpander({ action, children, defaultOpen = false, description, disclosureDisabled = false, header, icon, revealOn, toggledOn }: {
+export function SettingsExpander({ action, children, contentFlush = false, defaultOpen = false, description, disclosureDisabled = false, header, icon, revealOn, toggledOn }: {
   action?: ReactNode | undefined;
   children: ReactNode;
+  /** Render stacked `SettingsExpanderItem` rows flush against the border instead of inside the 16px body inset. */
+  contentFlush?: boolean | undefined;
   defaultOpen?: boolean | undefined;
   description?: ReactNode;
   /** Disable the disclosure while leaving a trailing action operable. */
@@ -510,7 +561,7 @@ export function SettingsExpander({ action, children, defaultOpen = false, descri
       </span>
     </div>
     <ExpanderRegion open={open}>
-      <div aria-labelledby={headerId} className={styles.content} id={contentId} role="group">{children}</div>
+      <div aria-labelledby={headerId} className={mergeClasses(styles.content, contentFlush && styles.contentFlush)} id={contentId} role="group">{children}</div>
     </ExpanderRegion>
   </div>;
 }

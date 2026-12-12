@@ -378,7 +378,7 @@ const handleClientMessage = async (
       method: 'WS',
       model: payload.model,
       backgroundScheduler,
-    }, (apiKey, requestStartedAt) => session.createStore(apiKey, requestStartedAt, payload.store ?? undefined));
+    }, (apiKey, requestStartedAt, clientSettings) => session.createStore({ id: apiKey.id, openaiResponsesRetentionSeconds: clientSettings.openaiResponsesRetentionSeconds.value }, requestStartedAt, payload.store ?? undefined));
 
     let result;
     try {

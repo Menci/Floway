@@ -3,7 +3,6 @@
 // implementing the repository contract and typing the configuration.
 
 export { type AgentSetupConfiguration, agentSetupConfigurationSchema, agentSetupProviderSchema } from './configuration.ts';
-export { codexAutoReviewFallbacksSchema, DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS, selectCodexAutoReviewer } from './codex-auto-review.ts';
 export { InvalidAgentSetupEndpointError, normalizeAgentSetupEndpoint } from './extension-endpoint.ts';
 export {
   type AgentSetupControlDeps,

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { requireDashboardAdmin } from './guards';
 import { api, callApi } from '../api/client';
-import { parseBackupFile, type BackupFile, type BackupParseFailure } from '../components/backup-restore/file';
+import { BACKUP_FILE_VERSION, parseBackupFile, type BackupFile, type BackupParseFailure } from '../components/backup-restore/file';
 import { BackupFilePicker, BackupFileStats, BackupFileSummary } from '../components/backup-restore/file-picker';
 import { OperationSurface, OperationSurfaceBanner, OperationSurfaceRow } from '../components/backup-restore/operation-surface';
 import { countRecords, PREVIEW_LABEL_KEYS, recordSummary } from '../components/backup-restore/summary';
@@ -41,7 +41,7 @@ const formatParseError = (failure: BackupParseFailure, t: TFunction): ImportErro
     return {
       message: t('backupRestore.import.errorUnsupportedVersion', {
         found: String(failure.found),
-        expected: failure.expected,
+        expected: String(failure.expected),
       }),
     };
   case 'invalidStructure':
@@ -196,7 +196,7 @@ export default function DashboardAdminBackupRestore() {
     const handle = toasts.start(t('backupRestore.import.pending'));
     const result = await callApi(() => api.api.import.$post({
       json: {
-        version: importParsedData.version,
+        version: BACKUP_FILE_VERSION,
         mode: replaceExisting ? 'replace' : 'merge',
         data: importParsedData.data,
       },

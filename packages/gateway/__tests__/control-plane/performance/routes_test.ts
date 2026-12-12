@@ -15,10 +15,8 @@ test('/api/performance/overview keeps only the none axis global for a non-admin'
     serverSecret: '00'.repeat(32),
     createdAt: '2026-04-30T00:00:00.000Z',
     upstreamIds: null,
-    randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 0,
   });
 
   const sample = {
@@ -80,10 +78,8 @@ test('/api/performance/overview narrows an administrator to their own keys under
     serverSecret: '00'.repeat(32),
     createdAt: '2026-04-30T00:00:00.000Z',
     upstreamIds: null,
-    randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 0,
   });
 
   const sample = {

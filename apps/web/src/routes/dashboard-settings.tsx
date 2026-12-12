@@ -10,6 +10,9 @@ import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-settings';
 import { requireDashboardSession } from './guards';
 import { changeOwnPassword, updateOwnPreferences } from '../api/auth';
+import { getClientSettings, getCodexModelsPreview, putOwnClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
+import { previewStateFromApiResult, type CodexModelsPreviewState } from '../components/client-settings/codex-preview';
+import { ClientSettingsSection } from '../components/client-settings/section';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { DialogShell } from '../components/ui/dialog-shell';
 import { Dropdown, Input } from '../components/ui/fluent-form-controls';
@@ -24,7 +27,7 @@ import { browserLanguage, languageNames, normalizeLanguage, supportedLanguages }
 import { getAltKeyLabel, syncUiTextEditorPreference } from '../i18n/ui-text-editor/mirror';
 import { useUserPreferences } from '../lib/use-preferences';
 import { useAuthStore } from '../stores/auth-store';
-import { QUOTA_DISPLAYS, type QuotaDisplay, type UserPreferences } from '@floway-dev/protocols/browser';
+import { QUOTA_DISPLAYS, resolveClientSettings, type QuotaDisplay, type UserPreferences } from '@floway-dev/protocols/browser';
 
 const {
   Button,
@@ -35,9 +38,21 @@ const {
   Text,
 } = fluentComponents;
 
-export async function clientLoader() {
+interface LoaderData {
+  clientSettings: ClientSettingsSnapshot | null;
+  clientSettingsError: string | null;
+  codexPreview?: CodexModelsPreviewState | undefined;
+}
+
+export async function clientLoader(): Promise<LoaderData> {
   requireDashboardSession();
-  return null;
+  const [result, codexPreviewResult] = await Promise.all([
+    getClientSettings(),
+    getCodexModelsPreview(),
+  ]);
+  return result.error
+    ? { clientSettings: null, clientSettingsError: result.error.message, codexPreview: previewStateFromApiResult(codexPreviewResult) }
+    : { clientSettings: result.data, clientSettingsError: null, codexPreview: previewStateFromApiResult(codexPreviewResult) };
 }
 
 const passwordSchema = z
@@ -82,7 +97,7 @@ export async function clientAction({
   return { ok: true };
 }
 
-export default function DashboardSettings() {
+export default function DashboardSettings({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const [passwordOpen, setPasswordOpen] = useState(false);
 
@@ -101,6 +116,22 @@ export default function DashboardSettings() {
           icon={<LockClosed24Regular />}
           onClick={() => setPasswordOpen(true)}
         />
+
+        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.client.title')} /></div>
+        {loaderData.clientSettingsError
+          ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
+          : loaderData.clientSettings !== null && (
+            <ClientSettingsSection
+              codexPreview={loaderData.codexPreview}
+              initialSettings={loaderData.clientSettings.user}
+              onSave={async next => {
+                const res = await putOwnClientSettings(next);
+                return res.error ? res : { data: res.data.user };
+              }}
+              parent={resolveClientSettings({ global: loaderData.clientSettings.global })}
+              scope="user"
+            />
+          )}
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.developer')} /></div>
         <DeveloperSection />

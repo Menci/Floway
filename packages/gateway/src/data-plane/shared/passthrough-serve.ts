@@ -12,18 +12,27 @@ import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
 import type { PassthroughServeApiName } from './api-names.ts';
+import { shouldEarlyRespondStream } from './client-settings.ts';
 import type { GatewayCtx } from './gateway-ctx.ts';
 import { iterateCandidates } from './iterate-candidates.ts';
 import { passthroughAttempt } from './passthrough-attempt.ts';
+import type { RawAttemptResult } from './raw-attempt-result.ts';
 import { recordFailedRequest } from './telemetry/performance.ts';
 import { settle } from './telemetry/settle.ts';
 import { forwardUpstreamResponse } from './upstream-response.ts';
 import type { AuthedContext } from '../../middleware/auth.ts';
 import type { TokenUsage } from '../../repo/types.ts';
 import { enumerateModelCandidates } from '../upstreams/resolution.ts';
-import type { ModelKind } from '@floway-dev/protocols/common';
+import type { ModelKind, StreamingHttpProtocol } from '@floway-dev/protocols/common';
 import { toInternalDebugError } from '@floway-dev/upstream';
 import type { PerformanceOperation, PerformanceTelemetryContext, Upstream, UpstreamCallResult, UpstreamModel, TelemetryModelIdentity, UpstreamCallOptions } from '@floway-dev/upstream';
+
+export interface PassthroughEarlySseContext {
+  readonly c: AuthedContext;
+  readonly ctx: GatewayCtx;
+  readonly sourceApi: PassthroughServeApiName;
+  readonly open: () => Promise<RawAttemptResult>;
+}
 
 type PassthroughResponseHandling =
   | {
@@ -33,6 +42,10 @@ type PassthroughResponseHandling =
   | {
     readonly format: 'strategy';
     readonly respond: (context: PassthroughResponseStrategyContext) => Response | Promise<Response>;
+    readonly earlySse?: {
+      readonly protocol: StreamingHttpProtocol;
+      readonly respond: (context: PassthroughEarlySseContext) => Response | Promise<Response>;
+    };
   };
 
 export interface PassthroughResponseStrategyContext {
@@ -108,12 +121,7 @@ export const passthroughServe = async (input: PassthroughServeContext): Promise<
       return passthroughApiError(c, `Model ${model} does not support the ${sourceApi} endpoint.`, 400);
     }
 
-    // Iterate the viable list. Each candidate's attempt runs the upstream
-    // HTTP call and records performance telemetry; the shared
-    // iterator returns the first 2xx or, on exhaustion, the selected failure
-    // with the earliest retry hint preferred. Request-perf and dump attribution
-    // wait until this point so they land against the selected candidate.
-    const result = await iterateCandidates(
+    const runCandidates = () => iterateCandidates(
       viable,
       'passthroughServe',
       ctx,
@@ -123,6 +131,21 @@ export const passthroughServe = async (input: PassthroughServeContext): Promise<
         call,
       }),
     );
+
+    if (
+      responseHandling.format === 'strategy'
+      && responseHandling.earlySse !== undefined
+      && shouldEarlyRespondStream(ctx, responseHandling.earlySse.protocol)
+    ) {
+      return await responseHandling.earlySse.respond({ c, ctx, sourceApi, open: runCandidates });
+    }
+
+    // Iterate the viable list. Each candidate's attempt runs the upstream
+    // HTTP call and records performance telemetry; the shared
+    // iterator returns the first 2xx or, on exhaustion, the selected failure
+    // with the earliest retry hint preferred. Request-perf and dump attribution
+    // wait until this point so they land against the selected candidate.
+    const result = await runCandidates();
     const { http: response, performance: performanceContext, identity } = result;
 
     if (responseHandling.format === 'strategy') {

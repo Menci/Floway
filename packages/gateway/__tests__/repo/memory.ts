@@ -44,6 +44,8 @@ import type {
   AgentSetupRepository,
   BackoffRow,
   CatalogUpstreamRow,
+  ClientSettingsRecord,
+  ClientSettingsRepo,
   DueModelsRefreshCandidate,
   Group,
   GroupWithMembers,
@@ -106,8 +108,8 @@ import { usageMetricRows } from '../../src/repo/usage-metrics.ts';
 import { bucketForTtftMs, bucketForTpotUs } from '../../src/shared/performance-histogram.ts';
 import { assertWebSearchBackendName, type WebSearchConfig } from '../../src/shared/web-search-backends.ts';
 import { hasLocalManualCatalog } from '../../src/upstreams/models-refresh.ts';
-import { AgentSetupTokenCollisionError, DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS } from '@floway-dev/agent-setup';
-import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
+import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
+import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, isEmptyClientSettingsOverrides, multiplyDecimalStrings, normalizeClientSettingsOverrides, parseClientSettingsOverrides, parseUserPreferences, resolveClientSettings, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type ClientSettingsOverrideScope, type ClientSettingsOverrides, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamModelSource, type UpstreamRecord } from '@floway-dev/upstream';
 
 const SEED_ADMIN_USER: User = {
@@ -497,7 +499,7 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
 
   private schedulePolicyChanges(previous: ApiKey, next: ApiKey): Promise<void> {
     const schedules: Promise<void>[] = [];
-    if (previous.openaiResponsesRetentionSeconds !== next.openaiResponsesRetentionSeconds || previous.deletedAt !== next.deletedAt) {
+    if (previous.deletedAt !== next.deletedAt) {
       schedules.push(this.expirationSweeps.schedule('responses', next.id, 0));
     }
     if (previous.dumpRetentionSeconds !== next.dumpRetentionSeconds || previous.deletedAt !== next.deletedAt) {
@@ -571,7 +573,7 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
     const i = this.keys.findIndex(k => k.id === id && k.deletedAt === null);
     if (i < 0) return false;
     const previous = this.keys[i];
-    const next = { ...previous, deletedAt: new Date().toISOString(), openaiResponsesRetentionSeconds: 0 };
+    const next = { ...previous, deletedAt: new Date().toISOString() };
     this.keys[i] = next;
     try {
       await this.schedulePolicyChanges(previous, next);
@@ -588,7 +590,7 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
     for (let i = 0; i < this.keys.length; i++) {
       const k = this.keys[i];
       if (k.userId === userId && k.deletedAt === null) {
-        const next = { ...k, deletedAt: now, openaiResponsesRetentionSeconds: 0 };
+        const next = { ...k, deletedAt: now };
         updates.push({ index: i, previous: k, next });
       }
     }
@@ -1072,18 +1074,102 @@ class MemoryPerformanceRepo implements PerformanceRepo {
 }
 
 class MemorySiteSettingsRepo implements SiteSettingsRepo {
-  private settings: SiteSettings = {
-    siteName: null,
-    codexAutoReviewFallbacks: [...DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS],
-  };
+  private settings: SiteSettings = { siteName: null };
 
   get(): Promise<SiteSettings> {
-    return Promise.resolve(structuredClone(this.settings));
+    return Promise.resolve({ ...this.settings });
   }
 
-  save(settings: Partial<SiteSettings>): Promise<void> {
-    this.settings = { ...this.settings, ...structuredClone(settings) };
+  save(settings: SiteSettings): Promise<void> {
+    this.settings = { ...settings };
     return Promise.resolve();
+  }
+}
+
+class MemoryClientSettingsRepo implements ClientSettingsRepo {
+  private readonly records = new Map<string, ClientSettingsRecord>();
+
+  constructor(
+    private readonly onRetentionChange: (scope: ClientSettingsOverrideScope, scopeId: string) => Promise<void>,
+  ) {}
+
+  private keyFor(scope: ClientSettingsOverrideScope, scopeId: string): string {
+    return `${scope}\0${scopeId}`;
+  }
+
+  get(scope: ClientSettingsOverrideScope, scopeId: string): Promise<ClientSettingsOverrides> {
+    const record = this.records.get(this.keyFor(scope, scopeId));
+    return Promise.resolve(record === undefined ? {} : parseClientSettingsOverrides(structuredClone(record.settings)));
+  }
+
+  async getEffectiveLayers(userId: number, apiKeyId: string): Promise<{
+    global: ClientSettingsOverrides;
+    user: ClientSettingsOverrides;
+    key: ClientSettingsOverrides;
+  }> {
+    const [global, user, key] = await Promise.all([
+      this.get('global', 'global'),
+      this.get('user', String(userId)),
+      this.get('key', apiKeyId),
+    ]);
+    return { global, user, key };
+  }
+
+  listByScope(scope: ClientSettingsOverrideScope, scopeIds: readonly string[]): Promise<Map<string, ClientSettingsOverrides>> {
+    const out = new Map<string, ClientSettingsOverrides>();
+    for (const scopeId of scopeIds) {
+      const record = this.records.get(this.keyFor(scope, scopeId));
+      if (record !== undefined) out.set(scopeId, parseClientSettingsOverrides(structuredClone(record.settings)));
+    }
+    return Promise.resolve(out);
+  }
+
+  async save(scope: ClientSettingsOverrideScope, scopeId: string, settings: ClientSettingsOverrides): Promise<void> {
+    const normalized = normalizeClientSettingsOverrides(parseClientSettingsOverrides(settings));
+    const key = this.keyFor(scope, scopeId);
+    const previous = this.records.get(key);
+    const previousRetention = previous?.settings.openaiResponsesRetentionSeconds;
+    const nextRetention = normalized.openaiResponsesRetentionSeconds;
+    if (isEmptyClientSettingsOverrides(normalized)) {
+      this.records.delete(key);
+    } else {
+      this.records.set(key, { scope, scopeId, settings: structuredClone(normalized) });
+    }
+    if (previousRetention !== nextRetention) {
+      try {
+        await this.onRetentionChange(scope, scopeId);
+      } catch (error) {
+        if (previous === undefined) this.records.delete(key);
+        else this.records.set(key, previous);
+        throw error;
+      }
+    }
+  }
+
+  listAll(): Promise<ClientSettingsRecord[]> {
+    return Promise.resolve(
+      [...this.records.values()]
+        .toSorted((left, right) => left.scope.localeCompare(right.scope) || left.scopeId.localeCompare(right.scopeId))
+        .map(record => ({
+          scope: record.scope,
+          scopeId: record.scopeId,
+          settings: parseClientSettingsOverrides(structuredClone(record.settings)),
+        })),
+    );
+  }
+
+  async deleteAll(): Promise<void> {
+    const previous = [...this.records.entries()];
+    this.records.clear();
+    const hadRetention = previous.some(([, record]) => record.settings.openaiResponsesRetentionSeconds !== undefined);
+    if (hadRetention) {
+      try {
+        await this.onRetentionChange('global', 'global');
+      } catch (error) {
+        for (const [k, v] of previous) this.records.set(k, v);
+        throw error;
+      }
+    }
   }
 }
 
@@ -1532,16 +1618,25 @@ const cloneUpstreamRecord = (upstream: StoredUpstreamRecord): StoredUpstreamReco
   hue: upstream.hue,
 });
 
+const effectiveOpenAIResponsesRetentionSeconds = async (
+  clientSettings: ClientSettingsRepo,
+  apiKey: ApiKey,
+): Promise<number> => resolveClientSettings(
+  await clientSettings.getEffectiveLayers(apiKey.userId, apiKey.id),
+).openaiResponsesRetentionSeconds.value;
+
 const openaiResponsesCleanupDueAt = async (
   apiKeys: ApiKeyRepo,
+  clientSettings: ClientSettingsRepo,
   apiKeyId: string,
   refreshedAt: number,
 ): Promise<number> => {
   const apiKey = (await apiKeys.listIncludingDeleted()).find(candidate => candidate.id === apiKeyId);
   if (apiKey === undefined) throw new Error(`API key not found for OpenAI Responses state: ${apiKeyId}`);
-  return apiKey.deletedAt !== null || apiKey.openaiResponsesRetentionSeconds === 0
+  const retentionSeconds = apiKey.deletedAt !== null ? 0 : await effectiveOpenAIResponsesRetentionSeconds(clientSettings, apiKey);
+  return retentionSeconds === 0
     ? 0
-    : refreshedAt + apiKey.openaiResponsesRetentionSeconds * 1000 + OPENAI_RESPONSES_REFRESH_GRANULARITY_MS + 1;
+    : refreshedAt + retentionSeconds * 1000 + OPENAI_RESPONSES_REFRESH_GRANULARITY_MS + 1;
 };
 
 class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
@@ -1549,8 +1644,13 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
 
   constructor(
     private readonly apiKeys: ApiKeyRepo,
+    private readonly clientSettings: ClientSettingsRepo,
     private readonly expirationSweeps: ExpirationSweepsRepo,
   ) {}
+
+  listStoredApiKeyIds(): string[] {
+    return [...new Set([...this.store.values()].map(row => row.apiKeyId))];
+  }
 
   lookupMany(apiKeyId: string, ids: readonly string[], earliestVisibleCutoff: number): Promise<StoredOpenAIResponsesItem[]> {
     const rows: StoredOpenAIResponsesItem[] = [];
@@ -1592,7 +1692,7 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
         pending.set(key, item);
       }
       const refreshedAt = Math.max(existing?.refreshedAt ?? item.refreshedAt, item.refreshedAt);
-      const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, item.apiKeyId, refreshedAt);
+      const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, this.clientSettings, item.apiKeyId, refreshedAt);
       dueByApiKey.set(item.apiKeyId, Math.min(dueByApiKey.get(item.apiKeyId) ?? dueAt, dueAt));
     }
     const previous = new Map<string, StoredOpenAIResponsesItem | undefined>();
@@ -1629,7 +1729,7 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     for (let index = 0; index < existing.length; index += 1) {
       assertSameStoredOpenAIResponsesItem(items[index], existing[index]!);
       const nextRefreshedAt = Math.max(existing[index]!.refreshedAt, quantizedRefreshedAt);
-      const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, items[index].apiKeyId, nextRefreshedAt);
+      const dueAt = await openaiResponsesCleanupDueAt(this.apiKeys, this.clientSettings, items[index].apiKeyId, nextRefreshedAt);
       dueByApiKey.set(items[index].apiKeyId, Math.min(dueByApiKey.get(items[index].apiKeyId) ?? dueAt, dueAt));
     }
     const previous = new Map(existing.map(item => {
@@ -1653,10 +1753,10 @@ class MemoryOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     for (const [key, row] of this.store) {
       if (row.apiKeyId !== apiKeyId || changes >= limit) continue;
       const apiKey = await this.apiKeys.getById(row.apiKeyId);
+      const retentionSeconds = apiKey === null ? 0 : await effectiveOpenAIResponsesRetentionSeconds(this.clientSettings, apiKey);
       if (
-        apiKey === null
-        || apiKey.openaiResponsesRetentionSeconds === 0
-        || row.refreshedAt < openaiResponsesStateCutoff(now, apiKey.openaiResponsesRetentionSeconds)
+        retentionSeconds === 0
+        || row.refreshedAt < openaiResponsesStateCutoff(now, retentionSeconds)
       ) {
         this.store.delete(key);
         changes += 1;
@@ -1681,8 +1781,13 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
 
   constructor(
     private readonly apiKeys: ApiKeyRepo,
+    private readonly clientSettings: ClientSettingsRepo,
     private readonly expirationSweeps: ExpirationSweepsRepo,
   ) {}
+
+  listStoredApiKeyIds(): string[] {
+    return [...new Set([...this.store.values()].map(row => row.apiKeyId))];
+  }
 
   lookup(apiKeyId: string, id: string, earliestVisibleCutoff: number): Promise<StoredOpenAIResponsesSnapshot | null> {
     const snapshot = this.store.get(scopedOpenAIResponsesKey(apiKeyId, id));
@@ -1701,6 +1806,7 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
       try {
         await this.expirationSweeps.schedule('responses', quantized.apiKeyId, await openaiResponsesCleanupDueAt(
           this.apiKeys,
+          this.clientSettings,
           quantized.apiKeyId,
           quantized.refreshedAt,
         ));
@@ -1717,10 +1823,10 @@ class MemoryOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshotsRepo
     for (const [key, snapshot] of this.store) {
       if (snapshot.apiKeyId !== apiKeyId || changes >= limit) continue;
       const apiKey = await this.apiKeys.getById(snapshot.apiKeyId);
+      const retentionSeconds = apiKey === null ? 0 : await effectiveOpenAIResponsesRetentionSeconds(this.clientSettings, apiKey);
       if (
-        apiKey === null
-        || apiKey.openaiResponsesRetentionSeconds === 0
-        || snapshot.refreshedAt < openaiResponsesStateCutoff(now, apiKey.openaiResponsesRetentionSeconds)
+        retentionSeconds === 0
+        || snapshot.refreshedAt < openaiResponsesStateCutoff(now, retentionSeconds)
       ) {
         this.store.delete(key);
         changes += 1;
@@ -2223,14 +2329,15 @@ export class InMemoryRepo implements Repo {
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;
   upstreamModels: UpstreamModelsRepo;
   proxies: ProxyRepo;
   proxyBackoffs: ProxyBackoffRepo;
   modelAliases: ModelAliasesRepo;
-  openaiResponsesItems: OpenAIResponsesItemsRepo;
-  openaiResponsesSnapshots: OpenAIResponsesSnapshotsRepo;
+  openaiResponsesItems: MemoryOpenAIResponsesItemsRepo;
+  openaiResponsesSnapshots: MemoryOpenAIResponsesSnapshotsRepo;
   spilledFiles: SpilledFilesRepo;
   expirationSweeps: ExpirationSweepsRepo;
   scheduledMaintenance: ScheduledMaintenanceRepo;
@@ -2257,6 +2364,19 @@ export class InMemoryRepo implements Repo {
     this.webSearchUsage = new MemoryWebSearchUsageRepo();
     this.performance = new MemoryPerformanceRepo(this.apiKeys);
     this.siteSettings = new MemorySiteSettingsRepo();
+    this.clientSettings = new MemoryClientSettingsRepo(async (scope, scopeId) => {
+      const storedKeyIds = new Set([
+        ...this.openaiResponsesItems.listStoredApiKeyIds(),
+        ...this.openaiResponsesSnapshots.listStoredApiKeyIds(),
+      ]);
+      if (storedKeyIds.size === 0) return;
+      const allKeys = await this.apiKeys.listIncludingDeleted();
+      const userIdByKeyId = new Map(allKeys.map(key => [key.id, key.userId]));
+      const targets = [...storedKeyIds].filter(keyId => scope === 'global'
+        || (scope === 'key' && keyId === scopeId)
+        || (scope === 'user' && String(userIdByKeyId.get(keyId)) === scopeId));
+      await Promise.all(targets.map(keyId => this.expirationSweeps.schedule('responses', keyId, 0)));
+    });
     this.webSearchConfig = new MemoryWebSearchConfigRepo();
     const backoffRows = new MemoryProxyBackoffRows();
     const upstreamStore = new MemoryUpstreamStore();
@@ -2267,8 +2387,8 @@ export class InMemoryRepo implements Repo {
     this.proxies = proxies;
     this.proxyBackoffs = new MemoryProxyBackoffRepo(backoffRows, proxies, upstreams);
     this.modelAliases = new MemoryModelAliasesRepo();
-    this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.expirationSweeps);
-    this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.expirationSweeps);
+    this.openaiResponsesItems = new MemoryOpenAIResponsesItemsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
+    this.openaiResponsesSnapshots = new MemoryOpenAIResponsesSnapshotsRepo(this.apiKeys, this.clientSettings, this.expirationSweeps);
     this.spilledFiles = new MemorySpilledFilesRepo();
     this.agentSetup = new MemoryAgentSetupRepo();
   }

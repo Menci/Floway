@@ -1,7 +1,14 @@
 import { Hono } from 'hono';
 import { expect, test, vi } from 'vitest';
 
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame, serveSse, type SseOutcome } from '../../../src/data-plane/shared/sse.ts';
+import {
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  EARLY_STREAM_GRACE_PERIOD_MS,
+  serializeSseFrame,
+  serveEarlySse,
+  serveSse,
+  type SseOutcome,
+} from '../../../src/data-plane/shared/sse.ts';
 import { FakeTime } from '../../test-time.ts';
 import { parseSSEStream } from '@floway-dev/protocols/common';
 import { sseCommentFrame, type SseFrame, type SseWritableFrame, sseFrame, sseRawFrame } from '@floway-dev/protocols/common';
@@ -263,4 +270,243 @@ test('SSE egress closes the iterator at a protocol terminal without pulling anot
   expect(await response.text()).toBe('data: terminal\n\ndata: trailer\n\n');
   expect(closed).toHaveBeenCalledOnce();
   expect(settle.mock.calls).toEqual([[{ type: 'protocol-error' }]]);
+});
+
+test('serveEarlySse delegates fast responses and fast rejections before the grace period expires', async () => {
+  const time = new FakeTime();
+  const resolveEarly = vi.fn();
+
+  try {
+    const app = new Hono();
+    app.get('/fast-ok', c =>
+      serveEarlySse<SseWritableFrame, string>(c, {
+        keepAlive: sseCommentFrame('keepalive'),
+        downstreamAbortController: undefined,
+        open: () => Promise.resolve('upstream-fast'),
+        respondBeforeCommit: source => new Response(`verbatim:${source}`, {
+          status: 429,
+          headers: { 'retry-after': '7' },
+        }),
+        resolve: resolveEarly,
+        onOpenError: () => ({ frames: [], settle: () => {} }),
+      }));
+    app.get('/fast-throw', async c => {
+      try {
+        return await serveEarlySse<SseWritableFrame, string>(c, {
+          keepAlive: sseCommentFrame('keepalive'),
+          downstreamAbortController: undefined,
+          open: () => Promise.reject(new Error('fast dial boom')),
+          respondBeforeCommit: () => new Response('unreachable'),
+          resolve: resolveEarly,
+          onOpenError: () => ({ frames: [], settle: () => {} }),
+        });
+      } catch (error) {
+        return c.text(`caught:${error instanceof Error ? error.message : String(error)}`, 502);
+      }
+    });
+
+    const fastOk = await app.request('/fast-ok');
+    expect(fastOk.status).toBe(429);
+    expect(fastOk.headers.get('retry-after')).toBe('7');
+    expect(fastOk.headers.get('x-accel-buffering')).toBeNull();
+    expect(await fastOk.text()).toBe('verbatim:upstream-fast');
+    expect(resolveEarly).not.toHaveBeenCalled();
+
+    const fastThrow = await app.request('/fast-throw');
+    expect(fastThrow.status).toBe(502);
+    expect(await fastThrow.text()).toBe('caught:fast dial boom');
+  } finally {
+    time.restore();
+  }
+});
+
+test('serveEarlySse commits HTTP 200 SSE with prelude and periodic keepalives once grace period elapses', async () => {
+  const time = new FakeTime();
+  const opened = deferred<AsyncIterable<SseWritableFrame>>();
+  const settle = vi.fn<(outcome: SseOutcome) => void>();
+  const respondBeforeCommit = vi.fn();
+
+  try {
+    const app = new Hono();
+    app.get('/', c =>
+      serveEarlySse<SseWritableFrame, AsyncIterable<SseWritableFrame>>(c, {
+        keepAlive: sseCommentFrame('keepalive'),
+        downstreamAbortController: undefined,
+        open: () => opened.promise,
+        respondBeforeCommit,
+        resolve: events => ({
+          type: 'stream',
+          events,
+          protocol: {
+            encode: frame => ({ wire: serializeSseFrame(frame) }),
+            eof: () => ({ type: 'completed' }),
+            failure: () => [serializeSseFrame(sseFrame('failure'))],
+          },
+          settle,
+        }),
+        onOpenError: () => ({ frames: [serializeSseFrame(sseFrame('open-error'))], settle: () => {} }),
+      }));
+
+    const responsePromise = Promise.resolve(app.request('/'));
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const response = await responsePromise;
+    expect(respondBeforeCommit).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(response.headers.get('x-accel-buffering')).toBe('no');
+
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    assertEquals(decodeChunk(first.value), ': keepalive\n\n');
+
+    const secondRead = reader.read();
+    await time.tickAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+    const second = await secondRead;
+    assertEquals(decodeChunk(second.value), ': keepalive\n\n');
+
+    opened.resolve((async function* () {
+      yield sseFrame('hello');
+    })());
+
+    const third = await reader.read();
+    assertEquals(decodeChunk(third.value), 'data: hello\n\n');
+    const done = await reader.read();
+    expect(done.done).toBe(true);
+    expect(settle.mock.calls).toEqual([[{ type: 'completed' }]]);
+  } finally {
+    time.restore();
+  }
+});
+
+test('serveEarlySse renders in-band error frames when open rejects or resolves to error after grace period', async () => {
+  const time = new FakeTime();
+  const onOpenErrorSettle = vi.fn();
+  const resolveErrorSettle = vi.fn();
+  const slowThrow = deferred<string>();
+  const slowError = deferred<string>();
+
+  try {
+    const app = new Hono();
+    app.get('/throw', c =>
+      serveEarlySse<SseWritableFrame, string>(c, {
+        keepAlive: sseCommentFrame('keepalive'),
+        downstreamAbortController: undefined,
+        open: () => slowThrow.promise,
+        respondBeforeCommit: () => new Response('unreachable'),
+        resolve: () => { throw new Error('unreachable'); },
+        onOpenError: error => ({
+          frames: [serializeSseFrame(sseFrame(`err:${error instanceof Error ? error.message : String(error)}`))],
+          settle: onOpenErrorSettle,
+        }),
+      }));
+    app.get('/resolve-error', c =>
+      serveEarlySse<SseWritableFrame, string>(c, {
+        keepAlive: sseFrame(JSON.stringify({ type: 'ping' }), 'ping'),
+        downstreamAbortController: undefined,
+        open: () => slowError.promise,
+        respondBeforeCommit: () => new Response('unreachable'),
+        resolve: source => ({
+          type: 'error',
+          frames: [serializeSseFrame(sseFrame(JSON.stringify({ type: 'error', source }), 'error'))],
+          settle: resolveErrorSettle,
+        }),
+        onOpenError: () => ({ frames: [], settle: () => {} }),
+      }));
+
+    const thrownPromise = Promise.resolve(app.request('/throw'));
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const thrown = await thrownPromise;
+    expect(thrown.status).toBe(200);
+    slowThrow.reject(new Error('dial boom'));
+    expect(await thrown.text()).toBe(': keepalive\n\ndata: err:dial boom\n\n');
+    expect(onOpenErrorSettle).toHaveBeenCalledOnce();
+
+    const resolvedErrorPromise = Promise.resolve(app.request('/resolve-error'));
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const resolvedError = await resolvedErrorPromise;
+    expect(resolvedError.status).toBe(200);
+    slowError.resolve('upstream-500');
+    expect(await resolvedError.text()).toBe(
+      'event: ping\ndata: {"type":"ping"}\n\nevent: error\ndata: {"type":"error","source":"upstream-500"}\n\n',
+    );
+    expect(resolveErrorSettle).toHaveBeenCalledOnce();
+  } finally {
+    time.restore();
+  }
+});
+
+test('serveEarlySse aborts upstream and cleans up late sources when cancelled during grace or after commit', async () => {
+  const time = new FakeTime();
+  try {
+    // 1. Cancelled during grace period before HTTP 200 SSE is committed.
+    const graceOpened = deferred<{ id: string }>();
+    const graceController = new AbortController();
+    const requestAbort = new AbortController();
+    const graceOnCancelledDuringOpen = vi.fn();
+    const graceOnCancelledBeforeOpen = vi.fn();
+    const graceRespondBeforeCommit = vi.fn();
+
+    const graceApp = new Hono();
+    graceApp.get('/', c =>
+      serveEarlySse<SseWritableFrame, { id: string }>(c, {
+        keepAlive: sseCommentFrame('keepalive'),
+        downstreamAbortController: graceController,
+        open: () => graceOpened.promise,
+        respondBeforeCommit: graceRespondBeforeCommit,
+        resolve: () => { throw new Error('unreachable'); },
+        onOpenError: () => ({ frames: [], settle: () => {} }),
+        onCancelledDuringOpen: graceOnCancelledDuringOpen,
+        onCancelledBeforeOpen: graceOnCancelledBeforeOpen,
+      }));
+
+    const gracePromise = Promise.resolve(graceApp.request(new Request('http://localhost/', { signal: requestAbort.signal })));
+    await waitForMicrotasks();
+    requestAbort.abort();
+    const graceResponse = await gracePromise;
+    expect(graceResponse.status).toBe(499);
+    expect(graceController.signal.aborted).toBe(true);
+    expect(graceOnCancelledDuringOpen).toHaveBeenCalledOnce();
+    expect(graceRespondBeforeCommit).not.toHaveBeenCalled();
+
+    graceOpened.resolve({ id: 'late-grace' });
+    await waitForMicrotasks();
+    expect(graceOnCancelledBeforeOpen).toHaveBeenCalledWith({ id: 'late-grace' });
+
+    // 2. Cancelled after grace period elapsed and HTTP 200 SSE committed.
+    const committedOpened = deferred<{ id: string }>();
+    const committedController = new AbortController();
+    const committedOnCancelledDuringOpen = vi.fn();
+    const committedOnCancelledBeforeOpen = vi.fn();
+
+    const committedApp = new Hono();
+    committedApp.get('/', c =>
+      serveEarlySse<SseWritableFrame, { id: string }>(c, {
+        keepAlive: sseCommentFrame('keepalive'),
+        downstreamAbortController: committedController,
+        open: () => committedOpened.promise,
+        respondBeforeCommit: () => new Response('unreachable'),
+        resolve: () => { throw new Error('unreachable'); },
+        onOpenError: () => ({ frames: [], settle: () => {} }),
+        onCancelledDuringOpen: committedOnCancelledDuringOpen,
+        onCancelledBeforeOpen: committedOnCancelledBeforeOpen,
+      }));
+
+    const committedPromise = Promise.resolve(committedApp.request('/'));
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const committedResponse = await committedPromise;
+    const reader = committedResponse.body!.getReader();
+    const prelude = await reader.read();
+    assertEquals(decodeChunk(prelude.value), ': keepalive\n\n');
+
+    await reader.cancel();
+    await waitForMicrotasks();
+    expect(committedController.signal.aborted).toBe(true);
+    expect(committedOnCancelledDuringOpen).toHaveBeenCalledOnce();
+
+    committedOpened.resolve({ id: 'late-upstream' });
+    await waitForMicrotasks();
+    expect(committedOnCancelledBeforeOpen).toHaveBeenCalledWith({ id: 'late-upstream' });
+  } finally {
+    time.restore();
+  }
 });

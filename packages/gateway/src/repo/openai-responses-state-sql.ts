@@ -19,7 +19,7 @@ import type {
 import type { SqlDatabase, SqlPreparedStatement, SqlResult } from '@floway-dev/platform';
 
 // The schema keeps the pre-rename spelling — `responses_items`,
-// `responses_snapshots`, `api_keys.responses_retention_seconds`, and the
+// `responses_snapshots`, `client_settings`, and the
 // indices and triggers over them. `responses_items` is the largest table this
 // deployment carries and a rename of it is not viable there, so the SQL below
 // deliberately reads names the surrounding code no longer uses.
@@ -70,6 +70,19 @@ interface PreparedOpenAIResponsesItem {
   payload: PreparedStoredOpenAIResponsesPayload;
   payloadHash: string;
 }
+
+const EFFECTIVE_RESPONSES_RETENTION_SQL = `COALESCE(
+  (SELECT CAST(json_extract(settings_json, '$.openaiResponsesRetentionSeconds') AS INTEGER)
+   FROM client_settings WHERE scope = 'key' AND scope_id = api_keys.id
+     AND json_extract(settings_json, '$.openaiResponsesRetentionSeconds') IS NOT NULL),
+  (SELECT CAST(json_extract(settings_json, '$.openaiResponsesRetentionSeconds') AS INTEGER)
+   FROM client_settings WHERE scope = 'user' AND scope_id = CAST(api_keys.user_id AS TEXT)
+     AND json_extract(settings_json, '$.openaiResponsesRetentionSeconds') IS NOT NULL),
+  (SELECT CAST(json_extract(settings_json, '$.openaiResponsesRetentionSeconds') AS INTEGER)
+   FROM client_settings WHERE scope = 'global' AND scope_id = 'global'
+     AND json_extract(settings_json, '$.openaiResponsesRetentionSeconds') IS NOT NULL),
+  0
+)`;
 
 export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
   constructor(private readonly db: SqlDatabase) {}
@@ -294,9 +307,9 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
            CROSS JOIN responses_items AS stored
            WHERE api_keys.id = ?
              AND api_keys.deleted_at IS NULL
-             AND api_keys.responses_retention_seconds > 0
+             AND (${EFFECTIVE_RESPONSES_RETENTION_SQL}) > 0
              AND stored.api_key_id = api_keys.id
-             AND stored.refreshed_at < ? - api_keys.responses_retention_seconds * 1000
+             AND stored.refreshed_at < ? - (${EFFECTIVE_RESPONSES_RETENTION_SQL}) * 1000
            ORDER BY stored.refreshed_at, stored.rowid
            LIMIT ?
          )
@@ -315,7 +328,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
                SELECT 1 FROM api_keys
                WHERE api_keys.id = stored.api_key_id
                  AND api_keys.deleted_at IS NULL
-                 AND api_keys.responses_retention_seconds > 0
+                 AND (${EFFECTIVE_RESPONSES_RETENTION_SQL}) > 0
              )
            ORDER BY stored.refreshed_at, stored.rowid
            LIMIT ?
@@ -402,9 +415,9 @@ export class SqlOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshots
            CROSS JOIN responses_snapshots AS stored
            WHERE api_keys.id = ?
              AND api_keys.deleted_at IS NULL
-             AND api_keys.responses_retention_seconds > 0
+             AND (${EFFECTIVE_RESPONSES_RETENTION_SQL}) > 0
              AND stored.api_key_id = api_keys.id
-             AND stored.refreshed_at < ? - api_keys.responses_retention_seconds * 1000
+             AND stored.refreshed_at < ? - (${EFFECTIVE_RESPONSES_RETENTION_SQL}) * 1000
            ORDER BY stored.refreshed_at, stored.rowid
            LIMIT ?
          )
@@ -423,7 +436,7 @@ export class SqlOpenAIResponsesSnapshotsRepo implements OpenAIResponsesSnapshots
                SELECT 1 FROM api_keys
                WHERE api_keys.id = stored.api_key_id
                  AND api_keys.deleted_at IS NULL
-                 AND api_keys.responses_retention_seconds > 0
+                 AND (${EFFECTIVE_RESPONSES_RETENTION_SQL}) > 0
              )
            ORDER BY stored.refreshed_at, stored.rowid
            LIMIT ?

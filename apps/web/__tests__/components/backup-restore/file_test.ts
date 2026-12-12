@@ -15,7 +15,8 @@ const data = {
   upstreamMetrics: [],
   performanceIncluded: false,
   searchConfig: null,
-  siteSettings: { siteName: null, codexAutoReviewFallbacks: [] },
+  siteSettings: { siteName: null },
+  clientSettings: [],
 };
 
 const backup = (overrides: Record<string, unknown> = {}) => JSON.stringify({
@@ -31,21 +32,12 @@ describe('backup file validation', () => {
   });
 
   it('classifies mismatched numeric backup versions as unsupportedVersion', () => {
-    expect(parseBackupFile(backup({ version: BACKUP_FILE_VERSION + 1 }))).toEqual({
+    expect(parseBackupFile(backup({ version: BACKUP_FILE_VERSION - 1 }))).toEqual({
       ok: false,
       kind: 'unsupportedVersion',
-      found: BACKUP_FILE_VERSION + 1,
-      expected: '28, 29',
+      found: BACKUP_FILE_VERSION - 1,
+      expected: BACKUP_FILE_VERSION,
     });
-  });
-
-  it('accepts v28 and validates the rules in v29', () => {
-    const legacy = { ...data, siteSettings: { siteName: null } };
-    expect(parseBackupFile(backup({ version: 28, data: legacy })).ok).toBe(true);
-    expect(parseBackupFile(backup({ data: legacy })).ok).toBe(false);
-    const rules = (codexAutoReviewFallbacks: string[]) => backup({ data: { ...data, siteSettings: { siteName: null, codexAutoReviewFallbacks } } });
-    expect(parseBackupFile(rules(['team/review-.*', 'codex-auto-review'])).ok).toBe(true);
-    expect(parseBackupFile(rules(['(']))).toEqual({ ok: false, kind: 'invalidStructure', details: 'data.siteSettings.codexAutoReviewFallbacks.0' });
   });
 
   it('rejects unknown fields instead of stripping them', () => {

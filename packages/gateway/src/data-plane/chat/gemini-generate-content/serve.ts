@@ -27,8 +27,12 @@ export interface GeminiGenerateContentServeCountTokensArgs {
   readonly headers: Headers;
 }
 
+export type PreparedGeminiGenerateContentGenerate =
+  | { readonly kind: 'failure'; readonly result: ExecuteResult<ProtocolFrame<GeminiGenerateContentStreamEvent>> }
+  | { readonly kind: 'ready'; readonly execute: () => Promise<ExecuteResult<ProtocolFrame<GeminiGenerateContentStreamEvent>>> };
+
 export const geminiGenerateContentServe = {
-  generate: async (args: GeminiGenerateContentServeGenerateArgs): Promise<ExecuteResult<ProtocolFrame<GeminiGenerateContentStreamEvent>>> => {
+  prepareGenerate: async (args: GeminiGenerateContentServeGenerateArgs): Promise<PreparedGeminiGenerateContentGenerate> => {
     const { payload, ctx, model, headers } = args;
     const { candidates: enumerated, sawModel } = await enumerateModelCandidates({
       subject: ctx.user,
@@ -41,23 +45,33 @@ export const geminiGenerateContentServe = {
     const affinity = await analyzeGeminiGenerateContentAffinity(payload, ctx.affinity.codec);
     const viable = enumerated.filter(c => geminiGenerateContentGenerateTarget.canServe(c.model.endpoints));
     const selection = selectAffinityCandidates(viable, affinity);
-    if ('kind' in selection) return renderGeminiGenerateContentFailure(selection, 'generate');
-    if (selection.candidates.length === 0) return renderGeminiGenerateContentFailure(noViableCandidateFailure(sawModel, model), 'generate');
+    if ('kind' in selection) return { kind: 'failure', result: renderGeminiGenerateContentFailure(selection, 'generate') };
+    if (selection.candidates.length === 0) return { kind: 'failure', result: renderGeminiGenerateContentFailure(noViableCandidateFailure(sawModel, model), 'generate') };
 
     // Gemini generateContent carries the requested model in its URL, so affinity preparation
     // owns each candidate payload while dispatch uses the candidate's canonical model.
-    const result = await iterateCandidates(
-      selection.candidates,
-      'geminiGenerateContentServe.generate',
-      ctx,
-      'chat',
-      async candidate => {
-        const attempt = await geminiGenerateContentAttempt.generate({ payload: selection.payloadFor(candidate), ctx, candidate, headers });
-        if (attempt.type === 'events') ctx.affinity.select(candidate);
-        return attempt;
+    return {
+      kind: 'ready',
+      execute: async () => {
+        const result = await iterateCandidates(
+          selection.candidates,
+          'geminiGenerateContentServe.generate',
+          ctx,
+          'chat',
+          async candidate => {
+            const attempt = await geminiGenerateContentAttempt.generate({ payload: selection.payloadFor(candidate), ctx, candidate, headers });
+            if (attempt.type === 'events') ctx.affinity.select(candidate);
+            return attempt;
+          },
+        );
+        return result.type === 'events' ? result : normalizeGeminiGenerateContentFailure(result);
       },
-    );
-    return result.type === 'events' ? result : normalizeGeminiGenerateContentFailure(result);
+    };
+  },
+
+  generate: async (args: GeminiGenerateContentServeGenerateArgs): Promise<ExecuteResult<ProtocolFrame<GeminiGenerateContentStreamEvent>>> => {
+    const prepared = await geminiGenerateContentServe.prepareGenerate(args);
+    return prepared.kind === 'failure' ? prepared.result : await prepared.execute();
   },
 
   countTokens: async (args: GeminiGenerateContentServeCountTokensArgs): Promise<ExecuteResult<ProtocolFrame<GeminiGenerateContentStreamEvent>> | PlainResult> => {

@@ -118,7 +118,6 @@ export function KeysTable({
             <Tooltip content={upstreamsTitle(key, upstreamById, t)} relationship="description">
               <Text block truncate size={200} className="winui-focus-rect text-fui-fg2" tabIndex={0} wrap={false}>{upstreamsText(key, upstreamById, t)}</Text>
             </Tooltip>
-            <Text block size={200} className="text-fui-fg2">{upstreamOrderText(key, t)}</Text>
             <div className="flex flex-wrap gap-x-3 text-fui-fg3">
               <Text size={200}>{shortDate(key.created_at, locale)}</Text>
               <Text size={200}>{lastUsed}</Text>
@@ -154,10 +153,10 @@ export function KeysTable({
       <Table
         {...gridNavigation}
         aria-label={t('apiKeys.table.title')}
-        className="min-w-[920px]"
+        className="min-w-[800px]"
         role="grid"
       >
-        <TableColumns widths={[null, null, '120px', '120px', '132px', '148px', actionsWidth]} />
+        <TableColumns widths={[null, null, '120px', '132px', '148px', actionsWidth]} />
         <TableHeader>
           <TableRow>
             <TableSelectionCell
@@ -171,7 +170,6 @@ export function KeysTable({
               {t('apiKeys.table.name')}
             </TableHeaderCell>
             <TableHeaderCell>{t('apiKeys.table.upstreams')}</TableHeaderCell>
-            <TableHeaderCell>{t('apiKeys.table.upstreamOrder')}</TableHeaderCell>
             <TableHeaderCell onClick={event => sort.toggleColumnSort(event, 'created')} {...sortDirectionProps(sort.getSortDirection('created'))} sortable>
               {t('apiKeys.table.created')}
             </TableHeaderCell>
@@ -218,7 +216,6 @@ export function KeysTable({
                   </TableCellLayout>
                 </Tooltip>
               </TableCell>
-              <TableCell>{upstreamOrderText(key, t)}</TableCell>
               <TableCell>
                 <Tooltip content={dateTime(key.created_at, locale)} relationship="description">
                   <span className="winui-focus-rect" tabIndex={0}>{shortDate(key.created_at, locale)}</span>
@@ -278,9 +275,6 @@ const upstreamsText = (
         count: names.length - 2,
       });
 };
-
-const upstreamOrderText = (key: ApiKey, t: TFunction) =>
-  t(key.randomize_upstreams ? 'apiKeys.upstreamOrder.random' : 'apiKeys.upstreamOrder.configured');
 
 const upstreamsTitle = (
   key: ApiKey,

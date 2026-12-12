@@ -21,7 +21,7 @@ import type { User } from '../../repo/types.ts';
 import { loadModelListingCatalog } from '../models/load.ts';
 import type { AddressableIdEntry } from '../shared/listing/addressable.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
-import { DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS, selectCodexAutoReviewer } from '@floway-dev/agent-setup';
+import { DEFAULT_CODEX_AUTO_APPROVAL_MODELS, selectCodexAutoApprovalModel } from '@floway-dev/protocols/common';
 import { chatgptCodexModelMetadata } from '@floway-dev/upstream-chatgpt';
 
 // Pure transformation: client catalog + addressable entries →
@@ -32,7 +32,7 @@ export const assembleCodexCatalog = (
   catalog: CodexCatalog,
   addressable: readonly AddressableIdEntry[],
   capabilities: CodexCatalogCapabilities = {},
-  fallbacks: readonly string[] = DEFAULT_CODEX_AUTO_REVIEW_FALLBACKS,
+  autoApprovalModels: readonly string[] = DEFAULT_CODEX_AUTO_APPROVAL_MODELS,
 ): CodexCatalog => {
   const catalogBySlug = new Map<string, CatalogModel>();
   const catalogTierById = new Map<string, CodexServiceTier>();
@@ -105,8 +105,8 @@ export const assembleCodexCatalog = (
   }
   // Codex reads the parent model's override before applying its own defaults.
   // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/ext/guardian-reviewer/src/model.rs#L41-L55
-  const reviewer = selectCodexAutoReviewer(models.map(model => model.slug), fallbacks);
-  for (const model of models) model.auto_review_model_override = reviewer;
+  const autoApprovalModel = selectCodexAutoApprovalModel(models.map(model => model.slug), autoApprovalModels);
+  for (const model of models) model.auto_review_model_override = autoApprovalModel;
   return { models };
 };
 
@@ -114,10 +114,10 @@ export const loadCodexCatalog = async (
   subject: User,
   userAgent: string | undefined,
   upstreamIds: readonly string[] | null,
+  autoApprovalModels: readonly string[] = DEFAULT_CODEX_AUTO_APPROVAL_MODELS,
 ): Promise<CodexCatalog> => {
-  const [resolution, settings, listing] = await Promise.all([
+  const [resolution, listing] = await Promise.all([
     resolveCodexCatalog(userAgent),
-    getRepo().siteSettings.get(),
     loadModelListingCatalog(subject, upstreamIds, getRepo().modelAliases),
   ]);
   const merged = mergeAliasesIntoModels({
@@ -138,5 +138,5 @@ export const loadCodexCatalog = async (
     if (entry === undefined) throw new Error(`Codex catalog model ${model.id} has no listed addressable entry`);
     return entry;
   });
-  return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities, settings.codexAutoReviewFallbacks);
+  return assembleCodexCatalog(resolution.catalog, addressable, resolution.capabilities, autoApprovalModels);
 };

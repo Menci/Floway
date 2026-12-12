@@ -9,7 +9,7 @@ import DashboardSettings from '../../src/routes/dashboard-settings';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { stubLocalStorage } from '../local-storage-stub';
 import { renderInApp } from '../render';
-import { defaultUserPreferences } from '@floway-dev/protocols/browser';
+import { defaultUserPreferences, type ClientSettingsOverrides } from '@floway-dev/protocols/browser';
 
 stubLocalStorage();
 
@@ -22,9 +22,19 @@ const user = {
   preferences: { ...defaultUserPreferences, foldSmallSeries: true },
 };
 
-const renderPage = () => renderInApp(<RouterProvider router={createMemoryRouter([
-  { path: '/dashboard/settings', element: <OutcomeToastProvider><DashboardSettings /></OutcomeToastProvider> },
-], { initialEntries: ['/dashboard/settings'] })} />);
+const renderPage = (
+  clientSettings: { global: ClientSettingsOverrides; user: ClientSettingsOverrides } = { global: {}, user: {} },
+) => {
+  const loaderData = { clientSettings, clientSettingsError: null };
+  return renderInApp(<RouterProvider router={createMemoryRouter([
+    {
+      path: '/dashboard/settings',
+      element: <OutcomeToastProvider>
+        <DashboardSettings loaderData={loaderData} matches={[] as never} params={{}} />
+      </OutcomeToastProvider>,
+    },
+  ], { initialEntries: ['/dashboard/settings'] })} />);
+};
 
 const reload = vi.fn();
 
@@ -67,15 +77,39 @@ describe('preference form', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('omits a description on Language and places UI text editor under Developer below Security', () => {
+  it('omits a description on Language and places Client settings between Security and Developer', () => {
     renderPage();
     expect(screen.queryByText(/Language used by the dashboard/i)).toBeNull();
     const headings = screen.getAllByRole('heading', { level: 4 }).map(node => node.textContent);
     expect(headings).toEqual([
       i18n.t('settings.account.appearance'),
       i18n.t('settings.account.security'),
+      i18n.t('settings.client.title'),
       i18n.t('settings.account.developer'),
     ]);
+  });
+
+  it('saves user client settings overrides via PUT /api/users/me/client-settings', async () => {
+    const fetch = vi.fn(async () => Response.json({
+      user: { earlyStreamResponse: { mode: 'all', value: true } },
+    }));
+    vi.stubGlobal('fetch', fetch);
+    renderPage({ global: { randomizeUpstreams: true }, user: {} });
+
+    expect(screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') }).textContent)
+      .toContain('On (Global)');
+
+    fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settings.client.earlyStreamResponse.title') }));
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('common.on') }));
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.client.save') }));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const request = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new URL(request[0], 'http://localhost').pathname).toBe('/api/users/me/client-settings');
+    expect(request[1].method).toBe('PUT');
+    expect(JSON.parse(String(request[1].body))).toEqual({
+      earlyStreamResponse: { mode: 'all', value: true },
+    });
   });
 
   it('persists UI text editor mode and reloads when toggled', async () => {

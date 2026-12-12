@@ -7,7 +7,7 @@ import type { ApiKey, User } from '../../../../src/repo/types.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { flushBackground } from '../../../test-utils/background-tracker.ts';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { doneFrame, eventFrame, type ModelEndpoints, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { doneFrame, eventFrame, type ModelEndpoints, type ProtocolFrame, resolveClientSettings } from '@floway-dev/protocols/common';
 import { assert, assertEquals, stubUpstream, stubUpstreamModel } from '@floway-dev/test-utils';
 import { type ModelCandidate, directFetcher, type UpstreamCallResult, type UpstreamStreamResult, type UpstreamCallOptions } from '@floway-dev/upstream';
 
@@ -46,10 +46,8 @@ const buildApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   serverSecret: '00'.repeat(32),
   createdAt: '2026-01-01T00:00:00.000Z',
   upstreamIds: null,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
   ...overrides,
 });
 
@@ -68,6 +66,7 @@ const makeApp = (): Hono<{ Variables: AuthVars }> => {
   app.use('*', async (c, next) => {
     c.set('apiKey', buildApiKey());
     c.set('user', buildUser());
+    c.set('clientSettings', resolveClientSettings({}));
     await next();
   });
   app.post('/v1/messages', anthropicMessagesHttp.generate);

@@ -2,17 +2,18 @@ import type { Context } from 'hono';
 
 import { wrapOpenAIResponsesClientEgress } from './client-output.ts';
 import { OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE } from './response-headers.ts';
+import { openaiResponsesKeepAliveFrame } from '../../shared/client-settings.ts';
 import type { GatewayCtx } from '../../shared/gateway-ctx.ts';
-import { serializeSseFrame, serveSse, type SseProtocol } from '../../shared/sse.ts';
+import { serializeSseFrame, serveEarlySse, serveSse, type EarlySseResolution, type SseProtocol } from '../../shared/sse.ts';
 import { recordFailedRequest } from '../../shared/telemetry/performance.ts';
 import { settle } from '../../shared/telemetry/settle.ts';
 import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { forwardBufferedUpstreamResponse } from '../../shared/upstream-response.ts';
-import { SourceStreamState, eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
-import { eventFrame, isJsonObject, type ProtocolFrame, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
+import { closeUnusedChatEventStream, SourceStreamState, eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
+import { eventFrame, isJsonObject, type ProtocolFrame, sseFrame } from '@floway-dev/protocols/common';
 import { openaiResponsesProtocolFrameToSSEFrame, OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE, collectOpenAIResponsesProtocolEventsToResult } from '@floway-dev/protocols/openai-responses';
 import { isOpenAIResponsesErrorEvent, isOpenAIResponsesTerminalEvent, type CanonicalOpenAIResponsesPayload, type ClientResponseResource, type ClientOpenAIResponsesStreamEvent, type OpenAIResponsesStreamEventEx, type OpenAIResponsesErrorEx } from '@floway-dev/protocols/openai-responses';
-import { type ExecuteResult, type PlainResult, type InternalDebugError, internalDebugErrorFields, toInternalDebugError } from '@floway-dev/upstream';
+import { decodeResponseBody, type ExecuteResult, type PlainResult, type InternalDebugError, internalDebugErrorFields, toInternalDebugError } from '@floway-dev/upstream';
 
 // Renders an OpenAI Responses failure that never opened a stream. Separate entry
 // because a request that fails before its payload parses has no payload to
@@ -83,12 +84,76 @@ export const respondOpenAIResponses = async (
   return serveSse(c, {
     http: { status: result.http?.status ?? 200, headers },
     events: wrapOpenAIResponsesClientEgress(observeChatFrames(result.events, ctx), ctx, request),
-    keepAlive: sseCommentFrame('keepalive'),
+    keepAlive: openaiResponsesKeepAliveFrame(ctx),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: openaiResponsesSseProtocol(ctx),
     settle: outcome => settleChatSse(ctx, result, outcome),
   });
 };
+
+export const respondOpenAIResponsesEarlySse = (
+  c: Context,
+  open: () => Promise<ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>> | PlainResult>,
+  ctx: GatewayCtx,
+  request: CanonicalOpenAIResponsesPayload,
+): Promise<Response> => serveEarlySse(c, {
+  http: {
+    status: 200,
+    headers: new Headers({ [OPENAI_RESPONSES_REASONING_INCLUDED_HEADER]: OPENAI_RESPONSES_REASONING_INCLUDED_VALUE }),
+  },
+  keepAlive: openaiResponsesKeepAliveFrame(ctx),
+  downstreamAbortController: ctx.downstreamAbortController,
+  open,
+  respondBeforeCommit: result => respondOpenAIResponses(c, result, true, ctx, request),
+  resolve: (result): EarlySseResolution<ProtocolFrame<ClientOpenAIResponsesStreamEvent>> => {
+    if (result.type === 'api-error') {
+      recordFailedRequest(ctx, result.performance);
+      ctx.dump?.error(result.source, result.upstreamId);
+      return {
+        type: 'error',
+        frames: openaiResponsesBufferedErrorSseFrames(ctx, result.http.status, result.body),
+        settle: () => {},
+      };
+    }
+    if (result.type === 'internal-error') {
+      recordFailedRequest(ctx, result.performance);
+      ctx.dump?.failed(result.error.message);
+      return {
+        type: 'error',
+        frames: openaiResponsesInternalErrorSseFrames(ctx, result.error),
+        settle: () => {},
+      };
+    }
+    if (result.type === 'plain') {
+      recordFailedRequest(ctx, ctx.attempt.telemetry);
+      ctx.dump?.error(result.upstreamId !== undefined ? 'upstream' : 'gateway', result.upstreamId);
+      return {
+        type: 'error',
+        frames: openaiResponsesBufferedErrorSseFrames(ctx, result.http.status, result.body),
+        settle: () => {},
+      };
+    }
+    return {
+      type: 'stream',
+      events: wrapOpenAIResponsesClientEgress(observeChatFrames(result.events, ctx), ctx, request),
+      protocol: openaiResponsesSseProtocol(ctx),
+      settle: outcome => settleChatSse(ctx, result, outcome),
+    };
+  },
+  onOpenError: error => {
+    recordFailedRequest(ctx, ctx.attempt.telemetry);
+    ctx.dump?.failed(error);
+    return {
+      frames: openaiResponsesInternalErrorSseFrames(ctx, toInternalDebugError(error)),
+      settle: () => {},
+    };
+  },
+  onCancelledBeforeOpen: result => closeUnusedChatEventStream(result),
+  onCancelledDuringOpen: () => {
+    recordFailedRequest(ctx, ctx.attempt.telemetry);
+    ctx.dump?.failed('Downstream cancelled the SSE response');
+  },
+});
 
 // --- error rendering ---
 
@@ -132,6 +197,72 @@ const internalOpenAIResponsesErrorResponse = (http: ResponseInit, error: Interna
       provider_specific_fields: internalDebugErrorFields(error),
     },
   }, http);
+
+const emitOpenAIResponsesEarlyErrorFrames = (
+  ctx: GatewayCtx,
+  failure: OpenAIResponsesErrorEx,
+  param: string | null = null,
+): readonly [string, string] => {
+  const frame = eventFrame<ClientOpenAIResponsesStreamEvent>({
+    type: 'error',
+    sequence_number: 0,
+    code: failure.code,
+    message: failure.message,
+    param,
+    error: failure,
+  });
+  ctx.dump?.frame(frame);
+  return [
+    serializeSseFrame(openaiResponsesProtocolFrameToSSEFrame(frame)),
+    serializeSseFrame(sseFrame('[DONE]')),
+  ] as const;
+};
+
+const openaiResponsesInternalErrorSseFrames = (
+  ctx: GatewayCtx,
+  error: InternalDebugError,
+): readonly [string, string] => emitOpenAIResponsesEarlyErrorFrames(ctx, {
+  code: error.type,
+  message: error.message,
+  provider_specific_fields: internalDebugErrorFields(error),
+});
+
+const openaiResponsesBufferedErrorSseFrames = (
+  ctx: GatewayCtx,
+  status: number,
+  body: Uint8Array | null,
+): readonly [string, string] => {
+  const decoded = decodeResponseBody(body).trim();
+  if (decoded.length > 0) {
+    try {
+      const parsed: unknown = JSON.parse(decoded);
+      const rawError = isJsonObject(parsed) && isJsonObject(parsed.error)
+        ? parsed.error
+        : isJsonObject(parsed) && typeof parsed.message === 'string'
+          ? parsed
+          : undefined;
+      if (rawError !== undefined && typeof rawError.message === 'string') {
+        const code = typeof rawError.code === 'string'
+          ? rawError.code
+          : typeof rawError.type === 'string'
+            ? rawError.type
+            : String(status);
+        const param = typeof rawError.param === 'string' ? rawError.param : null;
+        return emitOpenAIResponsesEarlyErrorFrames(
+          ctx,
+          { ...rawError, code, message: rawError.message } as OpenAIResponsesErrorEx,
+          param,
+        );
+      }
+    } catch {
+      // Non-JSON upstream bodies are wrapped into a Responses error event below.
+    }
+  }
+  return emitOpenAIResponsesEarlyErrorFrames(ctx, {
+    code: String(status),
+    message: decoded || `Upstream returned HTTP ${status}.`,
+  });
+};
 
 // --- frame observation ---
 

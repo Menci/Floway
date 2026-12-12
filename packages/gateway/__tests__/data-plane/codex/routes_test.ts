@@ -111,9 +111,9 @@ describe('Codex model-provider routes', () => {
         expect(catalog.models.length).toBeGreaterThan(0);
         expect(catalog.models.every(model => model.auto_review_model_override === 'codex-auto-review')).toBe(true);
         for (const [rules, expected] of [[[], null], [['hidden-codex'], null], [['gpt-.*-luna', 'codex-auto-review'], 'gpt-5.6-luna']] as const) {
-          const saved = await requestApp('/api/site-settings/config', {
+          const saved = await requestApp('/api/client-settings/global', {
             method: 'PUT', headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
-            body: JSON.stringify({ codex_auto_review_fallbacks: rules }),
+            body: JSON.stringify({ codexAutoApprovalModels: rules }),
           });
           expect(saved.status).toBe(200);
           const response = await requestCodexModels(apiKey.key);
@@ -122,7 +122,20 @@ describe('Codex model-provider routes', () => {
           expect(next.models.map(model => model.slug)).toEqual(catalog.models.map(model => model.slug));
           expect(next.models.every(model => model.auto_review_model_override === expected)).toBe(true);
         }
-        const preview = await requestApp('/api/site-settings/auto-review-preview', { headers: { 'x-floway-session': adminSession } });
+        // User override takes precedence over global; key override takes precedence over user.
+        const userSession = (await repo.sessions.create(apiKey.userId)).id;
+        expect((await requestApp('/api/users/me/client-settings', {
+          method: 'PUT', headers: { 'content-type': 'application/json', 'x-floway-session': userSession },
+          body: JSON.stringify({ codexAutoApprovalModels: [] }),
+        })).status).toBe(200);
+        const userCleared = await (await requestCodexModels(apiKey.key)).json() as CodexModelsResponse;
+        expect(userCleared.models.every(model => model.auto_review_model_override === null)).toBe(true);
+
+        await repo.clientSettings.save('key', apiKey.id, { codexAutoApprovalModels: ['codex-auto-review'] });
+        const keyPinned = await (await requestCodexModels(apiKey.key)).json() as CodexModelsResponse;
+        expect(keyPinned.models.every(model => model.auto_review_model_override === 'codex-auto-review')).toBe(true);
+
+        const preview = await requestApp('/api/client-settings/codex-models', { headers: { 'x-floway-session': userSession } });
         expect(preview.status).toBe(200);
         expect(await preview.json()).toEqual({ slugs: catalog.models.map(model => model.slug) });
         return catalog;
@@ -161,10 +174,11 @@ describe('Codex model-provider routes', () => {
     expect(storedModels.find(entry => entry.model.id === 'gpt-6.1-sol')?.model.limits.max_context_window_tokens).toBe(872000);
   });
 
-  it('only uses an automatic reviewer reachable by the requesting API key', async () => {
+  it('only uses an auto-approval model reachable by the requesting API key and supports scoped preview', async () => {
     const { apiKey, repo } = await setupAppTest();
+    const userSession = (await repo.sessions.create(apiKey.userId)).id;
     await repo.upstreams.deleteAll();
-    for (const [upstreamId, modelId] of [['up_parent', 'parent-model'], ['up_reviewer', 'reviewer-model']] as const) {
+    for (const [upstreamId, modelId] of [['up_parent', 'parent-model'], ['up_approval', 'approval-model']] as const) {
       await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
         id: upstreamId,
         name: upstreamId,
@@ -179,7 +193,7 @@ describe('Codex model-provider routes', () => {
     await repo.modelAliases.insert({
       id: 'alias_codex-auto-review', name: 'codex-auto-review', kind: 'chat', selection: 'first-available',
       displayName: null, visibleInModelsList: true,
-      targets: [{ target_model_id: 'reviewer-model', rules: {} }],
+      targets: [{ target_model_id: 'approval-model', rules: {} }],
       announcedMetadata: null, sortOrder: 0,
       createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z',
     });
@@ -203,12 +217,18 @@ describe('Codex model-provider routes', () => {
       const restrictedCatalog = await restricted.json() as CodexModelsResponse;
       expect(restrictedCatalog.models).toMatchObject([{ slug: 'parent-model', auto_review_model_override: null }]);
 
-      await repo.siteSettings.save({ codexAutoReviewFallbacks: ['reviewer-.+', 'parent-.+'] });
+      const scopedPreview = await requestApp('/api/client-settings/codex-models?scoped=true&upstream_id=up_parent', {
+        headers: { 'x-floway-session': userSession },
+      });
+      expect(scopedPreview.status).toBe(200);
+      expect(await scopedPreview.json()).toEqual({ slugs: ['parent-model'] });
+
+      await repo.clientSettings.save('global', 'global', { codexAutoApprovalModels: ['approval-.+', 'parent-.+'] });
       const scoped = await (await requestCodexModels(restrictedKey.key)).json() as CodexModelsResponse;
       expect(scoped.models).toMatchObject([{ slug: 'parent-model', auto_review_model_override: 'parent-model' }]);
       const all = await (await requestCodexModels(apiKey.key)).json() as CodexModelsResponse;
       expect(all.models.map(model => model.slug)).toEqual(unrestrictedCatalog.models.map(model => model.slug));
-      expect(new Set(all.models.map(model => model.auto_review_model_override))).toEqual(new Set(['reviewer-model']));
+      expect(new Set(all.models.map(model => model.auto_review_model_override))).toEqual(new Set(['approval-model']));
     });
   });
 
