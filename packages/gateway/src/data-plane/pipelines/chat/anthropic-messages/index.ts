@@ -3,8 +3,8 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from './lib/affinity.ts';
 import {
+  anthropicMessagesErrorResponse,
   anthropicMessagesMissingModelError,
-  anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
 } from './lib/encode-http.ts';
@@ -78,5 +78,5 @@ export const anthropicMessagesEntry = {
       }),
     ],
   })),
-  panicResponse: anthropicMessagesPanicResponse,
+  errorResponse: anthropicMessagesErrorResponse,
 };

@@ -3,6 +3,7 @@ import {
   type SharedProxyCatalog,
 } from '../../../dial/per-request.ts';
 import type { DumpAccumulator } from '../../../dump/accumulator.ts';
+import type { AuthFailure } from '../../../middleware/auth.ts';
 import { createUpstreamRuntimeRepo } from '../../../repo/index.ts';
 import type { ApiKey, Repo, User } from '../../../repo/types.ts';
 import type { GatewayRuntimeBindings } from '../../../runtime/bindings.ts';
@@ -34,8 +35,12 @@ export interface GatewayServices extends UpstreamServices {
   readonly subRequestServices: () => GatewayServices;
 }
 
+export type ReauthenticateResult =
+  | { readonly ok: true; readonly auth: GatewayAuth }
+  | { readonly ok: false; readonly failure: AuthFailure };
+
 export interface GatewayWebSocketServices {
-  readonly reauthenticate: () => Promise<GatewayAuth | null>;
+  readonly reauthenticate: () => Promise<ReauthenticateResult>;
   readonly createTurnServices: (options: {
     readonly auth: GatewayAuth;
     readonly requestBytes: Uint8Array;
