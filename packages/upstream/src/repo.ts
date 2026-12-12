@@ -1,8 +1,8 @@
-import type { UpstreamRecord } from './model.ts';
-import type { UpstreamMetricLabels } from './upstream-metric-identity.ts';
+import type { UpstreamMetricLabels } from './metrics/identity.ts';
+import type { UpstreamRecord } from './record.ts';
 
-// Slim upstream-state surface for providers that own runtime state (e.g.
-// Codex's rotated tokens). Reached from the data plane as a request runs and
+// Slim upstream-state surface for upstreams that own runtime state (e.g.
+// ChatGPT OAuth rotated tokens). Reached from the data plane as a request runs and
 // from operator-triggered control-plane actions alike, so every write goes
 // through the same read-modify-CAS. Structurally compatible with the full
 // UpstreamRepo in packages/gateway.
@@ -15,7 +15,7 @@ import type { UpstreamMetricLabels } from './upstream-metric-identity.ts';
 // pure, and returning the state unchanged skips the write. The version is
 // read atomically with state and participates in the CAS, so a caller can
 // reject observations produced by a configuration that has since changed.
-export interface UpstreamsRepoSlim {
+export interface UpstreamStateRepo {
   getById(id: string): Promise<(UpstreamRecord & { version: number }) | null>;
   saveState(id: string, mutate: (current: unknown, version: number) => unknown): Promise<void>;
 }
@@ -33,5 +33,5 @@ export class UpstreamGoneError extends Error {
 
 export interface UpstreamRuntimeRepo {
   recordUpstreamMetric(upstreamId: string, name: string, labels: UpstreamMetricLabels, value: number, timestamp: number): Promise<void>;
-  upstreams: UpstreamsRepoSlim;
+  upstreams: UpstreamStateRepo;
 }

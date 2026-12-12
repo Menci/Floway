@@ -13,6 +13,8 @@
     "hono": "^4.13.20"
   },
   "devDependencies": {
-    "@floway-dev/test-utils": "workspace:*"
+    "@floway-dev/pipeline": "workspace:*",
+    "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream": "workspace:*"
   }
 }

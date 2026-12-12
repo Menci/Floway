@@ -1,13 +1,17 @@
 import sharp from 'sharp';
 
-import { WEBP_QUALITY, getImageCacheStore, sha256Hex } from '@floway-dev/platform';
-import type { ImageDimensions, ImageProcessor } from '@floway-dev/platform';
+import {
+  WEBP_QUALITY,
+  sha256Hex,
+  type ImageCacheStore,
+  type ImageDimensions,
+  type ImageProcessor,
+} from '@floway-dev/platform';
 
-export const createSharpImageProcessor = (): ImageProcessor => ({
+export const createSharpImageProcessor = (cacheStore: ImageCacheStore): ImageProcessor => ({
   async compressToWebp(input: Uint8Array, target: ImageDimensions | null): Promise<Uint8Array> {
     const cacheKey = `imgwebp:${await sha256Hex(input)}:${target ? `${target.width}x${target.height}` : 'orig'}:webp:q${WEBP_QUALITY}`;
-    const store = getImageCacheStore();
-    const hit = await store.get(cacheKey);
+    const hit = await cacheStore.get(cacheKey);
     if (hit) return hit;
 
     let pipeline = sharp(input);
@@ -17,7 +21,7 @@ export const createSharpImageProcessor = (): ImageProcessor => ({
     if (target) pipeline = pipeline.resize({ width: target.width, height: target.height, fit: 'inside', withoutEnlargement: true });
     const output = new Uint8Array(await pipeline.webp({ quality: WEBP_QUALITY }).toBuffer());
 
-    await store.put(cacheKey, output);
+    await cacheStore.put(cacheKey, output);
     return output;
   },
 });

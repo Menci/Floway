@@ -1,17 +1,39 @@
-import { test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
-import { createCustomUpstream } from '../src/upstream.ts';
-import { assertEquals, assertExists, jsonResponse, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
-import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
-import { directFetcher } from '@floway-dev/upstream';
+import { customUpstreamRegistration } from '../src/index.ts';
+import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
+import type { HostScope } from '@floway-dev/pipeline';
+import {
+  jsonResponse,
+  runPipeline,
+  sseResponse,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import {
+  toUpstreamSnapshot,
+  type UpstreamModelConfig,
+  type ProtocolOp,
+  type UpstreamPipelineRequest,
+  type OperationResponse,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
+
+const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
+  JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());
 
 const defaultGeminiModels: UpstreamModelConfig[] = [
   { upstreamModelId: 'gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
 ];
 
-const buildUpstream = (baseUrl = 'https://generativelanguage.googleapis.com'): UpstreamRecord => ({
+const buildUpstream = (
+  baseUrl = 'https://generativelanguage.googleapis.com',
+  pathOverrides?: Record<string, string>,
+): UpstreamRecord & { readonly version: number } => ({
   id: 'up_gemini',
   kind: 'custom',
+  version: 1,
   name: 'Gemini',
   enabled: true,
   usageRefreshIntervalMinutes: 0,
@@ -28,156 +50,214 @@ const buildUpstream = (baseUrl = 'https://generativelanguage.googleapis.com'): U
     baseUrl,
     apiKey: 'AIza-test',
     endpoints: { geminiGenerateContent: {} },
+    ...(pathOverrides === undefined ? {} : { pathOverrides }),
     ingressHeadersRules: [],
     modelsFetch: { enabled: false, authStyle: 'bearer' },
   },
 });
 
-test('Gemini generation posts to the model action path with alt=sse and the x-goog-api-key header', async () => {
-  const provider = createCustomUpstream(buildUpstream());
-  let request: Request | undefined;
-
-  await withMockedFetch(
-    observed => {
-      request = observed;
-      return sseResponse();
-    },
-    async () => {
-      const [model] = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: defaultGeminiModels });
-      await provider.instance.callGeminiGenerateContent(
-        model,
-        { contents: [{ role: 'user', parts: [{ text: 'hello' }] }] },
-        undefined,
-        noopUpstreamCallOptions(),
-      );
-    },
+const runCustomPipeline = async <Op extends ProtocolOp>(
+  op: Op,
+  req: UpstreamPipelineRequest<Op>,
+  fetcher: Fetcher,
+  onResponse?: (res: OperationResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<OperationResponse<Op>> => {
+  const result = await runPipeline(
+    customUpstreamRegistration.pipelines[op]!,
+    req,
+    stubUpstreamServices({ http: { fetcher: () => fetcher } }),
+    onResponse === undefined ? {} : { onResponse },
   );
+  expect(result.background.every(item => item.status === 'fulfilled')).toBe(true);
+  return result.response;
+};
 
-  assertExists(request);
-  assertEquals(request.method, 'POST');
-  assertEquals(request.url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse');
-  // The model and the action travel in the path; the body must not repeat them.
-  assertEquals(await request.json(), { contents: [{ role: 'user', parts: [{ text: 'hello' }] }] });
-  assertEquals(request.headers.get('x-goog-api-key'), 'AIza-test');
-  assertEquals(request.headers.get('authorization'), null);
-});
+describe('custom Gemini support', () => {
+  test('Gemini generation posts to the model action path with alt=sse and the x-goog-api-key header', async () => {
+    const record = buildUpstream();
+    const [model] = await customUpstreamRegistration.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: defaultGeminiModels,
+    });
+    let observedUrl = '';
+    let observedMethod = '';
+    let observedBody: unknown;
+    let observedHeaders: Headers | undefined;
 
-test('baseUrl places the generation root, and a stored models/ prefix is stripped', async () => {
-  // The root itself is fixed; a deployment that serves the API under a prefix
-  // states it once in baseUrl, which the catalog fetch shares.
-  const record = buildUpstream('https://gemini-proxy.example.com/api/gemini');
-  const provider = createCustomUpstream(record);
-  let request: Request | undefined;
+    const res = await runCustomPipeline(
+      'geminiGenerateContent',
+      {
+        'inbound.http.headers': [],
+        upstream: toUpstreamSnapshot(record),
+        model: model!,
+        payload: { contents: [{ role: 'user', parts: [{ text: 'hello' }] }] },
+      },
+      async (url, init) => {
+        observedUrl = url;
+        observedMethod = init.method ?? '';
+        observedHeaders = new Headers(init.headers);
+        observedBody = await readBodyJson(init.body);
+        return sseResponse('data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}]}\n\n');
+      },
+      async (result, host) => {
+        expect(result.response.ok).toBe(true);
+        if (!result.response.ok) return;
+        for await (const item of host.open(result.response.value.body)) {
+          expect(item.ok).toBe(true);
+        }
+      },
+    );
 
-  await withMockedFetch(
-    observed => {
-      request = observed;
-      return sseResponse();
-    },
-    async () => {
-      const [model] = await provider.instance.getModels({
-        fetcher: directFetcher,
-        repo: stubUpstreamRuntimeRepo(),
-        manualModels: [
-          { upstreamModelId: 'models/gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
-        ],
-      });
-      await provider.instance.callGeminiGenerateContent(model, { contents: [] }, undefined, noopUpstreamCallOptions());
-    },
-  );
-
-  assertExists(request);
-  assertEquals(request.url, 'https://gemini-proxy.example.com/api/gemini/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse');
-});
-
-test('countTokens posts the generate payload inside the generateContentRequest envelope', async () => {
-  const provider = createCustomUpstream(buildUpstream());
-  let request: Request | undefined;
-
-  await withMockedFetch(
-    observed => {
-      request = observed;
-      return jsonResponse({ totalTokens: 12 });
-    },
-    async () => {
-      const [model] = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: defaultGeminiModels });
-      const { http: response } = await provider.instance.callGeminiGenerateContentCountTokens(
-        model,
-        { contents: [{ role: 'user', parts: [{ text: 'hello' }] }], systemInstruction: { parts: [{ text: 'be brief' }] } },
-        undefined,
-        noopUpstreamCallOptions(),
-      );
-      assertEquals(response.status, 200);
-      assertEquals(await response.json(), { totalTokens: 12 });
-    },
-  );
-
-  assertExists(request);
-  assertEquals(request.url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:countTokens');
-  // The countTokens body has no top-level slot for generate fields; Google
-  // rejects `systemInstruction` there as an unknown name.
-  assertEquals(await request.json(), {
-    generateContentRequest: {
-      contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
-      systemInstruction: { parts: [{ text: 'be brief' }] },
-      model: 'models/gemini-3-flash',
-    },
-  });
-});
-
-test('the catalog parser reads Gemini models and keeps only generateContent-capable entries', async () => {
-  const record = buildUpstream();
-  const provider = createCustomUpstream({
-    ...record,
-    config: { ...(record.config as Record<string, unknown>), modelsFetch: { enabled: true, authStyle: 'x-goog-api-key' }, models: [] },
+    expect(observedMethod).toBe('POST');
+    expect(observedUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse');
+    // The model and the action travel in the path; the body must not repeat them.
+    expect(observedBody).toEqual({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }] });
+    expect(observedHeaders?.get('x-goog-api-key')).toBe('AIza-test');
+    expect(observedHeaders?.get('authorization')).toBeNull();
+    expect(res.response.ok).toBe(true);
   });
 
-  await withMockedFetch(
-    () => new Response(JSON.stringify({
-      models: [
-        {
-          name: 'models/gemini-3-flash',
-          displayName: 'Gemini 3 Flash',
-          inputTokenLimit: 1048576,
-          outputTokenLimit: 65536,
-          supportedGenerationMethods: ['generateContent', 'countTokens'],
-        },
-        { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+  test('baseUrl and trailing-slash /v1beta/models override avoid // when models/ is stripped', async () => {
+    const record = buildUpstream('https://gemini-proxy.example.com/api/gemini', {
+      '/v1beta/models': '/v1beta/models/',
+    });
+    const [model] = await customUpstreamRegistration.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: [
+        { upstreamModelId: 'models/gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
       ],
-    }), { status: 200, headers: { 'content-type': 'application/json' } }),
-    async () => {
-      const models = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() });
-      assertEquals(models.map(model => model.id), ['gemini-3-flash']);
-      assertEquals(models[0].display_name, 'Gemini 3 Flash');
-      assertEquals(models[0].limits, { max_prompt_tokens: 1048576, max_context_window_tokens: 1048576, max_output_tokens: 65536 });
-      assertEquals(models[0].endpoints, { geminiGenerateContent: {} });
-    },
-  );
-});
+    });
+    let observedUrl = '';
 
-test('the catalog fetch follows nextPageToken until the Gemini listing is complete', async () => {
-  const record = buildUpstream();
-  const provider = createCustomUpstream({
-    ...record,
-    config: { ...(record.config as Record<string, unknown>), modelsFetch: { enabled: true, authStyle: 'x-goog-api-key', endpoint: '/v1beta/models' }, models: [] },
+    const res = await runCustomPipeline(
+      'geminiGenerateContent',
+      {
+        'inbound.http.headers': [],
+        upstream: toUpstreamSnapshot(record),
+        model: model!,
+        payload: { contents: [] },
+      },
+      async url => {
+        observedUrl = url;
+        return sseResponse('data: {"candidates":[{"finishReason":"STOP"}]}\n\n');
+      },
+      async (result, host) => {
+        if (result.response.ok) {
+          for await (const _item of host.open(result.response.value.body)) { /* drain */ }
+        }
+      },
+    );
+
+    expect(observedUrl).toBe('https://gemini-proxy.example.com/api/gemini/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse');
+    expect(res.response.ok).toBe(true);
   });
-  const urls: string[] = [];
 
-  await withMockedFetch(
-    observed => {
-      urls.push(observed.url);
-      return new URL(observed.url).searchParams.get('pageToken') === null
-        ? jsonResponse({ models: [{ name: 'models/gemini-3-flash' }], nextPageToken: 'page-2' })
-        : jsonResponse({ models: [{ name: 'models/gemini-3-pro' }] });
-    },
-    async () => {
-      const models = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() });
-      assertEquals(models.map(model => model.id), ['gemini-3-flash', 'gemini-3-pro']);
-    },
-  );
+  test('countTokens strips trailing slashes on /v1beta/models override and wraps generateContentRequest when models/ is stripped', async () => {
+    const record = buildUpstream('https://generativelanguage.googleapis.com', {
+      '/v1beta/models': '/v1beta/models/',
+    });
+    const [model] = await customUpstreamRegistration.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: [
+        { upstreamModelId: 'models/gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
+      ],
+    });
+    let observedUrl = '';
+    let observedBody: unknown;
 
-  assertEquals(urls, [
-    'https://generativelanguage.googleapis.com/v1beta/models',
-    'https://generativelanguage.googleapis.com/v1beta/models?pageToken=page-2',
-  ]);
+    const res = await runCustomPipeline(
+      'geminiGenerateContentCountTokens',
+      {
+        'inbound.http.headers': [],
+        upstream: toUpstreamSnapshot(record),
+        model: model!,
+        payload: { contents: [{ role: 'user', parts: [{ text: 'hello' }] }], systemInstruction: { parts: [{ text: 'be brief' }] } },
+      },
+      async (url, init) => {
+        observedUrl = url;
+        observedBody = await readBodyJson(init.body);
+        return jsonResponse({ totalTokens: 12 });
+      },
+    );
+
+    expect(res.response.ok).toBe(true);
+    if (res.response.ok) {
+      expect(res.response.value.head.status).toBe(200);
+      expect(res.response.value.body).toEqual({ totalTokens: 12 });
+    }
+    expect(observedUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:countTokens');
+    expect(observedBody).toEqual({
+      generateContentRequest: {
+        contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
+        systemInstruction: { parts: [{ text: 'be brief' }] },
+        model: 'models/gemini-3-flash',
+      },
+    });
+  });
+
+  test('the catalog parser reads Gemini models and keeps only generateContent-capable entries', async () => {
+    const record = buildUpstream();
+    const fetchRecord: UpstreamRecord = {
+      ...record,
+      config: { ...(record.config as Record<string, unknown>), modelsFetch: { enabled: true, authStyle: 'x-goog-api-key' } },
+    };
+
+    await withMockedFetch(
+      () => new Response(JSON.stringify({
+        models: [
+          {
+            name: 'models/gemini-3-flash',
+            displayName: 'Gemini 3 Flash',
+            inputTokenLimit: 1048576,
+            outputTokenLimit: 65536,
+            supportedGenerationMethods: ['generateContent', 'countTokens'],
+          },
+          { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+      async () => {
+        const models = await customUpstreamRegistration.getModels(fetchRecord, {
+          fetcher: directFetcher,
+          repo: stubUpstreamRuntimeRepo(),
+        });
+        expect(models.map(model => model.id)).toEqual(['gemini-3-flash']);
+        expect(models[0]!.display_name).toBe('Gemini 3 Flash');
+        expect(models[0]!.limits).toEqual({ max_prompt_tokens: 1048576, max_context_window_tokens: 1048576, max_output_tokens: 65536 });
+        expect(models[0]!.endpoints).toEqual({ geminiGenerateContent: {} });
+      },
+    );
+  });
+
+  test('the catalog fetch follows nextPageToken until the Gemini listing is complete', async () => {
+    const record = buildUpstream();
+    const fetchRecord: UpstreamRecord = {
+      ...record,
+      config: { ...(record.config as Record<string, unknown>), modelsFetch: { enabled: true, authStyle: 'x-goog-api-key', endpoint: '/v1beta/models' } },
+    };
+    const urls: string[] = [];
+
+    await withMockedFetch(
+      observed => {
+        urls.push(observed.url);
+        return new URL(observed.url).searchParams.get('pageToken') === null
+          ? jsonResponse({ models: [{ name: 'models/gemini-3-flash' }], nextPageToken: 'page-2' })
+          : jsonResponse({ models: [{ name: 'models/gemini-3-pro' }] });
+      },
+      async () => {
+        const models = await customUpstreamRegistration.getModels(fetchRecord, {
+          fetcher: directFetcher,
+          repo: stubUpstreamRuntimeRepo(),
+        });
+        expect(models.map(model => model.id)).toEqual(['gemini-3-flash', 'gemini-3-pro']);
+      },
+    );
+
+    expect(urls).toEqual([
+      'https://generativelanguage.googleapis.com/v1beta/models',
+      'https://generativelanguage.googleapis.com/v1beta/models?pageToken=page-2',
+    ]);
+  });
 });

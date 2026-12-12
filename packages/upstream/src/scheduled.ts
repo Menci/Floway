@@ -1,6 +1,6 @@
-import type { UpstreamRecord } from './model.ts';
-import type { Fetcher } from './options.ts';
+import type { UpstreamRecord } from './record.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
+import type { Fetcher } from '@floway-dev/http';
 
 export interface UpstreamScheduledOptions {
   readonly fetcher: (record: UpstreamRecord) => Promise<Fetcher>;
@@ -11,12 +11,11 @@ export const runScheduledUsageRefresh = async (
   record: UpstreamRecord,
   options: UpstreamScheduledOptions,
   lastObservedAt: number | null,
-  refresh: (record: UpstreamRecord, fetcher: Fetcher, repo: UpstreamRuntimeRepo) => Promise<unknown>,
+  refresh: (fetcher: Fetcher, repo: UpstreamRuntimeRepo) => Promise<unknown>,
 ): Promise<void> => {
-  const now = Date.now();
   const intervalMs = record.usageRefreshIntervalMinutes * 60_000;
   if (!record.enabled || !record.usageRefreshIntervalMinutes
-    || (lastObservedAt !== null && now - lastObservedAt < intervalMs)) return;
+    || (lastObservedAt !== null && Date.now() - lastObservedAt < intervalMs)) return;
   const fetcher = await options.fetcher(record);
-  await refresh(record, fetcher, options.repo);
+  await refresh(fetcher, options.repo);
 };

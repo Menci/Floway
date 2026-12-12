@@ -1,3 +1,5 @@
+import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
+
 // Developer REST wire types; SDK-only and Vertex-only configuration stay outside this contract.
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
 // https://github.com/googleapis/js-genai/blob/ca5690c0999f499f69bb69ea6187ef29d26ddfef/src/types.ts
@@ -14,12 +16,17 @@ export interface GeminiGenerateContentPayload {
   labels?: Record<string, string>;
   store?: boolean;
 }
-export interface GeminiGenerateContentRequest extends GeminiGenerateContentPayload { model: string }
+export interface GeminiGenerateContentPayloadEx extends Omit<GeminiGenerateContentPayload, 'contents'> {
+  contents: GeminiGenerateContentContentEx[];
+}
 export interface GeminiCountTokensPayload {
   contents?: GeminiGenerateContentContent[];
-  generateContentRequest?: GeminiGenerateContentRequest;
+  generateContentRequest?: GeminiGenerateContentPayload & { model: string };
 }
 export interface GeminiGenerateContentContent { role?: 'user' | 'model' | (string & {}); parts?: GeminiGenerateContentPart[] }
+export interface GeminiGenerateContentContentEx extends Omit<GeminiGenerateContentContent, 'parts'> {
+  parts?: GeminiGenerateContentPartEx[];
+}
 export interface GeminiGenerateContentPartMetadata {
   thought?: boolean;
   thoughtSignature?: string;
@@ -54,6 +61,7 @@ export type GeminiGenerateContentPart = GeminiGenerateContentPartMetadata & (
   | { [Key in keyof GeminiGenerateContentPartData]-?: Required<Pick<GeminiGenerateContentPartData, Key>> & Partial<Record<Exclude<keyof GeminiGenerateContentPartData, Key>, never>> }[keyof GeminiGenerateContentPartData]
   | Partial<Record<keyof GeminiGenerateContentPartData, never>>
 );
+export type GeminiGenerateContentPartEx = GeminiGenerateContentPart & WithOpaqueBlobAffinity<'thoughtSignature'>;
 export interface GeminiGenerateContentSchema {
   type: string;
   format?: string; title?: string; description?: string; nullable?: boolean;
@@ -132,16 +140,32 @@ export interface GeminiGenerateContentResult {
   promptFeedback?: { blockReason?: string; blockReasonMessage?: string; safetyRatings?: GeminiGenerateContentSafetyRating[] };
   modelStatus?: { retirementTime?: string; message?: string; modelStage?: string };
 }
+// Developer REST CountTokensResponse.
+// https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
+export interface GeminiGenerateContentCountTokensResult {
+  totalTokens: number;
+  cachedContentTokenCount?: number;
+  promptTokensDetails?: GeminiGenerateContentModalityTokenCount[];
+  cacheTokensDetails?: GeminiGenerateContentModalityTokenCount[];
+  [key: string]: unknown;
+}
 export interface GeminiGenerateContentErrorResponse { error: { code: number; message: string; status: string; details?: Record<string, unknown>[] } }
 export type GeminiGenerateContentStreamEvent = GeminiGenerateContentResult | GeminiGenerateContentErrorResponse;
 
-export { isGeminiGenerateContentErrorEvent } from './error-event.ts';
+export {
+  decodeGeminiGenerateContentError,
+  geminiGenerateContentStatusForHttpStatus,
+  googleRpcHttpStatusCode,
+  isGeminiGenerateContentErrorEvent,
+} from './error.ts';
 export { GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, GEMINI_GENERATE_CONTENT_RESULT_KEYS } from './field-keys.ts';
 export { GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE, createGeminiGenerateContentCandidateCompletion, isGeminiGenerateContentPromptBlockReason, isGeminiGenerateContentTerminalEvent, collectGeminiGenerateContentProtocolEventsToResult } from './to-result.ts';
 export { appendGeminiGenerateContentPart, createGeminiGenerateContentEventAccumulator, isGeminiGenerateContentTerminalFinishReason, mergeGeminiGenerateContentLogprobsResult, reassembleGeminiGenerateContentEvents, type GeminiGenerateContentEventAccumulator } from './reassemble.ts';
 export { geminiGenerateContentProtocolFrameToSSEFrame } from './to-sse.ts';
-export { parseGeminiGenerateContentStream, type ParseGeminiGenerateContentStreamOptions } from './stream.ts';
+export {
+  decodeGeminiGenerateContentStream,
+  type DecodeGeminiGenerateContentStreamOptions,
+} from './stream.ts';
 
 export { geminiGenerateContentPartKind, hasGeminiGenerateContentPartData, type GeminiGenerateContentPartKind } from './part.ts';
-export { geminiGenerateContentStatusForHttpStatus } from './error-status.ts';
 export { billableUsageFromGeminiGenerateContentEvent, billableUsageFromGeminiGenerateContentUsage } from './usage.ts';

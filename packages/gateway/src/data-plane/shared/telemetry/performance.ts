@@ -1,75 +1,36 @@
-import { currentHour } from './hour.ts';
-import { getRepo } from '../../../repo/index.ts';
-import type { PerformanceDimensions } from '../../../repo/types.ts';
-import { attemptTtftMs } from '../attempt-timing.ts';
-import type { GatewayCtx } from '../gateway-ctx.ts';
-import type { PerformanceTelemetryContext } from '@floway-dev/upstream';
+import { currentHour, type PerformanceTelemetryContext } from './types.ts';
+import type { PerformanceDimensions, Repo } from '../../../repo/types.ts';
 
 export type { PerformanceTelemetryContext };
 
-// Structural view of the fields recordPerformance actually reads. Every chat /
-// passthrough call site passes its full `GatewayCtx`; the OpenAI Responses image-
-// generation server tool synthesizes a per-dispatch object because each image
-// call carries its own TTFT window and can't share `ctx.attempt` with the
-// enclosing OpenAI Responses turn.
-type PerformanceRecordScope = Pick<GatewayCtx, 'attempt' | 'backgroundScheduler'>;
+interface PerformanceRecordingInput {
+  readonly telemetry: PerformanceTelemetryContext;
+  readonly failed: boolean;
+  readonly ttftMs: number | null;
+  readonly firstOutputTokenAt: number | null;
+  readonly outputTokens: number;
+  readonly requestFinishedAt: number;
+}
 
-const record = async (op: Promise<void>, label: string): Promise<void> => {
-  try {
-    await op;
-  } catch (error) {
-    console.warn(`Failed to record performance ${label}:`, error);
-  }
-};
-
-// TTFT is anchored on the provider's outbound-fetch stamp, so the interval
-// includes the gateway's own egress work — proxy-backoff lookup, dial, TLS,
-// CONNECT — and excludes everything the gateway does before dispatch; after a
-// failover the per-candidate anchor reset makes the recorded interval shorter
-// than the latency the client observed. See
-// `UpstreamCallOptions.wrapUpstreamCall`. Any success without a real upstream
-// call or first-output-token stamp records as neutral; only genuine upstream
-// failures with no output land in a pure zero-output-error bucket. TPOT layers
-// on top only when at least two output tokens are reported — see the per-branch
-// comments below.
-//
-// A failure after a decode signal with reported output tokens records a
-// partial-output sample: the row bumps
-// `errors_with_output` (and `tpot_samples` when applicable) in a single
-// atomic upsert. The alternative — dropping the TTFT/TPOT reading — would
-// hide upstream instability from the dashboard whenever failures cluster
-// on real streams.
-//
-// `requestFinishedAt` is the caller's monotonic timestamp for the end of
-// the token stream. Callers routing through `settle` inherit whatever
-// timestamp they pass it (or the settle-time default) and no persistence
-// work sits between the timestamp and the sample write.
-export const recordPerformance = (
-  ctx: PerformanceRecordScope,
-  telemetry: PerformanceTelemetryContext | undefined,
-  failed: boolean,
-  outputTokens: number,
-  requestFinishedAt: number,
-): void => {
-  if (!telemetry) return;
-  if (outputTokens < 0) throw new Error(`recordPerformance: negative outputTokens=${outputTokens}`);
-  const { attempt, backgroundScheduler: scheduler } = ctx;
-  const dims: PerformanceDimensions = { ...telemetry, hour: currentHour() };
-  const ttftMs = attemptTtftMs(attempt.timing);
+export const persistPerformanceSample = (
+  repo: Repo,
+  input: PerformanceRecordingInput,
+): Promise<void> => {
+  if (input.outputTokens < 0) throw new Error(`recordPerformance: negative outputTokens=${input.outputTokens}`);
+  const dims: PerformanceDimensions = { ...input.telemetry, hour: currentHour() };
   if (
-    telemetry.operation !== 'chat' ||
-    ttftMs === null ||
-    attempt.timing.firstOutputTokenAt === null ||
-    (failed && outputTokens === 0)
+    input.telemetry.operation !== 'chat'
+    || input.ttftMs === null
+    || input.firstOutputTokenAt === null
+    || (input.failed && input.outputTokens === 0)
   ) {
-    const settle = failed ? getRepo().performance.recordZeroOutputError(dims) : getRepo().performance.recordNeutral(dims);
-    scheduler(record(settle, failed ? 'zero-output-error' : 'neutral'));
-    return;
+    return input.failed
+      ? repo.performance.recordZeroOutputError(dims)
+      : repo.performance.recordNeutral(dims);
   }
-  const success = !failed;
-  if (outputTokens < 2) {
-    scheduler(record(getRepo().performance.recordSample({ ...dims, ttftMs, success }), 'sample'));
-    return;
+  const success = !input.failed;
+  if (input.outputTokens < 2) {
+    return repo.performance.recordSample({ ...dims, ttftMs: input.ttftMs, success });
   }
   // The first observed decode signal approximates the first sampled token,
   // including private reasoning without visible text. Estimate the following
@@ -79,17 +40,7 @@ export const recordPerformance = (
   // (https://github.com/open-telemetry/semantic-conventions-genai/blob/953dd22e3cecd3a397d742c349d2435d59c8b771/docs/gen-ai/gen-ai-metrics.md#metric-gen_aiservertime_per_output_token)
   // and Envoy AI Gateway
   // (https://aigateway.envoyproxy.io/docs/capabilities/observability/metrics/).
-  const streamDeltaMs = requestFinishedAt - attempt.timing.firstOutputTokenAt;
-  const tpotUs = Math.round((streamDeltaMs * 1_000) / (outputTokens - 1));
-  scheduler(record(getRepo().performance.recordSample({ ...dims, ttftMs, tpotUs, success }), 'sample'));
+  const streamDeltaMs = input.requestFinishedAt - input.firstOutputTokenAt;
+  const tpotUs = Math.round((streamDeltaMs * 1_000) / (input.outputTokens - 1));
+  return repo.performance.recordSample({ ...dims, ttftMs: input.ttftMs, tpotUs, success });
 };
-
-// Terminal-failure shortcut for every pre-stream / mid-stream error branch
-// whose failure produced no output tokens (or whose caller doesn't have a
-// token count in hand). Callers with a real usage figure should invoke
-// `recordPerformance` directly so a partial-output failure can still
-// contribute a TTFT / TPOT sample.
-export const recordFailedRequest = (
-  ctx: GatewayCtx,
-  telemetry: PerformanceTelemetryContext | undefined,
-): void => recordPerformance(ctx, telemetry, true, 0, performance.now());

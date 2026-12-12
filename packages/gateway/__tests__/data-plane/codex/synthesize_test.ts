@@ -2,8 +2,9 @@ import { describe, expect, test } from 'vitest';
 
 import type { CatalogModel, CodexCatalogCapabilities } from '../../../src/data-plane/codex/catalog.ts';
 import { synthesizeCatalogEntry } from '../../../src/data-plane/codex/synthesize.ts';
+import type { InternalModel } from '../../../src/data-plane/upstreams/catalog.ts';
 import { stubUpstreamModel } from '@floway-dev/test-utils';
-import type { InternalModel, UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 const base: InternalModel = {
   id: 'deepseek-v4-pro',
@@ -57,7 +58,7 @@ describe('synthesizeCatalogEntry', () => {
     expect(entry.supported_reasoning_levels).toEqual([]);
     expect(entry.service_tiers).toEqual([]);
     // Synthesized models derive their Codex-CLI agent prompt from the bundled
-    // flagship entry (`gpt-6.2-sol`) — see synthesized-base-instructions.ts.
+    // flagship entry (`gpt-6.3-astra`) — see synthesized-base-instructions.ts.
     expect(Object.hasOwn(entry, 'base_instructions')).toBe(false);
     expect(entry.model_messages?.instructions_template).toContain('DeepSeek V4 Pro');
     expect(entry.model_messages?.instructions_template).toContain('deepseek-v4-pro');
@@ -70,7 +71,6 @@ describe('synthesizeCatalogEntry', () => {
     expect(named).toContain('write_stdin');
     expect(named).toContain('::browser-complete{...}');
     expect(named).toContain('cua_repl');
-    expect(named).toContain('functions.exec');
     expect(named).toContain('ALL_TOOLS');
 
     const lowered = named.toLowerCase();

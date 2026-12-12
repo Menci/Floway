@@ -2,10 +2,11 @@ import { test } from 'vitest';
 
 import { fetchCopilotModels } from '../src/fetch-models.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
+import { directFetcher } from '@floway-dev/http';
 import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
-import { UpstreamModelsUnavailableError, directFetcher, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { UpstreamModelsUnavailableError, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
-const createRepoAndConfig = (): { config: { id: string; githubHost: string; githubToken: string }; repo: UpstreamRuntimeRepo } => {
+const createRepoAndConfig = (): { config: { id: string; version: number; githubHost: string; githubToken: string }; repo: UpstreamRuntimeRepo } => {
   const id = 'up_copilot_fetch_models_test';
   const githubToken = `ghu_${crypto.randomUUID().replace(/-/g, '')}`;
   const stub: UpstreamRecord = {
@@ -32,7 +33,7 @@ const createRepoAndConfig = (): { config: { id: string; githubHost: string; gith
     },
   });
   clearInProcessCopilotTokenCache();
-  return { config: { id, githubHost: 'github.com', githubToken }, repo };
+  return { config: { id, version: 1, githubHost: 'github.com', githubToken }, repo };
 };
 
 const copilotTokenResponse = (request: Request): Response | null => {
@@ -88,4 +89,26 @@ test('fetchCopilotModels tags the request with the model-access intent and omits
   assertEquals(observed.get('openai-intent'), 'model-access');
   assertEquals(observed.get('x-interaction-type'), 'model-access');
   assertEquals(observed.get('content-type'), null);
+});
+
+test('fetchCopilotModels surfaces non-2xx token-exchange JSON bodies on UpstreamModelsUnavailableError', async () => {
+  const { config, repo } = createRepoAndConfig();
+
+  let thrown: unknown;
+  await withMockedFetch(
+    request => {
+      const url = new URL(request.url);
+      if (url.pathname === '/copilot_internal/v2/token') {
+        return jsonResponse({ message: 'bad credentials' }, 401);
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      try { await fetchCopilotModels(config, directFetcher, repo); } catch (e) { thrown = e; }
+    },
+  );
+
+  if (!(thrown instanceof UpstreamModelsUnavailableError)) throw new Error('expected UpstreamModelsUnavailableError');
+  assertEquals(thrown.httpResponse?.status, 401);
+  assertEquals(JSON.parse(thrown.httpResponse?.body ?? ''), { message: 'bad credentials' });
 });

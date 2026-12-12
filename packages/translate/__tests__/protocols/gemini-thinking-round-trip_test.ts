@@ -24,7 +24,7 @@ test('includeThoughts controls only visible plaintext', async () => {
   const options = { sidecarCodec: createTestSidecarCodec() };
   const runs = await Promise.all([false, true].map(async includeThoughts => {
     const trip = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions({
-      model: 'm', contents: [{ role: 'user', parts: [{ text: 'question' }] }],
+      contents: [{ role: 'user', parts: [{ text: 'question' }] }],
       generationConfig: { thinkingConfig: { includeThoughts } },
     }, options));
     const frames = [];
@@ -40,7 +40,7 @@ test('includeThoughts controls only visible plaintext', async () => {
   expect(JSON.stringify(runs[1].frames)).toContain('secret');
   for (const run of runs) {
     expect(run.content.parts?.some(part => part.thoughtSignature !== undefined)).toBe(true);
-    const replay = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions({ model: 'm', contents: [run.content] }, options));
+    const replay = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions({ contents: [run.content] }, options));
     expect(replay.target.messages).toContainEqual(expect.objectContaining({ role: 'assistant', content: 'answer', reasoning_content: 'secret' }));
   }
 });

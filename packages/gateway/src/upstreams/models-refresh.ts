@@ -1,14 +1,12 @@
-import { createUpstream } from '../data-plane/upstreams/registry.ts';
+import { getUpstreamRegistration } from './registry.ts';
 import { createPerRequestFetcher, createValidatedPerRequestFetcher, InvalidProxyConfigurationError } from '../dial/per-request.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../repo/models-cache-contract.ts';
 import { modelsRefreshRetryAt } from '../repo/models-refresh-backoff.ts';
 import type { StoredUpstreamRecord, UpstreamModelEntry } from '../repo/types.ts';
+import type { Fetcher } from '@floway-dev/http';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { UpstreamModelsUnavailableError, type Fetcher, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
-import { projectAzureModels } from '@floway-dev/upstream-azure';
-import { assertCustomUpstreamRecord, fetchCustomModels, projectCustomModels } from '@floway-dev/upstream-custom';
-import { projectVertexModels } from '@floway-dev/upstream-vertex';
+import { UpstreamModelsUnavailableError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 export type ModelsRefreshResult =
   | { readonly kind: 'discovered'; readonly entries: UpstreamModelEntry[]; readonly publication: 'published'; readonly version: number }
@@ -23,14 +21,6 @@ export const hasLocalManualCatalog = (kind: UpstreamRecord['kind']): kind is 'az
 export const supportsManualModels = (kind: UpstreamRecord['kind']): kind is 'custom' | 'azure' | 'vertex' | 'ollama' =>
   kind === 'custom' || kind === 'ollama' || hasLocalManualCatalog(kind);
 
-export const projectLocalManualCatalog = (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]): UpstreamModel[] => {
-  switch (record.kind) {
-  case 'azure': return projectAzureModels(record, manualModels);
-  case 'vertex': return projectVertexModels(record, manualModels);
-  default: throw new Error(`Upstream kind ${record.kind} does not have a local manual catalog`);
-  }
-};
-
 export const upstreamRequiresNetworkForModels = (record: Pick<UpstreamRecord, 'kind' | 'config'>): boolean => {
   if (hasLocalManualCatalog(record.kind)) return false;
   if (record.kind === 'custom') {
@@ -41,7 +31,7 @@ export const upstreamRequiresNetworkForModels = (record: Pick<UpstreamRecord, 'k
 };
 
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
-const credentialHeaders = ['authorization', 'x-api-key', 'api-key'] as const;
+const credentialHeaders = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key'] as const;
 const credentialQueryWords = new Set(['key', 'token', 'secret', 'password', 'credential', 'auth', 'sig', 'signature']);
 const isCredentialQueryParam = (name: string): boolean => {
   const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[-_]/);
@@ -157,19 +147,8 @@ const tagModelEntries = (
   }));
 };
 
-const discoverModels = async (
-  record: UpstreamRecord,
-  manualModels: readonly UpstreamModelConfig[],
-  fetcher: Fetcher,
-  repo: UpstreamRuntimeRepo,
-): Promise<UpstreamModel[]> => await withRedactedCredentialEcho(fetcher, async trackedFetcher => {
-  if (record.kind === 'custom') {
-    const custom = assertCustomUpstreamRecord(record);
-    const response = await fetchCustomModels(custom.config, trackedFetcher);
-    return projectCustomModels(record, manualModels, response);
-  }
-  return [...await createUpstream(record).instance.getModels({ fetcher: trackedFetcher, repo, manualModels })];
-});
+const localOnlyModelsFetcher: Fetcher = () =>
+  Promise.reject(new Error('Unexpected network fetch while refreshing a local-only upstream catalog'));
 
 const runSavedRefresh = async (input: {
   readonly upstreamId: string;
@@ -196,15 +175,19 @@ const runSavedRefresh = async (input: {
 
   let models: UpstreamModel[];
   try {
-    if (!requiresNetwork) {
-      models = hasLocalManualCatalog(record.kind)
-        ? projectLocalManualCatalog(record, manualModels)
-        : projectCustomModels(record, manualModels);
-    } else {
-      const createFetcher = input.mode === 'explicit' ? createValidatedPerRequestFetcher : createPerRequestFetcher;
-      const fetcher = (await createFetcher(input.runtimeLocation, [record]))(record.id);
-      models = await discoverModels(record, manualModels, fetcher, createUpstreamRuntimeRepo(repo));
-    }
+    const fetcher = requiresNetwork
+      ? (await (input.mode === 'explicit' ? createValidatedPerRequestFetcher : createPerRequestFetcher)(
+          input.runtimeLocation,
+          [record],
+        ))(record.id)
+      : localOnlyModelsFetcher;
+    const runtimeRepo = createUpstreamRuntimeRepo(repo);
+    models = await withRedactedCredentialEcho(fetcher, async trackedFetcher =>
+      [...await getUpstreamRegistration(record.kind).getModels(record, {
+        fetcher: trackedFetcher,
+        repo: runtimeRepo,
+        manualModels,
+      })]);
   } catch (error) {
     if (input.mode === 'explicit' && isModelsRefreshConfigurationError(error)) throw error;
     try {

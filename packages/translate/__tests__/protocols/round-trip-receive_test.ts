@@ -12,9 +12,9 @@ import { ROUND_TRIP_SIDECAR_VERSION, encodeRoundTripSidecar } from '../../src/ro
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { expectTrip } from '../trip.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   routeAnthropicMessagesViaOpenAIChatCompletions,
   routeAnthropicMessagesViaOpenAIResponses,
@@ -31,11 +31,11 @@ import {
 const context = { sidecarCodec: createTestSidecarCodec('test-codec-scope'), fallbackMaxOutputTokens: undefined };
 const chat = (carrier: string, text = 'answer'): OpenAIChatCompletionsPayloadEx => {
   const message: OpenAIChatCompletionsAssistantMessageEx = { role: 'assistant', content: text, reasoning_details: [{ type: 'reasoning.encrypted', data: carrier }] };
-  return { model: 'source', stream: true, messages: [message] };
+  return { stream: true, messages: [message] };
 };
-const messages = (carrier: string): AnthropicMessagesPayload => ({ model: 'source', max_tokens: 16, stream: true, messages: [{ role: 'assistant', content: [{ type: 'text', text: 'answer' }, { type: 'redacted_thinking', data: carrier }] }] });
-const responses = (carrier: string): OpenAIResponsesRequestPayloadEx => ({ model: 'source', stream: true, input: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] }, { type: 'reasoning', id: 'carrier', summary: [], encrypted_content: carrier }] });
-const gemini = (carrier: string): GeminiGenerateContentRequest => ({ model: 'model', contents: [{ role: 'model', parts: [{ text: 'answer', thoughtSignature: carrier }] }] });
+const messages = (carrier: string): AnthropicMessagesPayload => ({ max_tokens: 16, stream: true, messages: [{ role: 'assistant', content: [{ type: 'text', text: 'answer' }, { type: 'redacted_thinking', data: carrier }] }] });
+const responses = (carrier: string): CanonicalOpenAIResponsesPayload => ({ stream: true, input: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] }, { type: 'reasoning', id: 'carrier', summary: [], encrypted_content: carrier }] });
+const gemini = (carrier: string): GeminiGenerateContentPayload => ({ contents: [{ role: 'model', parts: [{ text: 'answer', thoughtSignature: carrier }] }] });
 
 const turnDigest = async (source: AssistantTurnProtocol) => source === 'openaiChatCompletions'
   ? await computeOpenAIChatCompletionsTurnDigest({ role: 'assistant', content: 'answer' })
@@ -109,7 +109,7 @@ test('hydrates a native JSON field from a replayed GenerateContent argument cand
     referencedContentHashes: [await hashRoundTripContent(JSON.stringify(args))],
     sourceTurnDigest: await hashRoundTripContent(JSON.stringify(checkMaterial)),
   });
-  const trip = expectTrip(await routeGeminiGenerateContentViaAnthropicMessages({ model: 'model', contents: [{ role: 'model', parts: [{ functionCall: { name: 'lookup', args }, thoughtSignature: carrier }] }] }, context));
+  const trip = expectTrip(await routeGeminiGenerateContentViaAnthropicMessages({ contents: [{ role: 'model', parts: [{ functionCall: { name: 'lookup', args }, thoughtSignature: carrier }] }] }, context));
   expect(trip.target.messages).toEqual([{ role: 'assistant', content: [{ type: 'tool_use', id: 'native-call', name: 'native-tool', input: args }] }]);
 });
 
@@ -136,7 +136,7 @@ test.each(['different codec scope', 'changed sidecar handle', 'changed replay'] 
 });
 
 test('preserves ordinary GenerateContent null-argument handling', async () => {
-  const payload: GeminiGenerateContentRequest = { ...JSON.parse('{"contents":[{"role":"model","parts":[{"functionCall":{"name":"lookup","args":null}}]}]}'), model: 'model' };
+  const payload: GeminiGenerateContentPayload = JSON.parse('{"contents":[{"role":"model","parts":[{"functionCall":{"name":"lookup","args":null}}]}]}');
   const chatTrip = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(payload, context));
   expect(chatTrip.target.messages).toMatchObject([
     { role: 'assistant', tool_calls: [{ function: { name: 'lookup', arguments: 'null' } }] },
@@ -182,7 +182,6 @@ test('restores a v2 Chat Completions tool-call turn when the client omits null f
     reasoning_details: [{ type: 'reasoning.encrypted', data: carrier }],
   };
   const trip = expectTrip(await routeOpenAIChatCompletionsViaAnthropicMessages({
-    model: 'source',
     stream: true,
     messages: [replayedAssistant, { role: 'tool', tool_call_id: 'call_1', content: 'done' }],
   }, context));

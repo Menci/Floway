@@ -16,7 +16,7 @@ test.each(protocols)('ChatCompletions via %s captures continuous usage preferenc
       ...(include_usage === undefined ? {} : { include_usage }),
       ...(continuous_usage_stats === undefined ? {} : { continuous_usage_stats }),
     };
-    const src: OpenAIChatCompletionsPayloadEx = { model: 'model', messages: [], stream: true, stream_options };
+    const src: OpenAIChatCompletionsPayloadEx = { messages: [], stream: true, stream_options };
     const trip = protocol === 'anthropic-messages'
       ? expectTrip(await routeOpenAIChatCompletionsViaAnthropicMessages(src, { sidecarCodec: createTestSidecarCodec('test-codec-scope'), fallbackMaxOutputTokens: 100 }))
       : expectTrip(await routeOpenAIChatCompletionsViaOpenAIResponses(src, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }));
@@ -34,7 +34,7 @@ test.each(protocols)('ChatCompletions via %s captures continuous usage preferenc
 });
 
 test('ChatCompletions continuous usage reflects reported Responses counters without extra progress chunks', async () => {
-  const trip = expectTrip(await routeOpenAIChatCompletionsViaOpenAIResponses({ model: 'model', messages: [], stream: true, stream_options: { include_usage: true, continuous_usage_stats: true } }, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }));
+  const trip = expectTrip(await routeOpenAIChatCompletionsViaOpenAIResponses({ messages: [], stream: true, stream_options: { include_usage: true, continuous_usage_stats: true } }, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }));
   const response = { id: 'resp', model: 'model', created_at: 1, status: 'in_progress', output: [], usage: null };
   const frames = [
     { type: 'response.created', response },

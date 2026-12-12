@@ -3,7 +3,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { CLAUDE_CODE_PROFILE_URL } from '../constants.ts';
 import { logWarn } from '../log.ts';
-import { directFetcher, type Fetcher } from '@floway-dev/upstream';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 
 // Identity derived from `GET /api/oauth/profile` plus the optional CLI
 // `subscriptionType` field. The Anthropic upstream returns nested

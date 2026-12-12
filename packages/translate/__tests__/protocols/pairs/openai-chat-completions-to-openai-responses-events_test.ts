@@ -6,10 +6,23 @@ import { buildSourceEventsFor, buildTargetPayloadFor, emptyPayload, pairs } from
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
 import { testOutputTranslation } from '../fixtures.ts';
 import { structuredResponsesFixture } from '../openai-responses/fixtures.ts';
-import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { collectOpenAIChatCompletionsProtocolEventsToResult, parseOpenAIChatCompletionsStream, openaiChatCompletionsProtocolFrameToSSEFrame as writeChatFrame } from '@floway-dev/protocols/openai-chat-completions';
-import { parseOpenAIResponsesStream, collectOpenAIResponsesProtocolEventsToResult, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import { decodeSSEFrames, eventFrame, type ProtocolFrame, type ProtocolStreamError } from '@floway-dev/protocols/common';
+import { collectOpenAIChatCompletionsProtocolEventsToResult, decodeOpenAIChatCompletionsStream, openaiChatCompletionsProtocolFrameToSSEFrame as writeChatFrame } from '@floway-dev/protocols/openai-chat-completions';
+import { decodeOpenAIResponsesStream, collectOpenAIResponsesProtocolEventsToResult, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
+
+const decodeSse = async function* <TEvent>(
+  sse: string,
+  decode: (frames: ReturnType<typeof decodeSSEFrames<never>>) => AsyncIterable<{ readonly ok: true; readonly value: TEvent } | { readonly ok: false; readonly error: ProtocolStreamError<never> }>,
+): AsyncGenerator<ProtocolFrame<TEvent>> {
+  const bytes = (async function* () {
+    yield { ok: true as const, value: new TextEncoder().encode(sse) };
+  })();
+  for await (const item of decode(decodeSSEFrames(bytes))) {
+    if (!item.ok) throw new Error(item.error.kind === 'parse' || item.error.kind === 'incomplete' ? item.error.message : `Stream error: ${item.error.kind}`);
+    yield eventFrame(item.value);
+  }
+};
 
 const makeResponse = (status: OpenAIResponsesResultEx['status']): OpenAIResponsesResultEx => ({
   id: 'resp_123',
@@ -210,8 +223,8 @@ test.each(['flat error', 'nested error', 'failed response'])('translateToSourceE
   }
   const frames = await collect(translate(stream()));
   expect(frames).toHaveLength(1);
-  if (frames[0].type !== 'event') throw new Error('expected error event frame');
-  const translated = (frames[0].event as unknown as { error: Record<string, unknown> }).error;
+  if (frames[0].type !== 'event' || !('error' in frames[0].event)) throw new Error('expected error event frame');
+  const translated = frames[0].event.error;
   expect(translated).toEqual({
     message: error.message,
     ...(path === 'flat error' ? {} : { type: error.type }),
@@ -249,15 +262,15 @@ test.each([
     { type: 'response.completed', response },
   ];
   const upstreamSSE = events.map((event, sequence_number) => `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number })}\n\n`).join('');
-  const upstream = await collectOpenAIResponsesProtocolEventsToResult(parseOpenAIResponsesStream(new Response(upstreamSSE).body!));
+  const upstream = await collectOpenAIResponsesProtocolEventsToResult(decodeSse(upstreamSSE, decodeOpenAIResponsesStream));
   let clientSSE = '';
-  for await (const frame of translate(parseOpenAIResponsesStream(new Response(upstreamSSE).body!))) {
+  for await (const frame of translate(decodeSse(upstreamSSE, decodeOpenAIResponsesStream))) {
     const sse = writeChatFrame(frame, includeUsageChunk);
     if (sse) clientSSE += `data: ${sse.data}\n\n`;
   }
-  const client = await collectOpenAIChatCompletionsProtocolEventsToResult(parseOpenAIChatCompletionsStream(new Response(clientSSE).body!));
+  const client = await collectOpenAIChatCompletionsProtocolEventsToResult(decodeSse(clientSSE, decodeOpenAIChatCompletionsStream));
   expect(client.choices[0].finish_reason).toBe('tool_calls');
-  const replay = await buildTargetPayloadFor(openaiChatCompletionsSourceProtocol, openaiResponsesTargetProtocol, { model: response.model, stream: true, messages: [client.choices[0].message, { role: 'tool', tool_call_id: custom.call_id, content: 'edited' }] }, { sidecarCodec: createTestSidecarCodec() });
+  const replay = await buildTargetPayloadFor(openaiChatCompletionsSourceProtocol, openaiResponsesTargetProtocol, { stream: true, messages: [client.choices[0].message, { role: 'tool', tool_call_id: custom.call_id, content: 'edited' }] }, { sidecarCodec: createTestSidecarCodec() });
   expect(replay.input.slice(0, -1)).toEqual(upstream.output);
   expect(replay.input.at(-1)).toEqual({ type: 'custom_tool_call_output', call_id: custom.call_id, output: 'edited' });
 });

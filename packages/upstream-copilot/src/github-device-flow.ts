@@ -2,7 +2,7 @@ import * as oauth from 'oauth4webapi';
 
 import type { CopilotUpstreamUser } from './config.ts';
 import { githubApiOrigin, githubWebOrigin } from './github-host.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
 
 const GITHUB_CLIENT_ID = 'Iv1.b507a08c87ecfe98';
 const GITHUB_SCOPES = 'read:user';

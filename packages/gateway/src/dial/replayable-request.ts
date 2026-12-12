@@ -1,4 +1,4 @@
-import { isReplayableBody, type FetchInit, type HttpRequest } from '@floway-dev/http';
+import { isReplayableBody, type FetchInit, type HttpRequest, type ReplayableBody } from '@floway-dev/http';
 import { normalizeDialHost } from '@floway-dev/platform';
 import type { ProxyRequestTarget } from '@floway-dev/proxy';
 
@@ -38,7 +38,6 @@ class ReplayableRequestOwner implements ReplayableRequest {
   async prepared(): Promise<PreparedRequest> {
     if (this.preparedRequest !== undefined) return this.preparedRequest;
     this.preparedRequest = await buildPreparedRequest(this.url, this.fetch);
-    if (isReplayableBody(this.fetch.body)) return this.preparedRequest;
     // Once bytes exist, the original BodyInit must not remain captured for the
     // duration of the upstream request. A later direct-fetch fallback rebuilds its
     // owned byte body lazily, so a successful proxy does not retain a second
@@ -52,23 +51,42 @@ class ReplayableRequestOwner implements ReplayableRequest {
 export const createReplayableRequest = (url: string, init: FetchInit): ReplayableRequest =>
   new ReplayableRequestOwner(url, init);
 
-const rebuildInitFromPrepared = (original: FetchInit, prepared: PreparedRequest): FetchInit => {
-  const headers = new Headers(original.headers);
-  const targetCt = prepared.request.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1];
-  if (targetCt !== undefined && !headers.has('content-type')) {
-    headers.set('content-type', targetCt);
+const cloneHeaderLines = (input: HeadersInit | undefined): [string, string][] => {
+  if (!input) return [];
+  if (input instanceof Headers) {
+    const out: [string, string][] = [];
+    input.forEach((value, key) => { out.push([key, value]); });
+    return out;
   }
-  // Copy into a freshly-allocated ArrayBuffer-backed Uint8Array so the
-  // BodyInit slot accepts it under TypeScript's stricter typing — and so
-  // the buffer we hand to runtime fetch never aliases a backing buffer
-  // that's also referenced elsewhere.
-  let body: Uint8Array<ArrayBuffer> | null = null;
+  if (Array.isArray(input)) {
+    return input.map(([key, value]): [string, string] => [key, value]);
+  }
+  return Object.entries(input).map(([key, value]): [string, string] => [key, value]);
+};
+
+const rebuildInitFromPrepared = (original: FetchInit, prepared: PreparedRequest): FetchInit => {
+  // Preserve wire header lines as `[string, string][]` without passing through
+  // `new Headers(...)`, which would comma-collapse repeated header names on
+  // `direct_fetch` fallback.
+  const headers = cloneHeaderLines(original.headers);
+  const targetCt = prepared.request.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1];
+  if (targetCt !== undefined && !headers.some(([name]) => name.toLowerCase() === 'content-type')) {
+    headers.push(['content-type', targetCt]);
+  }
   const preparedBody = prepared.request.body;
+  let body: Uint8Array<ArrayBuffer> | ReplayableBody | null = null;
   if (preparedBody !== undefined) {
-    if (!(preparedBody instanceof Uint8Array)) throw new Error('prepared native request body is not buffered bytes');
-    const owned = new Uint8Array(preparedBody.byteLength);
-    owned.set(preparedBody);
-    body = owned;
+    if (isReplayableBody(preparedBody)) {
+      body = preparedBody;
+    } else {
+      // Copy into a freshly-allocated ArrayBuffer-backed Uint8Array so the
+      // BodyInit slot accepts it under TypeScript's stricter typing — and so
+      // the buffer we hand to runtime fetch never aliases a backing buffer
+      // that's also referenced elsewhere.
+      const owned = new Uint8Array(preparedBody.byteLength);
+      owned.set(preparedBody);
+      body = owned;
+    }
   }
   return {
     ...original,

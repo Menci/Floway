@@ -1,8 +1,8 @@
 import { overviewGroupSql, performanceCoordinateSql, performanceFiltersSql, performanceRangeBinds, performanceVisibilitySql, scopedRange } from './performance-overview-sql.ts';
 import { overviewBucketBinds, overviewBucketSql, type OverviewBucketId } from './telemetry-bucket-sql.ts';
 import type { PerformanceQuerySlice, PerformanceSliceQuery } from './types.ts';
+import { parsePerformanceOperation } from '../data-plane/shared/telemetry/types.ts';
 import type { SqlDatabase } from '@floway-dev/platform';
-import { parsePerformanceOperation } from '@floway-dev/upstream';
 
 const dimensions = ['model', 'upstream', 'operation', 'runtimeLocation', 'userId', 'keyId'] as const;
 const facetValuesSql = dimensions.map(axis => `('${axis}')`).join(', ');

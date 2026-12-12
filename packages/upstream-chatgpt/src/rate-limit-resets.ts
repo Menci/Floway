@@ -4,7 +4,7 @@ import {
   CHATGPT_RATE_LIMIT_RESET_CREDITS_PATH,
   CHATGPT_USER_AGENT,
 } from './constants.ts';
-import { jsonRequestBody, type Fetcher } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
 
 // Keep the backend's open-string values intact. The official app-server maps
 // unknown reset types and statuses onto `unknown`, but Floway is already the
@@ -138,7 +138,7 @@ export const consumeChatGPTRateLimitResetCredit = async (opts: {
   const response = await opts.fetcher(`${CHATGPT_BACKEND_BASE}${CHATGPT_RATE_LIMIT_RESET_CREDITS_CONSUME_PATH}`, {
     method: 'POST',
     headers,
-    body: jsonRequestBody({ redeem_request_id: opts.idempotencyKey, credit_id: opts.creditId }),
+    body: JSON.stringify({ redeem_request_id: opts.idempotencyKey, credit_id: opts.creditId }),
     signal: opts.signal,
   });
   return parseChatGPTRateLimitResetOutcome(await jsonFrom(response, 'consume'));

@@ -1,3 +1,14 @@
+import {
+  decodeTargetStreamFrames,
+  type ProtocolStreamError,
+  type StreamResult,
+} from '../common/decode-stream.ts';
+import {
+  openaiErrorPayloadMessage,
+  type SseFrame,
+  type SseReadableFrame,
+} from '../common/index.ts';
+
 // JSON payload accepted by POST /v1/images/generations. Field set follows
 // OpenAI's reference for gpt-image-* and legacy dall-e-* (dall-e is
 // retired but the union shape is harmless). Declared as an interface with
@@ -6,7 +17,6 @@
 // types when accessed directly — the `T & Record<string, unknown>`
 // intersection form would widen every typed field to `unknown` on read.
 export interface OpenAIImagesGenerationsPayload {
-  model: string;
   prompt: string;
   n?: number;
   size?: string;
@@ -26,6 +36,152 @@ export interface OpenAIImagesGenerationsPayload {
 // or an uploaded file.
 // https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml#L12558-L12620
 // https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml#L47542-L47673
+export {
+  serializeOpenAIImagesEditsJsonPayload,
+  serializeOpenAIImagesEditsRequest,
+  type OpenAIImagesEditsRequest,
+  type OpenAIImagesEditsSource,
+} from './edits-request.ts';
+
 export type OpenAIImageEditReference =
   | { image_url: string; file_id?: never; [key: string]: unknown }
   | { file_id: string; image_url?: never; [key: string]: unknown };
+
+// Official scalar response from POST /v1/images/generations and /v1/images/edits.
+// https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml
+export interface OpenAIImage {
+  b64_json?: string;
+  url?: string;
+  revised_prompt?: string;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesUsageTokensDetails {
+  text_tokens: number;
+  image_tokens: number;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesUsage {
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  input_tokens_details: OpenAIImagesUsageTokensDetails;
+  output_tokens_details?: OpenAIImagesUsageTokensDetails;
+  [key: string]: unknown;
+}
+
+interface OpenAIImagesResultBase {
+  created: number;
+  data?: OpenAIImage[];
+  background?: 'transparent' | 'opaque' | (string & {});
+  output_format?: 'png' | 'webp' | 'jpeg' | (string & {});
+  size?: string;
+  quality?: string;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesResult extends OpenAIImagesResultBase {
+  usage?: OpenAIImagesUsage;
+}
+
+// Sparse image usage reported by compatible providers and partial envelopes.
+export interface OpenAIImagesUsageTokensDetailsEx {
+  text_tokens?: number;
+  image_tokens?: number;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesUsageEx {
+  total_tokens?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  input_tokens_details?: OpenAIImagesUsageTokensDetailsEx;
+  output_tokens_details?: OpenAIImagesUsageTokensDetailsEx;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesResultEx extends OpenAIImagesResultBase {
+  usage?: OpenAIImagesUsageEx;
+}
+
+// Streaming SSE events emitted by POST /v1/images/generations and
+// POST /v1/images/edits when `stream: true`. Generations and edits use
+// distinct event prefixes (`image_generation.*` vs `image_edit.*`), so
+// suffix predicates keep both endpoints on one open wire shape.
+// https://developers.openai.com/api/reference/resources/images/methods/generate
+export interface OpenAIImagesStreamEvent {
+  type?: string;
+  [key: string]: unknown;
+}
+
+export interface OpenAIImagesStreamItem {
+  readonly frame: SseFrame;
+  readonly event: OpenAIImagesStreamEvent;
+}
+
+export const isOpenAIImagesPartialImageEvent = (event: unknown): boolean =>
+  typeof event === 'object'
+  && event !== null
+  && typeof (event as { type?: unknown }).type === 'string'
+  && ((event as { type: string }).type).endsWith('.partial_image');
+
+export const isOpenAIImagesCompletedEvent = (event: unknown): boolean =>
+  typeof event === 'object'
+  && event !== null
+  && typeof (event as { type?: unknown }).type === 'string'
+  && ((event as { type: string }).type).endsWith('.completed');
+
+export const isOpenAIImagesErrorEvent = (event: unknown): boolean =>
+  typeof event === 'object'
+  && event !== null
+  && (
+    (event as { type?: unknown }).type === 'error'
+    || openaiErrorPayloadMessage(event) !== null
+  );
+
+export interface DecodeOpenAIImagesStreamOptions {
+  readonly signal?: AbortSignal;
+}
+
+export const decodeOpenAIImagesStream = async function* <TTransportError>(
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransportError>>,
+  options: DecodeOpenAIImagesStreamOptions = {},
+): AsyncGenerator<StreamResult<OpenAIImagesStreamItem, ProtocolStreamError<TTransportError>>, void, void> {
+  const { signal } = options;
+  for await (const frame of decodeTargetStreamFrames<OpenAIImagesStreamEvent, TTransportError>(
+    frames,
+    {
+      protocol: 'OpenAI Images',
+      ...(signal === undefined ? {} : { signal }),
+    },
+  )) {
+    if (!frame.ok) {
+      yield frame;
+      return;
+    }
+    if (frame.value.type === 'done') break;
+    if (frame.value.type !== 'sse-json') continue;
+
+    const event = frame.value.data;
+    yield { ok: true, value: { frame: frame.value.frame, event } };
+    if (isOpenAIImagesErrorEvent(event) || isOpenAIImagesCompletedEvent(event)) {
+      return;
+    }
+  }
+
+  if (signal?.aborted) {
+    yield {
+      ok: false,
+      error: signal.reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason: signal.reason },
+    };
+    return;
+  }
+  yield {
+    ok: false,
+    error: {
+      kind: 'incomplete',
+      message: 'Image backend stream ended without a completed image.',
+    },
+  };
+};

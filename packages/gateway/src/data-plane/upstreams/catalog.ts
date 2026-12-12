@@ -1,5 +1,36 @@
-import { kindForEndpoints, type ModelEndpointKey, type OpaqueBlobCompatibilityScope } from '@floway-dev/protocols/common';
-import type { InternalModel, UpstreamModel, UpstreamKind } from '@floway-dev/upstream';
+import {
+  kindForEndpoints,
+  type AliasSelection,
+  type AliasTarget,
+  type ModelEndpointKey,
+  type OpaqueBlobCompatibilityScope,
+} from '@floway-dev/protocols/common';
+import type { ModelMetadata, UpstreamKind, UpstreamModel } from '@floway-dev/upstream';
+
+// The neutral catalog model shape consumed across listing pipelines (`/v1/models`,
+// `/v1beta/models`, `/api/models`, alias synthesis, Codex catalog). Metadata
+// fields surface the public identity of the model; `endpoints` and `kind`
+// reflect the OR-union across every contributing upstream so the gateway as a
+// whole reaches the union.
+//
+// Alias-synthesized rows carry `aliasedFrom`; real catalog rows omit it.
+export interface InternalModel extends ModelMetadata {
+  readonly aliasedFrom?: InternalAliasedFrom;
+}
+
+// Alias-side payload carried on alias-synthesized `InternalModel` rows.
+// Mirrors the operator's `ModelAliasRecord` at the point the row was
+// synthesized: `selection` is the walk mode the resolver honors at request
+// time, and `targets` is the configured target list — projected as-is on
+// admin surfaces and filtered to the caller-reachable subset on data-plane
+// / non-admin surfaces. `AliasTarget.rules` on each entry rides through to
+// the picked candidate's request as the rule overlay. The alias's `name`
+// and `kind` live on the enclosing `InternalModel` (`id`, `kind`), so this
+// sidecar carries only the alias-specific fields.
+export interface InternalAliasedFrom {
+  readonly selection: AliasSelection;
+  readonly targets: readonly AliasTarget[];
+}
 
 export interface CatalogUpstreamMeta {
   readonly id: string;

@@ -1,5 +1,3 @@
-import { klona } from 'klona/json';
-
 import type { GeminiGenerateContentInputAssistantTurn } from './assistant-turn.ts';
 import type { RestoredAssistantTurn } from '../../../composition/reading.ts';
 import type { IRInputAssistantItemWithCallIds, IRInputToolResultItemWithCallId, IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
@@ -28,7 +26,7 @@ import type {
   GeminiGenerateContentFunctionResponsePart,
   GeminiGenerateContentGenerationConfig,
   GeminiGenerateContentPart,
-  GeminiGenerateContentRequest,
+  GeminiGenerateContentPayload,
   GeminiGenerateContentThinkingConfig,
   GeminiGenerateContentToolConfig,
   GeminiGenerateContentToolGroup,
@@ -321,7 +319,7 @@ const buildConversation = (
   for (const piece of turns) {
     if (piece.kind === 'restored') {
       hoisting = false;
-      appendModelParts(klona(piece.turn.flatMap(entry => entry.parts)));
+      appendModelParts(piece.turn.flatMap(entry => entry.parts));
       continue;
     }
     if (piece.kind === 'assistant') {
@@ -372,7 +370,7 @@ const buildConversation = (
 
 const toolFromIR = (tool: IRInputTool): GeminiGenerateContentFunctionDeclaration => {
   const schema = tool.type === 'function'
-    ? tool.parameters === undefined ? undefined : klona(tool.parameters)
+    ? tool.parameters
     : buildCustomToolInputSchema(tool.format);
   return {
     name: tool.name,
@@ -459,7 +457,7 @@ const outputFormatConfig = (format: IRInputOutputFormat | undefined): Partial<Ge
     if (format.schema === undefined) {
       throw new TranslateInputException('Cannot translate json_schema response format without a schema.');
     }
-    return { responseMimeType: 'application/json', responseJsonSchema: klona(format.schema) };
+    return { responseMimeType: 'application/json', responseJsonSchema: format.schema };
   }
   return format?.type === 'json_object' ? { responseMimeType: 'application/json' } : {};
 };
@@ -500,7 +498,7 @@ export const geminiGenerateContentPayloadFromIR = (
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
-): GeminiGenerateContentRequest => {
+): GeminiGenerateContentPayload => {
   requireStreaming(request.settings);
   const declaredTools = request.tools ?? [];
   const declarations = declaredTools.map(toolFromIR);
@@ -514,7 +512,6 @@ export const geminiGenerateContentPayloadFromIR = (
   const { systemParts, contents } = buildConversation(turns, matchedToolResults);
 
   return {
-    model: request.settings.model,
     ...(systemParts.length === 0 ? {} : { systemInstruction: { parts: systemParts } }),
     contents,
     ...(tools === undefined ? {} : { tools }),

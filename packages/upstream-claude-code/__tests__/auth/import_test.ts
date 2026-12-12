@@ -5,8 +5,8 @@ import {
   importClaudeCodeFromCredentialsJson,
   importClaudeCodeFromSetupTokenCallback,
 } from '../../src/auth/import.ts';
+import { directFetcher } from '@floway-dev/http';
 import { jsonResponse } from '@floway-dev/test-utils';
-import { directFetcher } from '@floway-dev/upstream';
 
 const profileResponse = {
   account: {

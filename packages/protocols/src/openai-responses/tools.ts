@@ -13,16 +13,24 @@ export const WEB_SEARCH_HOSTED_TYPE_NAMES = [
 ] as const;
 
 export const collectOpenAIResponsesToolEntries = (
-  payload: CanonicalOpenAIResponsesPayload,
+  payload: {
+    readonly tools?: CanonicalOpenAIResponsesPayload['tools'];
+    readonly input?: CanonicalOpenAIResponsesPayload['input'];
+  },
 ): Array<{ tool: OpenAIResponsesTool; path: string }> => [
   ...(payload.tools ?? []).map((tool, index) => ({ tool, path: `tools[${index}]` })),
-  ...payload.input.flatMap((item, inputIndex) =>
+  ...(payload.input ?? []).flatMap((item, inputIndex) =>
     item.type === 'additional_tools' || item.type === 'tool_search_output'
       ? item.tools.map((tool, toolIndex) => ({ tool, path: `input[${inputIndex}].tools[${toolIndex}]` }))
       : []),
 ];
 
-export const collectOpenAIResponsesTools = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesTool[] =>
+export const collectOpenAIResponsesTools = (
+  payload: {
+    readonly tools?: CanonicalOpenAIResponsesPayload['tools'];
+    readonly input?: CanonicalOpenAIResponsesPayload['input'];
+  },
+): OpenAIResponsesTool[] =>
   collectOpenAIResponsesToolEntries(payload).map(entry => entry.tool);
 
 export const mapOpenAIResponsesTools = (
@@ -45,3 +53,17 @@ export const mapOpenAIResponsesTools = (
     ...(Array.isArray(payload.tools) ? { tools: mapTools(payload.tools) } : {}),
   };
 };
+
+// OpenAI Responses removed the former minLength on namespace tool descriptions
+// and now permits an empty string. Upstreams that still enforce the older
+// schema constraint call this helper to supply a deterministic description.
+// https://github.com/openai/openai-openapi/commit/466c74a42f51c02f1927bc666815251dc53845dc
+const fillEmptyNamespaceDescription = (tool: OpenAIResponsesTool): OpenAIResponsesTool =>
+  tool.type === 'namespace' && tool.description === ''
+    ? { ...tool, description: `Tools in the ${tool.name} namespace.` }
+    : tool;
+
+export const fillEmptyNamespaceDescriptions = (
+  payload: CanonicalOpenAIResponsesPayload,
+): CanonicalOpenAIResponsesPayload =>
+  mapOpenAIResponsesTools(payload, fillEmptyNamespaceDescription);

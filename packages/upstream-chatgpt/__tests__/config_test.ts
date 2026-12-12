@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'vitest';
 
-import { assertChatGPTUpstreamRecord, patchChatGPTIdentityMetadata, type ChatGPTUpstreamConfig } from '../src/config.ts';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import {
+  assertChatGPTUpstreamRecord,
+  patchChatGPTIdentityMetadata,
+  readChatGPTUpstreamSnapshotConfig,
+  type ChatGPTUpstreamConfig,
+} from '../src/config.ts';
+import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const goodAccount = { email: 'a@b.com', chatgptAccountId: 'a', chatgptUserId: 'u', planType: 'plus' };
 const good: ChatGPTUpstreamConfig = { accounts: [goodAccount] };
@@ -47,5 +52,30 @@ describe('patchChatGPTIdentityMetadata', () => {
     ['unknown account field', { accounts: [{ refresh_token: 'secret' }] }],
   ])('rejects %s', (_label, patch) => {
     expect(() => patchChatGPTIdentityMetadata(good, patch)).toThrow();
+  });
+});
+
+describe('readChatGPTUpstreamSnapshotConfig', () => {
+  test('memoizes config validation per UpstreamSnapshot via WeakMap', () => {
+    let accountsReads = 0;
+    const instrumentedConfig = Object.defineProperty({}, 'accounts', {
+      enumerable: true,
+      get: () => {
+        accountsReads += 1;
+        return [goodAccount];
+      },
+    });
+    const snapshot = toUpstreamSnapshot({ ...wrap(instrumentedConfig), version: 1 });
+
+    const first = readChatGPTUpstreamSnapshotConfig(snapshot);
+    const readsAfterFirst = accountsReads;
+    const second = readChatGPTUpstreamSnapshotConfig(snapshot);
+
+    expect(readsAfterFirst).toBeGreaterThan(0);
+    expect(accountsReads).toBe(readsAfterFirst);
+    expect(second).toBe(first);
+
+    const wrongKind = toUpstreamSnapshot({ ...wrap(good), kind: 'custom', version: 1 });
+    expect(() => readChatGPTUpstreamSnapshotConfig(wrongKind)).toThrow(TypeError);
   });
 });

@@ -7,27 +7,26 @@ import { assertEquals, assertFalse } from '@floway-dev/test-utils';
 
 const buildWithTestSidecar = (
   payload: GeminiGenerateContentPayload,
-  model: string,
-) => buildTargetPayloadFor(pairs.geminiToResponses[0], pairs.geminiToResponses[1], { ...payload, model }, { sidecarCodec: createTestSidecarCodec() });
+) => buildTargetPayloadFor(pairs.geminiToResponses[0], pairs.geminiToResponses[1], payload, { sidecarCodec: createTestSidecarCodec() });
 
 test('ProtoJSON null configuration members are treated as unset', async () => {
-  const absentConfig = await buildWithTestSidecar({ contents: [], generationConfig: null as never }, 'gpt-test');
+  const absentConfig = await buildWithTestSidecar({ contents: [], generationConfig: null as never });
   assertEquals(absentConfig.reasoning, undefined);
 
   const nullAllowedNames = await buildWithTestSidecar({
     contents: [], tools: [{ functionDeclarations: [{ name: 'f' }] }],
     toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: null as never } },
-  }, 'gpt-test');
+  });
   assertEquals(nullAllowedNames.tool_choice, 'required');
 
   const nullBudget = await buildWithTestSidecar({
     contents: [], generationConfig: { thinkingConfig: { thinkingLevel: 'LOW', thinkingBudget: null as never } },
-  }, 'gpt-test');
+  });
   assertEquals(nullBudget.reasoning, { effort: 'low' });
 
   const nullLevel = await buildWithTestSidecar({
     contents: [], generationConfig: { thinkingConfig: { thinkingLevel: null as never, thinkingBudget: 1024 } },
-  }, 'gpt-test');
+  });
   assertEquals(nullLevel.reasoning, { effort: 'low' });
 
   const nullScalars = await buildWithTestSidecar({
@@ -39,7 +38,7 @@ test('ProtoJSON null configuration members are treated as unset', async () => {
       responseSchema: null as never,
     },
     tools: [{ functionDeclarations: [{ name: 'lookup', parameters: null as never }] }],
-  }, 'gpt-test');
+  });
   assertEquals(nullScalars.input, [{ type: 'message', role: 'user', content: 'hello' }]);
   assertFalse('presence_penalty' in nullScalars);
   assertFalse('frequency_penalty' in nullScalars);
@@ -54,7 +53,7 @@ test('generated Responses call IDs stay within the wire limit', async () => {
       { role: 'model', parts: [{ functionCall: { name, args: {} } }] },
       { role: 'user', parts: [{ functionResponse: { name, response: { ok: true } } }] },
     ],
-  }, 'gpt-test');
+  });
   const call = result.input.find(item => item.type === 'function_call');
   const output = result.input.find(item => item.type === 'function_call_output');
   assertEquals(call?.type === 'function_call' ? call.call_id.length : undefined, 64);
@@ -96,7 +95,7 @@ test('buildTargetPayload maps assistant reasoning, function calls, and call-orde
     ],
   };
 
-  assertEquals((await buildWithTestSidecar(payload, 'gpt-test')).input, [
+  assertEquals((await buildWithTestSidecar(payload)).input, [
     {
       type: 'reasoning',
       id: 'gemini_reasoning_0_0',
@@ -154,8 +153,7 @@ test('buildTargetPayload maps generation config, JSON schema, and reasoning cont
     },
   };
 
-  assertEquals(await buildWithTestSidecar(payload, 'gpt-test'), {
-    model: 'gpt-test',
+  assertEquals(await buildWithTestSidecar(payload), {
     stream: true,
     input: [],
     max_output_tokens: 512,
@@ -170,5 +168,5 @@ test('buildTargetPayload maps generation config, JSON schema, and reasoning cont
     reasoning: { effort: 'medium' },
   });
 
-  assertEquals((await buildWithTestSidecar({ contents: [], generationConfig: { responseMimeType: 'application/json' } }, 'gpt-test')).text, { format: { type: 'json_object' } });
+  assertEquals((await buildWithTestSidecar({ contents: [], generationConfig: { responseMimeType: 'application/json' } })).text, { format: { type: 'json_object' } });
 });

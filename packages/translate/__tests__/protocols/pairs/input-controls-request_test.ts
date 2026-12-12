@@ -13,7 +13,7 @@ import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
 const options = { sidecarCodec: createTestSidecarCodec() };
 
 test('an explicitly empty Chat assistant content array remains a turn on both targets', async () => {
-  const source = { model: 'm', stream: true, messages: [{ role: 'assistant' as const, content: [] }] };
+  const source = { stream: true, messages: [{ role: 'assistant' as const, content: [] }] };
   const responses = await routeOpenAIChatCompletionsViaOpenAIResponses(source, options);
   if (responses.type !== 'trip') throw new Error(responses.message);
   expect(responses.target.input).toEqual([{ type: 'message', role: 'assistant', content: '' }]);
@@ -27,7 +27,7 @@ test.each([
   { combined: 0, responsesCeiling: 0, messagesCeiling: 0 },
   { combined: null, responsesCeiling: null, messagesCeiling: 5 },
 ])('Chat keeps both output bounds until target projection with combined ceiling $combined', async ({ combined, responsesCeiling, messagesCeiling }) => {
-  const source = { model: 'm', stream: true, messages: [{ role: 'user' as const, content: 'A' }], max_tokens: 5, max_completion_tokens: combined };
+  const source = { stream: true, messages: [{ role: 'user' as const, content: 'A' }], max_tokens: 5, max_completion_tokens: combined };
   const { settings } = readOpenAIChatCompletionsRequest(source).request;
   expect(settings).toMatchObject({ max_visible_output_tokens: 5, max_output_tokens: combined });
   expect(settings).not.toHaveProperty('max_tokens');
@@ -45,7 +45,7 @@ test.each([
 
 test('nullable Chat sampling, storage, parallelism and schema strictness remain explicit', async () => {
   const source = {
-    model: 'm', stream: true, messages: [], temperature: null, top_p: null, store: null, parallel_tool_calls: null as never,
+    stream: true, messages: [], temperature: null, top_p: null, store: null, parallel_tool_calls: null as never,
     response_format: { type: 'json_schema' as const, json_schema: { name: 'result', schema: {}, strict: null } },
   };
   expect(readOpenAIChatCompletionsRequest(source).request.settings).toMatchObject({
@@ -61,7 +61,7 @@ test('nullable Chat sampling, storage, parallelism and schema strictness remain 
 });
 
 test('Chat source reading rejects a null prompt_cache_options or user', () => {
-  const source = { model: 'm', stream: true, messages: [] };
+  const source = { stream: true, messages: [] };
   expect(() => readOpenAIChatCompletionsRequest({ ...source, prompt_cache_options: null })).toThrow();
   expect(() => readOpenAIChatCompletionsRequest({ ...source, user: null })).toThrow();
 });
@@ -77,7 +77,7 @@ const commonControls = {
 
 test('Chat controls cross the public Responses route with their independent semantics', async () => {
   const result = await routeOpenAIChatCompletionsViaOpenAIResponses({
-    model: 'm', stream: true, messages: [{ role: 'user', content: 'hi' }], ...commonControls, logprobs: true,
+    stream: true, messages: [{ role: 'user', content: 'hi' }], ...commonControls, logprobs: true,
   }, options);
   if (result.type !== 'trip') throw new Error(result.message);
   expect(result.target).toMatchObject(commonControls);
@@ -85,7 +85,7 @@ test('Chat controls cross the public Responses route with their independent sema
 });
 
 test.each(['auto'] as const)('orphan Messages %s stays in source IR and is omitted by both OpenAI writers', async type => {
-  const source = { model: 'm', stream: true, max_tokens: 10, messages: [{ role: 'user' as const, content: 'A' }], tool_choice: { type } };
+  const source = { stream: true, max_tokens: 10, messages: [{ role: 'user' as const, content: 'A' }], tool_choice: { type } };
   expect(readAnthropicMessagesRequest(source).request.tool_choice).toBe(type);
   for (const route of [routeAnthropicMessagesViaOpenAIChatCompletions, routeAnthropicMessagesViaOpenAIResponses]) {
     const result = await route(source, options);
@@ -97,7 +97,7 @@ test.each(['auto'] as const)('orphan Messages %s stays in source IR and is omitt
 
 test.each([''] as const)('Messages explicit effort %j remains independent of its numeric budget', async effort => {
   const source = {
-    model: 'm', stream: true, max_tokens: 60000, messages: [],
+    stream: true, max_tokens: 60000, messages: [],
     thinking: { type: 'enabled' as const, budget_tokens: 32768 }, output_config: { effort },
   };
   expect(readAnthropicMessagesRequest(source).request.settings).toMatchObject({ reasoning_budget: 32768, reasoning_effort: effort });
@@ -110,7 +110,7 @@ test.each([''] as const)('Messages explicit effort %j remains independent of its
 });
 
 test('Anthropic adaptive thinking without explicit effort leaves OpenAI reasoning effort unset while preserving dynamic IR', async () => {
-  const source = { model: 'm', stream: true, max_tokens: 1024, thinking: { type: 'adaptive' as const }, messages: [] };
+  const source = { stream: true, max_tokens: 1024, thinking: { type: 'adaptive' as const }, messages: [] };
   const settings = readAnthropicMessagesRequest(source).request.settings;
   expect(settings.reasoning_budget_dynamic).toBe(true);
   expect(settings.reasoning_effort).toBeUndefined();

@@ -1,11 +1,18 @@
 import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
-import { createChatGPTUpstream } from './upstream.ts';
-import type { UpstreamModule } from '@floway-dev/upstream';
+import { getChatGPTModels } from './models.ts';
+import { chatgptPipelines } from './pipelines/index.ts';
+import { runChatGPTScheduledTask } from './usage-probe.ts';
+import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
 
-export const chatgptUpstreamModule: UpstreamModule = {
-  create: createChatGPTUpstream,
+export const chatgptUpstreamRegistration: UpstreamRegistration = {
+  kind: 'chatgpt',
   defaultFlags: CHATGPT_DEFAULT_FLAGS,
+  pipelines: chatgptPipelines,
+  getModels: getChatGPTModels,
+  runScheduledTask: runChatGPTScheduledTask,
 };
+
+upstreamRegistry.register(chatgptUpstreamRegistration);
 
 export * from './access-token.ts';
 export * from './auth/credential.ts';

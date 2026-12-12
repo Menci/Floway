@@ -75,7 +75,7 @@ const nonPublicTargetError = (): NodeJS.ErrnoException => Object.assign(
   { code: 'ENETUNREACH' },
 );
 
-export const createPublicAddressLookup = (resolve: ResolveAll = resolveAll): LookupFunction =>
+const createPublicAddressLookup = (resolve: ResolveAll = resolveAll): LookupFunction =>
   (hostname, options, callback) => {
     resolve(hostname, { ...options, all: true }, (error, addresses) => {
       if (error !== null) {

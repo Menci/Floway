@@ -7,7 +7,11 @@ import {
   CHATGPT_ORIGINATOR,
   CHATGPT_REDIRECT_URI,
 } from '../constants.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import { headersFromWebHeaders } from '@floway-dev/pipeline';
+import { OAuthTokenRateLimitError, parseBufferedHttpBody } from '@floway-dev/upstream';
+
+const textDecoder = new TextDecoder();
 
 // What /token actually guarantees. A refresh response has been observed to
 // omit `id_token`, so the field is optional here and each caller states
@@ -101,6 +105,7 @@ const chatgptTokenRequest = async (
   body: URLSearchParams,
   terminalCodes: ReadonlySet<string>,
   fetcher: Fetcher,
+  signal?: AbortSignal,
 ): Promise<ChatGPTOAuthRefreshTokens> => {
   const response = await fetcher(CHATGPT_OAUTH_TOKEN_URL, {
     method: 'POST',
@@ -110,9 +115,11 @@ const chatgptTokenRequest = async (
       accept: 'application/json',
     },
     body: body.toString(),
+    ...(signal === undefined ? {} : { signal }),
   });
 
-  const rawText = await response.text();
+  const rawBytes = new Uint8Array(await response.arrayBuffer());
+  const rawText = textDecoder.decode(rawBytes);
   let parsed: unknown;
   try {
     parsed = rawText.length > 0 ? JSON.parse(rawText) : {};
@@ -136,6 +143,15 @@ const chatgptTokenRequest = async (
     // Some OpenAI errors put the human-readable text under top-level `.detail`.
     if (message === null && typeof root?.detail === 'string') message = root.detail as string;
     message ??= rawText.slice(0, 256);
+    if (response.status === 429) {
+      throw new OAuthTokenRateLimitError({
+        status: 429,
+        message: `ChatGPT OAuth /token returned 429: ${message}`,
+        body: parseBufferedHttpBody(rawBytes, response.headers.get('content-type')),
+        retryAfter: response.headers.get('retry-after'),
+        headers: headersFromWebHeaders(response.headers),
+      });
+    }
     if (code && terminalCodes.has(code)) {
       throw new ChatGPTOAuthSessionTerminatedError({ code, message });
     }
@@ -165,7 +181,12 @@ const chatgptTokenRequest = async (
 // egress) keeps every call site honest: callers that want direct egress
 // pass `directFetcher` themselves, and the import path can't accidentally
 // bypass an operator-configured proxy.
-export const exchangeChatGPTAuthorizationCode = async (opts: { code: string; codeVerifier: string; fetcher: Fetcher }): Promise<ChatGPTOAuthTokens> => {
+export const exchangeChatGPTAuthorizationCode = async (opts: {
+  code: string;
+  codeVerifier: string;
+  fetcher: Fetcher;
+  signal?: AbortSignal;
+}): Promise<ChatGPTOAuthTokens> => {
   // auth.openai.com rejects exchanges that include a `state` parameter with
   // 400 unknown_parameter (live-probed). The upstream Codex CLI's
   // `exchange_code_for_tokens` in codex-rs/login/src/server.rs deliberately
@@ -179,7 +200,7 @@ export const exchangeChatGPTAuthorizationCode = async (opts: { code: string; cod
     redirect_uri: CHATGPT_REDIRECT_URI,
     code_verifier: opts.codeVerifier,
   });
-  const tokens = await chatgptTokenRequest(body, EXCHANGE_TERMINAL_OAUTH_CODES, opts.fetcher);
+  const tokens = await chatgptTokenRequest(body, EXCHANGE_TERMINAL_OAUTH_CODES, opts.fetcher, opts.signal);
   // The authorization-code grant is the one path that must return an
   // id_token: it is a fresh consent, and the identity claims it carries are
   // the only ones this flow ever gets to see.
@@ -192,7 +213,11 @@ export const exchangeChatGPTAuthorizationCode = async (opts: { code: string; cod
 // `fetcher` is required because the refresh has an associated upstream
 // and must flow through that upstream's proxy-aware fallback chain rather
 // than direct egress.
-export const refreshChatGPTAccessToken = async (refreshToken: string, fetcher: Fetcher): Promise<ChatGPTOAuthRefreshTokens> => {
+export const refreshChatGPTAccessToken = async (
+  refreshToken: string,
+  fetcher: Fetcher,
+  signal?: AbortSignal,
+): Promise<ChatGPTOAuthRefreshTokens> => {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
     refresh_token: refreshToken,
@@ -202,9 +227,9 @@ export const refreshChatGPTAccessToken = async (refreshToken: string, fetcher: F
   // OAuth `invalid_grant` on the refresh path is ambiguous on its own — it
   // can mean a genuinely revoked/expired refresh_token, *or* that a sibling
   // worker raced us, won the rotation, and our copy is now stale. The
-  // access-token module's `recoverFromRefreshRace` distinguishes by re-reading
+  // access-token module's refresh-race recovery distinguishes by re-reading
   // upstream state; the other codes here always mean credential death.
-  const tokens = await chatgptTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher);
+  const tokens = await chatgptTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher, signal);
   // A refresh only re-mints the bearer. Whatever identity the account has was
   // settled at import, so the id_token here (when present) is used for the
   // account's latest plan observation, never to re-litigate identity.

@@ -1,13 +1,13 @@
 import { toPublicModel } from '../../data-plane/models/load.ts';
 import { type AddressableIdEntry, listedRealModels, loadAddressableSurfaces } from '../../data-plane/shared/listing/addressable.ts';
 import { mergeAliasesIntoModels } from '../../data-plane/shared/listing/alias.ts';
-import type { CatalogUpstreamMeta } from '../../data-plane/upstreams/catalog.ts';
+import type { CatalogUpstreamMeta, InternalModel } from '../../data-plane/upstreams/catalog.ts';
 import { effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithQuery } from '../../middleware/zod-validator.ts';
 import { getRepo } from '../../repo/index.ts';
 import type { modelsQuery } from '../schemas.ts';
 import type { PublicModel, PublicModelsResponse } from '@floway-dev/protocols/common';
-import type { InternalModel, UpstreamKind } from '@floway-dev/upstream';
+import type { UpstreamKind } from '@floway-dev/upstream';
 
 interface ControlPlaneModel extends PublicModel {
   upstreams: { kind: UpstreamKind; id: string; name: string; hue: number }[];

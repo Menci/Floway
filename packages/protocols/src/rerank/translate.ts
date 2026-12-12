@@ -1,4 +1,5 @@
 import type { ParsedRerankRequest, CanonicalRerankRequest, CanonicalRerankResponse, CanonicalRerankResult, RerankInput } from './index.ts';
+import { readFiniteJsonNumber } from '../common/json.ts';
 import type { RerankProtocol, RerankSourceProtocol } from '../common/models.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -20,8 +21,9 @@ const optionalNullableBoolean = (value: unknown, field: string): boolean | undef
 
 const optionalFiniteNumber = (value: unknown, field: string): number | undefined => {
   if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${field} must be a finite number`);
-  return value;
+  const parsed = readFiniteJsonNumber(value);
+  if (parsed === undefined) throw new Error(`${field} must be a finite number`);
+  return parsed;
 };
 
 const optionalNullableFiniteNumber = (value: unknown, field: string): number | undefined =>
@@ -276,10 +278,14 @@ export const serializeRerankRequest = (
 
 const optionalEmbedding = (value: unknown, field: string): number[] | undefined => {
   if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'number' || !Number.isFinite(item))) {
-    throw new Error(`${field} must be an array of finite numbers`);
+  if (!Array.isArray(value)) throw new Error(`${field} must be an array of finite numbers`);
+  const parsed: number[] = [];
+  for (const item of value) {
+    const number = readFiniteJsonNumber(item);
+    if (number === undefined) throw new Error(`${field} must be an array of finite numbers`);
+    parsed.push(number);
   }
-  return value as number[];
+  return parsed;
 };
 
 const resultDocument = (value: unknown, field: string): RerankInput => {
@@ -289,12 +295,14 @@ const resultDocument = (value: unknown, field: string): RerankInput => {
 
 const resultItem = (value: unknown, field: string): CanonicalRerankResult => {
   if (!isRecord(value)) throw new Error(`${field} must be an object`);
-  if (typeof value.index !== 'number' || !Number.isInteger(value.index) || value.index < 0) throw new Error(`${field}.index must be a non-negative integer`);
-  if (typeof value.relevance_score !== 'number' || !Number.isFinite(value.relevance_score)) throw new Error(`${field}.relevance_score must be a finite number`);
+  const index = readFiniteJsonNumber(value.index);
+  if (index === undefined || !Number.isInteger(index) || index < 0) throw new Error(`${field}.index must be a non-negative integer`);
+  const relevanceScore = readFiniteJsonNumber(value.relevance_score);
+  if (relevanceScore === undefined) throw new Error(`${field}.relevance_score must be a finite number`);
   const embedding = optionalEmbedding(value.embedding, `${field}.embedding`);
   return {
-    index: value.index,
-    relevanceScore: value.relevance_score,
+    index,
+    relevanceScore,
     ...(value.document === undefined || value.document === null ? {} : { document: resultDocument(value.document, `${field}.document`) }),
     ...(embedding === undefined ? {} : { embedding }),
   };
@@ -306,10 +314,10 @@ const resultsArray = (value: unknown, field: string): CanonicalRerankResult[] =>
 };
 
 const requiredTotalTokensFrom = (value: unknown): number => {
-  if (!isRecord(value) || typeof value.total_tokens !== 'number' || !Number.isFinite(value.total_tokens)) {
+  const totalTokens = isRecord(value) ? readFiniteJsonNumber(value.total_tokens) : undefined;
+  if (totalTokens === undefined) {
     throw new Error('usage.total_tokens must be a finite number');
   }
-  const totalTokens = value.total_tokens;
   if (totalTokens < 0) throw new Error('usage.total_tokens must not be negative');
   return totalTokens;
 };

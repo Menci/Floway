@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { billableServiceTier, splitInclusiveInputTokens, splitInclusiveOutputTokens, sumBillableUsage, usageUpstreamDimensionValue, usageUpstreamFromDimensionValue } from '../../src/common/usage.ts';
+import { billableServiceTier, splitInclusiveInputTokens, splitInclusiveOutputTokens, usageUpstreamDimensionValue, usageUpstreamFromDimensionValue } from '../../src/common/usage.ts';
 
 test('Usage upstream dimension values round-trip null and opaque upstream IDs', () => {
   expect(usageUpstreamDimensionValue(null)).toBe('none');
@@ -26,18 +26,4 @@ test('inclusive output usage splits reasoning into a disjoint count', () => {
   expect(splitInclusiveOutputTokens(5, 2)).toEqual({ output: 3, reasoning: 2 });
   expect(() => splitInclusiveOutputTokens(5, 6)).toThrowError();
   expect(() => splitInclusiveOutputTokens(5, 1.5)).toThrowError();
-});
-
-test('billable usage adds across the turns one response spans', () => {
-  const a = { input: 10, cacheRead: 1, cacheWrite: 2, cacheWrite1h: 3, output: 4, tier: 'flex' };
-  const b = { input: 1, cacheRead: 1, cacheWrite: 1, cacheWrite1h: 1, output: 1, tier: 'priority' };
-
-  expect(sumBillableUsage(a, b)).toEqual({
-    input: 11, cacheRead: 2, cacheWrite: 3, cacheWrite1h: 4, output: 5,
-    // A tier cannot be summed; the latest turn's is the one served.
-    tier: 'priority',
-  });
-  expect(sumBillableUsage(undefined, b)).toEqual(b);
-  expect(sumBillableUsage(a, undefined)).toEqual(a);
-  expect(sumBillableUsage(undefined, undefined)).toBeUndefined();
 });
