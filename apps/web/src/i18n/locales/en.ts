@@ -40,20 +40,6 @@ const en = {
         unfold: 'Expand all',
         wrap: 'Wrap lines',
       },
-      retention: {
-        durationPlaceholder: 'e.g. 2, 30m, 3d',
-        units: {
-          second_one: 'second',
-          second_other: 'seconds',
-          minute_one: 'minute',
-          minute_other: 'minutes',
-          hour_one: 'hour',
-          hour_other: 'hours',
-          day_one: 'day',
-          day_other: 'days',
-        },
-        invalid: 'Enter a valid retention window.',
-      },
       language: 'Language',
       loading: shellLoadingLabel,
       on: 'On',
@@ -552,7 +538,7 @@ const en = {
             openaiResponsesStore: {
               label: 'Upstream response storage',
               description: 'Preserve the client’s `store` field or always send `store: false`',
-              details: 'Applies to outgoing OpenAI Responses requests.\nFloway manages response state itself and never relies on upstream stateful storage. Choosing **Force false** always sends `store: false` regardless of the client’s request, which helps satisfy stateless upstreams and restrict upstream data retention.',
+              details: 'Applies to outgoing OpenAI Responses requests.\nChoosing **Force false** always sends `store: false` regardless of the client’s request and disables upstream `previous_response_id` session chaining, which helps satisfy stateless upstreams and restrict upstream data retention.',
               values: {
                 preserve: 'Preserve client',
                 'force-false': 'Force false',

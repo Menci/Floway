@@ -19,7 +19,6 @@ import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   createManageOpenAIResponsesSessionStage,
-  hasFlag,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -102,7 +101,7 @@ export const azurePipelines = {
       createManageOpenAIResponsesSessionStage({
         name: `azure:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
         resolveRetentionSeconds: (_upstream, model) =>
-          hasFlag(model, 'openai-responses-store-false') ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
+          model.options.openaiResponsesStore === 'force-false' ? 0 : AZURE_OPENAI_RESPONSES_RETENTION_SECONDS,
       }),
       buildAzureHttpRequest('openaiResponses', ({ model, payload }, config) => ({
         url: azureOpenAiV1Url(config.endpoint, '/responses'),

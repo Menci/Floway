@@ -1,16 +1,11 @@
-import {
-  isOpenAIResponsesAssistantInputItem,
-  type CanonicalOpenAIResponsesInputItem,
-} from '@floway-dev/protocols/openai-responses';
+import { isOpenAIResponsesAssistantInputItem, type CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 export type OpenAIResponsesConversationTurn = {
   readonly role: 'assistant' | 'client';
   readonly items: CanonicalOpenAIResponsesInputItem[];
 };
 
-export const partitionOpenAIResponsesTurns = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
-): OpenAIResponsesConversationTurn[] => {
+export const partitionOpenAIResponsesTurns = (input: readonly CanonicalOpenAIResponsesInputItem[]): OpenAIResponsesConversationTurn[] => {
   const turns: { role: 'assistant' | 'client'; items: CanonicalOpenAIResponsesInputItem[] }[] = [];
   for (const item of input) {
     // `agent_message` can appear as model output in Responses, while in input

@@ -1380,7 +1380,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     this.applyChildWrites(upstream.id, manualModels, modelsWrite);
     const invalidateResponsesState = previous.kind !== upstream.kind
       || serializeStoredConfig(previous.config) !== serializeStoredConfig(upstream.config)
-      || JSON.stringify(normalizeFlagOverrides(previous.flagOverrides)) !== JSON.stringify(normalizeFlagOverrides(upstream.flagOverrides))
+      || JSON.stringify(normalizeOptionOverrides(previous.optionOverrides)) !== JSON.stringify(normalizeOptionOverrides(upstream.optionOverrides))
       || manualModels !== undefined;
     if (invalidateResponsesState) {
       this.responsesState.purgeByUpstream(upstream.id);

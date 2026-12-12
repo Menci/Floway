@@ -22,17 +22,18 @@ import {
 import type { OperationStreamError } from '../ops.ts';
 import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
 import {
+  createStream,
   defineStep,
   ok,
   optional,
   required,
   service,
-  transformStream,
   type HttpHeaders,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
+  createOpenAIResponsesEventAccumulator,
   isOpenAIResponsesCompactionItem,
   isOpenAIResponsesOutputBoundaryItem,
   type CanonicalOpenAIResponsesInputItem,
@@ -155,7 +156,7 @@ const buildStoredRecord = (
   };
 };
 
-// Module-level wrapper keeps `transformStream` isolated from `execute`'s
+// Module-level wrapper keeps `createStream` isolated from `execute`'s
 // lexical scope so `req.payload` stays eligible for GC once the stage returns.
 const wrapUpstreamSessionStream = (
   scope: StageScope<UpstreamServices>,
@@ -167,17 +168,25 @@ const wrapUpstreamSessionStream = (
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
   const { session, writeContext, stripPreviousResponseId } = options;
-  return transformStream(scope, body, reader => (async function* () {
+  return createStream(scope, producer => (async function* () {
+    const reader = producer.open(body);
+    const accumulator = writeContext === null ? null : createOpenAIResponsesEventAccumulator();
+    let persisted = false;
     try {
       for await (const item of reader) {
         if (!item.ok) {
           yield item;
           return;
         }
-        if (writeContext !== null && item.value.type === 'response.completed') {
-          const record = buildStoredRecord(writeContext, item.value.response, Date.now());
-          if (record !== null) {
-            await session.upsert(record, writeContext.upstreamVersion);
+        accumulator?.accept(item.value);
+        if (!persisted && writeContext !== null && item.value.type === 'response.completed') {
+          persisted = true;
+          const outcome = accumulator!.outcome();
+          if (outcome.kind === 'response' && outcome.event.type === 'response.completed') {
+            const record = buildStoredRecord(writeContext, outcome.response, Date.now());
+            if (record !== null) {
+              await session.upsert(record, writeContext.upstreamVersion);
+            }
           }
         }
         if (stripPreviousResponseId) {
@@ -190,7 +199,7 @@ const wrapUpstreamSessionStream = (
     } finally {
       reader.discard();
     }
-  })());
+  })(), { moveResources: [body] });
 };
 
 // Maintains upstream OpenAI Responses prefix chains (`previous_response_id`)

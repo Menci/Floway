@@ -38,20 +38,6 @@ const zhHansCN = {
         unfold: '全部展开',
         wrap: '自动换行',
       },
-      retention: {
-        durationPlaceholder: '例如 2、30m、3d',
-        units: {
-          second_one: '秒',
-          second_other: '秒',
-          minute_one: '分钟',
-          minute_other: '分钟',
-          hour_one: '小时',
-          hour_other: '小时',
-          day_one: '天',
-          day_other: '天',
-        },
-        invalid: '请输入有效的保留时长。',
-      },
       language: '语言',
       loading: '加载中…',
       on: '开',
@@ -543,7 +529,7 @@ const zhHansCN = {
             openaiResponsesStore: {
               label: '上游响应留存',
               description: '透传客户端的 `store` 字段，或始终向上游发送 `store: false`',
-              details: '作用于发往上游的 OpenAI Responses 请求。\nFloway 自行管理响应状态，不依赖上游有状态存储。选择**强制无状态**后会忽略客户端传参并始终发送 `store: false`，既可兼容仅支持无状态模式的上游，也有助于控制上游数据留存。',
+              details: '作用于发往上游的 OpenAI Responses 请求。\n选择**强制无状态**后会忽略客户端传参、始终发送 `store: false` 并禁用上游 `previous_response_id` 会话续链，既可兼容仅支持无状态模式的上游，也有助于控制上游数据留存。',
               values: {
                 preserve: '遵循客户端',
                 'force-false': '强制无状态',

@@ -763,7 +763,10 @@ describe('azureUpstreamRegistration', () => {
       repo: stubUpstreamRuntimeRepo(),
       manualModels: defaultAzureModels,
     });
-    const storeFalseModel: UpstreamModel = { ...model!, enabledFlags: ['openai-responses-store-false'] };
+    const storeFalseModel: UpstreamModel = {
+      ...model!,
+      options: { ...model!.options, openaiResponsesStore: 'force-false' },
+    };
 
     const rows = new Map<string, { prefixHash: string; responseId: string; expiresAt: number }>();
     const sessionStore: NonNullable<UpstreamServices['responsesSession']> = {

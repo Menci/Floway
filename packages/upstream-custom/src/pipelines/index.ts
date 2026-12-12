@@ -19,7 +19,6 @@ import {
   createBuildHttpRequestStage,
   createDecodeProtocolResponseStage,
   createManageOpenAIResponsesSessionStage,
-  hasFlag,
   joinBaseAndPath,
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
@@ -114,7 +113,7 @@ export const customPipelines = {
       createManageOpenAIResponsesSessionStage({
         name: `custom:${PROTOCOL_OPS.openaiResponses.slug}:manage-session`,
         resolveRetentionSeconds: (upstream, model) =>
-          hasFlag(model, 'openai-responses-store-false')
+          model.options.openaiResponsesStore === 'force-false'
             ? 0
             : parseCustomConfigFromSnapshot(upstream).openaiResponsesRetentionSeconds,
         resolveScopeHeaders: ({ headers }) => headersToPlainEntries(headers),

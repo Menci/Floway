@@ -25,6 +25,7 @@ const makeApiKeyRecord = (id: string, userId: number, secretHexByte: string): Ap
   key: `raw_${id}`,
   serverSecret: secretHexByte.repeat(32),
   userId,
+  enabled: true,
   upstreamIds: null,
   randomizeUpstreams: false,
   dumpRetentionSeconds: null,
@@ -263,7 +264,7 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
           publicModelId: 'gpt-5',
           kind: 'chat',
           endpoints: { openaiResponses: {} },
-          flagOverrides: { 'openai-responses-store-false': true },
+          optionOverrides: { openaiResponsesStore: 'force-false' },
         }],
       }))!;
       expect(await repo.upstreamResponsesState.lookupLongestPrefix('up_stateful', 'key_1', ['h_manual'], 1_000)).toBeNull();
@@ -341,12 +342,12 @@ const runContractSuite = (label: string, createRepo: () => Promise<Repo>) => {
 runContractSuite('SQLite', async () => new SqlRepo(await createSqliteTestDb()));
 runContractSuite('InMemory', async () => new InMemoryRepo());
 
-test('migration 0107 backfills custom upstream configs with openaiResponsesRetentionSeconds: 0', async () => {
+test('migration 0110 backfills custom upstream configs with openaiResponsesRetentionSeconds: 0', async () => {
   const rawDb = await createSqlJsDatabase();
-  const targetFilename = '0107_upstream_responses_state.sql';
+  const targetFilename = '0110_upstream_responses_state.sql';
   const before = migrationSqlByFilename.filter(([name]) => name < targetFilename);
-  const migration0107 = migrationSqlByFilename.find(([name]) => name === targetFilename);
-  if (migration0107 === undefined) throw new Error(`Missing migration ${targetFilename}`);
+  const migration0110 = migrationSqlByFilename.find(([name]) => name === targetFilename);
+  if (migration0110 === undefined) throw new Error(`Missing migration ${targetFilename}`);
 
   for (const [, sql] of before) rawDb.run(sql);
 
@@ -361,7 +362,7 @@ test('migration 0107 backfills custom upstream configs with openaiResponsesReten
      )`,
   );
 
-  rawDb.run(migration0107[1]);
+  rawDb.run(migration0110[1]);
 
   const repo = new SqlRepo(wrapSqlJsDatabase(rawDb));
   const stored = await repo.upstreams.getById('up_legacy_custom');

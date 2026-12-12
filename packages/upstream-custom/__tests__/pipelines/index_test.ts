@@ -189,17 +189,17 @@ describe('customPipelines', () => {
       readonly retentionSeconds: number;
       readonly input: readonly ({ readonly type: 'message'; readonly role: 'user' | 'assistant'; readonly content: string })[];
       readonly headers: readonly (readonly [string, string])[];
-      readonly enabledFlags?: readonly ('openai-responses-store-false')[];
+      readonly openaiResponsesStore?: 'preserve' | 'force-false';
     }) => {
+      const baseModel = stubUpstreamModel({ upstreamModelId: 'gpt-5' });
       await runPipeline(
         customPipelines.openaiResponses,
         {
           'inbound.http.headers': options.headers,
           upstream: makeSnapshot(options.retentionSeconds),
-          model: stubUpstreamModel({
-            upstreamModelId: 'gpt-5',
-            ...(options.enabledFlags !== undefined ? { enabledFlags: options.enabledFlags } : {}),
-          }),
+          model: options.openaiResponsesStore === undefined
+            ? baseModel
+            : { ...baseModel, options: { ...baseModel.options, openaiResponsesStore: options.openaiResponsesStore } },
           payload: { input: [...options.input] },
         },
         stubUpstreamServices({
@@ -288,7 +288,7 @@ describe('customPipelines', () => {
     await run({
       retentionSeconds: 3600,
       headers: [['x-tenant-id', 't-1']],
-      enabledFlags: ['openai-responses-store-false'],
+      openaiResponsesStore: 'force-false',
       input: [
         { type: 'message', role: 'user', content: 'hi' },
         { type: 'message', role: 'assistant', content: 'Reply 1' },
