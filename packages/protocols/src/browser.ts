@@ -27,6 +27,7 @@ export {
 export type { QuotaDisplay, SupportedLanguage, UserPreferences } from './common/preferences.ts';
 
 export {
+  ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
   CLIENT_SETTINGS_OVERRIDE_SCOPES,
   CLIENT_SETTINGS_SCOPES,
   DEFAULT_CLIENT_SETTINGS,
@@ -36,6 +37,7 @@ export {
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   STREAMING_HTTP_PROTOCOLS,
+  isAnthropicMessagesCacheTtl,
   isEarlyStreamResponseEnabled,
   isEmptyClientSettingsOverrides,
   isOpenAIResponsesRetentionSeconds,
@@ -51,6 +53,7 @@ export {
 } from './common/client-settings.ts';
 
 export type {
+  AnthropicMessagesCacheTtl,
   ClientSettingsLayers,
   ClientSettingsOverrideScope,
   ClientSettingsOverrides,

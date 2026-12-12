@@ -2191,6 +2191,14 @@ const zhHansCN = {
           title: 'OpenAI Responses SSE ping 保活',
           description: '发送 {"type":"ping"} 事件替代 SSE 注释，重置客户端空闲超时',
         },
+        anthropicMessagesCacheTtl: {
+          title: '覆盖 Anthropic Messages 缓存时长',
+          description: '设置 Anthropic Messages 已有缓存断点的过期时间',
+          options: {
+            '5m': '5 分钟',
+            '1h': '1 小时',
+          },
+        },
         codexAutoApproval: {
           title: 'Codex 自动审批模型',
           description: '覆盖 Codex 自动审批所使用的模型',

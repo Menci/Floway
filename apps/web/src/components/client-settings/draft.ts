@@ -1,6 +1,7 @@
 import {
   isValidCodexAutoApprovalPattern,
   normalizeClientSettingsOverrides,
+  type AnthropicMessagesCacheTtl,
   type ClientSettingsOverrides,
   type EarlyStreamResponseOverride,
 } from '@floway-dev/protocols/browser';
@@ -16,6 +17,7 @@ export interface ClientSettingsDraft {
   readonly openaiResponsesRetentionSeconds?: DraftOpenAIResponsesRetention;
   readonly earlyStreamResponse?: EarlyStreamResponseOverride;
   readonly openaiResponsesPingKeepAlive?: boolean;
+  readonly anthropicMessagesCacheTtl?: AnthropicMessagesCacheTtl;
   readonly codexAutoApprovalModels?: readonly string[];
 }
 
@@ -33,6 +35,9 @@ export const draftFromClientSettings = (overrides: ClientSettingsOverrides): Cli
     : {}),
   ...(overrides.openaiResponsesPingKeepAlive !== undefined
     ? { openaiResponsesPingKeepAlive: overrides.openaiResponsesPingKeepAlive }
+    : {}),
+  ...(overrides.anthropicMessagesCacheTtl !== undefined
+    ? { anthropicMessagesCacheTtl: overrides.anthropicMessagesCacheTtl }
     : {}),
   ...(overrides.codexAutoApprovalModels !== undefined
     ? { codexAutoApprovalModels: [...overrides.codexAutoApprovalModels] }
@@ -61,6 +66,9 @@ export const toClientSettingsOverrides = (draft: ClientSettingsDraft): ClientSet
     ...(draft.earlyStreamResponse !== undefined ? { earlyStreamResponse: draft.earlyStreamResponse } : {}),
     ...(draft.openaiResponsesPingKeepAlive !== undefined
       ? { openaiResponsesPingKeepAlive: draft.openaiResponsesPingKeepAlive }
+      : {}),
+    ...(draft.anthropicMessagesCacheTtl !== undefined
+      ? { anthropicMessagesCacheTtl: draft.anthropicMessagesCacheTtl }
       : {}),
     ...(draft.codexAutoApprovalModels !== undefined
       ? { codexAutoApprovalModels: draft.codexAutoApprovalModels }

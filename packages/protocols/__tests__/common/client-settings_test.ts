@@ -30,6 +30,10 @@ describe('client settings resolution', () => {
       value: DEFAULT_CLIENT_SETTINGS.openaiResponsesPingKeepAlive,
       source: 'default',
     });
+    expect(resolved.anthropicMessagesCacheTtl).toEqual({
+      value: DEFAULT_CLIENT_SETTINGS.anthropicMessagesCacheTtl,
+      source: 'default',
+    });
     expect(resolved.codexAutoApprovalModels).toEqual({
       value: DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
       source: 'default',
@@ -140,15 +144,30 @@ describe('client settings resolution', () => {
         randomizeUpstreams: true,
         openaiResponsesRetentionSeconds: 7 * 86_400,
         openaiResponsesPingKeepAlive: true,
+        anthropicMessagesCacheTtl: '1h',
         codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
       },
-      user: { openaiResponsesRetentionSeconds: 0, codexAutoApprovalModels: [] },
-      key: { openaiResponsesPingKeepAlive: false },
+      user: {
+        openaiResponsesRetentionSeconds: 0,
+        anthropicMessagesCacheTtl: 'off',
+        codexAutoApprovalModels: [],
+      },
+      key: {
+        openaiResponsesPingKeepAlive: false,
+        anthropicMessagesCacheTtl: '5m',
+      },
     });
     expect(resolved.randomizeUpstreams).toEqual({ value: true, source: 'global' });
     expect(resolved.openaiResponsesRetentionSeconds).toEqual({ value: 0, source: 'user' });
     expect(resolved.openaiResponsesPingKeepAlive).toEqual({ value: false, source: 'key' });
+    expect(resolved.anthropicMessagesCacheTtl).toEqual({ value: '5m', source: 'key' });
     expect(resolved.codexAutoApprovalModels).toEqual({ value: [], source: 'user' });
+
+    expect(resolveClientSettings({
+      global: { anthropicMessagesCacheTtl: '1h' },
+      user: { anthropicMessagesCacheTtl: 'off' },
+    }).anthropicMessagesCacheTtl).toEqual({ value: 'off', source: 'user' });
+    expect(resolveClientSettings({}).anthropicMessagesCacheTtl).toEqual({ value: 'off', source: 'default' });
   });
 });
 
@@ -198,6 +217,7 @@ describe('client settings parsing and serialization', () => {
     expect(() => parseClientSettingsOverrides({ randomizeUpstreams: 'yes' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesRetentionSeconds: 3600 })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesPingKeepAlive: 'yes' })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({ anthropicMessagesCacheTtl: '30m' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ codexAutoApprovalModels: 'codex-auto-review' })).toThrow(TypeError);
     for (const invalid of ['[', '', '   ', 'a)|(?:b']) {
       expect(isValidCodexAutoApprovalPattern(invalid)).toBe(false);
@@ -205,6 +225,11 @@ describe('client settings parsing and serialization', () => {
     }
     expect(parseClientSettingsOverrides({ codexAutoApprovalModels: [] })).toEqual({ codexAutoApprovalModels: [] });
     expect(serializeClientSettingsOverrides({ codexAutoApprovalModels: [] })).toBe('{"codexAutoApprovalModels":[]}');
+    expect(() => parseClientSettingsOverrides({ earlyStreamResponse: { mode: 'all', value: 'yes' } })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({
+      earlyStreamResponse: { mode: 'per-protocol', protocols: { unknownProtocol: true } },
+    })).toThrow(TypeError);
+    expect(() => parseStoredClientSettingsOverrides('{broken', 'key abc')).toThrow(TypeError);
   });
 });
 

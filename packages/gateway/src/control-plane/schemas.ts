@@ -22,7 +22,7 @@ import { normalizeDisabledPublicModelIds } from '../repo/disabled-public-models.
 import { UPSTREAM_HUE_DEGREES } from '../repo/upstream-parse.ts';
 import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES } from '../shared/api-key-tokens.ts';
 import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '../shared/retention.ts';
-import { isTelemetryBucketGranularity, isValidCodexAutoApprovalPattern, kindForEndpoints, MODEL_KINDS, MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, normalizeClientSettingsOverrides, parseNonNegativeDecimalString, QUOTA_DISPLAYS, RERANK_PROTOCOLS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
+import { ANTHROPIC_MESSAGES_CACHE_TTL_VALUES, isTelemetryBucketGranularity, isValidCodexAutoApprovalPattern, kindForEndpoints, MODEL_KINDS, MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, normalizeClientSettingsOverrides, parseNonNegativeDecimalString, QUOTA_DISPLAYS, RERANK_PROTOCOLS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
 import { ALL_UPSTREAM_KINDS, type FlagOverrides, parseFlagOverridesWire } from '@floway-dev/upstream';
 
 // --- shared atoms ---
@@ -390,6 +390,7 @@ export const clientSettingsOverridesBody = z.object({
   openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
   earlyStreamResponse: earlyStreamResponseOverrideSchema.exactOptional(),
   openaiResponsesPingKeepAlive: z.boolean().exactOptional(),
+  anthropicMessagesCacheTtl: z.enum(ANTHROPIC_MESSAGES_CACHE_TTL_VALUES).exactOptional(),
   codexAutoApprovalModels: codexAutoApprovalModelsSchema.exactOptional(),
 }).strict().transform(normalizeClientSettingsOverrides);
 
