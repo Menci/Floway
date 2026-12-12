@@ -9,7 +9,14 @@ import { defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-// Request-only payload shaping (stateless, infallible, no services or response transforms).
+// Target-side request shaping: stateless, infallible, and `services`-free
+// transforms driven strictly by `model.enabledFlags` and `candidate.rules`.
+// Client-policy overrides (such as `overrideAnthropicMessagesCacheTtlStage`)
+// run before this stage so `candidate.rules` finalize outbound request fields;
+// upstream wire quirks stay in the owning upstream package.
+// Keep this boundary comment synchronized across all four chat
+// `stages/shape-request.ts` and `target.ts` files (preserving protocol-specific
+// differences) and review sibling chat targets together when changing it.
 export const shapeAnthropicMessagesRequestStage = defineStep({
   name: 'gateway:anthropic-messages:shape-request',
   request: {

@@ -3,6 +3,7 @@ import {
   anthropicMessagesUsageOptions,
   createAnthropicMessagesStreamCompletenessTracker,
 } from './lib/usage.ts';
+import { overrideAnthropicMessagesCacheTtlStage } from './stages/override-cache-ttl.ts';
 import { shapeAnthropicMessagesRequestStage } from './stages/shape-request.ts';
 import {
   createDispatchUpstreamStage,
@@ -34,6 +35,10 @@ export const anthropicMessagesTarget = compose({
       isInBandError: isAnthropicMessagesErrorEvent,
       usage: anthropicMessagesUsageOptions,
     }),
+    // Policy overrides run before `shapeAnthropicMessagesRequestStage` so stateless
+    // `model.enabledFlags` and `candidate.rules` remain the final gateway shaping
+    // pass; keep shape placement comments synchronized across the four chat targets.
+    overrideAnthropicMessagesCacheTtlStage,
     shapeAnthropicMessagesRequestStage,
     createEnforceStreamCompletenessStage('anthropicMessages', {
       missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
@@ -59,6 +64,9 @@ export const anthropicMessagesCountTokensTarget = compose({
     createRecordMeteringStage('anthropicMessagesCountTokens', {
       operation: 'chat',
     }),
+    // Same policy-before-shape order as `anthropicMessagesTarget`; keep shape
+    // placement comments synchronized across the four chat targets.
+    overrideAnthropicMessagesCacheTtlStage,
     shapeAnthropicMessagesRequestStage,
     createDispatchUpstreamStage('anthropicMessagesCountTokens', {
       unsupportedUpstreamError: upstreamKind =>

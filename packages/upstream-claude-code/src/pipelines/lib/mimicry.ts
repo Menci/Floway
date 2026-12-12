@@ -132,42 +132,72 @@ export const injectIdentityBlock = (payload: AnthropicMessagesPayload): Anthropi
   return { ...payload, system: [...payload.system, IDENTITY_BLOCK] };
 };
 
-const countCacheBreakpoints = (payload: AnthropicMessagesPayload): number => {
+const inspectCacheBreakpoints = (
+  payload: AnthropicMessagesPayload,
+): { readonly count: number; readonly has1hAfterSystem: boolean } => {
   let count = 0;
+  let has1hAfterSystem = false;
+
+  const inspectMarker = (marker: unknown, afterSystem: boolean): void => {
+    if (typeof marker !== 'object' || marker === null) return;
+    count++;
+    if (afterSystem && (marker as { ttl?: unknown }).ttl === '1h') {
+      has1hAfterSystem = true;
+    }
+  };
+
+  if ('cache_control' in payload && payload.cache_control) {
+    inspectMarker(payload.cache_control, true);
+  }
 
   if (payload.tools) {
     for (const tool of payload.tools) {
-      if ('cache_control' in tool && tool.cache_control) count++;
+      if ('cache_control' in tool && tool.cache_control) {
+        inspectMarker(tool.cache_control, false);
+      }
     }
   }
 
   if (Array.isArray(payload.system)) {
     for (const block of payload.system) {
-      if (block.cache_control) count++;
+      if (block.cache_control) inspectMarker(block.cache_control, false);
     }
   }
 
   for (const message of payload.messages) {
     if (typeof message.content === 'string') continue;
     for (const block of message.content) {
-      if ('cache_control' in block && block.cache_control) count++;
+      if ('cache_control' in block && block.cache_control) {
+        inspectMarker(block.cache_control, true);
+      }
+      if (block.type === 'tool_result' && Array.isArray(block.content)) {
+        for (const inner of block.content) {
+          if ('cache_control' in inner && inner.cache_control) {
+            inspectMarker(inner.cache_control, true);
+          }
+        }
+      }
     }
   }
 
-  return count;
+  return { count, has1hAfterSystem };
 };
 
 // Appends the cached default-template block at `system[2]`, demoting its
 // `cache_control` marker when the caller already sits at or above Anthropic's
-// four-breakpoint cap.
+// four-breakpoint cap, and upgrading its TTL to `1h` when any downstream
+// breakpoint uses `1h` so Anthropic's longer-before-shorter TTL ordering holds.
+// https://platform.claude.com/docs/en/build-with-claude/prompt-caching#mixing-different-ttls
 export const injectDefaultTemplate = (payload: AnthropicMessagesPayload): AnthropicMessagesPayload => {
   if (!Array.isArray(payload.system)) {
     throw new Error('inject-default-template: expected system to be an array (inject-billing-block must run first)');
   }
-  const callerBreakpoints = countCacheBreakpoints(payload);
-  const templateBlock = callerBreakpoints >= ANTHROPIC_CACHE_BREAKPOINT_CAP
+  const { count, has1hAfterSystem } = inspectCacheBreakpoints(payload);
+  const templateBlock = count >= ANTHROPIC_CACHE_BREAKPOINT_CAP
     ? { type: 'text' as const, text: DEFAULT_TEMPLATE_BLOCK.text }
-    : DEFAULT_TEMPLATE_BLOCK;
+    : has1hAfterSystem
+      ? { ...DEFAULT_TEMPLATE_BLOCK, cache_control: { type: 'ephemeral' as const, ttl: '1h' as const } }
+      : DEFAULT_TEMPLATE_BLOCK;
   return { ...payload, system: [...payload.system, templateBlock] };
 };
 
