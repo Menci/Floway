@@ -391,6 +391,7 @@ export const clientSettingsOverridesBody = z.object({
 
 export const createKeyBody = z.object({
   name: z.string().min(1),
+  enabled: z.boolean().exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
   client_settings: clientSettingsOverridesBody.exactOptional(),
@@ -401,6 +402,7 @@ export const rotateKeyBody = z.object(keySourceShape);
 
 export const updateKeyBody = z.object({
   name: z.string().min(1).exactOptional(),
+  enabled: z.boolean().exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
   client_settings: clientSettingsOverridesBody.exactOptional(),

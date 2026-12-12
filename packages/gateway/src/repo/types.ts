@@ -48,6 +48,7 @@ export interface ApiKey {
   // null = do not narrow the user's Model.Use grants; an array limits them to
   // these upstreams in this priority order.
   upstreamIds: string[] | null;
+  enabled: boolean;
   deletedAt: string | null;
   // null = dump capture disabled; positive integer = seconds of retention.
   dumpRetentionSeconds: number | null;
@@ -318,7 +319,7 @@ export interface ApiKeyRepo {
 
 export type ApiKeyUpdate = Partial<Pick<
   ApiKey,
-  'name' | 'key' | 'upstreamIds' | 'dumpRetentionSeconds'
+  'name' | 'key' | 'enabled' | 'upstreamIds' | 'dumpRetentionSeconds'
 >>;
 
 export interface UserPreferencesRepo {

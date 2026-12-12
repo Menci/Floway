@@ -26,6 +26,7 @@ const KEY_A: ApiKey = {
   createdAt: '2026-01-01T00:00:00.000Z',
   lastUsedAt: '2026-01-02T00:00:00.000Z',
   upstreamIds: null,
+  enabled: true,
   deletedAt: null,
   dumpRetentionSeconds: null,
 };
@@ -38,6 +39,7 @@ const KEY_B: ApiKey = {
   serverSecret: '22'.repeat(32),
   createdAt: '2026-02-01T00:00:00.000Z',
   upstreamIds: null,
+  enabled: true,
   deletedAt: null,
   dumpRetentionSeconds: null,
 };
@@ -799,7 +801,7 @@ test('a full v29 export re-imports verbatim — the export→import round trip i
   await repo.users.save(SEED_ADMIN);
   await repo.users.save(USER_BOB);
   await repo.apiKeys.save(KEY_A);
-  await repo.apiKeys.save({ ...KEY_B, userId: USER_BOB.id });
+  await repo.apiKeys.save({ ...KEY_B, userId: USER_BOB.id, enabled: false });
   await saveUpstreamForTest(repo.upstreams, COPILOT_UPSTREAM);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
   await saveUpstreamForTest(repo.upstreams, AZURE_UPSTREAM, { manualModels: AZURE_MANUAL_MODELS });
@@ -841,7 +843,9 @@ test('a full v29 export re-imports verbatim — the export→import round trip i
   // Spot-check fidelity across collection types (order-independent).
   assertEquals((await repo.upstreams.list()).find(u => u.id === 'up_chatgpt_a')?.state, CHATGPT_UPSTREAM.state);
   assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === USER_BOB.id), USER_BOB);
-  assertEquals((await repo.apiKeys.findByRawKey(KEY_B.key))?.userId, USER_BOB.id);
+  const restoredKeyB = await repo.apiKeys.findByRawKey(KEY_B.key);
+  assertEquals(restoredKeyB?.userId, USER_BOB.id);
+  assertEquals(restoredKeyB?.enabled, false);
   const restoredKeyA = await repo.apiKeys.findByRawKey(KEY_A.key);
   if (restoredKeyA === null) throw new Error('restored key A missing');
   assertEquals((await repo.usage.listAll()).find(u => u.keyId === restoredKeyA.id && u.hour === USAGE_1.hour), { ...USAGE_1, keyId: restoredKeyA.id });

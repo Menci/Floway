@@ -16,19 +16,52 @@ import { requireDashboardSession } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import type { AuthUser } from '../api/auth';
 import { FlowayLogo } from '../components/logo';
-import { usePageFrames } from '../components/page-frames';
+import { pageFrameTransitionClass, usePageFrames } from '../components/page-frames';
 import { Sidebar } from '../components/sidebar/nav';
+import {
+  DashboardHeaderHostContext,
+  DashboardLeavingFrameContext,
+  type DashboardHeaderHost,
+} from '../components/ui/dashboard-page-header';
 import { SCROLLPORT_FILL_CLASS } from '../components/ui/layout';
 import { OutcomeToastProvider } from '../components/ui/outcome-toast';
 import { ScrollArea } from '../components/ui/scroll-area';
 import { fluentComponents } from '../fluent';
-import { isDashboardWorkspaceHandle } from '../lib/dashboard-route-handle';
+import { isDashboardWorkspaceHandle, readDashboardSubpageRoot } from '../lib/dashboard-route-handle';
+import type { PageTransitionKind } from '../lib/page-navigation';
 import { prefersReducedMotion } from '../lib/reduced-motion';
 import { readRestoredScrollTop, saveScrollPosition } from '../lib/scroll-restoration';
 import { useAuthStore } from '../stores/auth-store';
 import { PAGE_ENTER_EASING, PAGE_ENTER_MS, PAGE_ENTER_OFFSET_PX } from '../winui/motion';
 
 const { Button, DrawerBody, OverlayDrawer } = fluentComponents;
+
+const subpageDepth = (pathname: string, rootPath: string): number => {
+  const normalizedRoot = rootPath.replace(/\/+$/, '');
+  const normalizedPath = pathname.replace(/\/+$/, '');
+  if (normalizedPath === normalizedRoot || !normalizedPath.startsWith(`${normalizedRoot}/`)) return 0;
+  return normalizedPath.slice(normalizedRoot.length + 1).split('/').filter(Boolean).length;
+};
+
+export const resolveDashboardTransition = ({
+  fromPathname,
+  fromSubpageRoot,
+  toPathname,
+  toSubpageRoot,
+}: {
+  fromPathname: string;
+  fromSubpageRoot: string | null;
+  toPathname: string;
+  toSubpageRoot: string | null;
+}): PageTransitionKind => {
+  if (fromSubpageRoot !== null && fromSubpageRoot === toSubpageRoot) {
+    const fromDepth = subpageDepth(fromPathname, toSubpageRoot);
+    const toDepth = subpageDepth(toPathname, toSubpageRoot);
+    if (toDepth > fromDepth) return 'slide-forward';
+    if (toDepth < fromDepth) return 'slide-back';
+  }
+  return 'entrance';
+};
 
 export interface DashboardOutletContext {
   user: AuthUser;
@@ -56,6 +89,8 @@ export default function Dashboard({}: Route.ComponentProps) {
 function DashboardShell({ user }: { user: AuthUser }) {
   const { t } = useTranslation();
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
+  const headerHostContext = useMemo<DashboardHeaderHost>(() => ({ host: headerHost }), [headerHost]);
   // The entrance is started on the element, not declared in the sheet;
   // ../winui/page-transition.css.ts says why. React state and a deliberate
   // one-turn wait both put frames between the page appearing and it moving.
@@ -79,63 +114,79 @@ function DashboardShell({ user }: { user: AuthUser }) {
       { duration: PAGE_ENTER_MS, easing: PAGE_ENTER_EASING, fill: 'forwards' },
     );
   }, []);
-  const workspace = useMatches().some(match => isDashboardWorkspaceHandle(match.handle));
+  const matches = useMatches();
+  const workspace = matches.some(match => isDashboardWorkspaceHandle(match.handle));
+  const subpageRoot = matches
+    .map(match => readDashboardSubpageRoot(match.handle))
+    .find(root => root !== null) ?? null;
+
   // `useOutlet` keys its element on the context object, so a new context every
   // render remounts the held page.
   const outletContext = useMemo(() => ({ user } satisfies DashboardOutletContext), [user]);
   const outlet = useOutlet(outletContext);
   // The scroller belongs to the page, not the shell, so a held page keeps its
-  // own scroll position while it leaves. Its content box is the one box in this
-  // chain whose parent has a height for the workspace percentage to resolve.
+  // own scroll position while it leaves.
   const page = <DashboardPageScroller workspace={workspace}>{outlet}</DashboardPageScroller>;
-  const frames = usePageFrames(page);
+  const frames = usePageFrames(page, { resolveTransition: resolveDashboardTransition, subpageRoot });
 
   return (
     <OutcomeToastProvider>
-      <a
-        className="fixed left-3 top-3 z-[100000] -translate-y-20 rounded-md bg-fui-bg1 px-3 py-2 text-fui-fg1 shadow-lg focus:translate-y-0"
-        href="#dashboard-main"
-      >
-        {t('app.navigation.skip')}
-      </a>
-      <div className="grid grid-cols-[clamp(240px,18vw,290px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-[100dvh] min-h-0 max-[900px]:grid-cols-1 max-[900px]:grid-rows-[58px_minmax(0,1fr)]">
-        <div className="min-h-0 max-[900px]:hidden">
-          <Sidebar user={user} />
+      <DashboardHeaderHostContext.Provider value={headerHostContext}>
+        <a
+          className="fixed left-3 top-3 z-[100000] -translate-y-20 rounded-md bg-fui-bg1 px-3 py-2 text-fui-fg1 shadow-lg focus:translate-y-0"
+          href="#dashboard-main"
+        >
+          {t('app.navigation.skip')}
+        </a>
+        <div className="grid grid-cols-[clamp(240px,18vw,290px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-[100dvh] min-h-0 max-[900px]:grid-cols-1 max-[900px]:grid-rows-[58px_minmax(0,1fr)]">
+          <div className="min-h-0 max-[900px]:hidden">
+            <Sidebar user={user} />
+          </div>
+          <header className="hidden max-[900px]:flex items-center gap-3 border-b border-b-solid border-fui-divider px-4">
+            <Button
+              appearance="subtle"
+              aria-label={t('app.navigation.open')}
+              icon={<NavigationRegular />}
+              onClick={() => setNavigationOpen(true)}
+            />
+            <FlowayLogo />
+          </header>
+          <div className="flex flex-col min-h-0 overflow-hidden">
+            <div
+              className="flex-none p-[19px_var(--floway-page-inset)_15px] max-[680px]:p-[13px_16px_13px] empty:hidden"
+              ref={setHeaderHost}
+            />
+            <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] flex-1 min-h-0 overflow-hidden">
+              {frames.map(frame => <div
+                aria-hidden={frame.leaving || undefined}
+                className={`col-start-1 row-start-1 min-h-0 ${pageFrameTransitionClass(frame)}`}
+                id={frame.leaving ? undefined : 'dashboard-main'}
+                role={frame.leaving ? undefined : 'main'}
+                inert={frame.leaving}
+                key={frame.id}
+                onAnimationEnd={frame.onAnimationEnd}
+                ref={frame.id === 0 && !frame.leaving ? firstFrameRef : undefined}
+                tabIndex={frame.leaving ? undefined : -1}
+              >
+                <DashboardLeavingFrameContext.Provider value={frame.leaving}>
+                  {frame.node}
+                </DashboardLeavingFrameContext.Provider>
+              </div>)}
+            </div>
+          </div>
         </div>
-        <header className="hidden max-[900px]:flex items-center gap-3 border-b border-b-solid border-fui-divider px-4">
-          <Button
-            appearance="subtle"
-            aria-label={t('app.navigation.open')}
-            icon={<NavigationRegular />}
-            onClick={() => setNavigationOpen(true)}
-          />
-          <FlowayLogo />
-        </header>
-        <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] min-h-0">
-          {frames.map(frame => <div
-            aria-hidden={frame.leaving || undefined}
-            className={`col-start-1 row-start-1 min-h-0 ${frame.leaving ? 'floway-page-leaving' : frame.id > 0 ? 'floway-page-entering' : ''}`}
-            id={frame.leaving ? undefined : 'dashboard-main'}
-            role={frame.leaving ? undefined : 'main'}
-            inert={frame.leaving}
-            key={frame.id}
-            onAnimationEnd={frame.onAnimationEnd}
-            ref={frame.id === 0 && !frame.leaving ? firstFrameRef : undefined}
-            tabIndex={frame.leaving ? undefined : -1}
-          >{frame.node}</div>)}
-        </div>
-      </div>
-      <OverlayDrawer
-        aria-label={t('app.navigation.label')}
-        backdrop={{ className: 'floway-drawer-light-dismiss' }}
-        onOpenChange={(_, data) => setNavigationOpen(data.open)}
-        open={navigationOpen}
-        position="start"
-      >
-        <DrawerBody className="!p-0">
-          <Sidebar onNavigate={() => setNavigationOpen(false)} user={user} />
-        </DrawerBody>
-      </OverlayDrawer>
+        <OverlayDrawer
+          aria-label={t('app.navigation.label')}
+          backdrop={{ className: 'floway-drawer-light-dismiss' }}
+          onOpenChange={(_, data) => setNavigationOpen(data.open)}
+          open={navigationOpen}
+          position="start"
+        >
+          <DrawerBody className="!p-0">
+            <Sidebar onNavigate={() => setNavigationOpen(false)} user={user} />
+          </DrawerBody>
+        </OverlayDrawer>
+      </DashboardHeaderHostContext.Provider>
     </OutcomeToastProvider>
   );
 }
@@ -182,6 +233,6 @@ function DashboardPageScroller({ children, workspace }: { children: ReactNode; w
     noTabIndex
     ref={viewportRef}
   >
-    <div className={`${workspace ? SCROLLPORT_FILL_CLASS : ''} p-[22px_var(--floway-page-inset)_var(--floway-page-inset)] max-[680px]:p-4`}>{children}</div>
+    <div className={`${workspace ? SCROLLPORT_FILL_CLASS : ''} p-[3px_var(--floway-page-inset)_var(--floway-page-inset)] max-[680px]:p-[3px_16px_16px]`}>{children}</div>
   </ScrollArea>;
 }

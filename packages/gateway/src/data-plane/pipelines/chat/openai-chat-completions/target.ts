@@ -1,6 +1,7 @@
 import { openaiChatCompletionsUsageOptions } from './lib/usage.ts';
 import { normalizeOpenAIChatCompletionsStreamStage } from './stages/normalize-stream.ts';
 import { shapeOpenAIChatCompletionsRequestStage } from './stages/shape-request.ts';
+import { shimOpenAIChatCompletionsCustomToolStage } from './stages/shim-custom-tool.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
@@ -25,6 +26,7 @@ export const openaiChatCompletionsTarget = compose({
   request: CHAT_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    shimOpenAIChatCompletionsCustomToolStage,
     createRecordMeteringStage('openaiChatCompletions', {
       operation: 'chat',
       isFirstOutputToken: isOpenAIChatCompletionsFirstOutputToken,

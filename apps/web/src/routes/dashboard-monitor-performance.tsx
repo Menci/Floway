@@ -375,7 +375,6 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   return <section className="dashboard-page">
     <DashboardPageHeader
       actions={<ResourceListActions appearance="subtle" onRefresh={() => void refresh()} refreshLabel={t('monitoring.performance.actions.refresh')} refreshing={refreshing} />}
-      description={t('monitoring.performance.description')}
       title={t('monitoring.performance.title')}
     />
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error.message}</OutcomeMessageBar>}

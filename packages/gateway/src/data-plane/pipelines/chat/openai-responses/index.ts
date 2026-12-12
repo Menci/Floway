@@ -16,7 +16,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
 } from '../../common/index.ts';
-import { openaiPanicResponse } from '../../common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
 import { chatTranslationSpace } from '../common/index.ts';
 import { compile, compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
@@ -43,5 +43,5 @@ export const openaiResponsesEntry = {
       openaiResponsesDispatchTail,
     ],
   })),
-  panicResponse: openaiPanicResponse,
+  renderHostError: renderOpenAIHostError,
 };

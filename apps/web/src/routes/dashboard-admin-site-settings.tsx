@@ -104,7 +104,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <DashboardPageHeader description={t('settings.site.description')} title={t('settings.site.title')} />
+      <DashboardPageHeader title={t('settings.site.title')} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.site.general')} /></div>

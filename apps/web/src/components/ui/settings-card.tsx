@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import type { NavigateOptions } from 'react-router';
 
 import { ExpanderRegion } from './expander-region';
 import { Switch } from './fluent-form-controls';
+import { useRouteAddress } from './route-link';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
+import { pageNavigation } from '../../lib/page-navigation';
 
 const { Text, makeStyles, mergeClasses, shorthands } = fluentComponents;
 
@@ -29,6 +32,8 @@ const ICON_COLUMN = `calc(${ICON_MARGIN_START} + ${ICON_SIZE} + ${ICON_MARGIN_EN
 // reach backwards to ask whether an icon preceded it. The card asks instead and
 // passes the answer down; the variable's absence is the no-icon case.
 const ICON_MARKER = 'data-settings-card-icon';
+const TRIGGER_MARKER = 'data-settings-card-trigger';
+const ACTION_MARKER = 'data-settings-card-action';
 const ICON_COLUMN_VAR = 'var(--floway-settings-icon-column, 0px)';
 
 // SettingsCardWrapThreshold 476 and SettingsCardWrapNoIconThreshold 286. The
@@ -98,14 +103,14 @@ const useStyles = makeStyles({
   // UISettings.AnimationsEnabled is on, which the web states as
   // prefers-reduced-motion.
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L192-L194
-  // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L206-L245
+  // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L206-L265
   // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/core/core/elements/panel.cpp#L68-L76
   interactive: {
     cursor: 'pointer',
     transitionDuration: 'var(--winui-control-faster-animation-duration)',
     transitionProperty: 'background-color',
     '@media (prefers-reduced-motion: reduce)': { transitionDuration: '0.01ms' },
-    '&:hover': {
+    [`&:hover:not(:has([${ACTION_MARKER}]:hover))`]: {
       backgroundColor: 'var(--winui-control-fill-secondary)',
       // ControlElevationBorderBrush is a gradient with one heavier edge, and
       // Griffel will not take the shorthand beside the longhands this rule
@@ -123,12 +128,15 @@ const useStyles = makeStyles({
         borderBottomColor: 'var(--winui-control-stroke-default)',
       },
     },
-    // `:has` alongside each pointer state: the expander's own press lands on the
-    // overlay inside the row, and a row that reacts only to a press on itself
-    // would hold its rest fill while the reader is holding it down.
-    '&:active, &:has(> :active)': {
+    // Pressed applies when pressing the card's own trigger (including an inline
+    // metadata link inside the card), never when pressing an independent trailing
+    // control inside the action slot. The pressed state drops Header and
+    // HeaderIcon foreground to TextFillColorSecondaryBrush per SettingsCard.xaml.
+    // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L252-L264
+    [`&:has([${TRIGGER_MARKER}]:active)`]: {
       backgroundColor: 'var(--winui-control-fill-tertiary)',
       ...shorthands.borderColor('var(--winui-control-stroke-default)'),
+      color: 'var(--winui-text-fill-secondary)',
     },
     // The system focus visual: a 2px FocusStrokeColorOuter ring with a 1px
     // FocusStrokeColorInner ring immediately inside it, around the border box
@@ -147,10 +155,9 @@ const useStyles = makeStyles({
     // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/components/DependencyObject/DependencyProperty.cpp#L22-L25
     // https://drafts.csswg.org/css-color-adjust/#forced-colors-properties
     //
-    // The expander's row wears the ring for the disclosure inside it: the
-    // element taking focus is a stretched overlay, and a ring on the overlay
-    // would sit inside the row's own edge rather than around it.
-    '&:focus-visible, &:has(> :focus-visible)': {
+    // The row wears the ring for its own stretched overlay trigger, never when
+    // focus sits inside an independent trailing action control.
+    [`&:focus-visible, &:has(> [${TRIGGER_MARKER}]:focus-visible)`]: {
       boxShadow: '0 0 0 1px var(--winui-focus-stroke-inner)',
       outlineColor: 'var(--winui-focus-stroke-outer)',
       outlineOffset: '1px',
@@ -255,6 +262,7 @@ const useStyles = makeStyles({
     // Above the disclosure's stretched target, so the control it holds keeps its
     // own clicks rather than opening the row.
     position: 'relative',
+    zIndex: 1,
     [WRAPPED]: {
       flexBasis: `calc(100% - ${ICON_COLUMN_VAR})`,
       marginInlineStart: ICON_COLUMN_VAR,
@@ -279,6 +287,7 @@ const useStyles = makeStyles({
     margin: 0,
     padding: 0,
     position: 'absolute',
+    textDecorationLine: 'none',
   },
 
   // The edge shared with the header above is suppressed rather than drawn twice.
@@ -333,6 +342,23 @@ const useStyles = makeStyles({
     [WRAPPED_NO_ICON]: {
       paddingInlineStart: '16px',
     },
+  },
+  // ActionIcon presenter in SettingsCard: 13x13 Viewbox with 14px leading gap,
+  // staying at TextFillColorPrimary in Normal/PointerOver/Pressed.
+  // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L465-L473
+  // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.cs#L71
+  actionIcon: {
+    alignItems: 'center',
+    color: 'var(--winui-text-fill-primary)',
+    display: 'flex',
+    flexGrow: 0,
+    flexShrink: 0,
+    flexBasis: 'auto',
+    height: '16px',
+    justifyContent: 'center',
+    marginInlineStart: '14px',
+    pointerEvents: 'none',
+    width: '16px',
   },
   // A 32px square holding a 16px glyph, with no margin of its own: the square
   // is what spaces the glyph. It states no pointer states because the whole
@@ -414,15 +440,31 @@ const useStyles = makeStyles({
   readoutDisabled: { color: 'var(--winui-text-fill-disabled)' },
 });
 
-function CardText({ description, header, icon, id }: { description?: ReactNode; header: ReactNode; icon?: ReactNode | undefined; id?: string | undefined }) {
+function CardText({ description, header, icon, iconClassName, id }: {
+  description?: ReactNode | undefined;
+  header: ReactNode;
+  icon?: ReactNode | undefined;
+  iconClassName?: string | undefined;
+  id?: string | undefined;
+}) {
   const styles = useStyles();
   return <>
-    {icon !== undefined && <span aria-hidden className={styles.icon} {...{ [ICON_MARKER]: '' }}>{icon}</span>}
+    {icon !== undefined && <span aria-hidden className={mergeClasses(styles.icon, iconClassName)} {...{ [ICON_MARKER]: '' }}>{icon}</span>}
     <span className={styles.text}>
       <Text block id={id}>{header}</Text>
-      {description !== undefined && <Text block size={200} className={styles.description}>{description}</Text>}
+      {description !== undefined && (
+        typeof description === 'string'
+          ? <Text block size={200} className={styles.description}>{description}</Text>
+          : <div className={mergeClasses('text-[12px] leading-[16px] min-w-0', styles.description)}>{description}</div>
+      )}
     </span>
   </>;
+}
+
+function DefaultActionChevron() {
+  return <svg fill="currentColor" height="13" viewBox="0 0 16 16" width="13">
+    <path d="M5.65 3.15a.5.5 0 0 1 .7 0l4.5 4.5a.5.5 0 0 1 0 .7l-4.5 4.5a.5.5 0 0 1-.7-.7L9.79 8 5.65 3.85a.5.5 0 0 1 0-.7Z" />
+  </svg>;
 }
 
 export function SettingsSwitch({ checked, disabled, label, onChange }: {
@@ -439,38 +481,81 @@ export function SettingsSwitch({ checked, disabled, label, onChange }: {
   </span>;
 }
 
-// SettingsCard's IsClickEnabled: the whole row becomes the button and an
-// ActionIcon names where it goes. A row with an `action` keeps that control as
-// its own click target, so the two are mutually exclusive -- a switch inside a
-// clickable card would otherwise fire both.
-// https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.Properties.cs#L55-L62
+function CardRouteTrigger({ ariaLabel, className, navigationOptions, onClick, to }: {
+  ariaLabel?: string | undefined;
+  className: string;
+  navigationOptions: NavigateOptions;
+  onClick?: (() => void) | undefined;
+  to: string;
+}) {
+  const address = useRouteAddress(to, onClick, navigationOptions);
+  return <a
+    {...address}
+    {...{ [TRIGGER_MARKER]: '' }}
+    aria-label={ariaLabel}
+    className={className}
+  />;
+}
+
+// SettingsCard's IsClickEnabled: the whole row becomes a button or anchor and
+// an ActionIcon names where it goes (defaulting to ChevronRightMed \uE974, or
+// omitted when actionIcon is null per IsActionIconVisible="False"). Trailing
+// controls in `action` sit above the stretched overlay so interactive controls
+// inside a clickable row keep their own clicks without activating the row.
+// https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.Properties.cs#L55-L80
 // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L459-L474
-export function SettingsCard({ action, description, header, icon, onClick }: {
+export function SettingsCard({
+  action,
+  actionIcon,
+  ariaLabel,
+  className,
+  description,
+  header,
+  icon,
+  iconClassName,
+  navigationOptions = pageNavigation,
+  onClick,
+  to,
+}: {
   action?: ReactNode | undefined;
-  description?: ReactNode;
+  /** Trailing action glyph for clickable rows. Defaults to ChevronRightMed; pass `null` to hide (IsActionIconVisible=false). */
+  actionIcon?: ReactNode | null | undefined;
+  ariaLabel?: string | undefined;
+  className?: string | undefined;
+  description?: ReactNode | undefined;
   header: ReactNode;
   icon?: ReactNode | undefined;
+  iconClassName?: string | undefined;
+  navigationOptions?: NavigateOptions | undefined;
   /** Makes the row itself the control that runs this action. */
   onClick?: (() => void) | undefined;
+  /** Makes the row a real anchor navigating to this route. */
+  to?: string | undefined;
 }) {
   const styles = useStyles();
-  if (onClick !== undefined && action !== undefined) {
-    throw new Error('A SettingsCard row carries either an action or its own click, not both');
-  }
-  return <div className={styles.row}>
-    <div className={mergeClasses(styles.card, onClick !== undefined && styles.interactive, onClick !== undefined && styles.clickable)}>
-      {onClick !== undefined && <button
-        aria-label={typeof header === 'string' ? header : undefined}
-        className={styles.expanderDisclosure}
-        onClick={onClick}
-        type="button"
-      />}
-      <CardText description={description} header={header} icon={icon} />
-      {action !== undefined && <span className={styles.action}>{action}</span>}
-      {onClick !== undefined && <span aria-hidden className={styles.chevron}>
-        <svg className={styles.chevronGlyph} fill="currentColor" height="16" viewBox="0 0 16 16" width="16">
-          <path d="M6 3.5a.5.5 0 0 1 .85-.35l4.5 4.5a.5.5 0 0 1 0 .7l-4.5 4.5a.5.5 0 1 1-.7-.7L10.29 8 6.15 3.85A.5.5 0 0 1 6 3.5Z" />
-        </svg>
+  const isClickable = to !== undefined || onClick !== undefined;
+  const resolvedLabel = ariaLabel ?? (typeof header === 'string' ? header : undefined);
+  const showActionIcon = isClickable && actionIcon !== null;
+
+  return <div className={mergeClasses(styles.row, className)}>
+    <div className={mergeClasses(
+      styles.card,
+      isClickable && styles.interactive,
+      isClickable && styles.clickable,
+    )}>
+      {to !== undefined
+        ? <CardRouteTrigger ariaLabel={resolvedLabel} className={styles.expanderDisclosure} navigationOptions={navigationOptions} onClick={onClick} to={to} />
+        : onClick !== undefined && <button
+          {...{ [TRIGGER_MARKER]: '' }}
+          aria-label={resolvedLabel}
+          className={styles.expanderDisclosure}
+          onClick={onClick}
+          type="button"
+        />}
+      <CardText description={description} header={header} icon={icon} iconClassName={iconClassName} />
+      {action !== undefined && <span className={styles.action} {...{ [ACTION_MARKER]: '' }}>{action}</span>}
+      {showActionIcon && <span aria-hidden className={styles.actionIcon}>
+        {actionIcon ?? <DefaultActionChevron />}
       </span>}
     </div>
   </div>;
@@ -712,6 +797,7 @@ export function SettingsExpander({
       isOpen && styles.expanderHeaderOpen,
     )}>
       {expandable && <button
+        {...{ [TRIGGER_MARKER]: '' }}
         aria-controls={contentId}
         aria-expanded={isOpen}
         aria-labelledby={headerId}
@@ -721,7 +807,7 @@ export function SettingsExpander({
         type="button"
       />}
       <CardText description={description} header={header} icon={icon} id={headerId} />
-      {action !== undefined && <span className={styles.action}>{action}</span>}
+      {action !== undefined && <span className={styles.action} {...{ [ACTION_MARKER]: '' }}>{action}</span>}
       {expandable && <span aria-hidden className={styles.chevron}>
         <svg className={mergeClasses(styles.chevronGlyph, isOpen && styles.chevronOpen)} width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
           <path d="M3.15 5.65c.2-.2.5-.2.7 0L8 9.79l4.15-4.14a.5.5 0 0 1 .7.7l-4.5 4.5a.5.5 0 0 1-.7 0l-4.5-4.5a.5.5 0 0 1 0-.7Z" />

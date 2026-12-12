@@ -262,6 +262,7 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
     serverSecret: '00'.repeat(32),
     createdAt: '2026-03-15T00:00:00.000Z',
     upstreamIds: null,
+    enabled: true,
     deletedAt: null,
     dumpRetentionSeconds: null,
   };

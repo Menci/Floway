@@ -17,7 +17,7 @@ import {
   type InboundHttpResponse,
   type InboundHttpResponseValue,
 } from '../../../src/data-plane/pipelines/common/index.ts';
-import { openaiPanicResponse } from '../../../src/data-plane/pipelines/common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../../src/data-plane/pipelines/common/lib/openai-errors.ts';
 import { DumpAccumulator } from '../../../src/dump/accumulator.ts';
 import type { AuthVars } from '../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../src/runtime/background.ts';
@@ -109,7 +109,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, panicResponse: openaiPanicResponse }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }));
 
     const res = await app.request('http://localhost/v1/test', {
       method: 'POST',
@@ -174,7 +174,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, panicResponse: openaiPanicResponse }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }));
 
     const expectedWire = 'data: chunk-1\n\ndata: chunk-2\n\n';
     const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
@@ -192,7 +192,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     });
   });
 
-  it('strips bodies on 204/304 responses and renders pre-header panics via the provided panicResponse', async () => {
+  it('strips bodies on 204/304 responses and renders pre-header panics via the provided renderHostError', async () => {
     expect(stripFlowayAuthHeaders([['Authorization', 'Bearer x'], ['X-Keep', '1']])).toEqual([['X-Keep', '1']]);
 
     createTestPipelineEnv();
@@ -218,7 +218,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const app204 = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: noContentEntry,
-      panicResponse: openaiPanicResponse,
+      renderHostError: renderOpenAIHostError,
     }));
     const res204 = await app204.request('http://localhost/v1/test', { method: 'GET' });
     expect(res204.status).toBe(204);
@@ -240,7 +240,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const openaiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: panicEntry,
-      panicResponse: openaiPanicResponse,
+      renderHostError: renderOpenAIHostError,
     }));
     const openaiRes = await openaiPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     expect(openaiRes.status).toBe(500);
@@ -262,14 +262,16 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     }));
     const transportPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: transportPanicEntry,
-      panicResponse: openaiPanicResponse,
+      renderHostError: renderOpenAIHostError,
     }));
     const transportRes = await transportPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     expect(transportRes.status).toBe(502);
 
     const geminiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: panicEntry,
-      panicResponse: error => jsonErrorHttpResponse(500, { error: { code: 500, message: String(error) } }),
+      renderHostError: error => jsonErrorHttpResponse(500, {
+        error: { code: 500, message: error.kind === 'panic' ? String(error.error) : error.failure.message },
+      }),
     }));
     const geminiRes = await geminiPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     expect(geminiRes.status).toBe(500);
@@ -300,7 +302,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const panicSpy = vi.fn(() => jsonErrorHttpResponse(502, { error: 'unexpected panic' }));
     const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry,
-      panicResponse: panicSpy,
+      renderHostError: panicSpy,
     }));
 
     const res = await app.request(new Request('http://localhost/v1/test', {
@@ -329,7 +331,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     }));
     const strayAbortApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: strayAbortEntry,
-      panicResponse: openaiPanicResponse,
+      renderHostError: renderOpenAIHostError,
     }));
     const activeController = new AbortController();
     const strayRes = await strayAbortApp.request(new Request('http://localhost/v1/test', {
@@ -367,7 +369,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         })],
       }));
 
-      const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, panicResponse: openaiPanicResponse }));
+      const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }));
 
       const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
       expect(res.status).toBe(200);
@@ -453,7 +455,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
 
     const abortApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: abortEntry,
-      panicResponse: openaiPanicResponse,
+      renderHostError: renderOpenAIHostError,
     }));
 
     const abortRes = await abortApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
@@ -493,7 +495,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       })],
     }));
 
-    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, panicResponse: openaiPanicResponse }));
+    const app = mountAuthedTestRoute(c => servePipelineHttp(c, { entry, renderHostError: renderOpenAIHostError }));
 
     const res = await app.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
     await expect(res.text()).rejects.toThrow('broken pipe');

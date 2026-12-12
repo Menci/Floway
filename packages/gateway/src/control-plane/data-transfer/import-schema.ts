@@ -226,6 +226,7 @@ const dumpRetentionSchema = parsedBy((value): number | null => {
 
 const apiKeySchema = parsedBy((value): ApiKey => {
   const wire = parseRecord(value, 'record must be an object');
+  const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
   const upstreamIds = parseValue(upstreamIdsSchema, wire.upstreamIds);
   const userId = parseValue(positiveIntegerSchema('userId'), wire.userId);
   const deletedAt = parseValue(nullableStringSchema('deletedAt'), wire.deletedAt);
@@ -246,6 +247,7 @@ const apiKeySchema = parsedBy((value): ApiKey => {
     serverSecret,
     createdAt,
     ...lastUsedAt,
+    enabled,
     upstreamIds,
     deletedAt,
     dumpRetentionSeconds,

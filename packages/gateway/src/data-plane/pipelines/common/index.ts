@@ -7,6 +7,8 @@ export {
   protocolError,
   renderedErrorText,
   renderOperationErrorResponse,
+  type HostError,
+  type HostErrorRenderer,
   type RenderedHttpError,
 } from './lib/errors.ts';
 export {
@@ -41,7 +43,7 @@ export {
   wrapSseStream,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';
-export { createGatewayServices } from './services.ts';
+export { createGatewayServices, type ReauthenticateResult } from './services.ts';
 export {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,

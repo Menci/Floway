@@ -37,7 +37,7 @@ beforeAll(async () => {
   repo = new SqlRepo(db);
   await repo.apiKeys.save({
     id: 'statistics-key', userId: 1, name: 'Statistics', key: 'statistics-secret',
-    serverSecret: '01'.repeat(32), createdAt: '2026-11-01T00:00:00.000Z',
+    enabled: true, serverSecret: '01'.repeat(32), createdAt: '2026-11-01T00:00:00.000Z',
     upstreamIds: null, deletedAt: null,
     dumpRetentionSeconds: null,
   });

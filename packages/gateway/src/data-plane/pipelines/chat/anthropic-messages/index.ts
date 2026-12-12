@@ -5,10 +5,10 @@ import {
 import {
   ANTHROPIC_SSE_KEEP_ALIVE_FRAME,
   anthropicMessagesMissingModelError,
-  anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
   formatAnthropicEarlyFailure,
+  renderAnthropicMessagesHostError,
 } from './lib/encode-http.ts';
 import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
@@ -84,5 +84,5 @@ export const anthropicMessagesEntry = {
       }),
     ],
   })),
-  panicResponse: anthropicMessagesPanicResponse,
+  renderHostError: renderAnthropicMessagesHostError,
 };

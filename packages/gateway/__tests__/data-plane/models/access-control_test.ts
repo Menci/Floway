@@ -72,6 +72,7 @@ test('restricted data-plane aliases keep gateway-wide metadata and caller-scoped
     upstreamIds: null,
     deletedAt: null,
     dumpRetentionSeconds: null,
+    enabled: true,
   });
   await repo.apiKeys.save({
     id: 'admin-restricted-key',
@@ -83,6 +84,7 @@ test('restricted data-plane aliases keep gateway-wide metadata and caller-scoped
     upstreamIds: ['b'],
     deletedAt: null,
     dumpRetentionSeconds: null,
+    enabled: true,
   });
 
   const aliasFor = async (key: string) => {

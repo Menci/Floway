@@ -7,9 +7,9 @@ import {
   formatGeminiEarlyFailure,
   GEMINI_SSE_KEEP_ALIVE_FRAME,
   geminiGenerateContentMissingModelError,
-  geminiGenerateContentPanicResponse,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
+  renderGeminiGenerateContentHostError,
 } from './lib/encode-http.ts';
 import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import { adaptGeminiGenerateContentTranslatedStage } from './stages/adapt-translated.ts';
@@ -96,5 +96,5 @@ export const geminiGenerateContentEntry = {
       }),
     ],
   })),
-  panicResponse: geminiGenerateContentPanicResponse,
+  renderHostError: renderGeminiGenerateContentHostError,
 };

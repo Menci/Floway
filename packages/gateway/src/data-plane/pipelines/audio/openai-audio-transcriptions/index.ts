@@ -14,7 +14,7 @@ import {
 import {
   formatOpenAIEarlyFailure,
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
 import { compile, compose } from '@floway-dev/pipeline';
@@ -54,5 +54,5 @@ export const openaiAudioTranscriptionsEntry = {
       }),
     ],
   })),
-  panicResponse: openaiPanicResponse,
+  renderHostError: renderOpenAIHostError,
 };

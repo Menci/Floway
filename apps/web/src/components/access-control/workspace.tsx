@@ -185,7 +185,6 @@ export function PermissionsWorkspace({ admin, initial }: { admin: boolean; initi
   return <section aria-busy={loading || reordering || removing} className="dashboard-page">
     <DashboardPageHeader
       actions={<ResourceListActions disabled={reordering || removing} onRefresh={() => void refresh()} refreshLabel={t('permissions.actions.refresh')} refreshing={loading} />}
-      description={t('permissions.description')}
       title={t('permissions.title')}
     />
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
