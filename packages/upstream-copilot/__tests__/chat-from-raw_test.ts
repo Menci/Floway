@@ -30,3 +30,31 @@ test('chatFromCopilotRaw combines vision, reasoning effort, budget, and adaptive
     },
   });
 });
+
+test('chatFromCopilotRaw attaches audio input modality for hardcoded Responses audio models only', () => {
+  assertEquals(chatFromCopilotRaw({
+    id: 'gpt-6.3-astra',
+    capabilities: { supports: { vision: true, reasoning_effort: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+  }), {
+    modalities: { input: ['text', 'image', 'audio'], output: ['text'] },
+    reasoning: { effort: { supported: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' } },
+  });
+
+  assertEquals(chatFromCopilotRaw({ id: 'gpt-6.3-astra', capabilities: { type: 'chat' } }), {
+    modalities: { input: ['text', 'audio'], output: ['text'] },
+  });
+
+  assertEquals(chatFromCopilotRaw({
+    id: 'gpt-6.2-astra',
+    capabilities: { supports: { vision: true } },
+  }), {
+    modalities: { input: ['text', 'image'], output: ['text'] },
+  });
+
+  assertEquals(chatFromCopilotRaw({
+    id: 'gemini-4-neon',
+    capabilities: { supports: { vision: true } },
+  }), {
+    modalities: { input: ['text', 'image'], output: ['text'] },
+  });
+});
