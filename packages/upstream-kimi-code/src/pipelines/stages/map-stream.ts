@@ -1,9 +1,9 @@
 import { selectKimiCodeModel } from '../../model-selection.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
-  transformStream,
   type Result,
   type StageScope,
   type Stream,
@@ -25,7 +25,8 @@ const mapStreamResponse = <TEvent, TError>(
 ): Result<OperationOk<Stream<TEvent, OperationStreamError>>, TError> => {
   if (!result.ok) return result;
   const { head, body: stream } = result.value;
-  const mapped = transformStream(scope, stream, reader => (async function* () {
+  const mapped = createStream(scope, producer => (async function* () {
+    const reader = producer.open(stream);
     try {
       for await (const item of reader) {
         if (!item.ok) {
@@ -37,7 +38,7 @@ const mapStreamResponse = <TEvent, TError>(
     } finally {
       reader.discard();
     }
-  })());
+  })(), { moveResources: [stream] });
   return operationOk(head, mapped);
 };
 

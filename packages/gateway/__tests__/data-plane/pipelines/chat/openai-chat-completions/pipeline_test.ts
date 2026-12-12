@@ -259,9 +259,9 @@ describe('chat/openai-chat-completions pipeline', () => {
       expect(sseRes.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
       expect(logs.some(entry => entry.level === 'error')).toBe(true);
 
-      const panicResp = openaiChatCompletionsEntry.panicResponse(new RangeError('exclusive mismatch'))['inbound.http.response'];
+      const panicResp = openaiChatCompletionsEntry.errorResponse({ kind: 'panic', error: new RangeError('exclusive mismatch') })['inbound.http.response'];
       expect(panicResp.head.status).toBe(500);
-      const transportPanicResp = openaiChatCompletionsEntry.panicResponse(new HttpTransportError(new Error('reset')))['inbound.http.response'];
+      const transportPanicResp = openaiChatCompletionsEntry.errorResponse({ kind: 'panic', error: new HttpTransportError(new Error('reset')) })['inbound.http.response'];
       expect(transportPanicResp.head.status).toBe(502);
     });
   });

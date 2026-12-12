@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createScopedResource } from '../../../src/core/runtime/host.ts';
 import {
   carryResources,
   compile,
@@ -1285,7 +1286,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
           targetResCarrier: required<TargetCarrier>(),
         },
         execute: async (req, scope) => {
-          const targetResource = scope.createResource({
+          const targetResource = createScopedResource(scope, {
             setup: () => ({
               open: () => ({ read: () => 99 }),
               dispose: () => { disposedPassingTarget = true; },
@@ -1345,7 +1346,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         name: 'runner-passing',
         response: { text: required<string>() },
         execute: async (_req, scope) => {
-          const payloadResource = scope.createResource({
+          const payloadResource = createScopedResource(scope, {
             setup: () => ({
               open: () => ({ read: () => 'payload' }),
               dispose: () => { disposedPayload = true; },
@@ -1397,13 +1398,13 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         name: 'runner-leak',
         response: { text: required<string>() },
         execute: async (_req, scope) => {
-          const passResource = scope.createResource({
+          const passResource = createScopedResource(scope, {
             setup: () => ({
               open: () => ({ read: () => 'pass' }),
               dispose: () => { disposedPass = true; },
             }),
           });
-          const payloadResource = scope.createResource({
+          const payloadResource = createScopedResource(scope, {
             setup: () => ({
               open: () => ({ read: () => 'p' }),
               dispose: () => {},
@@ -1780,7 +1781,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         response: { result: required<string>(), handle: required<Resource<string>>() },
         execute: async (req, scope) => {
           seenCoreKeys = Object.keys(req).sort();
-          const handle = scope.createResource({
+          const handle = createScopedResource(scope, {
             setup: () => ({
               open: () => `${scope.services.prefix}:${req.modelId}:${req.payload}`,
               dispose: () => { disposed = true; },

@@ -10,7 +10,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
 } from '../../common/index.ts';
-import { openaiPanicResponse } from '../../common/lib/openai-errors.ts';
+import { openaiErrorResponse } from '../../common/lib/openai-errors.ts';
 import {
   chatStreamSpace,
   chatTranslationSpace,
@@ -35,5 +35,5 @@ export const openaiResponsesEntry = {
       openaiResponsesDispatchTail,
     ],
   })),
-  panicResponse: openaiPanicResponse,
+  errorResponse: openaiErrorResponse,
 };

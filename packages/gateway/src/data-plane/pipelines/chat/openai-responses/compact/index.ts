@@ -10,7 +10,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../../common/index.ts';
-import { openaiPanicResponse } from '../../../common/lib/openai-errors.ts';
+import { openaiErrorResponse } from '../../../common/lib/openai-errors.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
@@ -69,5 +69,5 @@ export const openaiResponsesCompactEntry = {
       }),
     ],
   })),
-  panicResponse: openaiPanicResponse,
+  errorResponse: openaiErrorResponse,
 };

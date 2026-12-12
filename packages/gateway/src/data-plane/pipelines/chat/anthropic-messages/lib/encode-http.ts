@@ -7,7 +7,7 @@ import {
   jsonErrorHttpResponse,
   panicHttpStatus,
   protocolError,
-  type InboundHttpResponse,
+  type HostErrorResponse,
 } from '../../../common/index.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
@@ -108,8 +108,20 @@ export const internalAnthropicMessagesErrorPayload = (error: InternalDebugError)
   },
 });
 
-export const anthropicMessagesPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(panicHttpStatus(error), internalAnthropicMessagesErrorPayload(toInternalDebugError(error)));
+export const anthropicMessagesErrorResponse: HostErrorResponse = error => {
+  switch (error.kind) {
+  case 'panic':
+    return jsonErrorHttpResponse(
+      panicHttpStatus(error.error),
+      internalAnthropicMessagesErrorPayload(toInternalDebugError(error.error)),
+    );
+  case 'authorization_failed':
+    return jsonErrorHttpResponse(
+      error.failure.status,
+      anthropicMessagesErrorBody('authentication_error', error.failure.message),
+    );
+  }
+};
 
 export const wrapNonJsonAnthropicMessagesError = (
   text: string,

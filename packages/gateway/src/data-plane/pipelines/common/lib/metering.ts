@@ -16,7 +16,7 @@ import type {
   UsageEntry,
 } from '../space.ts';
 import {
-  transformStream,
+  createStream,
   type Result,
   type StageScope,
   type Stream,
@@ -215,7 +215,8 @@ export const wrapMeteredStream = <TEvent>(
   } = options;
   let firstOutputTokenAt: number | null = null;
 
-  return transformStream(scope, stream, (reader, producer) => (async function* () {
+  return createStream(scope, producer => (async function* () {
+    const reader = producer.open(stream);
     let sawInBandError = false;
     let panicked = false;
     let settled = false;
@@ -330,5 +331,5 @@ export const wrapMeteredStream = <TEvent>(
         });
       }
     }
-  })());
+  })(), { moveResources: [stream] });
 };

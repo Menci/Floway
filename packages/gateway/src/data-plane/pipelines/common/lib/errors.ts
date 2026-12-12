@@ -1,3 +1,5 @@
+import type { AuthFailure } from '../../../../middleware/auth.ts';
+import type { InboundHttpResponse } from '../space.ts';
 import { isFailoverTransportError } from '@floway-dev/http';
 import {
   filterHeaders,
@@ -18,6 +20,16 @@ import {
 } from '@floway-dev/upstream';
 
 export { protocolError };
+
+// Failures surfaced outside a pipeline's normal execution — either an uncaught
+// exception before response headers are committed, or a rejected inbound
+// credential at the route boundary — rendered in the route's client protocol
+// envelope.
+export type HostError =
+  | { readonly kind: 'panic'; readonly error: unknown }
+  | { readonly kind: 'authorization_failed'; readonly failure: AuthFailure };
+
+export type HostErrorResponse = (error: HostError) => InboundHttpResponse;
 
 const forgivingUtf8Decoder = new TextDecoder();
 
