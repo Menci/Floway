@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
 import { requireNamedTestFiles } from './tools/src/verification-scope.ts';
+import { discoverWorkspaceVitestConfigs } from './tools/src/workspace.ts';
 
 requireNamedTestFiles();
 
@@ -12,11 +13,6 @@ requireNamedTestFiles();
 export default defineConfig({
   test: {
     env: { TZ: 'UTC' },
-    projects: [
-      'packages/*/vitest.config.ts',
-      'packages/agent-setup/vitest.installers.config.ts',
-      'apps/*/vitest.config.ts',
-      'tools/vitest.config.ts',
-    ],
+    projects: discoverWorkspaceVitestConfigs(),
   },
 });

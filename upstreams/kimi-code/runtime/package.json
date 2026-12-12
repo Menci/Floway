@@ -1,0 +1,25 @@
+{
+  "name": "@floway-dev/upstream-kimi-code",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/http": "workspace:*",
+    "@floway-dev/pipeline": "workspace:*",
+    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/upstream": "workspace:*",
+    "@floway-dev/upstream-kimi-code-shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@floway-dev/test-utils": "workspace:*"
+  }
+}

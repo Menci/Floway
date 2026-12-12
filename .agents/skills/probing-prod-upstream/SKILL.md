@@ -71,7 +71,7 @@ After authorization:
    ```
 
 3. Read the owning upstream package's `config.ts`, `state.ts` when present, and fetch
-   implementation under `packages/upstream-<kind>/src/`. Extract only the chosen
+   implementation under `upstreams/<kind>/runtime/src/`. Extract only the chosen
    upstream's endpoint, existing access token or API key, expiry, and required
    account/header fields with targeted `json_extract` expressions. Do not select
    entire credential-bearing config/state documents. Keep credentials and proxy
