@@ -93,7 +93,7 @@ const runGeminiGenerateContentGenerate = async (c: AuthedContext, model: string,
         const response = await respondGeminiGenerateContent(c, prepared.result, true, ctx);
         return finalizeGatewayResponse(ctx, response);
       }
-      return finalizeGatewayResponse(ctx, respondGeminiGenerateContentEarlySse(c, prepared.execute, ctx));
+      return finalizeGatewayResponse(ctx, await respondGeminiGenerateContentEarlySse(c, prepared.execute, ctx));
     }
     const result = await geminiGenerateContentServe.generate({ payload, ctx, model, headers });
     const response = await respondGeminiGenerateContent(c, result, wantsStream, ctx);

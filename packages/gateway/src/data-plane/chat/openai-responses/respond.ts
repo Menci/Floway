@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 
 import { wrapOpenAIResponsesClientEgress } from './client-output.ts';
 import { OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE } from './response-headers.ts';
+import { openaiResponsesKeepAliveFrame } from '../../shared/client-settings.ts';
 import type { GatewayCtx } from '../../shared/gateway-ctx.ts';
 import { serializeSseFrame, serveEarlySse, serveSse, type EarlySseResolution, type SseProtocol } from '../../shared/sse.ts';
 import { recordFailedRequest } from '../../shared/telemetry/performance.ts';
@@ -9,7 +10,7 @@ import { settle } from '../../shared/telemetry/settle.ts';
 import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { forwardBufferedUpstreamResponse } from '../../shared/upstream-response.ts';
 import { closeUnusedChatEventStream, SourceStreamState, eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
-import { eventFrame, isJsonObject, type ProtocolFrame, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
+import { eventFrame, isJsonObject, type ProtocolFrame, sseFrame } from '@floway-dev/protocols/common';
 import { openaiResponsesProtocolFrameToSSEFrame, OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE, collectOpenAIResponsesProtocolEventsToResult } from '@floway-dev/protocols/openai-responses';
 import { isOpenAIResponsesErrorEvent, isOpenAIResponsesTerminalEvent, type CanonicalOpenAIResponsesPayload, type ClientResponseResource, type ClientOpenAIResponsesStreamEvent, type OpenAIResponsesStreamEventEx, type OpenAIResponsesErrorEx } from '@floway-dev/protocols/openai-responses';
 import { decodeResponseBody, type ExecuteResult, type PlainResult, type InternalDebugError, internalDebugErrorFields, toInternalDebugError } from '@floway-dev/upstream';
@@ -83,7 +84,7 @@ export const respondOpenAIResponses = async (
   return serveSse(c, {
     http: { status: result.http?.status ?? 200, headers },
     events: wrapOpenAIResponsesClientEgress(observeChatFrames(result.events, ctx), ctx, request),
-    keepAlive: sseCommentFrame('keepalive'),
+    keepAlive: openaiResponsesKeepAliveFrame(ctx),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: openaiResponsesSseProtocol(ctx),
     settle: outcome => settleChatSse(ctx, result, outcome),
@@ -95,14 +96,15 @@ export const respondOpenAIResponsesEarlySse = (
   open: () => Promise<ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>> | PlainResult>,
   ctx: GatewayCtx,
   request: CanonicalOpenAIResponsesPayload,
-): Response => serveEarlySse(c, {
+): Promise<Response> => serveEarlySse(c, {
   http: {
     status: 200,
     headers: new Headers({ [OPENAI_RESPONSES_REASONING_INCLUDED_HEADER]: OPENAI_RESPONSES_REASONING_INCLUDED_VALUE }),
   },
-  keepAlive: sseCommentFrame('keepalive'),
+  keepAlive: openaiResponsesKeepAliveFrame(ctx),
   downstreamAbortController: ctx.downstreamAbortController,
   open,
+  respondBeforeCommit: result => respondOpenAIResponses(c, result, true, ctx, request),
   resolve: (result): EarlySseResolution<ProtocolFrame<ClientOpenAIResponsesStreamEvent>> => {
     if (result.type === 'api-error') {
       recordFailedRequest(ctx, result.performance);

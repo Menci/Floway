@@ -7,6 +7,16 @@ import type { HttpHead } from '@floway-dev/upstream';
 
 export const DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS = 15_000;
 
+// Wait briefly before committing HTTP 200 SSE when early streaming is enabled
+// so fast responses and fast upstream errors (4xx/429/5xx) preserve verbatim
+// HTTP status codes, headers, and bodies without emitting a prelude keep-alive.
+// If upstream is still pending after 5s, commit HTTP 200 SSE and flush a
+// keep-alive immediately so worst-case TTFB stays under 20s even alongside the
+// 15s idle interval.
+// https://github.com/router-for-me/CLIProxyAPI/pull/6555
+// https://github.com/artzy/OmniRoute/blob/086b9ffcbd4796d20afa9c81beb1bbfa8c23ec78/open-sse/utils/earlyStreamKeepalive.ts#L1-L27
+export const EARLY_STREAM_GRACE_PERIOD_MS = 5_000;
+
 interface SseFinished {
   type: 'completed' | 'protocol-error';
   trailer?: readonly string[];
@@ -52,8 +62,15 @@ export type EarlySseResolution<T> =
 export interface EarlySseStreamOptions<T, TSource> {
   http?: HttpHead | undefined;
   keepAlive: SseWritableFrame;
+  gracePeriodMs?: number | undefined;
   downstreamAbortController: AbortController | undefined;
   open: () => Promise<TSource>;
+  // Called when `open()` resolves within the grace period so fast responses
+  // follow the standard HTTP/SSE path verbatim.
+  respondBeforeCommit: (source: TSource) => Response | Promise<Response>;
+  // Called when `open()` rejects within the grace period; omitted callers let
+  // the error propagate to the route's standard error handler.
+  onOpenErrorBeforeCommit?: (error: unknown) => Response | Promise<Response>;
   resolve: (source: TSource) => EarlySseResolution<T> | Promise<EarlySseResolution<T>>;
   onOpenError: (error: unknown) => EarlySseErrorOutcome;
   onCancelledBeforeOpen?: (source: TSource) => void | Promise<void>;
@@ -196,22 +213,95 @@ export const serveSse = <T>(c: Context, options: SseStreamOptions<T>): Response 
   });
 };
 
-// Commits HTTP 200 SSE immediately before awaiting upstream I/O so clients and
-// edge proxies never time out waiting for response headers during slow prefill,
-// thinking, or candidate failover. Writes one protocol-safe keep-alive frame
-// immediately (forcing proxies and Cloudflare Workers to flush headers even
-// before the first upstream byte) and repeats it on the standard idle interval
-// until the upstream opens or fails.
-export const serveEarlySse = <T, TSource>(
+// Races upstream `open()` against a grace period before committing HTTP 200 SSE.
+// Fast responses and fast upstream failures finish within the grace window and
+// return through `respondBeforeCommit` with verbatim HTTP status, headers, and
+// body. If upstream is still pending when the grace period expires, commits
+// HTTP 200 SSE with `X-Accel-Buffering: no`, flushes one protocol-safe
+// keep-alive frame immediately, and repeats it on the standard idle interval
+// until upstream opens or fails in-band.
+export const serveEarlySse = async <T, TSource>(
   c: Context,
   options: EarlySseStreamOptions<T, TSource>,
-): Response => {
+): Promise<Response> => {
   const keepAliveWire = serializeSseFrame(options.keepAlive);
+  const gracePeriodMs = options.gracePeriodMs ?? EARLY_STREAM_GRACE_PERIOD_MS;
+  const requestSignal = c.req.raw.signal;
+  const downstreamSignal = options.downstreamAbortController?.signal;
+  const isCancelledBeforeCommit = (): boolean =>
+    requestSignal.aborted || downstreamSignal?.aborted === true;
+
+  if (isCancelledBeforeCommit()) {
+    options.downstreamAbortController?.abort(requestSignal.aborted ? requestSignal.reason : undefined);
+    await options.onCancelledDuringOpen?.();
+    return new Response(null, { status: 499 });
+  }
+
+  type OpenOutcome = { type: 'ok'; source: TSource } | { type: 'error'; error: unknown };
+  let opened: OpenOutcome | undefined;
+  let wake: (() => void) | undefined;
+  const openPromise: Promise<OpenOutcome> = Promise.resolve().then(() => options.open()).then(
+    source => ({ type: 'ok' as const, source }),
+    error => ({ type: 'error' as const, error }),
+  );
+  void openPromise.then(result => {
+    opened = result;
+    wake?.();
+  });
+
+  const releaseLateOpenAndRecordCancel = async (): Promise<void> => {
+    void openPromise.then(async result => {
+      if (result.type === 'ok') await options.onCancelledBeforeOpen?.(result.source);
+    }).catch(error => {
+      console.error('Failed to release cancelled early SSE source:', error);
+    });
+    await options.onCancelledDuringOpen?.();
+  };
+
+  if (gracePeriodMs > 0) {
+    type GraceOutcome =
+      | { readonly type: 'opened'; readonly outcome: OpenOutcome }
+      | { readonly type: 'timed-out' }
+      | { readonly type: 'cancelled' };
+
+    const graceOutcome = await new Promise<GraceOutcome>(resolve => {
+      let finished = false;
+      const finish = (outcome: GraceOutcome) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        requestSignal.removeEventListener('abort', onAbort);
+        downstreamSignal?.removeEventListener('abort', onAbort);
+        resolve(outcome);
+      };
+      const onAbort = () => finish({ type: 'cancelled' });
+      const timer = setTimeout(() => finish({ type: 'timed-out' }), gracePeriodMs);
+      requestSignal.addEventListener('abort', onAbort, { once: true });
+      downstreamSignal?.addEventListener('abort', onAbort, { once: true });
+      void openPromise.then(outcome => finish({ type: 'opened', outcome }));
+    });
+
+    if (graceOutcome.type === 'cancelled') {
+      options.downstreamAbortController?.abort(requestSignal.aborted ? requestSignal.reason : undefined);
+      await releaseLateOpenAndRecordCancel();
+      return new Response(null, { status: 499 });
+    }
+
+    if (graceOutcome.type === 'opened') {
+      if (graceOutcome.outcome.type === 'ok') {
+        return await options.respondBeforeCommit(graceOutcome.outcome.source);
+      }
+      if (options.onOpenErrorBeforeCommit) {
+        return await options.onOpenErrorBeforeCommit(graceOutcome.outcome.error);
+      }
+      throw graceOutcome.outcome.error;
+    }
+  }
+
   prepareSseResponse(c, options.http);
   c.header('X-Accel-Buffering', 'no');
   return streamSSE(c, async stream => {
-    let wake: (() => void) | undefined;
-    const disconnected = () => stream.aborted || stream.closed;
+    const disconnected = () => stream.aborted || stream.closed || requestSignal.aborted;
     const write = async (wire: string): Promise<void> => {
       if (!disconnected()) await stream.write(wire);
     };
@@ -221,7 +311,7 @@ export const serveEarlySse = <T, TSource>(
     });
 
     if (disconnected()) {
-      await options.onCancelledDuringOpen?.();
+      await releaseLateOpenAndRecordCancel();
       return;
     }
 
@@ -230,20 +320,9 @@ export const serveEarlySse = <T, TSource>(
     } catch (error) {
       options.downstreamAbortController?.abort(error);
       console.error('SSE early prelude write failed:', error);
-      await options.onCancelledDuringOpen?.();
+      await releaseLateOpenAndRecordCancel();
       return;
     }
-
-    type OpenOutcome = { type: 'ok'; source: TSource } | { type: 'error'; error: unknown };
-    let opened: OpenOutcome | undefined;
-    const openPromise = Promise.resolve().then(() => options.open()).then(
-      source => ({ type: 'ok' as const, source }),
-      error => ({ type: 'error' as const, error }),
-    );
-    void openPromise.then(result => {
-      opened = result;
-      wake?.();
-    });
 
     while (!opened && !disconnected()) {
       await new Promise<void>(resolve => {
@@ -266,12 +345,7 @@ export const serveEarlySse = <T, TSource>(
     }
 
     if (disconnected()) {
-      void openPromise.then(async result => {
-        if (result.type === 'ok') await options.onCancelledBeforeOpen?.(result.source);
-      }).catch(error => {
-        console.error('Failed to release cancelled early SSE source:', error);
-      });
-      await options.onCancelledDuringOpen?.();
+      await releaseLateOpenAndRecordCancel();
       return;
     }
 

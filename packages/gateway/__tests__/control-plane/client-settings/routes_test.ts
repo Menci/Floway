@@ -27,6 +27,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       randomizeUpstreams: true,
       openaiResponsesRetentionSeconds: 7 * 86400,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+      openaiResponsesPingKeepAlive: true,
     }),
   });
   assertEquals(globalPut.status, 200);
@@ -35,6 +36,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       randomizeUpstreams: true,
       openaiResponsesRetentionSeconds: 7 * 86400,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+      openaiResponsesPingKeepAlive: true,
     },
   });
 
@@ -45,6 +47,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       randomizeUpstreams: false,
       openaiResponsesRetentionSeconds: 0,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
+      openaiResponsesPingKeepAlive: false,
     }),
   });
   assertEquals(userPut.status, 200);
@@ -53,6 +56,7 @@ test('admin writes global client settings and non-admin reads global alongside o
       randomizeUpstreams: false,
       openaiResponsesRetentionSeconds: 0,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
+      openaiResponsesPingKeepAlive: false,
     },
   });
 
@@ -65,11 +69,13 @@ test('admin writes global client settings and non-admin reads global alongside o
       randomizeUpstreams: true,
       openaiResponsesRetentionSeconds: 7 * 86400,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+      openaiResponsesPingKeepAlive: true,
     },
     user: {
       randomizeUpstreams: false,
       openaiResponsesRetentionSeconds: 0,
       earlyStreamResponse: { mode: 'per-protocol', protocols: { anthropicMessages: true } },
+      openaiResponsesPingKeepAlive: false,
     },
   });
 
@@ -107,4 +113,11 @@ test('PUT /api/users/me/client-settings requires a dashboard session and rejects
     body: JSON.stringify({ openaiResponsesRetentionSeconds: 3600 }),
   });
   expect(invalidRetention.status).toBe(400);
+
+  const invalidPingKeepAlive = await requestApp('/api/users/me/client-settings', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'x-floway-session': userSession },
+    body: JSON.stringify({ openaiResponsesPingKeepAlive: 'yes' }),
+  });
+  expect(invalidPingKeepAlive.status).toBe(400);
 });

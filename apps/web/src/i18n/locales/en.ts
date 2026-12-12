@@ -2223,7 +2223,11 @@ const en = {
         },
         earlyStreamResponse: {
           title: 'Early streaming HTTP response',
-          description: 'Commit HTTP 200 SSE headers and keep-alive frames immediately before waiting on upstreams to prevent client timeouts',
+          description: 'Commit HTTP 200 SSE headers and keep-alive frames when an upstream takes longer than 5 seconds to respond, preserving normal HTTP status codes for fast responses and errors',
+        },
+        openaiResponsesPingKeepAlive: {
+          title: 'OpenAI Responses SSE ping keep-alive',
+          description: 'Send event: ping ({"type":"ping"}) instead of : keepalive comments on OpenAI Responses streams for clients such as Codex that ignore SSE comments for idle timeouts',
         },
         protocols: {
           openaiResponses: 'OpenAI Responses',

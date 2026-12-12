@@ -63,7 +63,7 @@ export const openaiChatCompletionsHttp = {
           const response = await respondOpenAIChatCompletions(c, prepared.result, true, includeUsageChunk, ctx, expectedChoices);
           return finalizeGatewayResponse(ctx, response);
         }
-        return finalizeGatewayResponse(ctx, respondOpenAIChatCompletionsEarlySse(c, prepared.execute, includeUsageChunk, ctx, expectedChoices));
+        return finalizeGatewayResponse(ctx, await respondOpenAIChatCompletionsEarlySse(c, prepared.execute, includeUsageChunk, ctx, expectedChoices));
       }
       const result = await openaiChatCompletionsServe.generate({ payload, ctx, headers });
       const response = await respondOpenAIChatCompletions(c, result, wantsStream, includeUsageChunk, ctx, expectedChoices);

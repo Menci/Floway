@@ -384,6 +384,7 @@ export const clientSettingsOverridesBody = z.object({
   randomizeUpstreams: z.boolean().exactOptional(),
   openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
   earlyStreamResponse: earlyStreamResponseOverrideSchema.exactOptional(),
+  openaiResponsesPingKeepAlive: z.boolean().exactOptional(),
 }).strict().transform(normalizeClientSettingsOverrides);
 
 export const createKeyBody = z.object({

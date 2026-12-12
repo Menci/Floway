@@ -64,10 +64,12 @@ export const respondOpenAICompletionsEarlySse = (
   { c, ctx, sourceApi, open }: PassthroughEarlySseContext,
   transformFrame: (frame: ProtocolFrame<unknown>) => ProtocolFrame<unknown> | null,
   settleUsage: () => TokenUsage | null,
-): Response => serveEarlySse(c, {
+): Promise<Response> => serveEarlySse(c, {
   keepAlive: sseCommentFrame('keepalive'),
   downstreamAbortController: ctx.downstreamAbortController,
   open,
+  respondBeforeCommit: ({ http: response, performance, identity }) =>
+    respondOpenAICompletionsSse({ c, ctx, sourceApi, response, performance, identity }, transformFrame, settleUsage),
   resolve: async ({ http: response, performance, identity }): Promise<EarlySseResolution<ParsedTargetStreamFrame<unknown>>> => {
     if (!response.ok) {
       recordFailedRequest(ctx, performance);

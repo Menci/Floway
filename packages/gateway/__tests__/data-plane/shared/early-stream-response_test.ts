@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, EARLY_STREAM_GRACE_PERIOD_MS } from '../../../src/data-plane/shared/sse.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
+import { FakeTime } from '../../test-time.ts';
 import {
   buildCustomUpstreamRecord,
   requestApp,
@@ -225,41 +227,74 @@ const PROTOCOL_CASES: readonly ProtocolCase[] = [
 ];
 
 test.each(PROTOCOL_CASES)(
-  '$protocol commits SSE early with protocol-safe keepalive before upstream resolves and renders upstream failures in-band',
+  '$protocol preserves fast HTTP responses within grace period and commits SSE with keepalive once slow upstream exceeds grace period',
   async testCase => {
     const { repo, apiKey } = await setupAllProtocolUpstream();
     await repo.clientSettings.save('global', 'global', {
       earlyStreamResponse: { mode: 'per-protocol', protocols: { [testCase.protocol]: true } },
     });
 
-    // 1. Happy path: headers + initial keepalive flush BEFORE upstream fetch resolves.
-    const pendingUpstream = deferred<Response>();
-    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingUpstream.promise);
-
-    const response = await requestApp(testCase.path, testCase.makeInit(apiKey.key));
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toContain('text/event-stream');
-    expect(response.headers.get('x-accel-buffering')).toBe('no');
-
-    const reader = response.body!.getReader();
-    const prelude = await reader.read();
-    expect(decode(prelude.value)).toBe(testCase.expectedKeepalive);
-
-    pendingUpstream.resolve(testCase.makeUpstreamSuccess());
-    const rest = await readAllRemaining(reader);
-    expect(rest).toContain(testCase.expectedSuccessSnippet);
+    // 1. Fast success within grace period: returns normal SSE stream without prelude keepalive.
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(testCase.makeUpstreamSuccess());
+    const fastOk = await requestApp(testCase.path, testCase.makeInit(apiKey.key));
+    expect(fastOk.status).toBe(200);
+    expect(fastOk.headers.get('x-accel-buffering')).toBeNull();
+    const fastOkText = await fastOk.text();
+    expect(fastOkText.startsWith(testCase.expectedKeepalive)).toBe(false);
+    expect(fastOkText).toContain(testCase.expectedSuccessSnippet);
     await flushBackground();
 
-    // 2. Upstream failure path: HTTP 200 already committed -> protocol-native in-band SSE error.
+    // 2. Fast upstream failure within grace period: preserves verbatim HTTP 429 and Retry-After.
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      Response.json({ error: { message: 'rate limited', type: 'rate_limit_error' } }, { status: 429 }),
+      Response.json(
+        { error: { message: 'rate limited', type: 'rate_limit_error' } },
+        { status: 429, headers: { 'retry-after': '12' } },
+      ),
     );
-    const failedResponse = await requestApp(testCase.path, testCase.makeInit(apiKey.key));
-    expect(failedResponse.status).toBe(200);
-    const failedText = await failedResponse.text();
-    expect(failedText.startsWith(testCase.expectedKeepalive)).toBe(true);
-    expect(failedText).toContain(testCase.expectedErrorSnippet);
+    const fastFailed = await requestApp(testCase.path, testCase.makeInit(apiKey.key));
+    expect(fastFailed.status).toBe(429);
+    expect(fastFailed.headers.get('retry-after')).toBe('12');
     await flushBackground();
+
+    const time = new FakeTime();
+    try {
+      // 3. Slow success past grace period: commits HTTP 200 SSE + keepalive before upstream resolves.
+      const pendingUpstream = deferred<Response>();
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingUpstream.promise);
+
+      const responsePromise = requestApp(testCase.path, testCase.makeInit(apiKey.key));
+      await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+      const response = await responsePromise;
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('text/event-stream');
+      expect(response.headers.get('x-accel-buffering')).toBe('no');
+
+      const reader = response.body!.getReader();
+      const prelude = await reader.read();
+      expect(decode(prelude.value)).toBe(testCase.expectedKeepalive);
+
+      pendingUpstream.resolve(testCase.makeUpstreamSuccess());
+      const rest = await readAllRemaining(reader);
+      expect(rest).toContain(testCase.expectedSuccessSnippet);
+      await flushBackground();
+
+      // 4. Slow failure past grace period: HTTP 200 already committed -> protocol-native in-band SSE error.
+      const pendingFailure = deferred<Response>();
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingFailure.promise);
+      const failedPromise = requestApp(testCase.path, testCase.makeInit(apiKey.key));
+      await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+      const failedResponse = await failedPromise;
+      expect(failedResponse.status).toBe(200);
+      pendingFailure.resolve(
+        Response.json({ error: { message: 'rate limited', type: 'rate_limit_error' } }, { status: 429 }),
+      );
+      const failedText = await failedResponse.text();
+      expect(failedText.startsWith(testCase.expectedKeepalive)).toBe(true);
+      expect(failedText).toContain(testCase.expectedErrorSnippet);
+      await flushBackground();
+    } finally {
+      time.restore();
+    }
   },
 );
 
@@ -323,21 +358,135 @@ test('multi-level inheritance (global -> user -> key) controls early streaming a
   });
   expect(responsesOverriddenOff.status).toBe(429);
 
-  // Key overrides openaiResponses back to On -> commits early 200 SSE.
+  // Key overrides openaiResponses back to On -> slow upstream past grace commits early 200 SSE.
   await repo.clientSettings.save('key', apiKey.id, {
     earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
   });
-  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-    Response.json({ error: { message: 'upstream failed' } }, { status: 429 }),
-  );
-  const responsesOverriddenOn = await requestApp('/v1/responses', {
+  const time = new FakeTime();
+  try {
+    const pendingFailure = deferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingFailure.promise);
+    const responsesPromise = requestApp('/v1/responses', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
+    });
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const responsesOverriddenOn = await responsesPromise;
+    expect(responsesOverriddenOn.status).toBe(200);
+    pendingFailure.resolve(Response.json({ error: { message: 'upstream failed' } }, { status: 429 }));
+    expect(await responsesOverriddenOn.text()).toContain('event: error');
+    await flushBackground();
+  } finally {
+    time.restore();
+  }
+});
+
+test('openaiResponsesPingKeepAlive switches OpenAI Responses keepalives to event: ping across normal and early streams', async () => {
+  const { repo, apiKey } = await setupAllProtocolUpstream();
+  const encoder = new TextEncoder();
+
+  const makeStalledResponsesStream = () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    return {
+      response: new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      }),
+      closeWithCompleted: () => {
+        const donePayload = JSON.stringify({
+          type: 'response.completed',
+          sequence_number: 0,
+          response: {
+            id: 'resp_ping_1',
+            object: 'response',
+            status: 'completed',
+            model: 'omni-chat',
+            output: [{ type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'done', annotations: [] }] }],
+            usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+          },
+        });
+        controller.enqueue(encoder.encode(`event: response.completed\ndata: ${donePayload}\n\ndata: [DONE]\n\n`));
+        controller.close();
+      },
+    };
+  };
+
+  const makeRequest = () => requestApp('/v1/responses', {
     method: 'POST',
     headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
     body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
   });
-  expect(responsesOverriddenOn.status).toBe(200);
-  expect(await responsesOverriddenOn.text()).toContain('event: error');
-  await flushBackground();
+
+  // 1. Default (Off): idle OpenAI Responses stream emits `: keepalive\n\n`.
+  const time = new FakeTime();
+  try {
+    const defaultStream = makeStalledResponsesStream();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(defaultStream.response);
+    const defaultRes = await makeRequest();
+    const defaultReader = defaultRes.body!.getReader();
+    const defaultTickRead = defaultReader.read();
+    await time.tickAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+    expect(decode((await defaultTickRead).value)).toBe(': keepalive\n\n');
+    defaultStream.closeWithCompleted();
+    await readAllRemaining(defaultReader);
+    await flushBackground();
+
+    // 2. Global enables openaiResponsesPingKeepAlive (early streaming still Off): normal idle stream emits event: ping.
+    await repo.clientSettings.save('global', 'global', {
+      openaiResponsesPingKeepAlive: true,
+    });
+    const pingStream = makeStalledResponsesStream();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(pingStream.response);
+    const pingRes = await makeRequest();
+    const pingReader = pingRes.body!.getReader();
+    const pingTickRead = pingReader.read();
+    await time.tickAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+    expect(decode((await pingTickRead).value)).toBe('event: ping\ndata: {"type":"ping"}\n\n');
+    pingStream.closeWithCompleted();
+    await readAllRemaining(pingReader);
+    await flushBackground();
+
+    // 3. Combined with early streaming past grace period: early prelude also uses event: ping.
+    await repo.clientSettings.save('user', String(apiKey.userId), {
+      earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+    });
+    const pendingUpstream = deferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingUpstream.promise);
+    const earlyPromise = makeRequest();
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const earlyRes = await earlyPromise;
+    expect(earlyRes.status).toBe(200);
+    const earlyReader = earlyRes.body!.getReader();
+    const earlyPrelude = await earlyReader.read();
+    expect(decode(earlyPrelude.value)).toBe('event: ping\ndata: {"type":"ping"}\n\n');
+    pendingUpstream.resolve(PROTOCOL_CASES[0].makeUpstreamSuccess());
+    await readAllRemaining(earlyReader);
+    await flushBackground();
+
+    // 4. Key overrides openaiResponsesPingKeepAlive back to Off -> reverts to `: keepalive\n\n`.
+    await repo.clientSettings.save('key', apiKey.id, {
+      openaiResponsesPingKeepAlive: false,
+    });
+    const pendingOff = deferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingOff.promise);
+    const keyOffPromise = makeRequest();
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const keyOffRes = await keyOffPromise;
+    const keyOffReader = keyOffRes.body!.getReader();
+    const keyOffPrelude = await keyOffReader.read();
+    expect(decode(keyOffPrelude.value)).toBe(': keepalive\n\n');
+    pendingOff.resolve(PROTOCOL_CASES[0].makeUpstreamSuccess());
+    await readAllRemaining(keyOffReader);
+    await flushBackground();
+  } finally {
+    time.restore();
+  }
 });
 
 test('multi-level inheritance governs OpenAI Responses retention on HTTP requests', async () => {

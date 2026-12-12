@@ -1,4 +1,4 @@
-import { ArrowShuffle24Regular, Database24Regular, Flash24Regular } from '@fluentui/react-icons';
+import { ArrowShuffle24Regular, Database24Regular, Flash24Regular, Pulse24Regular } from '@fluentui/react-icons';
 import { useCallback, useId } from 'react';
 
 import type { ClientSettingsDraft, DraftOpenAIResponsesRetention } from './draft';
@@ -192,6 +192,19 @@ export function ClientSettingsCards({
         protocolLabel={protocolLabel}
         protocols={STREAMING_HTTP_PROTOCOLS}
         value={value.earlyStreamResponse}
+      />
+
+      <OverridableBooleanCard
+        description={t('settings.client.openaiResponsesPingKeepAlive.description')}
+        disabled={disabled}
+        header={t('settings.client.openaiResponsesPingKeepAlive.title')}
+        icon={<Pulse24Regular />}
+        onChange={next => {
+          const { openaiResponsesPingKeepAlive: _prev, ...rest } = value;
+          onChange(next === undefined ? rest : { ...rest, openaiResponsesPingKeepAlive: next });
+        }}
+        parent={parent.openaiResponsesPingKeepAlive}
+        value={value.openaiResponsesPingKeepAlive}
       />
     </div>
   );

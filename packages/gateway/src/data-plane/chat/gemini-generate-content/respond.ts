@@ -82,10 +82,11 @@ export const respondGeminiGenerateContentEarlySse = (
   c: Context,
   open: () => Promise<ExecuteResult<ProtocolFrame<GeminiGenerateContentStreamEvent>> | PlainResult>,
   ctx: GatewayCtx,
-): Response => serveEarlySse(c, {
+): Promise<Response> => serveEarlySse(c, {
   keepAlive: sseRawFrame('\n\n'),
   downstreamAbortController: ctx.downstreamAbortController,
   open,
+  respondBeforeCommit: result => respondGeminiGenerateContent(c, result, true, ctx),
   resolve: (result): EarlySseResolution<ProtocolFrame<GeminiGenerateContentStreamEvent>> => {
     if (result.type === 'api-error') {
       recordFailedRequest(ctx, result.performance);

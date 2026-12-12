@@ -44,7 +44,7 @@ type PassthroughResponseHandling =
     readonly respond: (context: PassthroughResponseStrategyContext) => Response | Promise<Response>;
     readonly earlySse?: {
       readonly protocol: StreamingHttpProtocol;
-      readonly respond: (context: PassthroughEarlySseContext) => Response;
+      readonly respond: (context: PassthroughEarlySseContext) => Response | Promise<Response>;
     };
   };
 
@@ -137,7 +137,7 @@ export const passthroughServe = async (input: PassthroughServeContext): Promise<
       && responseHandling.earlySse !== undefined
       && shouldEarlyRespondStream(ctx, responseHandling.earlySse.protocol)
     ) {
-      return responseHandling.earlySse.respond({ c, ctx, sourceApi, open: runCandidates });
+      return await responseHandling.earlySse.respond({ c, ctx, sourceApi, open: runCandidates });
     }
 
     // Iterate the viable list. Each candidate's attempt runs the upstream

@@ -93,10 +93,12 @@ export const respondOpenAIAudioTranscription = async (context: PassthroughRespon
 
 export const respondOpenAIAudioTranscriptionEarlySse = (
   { c, ctx, sourceApi, open }: PassthroughEarlySseContext,
-): Response => serveEarlySse(c, {
+): Promise<Response> => serveEarlySse(c, {
   keepAlive: sseCommentFrame('keepalive'),
   downstreamAbortController: ctx.downstreamAbortController,
   open,
+  respondBeforeCommit: ({ http: response, performance, identity }) =>
+    respondOpenAIAudioTranscription({ c, ctx, sourceApi, response, performance, identity }),
   resolve: async ({ http: response, performance, identity }): Promise<EarlySseResolution<SseReadableFrame>> => {
     if (!response.ok) {
       settleUsageMeasurement(ctx, performance, identity, requestOnlyUsageMeasurement(), true);

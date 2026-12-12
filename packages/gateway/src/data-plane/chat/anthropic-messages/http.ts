@@ -69,7 +69,7 @@ export const anthropicMessagesHttp = {
           const response = await respondAnthropicMessages(c, prepared.result, true, ctx);
           return finalizeGatewayResponse(ctx, response);
         }
-        return finalizeGatewayResponse(ctx, respondAnthropicMessagesEarlySse(c, prepared.execute, ctx));
+        return finalizeGatewayResponse(ctx, await respondAnthropicMessagesEarlySse(c, prepared.execute, ctx));
       }
       const result = await anthropicMessagesServe.generate({ payload, ctx, headers });
       const response = await respondAnthropicMessages(c, result, wantsStream, ctx);

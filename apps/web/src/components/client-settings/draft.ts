@@ -14,6 +14,7 @@ export interface ClientSettingsDraft {
   readonly randomizeUpstreams?: boolean;
   readonly openaiResponsesRetentionSeconds?: DraftOpenAIResponsesRetention;
   readonly earlyStreamResponse?: EarlyStreamResponseOverride;
+  readonly openaiResponsesPingKeepAlive?: boolean;
 }
 
 export const draftFromClientSettings = (overrides: ClientSettingsOverrides): ClientSettingsDraft => ({
@@ -27,6 +28,9 @@ export const draftFromClientSettings = (overrides: ClientSettingsOverrides): Cli
           ? { mode: 'per-protocol', protocols: { ...overrides.earlyStreamResponse.protocols } }
           : { ...overrides.earlyStreamResponse },
       }
+    : {}),
+  ...(overrides.openaiResponsesPingKeepAlive !== undefined
+    ? { openaiResponsesPingKeepAlive: overrides.openaiResponsesPingKeepAlive }
     : {}),
 });
 
@@ -43,6 +47,9 @@ export const toClientSettingsOverrides = (draft: ClientSettingsDraft): ClientSet
       ? { openaiResponsesRetentionSeconds: draft.openaiResponsesRetentionSeconds }
       : {}),
     ...(draft.earlyStreamResponse !== undefined ? { earlyStreamResponse: draft.earlyStreamResponse } : {}),
+    ...(draft.openaiResponsesPingKeepAlive !== undefined
+      ? { openaiResponsesPingKeepAlive: draft.openaiResponsesPingKeepAlive }
+      : {}),
   });
 };
 

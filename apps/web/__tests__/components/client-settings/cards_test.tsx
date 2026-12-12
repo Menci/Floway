@@ -63,10 +63,14 @@ const typeRetention = (input: HTMLInputElement, text: string) => {
 };
 
 describe('ClientSettingsCards', () => {
-  it('renders the three settings in the required order with inherited origin labels', () => {
-    const { view } = renderCards({
+  it('renders the four settings in the required order with inherited origin labels', async () => {
+    const { view, getDraft } = renderCards({
       parentLayers: {
-        global: { randomizeUpstreams: true, openaiResponsesRetentionSeconds: 7 * 86400 },
+        global: {
+          randomizeUpstreams: true,
+          openaiResponsesRetentionSeconds: 7 * 86400,
+          openaiResponsesPingKeepAlive: true,
+        },
         user: { earlyStreamResponse: { mode: 'all', value: false } },
       },
       scope: 'key',
@@ -77,12 +81,23 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.randomizeUpstreams.title'),
       i18n.t('settings.client.openaiResponsesRetention.title'),
       i18n.t('settings.client.earlyStreamResponse.title'),
+      i18n.t('settings.client.openaiResponsesPingKeepAlive.title'),
     ]);
 
     expect(comboboxes[0]!.textContent).toContain('On (Global)');
     expect((comboboxes[1] as HTMLInputElement).value).toBe('');
     expect((comboboxes[1] as HTMLInputElement).placeholder).toBe('7 days (Global)');
     expect(comboboxes[2]!.textContent).toContain('Off (User)');
+    expect(comboboxes[3]!.textContent).toContain('On (Global)');
+
+    // Overriding ping keep-alive to Off writes an explicit boolean override; reverting to inherit clears it.
+    fireEvent.click(comboboxes[3]!);
+    fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ openaiResponsesPingKeepAlive: false });
+
+    fireEvent.click(comboboxes[3]!);
+    fireEvent.click(await screen.findByRole('option', { name: 'On (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
   });
 
   it('inherits uniform parent value per protocol when switching to Per protocol (User uniform Off)', async () => {

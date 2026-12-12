@@ -22,6 +22,10 @@ describe('client settings resolution', () => {
       value: DEFAULT_CLIENT_SETTINGS.openaiResponsesRetentionSeconds,
       source: 'default',
     });
+    expect(resolved.openaiResponsesPingKeepAlive).toEqual({
+      value: DEFAULT_CLIENT_SETTINGS.openaiResponsesPingKeepAlive,
+      source: 'default',
+    });
     expect(resolved.earlyStreamResponse.mode).toBe('all');
     if (resolved.earlyStreamResponse.mode === 'all') {
       expect(resolved.earlyStreamResponse.value).toBe(DEFAULT_CLIENT_SETTINGS.earlyStreamResponse);
@@ -124,12 +128,17 @@ describe('client settings resolution', () => {
 
   test('resolves scalar settings across global, user, and key layers with exact source origin', () => {
     const resolved = resolveClientSettings({
-      global: { randomizeUpstreams: true, openaiResponsesRetentionSeconds: 7 * 86_400 },
+      global: {
+        randomizeUpstreams: true,
+        openaiResponsesRetentionSeconds: 7 * 86_400,
+        openaiResponsesPingKeepAlive: true,
+      },
       user: { openaiResponsesRetentionSeconds: 0 },
-      key: {},
+      key: { openaiResponsesPingKeepAlive: false },
     });
     expect(resolved.randomizeUpstreams).toEqual({ value: true, source: 'global' });
     expect(resolved.openaiResponsesRetentionSeconds).toEqual({ value: 0, source: 'user' });
+    expect(resolved.openaiResponsesPingKeepAlive).toEqual({ value: false, source: 'key' });
   });
 });
 
@@ -178,6 +187,7 @@ describe('client settings parsing and serialization', () => {
     expect(() => parseClientSettingsOverrides({ extra: true })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ randomizeUpstreams: 'yes' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesRetentionSeconds: 3600 })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({ openaiResponsesPingKeepAlive: 'yes' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ earlyStreamResponse: { mode: 'all', value: 'yes' } })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({
       earlyStreamResponse: { mode: 'per-protocol', protocols: { unknownProtocol: true } },

@@ -78,7 +78,7 @@ export const openaiResponsesHttp = {
           const response = await respondOpenAIResponses(c, prepared.result, true, ctx, payload);
           return finalizeGatewayResponse(ctx, response);
         }
-        return finalizeGatewayResponse(ctx, respondOpenAIResponsesEarlySse(c, prepared.execute, ctx, payload));
+        return finalizeGatewayResponse(ctx, await respondOpenAIResponsesEarlySse(c, prepared.execute, ctx, payload));
       }
       const result = await openaiResponsesServe.generate({ payload, ctx, headers });
       const response = await respondOpenAIResponses(c, result, wantsStream, ctx, payload);

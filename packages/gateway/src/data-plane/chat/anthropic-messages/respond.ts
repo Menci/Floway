@@ -89,10 +89,11 @@ export const respondAnthropicMessagesEarlySse = (
   c: Context,
   open: () => Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>> | PlainResult>,
   ctx: GatewayCtx,
-): Response => serveEarlySse(c, {
+): Promise<Response> => serveEarlySse(c, {
   keepAlive: sseFrame(JSON.stringify({ type: 'ping' }), 'ping'),
   downstreamAbortController: ctx.downstreamAbortController,
   open,
+  respondBeforeCommit: result => respondAnthropicMessages(c, result, true, ctx),
   resolve: (result): EarlySseResolution<ProtocolFrame<AnthropicMessagesStreamEventEx>> => {
     if (result.type === 'api-error') {
       recordFailedRequest(ctx, result.performance);

@@ -61,6 +61,7 @@ export interface ClientSettingsOverrides {
   readonly randomizeUpstreams?: boolean;
   readonly openaiResponsesRetentionSeconds?: number;
   readonly earlyStreamResponse?: EarlyStreamResponseOverride;
+  readonly openaiResponsesPingKeepAlive?: boolean;
 }
 
 export const EMPTY_CLIENT_SETTINGS_OVERRIDES: ClientSettingsOverrides = {};
@@ -69,12 +70,14 @@ export const DEFAULT_CLIENT_SETTINGS = {
   randomizeUpstreams: false,
   openaiResponsesRetentionSeconds: 0,
   earlyStreamResponse: false,
+  openaiResponsesPingKeepAlive: false,
 } as const;
 
 export interface ResolvedClientSettings {
   readonly randomizeUpstreams: ResolvedSettingValue<boolean>;
   readonly openaiResponsesRetentionSeconds: ResolvedSettingValue<number>;
   readonly earlyStreamResponse: ResolvedProtocolOverridable<boolean, StreamingHttpProtocol>;
+  readonly openaiResponsesPingKeepAlive: ResolvedSettingValue<boolean>;
 }
 
 export interface ClientSettingsLayers {
@@ -92,6 +95,7 @@ const KNOWN_CLIENT_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   'randomizeUpstreams',
   'openaiResponsesRetentionSeconds',
   'earlyStreamResponse',
+  'openaiResponsesPingKeepAlive',
 ]);
 
 export const resolveScalarOverridable = <T>(
@@ -177,6 +181,9 @@ export const normalizeClientSettingsOverrides = (
       ? { openaiResponsesRetentionSeconds: overrides.openaiResponsesRetentionSeconds }
       : {}),
     ...(earlyStreamResponse !== undefined ? { earlyStreamResponse } : {}),
+    ...(overrides.openaiResponsesPingKeepAlive !== undefined
+      ? { openaiResponsesPingKeepAlive: overrides.openaiResponsesPingKeepAlive }
+      : {}),
   };
 };
 
@@ -248,10 +255,18 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
     openaiResponsesRetentionSeconds = value.openaiResponsesRetentionSeconds;
   }
   const earlyStreamResponse = parseEarlyStreamResponseOverride(value.earlyStreamResponse);
+  let openaiResponsesPingKeepAlive: boolean | undefined;
+  if (value.openaiResponsesPingKeepAlive !== undefined) {
+    if (typeof value.openaiResponsesPingKeepAlive !== 'boolean') {
+      throw new TypeError('clientSettings.openaiResponsesPingKeepAlive must be a boolean');
+    }
+    openaiResponsesPingKeepAlive = value.openaiResponsesPingKeepAlive;
+  }
   return normalizeClientSettingsOverrides({
     ...(randomizeUpstreams !== undefined ? { randomizeUpstreams } : {}),
     ...(openaiResponsesRetentionSeconds !== undefined ? { openaiResponsesRetentionSeconds } : {}),
     ...(earlyStreamResponse !== undefined ? { earlyStreamResponse } : {}),
+    ...(openaiResponsesPingKeepAlive !== undefined ? { openaiResponsesPingKeepAlive } : {}),
   });
 };
 
@@ -299,6 +314,14 @@ export const resolveClientSettings = (layers: ClientSettingsLayers): ResolvedCli
       { scope: 'global', override: layers.global?.earlyStreamResponse },
       { scope: 'user', override: layers.user?.earlyStreamResponse },
       { scope: 'key', override: layers.key?.earlyStreamResponse },
+    ],
+  ),
+  openaiResponsesPingKeepAlive: resolveScalarOverridable(
+    DEFAULT_CLIENT_SETTINGS.openaiResponsesPingKeepAlive,
+    [
+      { scope: 'global', override: layers.global?.openaiResponsesPingKeepAlive },
+      { scope: 'user', override: layers.user?.openaiResponsesPingKeepAlive },
+      { scope: 'key', override: layers.key?.openaiResponsesPingKeepAlive },
     ],
   ),
 });

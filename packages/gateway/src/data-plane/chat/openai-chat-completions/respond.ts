@@ -75,10 +75,11 @@ export const respondOpenAIChatCompletionsEarlySse = (
   includeUsageChunk: boolean,
   ctx: GatewayCtx,
   expectedChoices = 1,
-): Response => serveEarlySse(c, {
+): Promise<Response> => serveEarlySse(c, {
   keepAlive: sseCommentFrame('keepalive'),
   downstreamAbortController: ctx.downstreamAbortController,
   open,
+  respondBeforeCommit: result => respondOpenAIChatCompletions(c, result, true, includeUsageChunk, ctx, expectedChoices),
   resolve: (result): EarlySseResolution<ProtocolFrame<OpenAIChatCompletionsStreamEvent>> => {
     if (result.type === 'api-error') {
       recordFailedRequest(ctx, result.performance);
