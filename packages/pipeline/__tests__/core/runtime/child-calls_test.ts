@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createScopedResource } from '../../../src/core/runtime/host.ts';
 import {
   carryResources,
   compile,
@@ -58,7 +59,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       request: { candidate: required<string>() },
       response: { outcome: required<PrimaryOutcome>(), bundle: required<SideBundle>() },
       execute: async (req, scope) => {
-        const primary = scope.createResource({
+        const primary = createScopedResource(scope, {
           setup: ({ scope: childScope, control }) => ({
             open: () => ({
               read: () => {
@@ -73,13 +74,13 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
             },
           }),
         });
-        const aux1 = scope.createResource({
+        const aux1 = createScopedResource(scope, {
           setup: () => ({
             open: () => 1,
             dispose: () => { disposed.push(`aux1:${req.candidate}`); },
           }),
         });
-        const aux2 = scope.createResource({
+        const aux2 = createScopedResource(scope, {
           setup: () => ({
             open: () => 2,
             dispose: () => { disposed.push(`aux2:${req.candidate}`); },
@@ -342,7 +343,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
         if (req.action === 'rejected') throw new Error('immediate-reject');
         await pendingGate;
         if (req.action === 'pending-panic') throw latePanic;
-        const lateResource = scope.createResource({
+        const lateResource = createScopedResource(scope, {
           setup: () => ({
             open: () => 1,
             dispose: async () => {

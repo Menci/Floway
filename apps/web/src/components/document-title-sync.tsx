@@ -18,6 +18,12 @@ const titleKeyForPathname = (pathname: string) => {
   if (/^\/dashboard\/providers\/upstreams\/[^/]+$/.test(pathname)) {
     return 'upstreams.editor.documentTitleEdit';
   }
+  if (pathname === '/dashboard/services/api-keys/new') {
+    return 'apiKeys.detail.documentTitleNew';
+  }
+  if (/^\/dashboard\/services\/api-keys\/[^/]+$/.test(pathname)) {
+    return 'apiKeys.detail.documentTitleEdit';
+  }
 
   return pageLabelKeys.get(pathname) ?? 'app.title';
 };

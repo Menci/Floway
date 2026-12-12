@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { servePipelineHttp } from '../../../../../src/data-plane/hosts/http.ts';
 import type {
   GatewayServices,
+  HostErrorRenderer,
   InboundHttpRequest,
   InboundHttpResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
@@ -75,7 +76,7 @@ export const seedUpstreamModel = async (
     sortOrder: 0,
     config: options.config ?? (kind === 'custom' ? makeTestCustomUpstreamConfig() : {}),
     state: {},
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     proxyFallbackList: [{ id: 'direct_fetch' }],
     modelPrefix: null,
@@ -403,7 +404,7 @@ export const withStubResponses = async <T>(
 
 export interface HttpRouteEntry {
   readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
+  readonly renderHostError: HostErrorRenderer;
 }
 
 export const mountHttpEntryApp = (

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createScopedResource } from '../../../src/core/runtime/host.ts';
 import {
   compile,
   compose,
@@ -138,7 +139,7 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
       name: 'throwing-stage',
       execute: async (req, scope) => {
         // 1. Unopened resource that panics when disposed.
-        scope.createResource({
+        createScopedResource(scope, {
           setup: () => ({
             open: () => {},
             dispose: async () => {
@@ -149,14 +150,14 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
         });
 
         // 2. Untransferred outer resource wrapping a moved inner resource.
-        const inner = scope.createResource({
+        const inner = createScopedResource(scope, {
           setup: () => ({
             open: () => 'x',
             dispose: () => { wrappedSourceCleaned = true; },
           }),
         });
-        scope.createResource({
-          move: [inner],
+        createScopedResource(scope, {
+          moveResources: [inner],
           setup: ({ scope: childScope }) => ({
             open: () => childScope.open(inner),
             dispose: () => {
@@ -325,7 +326,7 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
         response: { ok: required<boolean>() },
         execute: async (_req, scope) => {
           // Chained async resource disposal: outer dispose resolves -> child scope cleans up moved inner async dispose.
-          const inner = scope.createResource({
+          const inner = createScopedResource(scope, {
             setup: () => ({
               open: () => 'inner',
               dispose: async () => {
@@ -334,8 +335,8 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
               },
             }),
           });
-          const outer = scope.createResource({
-            move: [inner],
+          const outer = createScopedResource(scope, {
+            moveResources: [inner],
             setup: () => ({
               open: () => 'outer',
               dispose: async () => {

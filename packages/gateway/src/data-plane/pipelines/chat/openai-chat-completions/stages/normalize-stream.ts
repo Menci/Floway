@@ -1,10 +1,10 @@
 import { rewriteDeepSeekInboundDeltas } from '../lib/shape.ts';
 import { normalizeOpenAIChatUsageObject } from '../lib/usage.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
-  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import {
@@ -12,7 +12,6 @@ import {
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  hasFlag,
   operationOk,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -39,16 +38,16 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const flags = req.model.enabledFlags;
-    const isDeepSeek = hasFlag(flags, 'vendor-deepseek');
-    const declaredExclusive = hasFlag(flags, 'usage-exclusive-cached-tokens');
+    const isDeepSeek = req.model.options.vendorDialect === 'deepseek';
+    const declaredExclusive = req.model.options.usageCachedTokensAccounting === 'exclusive';
     const identity = `${req.upstream.id}/${req.model.id}`;
 
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const wrapped = transformStream(scope, body, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
+    const wrapped = createStream(scope, producer => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
+      const reader = producer.open(body);
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -82,7 +81,7 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
       } finally {
         reader.discard();
       }
-    })());
+    })(), { moveResources: [body] });
 
     return {
       ...res,

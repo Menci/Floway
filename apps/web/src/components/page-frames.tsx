@@ -11,12 +11,12 @@ import {
   UNSAFE_RouteContext,
 } from 'react-router';
 
-import { isPageChange } from '../lib/page-navigation';
-import { PAGE_LEAVE_ANIMATION } from '../winui/page-transition.css';
+import { isPageChange, readPageTransition, type PageTransitionKind } from '../lib/page-navigation';
+import { PAGE_LEAVE_ANIMATIONS } from '../winui/page-transition.css';
 
 // The outgoing page, kept on screen while it leaves. The browser's View
 // Transition API would snapshot it for us; this exists so the transition does
-// not depend on it.
+// not depend on its availability.
 //
 // `<Routes location>` cannot render the old location under framework mode:
 // `RouterProvider` passes `locationArg` as `undefined` and matching ignores it
@@ -61,17 +61,52 @@ function FrozenRoute({ contexts, children }: { contexts: RouterContexts; childre
   </UNSAFE_DataRouterContext.Provider>;
 }
 
+const FRAME_CLASSES: Record<PageTransitionKind, { enter: string; leave: string }> = {
+  entrance: { enter: 'floway-page-entering', leave: 'floway-page-leaving' },
+  'slide-forward': { enter: 'floway-page-slide-forward-entering', leave: 'floway-page-slide-forward-leaving' },
+  'slide-back': { enter: 'floway-page-slide-back-entering', leave: 'floway-page-slide-back-leaving' },
+};
+
+export const pageFrameTransitionClass = (frame: Pick<PageFrame, 'id' | 'leaving' | 'transition'>): string => {
+  if (frame.leaving) return FRAME_CLASSES[frame.transition].leave;
+  if (frame.id > 0) return FRAME_CLASSES[frame.transition].enter;
+  return '';
+};
+
 export interface PageFrame {
   /** Stable across a URL rewrite, new on a page change. */
   id: number;
   node: ReactNode;
   leaving: boolean;
+  transition: PageTransitionKind;
   /**
    * Belongs on the element that carries the transition classes: the leaving
    * frame is dropped when its own leave animation ends, so its lifetime is the
    * animation's rather than a second statement of the animation's length.
    */
   onAnimationEnd: AnimationEventHandler<HTMLElement>;
+}
+
+export interface PageFramesOptions {
+  /**
+   * Optional hierarchical section root (e.g. `/dashboard/services/api-keys`).
+   * Passed as `fromSubpageRoot` / `toSubpageRoot` into `resolveTransition` so
+   * parent-child navigations inside one hierarchy can pick a horizontal Slide
+   * while cross-section navigations stay on Entrance.
+   */
+  subpageRoot?: string | null | undefined;
+  /**
+   * Optional classifier that picks the WinUI transition kind between two
+   * locations inside the frame host.
+   */
+  resolveTransition?: ((info: {
+    fromPathname: string;
+    toPathname: string;
+    fromSubpageRoot: string | null;
+    toSubpageRoot: string | null;
+    navigationType: NavigationType;
+    state: unknown;
+  }) => PageTransitionKind) | undefined;
 }
 
 /**
@@ -88,12 +123,34 @@ export interface PageFrame {
  * page would snap back to its initial state, lose its scroll position and re-run
  * its effects, and only then fade.
  */
-export const usePageFrames = (outlet: ReactNode): PageFrame[] => {
+export const usePageFrames = (outlet: ReactNode, options?: PageFramesOptions): PageFrame[] => {
   const location = useLocation();
   const navigationType = useNavigationType();
   const contexts = useRouterContexts();
-  const [current, setCurrent] = useState({ id: 0, key: location.key, node: outlet, contexts });
-  const [leaving, setLeaving] = useState<{ id: number; node: ReactNode; contexts: RouterContexts } | null>(null);
+  const subpageRoot = options?.subpageRoot ?? null;
+  const [current, setCurrent] = useState<{
+    id: number;
+    key: string;
+    pathname: string;
+    subpageRoot: string | null;
+    node: ReactNode;
+    contexts: RouterContexts;
+    transition: PageTransitionKind;
+  }>({
+    id: 0,
+    key: location.key,
+    pathname: location.pathname,
+    subpageRoot,
+    node: outlet,
+    contexts,
+    transition: 'entrance',
+  });
+  const [leaving, setLeaving] = useState<{
+    id: number;
+    node: ReactNode;
+    contexts: RouterContexts;
+    transition: PageTransitionKind;
+  } | null>(null);
 
   if (current.key !== location.key) {
     // Derived from the location during render rather than in an effect: an
@@ -104,9 +161,31 @@ export const usePageFrames = (outlet: ReactNode): PageFrame[] => {
     // so the mark alone no longer separates arriving at a page from restating
     // its URL; what separates them is that a rewrite replaces the entry it is
     // already on, while entering and going back push and pop.
-    const pageChange = navigationType !== NavigationType.Replace && isPageChange(location.state);
-    setLeaving(pageChange ? { id: current.id, node: current.node, contexts: current.contexts } : null);
-    setCurrent({ id: pageChange ? current.id + 1 : current.id, key: location.key, node: outlet, contexts });
+    const samePathname = current.pathname === location.pathname;
+    const sameSubpageTree = subpageRoot !== null && current.subpageRoot === subpageRoot;
+    const pageChange = navigationType !== NavigationType.Replace
+      && (isPageChange(location.state) || (sameSubpageTree && !samePathname));
+    const transition: PageTransitionKind = pageChange
+      ? (options?.resolveTransition?.({
+          fromPathname: current.pathname,
+          toPathname: location.pathname,
+          fromSubpageRoot: current.subpageRoot,
+          toSubpageRoot: subpageRoot,
+          navigationType,
+          state: location.state,
+        }) ?? readPageTransition(location.state) ?? 'entrance')
+      : current.transition;
+
+    setLeaving(pageChange ? { id: current.id, node: current.node, contexts: current.contexts, transition } : null);
+    setCurrent({
+      id: pageChange ? current.id + 1 : current.id,
+      key: location.key,
+      pathname: location.pathname,
+      subpageRoot,
+      node: outlet,
+      contexts,
+      transition,
+    });
   }
 
   // The frame is dropped by the animation that fades it, not by a timer of the
@@ -116,11 +195,25 @@ export const usePageFrames = (outlet: ReactNode): PageFrame[] => {
   // page inside the frame animates too, so only this element's own leave
   // animation counts.
   const onAnimationEnd: AnimationEventHandler<HTMLElement> = event => {
-    if (event.target !== event.currentTarget || event.animationName !== PAGE_LEAVE_ANIMATION) return;
+    if (event.target !== event.currentTarget || !PAGE_LEAVE_ANIMATIONS.has(event.animationName)) return;
     setLeaving(null);
   };
 
-  const frames: PageFrame[] = [{ id: current.id, node: <FrozenRoute contexts={contexts}>{outlet}</FrozenRoute>, leaving: false, onAnimationEnd }];
-  if (leaving) frames.unshift({ id: leaving.id, node: <FrozenRoute contexts={leaving.contexts}>{leaving.node}</FrozenRoute>, leaving: true, onAnimationEnd });
+  const frames: PageFrame[] = [{
+    id: current.id,
+    node: <FrozenRoute contexts={contexts}>{outlet}</FrozenRoute>,
+    leaving: false,
+    transition: current.transition,
+    onAnimationEnd,
+  }];
+  if (leaving) {
+    frames.unshift({
+      id: leaving.id,
+      node: <FrozenRoute contexts={leaving.contexts}>{leaving.node}</FrozenRoute>,
+      leaving: true,
+      transition: leaving.transition,
+      onAnimationEnd,
+    });
+  }
   return frames;
 };

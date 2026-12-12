@@ -7,6 +7,7 @@ const key = (id: string): ApiKey => ({
   id,
   name: id,
   key: id,
+  enabled: true,
   created_at: '',
   last_used_at: null,
   upstream_ids: null,

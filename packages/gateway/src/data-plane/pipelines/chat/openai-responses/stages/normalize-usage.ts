@@ -1,14 +1,13 @@
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../lib/usage.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
-  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
-  hasFlag,
   operationOk,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -32,12 +31,13 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const declaredExclusive = hasFlag(req.model, 'usage-exclusive-cached-tokens');
+    const declaredExclusive = req.model.options.usageCachedTokensAccounting === 'exclusive';
     const identity = `${req.upstream.id}/${req.model.id}`;
     const { head, body: stream } = res.response.value;
 
-    const wrappedStream = transformStream(scope, stream, reader =>
+    const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+        const reader = producer.open(stream);
         try {
           for await (const item of reader) {
             if (!item.ok) {
@@ -54,7 +54,7 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
         } finally {
           reader.discard();
         }
-      })());
+      })(), { moveResources: [stream] });
 
     return {
       ...res,

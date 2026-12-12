@@ -1,10 +1,7 @@
-import { panicHttpStatus, protocolError } from './errors.ts';
+import { panicHttpStatus, protocolError, type HostErrorRenderer } from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../shared/internal-error.ts';
-import type {
-  GatewayServices,
-  InboundHttpResponse,
-} from '../space.ts';
+import type { GatewayServices } from '../space.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
   eventFrame,
@@ -27,8 +24,17 @@ export const openaiInternalErrorPayload = (error: unknown): OpenAIErrorBodyEx =>
   };
 };
 
-export const openaiPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(panicHttpStatus(error), openaiInternalErrorPayload(error));
+export const renderOpenAIHostError: HostErrorRenderer = error => {
+  switch (error.kind) {
+  case 'panic':
+    return jsonErrorHttpResponse(panicHttpStatus(error.error), openaiInternalErrorPayload(error.error));
+  case 'authorization_failed':
+    return jsonErrorHttpResponse(
+      error.failure.status,
+      openaiErrorBody(error.failure.message, 'authentication_error', { code: error.failure.reason }),
+    );
+  }
+};
 
 export const localApiError = (
   status: number,

@@ -50,7 +50,7 @@ const copilotRepo = (snapshot = copilotSnapshot()) => stubUpstreamRuntimeRepo({
       createdAt: '2026-03-15T00:00:00.000Z',
       updatedAt: '2026-03-15T00:00:00.000Z',
       state: null,
-      flagOverrides: {},
+      optionOverrides: {},
       disabledPublicModelIds: [],
       proxyFallbackList: [],
       modelPrefix: null,
@@ -71,7 +71,7 @@ const tokenResponse = () => jsonResponse({
 
 const sseEvent = (data: unknown): string => `event: ${(data as { type: string }).type}\ndata: ${JSON.stringify(data)}\n\n`;
 
-test('openaiResponses fuses whitespace-overflow guard and Item-ID Membrane (including refusal events) in one transformStream', async () => {
+test('openaiResponses applies whitespace-overflow guard and Item-ID Membrane (including refusal events) across response streams', async () => {
   clearInProcessCopilotTokenCache();
   const snapshot = copilotSnapshot();
   const repo = copilotRepo(snapshot);

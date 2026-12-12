@@ -3,10 +3,10 @@ import {
   promoteAnthropicThinkingDisplay,
 } from '../lib/payload.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
-  transformStream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
@@ -47,7 +47,8 @@ export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
     if (!shouldExposeOmitted || !res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const filtered = transformStream(scope, body, reader => (async function* () {
+    const filtered = createStream(scope, producer => (async function* () {
+      const reader = producer.open(body);
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -61,7 +62,7 @@ export const copilotAnthropicMessagesNormalizeThinkingStage = defineStep({
       } finally {
         reader.discard();
       }
-    })());
+    })(), { moveResources: [body] });
 
     return {
       ...res,

@@ -27,7 +27,7 @@ import { type FullSerializedUpstreamRecord, upstreamRecordToFullJson } from '../
 import type { UpstreamRecord } from '@floway-dev/upstream';
 
 interface ExportPayload {
-  version: 28;
+  version: 29;
   exportedAt: string;
   data: {
     users: User[];
@@ -47,7 +47,7 @@ interface ExportPayload {
   };
 }
 
-const EXPORT_VERSION = 28;
+const EXPORT_VERSION = 29;
 
 const validateApiKeyIdentities = (records: readonly ApiKey[], existing: readonly ApiKey[], mode: 'merge' | 'replace'): string | null => {
   const ids = new Map<string, number>();

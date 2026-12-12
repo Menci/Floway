@@ -11,10 +11,6 @@ export { carryResources, isResource } from './core/resource.ts';
 export type {
   CarriedResources,
   Resource,
-  ResourceControl,
-  ResourceInit,
-  ResourceSetupContext,
-  ResourceSetupResult,
 } from './core/resource.ts';
 export type {
   BackgroundErrorSource,
@@ -54,5 +50,5 @@ export { err, isResult, ok } from './result.ts';
 export type { Err, Ok, Result } from './result.ts';
 export { isSecret, secret, unwrapSecret } from './secret.ts';
 export type { Secret } from './secret.ts';
-export { createStream, isStream, transformStream } from './stream.ts';
-export type { Stream, StreamReader } from './stream.ts';
+export { createStream, isStream } from './stream.ts';
+export type { CreateStreamOptions, Stream, StreamReader } from './stream.ts';

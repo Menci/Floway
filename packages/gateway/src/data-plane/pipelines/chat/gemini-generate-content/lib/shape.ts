@@ -4,7 +4,7 @@ import type {
   GeminiGenerateContentPayloadEx,
   GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
-import { hasFlag, type FlagId } from '@floway-dev/upstream';
+import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 export const geminiGenerateContentGenerateTargetPicker = chatTargetPicker([
   'geminiGenerateContent',
@@ -140,9 +140,9 @@ export const shapeGeminiTranslatedPayload = (
 // https://ai.google.dev/api/generate-content#ThinkingConfig
 export const disableGeminiGenerateContentReasoningOnForcedToolChoice = (
   payload: GeminiGenerateContentPayloadEx,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): GeminiGenerateContentPayloadEx => {
-  if (!hasFlag(flags, 'disable-reasoning-on-forced-tool-choice')) return payload;
+  if (!options.disableReasoningOnForcedToolChoice) return payload;
   if (payload.toolConfig?.functionCallingConfig?.mode !== 'ANY') return payload;
   return {
     ...payload,
@@ -155,9 +155,9 @@ export const disableGeminiGenerateContentReasoningOnForcedToolChoice = (
 
 export const normalizeGeminiGenerateContentEmptyToolsToolChoice = (
   payload: GeminiGenerateContentPayloadEx,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): GeminiGenerateContentPayloadEx => {
-  if (!hasFlag(flags, 'empty-tools-tool-choice-none')) return payload;
+  if (!options.emptyToolsToolChoiceNone) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
   return {
     ...payload,

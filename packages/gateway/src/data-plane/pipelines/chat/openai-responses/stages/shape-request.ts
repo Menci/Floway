@@ -29,22 +29,22 @@ export const shapeOpenAIResponsesRequestStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const flags = req.model.enabledFlags;
+    const options = req.model.options;
     const normalizedInput = normalizeAssistantInputText(req.payload.input);
     let payload = normalizedInput === req.payload.input
       ? req.payload
       : { ...req.payload, input: normalizedInput };
-    payload = disableOpenAIResponsesReasoningOnForcedToolChoice(payload, flags);
-    payload = normalizeOpenAIResponsesEmptyToolsToolChoice(payload, flags);
-    payload = stripOpenAIResponsesPromptCacheKey(payload, flags);
+    payload = disableOpenAIResponsesReasoningOnForcedToolChoice(payload, options);
+    payload = normalizeOpenAIResponsesEmptyToolsToolChoice(payload, options);
+    payload = stripOpenAIResponsesPromptCacheKey(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToOpenAIResponses(payload, req.candidate.rules);
     }
-    payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, flags);
-    payload = applyOpenAIResponsesRoleCompatibility(payload, flags);
-    payload = normalizeOpenAIResponsesVendorDeepSeek(payload, flags);
-    payload = normalizeOpenAIResponsesVendorQwen(payload, flags);
-    payload = forceOpenAIResponsesStoreFalse(payload, flags);
+    payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, options);
+    payload = applyOpenAIResponsesRoleCompatibility(payload, options);
+    payload = normalizeOpenAIResponsesVendorDeepSeek(payload, options);
+    payload = normalizeOpenAIResponsesVendorQwen(payload, options);
+    payload = forceOpenAIResponsesStoreFalse(payload, options);
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

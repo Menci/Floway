@@ -24,7 +24,7 @@ const baseRecord: UpstreamRecord = {
     ingressHeadersRules: [],
   },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

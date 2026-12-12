@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createScopedResource } from '../../src/core/runtime/host.ts';
 import {
   carryResources,
   compile,
@@ -29,7 +30,7 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       request: { mode: required<ResourceMode>() },
       response: { value: required<number>() },
       execute: async (req, scope) => {
-        const res = scope.createResource({
+        const res = createScopedResource(scope, {
           setup: ({ control }) => ({
             open: discard => ({
               complete: () => {
@@ -156,8 +157,8 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       },
       execute: async (req, scope) => {
         const round1 = await scope.next(req);
-        const combined = scope.createResource<Puller>({
-          move: [round1.handle],
+        const combined = createScopedResource<Puller, typeof scope>(scope, {
+          moveResources: [round1.handle],
           setup: ({ scope: child, control }) => {
             const inner = child.open(round1.handle);
             return {
@@ -194,7 +195,7 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       request: { round: required<number>() },
       response: { handle: required<Resource<Puller>>() },
       execute: async (req, scope) => ({
-        handle: scope.createResource<Puller>({
+        handle: createScopedResource<Puller, typeof scope>(scope, {
           setup: ({ control }) => ({
             open: () => ({
               pullAll: async () => {
@@ -246,13 +247,13 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
         response: { ok: required<boolean>() },
         execute: async (_req, scope) => {
           expect(() => carryResources({}, {} as unknown as Resource<unknown>)).toThrow(/Invalid Resource/);
-          const r = scope.createResource({
+          const r = createScopedResource(scope, {
             setup: () => ({ open: () => 1, dispose: () => {} }),
           });
           scope.open(r);
           try {
-            expect(() => scope.createResource({
-              move: [r],
+            expect(() => createScopedResource(scope, {
+              moveResources: [r],
               setup: () => ({ open: () => 2, dispose: () => {} }),
             })).toThrow(/unopened custody/);
           } finally {
@@ -266,5 +267,154 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
     expect(await cInvalid).toEqual({ ok: true });
     host.cancel(cInvalid);
     host.close();
+  });
+
+  it('moves active child calls atomically via moveCalls and rejects invalid, duplicate, or opened-resource calls', async () => {
+    const space = defineSpace<
+      { mode: 'pending' | 'fulfilled' | 'opened-reject' | 'duplicate-reject' | 'invalid-reject' },
+      { result: Resource<() => Promise<string>> }
+    >();
+
+    let releasePending!: () => void;
+    const pendingGate = new Promise<void>(resolve => { releasePending = resolve; });
+    const innerDisposed: string[] = [];
+
+    const childSpace = defineSpace<
+      { kind: 'pending' | 'fast' },
+      { handle: Resource<string> }
+    >();
+    const childCompiled = compile(compose({
+      name: 'moved-call-child',
+      spaces: [childSpace],
+      request: { kind: required },
+      response: { handle: required },
+      stages: [defineTerminal({
+        name: 'moved-call-child-end',
+        request: { kind: required<'pending' | 'fast'>() },
+        response: { handle: required<Resource<string>>() },
+        execute: async (req, scope) => {
+          if (req.kind === 'pending') await pendingGate;
+          return {
+            handle: createScopedResource(scope, {
+              setup: ({ control }) => ({
+                open: () => {
+                  control.finish();
+                  return `child:${req.kind}`;
+                },
+                dispose: () => { innerDisposed.push(req.kind); },
+              }),
+            }),
+          };
+        },
+      })],
+    }));
+
+    const driver = defineTerminal({
+      name: 'move-calls-driver',
+      request: { mode: required<'pending' | 'fulfilled' | 'opened-reject' | 'duplicate-reject' | 'invalid-reject'>() },
+      response: { result: required<Resource<() => Promise<string>>>() },
+      execute: async (req, scope) => {
+        if (req.mode === 'invalid-reject') {
+          expect(() => createScopedResource(scope, {
+            moveCalls: [Promise.resolve('not-a-call')],
+            setup: () => ({ open: () => async () => 'x', dispose: () => {} }),
+          })).toThrow();
+          return {
+            result: createScopedResource(scope, {
+              setup: ({ control }) => ({ open: () => async () => { control.finish(); return 'rejected-invalid'; }, dispose: () => {} }),
+            }),
+          };
+        }
+
+        const sub = scope.run(childCompiled, { kind: req.mode === 'pending' ? 'pending' : 'fast' }, {});
+
+        if (req.mode === 'duplicate-reject') {
+          expect(() => createScopedResource(scope, {
+            moveCalls: [sub, sub],
+            setup: () => ({ open: () => async () => 'x', dispose: () => {} }),
+          })).toThrow();
+          scope.cancel(sub);
+          return {
+            result: createScopedResource(scope, {
+              setup: ({ control }) => ({ open: () => async () => { control.finish(); return 'rejected-dup'; }, dispose: () => {} }),
+            }),
+          };
+        }
+
+        if (req.mode === 'opened-reject') {
+          const res = await sub;
+          scope.open(res.handle);
+          expect(() => createScopedResource(scope, {
+            moveCalls: [sub],
+            setup: () => ({ open: () => async () => 'x', dispose: () => {} }),
+          })).toThrow();
+          scope.cancel(sub);
+          return {
+            result: createScopedResource(scope, {
+              setup: ({ control }) => ({ open: () => async () => { control.finish(); return 'rejected-opened'; }, dispose: () => {} }),
+            }),
+          };
+        }
+
+        if (req.mode === 'fulfilled') {
+          await sub;
+        }
+
+        const wrapped = createScopedResource(scope, {
+          moveCalls: [sub],
+          setup: ({ scope: child, control }) => ({
+            open: () => async () => {
+              try {
+                const settled = await sub;
+                const val = child.open(settled.handle);
+                child.cancel(sub);
+                control.finish();
+                return val;
+              } catch (error) {
+                control.fail();
+                throw error;
+              }
+            },
+            dispose: () => {},
+          }),
+        });
+        return { result: wrapped };
+      },
+    });
+
+    const compiled = compile(compose({
+      name: 'move-calls-suite',
+      spaces: [space],
+      request: { mode: required },
+      response: { result: required },
+      stages: [driver],
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+
+    const cPending = host.run(compiled, { mode: 'pending' }, {});
+    const resPending = await cPending;
+    const readPending = host.open(resPending.result)();
+    releasePending();
+    expect(await readPending).toBe('child:pending');
+    host.cancel(cPending);
+
+    for (const [mode, expected] of [
+      ['fulfilled', 'child:fast'],
+      ['invalid-reject', 'rejected-invalid'],
+      ['duplicate-reject', 'rejected-dup'],
+      ['opened-reject', 'rejected-opened'],
+    ] as const) {
+      const c = host.run(compiled, { mode }, {});
+      const r = await c;
+      expect(await host.open(r.result)()).toBe(expected);
+      host.cancel(c);
+    }
+
+    host.close();
+    // Only `duplicate-reject` leaves its child resource unopened when
+    // `scope.cancel(sub)` runs; `pending`, `fulfilled`, and `opened-reject`
+    // all open and finish theirs without disposal.
+    expect(innerDisposed).toEqual(['fast']);
   });
 });

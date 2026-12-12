@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { freezeValue } from '../../../src/core/runtime/assertions.ts';
+import { createScopedResource } from '../../../src/core/runtime/host.ts';
 import {
   carryResources,
   compile,
@@ -124,7 +125,7 @@ describe('Floway pipeline core primitives, logging, and assertions mode', () => 
         name: 'ctor-driver',
         response: { tag: required<string>() },
         execute: async (_req, scope) => {
-          const r = scope.createResource({
+          const r = createScopedResource(scope, {
             setup: () => ({
               open: () => 7,
               dispose: async () => {
@@ -203,7 +204,7 @@ describe('Floway pipeline core primitives, logging, and assertions mode', () => 
         request: { mode: required<'undeclared' | 'phantom'>() },
         response: { box: required<{ hidden?: Resource<number> }>() },
         execute: async (req, scope) => {
-          const r = scope.createResource({
+          const r = createScopedResource(scope, {
             setup: () => ({ open: () => 1, dispose: () => {} }),
           });
           if (req.mode === 'undeclared') {
@@ -257,7 +258,7 @@ describe('Floway pipeline core primitives, logging, and assertions mode', () => 
         name: 'collection-smuggle-probe',
         response: { ok: required<boolean>() },
         execute: async (_req, scope) => {
-          const r = scope.createResource({
+          const r = createScopedResource(scope, {
             setup: () => ({ open: () => 1, dispose: () => {} }),
           });
           try {
@@ -312,7 +313,7 @@ describe('Floway pipeline core primitives, logging, and assertions mode', () => 
         request: { n: required<number>() },
         response: { out: required<number>() },
         execute: async (req, scope) => {
-          const r = scope.createResource({
+          const r = createScopedResource(scope, {
             setup: ({ scope: childScope, control }) => ({
               open: () => {
                 childScope.log.debug('resource opened');

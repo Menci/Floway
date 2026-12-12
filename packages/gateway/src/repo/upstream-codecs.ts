@@ -1,6 +1,6 @@
 import { parseStoredJson } from './stored-json.ts';
 import { canonicalizeStoredJson } from './upstream-json.ts';
-import type { UpstreamModel, ProxyFallbackEntry, UpstreamModelConfig } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry, UpstreamModel, UpstreamModelConfig, UpstreamOptionOverrides } from '@floway-dev/upstream';
 
 export const decodeUpstreamConfig = (raw: string, id: string): unknown =>
   parseStoredJson<unknown>(raw, `Malformed upstream config JSON for ${id}`);
@@ -12,10 +12,7 @@ export const decodeUpstreamModel = (raw: string, upstreamId: string): UpstreamMo
   parseStoredJson<UpstreamModel>(raw, `Malformed upstream model JSON for ${upstreamId}`);
 
 export const encodeUpstreamModel = (model: UpstreamModel): string =>
-  JSON.stringify(canonicalizeStoredJson({
-    ...model,
-    enabledFlags: [...new Set(model.enabledFlags)].toSorted(),
-  }));
+  JSON.stringify(canonicalizeStoredJson(model));
 
 export const decodeUpstreamManualModel = (raw: string, upstreamId: string): UpstreamModelConfig =>
   parseStoredJson<UpstreamModelConfig>(raw, `Malformed upstream manual model JSON for ${upstreamId}`);
@@ -23,8 +20,8 @@ export const decodeUpstreamManualModel = (raw: string, upstreamId: string): Upst
 export const encodeUpstreamManualModel = (model: UpstreamModelConfig): string =>
   JSON.stringify(canonicalizeStoredJson(model));
 
-export const decodeUpstreamFlagOverrides = (raw: string, id: string): Record<string, boolean> =>
-  parseStoredJson<Record<string, boolean>>(raw, `Malformed upstream flag_overrides JSON for ${id}`);
+export const decodeUpstreamOptionOverrides = (raw: string, id: string): UpstreamOptionOverrides =>
+  parseStoredJson<UpstreamOptionOverrides>(raw, `Malformed upstream option_overrides JSON for ${id}`);
 
 export const decodeDisabledPublicModelIds = (raw: string, id: string): string[] =>
   parseStoredJson<string[]>(raw, `Malformed upstream disabled_public_model_ids JSON for ${id}`);

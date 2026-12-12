@@ -6,10 +6,9 @@ import type { ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential, ClaudeCod
 import { directFetcher } from '@floway-dev/http';
 import type { HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import { readJsonRequest, runPipeline, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { readJsonRequest, runPipeline, STUB_UPSTREAM_OPTIONS, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  type FlagId,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -25,7 +24,7 @@ type WireAnthropicMessagesPayload = AnthropicMessagesPayload & {
 const API_MODELS: ClaudeCodeApiModel[] = [
   { id: 'claude-sonnet-4-5-20250929', display_name: 'Claude Sonnet 4.5', max_input_tokens: 1_000_000 },
 ];
-const sonnetUpstreamModel = buildClaudeCodeCatalog(API_MODELS, [] as readonly FlagId[])
+const sonnetUpstreamModel = buildClaudeCodeCatalog(API_MODELS, STUB_UPSTREAM_OPTIONS)
   .find(m => m.id === 'claude-sonnet-4-5')!;
 
 const activeAccount: ClaudeCodeAccountCredential = {
@@ -54,7 +53,7 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
   updatedAt: '2026-01-01T00:00:00.000Z',
   config: { accounts: [{ email: 'a@b.com', accountUuid: 'acc-1', organizationUuid: null, subscriptionType: 'max', rateLimitTier: 'default_claude_max_5x' }] },
   state,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -119,7 +118,7 @@ const runMessages = async (args: {
 };
 
 describe('claudeCodeUpstreamRegistration', () => {
-  test('getModels fetches /v1/models and emits readonly FlagId[] enabledFlags', async () => {
+  test('getModels fetches /v1/models and emits resolved UpstreamOptionValues', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
       data: API_MODELS,
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
@@ -131,7 +130,7 @@ describe('claudeCodeUpstreamRegistration', () => {
     expect(models).toHaveLength(1);
     expect(models[0]!.id).toBe('claude-sonnet-4-5');
     expect(models[0]!.upstreamModelId).toBe('claude-sonnet-4-5-20250929');
-    expect(Array.isArray(models[0]!.enabledFlags)).toBe(true);
+    expect(models[0]!.options.anthropicMessagesStripBillingAttribution).toBe(false);
   });
 
   test('unshaped request runs the re-mimicry path (3-block system, pinned UA, metadata.user_id)', async () => {

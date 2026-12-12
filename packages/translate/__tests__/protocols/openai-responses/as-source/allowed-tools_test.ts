@@ -39,9 +39,18 @@ for (const target of ['chat', 'messages'] as const) {
     const result = await build(payload);
     const baseline = await build({ ...payload, tool_choice: 'auto' });
     assertEquals(result.target.tools, baseline.target.tools);
-    const wire = JSON.parse(JSON.stringify(result.target)) as { tools: Array<{ name?: string; function?: { name: string } }>; tool_choice: unknown };
-    assertEquals(wire.tools.map(tool => tool.function?.name ?? tool.name), ['read', 'charge', 'edit']);
-    assertEquals(wire.tool_choice, { type: 'allowed_tools', allowed_tools: { mode: 'required', tools: [{ type: 'function', function: { name: 'edit' } }, { type: 'function', function: { name: 'read' } }] } });
+    const wire = JSON.parse(JSON.stringify(result.target)) as {
+      tools: Array<{ name?: string; function?: { name: string }; custom?: { name: string } }>;
+      tool_choice: unknown;
+    };
+    assertEquals(wire.tools.map(tool => tool.function?.name ?? tool.custom?.name ?? tool.name), ['read', 'charge', 'edit']);
+    assertEquals(wire.tool_choice, {
+      type: 'allowed_tools',
+      allowed_tools: {
+        mode: 'required',
+        tools: [{ type: 'custom', custom: { name: 'edit' } }, { type: 'function', function: { name: 'read' } }],
+      },
+    });
 
     assertEquals(payload, original);
   });

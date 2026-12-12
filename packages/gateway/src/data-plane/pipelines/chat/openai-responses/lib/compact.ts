@@ -1,8 +1,3 @@
-import { openaiResponsesInputError } from './encode-http.ts';
-import {
-  lowerAgentMessageContent,
-  lowerStandaloneToolOutputContent,
-} from './items.ts';
 import { completeUsage } from './response-resource.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
@@ -22,9 +17,9 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
+  createOpenAIResponsesEventAccumulator,
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesCompactionItem,
-  OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
   openaiResponsesResultToEvents,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
@@ -38,9 +33,7 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  hasFlag,
   UpstreamContractError,
-  type FlagId,
   type HttpResponseHead,
   type OperationError,
   type OperationStreamError,
@@ -188,9 +181,6 @@ export const completeOpenAIResponsesCompaction = (
   usage: completeUsage(upstream.usage ?? missingCompactionUsage()),
 });
 
-const streamErrorMessage = (error: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>): string =>
-  'message' in error ? error.message : error.error.message;
-
 // Drains a Stream to native `{ done: true }` so target metering and
 // performance settle cleanly before returning the collected OpenAI Responses result.
 export const collectOpenAIResponsesStreamToResult = async (
@@ -198,11 +188,7 @@ export const collectOpenAIResponsesStreamToResult = async (
   stream: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
 ): Promise<OpenAIResponsesResultEx> => {
   const reader = scope.open(stream);
-  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
-  let terminalEvent: Extract<
-    OpenAIResponsesStreamEventEx,
-    { type: 'response.completed' | 'response.incomplete' | 'response.failed' }
-  > | undefined;
+  const accumulator = createOpenAIResponsesEventAccumulator();
   let streamErr: OperationStreamError | undefined;
 
   try {
@@ -211,17 +197,7 @@ export const collectOpenAIResponsesStreamToResult = async (
         streamErr = item.error;
         break;
       }
-      const event = item.value;
-      if (event.type === 'error') {
-        errorEvent = event;
-      } else if (
-        terminalEvent === undefined
-        && (event.type === 'response.completed'
-          || event.type === 'response.incomplete'
-          || event.type === 'response.failed')
-      ) {
-        terminalEvent = event;
-      }
+      accumulator.accept(item.value);
     }
   } finally {
     reader.discard();
@@ -230,16 +206,7 @@ export const collectOpenAIResponsesStreamToResult = async (
   if (streamErr !== undefined) {
     throw operationStreamErrorToError(streamErr);
   }
-  if (terminalEvent !== undefined) {
-    if (terminalEvent.type === 'response.failed' && errorEvent !== undefined) {
-      throw new Error(streamErrorMessage(errorEvent), { cause: errorEvent });
-    }
-    return terminalEvent.response;
-  }
-  if (errorEvent !== undefined) {
-    throw new Error(streamErrorMessage(errorEvent), { cause: errorEvent });
-  }
-  throw new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
+  return accumulator.result();
 };
 
 const collectSummaryTurnFromStream = async (
@@ -477,53 +444,4 @@ export const runDecryptCompactionOutput = async <
     },
     ...(lastTranslation === undefined ? {} : { upstreamTranslation: lastTranslation }),
   };
-};
-
-export const lowerCompactInputShims = (
-  payload: CanonicalOpenAIResponsesPayload,
-  model: { readonly enabledFlags: readonly FlagId[] },
-): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> } => {
-  let input = payload.input;
-
-  if (
-    hasFlag(model, 'openai-responses-agent-message-shim')
-    && input.some(item => item.type === 'agent_message')
-  ) {
-    const lowered: CanonicalOpenAIResponsesInputItem[] = [];
-    for (const item of input) {
-      if (item.type !== 'agent_message') {
-        lowered.push(item);
-        continue;
-      }
-      const result = lowerAgentMessageContent(item);
-      if (!result.ok) {
-        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
-      }
-      lowered.push({ type: 'message', role: 'user', content: result.content });
-    }
-    input = lowered;
-  }
-
-  if (
-    hasFlag(model, 'openai-responses-standalone-tool-output-shim')
-    && input.some(item => item.type === 'function_call_output' && item.call_id == null)
-  ) {
-    const lowered: CanonicalOpenAIResponsesInputItem[] = [];
-    for (const [index, item] of input.entries()) {
-      if (item.type !== 'function_call_output' || item.call_id != null) {
-        lowered.push(item);
-        continue;
-      }
-      const result = lowerStandaloneToolOutputContent(item, index);
-      if (!result.ok) {
-        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
-      }
-      lowered.push({ type: 'message', role: 'user', content: result.content });
-    }
-    input = lowered;
-  }
-
-  const nextPayload = input === payload.input ? payload : { ...payload, input };
-  const expanded = expandShimCompactionItems(nextPayload);
-  return { ok: true, payload: expanded };
 };

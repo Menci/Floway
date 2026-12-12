@@ -3,8 +3,14 @@
 // Never use `export *` here: new source exports would silently expand
 // the browser runtime API without an explicit review.
 
-export type * from './flags.ts';
-export { OPTIONAL_FLAG_IDS } from './flags.ts';
+export type * from './options.ts';
+export {
+  describeOptionValueError,
+  resolveUpstreamOptionsWithSource,
+  UPSTREAM_OPTION_GROUPS,
+  UPSTREAM_OPTION_IDS,
+  UPSTREAM_OPTION_SPECS,
+} from './options.ts';
 
 export { validateUpstreamPath } from './url.ts';
 

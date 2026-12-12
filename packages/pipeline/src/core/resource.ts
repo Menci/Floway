@@ -26,11 +26,6 @@ export interface ResourceSetupResult<T> {
   readonly dispose: () => void | Promise<void>;
 }
 
-export interface ResourceInit<T, ChildScope = unknown> {
-  readonly move?: readonly Resource<unknown>[];
-  readonly setup: (context: ResourceSetupContext<ChildScope>) => ResourceSetupResult<T>;
-}
-
 export type CarriedResources =
   | Resource<unknown>
   | readonly (Resource<unknown> | null | undefined)[]

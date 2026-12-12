@@ -24,11 +24,11 @@ import {
 } from '../ops.ts';
 import type { ProtocolOperationResult } from '../space.ts';
 import {
+  createStream,
   defineStep,
   err,
   getHeader,
   required,
-  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import { isEventStreamMediaType } from '@floway-dev/protocols/common';
@@ -126,7 +126,9 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
         // Prepare the stream decoder eagerly before creating the stream so the
         // streaming closure captures only scalar decoder options and releases `req`.
         const decodeFrames = streamDecoder({ req, head });
-        const stream = transformStream(scope, body.stream, (reader, producer) => (async function* () {
+        const sseStream = body.stream;
+        const stream = createStream(scope, producer => (async function* () {
+          const reader = producer.open(sseStream);
           try {
             for await (const item of decodeFrames(reader, producer.signal)) {
               yield item;
@@ -135,7 +137,7 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
           } finally {
             reader.discard();
           }
-        })());
+        })(), { moveResources: [sseStream] });
 
         return {
           ...rest,

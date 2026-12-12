@@ -1,4 +1,4 @@
-import { type FlagOverrides, validateFlagOverridesRecord } from './flags.ts';
+import { type UpstreamOptionOverrides, validateOptionOverridesRecord } from './options.ts';
 import { validateUpstreamPath } from './url.ts';
 import { BILLING_METRICS, canonicalizePricingSelector, DECISION_PROTOCOLS, kindForEndpoints, MODEL_KINDS, parseNonNegativeDecimalString, RERANK_PROTOCOLS, type BillingMetric, type ChatModelInfo, type DecisionProtocol, type DecisionTarget, type ModelEndpointKey, type ModelEndpoints, type ModelKind, type Modality, type ModelPricing, type OpaqueBlobCompatibilityScope, type PriceVector, type PricingSelector, type PublicModelLimits, type RerankProtocol, type RerankTarget, validateModelPricing } from '@floway-dev/protocols/common';
 
@@ -29,13 +29,13 @@ export interface UpstreamModelConfig {
   // Floway-internal (camelCase, not surfaced on PublicModel).
   upstreamModelId: string;
   publicModelId?: string;
-  // Layer 3 in resolveEffectiveFlags for a manual row: operator-declared
+  // Layer 3 in resolveEffectiveOptions for a manual row: operator-declared
   // per-model override, applied on top of the upstream default +
   // operator upstream override. Absent / `{}` = no per-model override
   // (pure inherit). The auto-row counterpart is
-  // `UpstreamModel.flagOverrides`, sourced from the upstream's per-model
+  // `UpstreamModel.optionOverrides`, sourced from the upstream's per-model
   // rule rather than an operator-authored config row.
-  flagOverrides?: FlagOverrides;
+  optionOverrides?: UpstreamOptionOverrides;
 }
 
 // The public catalog id a model is exposed under: an explicit override when set,
@@ -102,12 +102,12 @@ const limitsField = (value: unknown, label: string): PublicModelLimits | undefin
   };
 };
 
-const flagOverridesField = (value: unknown, label: string): FlagOverrides | undefined => {
+const optionOverridesField = (value: unknown, label: string): UpstreamOptionOverrides | undefined => {
   if (value === undefined) return undefined;
-  return validateFlagOverridesRecord(value, {
+  return validateOptionOverridesRecord(value, {
     notObject: `Malformed ${label}: must be an object`,
-    notBoolean: id => `Malformed ${label}.${id}: must be a boolean`,
-    unknownIds: ids => `Malformed ${label}: unknown flag ids: ${ids.join(', ')}`,
+    invalidValue: (id, reason) => `Malformed ${label}.${id}: ${reason}`,
+    unknownIds: ids => `Malformed ${label}: unknown option ids: ${ids.join(', ')}`,
   });
 };
 
@@ -327,7 +327,7 @@ const modelField = (value: unknown, label: string): UpstreamModelConfig => {
   const opaqueBlobCompatibilityScope = opaqueBlobCompatibilityScopeField(value.opaqueBlobCompatibilityScope, `${label}.opaqueBlobCompatibilityScope`);
   const upstreamModelId = nonEmptyStringField(value.upstreamModelId, `${label}.upstreamModelId`);
   const configuredPublicModelId = optionalStringField(value.publicModelId, `${label}.publicModelId`);
-  const flagOverrides = flagOverridesField(value.flagOverrides, `${label}.flagOverrides`);
+  const optionOverrides = optionOverridesField(value.optionOverrides, `${label}.optionOverrides`);
   return {
     kind,
     endpoints,
@@ -340,7 +340,7 @@ const modelField = (value: unknown, label: string): UpstreamModelConfig => {
     ...(opaqueBlobCompatibilityScope !== undefined ? { opaqueBlobCompatibilityScope } : {}),
     upstreamModelId,
     ...(configuredPublicModelId !== undefined ? { publicModelId: configuredPublicModelId } : {}),
-    ...(flagOverrides !== undefined ? { flagOverrides } : {}),
+    ...(optionOverrides !== undefined ? { optionOverrides } : {}),
   };
 };
 

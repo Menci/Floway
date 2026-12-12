@@ -32,7 +32,6 @@ import {
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
-  hasFlag,
   operationOk,
   OPERATION_RESPONSE,
   protocolOpSpaces,
@@ -107,7 +106,7 @@ describe('vertexUpstreamRegistration', () => {
   test('projects manual models and exposes plugin metadata without a scheduled task', async () => {
     const { record, runtimeRepo } = setup();
     expect(vertexUpstreamRegistration.kind).toBe('vertex');
-    expect(vertexUpstreamRegistration.defaultFlags['strip-billing-attribution']).toBe(true);
+    expect(vertexUpstreamRegistration.defaultOptions.anthropicMessagesStripBillingAttribution).toBe(true);
 
     const models = await vertexUpstreamRegistration.getModels(record, {
       fetcher: () => Promise.reject(new Error('no network')),
@@ -120,7 +119,7 @@ describe('vertexUpstreamRegistration', () => {
       ['anthropic/claude-haiku-4-5@20251001', 'anthropic/claude-haiku-4-5@20251001', ['anthropicMessages']],
       ['meta/llama-4-maverick-17b-128e-instruct-maas', 'meta/llama-4-maverick-17b-128e-instruct-maas', ['openaiChatCompletions']],
     ]);
-    expect(models.every(item => item.kind === 'chat' && hasFlag(item, 'strip-billing-attribution'))).toBe(true);
+    expect(models.every(item => item.kind === 'chat' && item.options.anthropicMessagesStripBillingAttribution)).toBe(true);
     expect(models.every(item => item.opaqueBlobCompatibilityScope.bindToUpstream === true)).toBe(true);
 
     expect(vertexUpstreamRegistration.runScheduledTask).toBeUndefined();

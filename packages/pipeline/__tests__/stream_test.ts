@@ -14,9 +14,8 @@ import {
   isStream,
   ok,
   required,
-  transformStream,
 } from '../src/index.ts';
-import type { BackgroundErrorSource, Result, Stream } from '../src/index.ts';
+import type { BackgroundErrorSource, Result, Stream, StreamReader } from '../src/index.ts';
 
 describe('Floway Stream and StreamReader semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
@@ -130,7 +129,8 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
       execute: async (req, scope) => {
         const round1 = await scope.next(req);
-        const folded = transformStream(scope, round1.stream, async function* (reader, producer) {
+        const folded = createStream(scope, async function* (producer) {
+          const reader = producer.open(round1.stream);
           let needRound2 = false;
           for await (const item of reader) {
             if (item.value === 'TOOL_CALL') {
@@ -153,7 +153,7 @@ describe('Floway Stream and StreamReader semantics', () => {
               }
             }
           }
-        });
+        }, { moveResources: [round1.stream] });
         return { ...round1, stream: folded };
       },
     });
@@ -297,7 +297,8 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
-        const encoded = transformStream(scope, res.stream, async function* (reader) {
+        const encoded = createStream(scope, async function* (producer) {
+          const reader = producer.open(res.stream);
           for await (const item of reader) {
             if (!item.ok) {
               yield ok(`ERR_BYTES:${item.error}`);
@@ -306,7 +307,7 @@ describe('Floway Stream and StreamReader semantics', () => {
             }
             yield ok(`DATA:${item.value}`);
           }
-        });
+        }, { moveResources: [res.stream] });
         return { ...res, stream: encoded };
       },
     });
@@ -319,7 +320,8 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
-        const guarded = transformStream(scope, res.stream, async function* (reader) {
+        const guarded = createStream(scope, async function* (producer) {
+          const reader = producer.open(res.stream);
           try {
             for await (const item of reader) {
               if (!item.ok) { yield item; return; }
@@ -334,7 +336,7 @@ describe('Floway Stream and StreamReader semantics', () => {
           } finally {
             trace.push('guard-finally');
           }
-        });
+        }, { moveResources: [res.stream] });
         return { ...res, stream: guarded };
       },
     });
@@ -575,8 +577,8 @@ describe('Floway Stream and StreamReader semantics', () => {
     hostTwo.close();
   });
 
-  it('panics on yielding after Err, enforces for-await early break cleanup vs holder-exit leak panic, and rejects transforming opened streams', async () => {
-    type InvariantMode = 'yield-after-err' | 'early-break-leak' | 'transfer-opened';
+  it('panics on yielding after Err and enforces for-await early break cleanup vs holder-exit leak panic', async () => {
+    type InvariantMode = 'yield-after-err' | 'early-break-leak';
     const space = defineSpace<{ mode: InvariantMode }, { ok: boolean; stream?: Stream<number, string> }>();
 
     const yieldAfterErrStage = defineTerminal({
@@ -595,36 +597,22 @@ describe('Floway Stream and StreamReader semantics', () => {
           return { ok: true };
         }
 
-        if (req.mode === 'early-break-leak') {
-          const s = createStream(scope, async function* () {
-            yield ok(1);
-            yield ok(2);
-          });
-          let finallyRan = false;
-          const reader = scope.open(s);
-          try {
-            for await (const item of reader) {
-              expect(item).toEqual(ok(1));
-              break; // iterator.return() must not throw here!
-            }
-          } finally {
-            finallyRan = true;
-          }
-          expect(finallyRan).toBe(true);
-          // Forgot reader.discard() -> unfulfilled custody must panic at holder exit!
-          return { ok: true };
-        }
-
-        // Attempt to transfer an already-opened stream into transformStream -> panics.
-        const s = createStream(scope, async function* () { yield ok(1); });
+        const s = createStream(scope, async function* () {
+          yield ok(1);
+          yield ok(2);
+        });
+        let finallyRan = false;
         const reader = scope.open(s);
         try {
-          transformStream(scope, s, async function* (inner) {
-            for await (const item of inner) yield item;
-          });
+          for await (const item of reader) {
+            expect(item).toEqual(ok(1));
+            break; // iterator.return() must not throw here!
+          }
         } finally {
-          reader.discard();
+          finallyRan = true;
         }
+        expect(finallyRan).toBe(true);
+        // Forgot reader.discard() -> unfulfilled custody must panic at holder exit!
         return { ok: true };
       },
     });
@@ -637,10 +625,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       stages: [yieldAfterErrStage],
     }));
 
-    const cases: Array<['yield-after-err' | 'early-break-leak' | 'transfer-opened', RegExp]> = [
+    const cases: Array<['yield-after-err' | 'early-break-leak', RegExp]> = [
       ['yield-after-err', /after terminal Err/],
       ['early-break-leak', /unfulfilled resource custody/],
-      ['transfer-opened', /unopened custody/],
     ];
 
     for (const [mode, pattern] of cases) {
@@ -745,7 +732,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     expect(leafFinallyRan).toBe(true);
   });
 
-  it('disposes unopened createStream and transformStream without invoking factories while cleaning up moved sources cleanly', async () => {
+  it('disposes unopened streams (including moved sources) without invoking factories while cleaning up custody cleanly', async () => {
     const space = defineSpace<Record<never, never>, { readonly ok: boolean }>();
 
     let rawFactoryCalls = 0;
@@ -777,26 +764,28 @@ describe('Floway Stream and StreamReader semantics', () => {
         const reader = scope.open(openedUnpulled);
         reader.discard();
 
-        // (b) scope.discard(unopenedTransformedStream) never calls transformStream or moved source factories
-        // and still cleans up every moved source with zero custody leaks.
+        // (b) Discarding an unopened stream with moved sources skips every factory
+        // and cleans up all moved custody.
         const source = createStream(scope, () => {
           sourceFactoryCalls += 1;
           return (async function* () {
             yield ok('source');
           })();
         });
-        const mid = transformStream(scope, source, r => {
+        const mid = createStream(scope, producer => {
           midTransformCalls += 1;
+          const r = producer.open(source);
           return (async function* () {
             for await (const item of r) yield item;
           })();
-        });
-        const outer = transformStream(scope, mid, r => {
+        }, { moveResources: [source] });
+        const outer = createStream(scope, producer => {
           outerTransformCalls += 1;
+          const r = producer.open(mid);
           return (async function* () {
             for await (const item of r) yield item;
           })();
-        });
+        }, { moveResources: [mid] });
         scope.discard(outer);
         expect(() => scope.open(source)).toThrow(/unopened custody/);
         expect(() => scope.discard(source)).toThrow(/active custody/);
@@ -871,25 +860,29 @@ describe('Floway Stream and StreamReader semantics', () => {
         name: 'ws-loop',
         request: { messages: required<Stream<string>>() },
         response: { messages: required<Stream<string>>() },
-        execute: async (req, scope) => ({
-          messages: transformStream(scope, req.messages, (reader, producer) => (async function* () {
-            try {
-              for await (const item of reader) {
-                const turnCall = producer.run(turnPipeline, { prompt: item.value }, {});
-                try {
-                  const turnRes = await turnCall;
-                  for await (const reply of producer.open(turnRes.reply)) {
-                    yield reply;
+        execute: async (req, scope) => {
+          const inboundMessages = req.messages;
+          return {
+            messages: createStream(scope, producer => (async function* () {
+              const reader = producer.open(inboundMessages);
+              try {
+                for await (const item of reader) {
+                  const turnCall = producer.run(turnPipeline, { prompt: item.value }, {});
+                  try {
+                    const turnRes = await turnCall;
+                    for await (const reply of producer.open(turnRes.reply)) {
+                      yield reply;
+                    }
+                  } finally {
+                    producer.cancel(turnCall);
                   }
-                } finally {
-                  producer.cancel(turnCall);
                 }
+              } finally {
+                reader.discard();
               }
-            } finally {
-              reader.discard();
-            }
-          })()),
-        }),
+            })(), { moveResources: [inboundMessages] }),
+          };
+        },
       })],
     }));
 
@@ -913,5 +906,153 @@ describe('Floway Stream and StreamReader semantics', () => {
     await Promise.all(bg);
 
     expect(out).toEqual(['reply:hello', 'reply:world']);
+  });
+
+  it('adopts a pending child call via createStream({ moveCalls }), isolates late call panics, and cancels moved calls on unopened dispose or parent abort', async () => {
+    type Mode = 'pending' | 'panic' | 'unopened-dispose' | 'parent-abort';
+    const space = defineSpace<
+      { readonly mode: Mode },
+      { readonly stream: Stream<string, string> }
+    >();
+
+    let releaseUpstream!: () => void;
+    let upstreamGate = new Promise<void>(resolve => { releaseUpstream = resolve; });
+    let upstreamAborted = false;
+
+    const earlyWrapper = defineStep({
+      name: 'early-wrapper',
+      request: { needs: { mode: required<Mode>() } },
+      response: {
+        needs: { stream: required<Stream<string, string>>() },
+        provides: { stream: required<Stream<string, string>>() },
+      },
+      shortCircuit: {
+        stream: required<Stream<string, string>>(),
+      },
+      execute: async (req, scope) => {
+        const call = scope.next(req);
+        const stream = createStream(scope, producer => (async function* () {
+          let innerReader: StreamReader<string, string> | null = null;
+          try {
+            yield ok('prelude');
+            if (producer.signal.aborted) {
+              yield err('aborted');
+              return;
+            }
+            let settled: { readonly stream: Stream<string, string> };
+            try {
+              settled = await call;
+            } catch (panic) {
+              yield ok(`caught:${panic instanceof Error ? panic.message : String(panic)}`);
+              return;
+            }
+            innerReader = producer.open(settled.stream);
+            for await (const item of innerReader) {
+              yield item;
+            }
+            innerReader = null;
+          } finally {
+            producer.cancel(call);
+            innerReader?.discard();
+          }
+        })(), { moveCalls: [call] });
+        return { stream };
+      },
+    });
+
+    const upstream = defineTerminal({
+      name: 'slow-upstream',
+      request: { mode: required<Mode>() },
+      response: { stream: required<Stream<string, string>>() },
+      execute: async (req, scope) => {
+        if (req.mode === 'pending' || req.mode === 'unopened-dispose' || req.mode === 'parent-abort') {
+          await new Promise<void>(resolve => {
+            if (scope.signal.aborted) {
+              upstreamAborted = true;
+              resolve();
+              return;
+            }
+            const onAbort = (): void => {
+              upstreamAborted = true;
+              resolve();
+            };
+            scope.signal.addEventListener('abort', onAbort, { once: true });
+            void upstreamGate.then(() => {
+              scope.signal.removeEventListener('abort', onAbort);
+              resolve();
+            });
+          });
+        }
+        if (req.mode === 'panic') throw new Error('late-upstream-boom');
+        return {
+          stream: createStream(scope, async function* () {
+            yield ok('chunk-1');
+            yield ok('chunk-2');
+          }),
+        };
+      },
+    });
+
+    const compiled = compile(compose({
+      name: 'stream-move-calls',
+      spaces: [space],
+      request: { mode: required },
+      response: { stream: required },
+      stages: [earlyWrapper, upstream],
+    }));
+
+    const bg1: Promise<unknown>[] = [];
+    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg1.push(p); } });
+    const c1 = host1.run(compiled, { mode: 'pending' }, {});
+    const r1 = host1.open((await c1).stream);
+    expect(await r1.next()).toEqual({ done: false, value: ok('prelude') });
+    const nextPull = r1.next();
+    releaseUpstream();
+    expect(await nextPull).toEqual({ done: false, value: ok('chunk-1') });
+    expect(await r1.next()).toEqual({ done: false, value: ok('chunk-2') });
+    expect(await r1.next()).toEqual({ done: true, value: undefined });
+    host1.cancel(c1);
+    host1.close();
+    await Promise.all(bg1);
+
+    const bg2: Promise<unknown>[] = [];
+    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg2.push(p); } });
+    const c2 = host2.run(compiled, { mode: 'panic' }, {});
+    const panicItems: string[] = [];
+    for await (const item of host2.open((await c2).stream)) {
+      if (item.ok) panicItems.push(item.value);
+    }
+    expect(panicItems).toEqual(['prelude', 'caught:late-upstream-boom']);
+    host2.cancel(c2);
+    host2.close();
+    await Promise.all(bg2);
+
+    upstreamAborted = false;
+    upstreamGate = new Promise<void>(resolve => { releaseUpstream = resolve; });
+    const bg3: Promise<unknown>[] = [];
+    const host3 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg3.push(p); } });
+    const c3 = host3.run(compiled, { mode: 'unopened-dispose' }, {});
+    const res3 = await c3;
+    host3.discard(res3.stream);
+    expect(upstreamAborted).toBe(true);
+    host3.cancel(c3);
+    host3.close();
+    await Promise.all(bg3);
+
+    upstreamAborted = false;
+    upstreamGate = new Promise<void>(resolve => { releaseUpstream = resolve; });
+    const abortController = new AbortController();
+    const bg4: Promise<unknown>[] = [];
+    const host4 = createHostScope({ signal: abortController.signal, waitUntil: p => { bg4.push(p); } });
+    const c4 = host4.run(compiled, { mode: 'parent-abort' }, {});
+    const r4 = host4.open((await c4).stream);
+    expect(await r4.next()).toEqual({ done: false, value: ok('prelude') });
+    abortController.abort();
+    expect(upstreamAborted).toBe(true);
+    expect(await r4.next()).toEqual({ done: false, value: err('aborted') });
+    host4.cancel(c4);
+    r4.discard();
+    host4.close();
+    await Promise.all(bg4);
   });
 });

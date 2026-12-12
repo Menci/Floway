@@ -2049,7 +2049,7 @@ describe('createDecodeProtocolResponseStage', () => {
       error: { kind: 'transport', error: { kind: 'transport', error: e3ResetError } },
     });
 
-    // Unopened decoded stream cancellation via call cancel propagates through transformStream to cancel socket without pulling a byte.
+    // Unopened decoded stream cancellation via call cancel propagates through moved stream custody to cancel socket without pulling a byte.
     let unopenedPulls = 0;
     let unopenedCancelled = false;
     const unopenedRun = await runPipeline(

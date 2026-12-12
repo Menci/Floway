@@ -6,11 +6,11 @@ import {
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
   service,
-  transformStream,
   type Result,
   type StageScope,
   type Stream,
@@ -43,7 +43,8 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
   source: Stream<AnthropicMessagesStreamEventEx, OperationStreamError>,
   options: AffinityEgressOptions,
 ): Stream<AnthropicMessagesStreamEventEx, OperationStreamError> =>
-  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
+  createStream(scope, producer => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
+    const reader = producer.open(source);
     // Anthropic Messages exposes real block boundaries. A first block that cannot carry a
     // signature is shifted behind one redacted prefix; thinking stays visible
     // while its latest signature waits for content_block_stop. Without a signature
@@ -200,7 +201,7 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
     } finally {
       reader.discard();
     }
-  })());
+  })(), { moveResources: [source] });
 
 export const stampAnthropicMessagesAffinityEgressStage = defineStep({
   name: 'gateway:anthropic-messages:stamp-affinity-egress',

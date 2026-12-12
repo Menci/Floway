@@ -1,0 +1,425 @@
+import {
+  ArrowMinimizeVertical24Regular,
+  ArrowSortDownLines24Regular,
+  Bot24Regular,
+  BoxArrowUp24Regular,
+  BoxDismiss24Regular,
+  BracesVariable24Regular,
+  Calculator24Regular,
+  ChatSettings24Regular,
+  Database24Regular,
+  GlobeSearch24Regular,
+  ImageSparkle24Regular,
+  KeyReset24Regular,
+  LightbulbFilament24Regular,
+  PeopleTeam24Regular,
+  PersonSwap24Regular,
+  PlugConnectedSettings24Regular,
+  Receipt24Regular,
+  WrenchScrewdriver24Regular,
+} from '@fluentui/react-icons';
+import { type ComponentType, Fragment, useId, useMemo, useState } from 'react';
+
+import { fluentComponents } from '../../fluent';
+import { type TFunction, useTranslation } from '../../i18n/translation';
+import { useDangerTextClass } from '../ui/danger';
+import { Dropdown, Input, LISTBOX_POSITIONING } from '../ui/fluent-form-controls';
+import { SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS } from '../ui/layout';
+import { InlineMarkdown } from '../ui/markdown';
+import { SectionHeader } from '../ui/section-header';
+import { SettingsCard } from '../ui/settings-card';
+import {
+  describeOptionValueError,
+  resolveUpstreamOptionsWithSource,
+  UPSTREAM_OPTION_GROUPS,
+  UPSTREAM_OPTION_IDS,
+  UPSTREAM_OPTION_SPECS,
+  type ResolvedUpstreamOptionValue,
+  type UpstreamOptionDefaults,
+  type UpstreamOptionGroupId,
+  type UpstreamOptionId,
+  type UpstreamOptionOverrides,
+  type UpstreamOptionScope,
+  type UpstreamOptionSpec,
+  type UpstreamOptionValues,
+} from '@floway-dev/upstream/browser';
+
+const { InfoButton, Option, Text } = fluentComponents;
+
+const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
+const INHERIT_OPTION_VALUE = '__inherit__';
+
+type InheritedOptionSource = Exclude<UpstreamOptionScope, 'model'>;
+
+export const formatInheritedOptionLabel = (
+  valueLabel: string,
+  source: InheritedOptionSource,
+  t: TFunction,
+): string => t('upstreams.editor.options.inheritedValue', {
+  value: valueLabel,
+  source: t(`upstreams.editor.options.sources.${source}`),
+});
+
+function OptionHeader({ details, label }: { details: string; label: string }) {
+  const { t } = useTranslation();
+  const paragraphs = details.split('\n');
+  return (
+    <span className="inline-flex items-center gap-1 min-w-0">
+      <span className="min-w-0">{label}</span>
+      <InfoButton
+        aria-label={t('upstreams.editor.options.detailsAriaLabel', { option: label })}
+        className="flex-none"
+        info={{
+          className: '!max-w-[380px]',
+          children: (
+            <div className="grid gap-1.5">
+              {paragraphs.map((paragraph, index) => (
+                <Text key={index} size={200}>
+                  <InlineMarkdown>{paragraph}</InlineMarkdown>
+                </Text>
+              ))}
+            </div>
+          ),
+        }}
+      />
+    </span>
+  );
+}
+
+type BooleanChoice = typeof INHERIT_OPTION_VALUE | 'on' | 'off';
+
+function OverridableBooleanControl({
+  ariaLabel,
+  inheritLabel,
+  onChange,
+  readOnly,
+  value,
+}: {
+  ariaLabel: string;
+  inheritLabel: string;
+  onChange: (next: boolean | undefined) => void;
+  readOnly: boolean;
+  value: boolean | undefined;
+}) {
+  const { t } = useTranslation();
+  const choice: BooleanChoice = value === undefined ? INHERIT_OPTION_VALUE : value ? 'on' : 'off';
+  const labels: Record<BooleanChoice, string> = {
+    [INHERIT_OPTION_VALUE]: inheritLabel,
+    on: t('common.on'),
+    off: t('common.off'),
+  };
+
+  return (
+    <Dropdown
+      aria-label={ariaLabel}
+      listWidth="content"
+      onOptionSelect={(_, data) => {
+        if (data.optionValue === undefined) return;
+        const selected = data.optionValue as BooleanChoice;
+        onChange(selected === INHERIT_OPTION_VALUE ? undefined : selected === 'on');
+      }}
+      positioning={DROPDOWN_POSITIONING}
+      readOnly={readOnly}
+      selectedOptions={[choice]}
+      value={labels[choice]}
+    >
+      <Option text={labels[INHERIT_OPTION_VALUE]} value={INHERIT_OPTION_VALUE}>{labels[INHERIT_OPTION_VALUE]}</Option>
+      <Option text={labels.on} value="on">{labels.on}</Option>
+      <Option text={labels.off} value="off">{labels.off}</Option>
+    </Dropdown>
+  );
+}
+
+function OverridableEnumControl({
+  ariaLabel,
+  inheritLabel,
+  onChange,
+  options,
+  readOnly,
+  value,
+}: {
+  ariaLabel: string;
+  inheritLabel: string;
+  onChange: (next: string | undefined) => void;
+  options: readonly { readonly value: string; readonly label: string }[];
+  readOnly: boolean;
+  value: string | undefined;
+}) {
+  const labelFor = (optionValue: string): string =>
+    options.find(option => option.value === optionValue)?.label ?? optionValue;
+  const selectedChoice = value ?? INHERIT_OPTION_VALUE;
+  const selectedLabel = value === undefined ? inheritLabel : labelFor(value);
+
+  return (
+    <Dropdown
+      aria-label={ariaLabel}
+      listWidth="content"
+      onOptionSelect={(_, data) => {
+        if (data.optionValue === undefined) return;
+        onChange(data.optionValue === INHERIT_OPTION_VALUE ? undefined : data.optionValue);
+      }}
+      positioning={DROPDOWN_POSITIONING}
+      readOnly={readOnly}
+      selectedOptions={[selectedChoice]}
+      value={selectedLabel}
+    >
+      <Option text={inheritLabel} value={INHERIT_OPTION_VALUE}>{inheritLabel}</Option>
+      {options.map(option => (
+        <Option key={option.value} text={option.label} value={option.value}>{option.label}</Option>
+      ))}
+    </Dropdown>
+  );
+}
+
+function OverridableInputControl({
+  ariaLabel,
+  inheritLabel,
+  onChange,
+  readOnly,
+  spec,
+  value,
+}: {
+  ariaLabel: string;
+  inheritLabel: string;
+  onChange: (next: number | string | undefined) => void;
+  readOnly: boolean;
+  spec: Extract<UpstreamOptionSpec, { readonly kind: 'number' | 'string' }>;
+  value: number | string | undefined;
+}) {
+  const { t } = useTranslation();
+  const dangerText = useDangerTextClass();
+  const errorId = useId();
+  const [syncedValue, setSyncedValue] = useState(value);
+  const [draft, setDraft] = useState(() => (value === undefined ? '' : String(value)));
+  if (value !== syncedValue) {
+    setSyncedValue(value);
+    setDraft(value === undefined ? '' : String(value));
+  }
+
+  const parsedDraft = draft === ''
+    ? undefined
+    : spec.kind === 'number'
+      ? Number(draft)
+      : draft;
+  const invalid = parsedDraft !== undefined && describeOptionValueError(spec, parsedDraft) !== null;
+
+  const handleChange = (raw: string) => {
+    if (readOnly) return;
+    setDraft(raw);
+    if (raw === '') {
+      setSyncedValue(undefined);
+      onChange(undefined);
+      return;
+    }
+    const candidate = spec.kind === 'number' ? Number(raw) : raw;
+    if (describeOptionValueError(spec, candidate) !== null) return;
+    setSyncedValue(candidate);
+    onChange(candidate);
+  };
+
+  return (
+    <div className="grid gap-1 justify-items-end">
+      <Input
+        aria-describedby={invalid ? errorId : undefined}
+        aria-invalid={invalid || undefined}
+        aria-label={ariaLabel}
+        className="!w-[200px] max-w-full"
+        inputMode={spec.kind === 'number' ? 'decimal' : undefined}
+        onChange={(_, data) => handleChange(data.value)}
+        placeholder={inheritLabel}
+        readOnly={readOnly}
+        value={draft}
+      />
+      {invalid && (
+        <Text className={dangerText} id={errorId} role="alert" size={200}>
+          {t('upstreams.editor.options.invalidInput')}
+        </Text>
+      )}
+    </div>
+  );
+}
+
+export function UpstreamOptionControl({
+  ariaLabel,
+  enumLabels,
+  onChange,
+  parent,
+  readOnly = false,
+  spec,
+  value,
+}: {
+  ariaLabel: string;
+  enumLabels?: Readonly<Record<string, string>> | undefined;
+  onChange: (next: boolean | number | string | undefined) => void;
+  parent: ResolvedUpstreamOptionValue<boolean | number | string>;
+  readOnly?: boolean | undefined;
+  spec: UpstreamOptionSpec;
+  value: boolean | number | string | undefined;
+}) {
+  const { t } = useTranslation();
+  const source = parent.source as InheritedOptionSource;
+
+  if (spec.kind === 'boolean') {
+    const inheritLabel = formatInheritedOptionLabel(
+      t(parent.value ? 'common.on' : 'common.off'),
+      source,
+      t,
+    );
+    return (
+      <OverridableBooleanControl
+        ariaLabel={ariaLabel}
+        inheritLabel={inheritLabel}
+        onChange={onChange}
+        readOnly={readOnly}
+        value={value as boolean | undefined}
+      />
+    );
+  }
+
+  if (spec.kind === 'enum') {
+    const options = spec.values.map(choice => ({
+      value: choice,
+      label: enumLabels?.[choice] ?? choice,
+    }));
+    const parentLabel = enumLabels?.[String(parent.value)] ?? String(parent.value);
+    const inheritLabel = formatInheritedOptionLabel(parentLabel, source, t);
+    return (
+      <OverridableEnumControl
+        ariaLabel={ariaLabel}
+        inheritLabel={inheritLabel}
+        onChange={onChange}
+        options={options}
+        readOnly={readOnly}
+        value={value as string | undefined}
+      />
+    );
+  }
+
+  const inheritLabel = formatInheritedOptionLabel(String(parent.value), source, t);
+  return (
+    <OverridableInputControl
+      ariaLabel={ariaLabel}
+      inheritLabel={inheritLabel}
+      onChange={onChange}
+      readOnly={readOnly}
+      spec={spec}
+      value={value as number | string | undefined}
+    />
+  );
+}
+
+const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
+  vendorDialect: PlugConnectedSettings24Regular,
+  streamItemSerialization: ArrowSortDownLines24Regular,
+  usageCachedTokensAccounting: Calculator24Regular,
+  stripPromptCacheKey: KeyReset24Regular,
+  instructionRole: PersonSwap24Regular,
+  inlineSystem: ChatSettings24Regular,
+  disableReasoningOnForcedToolChoice: LightbulbFilament24Regular,
+  emptyToolsToolChoiceNone: BoxDismiss24Regular,
+  openaiChatCompletionsCustomTools: WrenchScrewdriver24Regular,
+  openaiResponsesCompaction: ArrowMinimizeVertical24Regular,
+  openaiResponsesWebSearch: GlobeSearch24Regular,
+  openaiResponsesImageGeneration: ImageSparkle24Regular,
+  openaiResponsesCollaboration: PeopleTeam24Regular,
+  openaiResponsesCustomTools: WrenchScrewdriver24Regular,
+  openaiResponsesAgentMessages: Bot24Regular,
+  openaiResponsesStandaloneToolOutput: BoxArrowUp24Regular,
+  openaiResponsesNullUnresolvedFunctionCallNamespace: BracesVariable24Regular,
+  openaiResponsesStore: Database24Regular,
+  anthropicMessagesWebSearch: GlobeSearch24Regular,
+  anthropicMessagesStripBillingAttribution: Receipt24Regular,
+};
+
+const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[]> = {
+  general: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'general'),
+  messagesAndTools: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'messagesAndTools'),
+  openaiChatCompletions: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'openaiChatCompletions'),
+  openaiResponses: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'openaiResponses'),
+  anthropicMessages: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'anthropicMessages'),
+};
+
+export function UpstreamOptionsEditor({
+  defaults,
+  inherited,
+  onChange,
+  readOnly = false,
+  value,
+}: {
+  defaults: UpstreamOptionDefaults;
+  inherited?: UpstreamOptionOverrides | undefined;
+  onChange: (value: UpstreamOptionOverrides) => void;
+  readOnly?: boolean | undefined;
+  value: UpstreamOptionOverrides;
+}) {
+  const { t } = useTranslation();
+  const parentOptions = useMemo(
+    () => resolveUpstreamOptionsWithSource(
+      defaults,
+      inherited === undefined ? [] : [{ scope: 'upstream', overrides: inherited }],
+    ),
+    [defaults, inherited],
+  );
+
+  const setOption = <K extends UpstreamOptionId>(
+    id: K,
+    nextValue: UpstreamOptionValues[K] | undefined,
+  ) => {
+    const next: Record<string, unknown> = { ...value };
+    if (nextValue === undefined) delete next[id];
+    else next[id] = nextValue;
+    onChange(next as UpstreamOptionOverrides);
+  };
+
+  return (
+    <div className={SETTINGS_PAGE_CLASS}>
+      {UPSTREAM_OPTION_GROUPS.map(groupId => {
+        const groupLabel = t(`upstreams.editor.options.groups.${groupId}`);
+        return (
+          <Fragment key={groupId}>
+            <div className={SETTINGS_SECTION_HEADER_CLASS}>
+              <SectionHeader level={4} title={groupLabel} />
+            </div>
+            {OPTIONS_BY_GROUP[groupId].map(optionId => {
+              const OptionIcon = OPTION_ICONS[optionId];
+              const spec = UPSTREAM_OPTION_SPECS[optionId];
+              const label = t(`upstreams.editor.options.entries.${optionId}.label`);
+              const description = t(`upstreams.editor.options.entries.${optionId}.description`);
+              const details = t(`upstreams.editor.options.entries.${optionId}.details`);
+              const ariaLabel = t('upstreams.editor.options.controlAriaLabel', {
+                group: groupLabel,
+                option: label,
+              });
+              const enumLabels = spec.kind === 'enum'
+                ? Object.fromEntries(spec.values.map(choice => [
+                    choice,
+                    t(`upstreams.editor.options.entries.${optionId}.values.${choice}` as Parameters<TFunction>[0]),
+                  ]))
+                : undefined;
+
+              return (
+                <SettingsCard
+                  key={optionId}
+                  action={
+                    <UpstreamOptionControl
+                      ariaLabel={ariaLabel}
+                      enumLabels={enumLabels}
+                      onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                      parent={parentOptions[optionId]}
+                      readOnly={readOnly}
+                      spec={spec}
+                      value={value[optionId]}
+                    />
+                  }
+                  description={<InlineMarkdown>{description}</InlineMarkdown>}
+                  header={<OptionHeader details={details} label={label} />}
+                  icon={<OptionIcon />}
+                />
+              );
+            })}
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}

@@ -3,10 +3,10 @@ import {
   shapeGeminiTranslatedPayload,
 } from '../lib/shape.ts';
 import {
+  createStream,
   defineStep,
   ok,
   required,
-  transformStream,
   type Result,
   type StageScope,
   type Stream,
@@ -37,7 +37,8 @@ const suppressThoughtPartsStream = <S>(
   scope: StageScope<S>,
   source: Stream<GeminiGenerateContentStreamEvent, OperationStreamError>,
 ): Stream<GeminiGenerateContentStreamEvent, OperationStreamError> =>
-  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
+  createStream(scope, producer => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
+    const reader = producer.open(source);
     try {
       for await (const item of reader) {
         if (!item.ok) {
@@ -65,7 +66,7 @@ const suppressThoughtPartsStream = <S>(
     } finally {
       reader.discard();
     }
-  })());
+  })(), { moveResources: [source] });
 
 export const adaptGeminiGenerateContentTranslatedStage = defineStep({
   name: 'gateway:gemini-generate-content:adapt-translated',

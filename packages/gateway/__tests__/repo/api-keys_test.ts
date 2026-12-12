@@ -20,6 +20,7 @@ const baseKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   serverSecret: '00'.repeat(32),
   createdAt: '2026-06-19T00:00:00.000Z',
   upstreamIds: null,
+  enabled: true,
   randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
@@ -87,6 +88,7 @@ test('[sql] targeted API key updates use SQLite-bindable scalar values', async (
   const updated = await repo.apiKeys.update('key_dump', {
     name: 'Updated key',
     key: 'updated_raw_key',
+    enabled: false,
     upstreamIds: ['upstream-a'],
     randomizeUpstreams: true,
     dumpRetentionSeconds: 3600,
@@ -95,6 +97,7 @@ test('[sql] targeted API key updates use SQLite-bindable scalar values', async (
 
   assertEquals(updated?.name, 'Updated key');
   assertEquals(updated?.key, 'updated_raw_key');
+  assertEquals(updated?.enabled, false);
   assertEquals(updated?.upstreamIds, ['upstream-a']);
   assertEquals(updated?.randomizeUpstreams, true);
   assertEquals(updated?.dumpRetentionSeconds, 3600);
