@@ -21,11 +21,13 @@ import {
   OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type ProtocolOperationResult,
   type UpstreamPipelineMap,
 } from '../../../src/pipeline/space.ts';
+import { createDecodeOpenAIResponsesStage } from '../../../src/pipeline/stages/decode-openai-responses.ts';
 import { createDecodeProtocolResponseStage } from '../../../src/pipeline/stages/decode-protocol-response.ts';
 import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
 import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
@@ -97,23 +99,11 @@ const defaultPipelines = {
   openaiResponses: compose({
     name: `test:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
       createPrepareStage('openaiResponses'),
-      createDecodeProtocolResponseStage('openaiResponses'),
-      readHttpResponseStage,
-      sendHttpStage,
-    ],
-  }),
-  openaiResponsesCompact: compose({
-    name: `test:${PROTOCOL_OPS.openaiResponsesCompact.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      createPrepareStage('openaiResponsesCompact'),
-      createDecodeProtocolResponseStage('openaiResponsesCompact'),
+      createDecodeOpenAIResponsesStage(),
       readHttpResponseStage,
       sendHttpStage,
     ],
@@ -258,23 +248,11 @@ describe('createDecodeProtocolResponseStage', () => {
       openaiResponses: compose({
         name: 'test:responses',
         spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-        request: UPSTREAM_REQUEST,
+        request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
         response: OPERATION_RESPONSE,
         stages: [
           createPrepareStage('openaiResponses'),
-          createDecodeProtocolResponseStage('openaiResponses'),
-          readHttpResponseStage,
-          sendHttpStage,
-        ],
-      }),
-      openaiResponsesCompact: compose({
-        name: 'test:compact',
-        spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-        request: UPSTREAM_REQUEST,
-        response: OPERATION_RESPONSE,
-        stages: [
-          createPrepareStage('openaiResponsesCompact'),
-          createDecodeProtocolResponseStage('openaiResponsesCompact'),
+          createDecodeOpenAIResponsesStage(),
           readHttpResponseStage,
           sendHttpStage,
         ],
@@ -307,7 +285,7 @@ describe('createDecodeProtocolResponseStage', () => {
       decision: defaultPipelines.decision,
     } satisfies UpstreamPipelineMap;
 
-    expect(Object.keys(pipelines)).toHaveLength(7);
+    expect(Object.keys(pipelines)).toHaveLength(6);
 
     // Outer observer stage inspects response.value.head while forwarding stream response intact.
     const observedOuterHeads: HttpResponseHead[] = [];
@@ -431,12 +409,13 @@ describe('createDecodeProtocolResponseStage', () => {
 
     // 2. OpenAI Responses
     const responsesEventTypes: string[] = [];
-    await runPipeline(
+    const responsesRun = await runPipeline(
       defaultPipelines.openaiResponses,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }] },
+        action: 'generate',
       },
       stubUpstreamServices({
         http: {
@@ -460,6 +439,7 @@ describe('createDecodeProtocolResponseStage', () => {
       },
     );
     expect(responsesEventTypes).toEqual(['response.created', 'response.in_progress', 'response.completed']);
+    expect(typeof responsesRun.response['outbound.http.dialStartedAt']).toBe('number');
 
     // 3. Anthropic Messages: completes immediately on message_stop while HTTP body stays open.
     let anthropicCancelled = false;
@@ -613,19 +593,21 @@ describe('createDecodeProtocolResponseStage', () => {
   });
 
   test('decodes scalar ops (JSON object, custom scalar override, and passthrough BufferedHttpBody) and rejects malformed JSON scalars', async () => {
-    // 1. openaiResponsesCompact default + custom scalar override
+    // 1. openaiResponses action='compact' default + custom compact override + SSE rejection
     const compactionBody = {
       id: 'cmp-1',
       object: 'response.compaction' as const,
       created_at: 1,
       output: [{ type: 'compaction' as const, id: 'c-1', encrypted_content: 'enc-blob' }],
     };
+    const compactEvents: unknown[] = [];
     const compactRun = await runPipeline(
-      defaultPipelines.openaiResponsesCompact,
+      defaultPipelines.openaiResponses,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }] },
+        action: 'compact',
       },
       stubUpstreamServices({
         http: {
@@ -635,22 +617,36 @@ describe('createDecodeProtocolResponseStage', () => {
           }),
         },
       }),
+      {
+        onResponse: async (res, host) => {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          expect(res.response.value.head.status).toBe(200);
+          for await (const item of host.open(res.response.value.body)) {
+            if (item.ok) compactEvents.push(item.value);
+          }
+        },
+      },
     );
-    expect(compactRun.response.response.ok).toBe(true);
-    if (compactRun.response.response.ok) {
-      expect(compactRun.response.response.value.head.status).toBe(200);
-      expect(compactRun.response.response.value.body).toEqual(compactionBody);
-    }
+    expect(compactRun.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(compactEvents.map(event => (event as { type: string }).type)).toEqual([
+      'response.created',
+      'response.in_progress',
+      'response.output_item.added',
+      'response.output_item.done',
+      'response.completed',
+    ]);
+    expect((compactEvents.at(-1) as { response: unknown }).response).toEqual(compactionBody);
 
     const reshapedCompactPipeline = compose({
-      name: 'test:compact-custom-scalar',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-      request: UPSTREAM_REQUEST,
+      name: 'test:compact-custom-decoder',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
       response: OPERATION_RESPONSE,
       stages: [
-        createPrepareStage('openaiResponsesCompact'),
-        createDecodeProtocolResponseStage('openaiResponsesCompact', {
-          scalar: (body, { head }) => {
+        createPrepareStage('openaiResponses'),
+        createDecodeOpenAIResponsesStage({
+          compact: (body, { head }) => {
             const parsed = decodeJsonObjectFromBufferedBody<{ readonly id: string }>(body, head);
             if (!parsed.ok) return transportError(parsed.error, head);
             return ok({
@@ -665,12 +661,14 @@ describe('createDecodeProtocolResponseStage', () => {
         sendHttpStage,
       ],
     });
+    let reshapedTerminalId: string | undefined;
     const reshapedRun = await runPipeline(
       reshapedCompactPipeline,
       {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { input: [] },
+        action: 'compact',
       },
       stubUpstreamServices({
         http: {
@@ -680,11 +678,45 @@ describe('createDecodeProtocolResponseStage', () => {
           }),
         },
       }),
+      {
+        onResponse: async (res, host) => {
+          expect(res.response.ok).toBe(true);
+          if (!res.response.ok) return;
+          expect(res.response.value.head.status).toBe(200);
+          for await (const item of host.open(res.response.value.body)) {
+            if (item.ok && item.value.type === 'response.completed') {
+              reshapedTerminalId = item.value.response.id;
+            }
+          }
+        },
+      },
     );
-    expect(reshapedRun.response.response.ok).toBe(true);
-    if (reshapedRun.response.response.ok) {
-      expect(reshapedRun.response.response.value.head.status).toBe(200);
-      expect(reshapedRun.response.response.value.body.id).toBe('reshaped-raw-9');
+    expect(reshapedRun.response['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(reshapedTerminalId).toBe('reshaped-raw-9');
+
+    const compactSseRun = await runPipeline(
+      defaultPipelines.openaiResponses,
+      {
+        upstream: stubUpstreamSnapshot(),
+        model: stubUpstreamModel(),
+        payload: { input: [] },
+        action: 'compact',
+      },
+      stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response('data: {}\n\n', {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          }),
+        },
+      }),
+    );
+    expect(compactSseRun.response.response.ok).toBe(false);
+    if (!compactSseRun.response.response.ok) {
+      expect(compactSseRun.response.response.error.kind).toBe('transport');
+      if (compactSseRun.response.response.error.kind === 'transport') {
+        expect(compactSseRun.response.response.error.error).toBeInstanceOf(UpstreamContractError);
+      }
     }
 
     // 2. Count tokens & embeddings scalar JSON objects
@@ -1048,6 +1080,7 @@ describe('createDecodeProtocolResponseStage', () => {
           upstream: stubUpstreamSnapshot(),
           model: stubUpstreamModel(),
           payload: { input: [] },
+          action: 'generate',
         },
         stubUpstreamServices({
           http: {
@@ -1790,6 +1823,7 @@ describe('createDecodeProtocolResponseStage', () => {
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { input: [] },
+        action: 'generate',
       },
       stubUpstreamServices({
         http: {

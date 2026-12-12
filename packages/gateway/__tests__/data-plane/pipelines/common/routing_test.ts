@@ -717,7 +717,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(retryAfterUpstreamThenGateway.upstream?.id).toBe('up_1');
   });
 
-  it('dispatchUpstream routes single-branch across anthropicBeta, openaiResponsesCompact, and empty targets', async () => {
+  it('dispatchUpstream routes single-branch across anthropicBeta, scalar json HTTP, and empty targets', async () => {
     const env = createTestPipelineEnv();
     const candidate = makeTestCandidate({ upstream: { id: 'up_custom', kind: 'custom' } });
 
@@ -747,21 +747,21 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           },
         })],
       }),
-      openaiResponsesCompact: compose({
-        name: 'mock:compact',
-        spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
+      openaiCompletions: compose({
+        name: 'mock:completions',
+        spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
         request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
         response: OPERATION_RESPONSE,
         stages: [defineTerminal({
-          name: 'mock:compact',
+          name: 'mock:completions',
           response: {
-            response: required<OperationResponse<'openaiResponsesCompact'>['response']>(),
+            response: required<OperationResponse<'openaiCompletions'>['response']>(),
             'outbound.http.dialStartedAt': optional<number>(),
           },
           execute: async () => ({
             response: operationOk(
               { status: 200, headers: [] },
-              { id: 'cmp_1', object: 'response.compaction' as const, created_at: 1, output: [] },
+              { id: 'cmpl_1', object: 'text_completion' as const, created: 1, model: 'gpt-5', choices: [] },
             ),
             'outbound.http.dialStartedAt': 200,
           }),
@@ -823,15 +823,15 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }
     expect(res['outbound.http.dialStartedAt']).toBe(100);
 
-    // 2. Flat openaiResponsesCompact HTTP pipeline with encode-json-http.
-    const compactHttp = withUpstreamRegistrations([mockRegistration], () => compose({
-      name: 'test:compact-http',
-      spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
+    // 2. Flat openaiCompletions HTTP pipeline with encode-json-http.
+    const completionsHttp = withUpstreamRegistrations([mockRegistration], () => compose({
+      name: 'test:completions-http',
+      spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,
       stages: [
         defineStep({
-          name: 'test:compact-parse',
+          name: 'test:completions-parse',
           request: {
             needs: {
               'inbound.http.url': required<string>(),
@@ -841,17 +841,17 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
             provides: {
               modelId: required<string>(),
-              payload: required<ProtocolOpMap['openaiResponsesCompact']['request']['payload']>(),
+              payload: required<ProtocolOpMap['openaiCompletions']['request']['payload']>(),
             },
           },
           execute: async (req, scope) => {
             const { 'inbound.http.url': _u, 'inbound.http.method': _m, 'inbound.http.body': _b, ...rest } = req;
-            return await scope.next({ ...rest, modelId: 'gpt-5', payload: { input: [] } });
+            return await scope.next({ ...rest, modelId: 'gpt-5', payload: { prompt: 'hi' } });
           },
         }),
         createEncodeJsonHttpStage({ wrapNonJson: wrapNonJsonApiError }),
         defineStep({
-          name: 'test:compact-inject',
+          name: 'test:completions-inject',
           request: {
             needs: { modelId: required<string>() },
             consumes: ['modelId'],
@@ -862,7 +862,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           },
           response: {
             needs: {
-              response: required<OperationResponse<'openaiResponsesCompact'>['response']>(),
+              response: required<OperationResponse<'openaiCompletions'>['response']>(),
               'outbound.http.dialStartedAt': optional<number>(),
             },
             consumes: ['outbound.http.dialStartedAt'],
@@ -874,27 +874,27 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             return clean;
           },
         }),
-        createDispatchUpstreamStage('openaiResponsesCompact', {
-          unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponsesCompact'),
+        createDispatchUpstreamStage('openaiCompletions', {
+          unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiCompletions'),
         }),
       ],
     }));
 
-    const compactHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const compactCall = compactHost.run(compile(compactHttp), {
-      'inbound.http.url': 'https://localhost/v1/responses/compact',
+    const completionsHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const completionsCall = completionsHost.run(compile(completionsHttp), {
+      'inbound.http.url': 'https://localhost/v1/completions',
       'inbound.http.method': 'POST',
       'inbound.http.headers': [],
       'inbound.http.body': { kind: 'none' },
     }, env.services);
-    const compactRes = await compactCall;
-    compactHost.cancel(compactCall);
-    compactHost.close();
+    const completionsRes = await completionsCall;
+    completionsHost.cancel(completionsCall);
+    completionsHost.close();
 
-    expect(compactRes['inbound.http.response'].head.status).toBe(200);
-    expect(compactRes['inbound.http.response'].body).toEqual({
+    expect(completionsRes['inbound.http.response'].head.status).toBe(200);
+    expect(completionsRes['inbound.http.response'].body).toEqual({
       kind: 'json',
-      value: { id: 'cmp_1', object: 'response.compaction', created_at: 1, output: [] },
+      value: { id: 'cmpl_1', object: 'text_completion', created: 1, model: 'gpt-5', choices: [] },
     });
 
     // 3. Empty upstreamRegistry fails loud at composition time; registered kinds lacking the op return protocol 400 in-place.

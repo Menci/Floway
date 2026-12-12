@@ -7,6 +7,7 @@ import { parseOpenAIResponsesJsonBody } from '../lib/parse-http.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import type { OpenAIResponsesAction } from '@floway-dev/upstream';
 
 export const parseOpenAIResponsesHttpStage = defineStep({
   name: 'gateway:openai-responses:parse-http',
@@ -22,6 +23,7 @@ export const parseOpenAIResponsesHttpStage = defineStep({
       modelId: required<string>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
       stream: required<boolean>(),
+      action: required<OpenAIResponsesAction>(),
     },
   },
   shortCircuit: {
@@ -48,6 +50,7 @@ export const parseOpenAIResponsesHttpStage = defineStep({
       modelId,
       payload,
       stream: payload.stream === true,
+      action: 'generate',
     });
   },
 });

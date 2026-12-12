@@ -20,6 +20,7 @@ import {
   routeAnthropicMessagesViaOpenAIResponses,
 } from '@floway-dev/translate';
 import type {
+  OpenAIResponsesAction,
   ProtocolOperationResult,
   UpstreamModel,
 } from '@floway-dev/upstream';
@@ -40,6 +41,7 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
       request: {
         provides: {
           payload: required<CanonicalOpenAIResponsesPayload>(),
+          action: required<OpenAIResponsesAction>(),
         },
       },
       response: chatTranslatedResponseEdge<'anthropicMessages', 'openaiResponses'>(),
@@ -79,7 +81,11 @@ export const routeAnthropicMessagesTargetStage = defineBranch({
           options,
         ),
         renderInputError: anthropicMessagesInputError,
-        callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.openaiResponses({
+          ...req,
+          payload: targetPayload,
+          action: 'generate',
+        }),
       });
     }
 

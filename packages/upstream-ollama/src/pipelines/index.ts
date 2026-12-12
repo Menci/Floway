@@ -1,6 +1,6 @@
 import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../config.ts';
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
-import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
+import { compose, required, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -9,6 +9,7 @@ import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
+  createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
@@ -18,9 +19,11 @@ import {
   requireDecisionTarget,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
+  type OpenAIResponsesAction,
   type OutboundHttpRequest,
   type ProtocolOp,
   type UpstreamPipelineMap,
@@ -89,35 +92,30 @@ export const ollamaPipelines = {
   openaiResponses: compose({
     name: `ollama:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      buildOllamaHttpRequest('openaiResponses', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, '/v1/responses'),
-        method: 'POST',
-        headers: ollamaHeaders(config),
-        body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiResponses'),
-      ollamaArmProbesStage,
-      readHttpResponseStage,
-      sendHttpStage,
-    ],
-  }),
-
-  openaiResponsesCompact: compose({
-    name: `ollama:${PROTOCOL_OPS.openaiResponsesCompact.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildOllamaHttpRequest('openaiResponsesCompact', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, '/v1/responses/compact'),
-        method: 'POST',
-        headers: ollamaHeaders(config),
-        body: { kind: 'json', value: { ...toCompactPayloadShape(payload), model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiResponsesCompact'),
+      createBuildHttpRequestStage('openaiResponses', {
+        name: `ollama:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
+        needs: { action: required<OpenAIResponsesAction>() },
+        build: ({ upstream, model, payload, action }) => {
+          const config = parseOllamaConfigFromSnapshot(upstream);
+          return action === 'compact'
+            ? {
+                url: joinBaseAndPath(config.baseUrl, '/v1/responses/compact'),
+                method: 'POST',
+                headers: ollamaHeaders(config),
+                body: { kind: 'json', value: { ...toCompactPayloadShape(payload), model: model.upstreamModelId } },
+              }
+            : {
+                url: joinBaseAndPath(config.baseUrl, '/v1/responses'),
+                method: 'POST',
+                headers: ollamaHeaders(config),
+                body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
+              };
+        },
+      }),
+      createDecodeOpenAIResponsesStage(),
       ollamaArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,

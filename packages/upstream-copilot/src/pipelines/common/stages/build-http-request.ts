@@ -10,6 +10,7 @@ import {
   createBuildHttpRequestStage,
   PROTOCOL_OPS,
   type BuildHttpRequestInput,
+  type OutboundHttpRequest,
   type ProtocolOp,
 } from '@floway-dev/upstream';
 
@@ -19,6 +20,19 @@ export interface CopilotHttpRequestSpec {
   readonly headers?: HttpHeaders;
   readonly body: HttpRequestBody;
 }
+
+export const toCopilotOutboundHttpRequest = (
+  auth: CopilotTokenEntry,
+  spec: CopilotHttpRequestSpec,
+): OutboundHttpRequest => {
+  const extraHeaders = deleteHeader(spec.headers ?? [], 'authorization');
+  return {
+    url: `${auth.baseUrl}${spec.path}`,
+    method: spec.method,
+    headers: buildCopilotHeaders(auth.token, { extraHeaders }),
+    body: spec.body,
+  };
+};
 
 // Consumes `copilot.auth` to produce the complete absolute Copilot endpoint URL
 // and Copilot identity headers with `Authorization` owned exclusively by the
@@ -33,15 +47,5 @@ export const createCopilotBuildHttpRequestStage = <Op extends ProtocolOp>(
       'copilot.auth': required<CopilotTokenEntry>(),
     },
     consumes: ['copilot.auth'],
-    build: input => {
-      const auth = input['copilot.auth'];
-      const spec = build(input);
-      const extraHeaders = deleteHeader(spec.headers ?? [], 'authorization');
-      return {
-        url: `${auth.baseUrl}${spec.path}`,
-        method: spec.method,
-        headers: buildCopilotHeaders(auth.token, { extraHeaders }),
-        body: spec.body,
-      };
-    },
+    build: input => toCopilotOutboundHttpRequest(input['copilot.auth'], build(input)),
   });

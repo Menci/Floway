@@ -165,6 +165,7 @@ describe('chatgptUpstreamRegistration', () => {
           ],
           stream: true,
         },
+        action: 'generate',
       },
       stubUpstreamServices({ repo: runtimeRepo }),
       {

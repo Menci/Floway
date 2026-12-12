@@ -1,15 +1,28 @@
-import { protocolError } from '../../../common/index.ts';
-import { localApiError } from '../../../common/lib/openai-errors.ts';
-import type { Err } from '@floway-dev/pipeline';
 import {
+  jsonRenderedHttpError,
+  protocolError,
+  type GatewayServices,
+  type StreamCollector,
+} from '../../../common/index.ts';
+import {
+  localApiError,
+  openaiInternalErrorPayload,
+} from '../../../common/lib/openai-errors.ts';
+import { err, ok, type Err } from '@floway-dev/pipeline';
+import {
+  eventFrame,
   isJsonObject,
   type OpenAIErrorBodyEx,
 } from '@floway-dev/protocols/common';
-import type {
-  OpenAIResponsesErrorBodyEx,
-  OpenAIResponsesStreamEventEx,
+import {
+  isOpenAIResponsesErrorEvent,
+  OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
+  type OpenAIResponsesErrorBodyEx,
+  type OpenAIResponsesResultEx,
+  type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type {
+  HttpResponseHead,
   OperationError,
   OperationStreamError,
 } from '@floway-dev/upstream';
@@ -117,4 +130,65 @@ export const openaiResponsesStreamErrorMessage = (error: OperationStreamError): 
   case 'incomplete':
     return error.message;
   }
+};
+
+const errorEventWithoutSequence = (
+  event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
+): Record<string, unknown> => {
+  const { sequence_number: _sequenceNumber, ...body } = event;
+  return body;
+};
+
+export const createOpenAIResponsesCollector = (
+  _head: HttpResponseHead,
+  dump: GatewayServices['dump'],
+  options?: { readonly recordFrames?: boolean },
+): StreamCollector<OpenAIResponsesStreamEventEx, OpenAIResponsesResultEx> => {
+  const recordFrames = options?.recordFrames ?? true;
+  let terminalResponse: OpenAIResponsesResultEx | undefined;
+  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
+
+  return {
+    push: event => {
+      if (recordFrames) dump?.frame(eventFrame(event));
+      if (isOpenAIResponsesErrorEvent(event)) {
+        errorEvent = event;
+      }
+      if (
+        terminalResponse === undefined
+        && (event.type === 'response.completed'
+          || event.type === 'response.incomplete'
+          || event.type === 'response.failed')
+      ) {
+        terminalResponse = event.response;
+      }
+    },
+    finish: () => {
+      if (terminalResponse !== undefined) {
+        if (terminalResponse.status === 'failed' && errorEvent !== undefined) {
+          dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
+          return err(jsonRenderedHttpError(
+            openaiResponsesErrorHttpStatus(errorEvent),
+            errorEventWithoutSequence(errorEvent),
+          ));
+        }
+        if (terminalResponse.status === 'failed') {
+          dump?.failed('OpenAI Responses response.failed');
+        }
+        return ok(terminalResponse);
+      }
+
+      if (errorEvent !== undefined) {
+        dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
+        return err(jsonRenderedHttpError(
+          openaiResponsesErrorHttpStatus(errorEvent),
+          errorEventWithoutSequence(errorEvent),
+        ));
+      }
+
+      const missingError = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
+      dump?.failed(missingError);
+      return err(jsonRenderedHttpError(502, openaiInternalErrorPayload(missingError)));
+    },
+  };
 };

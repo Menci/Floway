@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../../../../../src/pipelines/chat/openai-responses/lib/item-id-carrier.ts';
-import {
-  copilotOpenAIResponsesCompactItemIdMembraneStage,
-  copilotOpenAIResponsesItemIdMembraneStage,
-} from '../../../../../src/pipelines/chat/openai-responses/stages/item-id-membrane.ts';
+import { copilotOpenAIResponsesItemIdMembraneStage } from '../../../../../src/pipelines/chat/openai-responses/stages/item-id-membrane.ts';
 import { stubCopilotServices } from '../../../../helpers.ts';
 import {
   compose,
@@ -28,21 +25,21 @@ import {
   operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
-  UPSTREAM_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   upstreamSpace,
   type OperationStreamError,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
-describe('Copilot OpenAI Responses item-id-membrane stages', () => {
-  test('copilotOpenAIResponsesItemIdMembraneStage restores input ids on request and normalizes output stream ids on response', async () => {
+describe('Copilot OpenAI Responses item-id-membrane stage', () => {
+  test('restores input ids on request and normalizes output stream ids on generate response', async () => {
     expect(copilotOpenAIResponsesItemIdMembraneStage.name).toBe('copilot:openai-responses:apply-item-id-membrane');
 
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
     const pipeline = compose({
       name: 'test:responses-membrane',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-      request: UPSTREAM_REQUEST,
+      request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
       response: OPERATION_RESPONSE,
       stages: [
         copilotOpenAIResponsesItemIdMembraneStage,
@@ -77,6 +74,7 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
       {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel(),
+        action: 'generate',
         payload: {
           input: [{
             type: 'reasoning',
@@ -114,48 +112,67 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
     });
   });
 
-  test('copilotOpenAIResponsesCompactItemIdMembraneStage restores input ids and wraps compaction output ids', async () => {
-    expect(copilotOpenAIResponsesCompactItemIdMembraneStage.name).toBe('copilot:openai-responses-compact:apply-item-id-membrane');
-
+  test('restores input ids and wraps only compaction output ids on compact action', async () => {
     let downstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
     const compactPipeline = compose({
       name: 'test:responses-compact-membrane',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-      request: UPSTREAM_REQUEST,
+      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+      request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
       response: OPERATION_RESPONSE,
       stages: [
-        copilotOpenAIResponsesCompactItemIdMembraneStage,
+        copilotOpenAIResponsesItemIdMembraneStage,
         defineTerminal({
           name: 'test:emit-compact',
           request: {
             payload: required<CanonicalOpenAIResponsesPayload>(),
           },
           response: {
-            response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
+            response: required<ProtocolOperationResult<'openaiResponses'>>(),
           },
-          execute: async req => {
+          execute: async (req, scope) => {
             downstreamPayload = req.payload;
-            return {
-              response: operationOk(
-                { status: 200, headers: [] },
-                {
+            const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+              yield ok({
+                type: 'response.output_item.done',
+                output_index: 0,
+                item: { type: 'message', id: 'msg_retained', status: 'completed', role: 'assistant', content: [] },
+              });
+              yield ok({
+                type: 'response.output_item.done',
+                output_index: 1,
+                item: { type: 'compaction', id: 'raw_cmp_new', encrypted_content: 'new-blob' },
+              });
+              yield ok({
+                type: 'response.completed',
+                response: {
                   id: 'resp_cmp',
-                  object: 'response.compaction' as const,
-                  created_at: 1,
-                  output: [{ type: 'compaction' as const, id: 'raw_cmp_new', encrypted_content: 'new-blob' }],
+                  object: 'response.compaction' as unknown as 'response',
+                  status: 'completed',
+                  model: 'gpt-5',
+                  output: [
+                    { type: 'message', id: 'msg_retained', status: 'completed', role: 'assistant', content: [] },
+                    { type: 'compaction', id: 'raw_cmp_new', encrypted_content: 'new-blob' },
+                  ],
+                  error: null,
+                  incomplete_details: null,
                 },
-              ),
+              });
+            })());
+            return {
+              response: operationOk({ status: 200, headers: [] }, stream),
             };
           },
         }),
       ],
     });
 
-    const result = await runPipeline(
+    const events: OpenAIResponsesStreamEventEx[] = [];
+    await runPipeline(
       compactPipeline,
       {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel(),
+        action: 'compact',
         payload: {
           input: [{
             type: 'compaction',
@@ -165,6 +182,14 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
         },
       },
       stubCopilotServices(),
+      {
+        onResponse: async (res, host) => {
+          if (!res.response.ok) throw new Error('expected ok compaction');
+          for await (const item of host.open(res.response.value.body)) {
+            if (item.ok) events.push(item.value);
+          }
+        },
+      },
     );
 
     const restored = downstreamPayload?.input[0];
@@ -172,12 +197,17 @@ describe('Copilot OpenAI Responses item-id-membrane stages', () => {
     expect(restored.id).toBe('raw_cmp_old');
     expect(restored.encrypted_content).toBe('old-blob');
 
-    if (!result.response.response.ok) throw new Error('expected ok compaction');
-    const out = result.response.response.value.body.output[0];
+    const terminal = events.find(event => event.type === 'response.completed');
+    if (terminal?.type !== 'response.completed') throw new Error('expected completed event');
+    expect(terminal.response.output[0]?.id).toBe('msg_retained');
+    const out = terminal.response.output[1];
     if (!out || !isOpenAIResponsesCompactionItem(out) || typeof out.encrypted_content !== 'string') {
       throw new Error('expected compaction output');
     }
     expect(out.id).toMatch(/^cmp_[0-9a-f]{32}$/);
+    const done = events.find(event => event.type === 'response.output_item.done' && event.output_index === 1);
+    if (done?.type !== 'response.output_item.done') throw new Error('expected compaction done event');
+    expect(done.item.id).toBe(out.id);
     expect(unwrapCopilotItemId(out.encrypted_content)).toMatchObject({
       kind: 'owned',
       value: 'new-blob',

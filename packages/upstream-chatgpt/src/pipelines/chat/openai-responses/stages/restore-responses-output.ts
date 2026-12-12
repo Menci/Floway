@@ -6,13 +6,19 @@ import {
 } from '@floway-dev/pipeline';
 import {
   operationOk,
+  type OpenAIResponsesAction,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 // Reconstructs closed `output_item.done` items omitted from terminal Codex
-// `response.{completed,incomplete,failed}` snapshots.
+// `response.{completed,incomplete,failed}` snapshots on `generate` turns.
 export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
   name: 'chatgpt:openai-responses:restore-responses-output',
+  request: {
+    needs: {
+      action: required<OpenAIResponsesAction>(),
+    },
+  },
   response: {
     needs: {
       response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -23,7 +29,7 @@ export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (!res.response.ok) return res;
+    if (req.action !== 'generate' || !res.response.ok) return res;
 
     const { head, body } = res.response.value;
     const restored = createStream(scope, producer => (async function* () {

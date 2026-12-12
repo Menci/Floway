@@ -9,11 +9,10 @@ import {
   sseResponseHeaders,
   type GatewayServices,
   type SseStreamHandlers,
-  type StreamCollector,
 } from '../../../common/index.ts';
 import { openaiInternalErrorPayload } from '../../../common/lib/openai-errors.ts';
 import {
-  openaiResponsesErrorHttpStatus,
+  createOpenAIResponsesCollector,
   wrapNonJsonOpenAIResponsesError,
 } from '../lib/encode-http.ts';
 import {
@@ -21,8 +20,6 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../lib/items.ts';
 import {
-  err,
-  ok,
   setHeader,
   type HttpHeaders,
   type StageScope,
@@ -36,7 +33,6 @@ import {
 import {
   isOpenAIResponsesErrorEvent,
   isOpenAIResponsesTerminalEvent,
-  OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
   openaiResponsesProtocolFrameToSSEFrame,
   type OpenAIResponsesErrorEx,
   type OpenAIResponsesResultEx,
@@ -59,65 +55,6 @@ const buildOpenAIResponsesSseHeaders = (head: Pick<HttpResponseHead, 'headers'>)
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 );
-
-const errorEventWithoutSequence = (
-  event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
-): Record<string, unknown> => {
-  const { sequence_number: _sequenceNumber, ...body } = event;
-  return body;
-};
-
-const createOpenAIResponsesCollector = (
-  _head: HttpResponseHead,
-  dump: GatewayServices['dump'],
-): StreamCollector<OpenAIResponsesStreamEventEx, OpenAIResponsesResultEx> => {
-  let terminalResponse: OpenAIResponsesResultEx | undefined;
-  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
-
-  return {
-    push: event => {
-      dump?.frame(eventFrame(event));
-      if (isOpenAIResponsesErrorEvent(event)) {
-        errorEvent = event;
-      }
-      if (
-        terminalResponse === undefined
-        && (event.type === 'response.completed'
-          || event.type === 'response.incomplete'
-          || event.type === 'response.failed')
-      ) {
-        terminalResponse = event.response;
-      }
-    },
-    finish: () => {
-      if (terminalResponse !== undefined) {
-        if (terminalResponse.status === 'failed' && errorEvent !== undefined) {
-          dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-          return err(jsonRenderedHttpError(
-            openaiResponsesErrorHttpStatus(errorEvent),
-            errorEventWithoutSequence(errorEvent),
-          ));
-        }
-        if (terminalResponse.status === 'failed') {
-          dump?.failed('OpenAI Responses response.failed');
-        }
-        return ok(terminalResponse);
-      }
-
-      if (errorEvent !== undefined) {
-        dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-        return err(jsonRenderedHttpError(
-          openaiResponsesErrorHttpStatus(errorEvent),
-          errorEventWithoutSequence(errorEvent),
-        ));
-      }
-
-      const missingError = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
-      dump?.failed(missingError);
-      return err(jsonRenderedHttpError(502, openaiInternalErrorPayload(missingError)));
-    },
-  };
-};
 
 const createOpenAIResponsesSseHandlers = (
   _req: Record<never, never>,

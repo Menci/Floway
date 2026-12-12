@@ -185,6 +185,7 @@ describe('custom ingress header rules', () => {
       observed[pathname] = valuesFor(init.headers as [string, string][], HEADER);
       if (pathname === '/v1/chat/completions') return sseResponse('data: [DONE]\n\n');
       if (pathname === '/v1/responses') return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r","object":"response","created_at":1,"status":"completed","model":"chat","output":[]}}\n\n');
+      if (pathname === '/v1/responses/compact') return jsonResponse({ id: 'cmp_1', object: 'response.compaction', output: [] });
       if (pathname === '/v1/messages') return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       if (pathname.endsWith(':streamGenerateContent')) return sseResponse('data: {"candidates":[{"finishReason":"STOP"}]}\n\n');
       if (pathname === '/v2/rerank') return jsonResponse({ results: [] });
@@ -203,8 +204,8 @@ describe('custom ingress header rules', () => {
     await runCustomPipeline('alphaSearch', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { query: 'hi' } }, fetcher);
     await runCustomPipeline('openaiChatCompletions', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { messages: [] } }, fetcher, drain);
     await runCustomPipeline('openaiCompletions', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { prompt: 'hi' } }, fetcher);
-    await runCustomPipeline('openaiResponses', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { input: [] } }, fetcher, drain);
-    await runCustomPipeline('openaiResponsesCompact', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { input: [] } }, fetcher);
+    await runCustomPipeline('openaiResponses', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { input: [] }, action: 'generate' }, fetcher, drain);
+    await runCustomPipeline('openaiResponses', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { input: [] }, action: 'compact' }, fetcher, drain);
     await runCustomPipeline('anthropicMessages', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: anthropicPayload, anthropicBeta: [] }, fetcher, drain);
     await runCustomPipeline('anthropicMessagesCountTokens', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: anthropicPayload, anthropicBeta: [] }, fetcher);
     await runCustomPipeline('geminiGenerateContent', { 'inbound.http.headers': inbound, upstream: snapshot, model, payload: { contents: [] } }, fetcher, drain);

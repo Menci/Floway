@@ -16,7 +16,6 @@ import type {
 } from '@floway-dev/protocols/openai-chat-completions';
 import type {
   CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesCompactionResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals } from '@floway-dev/test-utils';
@@ -75,7 +74,7 @@ test('allocateLoweredCustomToolName keeps bare names unless a function collides 
   expect(longAlias.length).toBeLessThanOrEqual(64);
 });
 
-test('OpenAI Responses custom-tool lowering and restoration handles collisions, streams, and compaction', () => {
+test('OpenAI Responses custom-tool lowering and restoration handles collisions and streams', () => {
   const payload: CanonicalOpenAIResponsesPayload = {
     input: [
       { type: 'custom_tool_call', id: 'ctc_1', call_id: 'call_1', name: 'edit', input: 'patch' },
@@ -114,20 +113,6 @@ test('OpenAI Responses custom-tool lowering and restoration handles collisions, 
     },
   }]);
   assertEquals(restorer.flush(), []);
-
-  const compactionInput: OpenAIResponsesCompactionResultEx = {
-    id: 'cmp_1',
-    object: 'response.compaction',
-    created_at: 1,
-    output: [
-      { type: 'function_call', id: 'fc_2', call_id: 'call_2', name: 'edit_2', arguments: '{"input":"hello"}' },
-    ],
-    usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
-  };
-  const compacted = lowered.restoreCompaction(compactionInput);
-  assertEquals(compacted.output, [
-    { type: 'custom_tool_call', id: 'ctc_2', call_id: 'call_2', name: 'edit', input: 'hello' },
-  ]);
 });
 
 test('OpenAI Chat Completions custom-tool lowering rewrites declarations, selectors, history, and preserves extra fields', () => {

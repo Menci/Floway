@@ -122,6 +122,7 @@ describe('custom transport URLs and auth styles', () => {
       seen.push(url);
       if (url.endsWith('/messages/')) return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       if (url.endsWith('/chat/completions')) return sseResponse('data: [DONE]\n\n');
+      if (url.endsWith('/responses/compact')) return jsonResponse({ id: 'cmp_1', object: 'response.compaction', output: [] });
       return jsonResponse({});
     };
 
@@ -153,14 +154,20 @@ describe('custom transport URLs and auth styles', () => {
       fetcher,
     );
     await runCustomPipeline(
-      'openaiResponsesCompact',
+      'openaiResponses',
       {
         'inbound.http.headers': [],
         upstream: snapshot,
         model,
         payload: { input: [] },
+        action: 'compact',
       },
       fetcher,
+      async (res, host) => {
+        if (res.response.ok) {
+          for await (const _item of host.open(res.response.value.body)) { /* drain */ }
+        }
+      },
     );
     await runCustomPipeline(
       'alphaSearch',

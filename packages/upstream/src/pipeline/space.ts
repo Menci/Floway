@@ -84,7 +84,6 @@ type ProtocolOpSpaceMap = {
 export const protocolOpSpaces: ProtocolOpSpaceMap = Object.freeze({
   openaiChatCompletions: defineSpace<ProtocolOpMap['openaiChatCompletions']['request'], ProtocolOpResponseSlot<'openaiChatCompletions'>>(),
   openaiResponses: defineSpace<ProtocolOpMap['openaiResponses']['request'], ProtocolOpResponseSlot<'openaiResponses'>>(),
-  openaiResponsesCompact: defineSpace<ProtocolOpMap['openaiResponsesCompact']['request'], ProtocolOpResponseSlot<'openaiResponsesCompact'>>(),
   anthropicMessages: defineSpace<ProtocolOpMap['anthropicMessages']['request'], ProtocolOpResponseSlot<'anthropicMessages'>>(),
   anthropicMessagesCountTokens: defineSpace<ProtocolOpMap['anthropicMessagesCountTokens']['request'], ProtocolOpResponseSlot<'anthropicMessagesCountTokens'>>(),
   geminiGenerateContent: defineSpace<ProtocolOpMap['geminiGenerateContent']['request'], ProtocolOpResponseSlot<'geminiGenerateContent'>>(),
@@ -108,6 +107,11 @@ export const UPSTREAM_REQUEST = {
 export const UPSTREAM_ANTHROPIC_REQUEST = {
   ...UPSTREAM_REQUEST,
   anthropicBeta: required,
+} as const;
+
+export const UPSTREAM_OPENAI_RESPONSES_REQUEST = {
+  ...UPSTREAM_REQUEST,
+  action: required,
 } as const;
 
 export const OPERATION_RESPONSE = {

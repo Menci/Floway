@@ -14,7 +14,6 @@ import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesCustomTool,
   type OpenAIResponsesFunctionCallOutputItem,
   type OpenAIResponsesFunctionTool,
@@ -61,7 +60,6 @@ export type LowerOpenAIResponsesCustomToolsResult = LowerRequestResult<
   CanonicalOpenAIResponsesPayload,
   {
     readonly createStreamRestorer: () => LoweringStreamRestorer<OpenAIResponsesStreamEventEx>;
-    readonly restoreCompaction: (result: OpenAIResponsesCompactionResultEx) => OpenAIResponsesCompactionResultEx;
   }
 >;
 
@@ -663,8 +661,6 @@ const createOpenAIResponsesCustomToolStreamRestorer = (
 const bindResponsesCustomToolRestorers = (plan: OpenAIResponsesCustomToolLoweringPlan) => ({
   createStreamRestorer: (): LoweringStreamRestorer<OpenAIResponsesStreamEventEx> =>
     createOpenAIResponsesCustomToolStreamRestorer(plan),
-  restoreCompaction: (result: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx =>
-    restoreOpenAIResponsesCustomToolCompactionOutput(result, plan),
 });
 
 export const lowerOpenAIResponsesCustomTools = (
@@ -694,34 +690,4 @@ export const lowerOpenAIResponsesCustomTools = (
     }
     throw error;
   }
-};
-
-const restoreOpenAIResponsesCustomToolCompactionOutput = (
-  result: OpenAIResponsesCompactionResultEx,
-  plan: OpenAIResponsesCustomToolLoweringPlan,
-): OpenAIResponsesCompactionResultEx => {
-  if (!Array.isArray(result.output)) return result;
-  let changed = false;
-  const output = result.output.map(item => {
-    const candidate = item as OpenAIResponsesOutputItemEx;
-    if (candidate.type === 'additional_tools' || candidate.type === 'tool_search_output') {
-      const restored = restoreTools(candidate.tools, plan);
-      if (restored.some((tool, index) => tool !== candidate.tools[index])) {
-        changed = true;
-        return { ...candidate, tools: restored };
-      }
-      return item;
-    }
-    if (candidate.type !== 'function_call') return item;
-    const match = resolveLoweredCall(candidate, plan);
-    if (match === undefined) return item;
-    changed = true;
-    return toClientCustomToolCall(
-      candidate,
-      toClientCustomToolCallId(candidate.id),
-      match,
-      unwrapCustomToolInput(candidate.arguments),
-    );
-  });
-  return changed ? { ...result, output } : result;
 };

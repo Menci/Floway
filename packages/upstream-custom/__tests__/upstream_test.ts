@@ -72,7 +72,7 @@ const runCustomPipeline = async <Op extends ProtocolOp>(
 };
 
 describe('customUpstreamRegistration', () => {
-  test('exposes all 15 custom pipelines on customUpstreamRegistration.pipelines', () => {
+  test('exposes all 14 custom pipelines on customUpstreamRegistration.pipelines', () => {
     expect(Object.keys(customUpstreamRegistration.pipelines).sort()).toEqual([
       'alphaSearch',
       'anthropicMessages',
@@ -87,7 +87,6 @@ describe('customUpstreamRegistration', () => {
       'openaiImagesEdits',
       'openaiImagesGenerations',
       'openaiResponses',
-      'openaiResponsesCompact',
       'rerank',
     ]);
   });
@@ -234,7 +233,7 @@ describe('customUpstreamRegistration', () => {
     }
   });
 
-  test('splits openaiResponses (stream-only) and openaiResponsesCompact (scalar-only projected via toCompactPayloadShape)', async () => {
+  test('handles openaiResponses generate (SSE) and compact (unary JSON widened to synthetic SSE via toCompactPayloadShape)', async () => {
     const record = buildCustomUpstream({ modelsFetchEnabled: false });
     const snapshot = toUpstreamSnapshot(record);
     const [model] = await customUpstreamRegistration.getModels(record, {
@@ -271,7 +270,7 @@ describe('customUpstreamRegistration', () => {
     const seenResponseEvents: string[] = [];
     await runCustomPipeline(
       'openaiResponses',
-      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload, action: 'generate' },
       fetcher,
       async (res, host) => {
         expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
@@ -291,19 +290,28 @@ describe('customUpstreamRegistration', () => {
       tools: sharedPayload.tools,
     });
 
+    let compactTerminal: unknown;
     const compactRes = await runCustomPipeline(
-      'openaiResponsesCompact',
-      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload },
+      'openaiResponses',
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: sharedPayload, action: 'compact' },
       fetcher,
+      async (res, host) => {
+        expect(res.response.ok && isStream(res.response.value.body)).toBe(true);
+        if (!res.response.ok) return;
+        for await (const item of host.open(res.response.value.body)) {
+          expect(item.ok).toBe(true);
+          if (item.ok && item.value.type === 'response.completed') {
+            compactTerminal = item.value.response;
+          }
+        }
+      },
     );
-    expect(compactRes.response.ok && !isStream(compactRes.response.value.body)).toBe(true);
-    if (compactRes.response.ok) {
-      expect(compactRes.response.value.body).toEqual({
-        id: 'cmp_1',
-        object: 'response.compaction',
-        output: [],
-      });
-    }
+    expect(compactRes['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(compactTerminal).toEqual({
+      id: 'cmp_1',
+      object: 'response.compaction',
+      output: [],
+    });
     expect(bodies['/v1/responses/compact']).toEqual({
       model: 'gpt-5',
       instructions: 'Be concise.',
@@ -359,7 +367,7 @@ describe('customUpstreamRegistration', () => {
 
     await runCustomPipeline(
       'openaiResponses',
-      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: [] } },
+      { 'inbound.http.headers': [], upstream: snapshot, model: model!, payload: { input: [] }, action: 'generate' },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {

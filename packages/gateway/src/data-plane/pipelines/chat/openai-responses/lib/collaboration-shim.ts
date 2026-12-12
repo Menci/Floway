@@ -2,7 +2,6 @@ import { openaiResponsesInputError } from './encode-http.ts';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesCompactionResultEx,
   OpenAIResponsesOutputFunctionCallEx,
   OpenAIResponsesOutputItemEx,
   OpenAIResponsesResultEx,
@@ -414,19 +413,4 @@ export const rewriteCollaborationShimPayload = (
   };
 
   return { kind: 'rewritten' as const, payload: rewrittenPayload, targetNamespace, names };
-};
-
-export const restoreCollaborationCompactionOutput = (
-  result: OpenAIResponsesCompactionResultEx,
-  targetNamespace: string,
-  names: ReadonlySet<string>,
-): OpenAIResponsesCompactionResultEx => {
-  if (!Array.isArray(result.output)) return result;
-  let changed = false;
-  const output = result.output.map(item => {
-    const restored = clientItem(item as OpenAIResponsesOutputItemEx, targetNamespace, names);
-    if (restored !== item) changed = true;
-    return restored;
-  });
-  return changed ? { ...result, output } : result;
 };

@@ -19,10 +19,7 @@ import {
   chatgptOpenAIResponsesDeriveContextStage,
 } from './chat/openai-responses/stages/derive-context.ts';
 import { chatgptOpenAIResponsesEnsureSseContentTypeStage } from './chat/openai-responses/stages/ensure-sse-content-type.ts';
-import {
-  chatgptOpenAIResponsesCompactEncodeLiteStage,
-  chatgptOpenAIResponsesLiteMembraneStage,
-} from './chat/openai-responses/stages/responses-lite.ts';
+import { chatgptOpenAIResponsesLiteMembraneStage } from './chat/openai-responses/stages/responses-lite.ts';
 import { chatgptOpenAIResponsesRestoreResponsesOutputStage } from './chat/openai-responses/stages/restore-responses-output.ts';
 import { chatgptOpenAIResponsesShapePayloadStage } from './chat/openai-responses/stages/shape-payload.ts';
 import {
@@ -47,6 +44,7 @@ import {
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
 import {
   createBuildHttpRequestStage,
+  createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   createFilterInboundHeadersStage,
   protocolOpSpaces,
@@ -54,12 +52,11 @@ import {
   sendHttpStage,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
-  type OutboundHttpRequest,
-  type UpstreamModel,
-  type ProtocolOpMap,
+  type OpenAIResponsesAction,
   type UpstreamPipelineMap,
 } from '@floway-dev/upstream';
 
@@ -92,23 +89,6 @@ const buildImageWireHeaders = (headers: HttpHeaders, turnId: string): HttpHeader
   ['x-codex-image-turn-id', turnId],
 ];
 
-const buildChatGPTResponsesHttpRequest = <Op extends 'openaiResponses' | 'openaiResponsesCompact'>(
-  op: Op,
-  build: (input: {
-    readonly model: UpstreamModel;
-    readonly payload: ProtocolOpMap[Op]['request']['payload'];
-    readonly context: ChatGPTResponsesRequestContext;
-  }) => OutboundHttpRequest,
-) =>
-  createBuildHttpRequestStage(op, {
-    name: `chatgpt:${PROTOCOL_OPS[op].slug}:build-http-request`,
-    needs: {
-      'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
-    },
-    consumes: ['chatgpt.responsesContext'],
-    build: ({ model, payload, 'chatgpt.responsesContext': context }) => build({ model, payload, context }),
-  });
-
 const buildChatGPTImageHttpRequest = <Op extends 'openaiImagesGenerations' | 'openaiImagesEdits'>(
   op: Op,
   path: string,
@@ -136,7 +116,7 @@ export const chatgptPipelines = {
       chatgptAccountSpace,
       chatgptResponsesContextSpace,
     ],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    request: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'inbound.http.headers': required },
     response: OPERATION_RESPONSE,
     stages: [
       createFilterInboundHeadersStage({
@@ -147,89 +127,71 @@ export const chatgptPipelines = {
       chatgptOpenAIResponsesDeriveContextStage,
       chatgptOpenAIResponsesShapePayloadStage,
       chatgptOpenAIResponsesLiteMembraneStage,
-      buildChatGPTResponsesHttpRequest('openaiResponses', ({ model, payload, context }) => {
-        const turnMetadata = buildChatGPTTurnMetadataJson(
-          context.identity,
-          payload.input.some(item => item.type === 'compaction_trigger')
-            ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
-            : { requestKind: 'turn' },
-          context.clientTurnMetadata,
-        );
-        return {
-          url: `${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_PATH}`,
-          method: 'POST',
-          headers: buildCodexWireHeaders({
-            accept: 'text/event-stream',
-            identity: context.identity,
-            turnMetadataJson: turnMetadata.header,
-            responsesLite: context.responsesLite,
-          }),
-          body: {
-            kind: 'json',
-            value: buildChatGPTOpenAIResponsesBody(
-              payload,
-              model.id,
+      createBuildHttpRequestStage('openaiResponses', {
+        name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:build-http-request`,
+        needs: {
+          action: required<OpenAIResponsesAction>(),
+          'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
+        },
+        consumes: ['chatgpt.responsesContext'],
+        build: ({ model, payload, action, 'chatgpt.responsesContext': context }) => {
+          if (action === 'compact') {
+            const turnMetadata = buildChatGPTTurnMetadataJson(
               context.identity,
-              turnMetadata.body,
-              context.clientMetadata,
-            ),
-          },
-        };
+              { requestKind: 'compaction' },
+              context.clientTurnMetadata,
+            );
+            return {
+              url: `${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_COMPACT_PATH}`,
+              method: 'POST',
+              headers: buildCodexWireHeaders({
+                accept: 'application/json',
+                identity: context.identity,
+                turnMetadataJson: turnMetadata.header,
+                responsesLite: context.responsesLite,
+              }),
+              body: {
+                kind: 'json',
+                value: buildChatGPTOpenAIResponsesCompactBody(payload, model.id),
+              },
+            };
+          }
+
+          const turnMetadata = buildChatGPTTurnMetadataJson(
+            context.identity,
+            payload.input.some(item => item.type === 'compaction_trigger')
+              ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
+              : { requestKind: 'turn' },
+            context.clientTurnMetadata,
+          );
+          return {
+            url: `${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_PATH}`,
+            method: 'POST',
+            headers: buildCodexWireHeaders({
+              accept: 'text/event-stream',
+              identity: context.identity,
+              turnMetadataJson: turnMetadata.header,
+              responsesLite: context.responsesLite,
+            }),
+            body: {
+              kind: 'json',
+              value: buildChatGPTOpenAIResponsesBody(
+                payload,
+                model.id,
+                context.identity,
+                turnMetadata.body,
+                context.clientMetadata,
+              ),
+            },
+          };
+        },
       }),
       chatgptAuthenticateRequestStage,
       chatgptOpenAIResponsesRestoreResponsesOutputStage,
-      createDecodeProtocolResponseStage('openaiResponses'),
+      createDecodeOpenAIResponsesStage(),
       chatgptCaptureQuotaStage,
       readHttpResponseStage,
       chatgptOpenAIResponsesEnsureSseContentTypeStage,
-      sendHttpStage,
-    ],
-  }),
-
-  openaiResponsesCompact: compose({
-    name: `chatgpt:${PROTOCOL_OPS.openaiResponsesCompact.slug}`,
-    spaces: [
-      upstreamSpace,
-      protocolOpSpaces.openaiResponsesCompact,
-      chatgptAccountSpace,
-      chatgptResponsesContextSpace,
-    ],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      createFilterInboundHeadersStage({
-        name: `chatgpt:${PROTOCOL_OPS.openaiResponsesCompact.slug}:filter-inbound-headers`,
-        allow: CHATGPT_RESPONSES_ALLOWED_INBOUND_HEADERS,
-      }),
-      chatgptLoadAccountStage,
-      chatgptOpenAIResponsesDeriveContextStage,
-      chatgptOpenAIResponsesShapePayloadStage,
-      chatgptOpenAIResponsesCompactEncodeLiteStage,
-      buildChatGPTResponsesHttpRequest('openaiResponsesCompact', ({ model, payload, context }) => {
-        const turnMetadata = buildChatGPTTurnMetadataJson(
-          context.identity,
-          { requestKind: 'compaction' },
-          context.clientTurnMetadata,
-        );
-        return {
-          url: `${CHATGPT_BACKEND_BASE}${CHATGPT_OPENAI_RESPONSES_COMPACT_PATH}`,
-          method: 'POST',
-          headers: buildCodexWireHeaders({
-            accept: 'application/json',
-            identity: context.identity,
-            turnMetadataJson: turnMetadata.header,
-            responsesLite: context.responsesLite,
-          }),
-          body: {
-            kind: 'json',
-            value: buildChatGPTOpenAIResponsesCompactBody(payload, model.id),
-          },
-        };
-      }),
-      chatgptAuthenticateRequestStage,
-      createDecodeProtocolResponseStage('openaiResponsesCompact'),
-      chatgptCaptureQuotaStage,
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),

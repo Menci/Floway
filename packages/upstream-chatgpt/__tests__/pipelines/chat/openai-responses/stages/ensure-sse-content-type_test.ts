@@ -18,8 +18,10 @@ import {
 } from '@floway-dev/pipeline';
 import { runPipeline, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
+  protocolOpSpaces,
   upstreamSpace,
   type HttpTransportFailure,
+  type OpenAIResponsesAction,
   type OutboundHttpRawResponse,
 } from '@floway-dev/upstream';
 
@@ -27,6 +29,7 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 const runStage = async (args: {
+  readonly action?: OpenAIResponsesAction;
   readonly status?: number;
   readonly headers?: HttpHeaders;
   readonly transportFailure?: HttpTransportFailure;
@@ -37,8 +40,8 @@ const runStage = async (args: {
 
   const pipeline = compose({
     name: 'test:chatgpt-ensure-sse-content-type',
-    spaces: [upstreamSpace],
-    request: {},
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
+    request: { action: required },
     response: { 'outbound.http.raw': required },
     stages: [
       chatgptOpenAIResponsesEnsureSseContentTypeStage,
@@ -68,7 +71,7 @@ const runStage = async (args: {
     ],
   });
 
-  const result = await runPipeline(pipeline, {}, stubUpstreamServices(), {
+  const result = await runPipeline(pipeline, { action: args.action ?? 'generate' }, stubUpstreamServices(), {
     onResponse: async (res, host) => {
       const raw = res['outbound.http.raw'];
       if (raw.ok) {
@@ -139,5 +142,12 @@ describe('chatgptOpenAIResponsesEnsureSseContentTypeStage', () => {
     const failure: HttpTransportFailure = { kind: 'transport', error: new Error('reset') };
     const failed = await runStage({ transportFailure: failure });
     expect(failed.result.response['outbound.http.raw']).toEqual(err(failure));
+
+    const compactAbsent = await runStage({
+      action: 'compact',
+      status: 200,
+      headers: [['x-codex-plan-type', 'plus']],
+    });
+    expect(getHeader(compactAbsent.observedHeaders!, 'content-type')).toBeUndefined();
   });
 });

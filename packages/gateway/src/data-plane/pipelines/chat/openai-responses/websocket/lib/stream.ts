@@ -15,6 +15,7 @@ import {
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
 import {
+  completeOpenAIResponsesEventResource,
   completeResponseResource,
   type ResponseResourceSources,
 } from '../../lib/response-resource.ts';
@@ -196,13 +197,13 @@ export const deliverWebSocketTurnStream = async (options: {
       if (turn.interrupted) break;
       if (terminalEvent !== undefined) continue;
 
-      const event = isOpenAIResponsesSessionLifecycleEvent(item.value.type)
+      const sessionEvent = isOpenAIResponsesSessionLifecycleEvent(item.value.type)
         ? (await applyOpenAIResponsesSessionEvent(item.value, {
             committer,
             responseId: turn.responseId,
-            resourceSources,
           })).event
-        : item.value as ClientOpenAIResponsesStreamEvent;
+        : item.value;
+      const event = completeOpenAIResponsesEventResource(sessionEvent, resourceSources);
 
       dump?.frame(eventFrame(event));
 

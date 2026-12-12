@@ -1,14 +1,5 @@
-import { normalizeOpenAIResponsesCompactUsageStage } from './compact/stages/normalize-usage.ts';
-import {
-  prepareOpenAIResponsesCompactHostedToolsStage,
-  shimOpenAIResponsesCompactCollaborationStage,
-  shimOpenAIResponsesCompactCustomToolStage,
-  shimOpenAIResponsesCompactInputStage,
-  stripOpenAIResponsesCompactRequestFlagsStage,
-} from './compact/stages/shim-native.ts';
 import {
   createOpenAIResponsesStreamCompletenessTracker,
-  openaiResponsesCompactUsageOptions,
   openaiResponsesUsageOptions,
 } from './lib/usage.ts';
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
@@ -25,7 +16,7 @@ import {
 } from '../../common/index.ts';
 import { openaiUnsupportedUpstreamError } from '../../common/lib/openai-errors.ts';
 import {
-  CHAT_TARGET_REQUEST,
+  CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   isOpenAIResponsesFirstOutputToken,
 } from '../common/index.ts';
@@ -36,7 +27,7 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 export const openaiResponsesTarget = compose({
   name: 'gateway:openai-responses:target',
   spaces: [gatewaySpace, protocolOpSpaces.openaiResponses],
-  request: CHAT_TARGET_REQUEST,
+  request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
     shimOpenAIResponsesAgentMessageStage,
@@ -57,29 +48,6 @@ export const openaiResponsesTarget = compose({
     }),
     createDispatchUpstreamStage('openaiResponses', {
       unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponses'),
-    }),
-  ],
-});
-
-export const openaiResponsesCompactTarget = compose({
-  name: 'gateway:openai-responses-compact:target',
-  spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
-  request: CHAT_TARGET_REQUEST,
-  response: GATEWAY_CORE_RESPONSE,
-  stages: [
-    shimOpenAIResponsesCompactInputStage,
-    prepareOpenAIResponsesCompactHostedToolsStage,
-    shimOpenAIResponsesCompactCollaborationStage,
-    shimOpenAIResponsesCompactCustomToolStage,
-    createRecordMeteringStage('openaiResponsesCompact', {
-      operation: 'chat',
-      usage: openaiResponsesCompactUsageOptions,
-    }),
-    shapeOpenAIResponsesRequestStage,
-    stripOpenAIResponsesCompactRequestFlagsStage,
-    normalizeOpenAIResponsesCompactUsageStage,
-    createDispatchUpstreamStage('openaiResponsesCompact', {
-      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponsesCompact'),
     }),
   ],
 });

@@ -12,17 +12,21 @@ import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/open
 import {
   operationOk,
   PROTOCOL_OPS,
+  type OpenAIResponsesAction,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
-// Symmetric Responses Lite membrane for `/codex/responses`: encodes top-level
-// `tools` and `instructions` into Lite input items on the request path and
-// projects those moved fields back onto decoded SSE response snapshots.
+// Symmetric Responses Lite membrane for `/codex/responses` and
+// `/codex/responses/compact`: encodes top-level `tools` and `instructions` into
+// Lite input items on the request path, and on `generate` projects those moved
+// fields back onto decoded SSE response snapshots. Compaction responses carry
+// no top-level response snapshot fields, so `compact` skips response projection.
 export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
   name: `chatgpt:${PROTOCOL_OPS.openaiResponses.slug}:apply-responses-lite`,
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
+      action: required<OpenAIResponsesAction>(),
       'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
     },
     provides: {
@@ -48,7 +52,7 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
       ...req,
       payload: encoded.body,
     });
-    if (!res.response.ok || Object.keys(encoded.movedFields).length === 0) {
+    if (req.action === 'compact' || !res.response.ok || Object.keys(encoded.movedFields).length === 0) {
       return res;
     }
 
@@ -70,32 +74,5 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
       ...res,
       response: operationOk(head, projected),
     };
-  },
-});
-
-// Request-only Responses Lite encoder for `/codex/responses/compact`, whose
-// scalar compaction response carries no top-level response snapshot fields.
-export const chatgptOpenAIResponsesCompactEncodeLiteStage = defineStep({
-  name: `chatgpt:${PROTOCOL_OPS.openaiResponsesCompact.slug}:encode-responses-lite`,
-  request: {
-    needs: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
-      'chatgpt.responsesContext': required<ChatGPTResponsesRequestContext>(),
-    },
-    provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
-    },
-  },
-  execute: async (req, scope) => {
-    const context = req['chatgpt.responsesContext'];
-    if (!context.responsesLite) {
-      return await scope.next(req);
-    }
-
-    const encoded = encodeChatGPTResponsesLiteRequest(req.payload, context.identity.threadId);
-    return await scope.next({
-      ...req,
-      payload: encoded.body,
-    });
   },
 });
