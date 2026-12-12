@@ -5,10 +5,6 @@ import { gatewayRuntimeBindingsFromContext } from '../runtime/bindings.ts';
 import { getEnvOptional, timingSafeEqual } from '@floway-dev/platform';
 import { resolveClientSettings, type ResolvedClientSettings } from '@floway-dev/protocols/common';
 
-// The site name is branding the sign-in page needs before anyone authenticates.
-const PUBLIC_PATHS = new Set(['/api/health', '/api/site-settings', '/favicon.ico']);
-const AUTH_VALIDATE_PATHS = new Set(['/auth/login']);
-
 // The slots auth middleware stamps on every authenticated request. All
 // optional because public / login routes carry none; handlers that require
 // one assert via the typed accessors below rather than reading c.get raw.
@@ -26,71 +22,128 @@ export interface AuthVars {
 // Default to `string` for handlers that don't read a path param.
 export type AuthedContext<Path extends string = string> = Context<{ Variables: AuthVars }, Path>;
 
-export const authMiddleware = async (c: AuthedContext, next: Next) => {
-  const path = c.req.path;
-  if (PUBLIC_PATHS.has(path) && c.req.method === 'GET') return await next();
-  if (AUTH_VALIDATE_PATHS.has(path) && c.req.method === 'POST') return await next();
+export type ApiKeyAuthFailureReason = 'invalid_api_key' | 'api_key_disabled';
 
+export type AuthFailureReason =
+  | 'missing_credentials'
+  | 'invalid_session'
+  | 'session_not_allowed'
+  | 'admin_key_login_only'
+  | ApiKeyAuthFailureReason;
+
+export interface AuthFailure {
+  readonly status: 401;
+  readonly reason: AuthFailureReason;
+  readonly message: string;
+}
+
+export type ResolvedApiKeyAuth =
+  | { readonly ok: true; readonly apiKey: ApiKey; readonly user: User; readonly clientSettings: ResolvedClientSettings }
+  | { readonly ok: false; readonly failure: AuthFailure & { readonly reason: ApiKeyAuthFailureReason } };
+
+const extractSessionToken = (c: AuthedContext, allowDumpQuerySession: boolean): string | undefined => {
   // Browsers cannot attach custom headers to EventSource, so the dump SSE
   // stream — the only browser-driven SSE endpoint — accepts the session
   // token as a query string instead. Path/method are pinned to the single
   // endpoint that needs it to keep the URL-leak surface narrow.
-  const isDumpStreamGet = c.req.method === 'GET'
-    && /^\/api\/dump\/keys\/[^/]+\/stream$/.test(path);
-  const sessionToken = c.req.header('x-floway-session')
+  const isDumpStreamGet = allowDumpQuerySession
+    && c.req.method === 'GET'
+    && /^\/api\/dump\/keys\/[^/]+\/stream$/.test(c.req.path);
+  return c.req.header('x-floway-session')
     ?? (isDumpStreamGet ? c.req.query('session') : undefined);
+};
+
+export const authenticateRequest = async (
+  c: AuthedContext,
+  options: { readonly allowSession: boolean },
+): Promise<AuthFailure | null> => {
+  const sessionToken = extractSessionToken(c, options.allowSession);
   if (sessionToken) {
-    if (!(path.startsWith('/api/') || path.startsWith('/auth/'))) {
-      return c.json({ error: 'Session tokens are only valid on dashboard routes; data-plane requests must use an API key.' }, 401);
+    if (!options.allowSession) {
+      return {
+        status: 401,
+        reason: 'session_not_allowed',
+        message: 'Session tokens are only valid on dashboard routes; data-plane requests must use an API key.',
+      };
     }
     const { repo } = gatewayRuntimeBindingsFromContext(c);
     const session = await repo.sessions.getByIdAndTouch(sessionToken);
-    if (!session) return c.json({ error: 'Invalid session' }, 401);
+    if (!session) {
+      return { status: 401, reason: 'invalid_session', message: 'Invalid session' };
+    }
     const user = await repo.users.getById(session.userId);
     if (!user) {
       await repo.sessions.deleteById(sessionToken);
-      return c.json({ error: 'Invalid session' }, 401);
+      return { status: 401, reason: 'invalid_session', message: 'Invalid session' };
     }
     c.set('user', user);
     c.set('sessionId', sessionToken);
-    return await next();
+    return null;
   }
 
   const rawKey = extractApiKey(c);
-  if (!rawKey) return c.json({ error: 'Unauthorized' }, 401);
+  if (!rawKey) {
+    return {
+      status: 401,
+      reason: 'missing_credentials',
+      message: options.allowSession ? 'Unauthorized' : 'Missing API key.',
+    };
+  }
 
   const adminKey = getEnvOptional('ADMIN_KEY', '');
   if (adminKey) {
     const utf8 = new TextEncoder();
     if (timingSafeEqual(utf8.encode(rawKey), utf8.encode(adminKey))) {
-      return c.json({ error: 'ADMIN_KEY is only valid via POST /auth/login (leave username blank).' }, 401);
+      return {
+        status: 401,
+        reason: 'admin_key_login_only',
+        message: 'ADMIN_KEY is only valid via POST /auth/login (leave username blank).',
+      };
     }
   }
 
   const resolved = await resolveAuthenticatedApiKey(gatewayRuntimeBindingsFromContext(c).repo, rawKey);
-  if (resolved === null) return c.json({ error: 'Unauthorized' }, 401);
+  if (!resolved.ok) return resolved.failure;
   c.set('apiKey', resolved.apiKey);
   c.set('user', resolved.user);
   c.set('clientSettings', resolved.clientSettings);
+  return null;
+};
+
+export const controlPlaneAuthMiddleware = async (c: AuthedContext, next: Next) => {
+  const failure = await authenticateRequest(c, { allowSession: true });
+  if (failure !== null) return c.json({ error: failure.message }, failure.status);
   await next();
 };
 
 // Re-resolving the presented credential at each logical WebSocket request
-// revokes rotated/deleted keys and applies the current key and user policies.
+// revokes rotated/deleted/disabled keys and applies the current key and user policies.
 export const resolveAuthenticatedApiKey = async (
   repo: Pick<Repo, 'apiKeys' | 'users' | 'clientSettings'>,
   rawKey: string,
-): Promise<{
-  readonly apiKey: ApiKey;
-  readonly user: User;
-  readonly clientSettings: ResolvedClientSettings;
-} | null> => {
+): Promise<ResolvedApiKeyAuth> => {
   const apiKey = await repo.apiKeys.findByRawKey(rawKey);
-  if (!apiKey) return null;
+  if (!apiKey) {
+    return {
+      ok: false,
+      failure: { status: 401, reason: 'invalid_api_key', message: 'Invalid API key.' },
+    };
+  }
   const user = await repo.users.getById(apiKey.userId);
-  if (!user) return null;
+  if (!user) {
+    return {
+      ok: false,
+      failure: { status: 401, reason: 'invalid_api_key', message: 'Invalid API key.' },
+    };
+  }
+  if (!apiKey.enabled) {
+    return {
+      ok: false,
+      failure: { status: 401, reason: 'api_key_disabled', message: 'API key is disabled.' },
+    };
+  }
   const clientSettings = resolveClientSettings(await repo.clientSettings.getEffectiveLayers(user.id, apiKey.id));
-  return { apiKey, user, clientSettings };
+  return { ok: true, apiKey, user, clientSettings };
 };
 
 // Normalize a present-but-empty / whitespace-only credential source to

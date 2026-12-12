@@ -27,7 +27,7 @@ import { fetchSavedModels } from './upstreams/models.ts';
 import { ollamaUsage } from './upstreams/ollama.ts';
 import { createUpstream, deleteUpstream, getUpstream, getUpstreamBlueprint, listUpstreamOptions, listUpstreams, reorderUpstreams, updateUpstream } from './upstreams/routes.ts';
 import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
-import { type AuthedContext, type AuthVars, userFromContext } from '../middleware/auth.ts';
+import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, userFromContext } from '../middleware/auth.ts';
 import { zValidator } from '../middleware/zod-validator.ts';
 import { getRuntimeInfo } from '../runtime/runtime-info.ts';
 
@@ -45,15 +45,18 @@ const adminOnlyMiddleware = async (c: AuthedContext, next: Next) => {
 // registered here (and inside the inner admin-gated sub-app).
 export const controlPlaneRoutes = new Hono<{ Variables: AuthVars }>()
   .get('/api/health', c => c.json({ status: 'ok', service: 'floway' }))
-  // Quiet 204 to suppress 404 noise from favicon probes; the path is
-  // already in PUBLIC_PATHS so auth lets it through.
   .get('/favicon.ico', () => new Response(null, { status: 204 }))
   .post('/auth/login', zValidator('json', authLoginBody), authLogin)
+  // Public read: the sign-in page renders the site name before authentication.
+  .get('/api/site-settings', getSiteSettings)
+  // Mount control-plane auth structurally after the public endpoints above so
+  // every remaining /api/* and /auth/* route requires a session or API key
+  // without leaking into the data plane.
+  .use('/api/*', controlPlaneAuthMiddleware)
+  .use('/auth/*', controlPlaneAuthMiddleware)
   .post('/auth/logout', authLogout)
   .get('/auth/me', authMe)
   .get('/api/runtime-info', c => c.json(getRuntimeInfo(c.req.raw)))
-  // Public read: the sign-in page renders the site name before authentication.
-  .get('/api/site-settings', getSiteSettings)
   .get('/api/client-settings', getClientSettings)
   .get('/api/client-settings/codex-models', zValidator('query', codexModelsQuery), getCodexModelsPreview)
   .get('/api/keys', listKeys)

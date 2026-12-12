@@ -103,7 +103,7 @@ const isTypeSafeUserAgent = (userAgent: string | undefined): boolean =>
 // https://github.com/google-gemini/deprecated-generative-ai-python/blob/7a7cc5474ddaa0255a4410e05361028a24400abd/google/generativeai/client.py#L34-L35
 const GEMINI_CLIENT_PATTERN = /(?:^|\s)(?:google-genai-sdk|genai-js|genai-py)\//;
 
-const isGeminiClient = (headers: Headers): boolean =>
+export const isGeminiClient = (headers: Headers): boolean =>
   GEMINI_CLIENT_PATTERN.test(`${headers.get('user-agent') ?? ''} ${headers.get('x-goog-api-client') ?? ''}`);
 
 export const serveModels = async (c: AuthedContext): Promise<Response> => {

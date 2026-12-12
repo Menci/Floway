@@ -120,7 +120,7 @@ test('buildTargetPayload merges adjacent assistant reasoning text and tool calls
   ]);
 });
 
-test('buildTargetPayload wraps custom tools as single-string function tools and records their names', async () => {
+test('buildTargetPayload emits native Chat Completions custom tools and custom tool_choice', async () => {
   const result = await buildWithTestSidecar({
     input: [{ type: 'message', role: 'user', content: 'hi' }],
     instructions: null,
@@ -134,6 +134,11 @@ test('buildTargetPayload wraps custom tools as single-string function tools and 
         description: 'apply a patch',
         format: { type: 'grammar', syntax: 'lark', definition: 'start: "ok"' },
       },
+      {
+        type: 'custom',
+        name: 'raw_text',
+        format: { type: 'text' },
+      },
     ],
     tool_choice: { type: 'custom' as const, name: 'apply_patch' },
     metadata: null,
@@ -145,31 +150,33 @@ test('buildTargetPayload wraps custom tools as single-string function tools and 
 
   assertEquals(result.target.tools, [
     {
-      type: 'function',
-      function: {
+      type: 'custom',
+      custom: {
         name: 'apply_patch',
         description: 'apply a patch',
-        parameters: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['input'],
-          properties: {
-            input: {
-              type: 'string',
-              description: 'Lark grammar: start: "ok"',
-            },
+        format: {
+          type: 'grammar',
+          grammar: {
+            syntax: 'lark',
+            definition: 'start: "ok"',
           },
         },
-        strict: false,
+      },
+    },
+    {
+      type: 'custom',
+      custom: {
+        name: 'raw_text',
+        format: { type: 'text' },
       },
     },
   ]);
-  assertEquals(result.target.tool_choice, { type: 'function', function: { name: 'apply_patch' } });
+  assertEquals(result.target.tool_choice, { type: 'custom', custom: { name: 'apply_patch' } });
 });
 
 test.each([
   { name: 'text array', output: [{ type: 'input_text' as const, text: 'first\n' }, { type: 'input_text' as const, text: 'second' }], expected: 'first\nsecond' },
-])('buildTargetPayload projects custom_tool_call history with $name output into wrapped tool_calls shape', async ({ output, expected }) => {
+])('buildTargetPayload projects custom_tool_call history with $name output into native custom tool_calls shape', async ({ output, expected }) => {
   const result = await buildWithTestSidecar({
     input: [
       { type: 'message', role: 'user', content: 'apply this patch' },
@@ -202,10 +209,10 @@ test.each([
   if (!assistant) throw new Error('expected assistant message');
   assertEquals(assistant.tool_calls?.[0], {
     id: 'call_1',
-    type: 'function',
-    function: {
+    type: 'custom',
+    custom: {
       name: 'apply_patch',
-      arguments: JSON.stringify({ input: '*** Begin Patch\n*** End Patch' }),
+      input: '*** Begin Patch\n*** End Patch',
     },
   });
 

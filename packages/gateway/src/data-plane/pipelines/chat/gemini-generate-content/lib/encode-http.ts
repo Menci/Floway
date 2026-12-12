@@ -10,7 +10,7 @@ import {
   renderedErrorText,
   type EarlyStreamFailure,
   type GatewayServices,
-  type InboundHttpResponse,
+  type HostErrorRenderer,
   type RenderedHttpError,
 } from '../../../common/index.ts';
 import { setHeader, type Err } from '@floway-dev/pipeline';
@@ -93,9 +93,17 @@ export const internalGeminiGenerateContentErrorPayload = (
   };
 };
 
-export const geminiGenerateContentPanicResponse = (error: unknown): InboundHttpResponse => {
-  const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error));
-  return jsonErrorHttpResponse(payload.error.code, payload);
+export const renderGeminiGenerateContentHostError: HostErrorRenderer = error => {
+  switch (error.kind) {
+  case 'panic': {
+    const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error.error));
+    return jsonErrorHttpResponse(payload.error.code, payload);
+  }
+  case 'authorization_failed': {
+    const payload = geminiGenerateContentRpcErrorPayload(error.failure.status, error.failure.message);
+    return jsonErrorHttpResponse(payload.error.code, payload);
+  }
+  }
 };
 
 export const geminiGenerateContentGatewayError = (

@@ -23,7 +23,7 @@ import {
 } from '../../common/index.ts';
 import {
   formatOpenAIEarlyFailure,
-  openaiPanicResponse,
+  renderOpenAIHostError,
 } from '../../common/lib/openai-errors.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
@@ -82,5 +82,5 @@ export const openaiChatCompletionsEntry = {
       }),
     ],
   })),
-  panicResponse: openaiPanicResponse,
+  renderHostError: renderOpenAIHostError,
 };

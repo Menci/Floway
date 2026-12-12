@@ -1,8 +1,7 @@
 import type { FlagDefaults, FlagOverrides, UpstreamModel } from '@floway-dev/upstream';
 
-// Exhaustive flag defaults for GitHub Copilot upstreams. Provider-wide
-// defaults; per-Claude-model deltas live in `defaultFlagsForCopilotModel`
-// below.
+// Provider-wide flag defaults for GitHub Copilot upstreams; per-model deltas
+// live in `defaultFlagsForCopilotModel` below.
 export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
   'vendor-qwen': false,
@@ -15,7 +14,9 @@ export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
   // Copilot reserves collaboration's encrypted schema; use an ordinary namespace.
   // https://github.com/Menci/Floway/pull/273
   'openai-responses-collaboration-shim': true,
-  'openai-responses-custom-tool-shim': false,
+  // Responses-capable Copilot models (GPT-5 / Codex) support native `custom`
+  // tools; Chat-only Copilot models enable the shim per model below.
+  'custom-tool-shim': false,
   'openai-responses-agent-message-shim': false,
   'openai-responses-standalone-tool-output-shim': false,
   'serialize-stream-items': false,
@@ -146,17 +147,25 @@ const supportsInlineSystem = (id: string): boolean => {
   return major > 4 || (major === 4 && minor >= 8);
 };
 
-// Per-model default flag deltas for Copilot. Every Claude model normalizes
-// invalid inline-system placement; models below 4.8 additionally rewrite all
-// inline system messages because their serving backends do not support the
-// role. Non-Claude models inherit both flags from `COPILOT_DEFAULT_FLAGS`.
+// Per-model default flag deltas for Copilot:
+// - Every Claude model normalizes invalid inline-system placement; models below
+//   4.8 additionally rewrite all inline system messages because their serving
+//   backends do not support the role.
+// - Chat-only models (served over `/chat/completions` without `/responses`)
+//   enable `custom-tool-shim` because Copilot's Chat Completions backend does
+//   not accept OpenAI `type: "custom"` tools.
 // Upstream-wide operator overrides are applied before this provider-enforced
 // per-model delta, so these technical requirements remain authoritative.
 export const defaultFlagsForCopilotModel = (model: Omit<UpstreamModel, 'enabledFlags'>): FlagOverrides => {
-  if (!model.id.startsWith('claude-')) return {};
-  if (supportsInlineSystem(model.id)) return { 'rewrite-disallowed-mid-conv-system-to-user': true };
-  return {
-    'rewrite-disallowed-mid-conv-system-to-user': true,
-    'rewrite-mid-conv-system-to-user': true,
-  };
+  const overrides: FlagOverrides = {};
+  if (model.id.startsWith('claude-')) {
+    overrides['rewrite-disallowed-mid-conv-system-to-user'] = true;
+    if (!supportsInlineSystem(model.id)) {
+      overrides['rewrite-mid-conv-system-to-user'] = true;
+    }
+  }
+  if (model.endpoints.openaiChatCompletions !== undefined) {
+    overrides['custom-tool-shim'] = true;
+  }
+  return overrides;
 };

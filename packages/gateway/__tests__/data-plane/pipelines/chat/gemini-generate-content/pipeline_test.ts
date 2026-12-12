@@ -196,7 +196,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(JSON.parse(badJsonRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
 
       // Pre-header panic response -> HTTP 500 Google RPC (AIP-193 INTERNAL) for both local and transport errors
-      const panicResp = geminiGenerateContentEntry.panicResponse(new Error('gemini pre-header panic'))['inbound.http.response'];
+      const panicResp = geminiGenerateContentEntry.renderHostError({ kind: 'panic', error: new Error('gemini pre-header panic') })['inbound.http.response'];
       expect(panicResp.head.status).toBe(500);
       expect(panicResp.body).toMatchObject({
         kind: 'json',
@@ -204,7 +204,7 @@ describe('chat/gemini-generate-content pipeline', () => {
           error: { code: 500, status: 'INTERNAL', message: 'gemini pre-header panic' },
         },
       });
-      const transportPanicResp = geminiGenerateContentEntry.panicResponse(new HttpTransportError(new Error('dial reset')))['inbound.http.response'];
+      const transportPanicResp = geminiGenerateContentEntry.renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('dial reset')) })['inbound.http.response'];
       expect(transportPanicResp.head.status).toBe(500);
 
       // models/ prefix tolerated on :generateContent + stray model stripped + usage metering (candidates + thoughts, cached split)

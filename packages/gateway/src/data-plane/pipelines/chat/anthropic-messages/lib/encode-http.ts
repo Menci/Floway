@@ -10,7 +10,7 @@ import {
   renderedErrorText,
   type EarlyStreamFailure,
   type GatewayServices,
-  type InboundHttpResponse,
+  type HostErrorRenderer,
   type RenderedHttpError,
 } from '../../../common/index.ts';
 import type { Err } from '@floway-dev/pipeline';
@@ -118,8 +118,20 @@ export const internalAnthropicMessagesErrorPayload = (error: InternalDebugError)
   },
 });
 
-export const anthropicMessagesPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(panicHttpStatus(error), internalAnthropicMessagesErrorPayload(toInternalDebugError(error)));
+export const renderAnthropicMessagesHostError: HostErrorRenderer = error => {
+  switch (error.kind) {
+  case 'panic':
+    return jsonErrorHttpResponse(
+      panicHttpStatus(error.error),
+      internalAnthropicMessagesErrorPayload(toInternalDebugError(error.error)),
+    );
+  case 'authorization_failed':
+    return jsonErrorHttpResponse(
+      error.failure.status,
+      anthropicMessagesErrorBody('authentication_error', error.failure.message),
+    );
+  }
+};
 
 export const wrapNonJsonAnthropicMessagesError = (
   text: string,

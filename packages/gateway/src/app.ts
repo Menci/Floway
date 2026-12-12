@@ -6,7 +6,7 @@ import { logger } from 'hono/logger';
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './control-plane/agent-setup.ts';
 import { controlPlaneRoutes } from './control-plane/routes.ts';
 import { mountDataPlane } from './data-plane/routes.ts';
-import { type AuthVars, authMiddleware } from './middleware/auth.ts';
+import { type AuthVars, controlPlaneAuthMiddleware } from './middleware/auth.ts';
 import { internalErrorResponse } from './middleware/internal-error-response.ts';
 import './upstreams/registry.ts';
 
@@ -28,10 +28,12 @@ export const createApp = () => {
     .route(AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes)
     .use('*', logger())
     .use('*', cors())
-    .use('*', authMiddleware)
     .route('/', controlPlaneRoutes);
 
   mountDataPlane(honoApp);
+  // Require credentials before reporting 404 on unmatched paths so
+  // unauthenticated probes cannot enumerate routes.
+  honoApp.all('*', controlPlaneAuthMiddleware, c => c.notFound());
   return honoApp;
 };
 

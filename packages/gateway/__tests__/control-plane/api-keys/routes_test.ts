@@ -200,3 +200,21 @@ test('API key CRUD and rotation persist and expose client_settings overrides', a
   assertEquals(cleared.status, 200);
   assertEquals(((await cleared.json()) as { client_settings: unknown }).client_settings, {});
 });
+
+test('POST /api/keys and PATCH /api/keys/:id persist the enabled state', async () => {
+  const { repo, apiKey } = await setupAppTest();
+  const created = await requestApp('/api/keys', {
+    method: 'POST',
+    headers: { 'x-api-key': apiKey.key, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'paused-key', enabled: false }),
+  });
+  assertEquals(created.status, 201);
+  const createdBody = (await created.json()) as { id: string; enabled: boolean };
+  assertEquals(createdBody.enabled, false);
+  assertEquals((await repo.apiKeys.getById(createdBody.id))?.enabled, false);
+
+  const reenabled = await ownerPatch(createdBody.id, { enabled: true }, apiKey.key);
+  assertEquals(reenabled.status, 200);
+  assertEquals(((await reenabled.json()) as { enabled: boolean }).enabled, true);
+  assertEquals((await repo.apiKeys.getById(createdBody.id))?.enabled, true);
+});

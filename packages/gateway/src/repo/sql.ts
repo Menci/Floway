@@ -96,12 +96,13 @@ interface ApiKeyRow {
   server_secret: string;
   created_at: string;
   last_used_at: string | null;
+  enabled: number;
   upstream_ids: string | null;
   deleted_at: string | null;
   dump_retention_seconds: number | null;
 }
 
-const API_KEY_COLUMNS = 'id, user_id, name, key, server_secret, created_at, last_used_at, upstream_ids, deleted_at, dump_retention_seconds';
+const API_KEY_COLUMNS = 'id, user_id, name, key, server_secret, created_at, last_used_at, enabled, upstream_ids, deleted_at, dump_retention_seconds';
 
 const serializeUpstreamIds = (value: readonly string[] | null): string | null => (value === null ? null : JSON.stringify(value));
 
@@ -132,6 +133,7 @@ const toApiKey = (row: ApiKeyRow): ApiKey => ({
   serverSecret: parseServerSecret(row.server_secret, `api_keys.server_secret for id=${row.id}`),
   createdAt: row.created_at,
   ...(row.last_used_at === null ? {} : { lastUsedAt: row.last_used_at }),
+  enabled: row.enabled === 1,
   upstreamIds: parseUpstreamIds(row.upstream_ids, `api_keys.id=${row.id}`),
   deletedAt: row.deleted_at,
   dumpRetentionSeconds: row.dump_retention_seconds,
@@ -189,13 +191,14 @@ class SqlApiKeyRepo implements ApiKeyRepo {
   async save(key: ApiKey): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO api_keys (${API_KEY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO api_keys (${API_KEY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            user_id = excluded.user_id,
            name = excluded.name,
            key = excluded.key,
            server_secret = excluded.server_secret,
            last_used_at = excluded.last_used_at,
+           enabled = excluded.enabled,
            upstream_ids = excluded.upstream_ids,
            deleted_at = excluded.deleted_at,
            dump_retention_seconds = excluded.dump_retention_seconds`,
@@ -208,6 +211,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
         key.serverSecret,
         key.createdAt,
         key.lastUsedAt ?? null,
+        key.enabled ? 1 : 0,
         serializeUpstreamIds(key.upstreamIds),
         key.deletedAt,
         key.dumpRetentionSeconds,
@@ -218,6 +222,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
   async update(id: string, patch: ApiKeyUpdate): Promise<ApiKey | null> {
     const hasName = sqliteBoolean(patch.name !== undefined);
     const hasKey = sqliteBoolean(patch.key !== undefined);
+    const hasEnabled = sqliteBoolean(patch.enabled !== undefined);
     const hasUpstreamIds = sqliteBoolean(patch.upstreamIds !== undefined);
     const hasDumpRetention = sqliteBoolean(patch.dumpRetentionSeconds !== undefined);
     const row = await this.db
@@ -225,6 +230,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
         `UPDATE api_keys
          SET name = CASE WHEN ? THEN ? ELSE name END,
              key = CASE WHEN ? THEN ? ELSE key END,
+             enabled = CASE WHEN ? THEN ? ELSE enabled END,
              upstream_ids = CASE WHEN ? THEN ? ELSE upstream_ids END,
              dump_retention_seconds = CASE WHEN ? THEN ? ELSE dump_retention_seconds END
          WHERE id = ? AND deleted_at IS NULL
@@ -233,6 +239,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
       .bind(
         hasName ? 1 : 0, patch.name ?? null,
         hasKey ? 1 : 0, patch.key ?? null,
+        hasEnabled ? 1 : 0, patch.enabled ? 1 : 0,
         hasUpstreamIds ? 1 : 0, hasUpstreamIds ? serializeUpstreamIds(patch.upstreamIds!) : null,
         hasDumpRetention ? 1 : 0, patch.dumpRetentionSeconds ?? null,
         id,

@@ -12,7 +12,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../../common/lib/openai-errors.ts';
@@ -71,5 +71,5 @@ export const alphaSearchEntry = {
       }),
     ],
   })),
-  panicResponse: openaiPanicResponse,
+  renderHostError: renderOpenAIHostError,
 };

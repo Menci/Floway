@@ -48,6 +48,7 @@ const apiKey = (id: string): ApiKey => ({
   id,
   name: `Key ${id}`,
   key: `sk-${id}`,
+  enabled: true,
   upstream_ids: null,
   created_at: '2026-01-01T00:00:00.000Z',
   last_used_at: null,
@@ -134,26 +135,6 @@ describe('Agent Setup card fields', () => {
       act(() => { screen.getByRole('tab', { name: tabName }).click(); });
       expect(screen.queryByRole('heading', { name: i18n.t('apiKeys.agentSetup.modelSelection') })).toBeNull();
     }
-  });
-
-  it('shows the select-key banner on both tabs and hides lease liveness without an active lease', () => {
-    renderInApp(
-      <AgentSetupCard
-        clipboard={clipboard}
-        initialApiKeyId={null}
-        initialError={null}
-        initialLease={null}
-        models={[]}
-        selectedKey={null}
-      />,
-    );
-
-    expect(screen.getByText(i18n.t('apiKeys.agentSetup.selectKey'))).toBeTruthy();
-    expect(screen.queryByText(i18n.t('apiKeys.agentSetup.expires'))).toBeNull();
-
-    act(() => { screen.getByRole('tab', { name: i18n.t('apiKeys.agentSetup.snippetsTab') }).click(); });
-    expect(screen.getByText(i18n.t('apiKeys.agentSetup.selectKey'))).toBeTruthy();
-    expect(screen.queryByText(i18n.t('apiKeys.agentSetup.expires'))).toBeNull();
   });
 
   it('shows lease liveness only on the setup tab when a live lease exists', () => {

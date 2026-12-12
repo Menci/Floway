@@ -30,6 +30,7 @@ const apiKeyToJson = (
   id: key.id,
   name: key.name,
   key: key.key,
+  enabled: key.enabled,
   created_at: key.createdAt,
   last_used_at: key.lastUsedAt ?? null,
   upstream_ids: pruneUnknownUpstreamIds(key.upstreamIds, knownUpstreamIds),
@@ -125,6 +126,7 @@ export const createKey = async (c: CtxWithJson<typeof createKeyBody>) => {
     name: body.name,
     serverSecret: generateServerSecret(),
     createdAt: new Date().toISOString(),
+    enabled: body.enabled ?? true,
     upstreamIds: body.upstream_ids ?? null,
     deletedAt: null,
     dumpRetentionSeconds: body.dump_retention_seconds ?? null,
@@ -170,11 +172,12 @@ export const updateKey = async (c: CtxWithJson<typeof updateKeyBody>) => {
   const body = c.req.valid('json');
 
   const hasKeyRowUpdate = body.name !== undefined
+    || body.enabled !== undefined
     || body.upstream_ids !== undefined
     || body.dump_retention_seconds !== undefined;
 
   if (!hasKeyRowUpdate && body.client_settings === undefined) {
-    return c.json({ error: 'Provide a new name, upstream selection, dump retention, or client settings to update.' }, 400);
+    return c.json({ error: 'Provide a new name, enabled state, upstream selection, dump retention, or client settings to update.' }, 400);
   }
 
   const owned = await ownedKeyForUser(c, id);
@@ -190,6 +193,7 @@ export const updateKey = async (c: CtxWithJson<typeof updateKeyBody>) => {
   const updated = hasKeyRowUpdate
     ? await repo.apiKeys.update(id, {
         ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
         ...(body.upstream_ids !== undefined ? { upstreamIds: body.upstream_ids } : {}),
         ...(body.dump_retention_seconds !== undefined ? { dumpRetentionSeconds: body.dump_retention_seconds } : {}),
       })

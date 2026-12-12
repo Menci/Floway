@@ -452,7 +452,6 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
           refreshLabel={t('upstreams.actions.refresh')}
           refreshing={refreshing}
         />}
-        description={t('upstreams.description')}
         title={t('upstreams.title')}
       />
 

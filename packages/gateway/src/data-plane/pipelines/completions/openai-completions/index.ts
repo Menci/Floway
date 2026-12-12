@@ -14,7 +14,7 @@ import {
 import {
   formatOpenAIEarlyFailure,
   localApiError,
-  openaiPanicResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
 import {
@@ -98,5 +98,5 @@ export const openaiCompletionsEntry = {
       }),
     ],
   })),
-  panicResponse: openaiPanicResponse,
+  renderHostError: renderOpenAIHostError,
 };
