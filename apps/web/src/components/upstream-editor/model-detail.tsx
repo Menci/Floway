@@ -22,6 +22,7 @@ import { Checkbox, Dropdown, Input, Switch } from '../ui/fluent-form-controls';
 import { CHECKBOX_LIST_CLASS, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
 import { InlineMarkdown } from '../ui/markdown';
 import { MultiselectCombobox, valuesAsOptions } from '../ui/multiselect-combobox';
+import { Panel } from '../ui/panel';
 import { SectionHeader } from '../ui/section-header';
 import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream/browser';
 
@@ -137,7 +138,7 @@ export function ModelDetail({
         readOnly={fieldsReadOnly}
         value={row.config.optionOverrides ?? {}}
         onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}
-      /> : <>
+      /> : <Panel className="!grid !gap-5">
         {summaryError && <MessageBar intent="error"><MessageBarBody><InlineMarkdown>{t(summaryError.message)}</InlineMarkdown></MessageBarBody></MessageBar>}
 
         <EditorSection level={3} title={t('models.editor.identity')}>
@@ -253,7 +254,7 @@ export function ModelDetail({
         {!fieldsReadOnly && <Button icon={<DeleteRegular />} onClick={onDelete}>
           {t('models.editor.delete')}
         </Button>}
-      </>}
+      </Panel>}
     </div>
   );
 }
