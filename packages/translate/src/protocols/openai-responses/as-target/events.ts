@@ -8,14 +8,15 @@ import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, invalidateReadField, type ReadFieldStates } from '../../../round-trip/reference/reference-builder.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
-import type {
-  OpenAIResponsesAnnotation,
-  OpenAIResponsesStreamLogprobEx,
-  OpenAIResponsesOutputContentBlock,
-  OpenAIResponsesOutputItemEx,
-  OpenAIResponsesReasoningText,
-  OpenAIResponsesResultEx,
-  OpenAIResponsesStreamEventEx,
+import {
+  createOpenAIResponsesEventAccumulator,
+  type OpenAIResponsesAnnotation,
+  type OpenAIResponsesStreamLogprobEx,
+  type OpenAIResponsesOutputContentBlock,
+  type OpenAIResponsesOutputItemEx,
+  type OpenAIResponsesReasoningText,
+  type OpenAIResponsesResultEx,
+  type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 
 type ReasoningFieldState = OpenAIResponsesItemState<Extract<OpenAIResponsesOutputItemEx, { type: 'reasoning' }>, ReadFieldStates>;
@@ -64,7 +65,6 @@ interface ResponsesItemStateBase {
   readonly reasoning: Record<'summary' | 'content', ResponsesTextTarget[]>;
   readonly logprobs: Map<number, { readonly index: number; length: number }>;
   closed: boolean;
-  finalSnapshot?: OpenAIResponsesOutputItemEx;
 }
 
 type ResponsesItemState = ResponsesItemStateBase & (
@@ -547,12 +547,14 @@ export const readOpenAIResponsesEvents = async function* (
       else if (state.fieldState.content !== undefined) state.fieldState.content.length = snapshot.content.length;
     }
     state.closed = true;
-    state.finalSnapshot = snapshot;
   };
+
+  const nativeAccumulator = createOpenAIResponsesEventAccumulator();
 
   for await (const frame of frames) {
     if (frame.type === 'done') throw new Error('Responses done arrived without a terminal response');
     const e = frame.event;
+    nativeAccumulator.accept(e);
     if (e.type === 'error') {
       ir.event({ type: 'error', error: openaiResponsesErrorFromEvent(e) });
       yield* ir.drain();
@@ -576,14 +578,16 @@ export const readOpenAIResponsesEvents = async function* (
         started = true;
       }
       if (['response.completed', 'response.incomplete', 'response.failed'].includes(e.type)) {
-        if (response.output != null && !Array.isArray(response.output)) throw new TypeError('Responses terminal envelope output must be an array');
-        const reportedOutput = response.output ?? [];
+        const terminalResponse = nativeAccumulator.result();
+        if (terminalResponse.output != null && !Array.isArray(terminalResponse.output)) throw new TypeError('Responses terminal envelope output must be an array');
+        const reportedOutput = terminalResponse.output ?? [];
         const terminalOutput = reportedOutput.length === 0
           ? [...items.entries()].toSorted(([left], [right]) => left - right).map(([outputIndex, state]) => {
-              if (!state.closed || state.finalSnapshot === undefined) {
+              const closedSnapshot = nativeAccumulator.outputItem(outputIndex);
+              if (!state.closed || closedSnapshot === undefined) {
                 throw new Error(`Responses terminal envelope omitted output indexes: ${outputIndex}`);
               }
-              return state.finalSnapshot;
+              return closedSnapshot;
             })
           : reportedOutput;
         for (let outputIndex = 0; outputIndex < terminalOutput.length; outputIndex++) {
@@ -592,7 +596,8 @@ export const readOpenAIResponsesEvents = async function* (
           state ??= openItem(outputIndex, item);
           if (state.closed) {
             validateSnapshotIdentity(state, item);
-            if (state.finalSnapshot === undefined || !closedSnapshotEqual(state.finalSnapshot, item)) {
+            const closedSnapshot = nativeAccumulator.outputItem(outputIndex);
+            if (closedSnapshot === undefined || !closedSnapshotEqual(closedSnapshot, item)) {
               throw new TypeError(`Responses terminal snapshot conflicts with closed output item ${outputIndex}`);
             }
           } else {

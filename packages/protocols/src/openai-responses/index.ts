@@ -1024,7 +1024,14 @@ export type {
 } from './client-resource.ts';
 export { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE, collectOpenAIResponsesProtocolEventsToResult } from './to-result.ts';
 export { createRandomOpenAIResponsesItemId, type GeneratedOpenAIResponsesItemType } from './item-id.ts';
-export { reassembleOpenAIResponsesEvents } from './reassemble.ts';
+export {
+  createOpenAIResponsesEventAccumulator,
+  reassembleOpenAIResponsesEvents,
+  type OpenAIResponsesAccumulatorOutcome,
+  type OpenAIResponsesErrorStreamEvent,
+  type OpenAIResponsesEventAccumulator,
+  type OpenAIResponsesTerminalStreamEvent,
+} from './reassemble.ts';
 export { openaiResponsesProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { canonicalizeOpenAIResponsesPayload, isCodexAudioReference } from './canonicalize-payload.ts';

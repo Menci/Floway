@@ -17,9 +17,9 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import {
+  createOpenAIResponsesEventAccumulator,
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesCompactionItem,
-  OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
   openaiResponsesResultToEvents,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
@@ -181,9 +181,6 @@ export const completeOpenAIResponsesCompaction = (
   usage: completeUsage(upstream.usage ?? missingCompactionUsage()),
 });
 
-const streamErrorMessage = (error: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>): string =>
-  'message' in error ? error.message : error.error.message;
-
 // Drains a Stream to native `{ done: true }` so target metering and
 // performance settle cleanly before returning the collected OpenAI Responses result.
 export const collectOpenAIResponsesStreamToResult = async (
@@ -191,11 +188,7 @@ export const collectOpenAIResponsesStreamToResult = async (
   stream: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
 ): Promise<OpenAIResponsesResultEx> => {
   const reader = scope.open(stream);
-  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
-  let terminalEvent: Extract<
-    OpenAIResponsesStreamEventEx,
-    { type: 'response.completed' | 'response.incomplete' | 'response.failed' }
-  > | undefined;
+  const accumulator = createOpenAIResponsesEventAccumulator();
   let streamErr: OperationStreamError | undefined;
 
   try {
@@ -204,17 +197,7 @@ export const collectOpenAIResponsesStreamToResult = async (
         streamErr = item.error;
         break;
       }
-      const event = item.value;
-      if (event.type === 'error') {
-        errorEvent = event;
-      } else if (
-        terminalEvent === undefined
-        && (event.type === 'response.completed'
-          || event.type === 'response.incomplete'
-          || event.type === 'response.failed')
-      ) {
-        terminalEvent = event;
-      }
+      accumulator.accept(item.value);
     }
   } finally {
     reader.discard();
@@ -223,16 +206,7 @@ export const collectOpenAIResponsesStreamToResult = async (
   if (streamErr !== undefined) {
     throw operationStreamErrorToError(streamErr);
   }
-  if (terminalEvent !== undefined) {
-    if (terminalEvent.type === 'response.failed' && errorEvent !== undefined) {
-      throw new Error(streamErrorMessage(errorEvent), { cause: errorEvent });
-    }
-    return terminalEvent.response;
-  }
-  if (errorEvent !== undefined) {
-    throw new Error(streamErrorMessage(errorEvent), { cause: errorEvent });
-  }
-  throw new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
+  return accumulator.result();
 };
 
 const collectSummaryTurnFromStream = async (
