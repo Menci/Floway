@@ -23,7 +23,7 @@ const baseRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => 
   updatedAt: GENERATION,
   config: { accounts: [{ email: 'a@b.com', chatgptAccountId: 'aid', chatgptUserId: 'uid', planType: 'plus' }] },
   state: { accounts: [goodAccount] },
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -38,7 +38,7 @@ const ownValue = (value: unknown, key: string): unknown => {
   return Reflect.get(value, key);
 };
 
-test('SQL upstream repo preserves opaque provider data while restoring model enabledFlags as an array', async () => {
+test('SQL upstream repo preserves opaque provider data while restoring typed model options', async () => {
   const fullRepo = new SqlRepo(await createSqliteTestDb());
   await saveUpstreamForTest(fullRepo.upstreams, baseRecord());
   const inserted = (await fullRepo.upstreams.getById('up_test'))!;
@@ -48,13 +48,13 @@ test('SQL upstream repo preserves opaque provider data while restoring model ena
     fetchedAt: 1_700_000_000_000,
     models: [stubUpstreamModel({
       id: 'cached-model',
-      upstreamData: JSON.parse('{"enabledFlags":["provider-private"],"future":{"__proto__":{"marker":"provider"}}}'),
+      upstreamData: JSON.parse('{"options":{"vendor":"provider-private"},"future":{"__proto__":{"marker":"provider"}}}'),
     })],
   });
 
   const model = (await fullRepo.upstreamModels.listByUpstream('up_test'))[0]?.model;
-  assertEquals(Array.isArray(model?.enabledFlags), true);
-  assertEquals(ownValue(model?.upstreamData, 'enabledFlags'), ['provider-private']);
+  assertEquals(model?.options.vendorDialect, 'standard');
+  assertEquals(ownValue(model?.upstreamData, 'options'), { vendor: 'provider-private' });
   assertEquals(ownValue(ownValue(ownValue(model?.upstreamData, 'future'), '__proto__'), 'marker'), 'provider');
 });
 

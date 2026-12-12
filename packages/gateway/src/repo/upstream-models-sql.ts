@@ -1,5 +1,4 @@
 import { normalizeDisabledPublicModelIds } from './disabled-public-models.ts';
-import { normalizeFlagOverrides } from './flag-overrides.ts';
 import { AUTOMATIC_REFRESH_INTERVAL_MS, storedModelErrorMessage } from './models-cache-contract.ts';
 import { MODELS_REFRESH_BACKOFF_DELAYS_MS } from './models-refresh-backoff.ts';
 import { normalizeProxyFallbackList } from './proxy-fallback-list.ts';
@@ -26,9 +25,9 @@ import {
   decodeDisabledPublicModelIds,
   decodeProxyFallbackList,
   decodeUpstreamConfig,
-  decodeUpstreamFlagOverrides,
   decodeUpstreamManualModel,
   decodeUpstreamModel,
+  decodeUpstreamOptionOverrides,
   decodeUpstreamState,
   encodeUpstreamManualModel,
   encodeUpstreamModel,
@@ -43,7 +42,7 @@ import {
   type ModelKind,
   type ModelPrefixConfig,
 } from '@floway-dev/protocols/common';
-import { publicModelId, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { normalizeOptionOverrides, publicModelId, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 // Losing once is ordinary on a row this contended, losing four times in a row
 // is not — and the attempts run back-to-back with no delay, so they observe
@@ -154,7 +153,7 @@ interface UpstreamRow extends UpstreamMetaRow {
   version: number;
   config_json: string;
   state_json: string | null;
-  flag_overrides: string;
+  option_overrides: string;
   disabled_public_model_ids: string;
   proxy_fallback_list_json: string;
   model_prefix: string | null;
@@ -180,7 +179,7 @@ const UPSTREAM_COLUMNS = [
   'version',
   'config_json',
   'state_json',
-  'flag_overrides',
+  'option_overrides',
   'disabled_public_model_ids',
   'proxy_fallback_list_json',
   'model_prefix',
@@ -227,7 +226,7 @@ const toUpstreamRecord = (row: UpstreamRow): StoredUpstreamRecord => {
     version: row.version,
     config,
     state,
-    flagOverrides: normalizeFlagOverrides(decodeUpstreamFlagOverrides(row.flag_overrides, row.id)),
+    optionOverrides: normalizeOptionOverrides(decodeUpstreamOptionOverrides(row.option_overrides, row.id)),
     disabledPublicModelIds: normalizeDisabledPublicModelIds(decodeDisabledPublicModelIds(row.disabled_public_model_ids, row.id)),
     proxyFallbackList: normalizeProxyFallbackList(decodeProxyFallbackList(row.proxy_fallback_list_json, row.id)),
     modelPrefix: parseModelPrefixColumns(row.id, row.model_prefix, row.model_prefix_addressable, row.model_prefix_listed),
@@ -593,7 +592,7 @@ export class SqlUpstreamRepo implements UpstreamRepo {
       version,
       serializeStoredConfig(upstream.config),
       serializeStoredState(upstream.state),
-      JSON.stringify(normalizeFlagOverrides(upstream.flagOverrides)),
+      JSON.stringify(normalizeOptionOverrides(upstream.optionOverrides)),
       JSON.stringify(normalizeDisabledPublicModelIds(upstream.disabledPublicModelIds)),
       JSON.stringify(normalizeProxyFallbackList(upstream.proxyFallbackList)),
       prefix.prefix,
@@ -609,7 +608,7 @@ export class SqlUpstreamRepo implements UpstreamRepo {
         `INSERT INTO upstreams (
            id, kind, name, enabled, usage_refresh_interval_minutes, sort_order,
            created_at, updated_at, version,
-           config_json, state_json, flag_overrides, disabled_public_model_ids, proxy_fallback_list_json,
+           config_json, state_json, option_overrides, disabled_public_model_ids, proxy_fallback_list_json,
            model_prefix, model_prefix_addressable, model_prefix_listed,
            models_cache_revision, models_cache_fetched_at,
            models_cache_error_message, models_cache_error_at, models_cache_failure_count,
@@ -671,7 +670,7 @@ export class SqlUpstreamRepo implements UpstreamRepo {
            version = ?,
            config_json = ?,
            state_json = CASE WHEN ? THEN ? ELSE state_json END,
-           flag_overrides = ?,
+           option_overrides = ?,
            disabled_public_model_ids = ?,
            proxy_fallback_list_json = ?,
            model_prefix = ?,
@@ -692,7 +691,7 @@ export class SqlUpstreamRepo implements UpstreamRepo {
         serializeStoredConfig(upstream.config),
         sqliteBoolean(replaceState),
         serializeStoredState(upstream.state),
-        JSON.stringify(normalizeFlagOverrides(upstream.flagOverrides)),
+        JSON.stringify(normalizeOptionOverrides(upstream.optionOverrides)),
         nextDisabledJson,
         JSON.stringify(normalizeProxyFallbackList(upstream.proxyFallbackList)),
         prefix.prefix,

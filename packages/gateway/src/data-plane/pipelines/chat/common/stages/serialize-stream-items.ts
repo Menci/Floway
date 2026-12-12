@@ -40,7 +40,7 @@ export const createSerializeStreamItemsStage = <
       const res = await scope.next(req);
       if (!res.response.ok) return res;
       const userAgent = getHeader(req['inbound.http.headers'], 'user-agent') ?? null;
-      if (!shouldSerializeStreamItems(req.model.enabledFlags, op, userAgent)) {
+      if (!shouldSerializeStreamItems(req.model.options, op, userAgent)) {
         return res;
       }
       const { head, body } = res.response.value;

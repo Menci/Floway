@@ -22,9 +22,9 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const flags = req.model.enabledFlags;
-    let payload = disableGeminiGenerateContentReasoningOnForcedToolChoice(req.payload, flags);
-    payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(payload, flags);
+    const options = req.model.options;
+    let payload = disableGeminiGenerateContentReasoningOnForcedToolChoice(req.payload, options);
+    payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToGeminiGenerateContent(payload, req.candidate.rules);
     }

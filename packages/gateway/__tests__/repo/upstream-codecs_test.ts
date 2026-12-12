@@ -4,9 +4,10 @@ import {
   decodeUpstreamModel,
   encodeUpstreamModel,
 } from '../../src/repo/upstream-codecs.ts';
+import { stubUpstreamOptions } from '@floway-dev/test-utils';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-test('stored model codec round-trips a decision target and enabledFlags array', () => {
+test('stored model codec round-trips a decision target and typed options', () => {
   const model: UpstreamModel = {
     id: 'decision-1',
     upstreamModelId: 'decision-1',
@@ -14,13 +15,13 @@ test('stored model codec round-trips a decision target and enabledFlags array', 
     limits: {},
     endpoints: { decision: {} },
     opaqueBlobCompatibilityScope: { bindToUpstream: true },
-    enabledFlags: ['vendor-qwen'],
+    options: stubUpstreamOptions({ vendorDialect: 'qwen' }),
     decisionTarget: { protocol: 'typesafe-systemone', path: '/providers/microsoft/v1/systemone' },
   };
   expect(decodeUpstreamModel(encodeUpstreamModel(model), 'up_azure')).toEqual(model);
 });
 
-test('encodeUpstreamModel is byte-deterministic across property/flag orders and preserves own __proto__ keys', () => {
+test('encodeUpstreamModel is byte-deterministic across property/option orders and preserves own __proto__ keys', () => {
   const protoDataA = Object.fromEntries([
     ['__proto__', { nestedZ: 1, nestedA: 2 }],
     ['omitted', undefined],
@@ -33,6 +34,12 @@ test('encodeUpstreamModel is byte-deterministic across property/flag orders and 
     ['__proto__', { nestedA: 2, nestedZ: 1 }],
   ]);
 
+  const optionsA = stubUpstreamOptions({
+    vendorDialect: 'deepseek',
+    streamItemSerialization: 'always',
+  });
+  const optionsB = Object.fromEntries(Object.entries(optionsA).reverse()) as typeof optionsA;
+
   const modelA: UpstreamModel = {
     id: 'gpt-5',
     upstreamModelId: 'gpt-5-wire',
@@ -44,13 +51,15 @@ test('encodeUpstreamModel is byte-deterministic across property/flag orders and 
       reasoning: { effort: { default: 'medium', supported: ['low', 'medium', 'high'] } },
     },
     opaqueBlobCompatibilityScope: { key: 'shared', bindToUpstream: false },
-    enabledFlags: ['vendor-qwen', 'vendor-deepseek', 'serialize-stream-items'],
+    options: optionsA,
+    optionOverrides: { vendorDialect: 'deepseek', streamItemSerialization: 'always' },
     upstreamData: protoDataA,
   };
 
   const modelB: UpstreamModel = {
     upstreamData: protoDataB,
-    enabledFlags: ['serialize-stream-items', 'vendor-deepseek', 'vendor-qwen'],
+    optionOverrides: { streamItemSerialization: 'always', vendorDialect: 'deepseek' },
+    options: optionsB,
     opaqueBlobCompatibilityScope: { bindToUpstream: false, key: 'shared' },
     chat: {
       reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } },
@@ -68,7 +77,8 @@ test('encodeUpstreamModel is byte-deterministic across property/flag orders and 
   expect(encodedA).toBe(encodedB);
 
   const decoded = decodeUpstreamModel(encodedA, 'up_test');
-  expect(decoded.enabledFlags).toEqual(['serialize-stream-items', 'vendor-deepseek', 'vendor-qwen']);
+  expect(decoded.options).toEqual(optionsA);
+  expect(decoded.optionOverrides).toEqual({ streamItemSerialization: 'always', vendorDialect: 'deepseek' });
   const upstreamData = decoded.upstreamData as Record<string, unknown>;
   expect(Object.hasOwn(upstreamData, '__proto__')).toBe(true);
   expect(upstreamData['__proto__']).toEqual({ nestedA: 2, nestedZ: 1 });

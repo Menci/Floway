@@ -26,7 +26,7 @@ import {
 
 // Rewrites native Anthropic `web_search_*` tools into ordinary client tool
 // calls when the selected target cannot execute Anthropic server tools (or
-// when opted in via `anthropic-messages-web-search-shim`), executes local web
+// when opted in via `anthropicMessagesWebSearch === 'shim'`), executes local web
 // search via `scope.services.localWebSearch`, and rewrites the response stream
 // back into Anthropic's native `server_tool_use` / `web_search_tool_result`
 // shape.
@@ -55,7 +55,7 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
   },
   execute: async (req, scope) => {
     const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model.endpoints);
-    if (!shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
+    if (!shouldRunWebSearchShim(targetApi, req.model.options)) {
       return await scope.next(req);
     }
 

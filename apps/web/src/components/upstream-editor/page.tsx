@@ -92,7 +92,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     proxyFallbackList: z.any(),
     modelPrefix: z.any(),
     disabledPublicModelIds: z.array(z.string()),
-    flagOverrides: z.any(),
+    optionOverrides: z.any(),
     config: z.any(),
     state: z.any(),
     manualModels: z.any(),

@@ -4,7 +4,7 @@ import { config, rawModel, record, speedCatalog } from './fixtures.ts';
 import { kimiCodeUpstreamRegistration } from '../src/index.ts';
 import { priceRequest } from '@floway-dev/protocols/common';
 import { stubUpstreamRuntimeRepo, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { hasFlag, UpstreamModelsUnavailableError } from '@floway-dev/upstream';
+import { UpstreamModelsUnavailableError } from '@floway-dev/upstream';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -22,8 +22,8 @@ test('the live catalog owns model capabilities, context, thinking requirement an
       endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
       chat: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
     });
-    expect(hasFlag(models[0], 'openai-responses-agent-message-shim')).toBe(true);
-    expect(hasFlag(models[0], 'openai-responses-custom-tool-shim')).toBe(true);
+    expect(models[0].options.openaiResponsesAgentMessages).toBe('shim');
+    expect(models[0].options.openaiResponsesCustomTools).toBe('shim');
     expect(models[1].chat?.reasoning).toEqual({ mandatory: false });
     expect(models[1].chat?.modalities?.input).toEqual(['text']);
     expect(models[2].chat?.reasoning).toBeUndefined();
@@ -42,12 +42,12 @@ test('catalog failures preserve their HTTP evidence and do not synthesize models
   });
 });
 
-test('overseas region uses the overseas coding service and operator flag overrides', async () => {
-  const rec = record({ config: { ...config, region: 'overseas' }, flagOverrides: { 'openai-responses-agent-message-shim': false } });
+test('overseas region uses the overseas coding service and operator option overrides', async () => {
+  const rec = record({ config: { ...config, region: 'overseas' }, optionOverrides: { openaiResponsesAgentMessages: 'native' } });
   await withMockedFetch(request => {
     expect(request.url).toBe('https://api.kimi.ai/coding/v1/models');
     return Response.json({ data: [rawModel()] });
-  }, async () => expect(hasFlag((await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }))[0], 'openai-responses-agent-message-shim')).toBe(false));
+  }, async () => expect((await kimiCodeUpstreamRegistration.getModels(rec, { fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() }))[0].options.openaiResponsesAgentMessages).toBe('native'));
 });
 
 test.each([false, true])('the published catalog labels grouped families while preserving raw identities (reversed: %s)', async reversed => {

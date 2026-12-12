@@ -16,10 +16,10 @@ import { useSearchParams } from 'react-router';
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
 import { canFetchModelCatalog, hasLocalManualCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
 import { shapeForKind } from './endpoints';
-import { FeatureFlagsEditor } from './feature-flags';
 import { ModelDetail } from './model-detail';
 import { modelValidationIssues } from './model-validation';
 import { parseModels, serializeModels } from './models-yaml';
+import { UpstreamOptionsEditor } from './options';
 import type { UpstreamRecord } from '../../api/types';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
@@ -67,7 +67,7 @@ const {
 } = fluentComponents;
 
 type ModelView = 'list' | 'detail' | 'yaml';
-type WorkspaceTab = 'config' | 'models' | 'flags';
+type WorkspaceTab = 'config' | 'models' | 'options';
 /** An edit typed into the YAML view and not yet applied, with whatever the last apply said about it. */
 export interface ModelsYamlDraft {
   baseline: string;
@@ -90,11 +90,11 @@ const TAB_PARAM = 'tab';
 const MODEL_PARAM = 'model';
 const SECTION_PARAM = 'section';
 const VIEW_PARAM = 'view';
-type ModelDetailTab = 'details' | 'flags';
+type ModelDetailTab = 'details' | 'options';
 
-// The form fields the models and flags sections edit; every other field is
+// The form fields the models and options sections edit; every other field is
 // shown by the configuration section.
-const WORKSPACE_FIELDS: ReadonlySet<string> = new Set(['manualModels', 'disabledPublicModelIds', 'flagOverrides']);
+const WORKSPACE_FIELDS: ReadonlySet<string> = new Set(['manualModels', 'disabledPublicModelIds', 'optionOverrides']);
 export const isConfigSectionError = (field: string): boolean => !WORKSPACE_FIELDS.has(field);
 
 /** The editor's address with the configuration section open. */
@@ -111,7 +111,7 @@ export const configSectionSearch = (current: URLSearchParams): URLSearchParams =
 // models address, whichever layout reads it.
 const workspaceTab = (params: URLSearchParams, sectioned: boolean): WorkspaceTab => {
   const requested = params.get(TAB_PARAM);
-  if (requested === 'flags' || requested === 'models') return requested;
+  if (requested === 'options' || requested === 'models') return requested;
   if (requested === 'config' && sectioned) return 'config';
   if (!sectioned || params.has(MODEL_PARAM) || params.get(VIEW_PARAM) === 'yaml') return 'models';
   return 'config';
@@ -175,7 +175,7 @@ export function UpstreamWorkspace({
   const modelView: ModelView = selectedUpstreamModelId !== null
     ? 'detail'
     : params.get(VIEW_PARAM) === 'yaml' && editableCatalog && editableModels ? 'yaml' : 'list';
-  const modelDetailTab: ModelDetailTab = params.get(SECTION_PARAM) === 'flags' ? 'flags' : 'details';
+  const modelDetailTab: ModelDetailTab = params.get(SECTION_PARAM) === 'options' ? 'options' : 'details';
   const showModelDetail = modelView === 'detail';
 
   // The draft lives exactly as long as the view it belongs to, and the view is
@@ -195,7 +195,7 @@ export function UpstreamWorkspace({
         // configuration there, but a model or the YAML view would read as models.
         [TAB_PARAM]: !sectioned && next.tab === 'models' ? null : next.tab,
         [MODEL_PARAM]: next.model,
-        [SECTION_PARAM]: next.model !== null && next.section === 'flags' ? 'flags' : null,
+        [SECTION_PARAM]: next.model !== null && next.section === 'options' ? 'options' : null,
         [VIEW_PARAM]: next.model === null && next.view === 'yaml' ? 'yaml' : null,
       })) {
         if (value === null) search.delete(key); else search.set(key, value);
@@ -252,7 +252,7 @@ export function UpstreamWorkspace({
             <BackNavigationButton onClick={leaveModel}>{t('models.editor.back')}</BackNavigationButton>
             <TabList aria-label={t('models.editor.sections')} selectedValue={modelDetailTab} onTabSelect={(_, data) => navigate({ tab, model: selectedUpstreamModelId, section: data.value as ModelDetailTab, view: 'list' })}>
               <Tab value="details">{t('models.editor.details')}</Tab>
-              <Tab value="flags">{t('models.editor.flags')}</Tab>
+              <Tab value="options">{t('models.editor.options')}</Tab>
             </TabList>
           </>
         // The models view is carried across tab switches rather than reset,
@@ -262,7 +262,7 @@ export function UpstreamWorkspace({
         : <TabList aria-label={t('upstreams.editor.tabs.label')} selectedValue={tab} onTabSelect={(_, data) => navigate({ tab: data.value as WorkspaceTab, model: null, section: 'details', view: modelView === 'yaml' ? 'yaml' : 'list' })}>
             {sectioned && <Tab value="config">{t('upstreams.editor.tabs.config')}</Tab>}
             <Tab value="models">{t('upstreams.editor.tabs.models')}</Tab>
-            <Tab value="flags">{t('upstreams.editor.tabs.flags')}</Tab>
+            <Tab value="options">{t('upstreams.editor.tabs.options')}</Tab>
           </TabList>}
     </div>
     {tab === 'config' ? configPane : <ScrollArea ref={workspaceScrollRef} axes="vertical" className="h-full min-h-0 max-[1050px]:h-auto" contentClassName={tab === 'models' && modelView === 'yaml' ? 'h-full min-w-0' : ''} noTabIndex>
@@ -272,12 +272,7 @@ export function UpstreamWorkspace({
             {tab === 'models' ? <div className="grid gap-4">
               {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
               {modelsWorkspace}
-            </div> : <div className="grid gap-5">
-              <Text size={300} className="text-fui-fg2">
-                {t('upstreams.editor.flags.intro')}
-              </Text>
-              <Controller name="flagOverrides" render={({ field }) => <FeatureFlagsEditor defaults={record.flag_defaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />
-            </div>}
+            </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={record.option_defaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
           </div>}
     </ScrollArea>}
   </section>;
@@ -316,7 +311,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const manual = useWatch({ control, name: 'manualModels' });
   const config = useWatch({ control, name: 'config' });
   const disabled = useWatch({ control, name: 'disabledPublicModelIds' });
-  const upstreamFlags = useWatch({ control, name: 'flagOverrides' });
+  const upstreamOptions = useWatch({ control, name: 'optionOverrides' });
   const deleteDialog = useDialogInvocation<ModelRow>();
   const [pendingManualUpstreamModelId, setPendingManualUpstreamModelId] = useState<string | null>(null);
   const [pendingManualConfig, setPendingManualConfig] = useState<UpstreamModelConfig | null>(null);
@@ -460,7 +455,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
       shouldDirty: true,
       shouldTouch: true,
     });
-  }} record={record} upstreamFlags={upstreamFlags} />{deleteConfirmation}</>;
+  }} record={record} upstreamOptions={upstreamOptions} />{deleteConfirmation}</>;
 
   return <><div className="grid grid-cols-[minmax(0,1fr)] gap-4 min-w-0">
     <SectionHeader

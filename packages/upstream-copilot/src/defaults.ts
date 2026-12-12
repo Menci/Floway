@@ -1,41 +1,35 @@
-import type { FlagDefaults, FlagOverrides, UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel, UpstreamOptionDefaults, UpstreamOptionOverrides } from '@floway-dev/upstream';
 
-// Exhaustive flag defaults for GitHub Copilot upstreams. Provider-wide
-// defaults; per-Claude-model deltas live in `defaultFlagsForCopilotModel`
+// Exhaustive option defaults for GitHub Copilot upstreams. Provider-wide
+// defaults; per-Claude-model deltas live in `defaultOptionsForCopilotModel`
 // below.
-export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
-  'vendor-deepseek': false,
-  'vendor-qwen': false,
-  'vendor-mistral': false,
-  'anthropic-messages-web-search-shim': true,
-  'openai-responses-web-search-shim': true,
-  'openai-responses-image-generation-shim': true,
-  'openai-responses-compact-shim': true,
-  'openai-responses-compact-decrypt': false,
+export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
+  vendorDialect: 'standard',
+  streamItemSerialization: 'auto',
+  usageCachedTokensAccounting: 'auto',
+  stripPromptCacheKey: false,
+  instructionRole: 'preserve',
+  // Upstream default is `keep`; Claude models flip this via the per-model
+  // default. See `defaultOptionsForCopilotModel` for the empirical basis.
+  inlineSystem: 'keep',
+  disableReasoningOnForcedToolChoice: false,
+  emptyToolsToolChoiceNone: false,
+  openaiResponsesCompaction: 'shim',
+  openaiResponsesWebSearch: 'shim',
+  openaiResponsesImageGeneration: 'shim',
   // Copilot reserves collaboration's encrypted schema; use an ordinary namespace.
   // https://github.com/Menci/Floway/pull/273
-  'openai-responses-collaboration-shim': true,
-  'openai-responses-custom-tool-shim': false,
-  'openai-responses-agent-message-shim': false,
-  'openai-responses-standalone-tool-output-shim': false,
-  'serialize-stream-items': false,
-  'disable-reasoning-on-forced-tool-choice': false,
-  'empty-tools-tool-choice-none': false,
-  'openai-responses-null-unresolved-function-call-namespace': true,
-  // Upstream default is off; Claude models below 4.8 flip it on via the
-  // per-model default. See `defaultFlagsForCopilotModel` for the empirical
-  // basis.
-  'rewrite-mid-conv-system-to-user': false,
-  'rewrite-disallowed-mid-conv-system-to-user': false,
-  'rewrite-developer-to-system': false,
-  'rewrite-system-to-developer': false,
-  'strip-billing-attribution': true,
-  'strip-prompt-cache-key': false,
-  'usage-exclusive-cached-tokens': false,
+  openaiResponsesCollaboration: 'shim',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesAgentMessages: 'native',
+  openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   // Copilot's `/responses` rejects `store: true` with
   // `400 {"error":{"message":"store is not
   // supported","code":"unsupported_value","param":"store"}}`.
-  'openai-responses-store-false': true,
+  openaiResponsesStore: 'force-false',
+  anthropicMessagesWebSearch: 'shim',
+  anthropicMessagesStripBillingAttribution: true,
 };
 
 // True when the model id names a Claude release Copilot can serve an inline
@@ -146,17 +140,14 @@ const supportsInlineSystem = (id: string): boolean => {
   return major > 4 || (major === 4 && minor >= 8);
 };
 
-// Per-model default flag deltas for Copilot. Every Claude model normalizes
-// invalid inline-system placement; models below 4.8 additionally rewrite all
-// inline system messages because their serving backends do not support the
-// role. Non-Claude models inherit both flags from `COPILOT_DEFAULT_FLAGS`.
-// Upstream-wide operator overrides are applied before this provider-enforced
-// per-model delta, so these technical requirements remain authoritative.
-export const defaultFlagsForCopilotModel = (model: Omit<UpstreamModel, 'enabledFlags'>): FlagOverrides => {
+// Per-model default option deltas for Copilot. Claude 4.8+ normalizes invalid
+// inline-system placement; models below 4.8 rewrite all inline system messages
+// because their serving backends do not support the role. Non-Claude models
+// inherit `inlineSystem` from `COPILOT_DEFAULT_OPTIONS`. Upstream-wide operator
+// overrides are applied before this provider-enforced per-model delta, so these
+// technical requirements remain authoritative.
+export const defaultOptionsForCopilotModel = (model: Omit<UpstreamModel, 'options'>): UpstreamOptionOverrides => {
   if (!model.id.startsWith('claude-')) return {};
-  if (supportsInlineSystem(model.id)) return { 'rewrite-disallowed-mid-conv-system-to-user': true };
-  return {
-    'rewrite-disallowed-mid-conv-system-to-user': true,
-    'rewrite-mid-conv-system-to-user': true,
-  };
+  if (supportsInlineSystem(model.id)) return { inlineSystem: 'rewrite-disallowed' };
+  return { inlineSystem: 'rewrite-all' };
 };

@@ -2,21 +2,20 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { decodeUpstreamFlagOverrides, decodeUpstreamManualModel } from '../../src/repo/upstream-codecs.ts';
+import { decodeUpstreamManualModel, decodeUpstreamOptionOverrides } from '../../src/repo/upstream-codecs.ts';
+import { optionDefaultsForKind } from '../../src/upstreams/registry.ts';
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
-import { parseFlagOverridesWire, resolveEffectiveFlags, type UpstreamModelConfig } from '@floway-dev/upstream';
+import {
+  parseOptionOverridesWire,
+  resolveEffectiveOptions,
+  type UpstreamModelConfig,
+  type UpstreamOptionOverrides,
+} from '@floway-dev/upstream';
 
 const MIGRATION = '0083_canonical_protocol_names.sql';
 
 // The shape an operator's row carried before the rename. Four ids abbreviated a
-// protocol and are rewritten; the rest name a vendor dialect or a rewrite and
-// must survive untouched, which is what the `vendor-qwen` and
-// `usage-exclusive-cached-tokens` entries are here to witness.
-//
-// `false` is seeded deliberately alongside `true`. An override is a boolean, and
-// an off toggle is a real statement — "this default-on flag is off for this
-// upstream" — so a migration that turned it into `0`, or lost it, would change
-// behavior rather than a name.
+// protocol and are rewritten by 0083, then promoted into typed options by 0107.
 const LEGACY_OVERRIDES = {
   'responses-compact-shim': true,
   'messages-web-search-shim': false,
@@ -39,15 +38,17 @@ const LEGACY_CONFIG = {
         'usage-exclusive-cached-tokens': true,
       },
     },
-    // A model with no overrides at all: the rewrite walks every element of the
-    // array, so one that has nothing to rewrite must come back unchanged rather
-    // than gaining an empty object.
+    // A model with no overrides at all must stay free of empty override maps
+    // across both 0083 and 0107.
     { upstreamModelId: 'wire-b', kind: 'chat', endpoints: { openaiResponses: {} } },
   ],
 };
 
-const migrated = (): { overrides: Record<string, boolean>; manualModels: UpstreamModelConfig[] } => {
+test('the canonical flag-id migration renames the four protocol ids and migrates cleanly into typed options', () => {
   const db = new DatabaseSync(':memory:');
+  let after0083Overrides: Record<string, unknown> | undefined;
+  let after0083Models: Array<Record<string, unknown>> | undefined;
+
   for (const [filename, sql] of migrationSqlByFilename) {
     if (filename === MIGRATION) {
       db.prepare(`
@@ -56,44 +57,56 @@ const migrated = (): { overrides: Record<string, boolean>; manualModels: Upstrea
       `).run(JSON.stringify(LEGACY_CONFIG), JSON.stringify(LEGACY_OVERRIDES));
     }
     db.exec(sql);
+    if (filename === MIGRATION) {
+      const row = db.prepare("SELECT flag_overrides, config_json FROM upstreams WHERE id = 'up_legacy'").get() as {
+        flag_overrides: string;
+        config_json: string;
+      };
+      after0083Overrides = JSON.parse(row.flag_overrides) as Record<string, unknown>;
+      after0083Models = (JSON.parse(row.config_json) as { models: Array<Record<string, unknown>> }).models;
+    }
   }
-  const row = db.prepare('SELECT flag_overrides AS overrides FROM upstreams').get() as { overrides: string };
-  const manualRows = db.prepare("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_legacy' ORDER BY position").all() as { config_json: string }[];
-  db.close();
-  return {
-    overrides: decodeUpstreamFlagOverrides(row.overrides, 'up_legacy'),
-    manualModels: manualRows.map(entry => decodeUpstreamManualModel(entry.config_json, 'up_legacy')),
-  };
-};
 
-const modelOverrides = (manualModels: readonly UpstreamModelConfig[], wireId: string): Record<string, boolean> | undefined =>
-  manualModels.find(model => model.upstreamModelId === wireId)?.flagOverrides;
-
-test('the canonical flag-id migration renames the four protocol ids and keeps every toggle a boolean', () => {
-  const { overrides, manualModels } = migrated();
-
-  expect(overrides).toEqual({
+  expect(after0083Overrides).toEqual({
     'openai-responses-compact-shim': true,
     'anthropic-messages-web-search-shim': false,
     'vendor-qwen': true,
   });
-  expect(modelOverrides(manualModels, 'wire-a')).toEqual({
+  expect(after0083Models?.find(m => m.upstreamModelId === 'wire-a')?.flagOverrides).toEqual({
     'openai-responses-web-search-shim': true,
     'openai-responses-image-generation-shim': false,
     'usage-exclusive-cached-tokens': true,
   });
-  expect(modelOverrides(manualModels, 'wire-b')).toBeUndefined();
+  expect(after0083Models?.find(m => m.upstreamModelId === 'wire-b')?.flagOverrides).toBeUndefined();
 
-  // The toggles still resolve to the same behavior, read the way the provider
-  // reads them: on stays on, off stays off, under the new names.
-  expect([...resolveEffectiveFlags([overrides, modelOverrides(manualModels, 'wire-a')])].sort()).toEqual([
-    'openai-responses-compact-shim',
-    'openai-responses-web-search-shim',
-    'usage-exclusive-cached-tokens',
-    'vendor-qwen',
-  ]);
+  const row = db.prepare('SELECT option_overrides AS overrides FROM upstreams').get() as { overrides: string };
+  const manualRows = db.prepare("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_legacy' ORDER BY position").all() as { config_json: string }[];
+  db.close();
 
-  // And the row is one the control plane will accept back, which a stale id is
-  // not: saving the upstream from the dashboard round-trips this object.
-  expect(() => parseFlagOverridesWire(overrides)).not.toThrow();
+  const overrides = decodeUpstreamOptionOverrides(row.overrides, 'up_legacy');
+  const manualModels: UpstreamModelConfig[] = manualRows.map(entry => decodeUpstreamManualModel(entry.config_json, 'up_legacy'));
+  const modelOverrides = (wireId: string): UpstreamOptionOverrides | undefined =>
+    manualModels.find(model => model.upstreamModelId === wireId)?.optionOverrides;
+
+  expect(overrides).toEqual({
+    openaiResponsesCompaction: 'shim',
+    anthropicMessagesWebSearch: 'native',
+    vendorDialect: 'qwen',
+  });
+  expect(modelOverrides('wire-a')).toEqual({
+    openaiResponsesWebSearch: 'shim',
+    openaiResponsesImageGeneration: 'native',
+    usageCachedTokensAccounting: 'exclusive',
+  });
+  expect(modelOverrides('wire-b')).toBeUndefined();
+
+  const resolved = resolveEffectiveOptions(optionDefaultsForKind('custom'), [overrides, modelOverrides('wire-a')]);
+  expect(resolved.openaiResponsesCompaction).toBe('shim');
+  expect(resolved.anthropicMessagesWebSearch).toBe('native');
+  expect(resolved.vendorDialect).toBe('qwen');
+  expect(resolved.openaiResponsesWebSearch).toBe('shim');
+  expect(resolved.openaiResponsesImageGeneration).toBe('native');
+  expect(resolved.usageCachedTokensAccounting).toBe('exclusive');
+
+  expect(() => parseOptionOverridesWire(overrides)).not.toThrow();
 });

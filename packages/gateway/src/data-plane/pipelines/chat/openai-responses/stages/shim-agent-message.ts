@@ -6,15 +6,14 @@ import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  hasFlag,
-  type ProtocolOperationResult,
-  type UpstreamModel,
+import type {
+  ProtocolOperationResult,
+  UpstreamModel,
 } from '@floway-dev/upstream';
 
 // Lowers `agent_message` items to framed user messages when the target is not
 // OpenAI Responses (translators do not support it) or when
-// `openai-responses-agent-message-shim` is enabled.
+// `openaiResponsesAgentMessages` is `'shim'`.
 // https://github.com/openai/codex/blob/0a2eb4696c26ac33204bcd255721ab30220a4774/codex-rs/protocol/src/models.rs#L1036-L1046
 export const shimOpenAIResponsesAgentMessageStage = defineStep({
   name: 'gateway:openai-responses:shim-agent-message',
@@ -32,7 +31,7 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
   },
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
-    if (targetApi === 'openaiResponses' && !hasFlag(req.model, 'openai-responses-agent-message-shim')) {
+    if (targetApi === 'openaiResponses' && req.model.options.openaiResponsesAgentMessages !== 'shim') {
       return await scope.next(req);
     }
     if (!req.payload.input.some(item => item.type === 'agent_message')) {

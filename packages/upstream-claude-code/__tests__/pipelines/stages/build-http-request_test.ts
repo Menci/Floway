@@ -49,7 +49,7 @@ const upstreamSnapshot = toUpstreamSnapshot({
   updatedAt: '2026-01-01T00:00:00Z',
   config: { accounts: [{ email: 'a@b.com', accountUuid: 'acc-1', organizationUuid: null, subscriptionType: 'max', rateLimitTier: null }] },
   state: { accounts: [] },
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

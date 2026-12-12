@@ -38,12 +38,11 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  hasFlag,
   UpstreamContractError,
-  type FlagId,
   type HttpResponseHead,
   type OperationError,
   type OperationStreamError,
+  type UpstreamOptionValues,
 } from '@floway-dev/upstream';
 
 // Vendored from openai/codex (Apache-2.0):
@@ -481,12 +480,12 @@ export const runDecryptCompactionOutput = async <
 
 export const lowerCompactInputShims = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: { readonly enabledFlags: readonly FlagId[] },
+  model: { readonly options: UpstreamOptionValues },
 ): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> } => {
   let input = payload.input;
 
   if (
-    hasFlag(model, 'openai-responses-agent-message-shim')
+    model.options.openaiResponsesAgentMessages === 'shim'
     && input.some(item => item.type === 'agent_message')
   ) {
     const lowered: CanonicalOpenAIResponsesInputItem[] = [];
@@ -505,7 +504,7 @@ export const lowerCompactInputShims = (
   }
 
   if (
-    hasFlag(model, 'openai-responses-standalone-tool-output-shim')
+    model.options.openaiResponsesStandaloneToolOutput === 'shim'
     && input.some(item => item.type === 'function_call_output' && item.call_id == null)
   ) {
     const lowered: CanonicalOpenAIResponsesInputItem[] = [];

@@ -23,10 +23,10 @@ export const shapeAnthropicMessagesRequestStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const flags = req.model.enabledFlags;
-    let payload = disableReasoningOnForcedToolChoice(req.payload, flags);
-    payload = normalizeEmptyToolsToolChoice(payload, flags);
-    payload = applyAnthropicRoleCompatibility(payload, flags);
+    const options = req.model.options;
+    let payload = disableReasoningOnForcedToolChoice(req.payload, options);
+    payload = normalizeEmptyToolsToolChoice(payload, options);
+    payload = applyAnthropicRoleCompatibility(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToAnthropicMessages(payload, req.candidate.rules);
     }

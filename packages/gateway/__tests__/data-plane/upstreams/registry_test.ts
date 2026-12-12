@@ -21,7 +21,7 @@ test('listCatalog returns enabled upstreams in sort order and silently drops del
       endpoint: 'https://example.openai.azure.com',
       apiKey: 'az-key',
     },
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     proxyFallbackList: [],
     modelPrefix: null,

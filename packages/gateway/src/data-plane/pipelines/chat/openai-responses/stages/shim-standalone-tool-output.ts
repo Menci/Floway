@@ -6,15 +6,14 @@ import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  hasFlag,
-  type ProtocolOperationResult,
-  type UpstreamModel,
+import type {
+  ProtocolOperationResult,
+  UpstreamModel,
 } from '@floway-dev/upstream';
 
 // Lowers `function_call_output` items without `call_id` to `<external_{name}>`
 // user messages when the target is not OpenAI Responses or when
-// `openai-responses-standalone-tool-output-shim` is enabled.
+// `openaiResponsesStandaloneToolOutput` is `'shim'`.
 // https://github.com/openai/codex/blob/8011b92bc82d4cc1b6dc3f35c0cd28768c797c97/codex-rs/context-fragments/src/additional_context.rs#L35-L46
 // https://github.com/openai/codex/issues/42088
 export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
@@ -33,7 +32,7 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
   },
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
-    if (targetApi === 'openaiResponses' && !hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
+    if (targetApi === 'openaiResponses' && req.model.options.openaiResponsesStandaloneToolOutput !== 'shim') {
       return await scope.next(req);
     }
     if (!req.payload.input.some(item => item.type === 'function_call_output' && item.call_id == null)) {

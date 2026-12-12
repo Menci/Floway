@@ -1,32 +1,27 @@
-import type { FlagDefaults } from '@floway-dev/upstream';
+import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 
-export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
-  'vendor-deepseek': false,
-  'vendor-qwen': false,
-  'vendor-mistral': false,
-  'anthropic-messages-web-search-shim': false,
-  'openai-responses-web-search-shim': false,
-  'openai-responses-image-generation-shim': false,
-  'openai-responses-compact-shim': true,
-  'openai-responses-compact-decrypt': false,
-  'openai-responses-collaboration-shim': true,
-  'openai-responses-custom-tool-shim': false,
-  'openai-responses-agent-message-shim': false,
-  'openai-responses-standalone-tool-output-shim': false,
-  'serialize-stream-items': false,
-  'disable-reasoning-on-forced-tool-choice': false,
-  'empty-tools-tool-choice-none': false,
-  'openai-responses-null-unresolved-function-call-namespace': true,
-  'rewrite-mid-conv-system-to-user': false,
-  'rewrite-disallowed-mid-conv-system-to-user': false,
-  'rewrite-developer-to-system': false,
+export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
+  vendorDialect: 'standard',
+  streamItemSerialization: 'auto',
+  usageCachedTokensAccounting: 'auto',
+  stripPromptCacheKey: false,
   // Codex's OpenAI Responses Lite wire carries base instructions as leading developer
   // messages. Use the same representation for system-role input.
   // https://github.com/openai/codex/blob/1f17e7512f0e47625f2cad416f14870688a99814/codex-rs/core/src/client.rs#L829-L849
-  'rewrite-system-to-developer': true,
-  'strip-billing-attribution': true,
-  'strip-prompt-cache-key': false,
-  'usage-exclusive-cached-tokens': false,
+  instructionRole: 'developer',
+  inlineSystem: 'keep',
+  disableReasoningOnForcedToolChoice: false,
+  emptyToolsToolChoiceNone: false,
+  openaiResponsesCompaction: 'shim',
+  openaiResponsesWebSearch: 'native',
+  openaiResponsesImageGeneration: 'native',
+  openaiResponsesCollaboration: 'shim',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesAgentMessages: 'native',
+  openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   // ChatGPT's `/codex/responses` rejects requests that omit `store: false`.
-  'openai-responses-store-false': true,
+  openaiResponsesStore: 'force-false',
+  anthropicMessagesWebSearch: 'native',
+  anthropicMessagesStripBillingAttribution: true,
 };

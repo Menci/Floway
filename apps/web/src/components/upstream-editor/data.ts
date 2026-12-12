@@ -52,7 +52,7 @@ export const isOAuthUpstream = (record: UpstreamRecord): boolean =>
 
 export const hasUnsavedDiscoveryInputs = (
   dirtyFields: Partial<Record<keyof UpstreamEditorValues, unknown>>,
-): boolean => [dirtyFields.config, dirtyFields.state, dirtyFields.proxyFallbackList, dirtyFields.flagOverrides].some(Boolean);
+): boolean => [dirtyFields.config, dirtyFields.state, dirtyFields.proxyFallbackList, dirtyFields.optionOverrides].some(Boolean);
 
 // `hasAuto` says the upstream also lists the model, which is what makes
 // switching the row back to `auto` possible.
@@ -72,7 +72,7 @@ export interface UpstreamEditorValues {
   proxyFallbackList: UpstreamRecord['proxy_fallback_list'];
   modelPrefix: UpstreamRecord['model_prefix'];
   disabledPublicModelIds: string[];
-  flagOverrides: UpstreamRecord['flag_overrides'];
+  optionOverrides: UpstreamRecord['option_overrides'];
   config: UpstreamRecord['config'];
   state: UpstreamRecord['state'];
   manualModels: UpstreamModelConfig[];
@@ -235,7 +235,7 @@ export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues =
     proxyFallbackList: structuredClone(record.proxy_fallback_list).map(entry => withRegisteredKey('colos', entry)),
     modelPrefix: structuredClone(record.model_prefix),
     disabledPublicModelIds: [...record.disabled_public_model_ids],
-    flagOverrides: record.flag_overrides,
+    optionOverrides: record.option_overrides,
     config,
     state: structuredClone(record.state),
     manualModels,
@@ -286,7 +286,7 @@ export const previewRecord = (record: UpstreamRecord, values: UpstreamEditorValu
     proxy_fallback_list: values.proxyFallbackList,
     model_prefix: values.modelPrefix,
     disabled_public_model_ids: values.disabledPublicModelIds,
-    flag_overrides: values.flagOverrides,
+    option_overrides: values.optionOverrides,
   };
 };
 
@@ -299,7 +299,7 @@ export const createBody = (record: UpstreamRecord, values: UpstreamEditorValues)
     enabled: values.enabled,
     usage_refresh_interval_minutes: values.usageRefreshIntervalMinutes,
     hue: values.hue,
-    flag_overrides: values.flagOverrides,
+    option_overrides: values.optionOverrides,
     disabled_public_model_ids: values.disabledPublicModelIds,
     proxy_fallback_list: values.proxyFallbackList,
     model_prefix: values.modelPrefix,
@@ -323,7 +323,7 @@ export const updateBody = (record: UpstreamRecord, values: UpstreamEditorValues,
     enabled: values.enabled,
     usage_refresh_interval_minutes: values.usageRefreshIntervalMinutes,
     hue: values.hue,
-    flag_overrides: values.flagOverrides,
+    option_overrides: values.optionOverrides,
     disabled_public_model_ids: values.disabledPublicModelIds,
     proxy_fallback_list: values.proxyFallbackList,
     model_prefix: values.modelPrefix,

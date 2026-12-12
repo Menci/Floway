@@ -10,10 +10,7 @@ import type {
   OpenAIResponsesTool,
   OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  hasFlag,
-  type UpstreamModel,
-} from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 const CLIENT_NAMESPACE = 'collaboration';
 // Shared ordinary namespace spelling used by deployed Codex gateways.
@@ -359,9 +356,9 @@ export const createClientEventRestorer = (targetNamespace: string, names: Readon
 
 export const rewriteCollaborationShimPayload = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: Pick<UpstreamModel, 'enabledFlags'>,
+  model: Pick<UpstreamModel, 'options'>,
 ) => {
-  if (!hasFlag(model, 'openai-responses-collaboration-shim')) {
+  if (model.options.openaiResponsesCollaboration !== 'shim') {
     return { kind: 'unchanged' as const };
   }
   if (!hasCollaborationNamespace(payload)) {

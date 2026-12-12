@@ -15,6 +15,7 @@ import type {
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
+import { stubUpstreamOptions } from '@floway-dev/test-utils';
 
 describe('OpenAI Responses consolidated session stage and collaboration-shim', () => {
   it('persists store:true turns into per-request gatewayRepo and hydrates previous_response_id on turn 2', async () => {
@@ -123,14 +124,14 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       upstreamId: 'up_shimmed',
       model: {
         id: 'gpt-collab',
-        enabledFlags: ['openai-responses-collaboration-shim'],
+        options: stubUpstreamOptions({ openaiResponsesCollaboration: 'shim' }),
       },
     });
     await seedUpstreamModel(env.repo, {
       upstreamId: 'up_native',
       model: {
         id: 'gpt-collab',
-        enabledFlags: [],
+        options: stubUpstreamOptions({ openaiResponsesCollaboration: 'native' }),
       },
     });
 
@@ -193,7 +194,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       upstreamId: 'up_shimmed_only',
       model: {
         id: 'gpt-collab-only',
-        enabledFlags: ['openai-responses-collaboration-shim'],
+        options: stubUpstreamOptions({ openaiResponsesCollaboration: 'shim' }),
       },
     });
 
@@ -239,7 +240,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-collab-plain',
-        enabledFlags: ['openai-responses-collaboration-shim'],
+        options: stubUpstreamOptions({ openaiResponsesCollaboration: 'shim' }),
       },
     });
 
@@ -338,7 +339,7 @@ describe('OpenAI Responses consolidated session stage and collaboration-shim', (
       model: {
         id: 'gpt-collab-chat-target',
         endpoints: { openaiChatCompletions: {} },
-        enabledFlags: ['openai-responses-collaboration-shim'],
+        options: stubUpstreamOptions({ openaiResponsesCollaboration: 'shim' }),
       },
     });
 

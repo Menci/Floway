@@ -21,10 +21,7 @@ import {
   type OpenAIResponsesTool,
   type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  hasFlag,
-  type UpstreamModel,
-} from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Some OpenAI Responses-compatible upstreams reject `type: "custom"` tools
 // outright or whitelist only specific names/formats (for example Kimi Code
@@ -35,7 +32,7 @@ import {
 // `custom_tool_call` events and echoed declarations on egress.
 //
 // Only acts on native OpenAI Responses targets when
-// `openai-responses-custom-tool-shim` is enabled; translated targets already
+// `openaiResponsesCustomTools` is `'shim'`; translated targets already
 // lower custom tools inside `@floway-dev/translate`.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts
 
@@ -655,9 +652,9 @@ export const createCustomToolStreamRestorer = (plan: CustomToolLoweringPlan) => 
 
 export const rewriteCustomToolShimPayload = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: Pick<UpstreamModel, 'enabledFlags'>,
+  model: Pick<UpstreamModel, 'options'>,
 ) => {
-  if (!hasFlag(model, 'openai-responses-custom-tool-shim')) {
+  if (model.options.openaiResponsesCustomTools !== 'shim') {
     return { kind: 'unchanged' as const };
   }
   if (!hasCustomToolSurface(payload)) {

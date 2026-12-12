@@ -5,8 +5,8 @@ import type { ModelRow } from './data';
 import { publicModelId } from './data';
 import { DecisionTargetEditor } from './decision-target-editor';
 import { chatEndpointKeysFor, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, modelKindsFor, shapeForKind } from './endpoints';
-import { FeatureFlagsEditor } from './feature-flags';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
+import { UpstreamOptionsEditor } from './options';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
 import { EditorSection } from './section';
@@ -46,7 +46,7 @@ export function ModelDetail({
   revealValidation,
   row,
   section,
-  upstreamFlags,
+  upstreamOptions,
 }: {
   onChange: (value: UpstreamModelConfig) => void;
   onDelete: () => void;
@@ -56,8 +56,8 @@ export function ModelDetail({
   record: UpstreamRecord;
   revealValidation: boolean;
   row: ModelRow;
-  section: 'details' | 'flags';
-  upstreamFlags: UpstreamRecord['flag_overrides'];
+  section: 'details' | 'options';
+  upstreamOptions: UpstreamRecord['option_overrides'];
 }) {
   const { t } = useTranslation();
   const reasoningLabelId = useId();
@@ -131,12 +131,12 @@ export function ModelDetail({
         />
       } />
 
-      {section === 'flags' ? <FeatureFlagsEditor
-        defaults={record.flag_defaults}
-        inherited={upstreamFlags}
+      {section === 'options' ? <UpstreamOptionsEditor
+        defaults={record.option_defaults}
+        inherited={upstreamOptions}
         readOnly={fieldsReadOnly}
-        value={row.config.flagOverrides ?? {}}
-        onChange={flagOverrides => patch({ flagOverrides: Object.keys(flagOverrides).length === 0 ? undefined : flagOverrides })}
+        value={row.config.optionOverrides ?? {}}
+        onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}
       /> : <>
         {summaryError && <MessageBar intent="error"><MessageBarBody><InlineMarkdown>{t(summaryError.message)}</InlineMarkdown></MessageBarBody></MessageBar>}
 

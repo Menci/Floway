@@ -53,7 +53,7 @@ const makeRerankUpstream = (id: string, sortOrder = 0): UpstreamRecord => ({
   sortOrder,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

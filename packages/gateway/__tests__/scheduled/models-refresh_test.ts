@@ -27,7 +27,7 @@ const custom = (id: string, enabled: boolean): UpstreamRecord => ({
     ingressHeadersRules: [],
   },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,

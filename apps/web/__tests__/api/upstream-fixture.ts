@@ -1,9 +1,18 @@
 import type { UpstreamRecord } from '../../src/api/types';
-import { OPTIONAL_FLAG_IDS, type FlagDefaults } from '@floway-dev/upstream/browser';
+import {
+  UPSTREAM_OPTION_IDS,
+  UPSTREAM_OPTION_SPECS,
+  type UpstreamOptionDefaults,
+} from '@floway-dev/upstream/browser';
 
-// `FlagDefaults` is exhaustive over the flag catalog, so it is built from that
-// catalog rather than written out: a new flag needs no edit here.
-const flagDefaults = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
+// `UpstreamOptionDefaults` is exhaustive over the option catalog, so it is built
+// from that catalog rather than written out: a new option needs no edit here.
+const optionDefaults = Object.fromEntries(UPSTREAM_OPTION_IDS.map(id => {
+  const spec = UPSTREAM_OPTION_SPECS[id];
+  if (spec.kind === 'boolean') return [id, false];
+  if (spec.kind === 'enum') return [id, spec.values[0]];
+  return [id, ''];
+})) as UpstreamOptionDefaults;
 
 // Everything a record carries that no suite is about. The kind, its config and
 // its state come from the caller because the union correlates them; the rest
@@ -16,8 +25,8 @@ const commonFields = {
   sort_order: 1,
   created_at: '',
   updated_at: '',
-  flag_overrides: {},
-  flag_defaults: flagDefaults,
+  option_overrides: {},
+  option_defaults: optionDefaults,
   disabled_public_model_ids: [],
   proxy_fallback_list: [],
   model_prefix: null,

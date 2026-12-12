@@ -1,19 +1,36 @@
 import { afterEach, describe, expect, test } from 'vitest';
 
 import {
-  OPTIONAL_FLAG_IDS,
   upstreamRegistry,
-  type FlagDefaults,
+  type UpstreamOptionDefaults,
   type UpstreamRegistration,
 } from '../src/index.ts';
 
-const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
-  OPTIONAL_FLAG_IDS.map(id => [id, false]),
-) as FlagDefaults;
+const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
+  anthropicMessagesStripBillingAttribution: false,
+  anthropicMessagesWebSearch: 'native',
+  disableReasoningOnForcedToolChoice: false,
+  emptyToolsToolChoiceNone: false,
+  inlineSystem: 'keep',
+  instructionRole: 'preserve',
+  openaiResponsesAgentMessages: 'native',
+  openaiResponsesCollaboration: 'native',
+  openaiResponsesCompaction: 'native',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesImageGeneration: 'native',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: false,
+  openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesStore: 'preserve',
+  openaiResponsesWebSearch: 'native',
+  streamItemSerialization: 'auto',
+  stripPromptCacheKey: false,
+  usageCachedTokensAccounting: 'auto',
+  vendorDialect: 'standard',
+};
 
 const stubRegistration = (kind: UpstreamRegistration['kind']): UpstreamRegistration => ({
   kind,
-  defaultFlags: EMPTY_FLAG_DEFAULTS,
+  defaultOptions: EMPTY_OPTION_DEFAULTS,
   pipelines: {},
   getModels: async () => [],
 });

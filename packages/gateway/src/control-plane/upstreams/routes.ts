@@ -417,7 +417,7 @@ export const createUpstream = async (c: CtxWithJson<typeof createUpstreamBody>) 
     sortOrder: 0,
     createdAt: now,
     updatedAt: now,
-    flagOverrides: body.flag_overrides ?? {},
+    optionOverrides: body.option_overrides ?? {},
     disabledPublicModelIds: body.disabled_public_model_ids ?? [],
     proxyFallbackList,
     modelPrefix,
@@ -508,7 +508,7 @@ export const updateUpstream = async (c: CtxWithJson<typeof updateUpstreamBody, '
     updatedAt: new Date().toISOString(),
     config: existing.config,
     state: existing.state,
-    flagOverrides: existing.flagOverrides,
+    optionOverrides: existing.optionOverrides,
     disabledPublicModelIds: existing.disabledPublicModelIds,
     proxyFallbackList: existing.proxyFallbackList,
     modelPrefix: existing.modelPrefix,
@@ -517,7 +517,7 @@ export const updateUpstream = async (c: CtxWithJson<typeof updateUpstreamBody, '
   if (body.name !== undefined) next = { ...next, name: body.name };
   if (body.enabled !== undefined) next = { ...next, enabled: body.enabled };
   if (body.usage_refresh_interval_minutes !== undefined) next = { ...next, usageRefreshIntervalMinutes: body.usage_refresh_interval_minutes };
-  if (body.flag_overrides !== undefined) next = { ...next, flagOverrides: body.flag_overrides };
+  if (body.option_overrides !== undefined) next = { ...next, optionOverrides: body.option_overrides };
   if (body.disabled_public_model_ids !== undefined) next = { ...next, disabledPublicModelIds: body.disabled_public_model_ids };
   if (body.proxy_fallback_list !== undefined) {
     const normalized = normalizeProxyFallbackList(body.proxy_fallback_list);

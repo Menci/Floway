@@ -377,7 +377,7 @@ const useStyles = makeStyles({
   readoutDisabled: { color: 'var(--winui-text-fill-disabled)' },
 });
 
-function CardText({ description, header, icon, id }: { description?: string | undefined; header: ReactNode; icon?: ReactNode | undefined; id?: string | undefined }) {
+function CardText({ description, header, icon, id }: { description?: ReactNode | undefined; header: ReactNode; icon?: ReactNode | undefined; id?: string | undefined }) {
   const styles = useStyles();
   return <>
     {icon !== undefined && <span aria-hidden className={styles.icon} {...{ [ICON_MARKER]: '' }}>{icon}</span>}
@@ -410,7 +410,7 @@ export function SettingsSwitch({ checked, disabled, label, onChange }: {
 // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L459-L474
 export function SettingsCard({ action, description, header, icon, onClick }: {
   action?: ReactNode | undefined;
-  description?: string | undefined;
+  description?: ReactNode | undefined;
   header: ReactNode;
   icon?: ReactNode | undefined;
   /** Makes the row itself the control that runs this action. */
@@ -448,7 +448,7 @@ export function SettingsExpander({ action, children, defaultOpen = false, descri
   action?: ReactNode | undefined;
   children: ReactNode;
   defaultOpen?: boolean | undefined;
-  description?: string | undefined;
+  description?: ReactNode | undefined;
   /** Disable the disclosure while leaving a trailing action operable. */
   disclosureDisabled?: boolean | undefined;
   header: ReactNode;

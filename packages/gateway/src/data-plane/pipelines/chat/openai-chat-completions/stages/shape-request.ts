@@ -9,7 +9,7 @@ import {
 } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { hasFlag, type UpstreamModel } from '@floway-dev/upstream';
+import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Request-only payload shaping (stateless, infallible, no services or response transforms).
 export const shapeOpenAIChatCompletionsRequestStage = defineStep({
@@ -25,15 +25,18 @@ export const shapeOpenAIChatCompletionsRequestStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const flags = req.model.enabledFlags;
-    let payload = shapeOpenAIChatCompletionsRequestPayload(req.payload, flags);
-    payload = applyOpenAIChatRoleCompatibility(payload, flags);
+    const options = req.model.options;
+    let payload = shapeOpenAIChatCompletionsRequestPayload(req.payload, options);
+    payload = applyOpenAIChatRoleCompatibility(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToOpenAIChatCompletions(payload, req.candidate.rules);
     }
-    if (hasFlag(flags, 'vendor-deepseek')) payload = normalizeVendorDeepSeekOutbound(payload);
-    if (hasFlag(flags, 'vendor-qwen')) payload = normalizeVendorQwenOutbound(payload);
-    if (hasFlag(flags, 'vendor-mistral')) payload = normalizeVendorMistralOutbound(payload);
+    switch (options.vendorDialect) {
+    case 'deepseek': payload = normalizeVendorDeepSeekOutbound(payload); break;
+    case 'qwen': payload = normalizeVendorQwenOutbound(payload); break;
+    case 'mistral': payload = normalizeVendorMistralOutbound(payload); break;
+    case 'standard': break;
+    }
     return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

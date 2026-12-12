@@ -9,7 +9,7 @@ import {
   CHATGPT_ORIGINATOR,
   CHATGPT_USER_AGENT,
 } from './constants.ts';
-import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
+import { CHATGPT_DEFAULT_OPTIONS } from './defaults.ts';
 import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
 import {
   assertChatGPTUpstreamState,
@@ -18,12 +18,12 @@ import {
 } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
-  resolveEffectiveFlags,
+  resolveEffectiveOptions,
   UpstreamModelsUnavailableError,
-  type FlagId,
   type UpstreamChatModelConfig,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
+  type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -238,10 +238,10 @@ export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean => 
 // flat-fee subscription. Provider-owned models such as gpt-image-2 are added
 // separately and never pass through this mapper.
 //
-// `enabledFlags` is the upstream-resolved flag set (provider defaults
-// merged with the row's `flagOverrides`); it propagates per-model so
-// downstream pipeline stages can read the effective set without re-resolving.
-export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: readonly FlagId[]): UpstreamModel => {
+// `options` is the upstream-resolved option set (provider defaults merged with
+// the row's `optionOverrides`); it propagates per-model so downstream pipeline
+// stages can read the effective set without re-resolving.
+export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: UpstreamOptionValues): UpstreamModel => {
   const contextWindow = assertContextWindow(raw.context_window, raw.id, 'context_window');
   const maxContextWindow = raw.max_context_window === undefined
     ? undefined
@@ -292,7 +292,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: re
       ...(raw.codex === undefined ? {} : { codex: raw.codex }),
       useResponsesLite: raw.use_responses_lite ?? false,
     } satisfies ChatGPTUpstreamData,
-    enabledFlags,
+    options,
     opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' },
     ...(pricing ? { pricing } : {}),
     ...(Object.keys(chat).length > 0 ? { chat } : {}),
@@ -308,7 +308,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: re
 export const chatgptPlanSupportsImages = (planType: string | undefined): boolean =>
   planType?.trim().toLowerCase() !== 'free';
 
-export const chatgptImageUpstreamModel = (enabledFlags: readonly FlagId[]): UpstreamModel => ({
+export const chatgptImageUpstreamModel = (options: UpstreamOptionValues): UpstreamModel => ({
   id: CHATGPT_IMAGE_MODEL_ID,
   upstreamModelId: CHATGPT_IMAGE_MODEL_ID,
   display_name: 'GPT-Image-2',
@@ -316,7 +316,7 @@ export const chatgptImageUpstreamModel = (enabledFlags: readonly FlagId[]): Upst
   kind: 'image',
   limits: {},
   endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} },
-  enabledFlags,
+  options,
   opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' },
   pricing: GPT_IMAGE_2_PRICING,
 });
@@ -328,7 +328,7 @@ export const getChatGPTModels = async (
   assertChatGPTUpstreamRecord(record);
   assertChatGPTUpstreamState(record.state);
   const accountIdentity = record.config.accounts[0];
-  const enabledFlags = resolveEffectiveFlags([CHATGPT_DEFAULT_FLAGS, record.flagOverrides]);
+  const resolvedOptions = resolveEffectiveOptions(CHATGPT_DEFAULT_OPTIONS, [record.optionOverrides]);
   const { fetcher, repo } = options;
 
   // A model-list refresh is the first thing a brand-new ChatGPT upstream does,
@@ -377,9 +377,9 @@ export const getChatGPTModels = async (
   // Surface every model the upstream returns, including ones whose ChatGPT-side
   // `visibility` is `hide` (e.g. codex-auto-review). Operators can still
   // dispatch to them through Floway and toggle them per-upstream as needed.
-  const models = raw.map(r => chatgptRawToUpstreamModel(r, enabledFlags));
+  const models = raw.map(r => chatgptRawToUpstreamModel(r, resolvedOptions));
   if (chatgptPlanSupportsImages(access.planType ?? accountIdentity.planType ?? undefined)) {
-    models.push(chatgptImageUpstreamModel(enabledFlags));
+    models.push(chatgptImageUpstreamModel(resolvedOptions));
   }
   return models;
 };

@@ -1,9 +1,9 @@
 import { assertVertexUpstreamRecord } from './config.ts';
-import { VERTEX_DEFAULT_FLAGS } from './defaults.ts';
+import { VERTEX_DEFAULT_OPTIONS } from './defaults.ts';
 import { kindForEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
-  resolveEffectiveFlags,
+  resolveEffectiveOptions,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamRecord,
@@ -26,7 +26,7 @@ export const projectVertexModels = (
       ...(kind === 'chat' && model.chat ? { chat: model.chat } : {}),
       kind,
       endpoints,
-      enabledFlags: resolveEffectiveFlags([VERTEX_DEFAULT_FLAGS, vertex.flagOverrides, model.flagOverrides]),
+      options: resolveEffectiveOptions(VERTEX_DEFAULT_OPTIONS, [vertex.optionOverrides, model.optionOverrides]),
       opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
     };
   });

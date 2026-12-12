@@ -1,6 +1,6 @@
 import { chatFromCopilotRaw } from './chat-from-raw.ts';
 import { assertCopilotUpstreamRecord } from './config.ts';
-import { COPILOT_DEFAULT_FLAGS, defaultFlagsForCopilotModel } from './defaults.ts';
+import { COPILOT_DEFAULT_OPTIONS, defaultOptionsForCopilotModel } from './defaults.ts';
 import { fetchCopilotModels } from './fetch-models.ts';
 import { emptyKnownModels, mergeKnownModels, projectKnownModels } from './known-models.ts';
 import { mergeCopilotVariants } from './merge-variants.ts';
@@ -17,10 +17,10 @@ import {
   type ModelEndpoints,
 } from '@floway-dev/protocols/common';
 import {
-  resolveEffectiveFlags,
-  type FlagOverrides,
+  resolveEffectiveOptions,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
+  type UpstreamOptionOverrides,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -29,18 +29,18 @@ export interface CopilotUpstreamData {
 }
 
 // Project Copilot's raw `/models` shape into the slim provider-neutral fields.
-// kind/endpoints/upstreamData/enabledFlags/flagOverrides are set by the caller
+// kind/endpoints/upstreamData/options/optionOverrides are set by the caller
 // because they depend on Copilot's endpoint knowledge and the multi-layer
-// flag resolution.
+// option resolution.
 const copilotRawToUpstreamModel = (
   model: CopilotRawModel,
-): Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'enabledFlags' | 'flagOverrides'> => {
+): Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options' | 'optionOverrides'> => {
   const limits: UpstreamModel['limits'] = {};
   if (model.capabilities?.limits?.max_output_tokens !== undefined) limits.max_output_tokens = model.capabilities.limits.max_output_tokens;
   if (model.capabilities?.limits?.max_context_window_tokens !== undefined) limits.max_context_window_tokens = model.capabilities.limits.max_context_window_tokens;
   if (model.capabilities?.limits?.max_prompt_tokens !== undefined) limits.max_prompt_tokens = model.capabilities.limits.max_prompt_tokens;
 
-  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'enabledFlags' | 'flagOverrides'> = {
+  const partial: Omit<UpstreamModel, 'kind' | 'endpoints' | 'upstreamData' | 'options' | 'optionOverrides'> = {
     id: model.id,
     upstreamModelId: model.id,
     limits,
@@ -184,7 +184,7 @@ export const rawModelFor = (
 
 const finalizeCopilotModels = (
   rawModels: CopilotRawModel[],
-  upstreamOverrides: FlagOverrides,
+  upstreamOverrides: UpstreamOptionOverrides,
 ): UpstreamModel[] => {
   const index = copilotVariantIndex(rawModels);
   const merged = mergeCopilotVariants(index);
@@ -198,7 +198,7 @@ const finalizeCopilotModels = (
     }
     const endpoints = copilotModelEndpoints(variants);
     const pricing = pricingForCopilotPublicModelId(mergedModel.id);
-    const draft: Omit<UpstreamModel, 'enabledFlags'> = {
+    const draft: Omit<UpstreamModel, 'options'> = {
       ...copilotRawToUpstreamModel(mergedModel),
       upstreamModelId: mergedModel.id,
       kind: kindForEndpoints(endpoints),
@@ -210,20 +210,20 @@ const finalizeCopilotModels = (
         ? { opaqueBlobCompatibilityScope: { bindToUpstream: true, key: 'openai' } }
         : {}),
     };
-    // Layer order: provider upstream default → operator upstream override
-    // → per-model provider default. Placing the per-model layer last
+    // Layer order: provider upstream default -> operator upstream override
+    // -> per-model provider default. Placing the per-model layer last
     // keeps a technical necessity the provider knows about (Vertex
     // rejects inline `role:'system'` for Claude < 4.8; see
-    // `defaultFlagsForCopilotModel`) from being silently undone by the
-    // operator's upstream toggle. The same per-model overlay is surfaced
-    // on `flagOverrides` so the dashboard can show which flags the
-    // provider forces on this specific model.
-    const flagOverrides = defaultFlagsForCopilotModel(draft);
-    const enabledFlags = resolveEffectiveFlags([COPILOT_DEFAULT_FLAGS, upstreamOverrides, flagOverrides]);
+    // `defaultOptionsForCopilotModel`) from being silently undone by the
+    // operator's upstream override. The same per-model overlay is surfaced
+    // on `optionOverrides` so the dashboard can show which options the
+    // provider pins on this specific model.
+    const optionOverrides = defaultOptionsForCopilotModel(draft);
+    const options = resolveEffectiveOptions(COPILOT_DEFAULT_OPTIONS, [upstreamOverrides, optionOverrides]);
     models.push({
       ...draft,
-      enabledFlags,
-      ...(Object.keys(flagOverrides).length > 0 ? { flagOverrides } : {}),
+      options,
+      ...(Object.keys(optionOverrides).length > 0 ? { optionOverrides } : {}),
     });
   }
   return models;
@@ -263,5 +263,5 @@ export const getCopilotModels = async (
   } catch (err) {
     console.warn(`Failed to persist Copilot known-models for ${copilot.id}:`, err);
   }
-  return finalizeCopilotModels(projectKnownModels(merged, now), copilot.flagOverrides);
+  return finalizeCopilotModels(projectKnownModels(merged, now), copilot.optionOverrides);
 };

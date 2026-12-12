@@ -51,7 +51,7 @@ const record = (state: ClaudeCodeRecord['state']): ClaudeCodeRecord => ({
   proxy_fallback_list: null,
   model_prefix: null,
   disabled_public_model_ids: [],
-  flag_overrides: {},
+  option_overrides: {},
   modelsCache: { fetchedAt: null, lastError: null, models: null },
   config: { accounts: [{ email: null, accountUuid: ACCOUNT_UUID, subscriptionType: 'max', rateLimitTier: 'default_claude_max_20x' }] },
   state,
