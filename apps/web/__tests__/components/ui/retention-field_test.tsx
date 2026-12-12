@@ -2,7 +2,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { RetentionField, type RetentionValue } from '../../../src/components/api-keys/retention-field';
+import { RetentionField, type RetentionValue } from '../../../src/components/ui/retention-field';
 import { i18n } from '../../../src/i18n';
 import { renderInApp } from '../../render';
 
@@ -89,7 +89,7 @@ describe('retention field', () => {
       expect(onChange).toHaveBeenLastCalledWith('invalid');
       expect(document.activeElement).toBe(input);
     }
-    expect(screen.getByRole('alert').textContent).toBe(i18n.t('apiKeys.retention.invalid'));
+    expect(screen.getByRole('alert').textContent).toBe(i18n.t('common.retention.invalid'));
   });
 
   it('enforces the configured range and whole-day granularity', () => {

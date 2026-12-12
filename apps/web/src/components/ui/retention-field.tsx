@@ -1,20 +1,20 @@
 import { useCallback, useId } from 'react';
 import type { ReactNode } from 'react';
 
+import { useDangerTextClass } from './danger';
 import { RetentionCombobox, type RetentionComboboxValue, type RetentionPreset } from './retention-combobox';
 import { durationPartsForSeconds, type DurationUnit, type FormatDuration, type MaskedRetentionValue } from './retention-mask';
+import { SettingsCard } from './settings-card';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
-import { useDangerTextClass } from '../ui/danger';
-import { SettingsCard } from '../ui/settings-card';
 
 const { Text } = fluentComponents;
 
 const UNIT_KEYS = {
-  s: 'apiKeys.retention.units.second',
-  m: 'apiKeys.retention.units.minute',
-  h: 'apiKeys.retention.units.hour',
-  d: 'apiKeys.retention.units.day',
+  s: 'common.retention.units.second',
+  m: 'common.retention.units.minute',
+  h: 'common.retention.units.hour',
+  d: 'common.retention.units.day',
 } as const;
 
 // `null` and `0` both mean "off" depending on the field; the gateway
@@ -32,28 +32,12 @@ const comboboxValueFor = (value: RetentionValue, offValue: 0 | null): RetentionC
   return value;
 };
 
-// Freeform combobox rather than a list plus a second field, so an off-preset
-// period stays inside the 240 a settings row gives its action.
-// https://github.com/microsoft/PowerToys/blob/70e0fc22952c79c6e12dce4096f4b0692ded9d90/src/settings-ui/Settings.UI/SettingsXAML/App.xaml#L68
-export function RetentionField({
-  defaultUnit = 'h',
-  description,
-  disabled = false,
-  icon,
-  label,
-  maximumSeconds,
-  minimumSeconds = 1,
-  multipleOfSeconds = 1,
-  offLabel,
-  offValue,
-  onChange,
-  presets,
-  value,
-}: {
+interface RetentionDurationControlProps {
+  align?: 'start' | 'end' | undefined;
+  ariaDescribedBy?: string | undefined;
+  className?: string | undefined;
   defaultUnit?: DurationUnit | undefined;
-  description: string;
   disabled?: boolean | undefined;
-  icon: ReactNode;
   label: string;
   maximumSeconds?: number | undefined;
   minimumSeconds?: number | undefined;
@@ -63,10 +47,25 @@ export function RetentionField({
   onChange: (value: RetentionValue) => void;
   presets: readonly RetentionPreset[];
   value: RetentionValue;
-}) {
+}
+
+export function RetentionDurationControl({
+  align,
+  ariaDescribedBy,
+  className,
+  defaultUnit = 'h',
+  disabled = false,
+  label,
+  maximumSeconds,
+  minimumSeconds = 1,
+  multipleOfSeconds = 1,
+  offLabel,
+  offValue,
+  onChange,
+  presets,
+  value,
+}: RetentionDurationControlProps) {
   const { t } = useTranslation();
-  const dangerText = useDangerTextClass();
-  const errorId = useId();
   const formatDuration = useCallback<FormatDuration>((draft, unit) => {
     const count = /^\d+$/.test(draft) ? Number(draft) : 2;
     return `${draft} ${t(UNIT_KEYS[unit], { count })}`;
@@ -89,8 +88,10 @@ export function RetentionField({
 
   const invalid = value === 'invalid';
   const comboboxValue = comboboxValueFor(value, offValue);
-  const action = <RetentionCombobox
-    ariaDescribedBy={invalid ? errorId : undefined}
+  return <RetentionCombobox
+    align={align}
+    ariaDescribedBy={ariaDescribedBy}
+    className={className}
     defaultUnit={defaultUnit}
     disabled={disabled}
     formatDuration={formatDuration}
@@ -103,13 +104,34 @@ export function RetentionField({
       onChange(next);
       return comboboxValueFor(next, offValue);
     }}
-    placeholder={t('apiKeys.retention.durationPlaceholder')}
+    placeholder={t('common.retention.durationPlaceholder')}
     presets={presets}
     value={comboboxValue}
   />;
+}
+
+// Freeform combobox rather than a list plus a second field, so an off-preset
+// period stays inside the 240 a settings row gives its action.
+// https://github.com/microsoft/PowerToys/blob/70e0fc22952c79c6e12dce4096f4b0692ded9d90/src/settings-ui/Settings.UI/SettingsXAML/App.xaml#L68
+export function RetentionField({
+  description,
+  icon,
+  ...controlProps
+}: Omit<RetentionDurationControlProps, 'align' | 'ariaDescribedBy' | 'className'> & {
+  description: string;
+  icon: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const dangerText = useDangerTextClass();
+  const errorId = useId();
+  const invalid = controlProps.value === 'invalid';
+  const action = <RetentionDurationControl
+    {...controlProps}
+    ariaDescribedBy={invalid ? errorId : undefined}
+  />;
 
   return <>
-    <SettingsCard action={action} description={description} header={label} icon={icon} />
-    {invalid && <Text className={dangerText} id={errorId} role="alert" size={200}>{t('apiKeys.retention.invalid')}</Text>}
+    <SettingsCard action={action} description={description} header={controlProps.label} icon={icon} />
+    {invalid && <Text className={dangerText} id={errorId} role="alert" size={200}>{t('common.retention.invalid')}</Text>}
   </>;
 }
