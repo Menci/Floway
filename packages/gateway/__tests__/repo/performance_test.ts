@@ -21,10 +21,8 @@ const apiKey = (id: string, userId: number): ApiKey => ({
   createdAt: '2026-01-01T00:00:00.000Z',
   upstreamIds: null,
   enabled: true,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
 });
 
 const sample = (over: Partial<PerformanceSample> = {}): PerformanceSample => ({

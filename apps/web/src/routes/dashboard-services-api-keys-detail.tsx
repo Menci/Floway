@@ -11,6 +11,7 @@ import { EmptyStateLine } from '../components/ui/empty-state';
 import { OutcomeMessageBar } from '../components/ui/outcome-message-bar';
 import { Panel } from '../components/ui/panel';
 import { useTranslation } from '../i18n/translation';
+import { resolveClientSettings } from '@floway-dev/protocols/browser';
 
 interface DetailEntry {
   instanceKey: string;
@@ -50,6 +51,7 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
   const keys = useApiKeysDataStore(state => state.keys);
   const upstreams = useApiKeysDataStore(state => state.upstreams);
   const models = useApiKeysDataStore(state => state.models);
+  const clientSettings = useApiKeysDataStore(state => state.clientSettings);
   const error = useApiKeysDataStore(state => state.error);
 
   // Capture the entry snapshot per target key so an in-place `/new` -> `/:id`
@@ -61,7 +63,7 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
     setEntry(buildDetailEntry(params.keyId, keys));
   }
 
-  if (upstreams === null || models === null || keys === null) {
+  if (upstreams === null || models === null || keys === null || clientSettings === null) {
     return <section className="grid gap-3 min-w-0 max-w-[960px]">
       <DashboardPageHeader
         breadcrumbAriaLabel={t('apiKeys.breadcrumbLabel')}
@@ -79,6 +81,11 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
     return leaving ? null : <Navigate replace to="/dashboard/services/api-keys" />;
   }
 
+  const parentClientSettings = resolveClientSettings({
+    global: clientSettings.global,
+    user: clientSettings.user,
+  });
+
   return <section className="grid gap-3 min-w-0 max-w-[960px]">
     {error && <OutcomeMessageBar>{error}</OutcomeMessageBar>}
     <ApiKeyDetailPage
@@ -86,6 +93,7 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
       key={entry.instanceKey}
       models={models}
       onCreatedKey={id => setEntry(current => ({ ...current, adoptedKeyId: id }))}
+      parentClientSettings={parentClientSettings}
       upstreams={upstreams}
     />
   </section>;

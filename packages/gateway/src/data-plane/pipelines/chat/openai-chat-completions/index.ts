@@ -14,18 +14,21 @@ import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts'
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiChatCompletionsTarget } from './target.ts';
 import {
+  createEarlyStreamHttpStage,
   createResolveCandidatesStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
-import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
+import {
+  formatOpenAIEarlyFailure,
+  renderOpenAIHostError,
+} from '../../common/lib/openai-errors.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -44,7 +47,6 @@ export const openaiChatCompletionsEntry = {
     spaces: [
       gatewaySpace,
       protocolOpSpaces.openaiChatCompletions,
-      chatStreamSpace,
       chatTranslationSpace,
       openaiStreamUsageSpace,
     ],
@@ -52,6 +54,9 @@ export const openaiChatCompletionsEntry = {
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIChatCompletionsHttpStage,
+      createEarlyStreamHttpStage('openaiChatCompletions', {
+        onNonStreamError: formatOpenAIEarlyFailure,
+      }),
       encodeOpenAIChatCompletionsHttpStage,
       createResolveCandidatesStage({
         kind: 'chat',

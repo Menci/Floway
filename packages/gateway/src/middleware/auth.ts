@@ -3,8 +3,9 @@ import type { Context, Next } from 'hono';
 import type { ApiKey, Repo, User } from '../repo/types.ts';
 import { gatewayRuntimeBindingsFromContext } from '../runtime/bindings.ts';
 import { getEnvOptional, timingSafeEqual } from '@floway-dev/platform';
+import { resolveClientSettings, type ResolvedClientSettings } from '@floway-dev/protocols/common';
 
-// The three slots auth middleware stamps on every authenticated request. All
+// The slots auth middleware stamps on every authenticated request. All
 // optional because public / login routes carry none; handlers that require
 // one assert via the typed accessors below rather than reading c.get raw.
 // Hono's `Variables` generic makes c.set / c.get type-checked at the key
@@ -13,6 +14,7 @@ export interface AuthVars {
   apiKey: ApiKey | undefined;
   user: User | undefined;
   sessionId: string | undefined;
+  clientSettings: ResolvedClientSettings | undefined;
 }
 
 // The optional `Path` generic threads a route's literal path through so
@@ -36,7 +38,7 @@ export interface AuthFailure {
 }
 
 export type ResolvedApiKeyAuth =
-  | { readonly ok: true; readonly apiKey: ApiKey; readonly user: User }
+  | { readonly ok: true; readonly apiKey: ApiKey; readonly user: User; readonly clientSettings: ResolvedClientSettings }
   | { readonly ok: false; readonly failure: AuthFailure & { readonly reason: ApiKeyAuthFailureReason } };
 
 const extractSessionToken = (c: AuthedContext, allowDumpQuerySession: boolean): string | undefined => {
@@ -104,6 +106,7 @@ export const authenticateRequest = async (
   if (!resolved.ok) return resolved.failure;
   c.set('apiKey', resolved.apiKey);
   c.set('user', resolved.user);
+  c.set('clientSettings', resolved.clientSettings);
   return null;
 };
 
@@ -116,7 +119,7 @@ export const controlPlaneAuthMiddleware = async (c: AuthedContext, next: Next) =
 // Re-resolving the presented credential at each logical WebSocket request
 // revokes rotated/deleted/disabled keys and applies the current key and user policies.
 export const resolveAuthenticatedApiKey = async (
-  repo: Pick<Repo, 'apiKeys' | 'users'>,
+  repo: Pick<Repo, 'apiKeys' | 'users' | 'clientSettings'>,
   rawKey: string,
 ): Promise<ResolvedApiKeyAuth> => {
   const apiKey = await repo.apiKeys.findByRawKey(rawKey);
@@ -139,7 +142,8 @@ export const resolveAuthenticatedApiKey = async (
       failure: { status: 401, reason: 'api_key_disabled', message: 'API key is disabled.' },
     };
   }
-  return { ok: true, apiKey, user };
+  const clientSettings = resolveClientSettings(await repo.clientSettings.getEffectiveLayers(user.id, apiKey.id));
+  return { ok: true, apiKey, user, clientSettings };
 };
 
 // Normalize a present-but-empty / whitespace-only credential source to
@@ -183,6 +187,12 @@ export const userFromContext = (c: AuthedContext): User => {
 };
 
 export const sessionIdFromContext = (c: AuthedContext): string | undefined => c.get('sessionId');
+
+export const clientSettingsFromContext = (c: AuthedContext): ResolvedClientSettings => {
+  const clientSettings = c.get('clientSettings');
+  if (!clientSettings) throw new Error('clientSettingsFromContext: no client settings on this request; this route must be reached via API-key auth');
+  return clientSettings;
+};
 
 // A key can only narrow the subject's Model.Use grants. Sessions carry no key
 // restriction, so null means the access-control resolver may consider every

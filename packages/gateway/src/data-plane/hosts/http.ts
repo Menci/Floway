@@ -5,6 +5,7 @@ import { DumpAccumulator } from '../../dump/accumulator.ts';
 import {
   apiKeyFromContext,
   authenticateRequest,
+  clientSettingsFromContext,
   effectiveUpstreamIdsFromContext,
   userFromContext,
   type AuthedContext,
@@ -233,7 +234,7 @@ export const servePipelineHttp = async (
     user,
     apiKey,
     upstreamIds: effectiveUpstreamIdsFromContext(c),
-    randomizeUpstreams: apiKey.randomizeUpstreams,
+    clientSettings: clientSettingsFromContext(c),
   };
   const bindings = gatewayRuntimeBindingsFromContext(c);
   const waitUntil = backgroundSchedulerFromContext(c);

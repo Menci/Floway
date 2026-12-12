@@ -19,7 +19,7 @@ const atDay = (day: number, milliseconds = 0): number => DAY_ZERO + day * DAY_MS
 
 afterEach(() => vi.useRealTimers());
 
-const apiKey = (openaiResponsesRetentionSeconds = RETENTION_SECONDS): ApiKey => ({
+const apiKey = (): ApiKey => ({
   id: 'key-a',
   userId: 1,
   name: 'State key',
@@ -28,11 +28,15 @@ const apiKey = (openaiResponsesRetentionSeconds = RETENTION_SECONDS): ApiKey => 
   createdAt: '2026-01-01T00:00:00.000Z',
   upstreamIds: null,
   enabled: true,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds,
 });
+
+const saveKeyWithRetention = async (repo: Repo, retentionSeconds = RETENTION_SECONDS, overrides: Partial<ApiKey> = {}): Promise<void> => {
+  const key = { ...apiKey(), ...overrides };
+  await repo.apiKeys.save(key);
+  await repo.clientSettings.save('key', key.id, { openaiResponsesRetentionSeconds: retentionSeconds });
+};
 
 const storedItem = (
   id: string,
@@ -60,8 +64,8 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     vi.setSystemTime(atDay(4));
     initFileStore(new MemoryFileStore());
     const repo = await makeRepo();
-    await repo.apiKeys.save(apiKey(7 * RETENTION_SECONDS));
-    await repo.apiKeys.save({ ...apiKey(7 * RETENTION_SECONDS), id: 'key-b', key: 'raw-key-b', serverSecret: '22'.repeat(32) });
+    await saveKeyWithRetention(repo, 7 * RETENTION_SECONDS);
+    await saveKeyWithRetention(repo, 7 * RETENTION_SECONDS, { id: 'key-b', key: 'raw-key-b', serverSecret: '22'.repeat(32) });
     const old = storedItem('msg-old', atDay(1), 'same');
     const current = storedItem('msg-current', atDay(2), 'same');
     const foreign = storedItem('msg-foreign', atDay(2), 'same', 'key-b');
@@ -77,7 +81,7 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     vi.setSystemTime(atDay(11, DAY_MS / 2));
     initFileStore(new MemoryFileStore());
     const repo = await makeRepo();
-    await repo.apiKeys.save(apiKey());
+    await saveKeyWithRetention(repo);
     const original = storedItem('msg-collision', atDay(10), 'original');
     const replacement = storedItem('msg-collision', atDay(12), 'replacement');
     await repo.openaiResponsesItems.insertMany([original], 0);
@@ -93,7 +97,7 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     vi.setSystemTime(atDay(11, DAY_MS / 2));
     initFileStore(new MemoryFileStore());
     const repo = await makeRepo();
-    await repo.apiKeys.save(apiKey());
+    await saveKeyWithRetention(repo);
     const item = storedItem('msg-refresh', atDay(10));
     await repo.openaiResponsesItems.insertMany([item], 0);
 
@@ -109,13 +113,13 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     const now = atDay(10);
     vi.useFakeTimers();
     vi.setSystemTime(now);
-    await repo.apiKeys.save(apiKey(2 * RETENTION_SECONDS));
+    await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
     const expired = storedItem('msg-expired', openaiResponsesStateCutoff(now, RETENTION_SECONDS) - 1);
     const current = storedItem('msg-current', openaiResponsesStateCutoff(now, RETENTION_SECONDS));
     await repo.openaiResponsesItems.insertMany([expired, current], 0);
     await repo.openaiResponsesSnapshots.insert({ id: 'resp-expired', apiKeyId: 'key-a', itemIds: [expired.id], refreshedAt: expired.refreshedAt });
     await repo.openaiResponsesSnapshots.insert({ id: 'resp-current', apiKeyId: 'key-a', itemIds: [current.id], refreshedAt: current.refreshedAt });
-    await repo.apiKeys.update('key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
+    await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
 
     expect(await repo.openaiResponsesItems.deleteExpiredBatch('key-a', now, 100)).toBe(1);
     expect(await repo.openaiResponsesSnapshots.deleteExpiredBatch('key-a', now, 100)).toBe(1);
@@ -123,7 +127,7 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     expect(await repo.openaiResponsesSnapshots.lookup('key-a', 'resp-expired', 0)).toBeNull();
     expect(await repo.openaiResponsesSnapshots.lookup('key-a', 'resp-current', 0)).not.toBeNull();
 
-    await repo.apiKeys.update('key-a', { openaiResponsesRetentionSeconds: 0 });
+    await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: 0 });
     expect(await repo.openaiResponsesItems.deleteExpiredBatch('key-a', now, 100)).toBe(1);
     expect(await repo.openaiResponsesSnapshots.deleteExpiredBatch('key-a', now, 100)).toBe(1);
   });
@@ -134,10 +138,10 @@ describe.each(backends)('%s OpenAI Responses state repository', (_backend, makeR
     const now = atDay(10, DAY_MS / 2);
     vi.useFakeTimers();
     vi.setSystemTime(now);
-    await repo.apiKeys.save(apiKey(2 * RETENTION_SECONDS));
+    await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
     const original = storedItem('msg-reused', now - 2.5 * DAY_MS, 'original');
     await repo.openaiResponsesItems.insertMany([original], openaiResponsesStateCutoff(now, 2 * RETENTION_SECONDS));
-    await repo.apiKeys.update('key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
+    await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
     const replacement = storedItem(original.id, now, 'replacement');
     await repo.openaiResponsesItems.insertMany([replacement], openaiResponsesStateCutoff(now, RETENTION_SECONDS));
 
@@ -159,10 +163,10 @@ test('SQL spill ownership is first-class and the shared collector reclaims retir
   const now = atDay(10, DAY_MS / 2);
   vi.useFakeTimers();
   vi.setSystemTime(now);
-  await repo.apiKeys.save(apiKey(2 * RETENTION_SECONDS));
+  await saveKeyWithRetention(repo, 2 * RETENTION_SECONDS);
   const item = storedItem('msg-spilled', now - 2.5 * DAY_MS, largeContent());
   await repo.openaiResponsesItems.insertMany([item], 0);
-  await repo.apiKeys.update('key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
+  await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: RETENTION_SECONDS });
 
   const owned = await db.prepare(
     "SELECT file_key, owner_kind, owner_key, state FROM spilled_files WHERE state = 'owned'",
@@ -189,7 +193,7 @@ test('SQL hydration retries with every current item identity column after a repl
   const repo = new SqlRepo(db);
   const files = new MemoryFileStore();
   initFileStore(files);
-  await repo.apiKeys.save(apiKey());
+  await saveKeyWithRetention(repo);
   const original = storedItem('msg-hydration-race', atDay(10), largeContent());
   const replacement = storedItem(original.id, atDay(11), 'replacement');
   await repo.openaiResponsesItems.insertMany([original], 0);

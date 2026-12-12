@@ -183,10 +183,8 @@ test('drained completion cannot remove a queue whose domain still has rows', asy
     createdAt: '2026-01-01T00:00:00Z',
     upstreamIds: null,
     enabled: true,
-    randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: 3600,
-    openaiResponsesRetentionSeconds: 0,
   });
   await db.prepare(
     `INSERT INTO dump_records

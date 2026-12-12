@@ -83,6 +83,15 @@ export interface RenderedHttpError {
   readonly body: BufferedHttpBody;
 }
 
+export const renderedErrorText = (response: RenderedHttpError): string => {
+  if (response.body.kind === 'json') {
+    return typeof response.body.value === 'string'
+      ? response.body.value
+      : JSON.stringify(response.body.value);
+  }
+  return nonJsonErrorText(response.body);
+};
+
 // Renders a protocol or raw operation error using the HTTP head carried on the
 // error arm directly.
 export const renderOperationErrorResponse = (

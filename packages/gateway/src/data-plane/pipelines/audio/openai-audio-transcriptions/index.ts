@@ -3,6 +3,7 @@ import { encodeOpenAIAudioTranscriptionsHttpStage } from './stages/encode-http.t
 import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
+  createEarlyStreamHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   gatewaySpace,
@@ -11,6 +12,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
+  formatOpenAIEarlyFailure,
   localApiError,
   renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
@@ -29,6 +31,9 @@ export const openaiAudioTranscriptionsEntry = {
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIAudioTranscriptionsHttpStage,
+      createEarlyStreamHttpStage('openaiAudioTranscriptions', {
+        onNonStreamError: formatOpenAIEarlyFailure,
+      }),
       encodeOpenAIAudioTranscriptionsHttpStage,
       createResolveCandidatesStage({
         kind: 'transcription',

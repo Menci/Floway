@@ -8,6 +8,7 @@ import { ApiKeyDetailPage } from '../../../src/components/api-keys/detail-page';
 import { OutcomeToastProvider } from '../../../src/components/ui/outcome-toast';
 import { i18n } from '../../../src/i18n';
 import { renderInApp } from '../../render';
+import { resolveClientSettings } from '@floway-dev/protocols/browser';
 
 const savedKey: ApiKey = {
   id: 'key-1',
@@ -17,12 +18,15 @@ const savedKey: ApiKey = {
   created_at: '2026-01-01T00:00:00.000Z',
   last_used_at: null,
   upstream_ids: null,
-  randomize_upstreams: false,
   dump_retention_seconds: 3600,
-  responses_retention_seconds: 0,
+  client_settings: {},
 };
 
-const renderDetail = (initialKey: ApiKey | null, initialPath = initialKey ? `/dashboard/services/api-keys/${initialKey.id}` : '/dashboard/services/api-keys/new') => {
+const renderDetail = (
+  initialKey: ApiKey | null,
+  initialPath = initialKey ? `/dashboard/services/api-keys/${initialKey.id}` : '/dashboard/services/api-keys/new',
+  parentClientSettings = resolveClientSettings({}),
+) => {
   const router = createMemoryRouter([
     { path: '/dashboard/services/api-keys', Component: () => <div>Keys list</div> },
     {
@@ -32,6 +36,7 @@ const renderDetail = (initialKey: ApiKey | null, initialPath = initialKey ? `/da
           <ApiKeyDetailPage
             initialKey={initialKey}
             models={[]}
+            parentClientSettings={parentClientSettings}
             upstreams={[]}
           />
         </OutcomeToastProvider>
@@ -101,7 +106,13 @@ describe('API key detail subpage', () => {
   });
 
   it('reloads all keys and navigates back to the API keys list after confirming delete in the flyout', async () => {
-    useApiKeysDataStore.getState().setSnapshot({ keys: [savedKey], upstreams: [], models: [], error: null });
+    useApiKeysDataStore.getState().setSnapshot({
+      keys: [savedKey],
+      upstreams: [],
+      models: [],
+      clientSettings: { global: {}, user: {} },
+      error: null,
+    });
     const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/keys/key-1' && init?.method === 'DELETE') return Response.json({ ok: true });
       if (String(input) === '/api/keys' && (!init?.method || init.method === 'GET')) return Response.json([]);
@@ -123,5 +134,37 @@ describe('API key detail subpage', () => {
     expect(fetch).toHaveBeenCalledWith('/api/keys', expect.objectContaining({ method: 'GET' }));
     expect(useApiKeysDataStore.getState().keys).toEqual([]);
     expect(router.state.location.pathname).toBe('/dashboard/services/api-keys');
+  });
+
+  it('renders client settings with inherited parent labels and persists overrides via PATCH', async () => {
+    const updated: ApiKey = { ...savedKey, client_settings: { randomizeUpstreams: true } };
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/keys/key-1' && init?.method === 'PATCH') return Response.json(updated);
+      if (String(input) === '/api/keys' && (!init?.method || init.method === 'GET')) return Response.json([updated]);
+      return Response.json({ error: 'skip lease' }, { status: 500 });
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    renderDetail(savedKey, undefined, resolveClientSettings({ global: { randomizeUpstreams: false } }));
+
+    const combo = screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') });
+    expect(combo.textContent).toContain('Off (Global)');
+
+    await act(async () => {
+      fireEvent.click(combo);
+    });
+    const onOption = await screen.findByRole('option', { name: i18n.t('common.on') });
+    await act(async () => {
+      fireEvent.click(onOption);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('apiKeys.actions.save') }));
+    });
+
+    const patchCall = fetch.mock.calls.find(([url, init]) => String(url) === '/api/keys/key-1' && init?.method === 'PATCH');
+    expect(patchCall).toBeTruthy();
+    expect(JSON.parse(String(patchCall![1]?.body))).toMatchObject({
+      client_settings: { randomizeUpstreams: true },
+    });
   });
 });

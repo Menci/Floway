@@ -49,6 +49,9 @@ export const openaiResponsesTarget = compose({
       isInBandError: event => event.type === 'error' || event.type === 'response.failed',
       usage: openaiResponsesUsageOptions,
     }),
+    // Final stateless gateway shaping pass (`model.enabledFlags` + `candidate.rules`);
+    // semantic shims and client-policy transforms sit before it. Keep placement
+    // comments synchronized across the four chat targets.
     shapeOpenAIResponsesRequestStage,
     normalizeOpenAIResponsesUsageStage,
     createEnforceStreamCompletenessStage('openaiResponses', {
@@ -75,6 +78,9 @@ export const openaiResponsesCompactTarget = compose({
       operation: 'chat',
       usage: openaiResponsesCompactUsageOptions,
     }),
+    // Shared stateless gateway shaping pass; `/compact` strips Responses-only
+    // flags (`stripOpenAIResponsesCompactRequestFlagsStage`) immediately after.
+    // Keep placement comments synchronized across the four chat targets.
     shapeOpenAIResponsesRequestStage,
     stripOpenAIResponsesCompactRequestFlagsStage,
     normalizeOpenAIResponsesCompactUsageStage,

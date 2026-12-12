@@ -1,7 +1,9 @@
 import type { Result } from '@floway-dev/pipeline';
+import { sseCommentFrame, type SseWritableFrame } from '@floway-dev/protocols/common';
 import type { OperationStreamError } from '@floway-dev/upstream';
 
 export const DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS = 15_000;
+export const COMMENT_KEEP_ALIVE: SseWritableFrame = sseCommentFrame('keepalive');
 
 export type StreamStepOrKeepAlive<TEvent, TError = OperationStreamError> =
   | { readonly kind: 'step'; readonly step: IteratorResult<Result<TEvent, TError>> }

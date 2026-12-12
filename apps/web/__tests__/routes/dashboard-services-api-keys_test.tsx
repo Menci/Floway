@@ -25,9 +25,8 @@ const primaryKey: ApiKey = {
   created_at: '2026-01-01T00:00:00.000Z',
   last_used_at: null,
   upstream_ids: null,
-  randomize_upstreams: false,
   dump_retention_seconds: null,
-  responses_retention_seconds: 0,
+  client_settings: {},
 };
 
 afterEach(() => {
@@ -72,7 +71,7 @@ const renderSection = (snapshot: ApiKeysSectionData, initialPath = '/dashboard/s
 describe('API keys section routes', () => {
   it('shows unavailable panel and error message when loading failed', async () => {
     await act(async () => {
-      renderSection({ keys: null, upstreams: null, models: null, error: 'Failed to fetch' });
+      renderSection({ keys: null, upstreams: null, models: null, clientSettings: null, error: 'Failed to fetch' });
     });
 
     expect(screen.getByText('Failed to fetch')).toBeTruthy();
@@ -89,7 +88,7 @@ describe('API keys section routes', () => {
     vi.stubGlobal('fetch', fetch);
 
     await act(async () => {
-      renderSection({ keys: [primaryKey], upstreams: [], models: [], error: null });
+      renderSection({ keys: [primaryKey], upstreams: [], models: [], clientSettings: { global: {}, user: {} }, error: null });
     });
 
     const toggle = screen.getByRole<HTMLInputElement>('switch', {
@@ -136,7 +135,7 @@ describe('API keys section routes', () => {
     vi.stubGlobal('fetch', fetch);
 
     const { container, router } = await act(async () =>
-      renderSection({ keys: [primaryKey], upstreams: [], models: [], error: null }));
+      renderSection({ keys: [primaryKey], upstreams: [], models: [], clientSettings: { global: {}, user: {} }, error: null }));
 
     await act(async () => {
       screen.getByRole('link', { name: 'Primary' }).click();
@@ -169,7 +168,7 @@ describe('API keys section routes', () => {
     vi.stubGlobal('fetch', fetch);
 
     const { container, router } = await act(async () =>
-      renderSection({ keys: [primaryKey], upstreams: [], models: [], error: null }, '/dashboard/services/api-keys/new'));
+      renderSection({ keys: [primaryKey], upstreams: [], models: [], clientSettings: { global: {}, user: {} }, error: null }, '/dashboard/services/api-keys/new'));
 
     fireEvent.change(screen.getByLabelText(i18n.t('apiKeys.form.name')), { target: { value: 'In-Place Key' } });
     await act(async () => {
@@ -198,6 +197,7 @@ describe('API keys section routes', () => {
       const url = String(input);
       if (url === '/api/setup') return Response.json({ error: 'skip lease' }, { status: 500 });
       if (url === '/api/keys') return Response.json([primaryKey, secondaryKey, thirdKey]);
+      if (url === '/api/client-settings') return Response.json({ global: {}, user: {} });
       if (url.startsWith('/api/upstream-options')) return Response.json([]);
       if (url.startsWith('/api/models')) return Response.json({ data: [] });
       throw new Error(`Unexpected fetch: ${url}`);
@@ -205,7 +205,7 @@ describe('API keys section routes', () => {
     vi.stubGlobal('fetch', fetch);
 
     const { router } = await act(async () => renderSection(
-      { keys: [primaryKey, secondaryKey, thirdKey], upstreams: [], models: [], error: null },
+      { keys: [primaryKey, secondaryKey, thirdKey], upstreams: [], models: [], clientSettings: { global: {}, user: {} }, error: null },
       '/dashboard/services/api-keys/key-1',
     ));
 

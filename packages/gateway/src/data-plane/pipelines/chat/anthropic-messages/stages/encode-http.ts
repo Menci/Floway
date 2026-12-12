@@ -6,7 +6,9 @@ import {
   type StreamCollector,
 } from '../../../common/index.ts';
 import {
+  ANTHROPIC_SSE_KEEP_ALIVE_FRAME,
   anthropicMessagesErrorHttpStatus,
+  encodeAnthropicSseFailure,
   internalAnthropicMessagesErrorPayload,
   wrapNonJsonAnthropicMessagesError,
 } from '../lib/encode-http.ts';
@@ -19,26 +21,8 @@ import {
   type AnthropicMessagesResult,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import {
-  eventFrame,
-  sseFrame,
-  type SseWritableFrame,
-} from '@floway-dev/protocols/common';
+import { eventFrame } from '@floway-dev/protocols/common';
 import type { HttpResponseHead } from '@floway-dev/upstream';
-
-const KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
-
-// Anthropic's SSE error body uses its Messages API error types.
-// https://github.com/anthropics/anthropic-sdk-typescript/blob/3f13f60335f8bcf91a782785f4f16e4267c999ad/src/resources/shared.ts#L247-L255
-const encodeAnthropicSseFailure = (
-  error: unknown,
-  dump: GatewayServices['dump'],
-): SseWritableFrame => {
-  const payload = internalAnthropicMessagesErrorPayload(toInternalDebugError(error));
-  const event = { ...payload, error: { ...payload.error, type: 'api_error' } };
-  dump?.frame(eventFrame(event));
-  return sseFrame(JSON.stringify(event), 'error');
-};
 
 const createAnthropicMessagesCollector = (
   head: HttpResponseHead,
@@ -92,7 +76,7 @@ export const encodeAnthropicMessagesHttpStage = createEncodeDualModeHttpStage('a
     internalAnthropicMessagesErrorPayload(toInternalDebugError(cause)),
   ),
   createSseHandlers: () => ({
-    keepAliveFrame: KEEP_ALIVE_FRAME,
+    keepAliveFrame: ANTHROPIC_SSE_KEEP_ALIVE_FRAME,
     panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
     onEvent: (event, producer) => {
       const frame = eventFrame(event);

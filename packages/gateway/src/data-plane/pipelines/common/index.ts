@@ -5,6 +5,7 @@ export {
   operationStreamErrorToError,
   panicHttpStatus,
   protocolError,
+  renderedErrorText,
   renderOperationErrorResponse,
   type HostError,
   type HostErrorRenderer,
@@ -20,6 +21,7 @@ export {
   toOwnedBytes,
 } from './lib/http-response.ts';
 export {
+  COMMENT_KEEP_ALIVE,
   createStreamKeepAliveWaiter,
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   type StreamKeepAliveWaiter,
@@ -67,6 +69,12 @@ export {
   type WebSocketMessage,
 } from './space.ts';
 export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
+export {
+  createEarlyStreamHttpStage,
+  EARLY_STREAM_GRACE_PERIOD_MS,
+  type EarlyStreamFailure,
+  type EarlyStreamStageOptions,
+} from './stages/early-stream.ts';
 export {
   bufferedScalarEncoder,
   createEncodeBufferedHttpStage,

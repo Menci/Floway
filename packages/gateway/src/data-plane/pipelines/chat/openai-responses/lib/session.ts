@@ -115,16 +115,20 @@ export const resolveSessionInput = async <
   }
   | { readonly ok: false; readonly error: OpenAIResponsesSessionError }
 > => {
+  const statePolicy = {
+    apiKeyId: services.auth.apiKey.id,
+    retentionSeconds: services.auth.clientSettings.openaiResponsesRetentionSeconds.value,
+  };
   const store = wsSession !== undefined
     ? wsSession.createStore(
         services.gatewayRepo,
-        services.auth.apiKey,
+        statePolicy,
         services.startedAt,
         originalPayload.store ?? undefined,
       )
     : createOpenAIResponsesHttpStore(
         services.gatewayRepo,
-        services.auth.apiKey,
+        statePolicy,
         services.startedAt,
         originalPayload.store ?? undefined,
       );

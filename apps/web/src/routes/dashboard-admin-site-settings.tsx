@@ -7,15 +7,19 @@ import { z } from 'zod';
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-admin-site-settings';
 import { requireDashboardAdmin } from './guards';
+import { getClientSettings, putGlobalClientSettings } from '../api/client-settings';
 import { getSiteSettings, putSiteSettings } from '../api/site-settings';
+import { ClientSettingsSection } from '../components/client-settings/section';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { Input } from '../components/ui/fluent-form-controls';
-import { SETTINGS_PAGE_CLASS } from '../components/ui/layout';
+import { SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS } from '../components/ui/layout';
 import { OutcomeMessageBar } from '../components/ui/outcome-message-bar';
 import { useOutcomeToasts } from '../components/ui/outcome-toast';
+import { SectionHeader } from '../components/ui/section-header';
 import { SettingsCard } from '../components/ui/settings-card';
 import { fluentComponents } from '../fluent';
 import { useSiteSettingsStore } from '../stores/site-settings-store';
+import { resolveClientSettings, type ClientSettingsOverrides } from '@floway-dev/protocols/browser';
 
 const {
   Button,
@@ -27,17 +31,27 @@ const {
 // after a round trip.
 const SITE_NAME_MAX_LENGTH = 64;
 
+const DEFAULT_RESOLVED_CLIENT_SETTINGS = resolveClientSettings({});
+
 interface LoaderData {
   siteName: string | null;
   error: string | null;
+  globalClientSettings: ClientSettingsOverrides | null;
+  clientSettingsError: string | null;
 }
 
 export async function clientLoader(): Promise<LoaderData> {
   await requireDashboardAdmin();
-  const result = await getSiteSettings();
-  return result.error
-    ? { siteName: null, error: result.error.message }
-    : { siteName: result.data.site_name, error: null };
+  const [siteResult, clientSettingsResult] = await Promise.all([
+    getSiteSettings(),
+    getClientSettings(),
+  ]);
+  return {
+    siteName: siteResult.error ? null : siteResult.data.site_name,
+    error: siteResult.error ? siteResult.error.message : null,
+    globalClientSettings: clientSettingsResult.error ? null : clientSettingsResult.data.global,
+    clientSettingsError: clientSettingsResult.error ? clientSettingsResult.error.message : null,
+  };
 }
 
 const siteNameSchema = z.object({
@@ -92,45 +106,63 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
     <section className="dashboard-page max-w-[960px]">
       <DashboardPageHeader title={t('settings.site.title')} />
 
-      {/* A failed read is not an empty setting: offering the form would let a
-          save overwrite a name this page never saw. */}
-      {loaderData.error
-        ? <OutcomeMessageBar>{loaderData.error}</OutcomeMessageBar>
-        : <form className={SETTINGS_PAGE_CLASS} onSubmit={event => void handleSubmit(submit)(event)}>
-            <SettingsCard
-              action={<div className="w-[240px] max-w-full">
-                <Controller
-                  control={control}
-                  name="siteName"
-                  render={({ field }) => (
-                    <Field
-                      validationMessage={errors.siteName?.message ? t(errors.siteName.message, { max: SITE_NAME_MAX_LENGTH }) : undefined}
-                      validationState={errors.siteName ? 'error' : 'none'}
-                    >
-                      <Input
-                        {...field}
-                        aria-label={t('settings.site.name')}
-                        disabled={saving}
-                        maxLength={SITE_NAME_MAX_LENGTH}
-                        placeholder={t('settings.site.namePlaceholder')}
-                      />
-                    </Field>
-                  )}
-                />
-              </div>}
-              description={t('settings.site.nameHint')}
-              header={t('settings.site.name')}
-              icon={<TextEditStyle24Regular />}
+      <div className={SETTINGS_PAGE_CLASS}>
+        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.site.general')} /></div>
+        {/* A failed read is not an empty setting: offering the form would let a
+            save overwrite a name this page never saw. */}
+        {loaderData.error
+          ? <OutcomeMessageBar>{loaderData.error}</OutcomeMessageBar>
+          : <form className="grid gap-1" onSubmit={event => void handleSubmit(submit)(event)}>
+              <SettingsCard
+                action={<div className="w-[240px] max-w-full">
+                  <Controller
+                    control={control}
+                    name="siteName"
+                    render={({ field }) => (
+                      <Field
+                        validationMessage={errors.siteName?.message ? t(errors.siteName.message, { max: SITE_NAME_MAX_LENGTH }) : undefined}
+                        validationState={errors.siteName ? 'error' : 'none'}
+                      >
+                        <Input
+                          {...field}
+                          aria-label={t('settings.site.name')}
+                          disabled={saving}
+                          maxLength={SITE_NAME_MAX_LENGTH}
+                          placeholder={t('settings.site.namePlaceholder')}
+                        />
+                      </Field>
+                    )}
+                  />
+                </div>}
+                description={t('settings.site.nameHint')}
+                header={t('settings.site.name')}
+                icon={<TextEditStyle24Regular />}
+              />
+
+              {saveError && <OutcomeMessageBar onDismiss={() => setSaveError(null)}>{saveError}</OutcomeMessageBar>}
+
+              <div className="flex justify-start mt-3">
+                <Button appearance="primary" disabledFocusable={saving} type="submit">
+                  {t('settings.site.save')}
+                </Button>
+              </div>
+            </form>}
+
+        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.client.title')} /></div>
+        {loaderData.clientSettingsError
+          ? <OutcomeMessageBar>{loaderData.clientSettingsError}</OutcomeMessageBar>
+          : loaderData.globalClientSettings !== null && (
+            <ClientSettingsSection
+              initialSettings={loaderData.globalClientSettings}
+              onSave={async next => {
+                const res = await putGlobalClientSettings(next);
+                return res.error ? res : { data: res.data.global };
+              }}
+              parent={DEFAULT_RESOLVED_CLIENT_SETTINGS}
+              scope="global"
             />
-
-            {saveError && <OutcomeMessageBar onDismiss={() => setSaveError(null)}>{saveError}</OutcomeMessageBar>}
-
-            <div className="flex justify-start mt-2">
-              <Button appearance="primary" disabledFocusable={saving} type="submit">
-                {t('settings.site.save')}
-              </Button>
-            </div>
-          </form>}
+          )}
+      </div>
     </section>
   );
 }

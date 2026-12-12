@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { api, callApi } from '../../api/client';
+import { getClientSettings, type ClientSettingsSnapshot } from '../../api/client-settings';
 import { mapResult, mergeResults } from '../../api/partial-results';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
 
@@ -8,6 +9,7 @@ export interface ApiKeysSectionData {
   keys: ApiKey[] | null;
   upstreams: UpstreamOption[] | null;
   models: ControlPlaneModel[] | null;
+  clientSettings: ClientSettingsSnapshot | null;
   error: string | null;
 }
 
@@ -21,6 +23,7 @@ const emptySectionData: ApiKeysSectionData = {
   keys: null,
   upstreams: null,
   models: null,
+  clientSettings: null,
   error: null,
 };
 
@@ -76,23 +79,26 @@ export const useApiKeysDataStore = create<ApiKeysDataStore>(set => ({
   reset: () => set({ ...emptySectionData, ...emptyPickerState }),
 }));
 
-const unloadedSectionValues: Pick<ApiKeysSectionData, 'keys' | 'upstreams' | 'models'> = {
+const unloadedSectionValues: Pick<ApiKeysSectionData, 'keys' | 'upstreams' | 'models' | 'clientSettings'> = {
   keys: null,
   upstreams: null,
   models: null,
+  clientSettings: null,
 };
 
 export const loadApiKeysSection = async (): Promise<ApiKeysSectionData> => {
   useApiKeysDataStore.getState().resetPicker();
-  const [keysRes, upstreamsRes, modelsRes] = await Promise.all([
+  const [keysRes, upstreamsRes, modelsRes, clientSettingsRes] = await Promise.all([
     callApi(() => api.api.keys.$get()),
     callApi(() => api.api['upstream-options'].$get({ query: { view: 'key' } })),
     callApi(() => api.api.models.$get({ query: { include_unlisted: 'true' } })),
+    getClientSettings(),
   ]);
   const { values, error } = mergeResults(unloadedSectionValues, {
     keys: keysRes,
     upstreams: upstreamsRes,
     models: mapResult(modelsRes, body => body.data),
+    clientSettings: clientSettingsRes,
   });
   const snapshot: ApiKeysSectionData = { ...values, error };
   useApiKeysDataStore.getState().setSnapshot(snapshot);

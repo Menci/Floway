@@ -21,10 +21,8 @@ const adminKey: ApiKey = {
   createdAt: '2026-04-01T00:00:00.000Z',
   upstreamIds: null,
   enabled: true,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
 };
 
 const seedUsage = async (

@@ -149,7 +149,7 @@ export const servePipelineWebSocket = async (
           user: resolved.user,
           apiKey: resolved.apiKey,
           upstreamIds: resolved.apiKey.upstreamIds,
-          randomizeUpstreams: resolved.apiKey.randomizeUpstreams,
+          clientSettings: resolved.clientSettings,
         },
       };
     },

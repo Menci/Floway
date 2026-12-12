@@ -13,10 +13,8 @@ const seedWebSearchUsage = async (repo: import('../../repo/memory.ts').InMemoryR
     createdAt: '2026-03-15T00:00:00.000Z',
     upstreamIds: null,
     enabled: true,
-    randomizeUpstreams: false,
     deletedAt: null,
     dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 0,
   });
 
   await repo.webSearchUsage.set({ backend: 'tavily', keyId: primaryKeyId, action: 'search', hour: '2026-03-15T10', requests: 2 });

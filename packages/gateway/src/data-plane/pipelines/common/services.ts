@@ -10,6 +10,7 @@ import type { GatewayRuntimeBindings } from '../../../runtime/bindings.ts';
 import { createLocalWebSearchService, type LocalWebSearchService } from '../../tools/web-search/service.ts';
 import type { Fetcher } from '@floway-dev/http';
 import type { ExternalResourceFetcher } from '@floway-dev/platform';
+import type { ResolvedClientSettings } from '@floway-dev/protocols/common';
 import type {
   HttpCapture,
   UpstreamHttpService,
@@ -21,7 +22,7 @@ export interface GatewayAuth {
   readonly user: User;
   readonly apiKey: ApiKey;
   readonly upstreamIds: readonly string[] | null;
-  readonly randomizeUpstreams: boolean;
+  readonly clientSettings: ResolvedClientSettings;
 }
 
 export interface GatewayServices extends UpstreamServices {

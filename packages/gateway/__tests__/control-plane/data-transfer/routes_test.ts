@@ -27,10 +27,8 @@ const KEY_A: ApiKey = {
   lastUsedAt: '2026-01-02T00:00:00.000Z',
   upstreamIds: null,
   enabled: true,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
 };
 
 const KEY_B: ApiKey = {
@@ -42,10 +40,8 @@ const KEY_B: ApiKey = {
   createdAt: '2026-02-01T00:00:00.000Z',
   upstreamIds: null,
   enabled: true,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
 };
 
 const SEED_ADMIN: User = {
@@ -320,6 +316,7 @@ const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   performanceIncluded: false,
   searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
   siteSettings: { siteName: null },
+  clientSettings: [],
   ...overrides,
 });
 
@@ -386,7 +383,8 @@ test('import rejects any version other than the current one before deleting data
 
 test('import replace writes upstreams and clears replaced collections', async () => {
   const { app, repo } = setup();
-  await repo.apiKeys.save({ ...KEY_A, openaiResponsesRetentionSeconds: 24 * 60 * 60 });
+  await repo.apiKeys.save(KEY_A);
+  await repo.clientSettings.save('key', KEY_A.id, { openaiResponsesRetentionSeconds: 24 * 60 * 60 });
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
   await repo.usage.set(USAGE_1);
   await repo.webSearchUsage.set(WEB_SEARCH_USAGE_1);
@@ -822,6 +820,15 @@ test('a full v29 export re-imports verbatim — the export→import round trip i
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   };
   await repo.webSearchConfig.save(config);
+  await repo.clientSettings.save('global', 'global', {
+    earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } },
+  });
+  await repo.clientSettings.save('user', String(USER_BOB.id), {
+    earlyStreamResponse: { mode: 'all', value: false },
+  });
+  await repo.clientSettings.save('key', KEY_A.id, {
+    earlyStreamResponse: { mode: 'all', value: true },
+  });
 
   const exported = await doExport(app, true);
   assertEquals(exported.version, 29);
@@ -844,6 +851,32 @@ test('a full v29 export re-imports verbatim — the export→import round trip i
   assertEquals((await repo.usage.listAll()).find(u => u.keyId === restoredKeyA.id && u.hour === USAGE_1.hour), { ...USAGE_1, keyId: restoredKeyA.id });
   assertEquals((await repo.performance.listAll()).find(p => p.keyId === restoredKeyA.id && p.hour === PERFORMANCE_1.hour), { ...PERFORMANCE_1, keyId: restoredKeyA.id });
   assertEquals(await repo.webSearchConfig.get(), config);
+  assertEquals(await repo.clientSettings.getEffectiveLayers(USER_BOB.id, KEY_A.id), {
+    global: { earlyStreamResponse: { mode: 'per-protocol', protocols: { openaiResponses: true } } },
+    user: { earlyStreamResponse: { mode: 'all', value: false } },
+    key: { earlyStreamResponse: { mode: 'all', value: true } },
+  });
+});
+
+test('import rejects unknown user/key references and duplicates in clientSettings', async () => {
+  const { app } = setup();
+  const badUser = await doImport(app, 'replace', latestImportData({
+    clientSettings: [{ scope: 'user', scopeId: '999', settings: { earlyStreamResponse: { mode: 'all', value: true } } }],
+  }));
+  assertEquals(badUser.status, 400);
+
+  const badKey = await doImport(app, 'replace', latestImportData({
+    clientSettings: [{ scope: 'key', scopeId: 'missing-key', settings: { earlyStreamResponse: { mode: 'all', value: true } } }],
+  }));
+  assertEquals(badKey.status, 400);
+
+  const duplicate = await doImport(app, 'replace', latestImportData({
+    clientSettings: [
+      { scope: 'global', scopeId: 'global', settings: { earlyStreamResponse: { mode: 'all', value: true } } },
+      { scope: 'global', scopeId: 'global', settings: { earlyStreamResponse: { mode: 'all', value: false } } },
+    ],
+  }));
+  assertEquals(duplicate.status, 400);
 });
 
 test('replace-mode import cuts SSE subscribers for every pre-existing dump key', async () => {

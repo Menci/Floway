@@ -38,6 +38,7 @@ import {
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   parseJSONWithRawNumbers,
+  resolveClientSettings,
   sseFrame,
   sseRawFrame,
   type HttpRequestBody,
@@ -56,6 +57,7 @@ const mountAuthedTestRoute = (
   app.use('*', async (c, next) => {
     c.set('apiKey', apiKey);
     c.set('user', makeTestUser());
+    c.set('clientSettings', resolveClientSettings({}));
     await next();
   });
   app.all('/v1/test', handler);

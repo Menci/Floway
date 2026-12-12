@@ -25,6 +25,7 @@ const backupFileSchema = z.object({
     performanceIncluded: z.boolean(),
     searchConfig: z.unknown(),
     siteSettings: z.object({ siteName: z.string().nullable() }).strict(),
+    clientSettings: z.array(z.unknown()),
   }).strict().superRefine((data, ctx) => {
     if (data.performanceIncluded !== (data.performance !== undefined)) {
       ctx.addIssue({

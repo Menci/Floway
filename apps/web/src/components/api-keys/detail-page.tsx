@@ -1,6 +1,4 @@
 import {
-  ArrowShuffle24Regular,
-  Database24Regular,
   Delete24Regular,
   History24Regular,
   KeyReset24Regular,
@@ -23,6 +21,13 @@ import { fluentComponents } from '../../fluent';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { canonicalJson } from '../../lib/canonical-json';
 import { pageNavigation, slideBackNavigation, useEntryRewrite } from '../../lib/page-navigation';
+import { ClientSettingsCards } from '../client-settings/cards';
+import {
+  draftFromClientSettings,
+  hasInvalidClientSettingsDraft,
+  toClientSettingsOverrides,
+  type ClientSettingsDraft,
+} from '../client-settings/draft';
 import { reachableModels } from '../models/reachability';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { ConfirmFlyoutPopover } from '../ui/confirm-flyout';
@@ -38,6 +43,7 @@ import { SettingsCard, SettingsSwitch } from '../ui/settings-card';
 import { useCopyToClipboard } from '../ui/use-copy-to-clipboard';
 import { useDialogInvocation } from '../ui/use-dialog-invocation';
 import { UpstreamAccessControl } from '../upstreams/access-control';
+import type { ResolvedClientSettings } from '@floway-dev/protocols/browser';
 
 const { Button, Field } = fluentComponents;
 
@@ -46,23 +52,14 @@ interface KeyFormValues {
   name: string;
   upstreamOverride: boolean;
   upstreamIds: string[];
-  randomizeUpstreams: boolean;
   dumpRetention: RetentionValue;
-  openaiResponsesRetention: Exclude<RetentionValue, null>;
 }
-
-const OPENAI_RESPONSES_RETENTION_MAX_SECONDS = 10 * 365 * 86400;
 
 const DUMP_RETENTION_PRESETS = [
   { seconds: 3600 },
   { seconds: 6 * 3600 },
   { seconds: 24 * 3600 },
   { seconds: 7 * 86400 },
-] as const;
-
-const OPENAI_RESPONSES_RETENTION_PRESETS = [
-  { seconds: 7 * 86400 },
-  { seconds: 30 * 86400 },
 ] as const;
 
 const capturedRequestsPath = (keyId: string) => `/dashboard/monitor/requests?key=${encodeURIComponent(keyId)}`;
@@ -73,19 +70,15 @@ const keyFormSchema = z
     name: z.string().trim().min(1, 'apiKeys.validation.nameRequired'),
     upstreamOverride: z.boolean(),
     upstreamIds: z.array(z.string()),
-    randomizeUpstreams: z.boolean(),
     dumpRetention: z.union([z.number(), z.null(), z.literal('invalid')]),
-    openaiResponsesRetention: z.union([z.number(), z.literal('invalid')]),
   })
   .superRefine((value, ctx) => {
-    for (const field of ['dumpRetention', 'openaiResponsesRetention'] as const) {
-      if (value[field] === 'invalid') {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'apiKeys.retention.invalid',
-          path: [field],
-        });
-      }
+    if (value.dumpRetention === 'invalid') {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'apiKeys.retention.invalid',
+        path: ['dumpRetention'],
+      });
     }
   });
 
@@ -93,11 +86,13 @@ export function ApiKeyDetailPage({
   initialKey,
   models,
   onCreatedKey,
+  parentClientSettings,
   upstreams,
 }: {
   initialKey: ApiKey | null;
   models: ControlPlaneModel[];
   onCreatedKey?: ((id: string) => void) | undefined;
+  parentClientSettings: ResolvedClientSettings;
   upstreams: UpstreamOption[];
 }) {
   const { t } = useTranslation();
@@ -121,9 +116,16 @@ export function ApiKeyDetailPage({
   const [deleteAnchor, setDeleteAnchor] = useState<HTMLElement | null>(null);
   const rotateDialog = useDialogInvocation<ApiKey>();
 
+  const [clientSettings, setClientSettings] = useState<ClientSettingsDraft>(
+    () => draftFromClientSettings(initialKey?.client_settings ?? {}),
+  );
+
   // Holds the canonical JSON of the last persisted (or initial) form snapshot
   // so dirtiness stays accurate even when fields write through setValue.
-  const [baseline, setBaseline] = useState(() => canonicalJson(keyFormDefaults(initialKey)));
+  const [baseline, setBaseline] = useState(() => canonicalJson({
+    values: keyFormDefaults(initialKey),
+    clientSettings: draftFromClientSettings(initialKey?.client_settings ?? {}),
+  }));
   // Set before navigating away after Save & Return, in-place Create, or Delete
   // so the unsaved navigation blocker never prompts on a committed exit.
   const bypassBlockerRef = useRef(false);
@@ -139,7 +141,7 @@ export function ApiKeyDetailPage({
     defaultValues: keyFormDefaults(initialKey),
   });
   const values = useWatch({ control }) as KeyFormValues;
-  const hasUnsavedChanges = canonicalJson(values) !== baseline;
+  const hasUnsavedChanges = canonicalJson({ values, clientSettings }) !== baseline;
 
   // Re-arm the navigation blocker once an intentional in-place URL rewrite lands.
   useEffect(() => {
@@ -177,12 +179,9 @@ export function ApiKeyDetailPage({
     'apiKeys.retention.warning',
     t,
   );
-  const openaiResponsesRetentionWarning = retentionWarningText(
-    savedKey?.responses_retention_seconds ?? null,
-    values.openaiResponsesRetention,
-    'apiKeys.retention.openaiResponsesWarning',
-    t,
-  );
+  const savedEffectiveOpenAIResponsesRetentionSeconds = savedKey === null
+    ? null
+    : (savedKey.client_settings.openaiResponsesRetentionSeconds ?? parentClientSettings.openaiResponsesRetentionSeconds.value);
 
   // Show the captured-requests card only when dump retention is active (not off)
   // AND the retention setting matches what is currently saved on the server.
@@ -214,7 +213,7 @@ export function ApiKeyDetailPage({
   };
 
   const persist = async (submitted: KeyFormValues, returnAfterSave: boolean) => {
-    if (saving) return;
+    if (saving || hasInvalidClientSettingsDraft(clientSettings)) return;
     setSaving(true);
     setError(null);
     try {
@@ -222,9 +221,8 @@ export function ApiKeyDetailPage({
         name: submitted.name.trim(),
         enabled: submitted.enabled,
         upstream_ids: submitted.upstreamOverride ? submitted.upstreamIds : null,
-        randomize_upstreams: submitted.randomizeUpstreams,
         dump_retention_seconds: parsedRetention(submitted.dumpRetention),
-        responses_retention_seconds: parsedRetention(submitted.openaiResponsesRetention),
+        client_settings: toClientSettingsOverrides(clientSettings),
       };
       const mutationKind = savedKey === null ? 'create' : 'edit';
       const handle = toasts.start(t(`apiKeys.toast.${mutationKind}.pending`, { name: common.name }));
@@ -249,10 +247,12 @@ export function ApiKeyDetailPage({
       }
       const nextKey = refreshed.data?.find(item => item.id === result.data.id) ?? result.data;
       const nextValues = keyFormDefaults(nextKey);
+      const nextClientSettings = draftFromClientSettings(nextKey.client_settings);
       const wasCreate = savedKey === null;
       setSavedKey(nextKey);
       reset(nextValues);
-      setBaseline(canonicalJson(nextValues));
+      setClientSettings(nextClientSettings);
+      setBaseline(canonicalJson({ values: nextValues, clientSettings: nextClientSettings }));
       handle.succeed(t(`apiKeys.toast.${mutationKind}.success`, { name: nextKey.name }));
       if (returnAfterSave) {
         bypassBlockerRef.current = true;
@@ -386,18 +386,6 @@ export function ApiKeyDetailPage({
         }}
       />
 
-      <SettingsCard
-        action={<SettingsSwitch
-          checked={values.randomizeUpstreams}
-          disabled={saving}
-          label={t('apiKeys.form.randomizeUpstreams')}
-          onChange={checked => setValue('randomizeUpstreams', checked)}
-        />}
-        description={t('apiKeys.form.randomizeUpstreamsHint')}
-        header={t('apiKeys.form.randomizeUpstreams')}
-        icon={<ArrowShuffle24Regular />}
-      />
-
       <Controller
         control={control}
         name="dumpRetention"
@@ -421,31 +409,17 @@ export function ApiKeyDetailPage({
         )}
       />
 
-      <Controller
-        control={control}
-        name="openaiResponsesRetention"
-        render={({ field }) => (
-          <>
-            <RetentionField
-              defaultUnit="d"
-              description={t('apiKeys.form.openaiResponsesRetentionHint')}
-              disabled={saving}
-              icon={<Database24Regular />}
-              label={t('apiKeys.form.openaiResponsesRetention')}
-              maximumSeconds={OPENAI_RESPONSES_RETENTION_MAX_SECONDS}
-              minimumSeconds={86400}
-              multipleOfSeconds={86400}
-              offLabel={t('apiKeys.retention.offPersist')}
-              offValue={0}
-              presets={OPENAI_RESPONSES_RETENTION_PRESETS}
-              value={field.value}
-              onChange={field.onChange}
-            />
-            {openaiResponsesRetentionWarning !== null && (
-              <OutcomeMessageBar intent="warning">{openaiResponsesRetentionWarning}</OutcomeMessageBar>
-            )}
-          </>
-        )}
+      <div className={SETTINGS_SECTION_HEADER_CLASS}>
+        <SectionHeader level={4} title={t('settings.client.title')} />
+      </div>
+
+      <ClientSettingsCards
+        disabled={saving}
+        onChange={setClientSettings}
+        parent={parentClientSettings}
+        savedEffectiveOpenAIResponsesRetentionSeconds={savedEffectiveOpenAIResponsesRetentionSeconds}
+        scope="key"
+        value={clientSettings}
       />
 
       {error && (
@@ -570,9 +544,7 @@ const keyFormDefaults = (apiKey: ApiKey | null): KeyFormValues => ({
   name: apiKey?.name ?? '',
   upstreamOverride: apiKey?.upstream_ids !== null && apiKey?.upstream_ids !== undefined,
   upstreamIds: apiKey?.upstream_ids ?? [],
-  randomizeUpstreams: apiKey?.randomize_upstreams ?? false,
   dumpRetention: apiKey?.dump_retention_seconds ?? null,
-  openaiResponsesRetention: apiKey?.responses_retention_seconds ?? 0,
 });
 
 // `null` and `0` are the same statement in different fields -- keep nothing --
@@ -580,7 +552,7 @@ const keyFormDefaults = (apiKey: ApiKey | null): KeyFormValues => ({
 const retentionWarningText = (
   previous: number | null,
   next: number | null | 'invalid',
-  prefix: 'apiKeys.retention.warning' | 'apiKeys.retention.openaiResponsesWarning',
+  prefix: 'apiKeys.retention.warning',
   t: TFunction,
 ) => {
   if (previous === null || previous === 0 || next === 'invalid') return null;

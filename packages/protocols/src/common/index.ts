@@ -19,6 +19,7 @@ export {
   type ProtocolStreamError,
 } from './decode-stream.ts';
 export * from './preferences.ts';
+export * from './client-settings.ts';
 
 export {
   isJsonObject,
