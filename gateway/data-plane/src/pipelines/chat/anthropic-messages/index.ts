@@ -7,10 +7,11 @@ import {
   anthropicMessagesMissingModelError,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
-} from './lib/encode-http.ts';
+} from './lib/errors.ts';
 import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
-import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
+import { collectAnthropicMessagesStreamStage } from './stages/collect-stream.ts';
+import { encodeAnthropicMessagesResponseStage } from './stages/encode-protocol-response.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
@@ -20,6 +21,7 @@ import { anthropicMessagesTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -50,7 +52,9 @@ export const anthropicMessagesRoute = defineHttpRoute(
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseAnthropicMessagesHttpStage,
-      encodeAnthropicMessagesHttpStage,
+      encodeHttpStage,
+      encodeAnthropicMessagesResponseStage,
+      collectAnthropicMessagesStreamStage,
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => anthropicMessagesGenerateTargetPicker.canServe(candidate.model.endpoints),

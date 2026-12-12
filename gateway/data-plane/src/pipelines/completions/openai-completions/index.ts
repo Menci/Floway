@@ -1,11 +1,12 @@
 import { openaiCompletionsUsageOptions } from './lib/usage.ts';
-import { encodeOpenAICompletionsHttpStage } from './stages/encode-http.ts';
+import { encodeOpenAICompletionsResponseStage } from './stages/encode-protocol-response.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -33,7 +34,7 @@ const openaiStreamUsageSpace = defineSpace<{ includeUsage: boolean }, Record<nev
 
 // For streaming requests, force `stream_options.include_usage: true` upstream
 // so billing always receives the usage chunk while preserving sibling keys;
-// `encode-http` strips the usage-only chunk when the client omitted it.
+// `encode-protocol-response` strips the usage-only chunk when the client omitted it.
 const forceOpenAICompletionsStreamUsageStage = defineStep({
   name: 'gateway:openai-completions:force-stream-usage',
   request: {
@@ -72,7 +73,8 @@ export const openaiCompletionsRoute = defineHttpRoute(
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAICompletionsHttpStage,
-      encodeOpenAICompletionsHttpStage,
+      encodeHttpStage,
+      encodeOpenAICompletionsResponseStage,
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => candidate.model.endpoints.openaiCompletions !== undefined,

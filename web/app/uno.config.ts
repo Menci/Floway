@@ -63,11 +63,14 @@ export default defineConfig({
   // English prose, not class attributes. Extraction is substring-based, so a
   // word in a sentence there becomes a shipped rule -- "shrink-to-fit," in a
   // comment shipped as `.shrink-to-fit\,{flex-shrink:1}`.
+  // `tinyglobby` (used by `@unocss/postcss`) normalizes files under `cwd`
+  // (`web/app`) to `src/...`, so `../*/src/**` only scans sibling `web/*`
+  // packages and never duplicates `web/app`. Never add `!../app/**`: relative
+  // to `cwd` that normalizes to `**` and excludes all of `web/app/src`.
   content: {
     filesystem: [
       'src/**/*.{ts,tsx}',
       '../*/src/**/*.{ts,tsx}',
-      '!../app/**',
       '!src/**/*.css.ts',
       '!../*/src/**/*.css.ts',
     ],

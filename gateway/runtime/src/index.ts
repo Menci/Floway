@@ -28,3 +28,8 @@ export {
   type WebSocketSocket,
   webSocketUpgradeResolver,
 } from './websocket.ts';
+export {
+  zValidator,
+  type CtxWithJson,
+  type CtxWithQuery,
+} from './zod-validator.ts';

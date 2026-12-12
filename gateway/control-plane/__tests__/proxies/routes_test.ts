@@ -38,12 +38,12 @@ type AppTestContext = Awaited<ReturnType<typeof setupAppTest>>;
 // Backoff rows reference both parents, so each scenario saves the proxies and
 // upstreams its rows name before recording dial failures against them.
 const seedBackoffParents = async (
-  { repo, copilotUpstream }: AppTestContext,
+  { repo, upstream }: AppTestContext,
   proxyIds: readonly string[],
   upstreams: ReadonlyArray<{ id: string; name: string; hue: number }>,
 ): Promise<void> => {
   for (const id of proxyIds) await repo.proxies.insert({ id, name: id, url: HTTP_URL, dialTimeoutSeconds: null });
-  for (const upstream of upstreams) await saveUpstreamForTest(repo.upstreams, { ...copilotUpstream, ...upstream });
+  for (const item of upstreams) await saveUpstreamForTest(repo.upstreams, { ...upstream, ...item });
 };
 
 const authed = (adminSession: string, body?: unknown): RequestInit => ({
@@ -93,14 +93,14 @@ test('PATCH /api/proxies/:id with a new url clears outstanding backoff rows', as
 });
 
 test('DELETE /api/proxies/:id returns 409 when an upstream references the proxy', async () => {
-  const { repo, adminSession, copilotUpstream } = await setupAppTest();
+  const { repo, adminSession, upstream } = await setupAppTest();
   await repo.proxies.insert({ id: 'p_ref', name: 'Referenced', url: HTTP_URL, dialTimeoutSeconds: null });
-  await saveUpstreamForTest(repo.upstreams, { ...copilotUpstream, proxyFallbackList: [{ id: 'p_ref' }] });
+  await saveUpstreamForTest(repo.upstreams, { ...upstream, proxyFallbackList: [{ id: 'p_ref' }] });
 
   const resp = await requestApp('/api/proxies/p_ref', deleteAuthed(adminSession));
   assertEquals(resp.status, 409);
   const body = (await resp.json()) as { error?: string; referencing_upstream_ids?: string[] };
-  assertEquals(body.referencing_upstream_ids, [copilotUpstream.id]);
+  assertEquals(body.referencing_upstream_ids, [upstream.id]);
   assertExists(await repo.proxies.getById('p_ref'));
 });
 

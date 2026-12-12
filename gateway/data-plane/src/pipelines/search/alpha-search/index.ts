@@ -4,8 +4,9 @@ import { prepareAlphaSearchPassthroughStage } from './stages/prepare-passthrough
 import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
   createDispatchUpstreamStage,
-  createEncodeBufferedHttpStage,
+  createEncodeProtocolResponseStage,
   defineHttpRoute,
+  encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -18,6 +19,7 @@ import {
   wrapNonJsonApiError,
 } from '../../common/lib/openai-errors.ts';
 import { compose, optional, required } from '@floway-dev/pipeline';
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
@@ -62,9 +64,11 @@ export const alphaSearchRoute = defineHttpRoute(
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseAlphaSearchHttpStage,
-      createEncodeBufferedHttpStage({
-        name: 'gateway:alpha-search:encode-http',
+      encodeHttpStage,
+      createEncodeProtocolResponseStage({
+        name: 'gateway:alpha-search:encode-protocol-response',
         wrapNonJson: wrapNonJsonApiError,
+        encodeScalar: (body: BufferedHttpBody) => body,
       }),
       routeAlphaSearchStage.to({
         passthrough: alphaSearchPassthroughBranch,

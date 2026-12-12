@@ -1,7 +1,7 @@
 import type { ExecutionContext } from 'hono';
 import { expect, it } from 'vitest';
 
-import { app as gatewayApp, copilotModels, setupAppTest, sseOpenAIResponsesResponse, warmModelsForTest } from '../test-utils/app.ts';
+import { app as gatewayApp, mockModelsResponse, setupAppTest, sseOpenAIResponsesResponse, warmModelsForTest } from '../test-utils/app.ts';
 import { installWorkerWebSocketRuntime, type TestWorkerWebSocket } from '@floway-dev/gateway-runtime/testing';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
@@ -77,12 +77,8 @@ it('chains previous_response_id on the Codex OpenAI Responses WebSocket', async 
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'test-copilot-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-direct-responses', endpoints: { openaiResponses: {} } }]));
       }
       if (url.pathname === '/responses') {
         upstreamBodies.push(JSON.parse(await request.text()));

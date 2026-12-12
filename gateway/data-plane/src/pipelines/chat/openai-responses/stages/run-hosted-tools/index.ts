@@ -8,19 +8,13 @@ import {
   operationStreamErrorToError,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import {
-  openaiImagesEditsSubRequestPipeline,
-  openaiImagesGenerationsSubRequestPipeline,
-} from '../../../../image/openai-images/index.ts';
-import { alphaSearchSubRequestPipeline } from '../../../../search/alpha-search/index.ts';
 import { sidecarCodecFactoryFor, SidecarDomain } from '../../../common/index.ts';
 import {
   openaiResponsesInputError,
   openaiResponsesStreamErrorMessage,
-} from '../../lib/encode-http.ts';
+} from '../../lib/errors.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
-  compile,
   createStream,
   defineStep,
   err,
@@ -70,17 +64,8 @@ interface HostedToolSubRequestHandle<O> {
   readonly release: () => void;
 }
 
-export const compileHostedToolSubRequests = () => ({
-  alphaSearch: compile(alphaSearchSubRequestPipeline),
-  openaiImagesEdits: compile(openaiImagesEditsSubRequestPipeline),
-  openaiImagesGenerations: compile(openaiImagesGenerationsSubRequestPipeline),
-});
-
-export type HostedToolSubRequestEntries = ReturnType<typeof compileHostedToolSubRequests>;
-
 export interface HostedToolProducerContext {
   readonly producer: StageScope<GatewayServices>;
-  readonly subRequests: HostedToolSubRequestEntries;
   readonly openSubRequest: <I, O>(
     entry: CompiledPipeline<I, O, GatewayServices>,
     req: I,
@@ -1315,7 +1300,7 @@ const prepareHostedToolsRequest = async (
   };
 };
 
-export const createRunOpenAIResponsesHostedToolsStage = (subRequests: HostedToolSubRequestEntries) => defineStep({
+export const runOpenAIResponsesHostedToolsStage = defineStep({
   name: 'gateway:openai-responses:run-hosted-tools',
   services: service<GatewayServices>(),
   request: {
@@ -1409,7 +1394,6 @@ export const createRunOpenAIResponsesHostedToolsStage = (subRequests: HostedTool
 
         const producerCtx: HostedToolProducerContext = {
           producer,
-          subRequests,
           openSubRequest,
           runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subReq: I): Promise<O> => {
             const opened = await openSubRequest(entry, subReq);

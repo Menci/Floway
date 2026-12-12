@@ -1,8 +1,13 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { assembleCodexCatalog } from '../../src/codex/models.ts';
 import type { AddressableIdEntry, CatalogUpstreamMeta, InternalModel } from '@floway-dev/gateway-catalog';
-import { stubUpstreamModel } from '@floway-dev/upstream/testing';
+import type { CodexModelMetadata, UpstreamRegistration } from '@floway-dev/upstream';
+import {
+  createMockUpstreamRegistration,
+  installMockUpstreamRegistrations,
+  stubUpstreamModel,
+} from '@floway-dev/upstream/testing';
 
 const meta = (id: string, kind: CatalogUpstreamMeta['kind']): CatalogUpstreamMeta => ({
   id,
@@ -43,20 +48,40 @@ const entry = (
 const entries = (...models: InternalModel[]): AddressableIdEntry[] => models.map(m => entry(m));
 
 describe('assembleCodexCatalog', () => {
-  test('uses the primary ChatGPT provider default for a prefixed model without a matching client entry', () => {
+  let previousRegistrations: readonly UpstreamRegistration[] | undefined;
+
+  beforeEach(() => {
+    previousRegistrations = installMockUpstreamRegistrations([
+      createMockUpstreamRegistration({ kind: 'custom' }),
+      createMockUpstreamRegistration({ kind: 'copilot', catalogMode: 'remote' }),
+      createMockUpstreamRegistration({
+        kind: 'chatgpt',
+        catalogMode: 'remote',
+        codexModelMetadata: model => model.upstreamData as CodexModelMetadata,
+      }),
+    ]);
+  });
+
+  afterEach(() => {
+    if (previousRegistrations !== undefined) {
+      installMockUpstreamRegistrations(previousRegistrations);
+    }
+  });
+
+  test('uses the primary metadata provider default for a prefixed model without a matching client entry', () => {
     const provider = meta('primary', 'chatgpt');
     const model = chat('codex/future-model', 'Future', 600000);
     const out = assembleCodexCatalog(bundled, [entry(model, undefined, [{
       upstream: provider,
       model: stubUpstreamModel({
         limits: { max_context_window_tokens: 600000 },
-        upstreamData: { contextWindow: 80000, useResponsesLite: false },
+        upstreamData: { context_window: 80000, max_context_window: 600000 } satisfies CodexModelMetadata,
       }),
     }])]);
     expect(out.models[0]).toMatchObject({ slug: 'codex/future-model', context_window: 80000, max_context_window: 600000 });
   });
 
-  test('a secondary ChatGPT provider cannot replace the primary provider budget', () => {
+  test('a secondary metadata provider cannot replace the primary provider budget', () => {
     const primary = meta('primary', 'copilot');
     const secondary = meta('secondary', 'chatgpt');
     const model = chat('gpt-5.5', 'Primary', 200000);
@@ -66,7 +91,7 @@ describe('assembleCodexCatalog', () => {
         upstream: secondary,
         model: stubUpstreamModel({
           limits: { max_context_window_tokens: 872000 },
-          upstreamData: { contextWindow: 272000, useResponsesLite: false },
+          upstreamData: { context_window: 272000, max_context_window: 872000 } satisfies CodexModelMetadata,
         }),
       },
     ])]);
@@ -74,17 +99,29 @@ describe('assembleCodexCatalog', () => {
   });
 
   test.each([
-    { codex: {}, expected: [] },
-    { codex: { service_tiers: [], additional_speed_tiers: ['fast'] }, expected: [] },
-    { codex: { additional_speed_tiers: ['fast'] }, expected: ['priority'] },
-    { codex: { service_tiers: [{ id: 'ultrafast', name: 'Ultrafast', description: '' }] }, expected: ['ultrafast'] },
-  ])('only lists tiers shared with the ChatGPT catalog $codex, in either routing order', ({ codex, expected }) => {
+    { metadata: { context_window: 100000 } satisfies CodexModelMetadata, expected: [] },
+    { metadata: { context_window: 100000, service_tiers: [] } satisfies CodexModelMetadata, expected: [] },
+    {
+      metadata: {
+        context_window: 100000,
+        service_tiers: [{ id: 'priority', name: 'Fast', description: '' }],
+      } satisfies CodexModelMetadata,
+      expected: ['priority'],
+    },
+    {
+      metadata: {
+        context_window: 100000,
+        service_tiers: [{ id: 'ultrafast', name: 'Ultrafast', description: '' }],
+      } satisfies CodexModelMetadata,
+      expected: ['ultrafast'],
+    },
+  ])('only lists tiers shared with the metadata provider $metadata, in either routing order', ({ metadata, expected }) => {
     const native = meta('native', 'custom');
     const subscription = meta('subscription', 'chatgpt');
     const pricing = { entries: ['priority', 'ultrafast'].map(serviceTier => ({ selector: { serviceTier }, rates: { input_tokens: '1' } })) };
     const model: InternalModel = { ...chat('shared'), pricing };
     const nativeContrib = { upstream: native, model: stubUpstreamModel({ pricing, endpoints: { openaiResponses: {} } }) };
-    const subContrib = { upstream: subscription, model: stubUpstreamModel({ upstreamData: { contextWindow: 100000, codex } }) };
+    const subContrib = { upstream: subscription, model: stubUpstreamModel({ upstreamData: metadata }) };
     for (const contributions of [[nativeContrib, subContrib], [subContrib, nativeContrib]]) {
       const [row] = assembleCodexCatalog(bundled, [entry(model, undefined, contributions)]).models;
       expect(row.service_tiers?.map(tier => tier.id)).toEqual(expected);

@@ -6,12 +6,11 @@ import {
   type PermissionAuditContext,
   permissionAuditVisiblePrincipals,
 } from './permission-audit.ts';
-import { type CtxWithJson } from '../middleware/zod-validator.ts';
 import { userToAdminWire } from '../users/wire.ts';
 import { resolveEffectiveAssignments, AccessRecordConflictError } from '@floway-dev/gateway-access-control';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import { getRepo } from '@floway-dev/gateway-repo';
-import { type AuthedContext, userFromContext } from '@floway-dev/gateway-runtime';
+import { type AuthedContext, type CtxWithJson, userFromContext } from '@floway-dev/gateway-runtime';
 import { defaultUserPreferences } from '@floway-dev/protocols/common';
 
 const parseRecordId = (raw: string): number | null => {

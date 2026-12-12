@@ -10,6 +10,16 @@ import { directFetcher } from '@floway-dev/http';
 
 export { OAuthRefreshTimeoutError } from '../src/oauth.ts';
 export type { UpstreamPipelineRequest } from '../src/pipeline/space.ts';
+export {
+  createDefaultMockUpstreamRegistrations,
+  createMockHttpPipelines,
+  createMockUpstreamRegistration,
+  installMockUpstreamRegistrations,
+  withMockUpstreamRegistrations,
+  type MockModelListItem,
+  type MockUpstreamConfig,
+  type MockUpstreamRegistrationOptions,
+} from './mock-upstream.ts';
 export { upstreamMetricIdentityKey, type UpstreamMetricIdentity } from '@floway-dev/upstream-shared';
 
 export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {

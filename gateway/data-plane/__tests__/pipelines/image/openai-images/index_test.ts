@@ -2,15 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
-import { compileHttpRoute } from '../../../../src/pipelines/common/index.ts';
-import {
-  openaiImagesEditsRoute,
-  openaiImagesEditsSubRequestPipeline,
-} from '../../../../src/pipelines/image/openai-images/edits/index.ts';
-import {
-  openaiImagesGenerationsRoute,
-  openaiImagesGenerationsSubRequestPipeline,
-} from '../../../../src/pipelines/image/openai-images/generations/index.ts';
+import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -23,7 +15,7 @@ import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-r
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
-import { compile, createHostScope } from '@floway-dev/pipeline';
+import { createHostScope } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
@@ -81,8 +73,7 @@ const mountImagesApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  const generations = compileHttpRoute(openaiImagesGenerationsRoute);
-  const edits = compileHttpRoute(openaiImagesEditsRoute);
+  const { openaiImagesGenerations: generations, openaiImagesEdits: edits } = getCompiledDataPlane().httpRoutes;
   app.post('/v1/images/generations', c => servePipelineHttp(c, generations));
   app.post('/v1/images/edits', c => servePipelineHttp(c, edits));
   return app;
@@ -151,7 +142,7 @@ describe('pipelines/image/openai-images', () => {
       // Sub-request entry invoked via host.run with subRequestServices omits parent dump.
       const subBg: Promise<unknown>[] = [];
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const call = host.run(compile(openaiImagesGenerationsSubRequestPipeline), {
+      const call = host.run(getCompiledDataPlane().subRequests.openaiImagesGenerations, {
         'inbound.http.headers': [],
         modelId: 'gpt-image-2',
         payload: { prompt: 'sub-request prompt' },
@@ -270,7 +261,7 @@ describe('pipelines/image/openai-images', () => {
       // 4. Sub-request edits entry invoked directly via host.run.
       const subBg: Promise<unknown>[] = [];
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const call = host.run(compile(openaiImagesEditsSubRequestPipeline), {
+      const call = host.run(getCompiledDataPlane().subRequests.openaiImagesEdits, {
         'inbound.http.headers': [],
         modelId: 'gpt-image-edit',
         payload: {

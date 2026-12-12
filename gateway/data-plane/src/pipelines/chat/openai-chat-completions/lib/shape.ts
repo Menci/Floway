@@ -30,8 +30,8 @@ export const shapeOpenAIChatCompletionsRequestPayload = (
   options: UpstreamOptionValues,
 ): OpenAIChatCompletionsPayloadEx => {
   // Always enable `stream_options.include_usage: true` upstream so billing and
-  // non-streaming reassembly receive usage frames; `encode-http` strips the
-  // usage-only chunk if the client did not request it.
+  // non-streaming reassembly receive usage frames; `encode-protocol-response`
+  // strips the usage-only chunk if the client did not request it.
   // https://platform.openai.com/docs/api-reference/chat/create
   let next: OpenAIChatCompletionsPayloadEx = {
     ...sourcePayload,

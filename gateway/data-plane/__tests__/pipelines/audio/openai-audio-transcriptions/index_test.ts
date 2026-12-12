@@ -2,9 +2,9 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
-import { openaiAudioTranscriptionsRoute } from '../../../../src/pipelines/audio/openai-audio-transcriptions/index.ts';
 import { openaiAudioTranscriptionUsageMeasurement } from '../../../../src/pipelines/audio/openai-audio-transcriptions/lib/usage.ts';
-import { compileHttpRoute, DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/pipelines/common/index.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/pipelines/common/index.ts';
+import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -109,7 +109,7 @@ const mountAudioApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  const entry = compileHttpRoute(openaiAudioTranscriptionsRoute);
+  const entry = getCompiledDataPlane().httpRoutes.openaiAudioTranscriptions;
   app.post('/v1/audio/transcriptions', c => servePipelineHttp(c, entry));
   return app;
 };
@@ -423,7 +423,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     expect(envStrErr.dumpStubs.stored[0]!.record.meta.error).toMatchObject({ kind: 'failed' });
   });
 
-  it('handles terminal stream Err and catches mid-stream panics cleanly inside encode-http', async () => {
+  it('handles terminal stream Err and catches mid-stream panics cleanly inside encode-protocol-response', async () => {
     const envErr = createTestPipelineEnv();
     const bgErr: Promise<unknown>[] = [];
     await seedAudioModel(envErr);
@@ -457,7 +457,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await Promise.all(bgErr);
     expect((await envErr.repo.performance.listAll())[0]!.errorsNoOutput).toBe(1);
 
-    // Mid-stream panic inside upstream generator: caught in encode-http, logged, dump failed, cursor discarded.
+    // Mid-stream panic inside upstream generator: caught in encode-protocol-response, logged, dump failed, cursor discarded.
     const envPanic = createTestPipelineEnv();
     const bgPanic: Promise<unknown>[] = [];
     await seedAudioModel(envPanic);

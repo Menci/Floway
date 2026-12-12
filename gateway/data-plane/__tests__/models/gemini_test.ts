@@ -1,65 +1,37 @@
 import { expect, test } from 'vitest';
 
-import { copilotModels, requestAppWithWarmModels, setupAppTest } from '../test-utils/app.ts';
+import { mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../test-utils/app.ts';
 import { jsonResponse, withMockedFetch, assertEquals } from '@floway-dev/test-utils';
 
 // The listing shape follows the client identity, not the path, so a Gemini
 // suite addresses the Gemini shape the same way a real SDK does.
 const GEMINI_HEADERS = (apiKey: string) => ({ 'x-api-key': apiKey, 'user-agent': 'google-genai-sdk/1.0.0 gl-node/cross' });
 
-test('/v1beta/models lists Copilot LLM models in Gemini model shape', async () => {
+test('/v1beta/models lists chat LLM models in Gemini model shape', async () => {
   const { apiKey } = await setupAppTest();
 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
 
-      if (url.hostname === 'update.code.visualstudio.com') {
-        return jsonResponse(['1.110.1']);
-      }
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse({
-          object: 'list',
-          data: [
-            {
-              id: 'gpt-gemini-list',
-              name: 'gpt-gemini-list',
-              display_name: 'GPT Gemini List',
-              version: '1',
-              object: 'model',
-              capabilities: {
-                family: 'test',
-                type: 'chat',
-                limits: {
-                  max_prompt_tokens: 12345,
-                  max_output_tokens: 678,
-                },
-                supports: {},
-              },
+        return jsonResponse(mockModelsResponse([
+          {
+            id: 'gpt-gemini-list',
+            display_name: 'GPT Gemini List',
+            kind: 'chat',
+            endpoints: { openaiChatCompletions: {} },
+            limits: {
+              max_prompt_tokens: 12345,
+              max_output_tokens: 678,
             },
-            {
-              id: 'embedding-only',
-              name: 'embedding-only',
-              version: '1',
-              object: 'model',
-              supported_endpoints: ['/embeddings'],
-              capabilities: {
-                family: 'test',
-                type: 'embeddings',
-                limits: {},
-                supports: {},
-              },
-            },
-          ],
-        });
+          },
+          {
+            id: 'embedding-only',
+            kind: 'embedding',
+            endpoints: { openaiEmbeddings: {} },
+          },
+        ]));
       }
 
       throw new Error(`Unhandled fetch ${request.url}`);
@@ -95,19 +67,8 @@ test('/v1beta/models/:modelId returns one Gemini model or Google RPC 404', async
     request => {
       const url = new URL(request.url);
 
-      if (url.hostname === 'update.code.visualstudio.com') {
-        return jsonResponse(['1.110.1']);
-      }
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
-      }
       if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-gemini-get', supported_endpoints: ['/v1/messages'] }]));
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-gemini-get', endpoints: { anthropicMessages: {} } }]));
       }
 
       throw new Error(`Unhandled fetch ${request.url}`);
@@ -135,7 +96,10 @@ test('Gemini clients are recognized through x-goog-api-client and the legacy use
 
   await withMockedFetch(
     request => {
-      if (new URL(request.url).hostname === 'api.individual.githubcopilot.com') return jsonResponse(copilotModels([]));
+      const url = new URL(request.url);
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([]));
+      }
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {

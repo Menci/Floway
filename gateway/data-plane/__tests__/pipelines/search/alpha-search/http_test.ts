@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { app as gatewayApp, buildCustomUpstreamRecord, setupAppTest, warmModelsForTest } from '../../../test-utils/app.ts';
+import { app as gatewayApp, buildMockUpstreamRecord, setupAppTest, warmModelsForTest } from '../../../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { WebSearchConfig, WebSearchBackend, WebSearchBackendRequest, WebSearchBackendResult } from '@floway-dev/gateway-web-search';
 import type { resolveConfiguredWebSearchBackend, WebSearchFetchPageRequest, WebSearchFetchPageResult } from '@floway-dev/gateway-web-search/testing';
@@ -52,15 +52,14 @@ const PASSTHROUGH_CONFIG: WebSearchConfig = {
   passthroughOpenAiSearch: { enabled: true, upstreamId: 'up_alpha', model: 'gpt-search' },
 };
 
-const searchUpstream = () => buildCustomUpstreamRecord({
+const searchUpstream = () => buildMockUpstreamRecord({
   id: 'up_alpha',
   name: 'Alpha Search',
   config: {
     baseUrl: 'https://search.example.com',
-    ingressHeadersRules: [],
     apiKey: 'search-secret',
     endpoints: { openaiResponses: {} },
-    modelsFetch: { enabled: false, authStyle: 'bearer' },
+    modelsFetch: { enabled: false },
   },
 });
 
@@ -146,7 +145,7 @@ describe('/alpha/search data plane', () => {
       let upstreamCalls = 0;
       await withMockedFetch(
         async request => {
-          expect(request.url).toBe('https://search.example.com/v1/alpha/search');
+          expect(request.url).toBe('https://search.example.com/alpha/search');
           upstreamCalls++;
           return Response.json({ encrypted_output: null, output: 'allowed' });
         },
@@ -193,7 +192,7 @@ describe('/alpha/search data plane', () => {
       let upstreamBody: Record<string, unknown> | undefined;
       await withMockedFetch(
         async request => {
-          if (request.url === 'https://search.example.com/v1/alpha/search') {
+          if (request.url === 'https://search.example.com/alpha/search') {
             upstreamBody = await request.json() as Record<string, unknown>;
             return immutableUpstreamResponse;
           }

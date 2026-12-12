@@ -1,5 +1,5 @@
 import { restoreLoweredStream } from '../../common/index.ts';
-import { openaiChatCompletionsInputError } from '../lib/encode-http.ts';
+import { openaiChatCompletionsInputError } from '../lib/errors.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { lowerOpenAIChatCompletionsCustomTools } from '@floway-dev/translate/lowering';

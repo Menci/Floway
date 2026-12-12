@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { openaiChatCompletionsRoute } from '../../../../../src/pipelines/chat/openai-chat-completions/index.ts';
-import { compileOpenAIResponsesRoute } from '../../../../../src/pipelines/chat/openai-responses/index.ts';
+import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import { invokeHttpEntry, seedUpstreamModel, withStubResponses } from '../../openai-responses/fixtures.ts';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -26,7 +25,7 @@ test('returns 400 invalid_request_error without calling downstream on unrecogniz
       downstreamCalled = true;
       return [];
     },
-  }, async () => await invokeHttpEntry(openaiChatCompletionsRoute, env, {
+  }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env, {
     path: '/v1/chat/completions',
     body: {
       model: 'chat-shimmed',
@@ -80,7 +79,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
         }],
       }];
     },
-  }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+  }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
     body: {
       model: 'chat-native-custom',
       stream: false,
@@ -132,7 +131,7 @@ test('translated Responses -> Chat Completions forwards native custom tools when
         }],
       }];
     },
-  }, async () => await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+  }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
     body: {
       model: 'chat-shimmed-custom',
       stream: false,

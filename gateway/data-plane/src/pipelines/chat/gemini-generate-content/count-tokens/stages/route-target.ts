@@ -9,7 +9,7 @@ import {
 import {
   geminiGenerateContentInputError,
   geminiGenerateContentRpcErrorPayload,
-} from '../../lib/encode-http.ts';
+} from '../../lib/errors.ts';
 import { shapeGeminiTranslatedPayload } from '../../lib/shape.ts';
 import {
   defineBranch,

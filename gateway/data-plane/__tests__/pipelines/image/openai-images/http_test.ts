@@ -1,36 +1,32 @@
 import { test } from 'vitest';
 
-import { buildCustomUpstreamRecord, copilotModels, flushAsyncWork, MOCKED_FETCH_EGRESS, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
+import { buildMockUpstreamRecord, flushAsyncWork, mockModelsResponse, requestAppWithWarmModels, setupAppTest } from '../../../test-utils/app.ts';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { jsonResponse, withMockedFetch, assertEquals, assertExists } from '@floway-dev/test-utils';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
-test('/v1/images/generations rejects model on custom upstream without /images/generations capability', async () => {
-  const { apiKey, repo } = await setupAppTest();
-  await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
+test('/v1/images/generations rejects model on upstream without /images/generations capability', async () => {
+  const { apiKey, repo } = await setupAppTest({ upstream: null });
 
-  // Chat-only custom upstream. Its /models response advertises gpt-4o
-  // (which the id heuristic leaves as the chat fallback), so the resolver
-  // returns `sawModel=true` with zero candidates after the kind filter
-  // — distinguishing wrong-kind from unknown-id at the resolver layer.
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  // Chat-only upstream: its /models response advertises gpt-4o as chat, so
+  // the resolver returns `sawModel=true` with zero candidates after the kind
+  // filter — distinguishing wrong-kind from unknown-id at the resolver layer.
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_chat_only',
     name: 'Chat Only Provider',
     sortOrder: 100,
     config: {
       baseUrl: 'https://chat.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-chat',
       endpoints: { openaiChatCompletions: {} },
+      modelsFetch: { enabled: true },
     },
   }));
 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.hostname === 'chat.example.com' && url.pathname === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'gpt-4o' }] });
+      if (url.hostname === 'chat.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-4o', kind: 'chat', endpoints: { openaiChatCompletions: {} } }]));
       }
       throw new Error(`Unhandled fetch ${request.url}`);
     },
@@ -45,18 +41,17 @@ test('/v1/images/generations rejects model on custom upstream without /images/ge
   );
 });
 
-test('/v1/images/generations forwards a JSON request through a custom upstream and records usage', async () => {
+test('/v1/images/generations forwards a JSON request through an upstream and records usage', async () => {
   const { apiKey, repo } = await setupAppTest();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_images',
-    name: 'Custom Image Provider',
+    name: 'Image Provider',
     sortOrder: 100,
     config: {
       baseUrl: 'https://images.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-images',
       endpoints: {},
+      modelsFetch: { enabled: true },
     },
   }));
 
@@ -64,17 +59,13 @@ test('/v1/images/generations forwards a JSON request through a custom upstream a
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'chat-only', endpoints: { openaiChatCompletions: {} } }]));
       }
-      if (url.hostname === 'api.individual.githubcopilot.com' && url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'copilot-chat', supported_endpoints: ['/chat/completions'] }]));
+      if (url.hostname === 'images.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'gpt-image-2', kind: 'image', endpoints: { openaiImagesGenerations: {} } }]));
       }
-      if (url.hostname === 'images.example.com' && url.pathname === '/v1/models') {
-        return jsonResponse({ data: [{ id: 'gpt-image-2' }] });
-      }
-      if (url.hostname === 'images.example.com' && url.pathname === '/v1/images/generations') {
+      if (url.hostname === 'images.example.com' && url.pathname === '/images/generations') {
         forwarded = await request.json() as Record<string, unknown>;
         return jsonResponse({ data: [{ b64_json: 'aGVsbG8=' }], usage: { input_tokens: 10, output_tokens: 50 } });
       }
@@ -99,29 +90,19 @@ test('/v1/images/generations forwards a JSON request through a custom upstream a
   assertEquals(usageRows.some(row => row.model === 'gpt-image-2' && tokenCountsFromUsage(row).input === 10 && tokenCountsFromUsage(row).output === 50), true);
 });
 
-test('/v1/images/edits forwards a multipart request through an Azure model and records usage', async () => {
+test('/v1/images/edits forwards a multipart request through a manual image model and records usage', async () => {
   const { apiKey, repo } = await setupAppTest();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, {
-    id: 'az-image',
-    kind: 'azure',
-    name: 'azure-images',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
+    id: 'up_image_edits',
+    name: 'Image Edits Provider',
     sortOrder: 1,
-    createdAt: '2026-05-25T00:00:00Z',
-    updatedAt: '2026-05-25T00:00:00Z',
-    optionOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: MOCKED_FETCH_EGRESS,
-    modelPrefix: null,
-    hue: 210,
     config: {
-      endpoint: 'https://example.openai.azure.com/openai/v1',
-      apiKey: 'azkey',
+      baseUrl: 'https://images-edits.example.com',
+      apiKey: 'sk-edits',
+      endpoints: {},
+      modelsFetch: { enabled: false },
     },
-    state: null,
-  }, {
+  }), {
     manualModels: [{
       upstreamModelId: 'gpt-image-2',
       kind: 'image',
@@ -133,14 +114,10 @@ test('/v1/images/edits forwards a multipart request through an Azure model and r
   await withMockedFetch(
     async request => {
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
+      if (url.hostname === 'mock-upstream.example.com' && url.pathname === '/models') {
+        return jsonResponse(mockModelsResponse([{ id: 'chat-only', endpoints: { openaiChatCompletions: {} } }]));
       }
-      if (url.hostname === 'api.individual.githubcopilot.com' && url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'copilot-chat', supported_endpoints: ['/chat/completions'] }]));
-      }
-      if (url.hostname === 'example.openai.azure.com') {
+      if (url.hostname === 'images-edits.example.com' && url.pathname === '/images/edits') {
         observedForm = await request.formData();
         return jsonResponse({ data: [{ b64_json: 'aGk=' }], usage: { input_tokens: 7, output_tokens: 11 } });
       }

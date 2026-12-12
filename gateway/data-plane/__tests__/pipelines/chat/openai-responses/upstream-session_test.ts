@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { invokeHttpEntry, seedUpstreamModel } from './fixtures.ts';
-import { openaiChatCompletionsRoute } from '../../../../src/pipelines/chat/openai-chat-completions/index.ts';
-import { compileOpenAIResponsesRoute } from '../../../../src/pipelines/chat/openai-responses/index.ts';
+import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -92,13 +91,13 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         ...(prev !== undefined ? { previousResponseId: prev } : {}),
       });
     }, async () => {
-      const s1 = await invokeHttpEntry(compileOpenAIResponsesRoute(), envA, {
+      const s1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envA, {
         body: { model: 'gpt-test', stream: false, input: 'Shared prompt' },
       });
       expect(s1.response.status, s1.bodyText).toBe(200);
       expect(wireBodies[0]!.previous_response_id).toBeUndefined();
 
-      const s2 = await invokeHttpEntry(compileOpenAIResponsesRoute(), envA, {
+      const s2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envA, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -114,7 +113,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies[1]!.previous_response_id).toBe('resp_up_1');
       expect((JSON.parse(s2.bodyText) as { previous_response_id: string | null }).previous_response_id).toBeNull();
 
-      const keyBTurn = await invokeHttpEntry(compileOpenAIResponsesRoute(), envB, {
+      const keyBTurn = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envB, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -128,11 +127,11 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(keyBTurn.response.status, keyBTurn.bodyText).toBe(200);
       expect(wireBodies[2]!.previous_response_id).toBeUndefined();
 
-      const g1 = await invokeHttpEntry(compileOpenAIResponsesRoute(), envA, {
+      const g1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envA, {
         body: { model: 'gpt-test', stream: false, store: true, input: 'Stateful 1' },
       });
       const g1Id = (JSON.parse(g1.bodyText) as { id: string }).id;
-      const g2 = await invokeHttpEntry(compileOpenAIResponsesRoute(), envA, {
+      const g2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envA, {
         body: { model: 'gpt-test', stream: false, store: true, previous_response_id: g1Id, input: 'Stateful 2' },
       });
       expect(g2.response.status, g2.bodyText).toBe(200);
@@ -168,12 +167,12 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         output: [textMessage(`msg_${n}`, `Wire reply ${n}`)],
       });
     }, async () => {
-      const t1 = await invokeHttpEntry(compileOpenAIResponsesRoute(), makeEnv(), {
+      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
         body: { model: 'gpt-test', stream: false, input: 'Wire Q1' },
       });
       expect(t1.response.status, t1.bodyText).toBe(200);
 
-      const t2 = await invokeHttpEntry(compileOpenAIResponsesRoute(), makeEnv(), {
+      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -188,7 +187,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies[1]!.previous_response_id).toBe('resp_wire_1');
 
       const envTurn3 = makeEnv();
-      const t3 = await invokeHttpEntry(compileOpenAIResponsesRoute(), envTurn3, {
+      const t3 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, envTurn3, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -215,7 +214,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(dumped.capture?.exchanges?.[0]?.response?.status).toBe(400);
       expect(dumped.capture?.exchanges?.[1]?.response?.status).toBe(200);
 
-      const branchAfterCascade = await invokeHttpEntry(compileOpenAIResponsesRoute(), makeEnv(), {
+      const branchAfterCascade = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -266,14 +265,14 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
         output: [textMessage(`msg_up_${n}`, `Turn reply ${n}`)],
       });
     }, async () => {
-      const t1 = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+      const t1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: { model: 'gpt-test', stream: false, store: true, input: 'Long history' },
       });
       expect(t1.response.status, t1.bodyText).toBe(200);
       const t1Body = JSON.parse(t1.bodyText) as { id: string; output: OpenAIResponsesOutputItemEx[] };
       expect(t1Body.output[0]!.type).toBe('compaction');
 
-      const t2 = await invokeHttpEntry(compileOpenAIResponsesRoute(), env, {
+      const t2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
         body: {
           model: 'gpt-test',
           stream: false,
@@ -286,7 +285,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(wireBodies[1]!.previous_response_id).toBe('resp_compact_1');
       expect(wireBodies[1]!.input).toEqual([{ type: 'message', role: 'user', content: 'After compaction' }]);
 
-      const chat1 = await invokeHttpEntry(openaiChatCompletionsRoute, env, {
+      const chat1 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env, {
         path: '/v1/chat/completions',
         body: {
           model: 'gpt-test',
@@ -297,7 +296,7 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
       expect(chat1.response.status, chat1.bodyText).toBe(200);
       expect(wireBodies[2]!.previous_response_id).toBeUndefined();
 
-      const chat2 = await invokeHttpEntry(openaiChatCompletionsRoute, env, {
+      const chat2 = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env, {
         path: '/v1/chat/completions',
         body: {
           model: 'gpt-test',

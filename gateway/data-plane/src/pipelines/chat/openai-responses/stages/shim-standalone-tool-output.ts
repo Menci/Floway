@@ -1,4 +1,4 @@
-import { openaiResponsesInputError } from '../lib/encode-http.ts';
+import { openaiResponsesInputError } from '../lib/errors.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesStandaloneToolOutputs } from '@floway-dev/translate/lowering';

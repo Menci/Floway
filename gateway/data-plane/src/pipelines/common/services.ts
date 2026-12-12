@@ -13,7 +13,7 @@ import {
 import type { AuthFailure, GatewayRuntimeBindings } from '@floway-dev/gateway-runtime';
 import { createLocalWebSearchService, type LocalWebSearchService } from '@floway-dev/gateway-web-search';
 import type { Fetcher } from '@floway-dev/http';
-import type { ExternalResourceFetcher } from '@floway-dev/platform';
+import type { ExternalResourceFetcher, ImageProcessor } from '@floway-dev/platform';
 import type {
   HttpCapture,
   UpstreamHttpService,
@@ -46,6 +46,7 @@ export interface GatewayServices extends UpstreamServices {
   readonly startedAt: number;
   readonly runtimeLocation: string;
   readonly gatewayRepo: Repo;
+  readonly imageProcessor: ImageProcessor;
   readonly dump: DumpAccumulator | null;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;

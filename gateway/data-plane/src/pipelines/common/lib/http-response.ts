@@ -1,7 +1,4 @@
-import {
-  filterResponseHeaders,
-  type RenderedHttpError,
-} from './errors.ts';
+import { filterResponseHeaders } from './errors.ts';
 import type {
   InboundHttpResponse,
   InboundHttpResponseValue,
@@ -60,28 +57,22 @@ export const inboundHttpResponseValue = (
     ? carryResources({ head, body }, body.stream)
     : { head, body };
 
-export const jsonRenderedHttpError = (
-  status: number,
-  value: unknown,
-  headers: HttpHeaders = [],
-): RenderedHttpError => ({
-  head: {
-    status,
-    headers: setHeader(
-      filterResponseHeaders(headers, { stripContentType: true }),
-      'content-type',
-      'application/json',
-    ),
-  },
-  body: { kind: 'json', value },
-});
-
 export const jsonErrorHttpResponse = (
   status: number,
   body: unknown,
   headers: HttpHeaders = [],
 ): InboundHttpResponse => ({
-  'inbound.http.response': jsonRenderedHttpError(status, body, headers),
+  'inbound.http.response': {
+    head: {
+      status,
+      headers: setHeader(
+        filterResponseHeaders(headers, { stripContentType: true }),
+        'content-type',
+        'application/json',
+      ),
+    },
+    body: { kind: 'json', value: body },
+  },
 });
 
 export const sseResponseHeaders = (head: Pick<HttpResponseHead, 'headers'>): HttpHeaders => setHeader(

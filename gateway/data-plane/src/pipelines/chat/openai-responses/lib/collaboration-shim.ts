@@ -1,4 +1,4 @@
-import { openaiResponsesInputError } from './encode-http.ts';
+import { openaiResponsesInputError } from './errors.ts';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,

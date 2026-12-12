@@ -1,4 +1,4 @@
-import { anthropicMessagesErrorBody } from './encode-http.ts';
+import { anthropicMessagesErrorBody } from './errors.ts';
 import {
   deleteHeader,
   getHeaders,

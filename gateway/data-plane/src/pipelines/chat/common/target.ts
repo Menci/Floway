@@ -26,8 +26,8 @@ export interface UpstreamTranslationMeta {
   };
 }
 
-// Protocol-private streaming toggle shared by dual-mode chat pipelines so
-// `stream` stays out of global `GatewayRequest`.
+// Protocol-private streaming toggle consumed by `createCollectStreamStage`
+// in chat pipelines so `stream` stays out of global `GatewayRequest`.
 export const chatStreamSpace = defineSpace<{ stream: boolean }, Record<never, never>>();
 
 // Chat-private response metadata emitted by cross-protocol translation routes

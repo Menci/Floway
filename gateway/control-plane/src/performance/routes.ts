@@ -1,4 +1,3 @@
-import { type CtxWithQuery } from '../middleware/zod-validator.ts';
 import type { performanceQuery } from '../schemas.ts';
 import { loadTelemetryOverviewIdentity, planTelemetrySlices, readTelemetryOverviewWindow, shiftTelemetryHour, telemetryIdentityError, telemetryIdentityMetadata, telemetryOverviewVisibility, telemetryUpstreamMetadata, type TelemetryOverviewIdentity, type TelemetryOverviewWindow } from '../shared/telemetry-overview.ts';
 import type {
@@ -9,6 +8,7 @@ import type {
 } from '@floway-dev/gateway-contracts';
 import { getRepo, overviewBucketKey } from '@floway-dev/gateway-repo';
 import type { PerformanceSliceQuery } from '@floway-dev/gateway-repo';
+import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
 import { createTelemetryBucket, parseTelemetryHour, percentileFromBuckets, telemetryBucketHours } from '@floway-dev/protocols/common';
 
 type Ctx = CtxWithQuery<typeof performanceQuery>;

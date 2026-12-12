@@ -1,7 +1,4 @@
-import { claudeCodeUpstreamRegistration } from './registration.ts';
-import { upstreamRegistry } from '@floway-dev/upstream';
-
-upstreamRegistry.register(claudeCodeUpstreamRegistration);
+export { claudeCodeUpstreamRegistration } from './registration.ts';
 
 export { ensureClaudeCodeAccessToken } from './access-token.ts';
 export {
