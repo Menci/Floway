@@ -566,7 +566,7 @@ describe('createDecodeProtocolResponseStage', () => {
       stages: [
         createPrepareStage('geminiGenerateContent'),
         createDecodeProtocolResponseStage('geminiGenerateContent', {
-          async *stream(frames) {
+          stream: () => async function* (frames) {
             for await (const frame of frames) {
               if (!frame.ok) return;
               yield ok({

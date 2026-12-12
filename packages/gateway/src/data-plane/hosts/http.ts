@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 
+import { parseMultipartZeroCopy } from './multipart.ts';
 import { DumpAccumulator } from '../../dump/accumulator.ts';
 import {
   apiKeyFromContext,
@@ -42,6 +43,7 @@ import { UpstreamContractError } from '@floway-dev/upstream';
 const textEncoder = new TextEncoder();
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const forgivingUtf8Decoder = new TextDecoder();
+const EMPTY_BYTES = new Uint8Array(0);
 
 // Inbound body bytes read once at the HTTP host boundary so both payload
 // parsing and dump archival observe the exact same buffer. `streamError`
@@ -69,21 +71,26 @@ export const parseHttpRequestBody = async (
   if (bytes === null || bytes.byteLength === 0) return { kind: 'none' };
 
   if (contentType !== undefined && contentType !== null && isMultipartFormDataMediaType(contentType)) {
-    try {
-      const form = await new Response(toOwnedBytes(bytes), {
-        headers: { 'content-type': contentType },
-      }).formData();
-      const parts: HttpMultipartPart[] = [];
-      for (const [name, value] of form.entries()) {
-        parts.push({
-          name,
-          value: value instanceof File ? await fileToUploadedFile(value) : value,
-        });
+    const fast = parseMultipartZeroCopy(bytes, contentType);
+    if (fast.kind === 'ok') return { kind: 'multipart', parts: fast.parts };
+    if (fast.kind === 'fallback') {
+      try {
+        const form = await new Response(toOwnedBytes(bytes), {
+          headers: { 'content-type': contentType },
+        }).formData();
+        const parts: HttpMultipartPart[] = [];
+        for (const [name, value] of form.entries()) {
+          parts.push({
+            name,
+            value: value instanceof File ? await fileToUploadedFile(value) : value,
+          });
+        }
+        return { kind: 'multipart', parts };
+      } catch {
+        return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
       }
-      return { kind: 'multipart', parts };
-    } catch {
-      return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
     }
+    return { kind: 'text', text: forgivingUtf8Decoder.decode(bytes) };
   }
 
   let text: string;
@@ -157,6 +164,29 @@ const submitDumpWrite = (
   waitUntil(tracked);
 };
 
+const launchInboundHttpCall = async (
+  host: ReturnType<typeof createHostScope>,
+  entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
+  c: AuthedContext,
+  requestBody: { bytes: Uint8Array; readonly streamError: string | null },
+  services: GatewayServices,
+): Promise<{ readonly call: Promise<InboundHttpResponse> }> => {
+  // Inbound body bytes and parsed payloads must be constructed and released
+  // inside this inner frame so `servePipelineHttp` retains only the `call`
+  // handle across `await call`, keeping request buffers eligible for GC.
+  const rawBytes: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
+  requestBody.bytes = EMPTY_BYTES;
+  const parsedBody = await parseHttpRequestBody(rawBytes, c.req.raw.headers.get('content-type'));
+  return {
+    call: host.run(entry, {
+      'inbound.http.url': c.req.url,
+      'inbound.http.method': c.req.method,
+      'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
+      'inbound.http.body': parsedBody,
+    }, services),
+  };
+};
+
 export const servePipelineHttp = async (
   c: AuthedContext,
   options: {
@@ -212,19 +242,7 @@ export const servePipelineHttp = async (
     waitUntil,
   });
 
-  const rawBytes: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
-  // Release local reference after handing bytes into dump preparation and body parsing.
-  requestBody.bytes = new Uint8Array(0);
-  const parsedBody = await parseHttpRequestBody(rawBytes, c.req.raw.headers.get('content-type'));
-
-  const initialRequest: InboundHttpRequest = {
-    'inbound.http.url': c.req.url,
-    'inbound.http.method': c.req.method,
-    'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
-    'inbound.http.body': parsedBody,
-  };
-
-  const call = host.run(options.entry, initialRequest, services);
+  const { call } = await launchInboundHttpCall(host, options.entry, c, requestBody, services);
 
   let res: InboundHttpResponse;
   try {

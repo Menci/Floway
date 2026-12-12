@@ -123,9 +123,12 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
           };
         }
 
+        // Prepare the stream decoder eagerly before creating the stream so the
+        // streaming closure captures only scalar decoder options and releases `req`.
+        const decodeFrames = streamDecoder({ req, head });
         const stream = transformStream(scope, body.stream, (reader, producer) => (async function* () {
           try {
-            for await (const item of streamDecoder(reader, { req, head, signal: producer.signal })) {
+            for await (const item of decodeFrames(reader, producer.signal)) {
               yield item;
               if (!item.ok) return;
             }

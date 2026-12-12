@@ -26,6 +26,7 @@ import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
 } from '../../dispatch.ts';
+import { extractResponseResourceRequestDefaults } from '../../lib/response-resource.ts';
 import type { OpenAIResponsesWebSocketSession } from '../../lib/session-store.ts';
 import {
   createOpenAIResponsesTurnCommitter,
@@ -139,7 +140,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const { store, hydratedPayload } = resolvedSession.session;
     const committer = createOpenAIResponsesTurnCommitter(store, turn.responseId);
     const resourceSources = {
-      request: payload,
+      request: extractResponseResourceRequestDefaults(payload),
       createdAt,
       stored: store.writesState,
     };
@@ -199,8 +200,6 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
       committer,
       resourceSources,
       requestedModelId,
-      payload,
-      createdAt,
       eventId,
       dump,
       cancelTurnCall,

@@ -49,6 +49,8 @@ const streamHandles = new WeakSet<object>();
 export const isStream = (value: unknown): value is Stream<unknown, unknown> =>
   isResource(value) && streamHandles.has(value);
 
+const noop = (): void => {};
+
 const buildStream = <
   Item extends Result<any, any>,
   TScope extends Scope,
@@ -66,7 +68,8 @@ const buildStream = <
     setup: ({ scope: childScope, control, assertValue }) => {
       let iterator: AsyncIterator<Item> | null = null;
       let pullRequested = false;
-      let queue: Promise<void> = Promise.resolve();
+      let inFlight: Promise<unknown> | null = null;
+      let queue: Promise<void> | null = null;
       let terminalErrSeen = false;
       let done = false;
       let panicked = false;
@@ -80,38 +83,53 @@ const buildStream = <
       };
 
       const pullOnce = async (isDrain: boolean): Promise<IteratorResult<Result<T, E>, undefined>> => {
-        if (panicked) {
-          if (isDrain) return { done: true, value: undefined };
-          throw new Error('Stream has already panicked', { cause: panicError });
-        }
-        if (done) return { done: true, value: undefined };
-
         try {
-          const step = await ensureIterator().next();
-          if (step.done) {
+          if (panicked) {
+            if (isDrain) return { done: true, value: undefined };
+            throw new Error('Stream has already panicked', { cause: panicError });
+          }
+          if (done) return { done: true, value: undefined };
+
+          try {
+            const step = await ensureIterator().next();
+            if (step.done) {
+              done = true;
+              control.finish();
+              return { done: true, value: undefined };
+            }
+            if (terminalErrSeen) {
+              throw new Error('Stream yielded a value after terminal Err');
+            }
+            if (!isResult(step.value)) {
+              throw new Error('Stream must yield Result values created with ok() or err()');
+            }
+            if (!step.value.ok) {
+              terminalErrSeen = true;
+              control.settle();
+            }
+            if (assertValue !== null && !isDrain) assertValue(step.value);
+            return step as IteratorResult<Result<T, E>, undefined>;
+          } catch (error) {
+            panicked = true;
+            panicError = error;
             done = true;
-            control.finish();
-            return { done: true, value: undefined };
+            control.fail();
+            throw error;
           }
-          if (terminalErrSeen) {
-            throw new Error('Stream yielded a value after terminal Err');
-          }
-          if (!isResult(step.value)) {
-            throw new Error('Stream must yield Result values created with ok() or err()');
-          }
-          if (!step.value.ok) {
-            terminalErrSeen = true;
-            control.settle();
-          }
-          if (assertValue !== null && !isDrain) assertValue(step.value);
-          return { done: false, value: step.value as Result<T, E> };
-        } catch (error) {
-          panicked = true;
-          panicError = error;
-          done = true;
-          control.fail();
-          throw error;
+        } finally {
+          inFlight = null;
         }
+      };
+
+      const enqueuePull = (): Promise<IteratorResult<Result<T, E>, undefined>> => {
+        const base = queue ?? inFlight!.then(noop, noop);
+        const stepPromise = base.then(() => pullOnce(false));
+        const nextQueue = stepPromise.then(noop, noop);
+        queue = nextQueue;
+        void nextQueue.then(() => {
+          if (queue === nextQueue) queue = null;
+        });
+        return stepPromise;
       };
 
       return {
@@ -122,9 +140,12 @@ const buildStream = <
                 return Promise.reject(new Error('Cannot read from StreamReader: custody has ended'));
               }
               pullRequested = true;
-              const stepPromise = queue.then(() => pullOnce(false));
-              queue = stepPromise.then(() => {}, () => {});
-              return stepPromise;
+              if (inFlight === null && queue === null) {
+                const stepPromise = pullOnce(false);
+                if (!done && !panicked) inFlight = stepPromise;
+                return stepPromise;
+              }
+              return enqueuePull();
             },
             return: () => Promise.resolve({ done: true as const, value: undefined }),
             discard: softDiscard,
@@ -153,7 +174,7 @@ const buildStream = <
                       throw error;
                     },
                   );
-                  queue = settled.then(() => {}, () => {});
+                  queue = settled.then(noop, noop);
                   return settled;
                 }
               } catch (error) {
@@ -168,13 +189,18 @@ const buildStream = <
           }
           // Drain through the single normal exit path; active leaf I/O is
           // interrupted by `scope.signal` when the owning call is cancelled.
-          const drain = queue.then(async () => {
+          const drainLoop = async (): Promise<void> => {
             while (!done) {
               const step = await pullOnce(true);
               if (step.done) break;
             }
-          });
-          queue = drain.then(() => {}, () => {});
+          };
+          const drain = queue !== null
+            ? queue.then(drainLoop)
+            : inFlight !== null
+              ? inFlight.then(noop, noop).then(drainLoop)
+              : drainLoop();
+          queue = drain.then(noop, noop);
           return drain;
         },
       };
@@ -185,6 +211,10 @@ const buildStream = <
   return resource as Stream<T, E>;
 };
 
+// `factory` stays alive for the entire stream lifetime. Callers must extract
+// only the scalar values required during streaming before invoking
+// `createStream` so request payloads become eligible for GC as soon as the
+// owning stage returns.
 export const createStream = <
   Item extends Result<any, any> = never,
   TScope extends Scope = Scope,
@@ -195,6 +225,10 @@ export const createStream = <
 ): Stream<ResultOk<Item>, ResultErr<Item>> =>
   buildStream(scope, null, factory, options?.onDisposeUnopened);
 
+// `factory` stays alive for the entire stream lifetime. Callers must extract
+// only the scalar values required during streaming before invoking
+// `transformStream` so request payloads become eligible for GC as soon as the
+// owning stage returns.
 export const transformStream = <
   TIn,
   EIn,

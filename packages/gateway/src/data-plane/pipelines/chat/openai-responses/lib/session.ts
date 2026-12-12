@@ -4,6 +4,7 @@ import {
 } from './items.ts';
 import {
   completeOpenAIResponsesEventResource,
+  extractResponseResourceRequestDefaults,
   type ResponseResourceSources,
 } from './response-resource.ts';
 import {
@@ -217,6 +218,18 @@ export const createOpenAIResponsesTurnCommitter = (
 
 export type OpenAIResponsesTurnCommitter = ReturnType<typeof createOpenAIResponsesTurnCommitter>;
 
+export const isOpenAIResponsesSessionLifecycleEvent = (
+  type: OpenAIResponsesStreamEventEx['type'],
+): boolean =>
+  type === 'response.queued'
+  || type === 'response.created'
+  || type === 'response.in_progress'
+  || type === 'response.output_item.added'
+  || type === 'response.output_item.done'
+  || type === 'response.completed'
+  || type === 'response.incomplete'
+  || type === 'response.failed';
+
 // Single shared stream-event persistence and resource-completion transition
 // used by both HTTP (`wrapOpenAIResponsesSessionOutputStream`) and WebSocket
 // (`deliverWebSocketTurnStream`).
@@ -289,8 +302,10 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
   const { store, responseId, originalRequest, createdAt } = options;
+  // Extract only scalar/config request defaults before creating the stream so
+  // `originalRequest.input` becomes eligible for GC as soon as the stage returns.
   const resourceSources: ResponseResourceSources = {
-    request: originalRequest,
+    request: extractResponseResourceRequestDefaults(originalRequest),
     createdAt,
     stored: store.writesState,
   };
@@ -307,6 +322,11 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
             return;
           }
           if (sawTerminal) continue;
+
+          if (!isOpenAIResponsesSessionLifecycleEvent(item.value.type)) {
+            yield item;
+            continue;
+          }
 
           const applied = await applyOpenAIResponsesSessionEvent(item.value, {
             committer,

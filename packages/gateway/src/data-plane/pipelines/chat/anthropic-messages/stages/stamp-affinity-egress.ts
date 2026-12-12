@@ -168,12 +168,12 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
             if (signature !== null) yield ok(signature);
             openBlocks.delete(event.index);
           }
-          yield ok({ ...event, index: event.index + indexOffset });
+          yield indexOffset === 0 ? item : ok({ ...event, index: event.index + indexOffset });
           continue;
         }
 
         if (event.type === 'content_block_delta') {
-          yield ok({ ...event, index: event.index + indexOffset });
+          yield indexOffset === 0 ? item : ok({ ...event, index: event.index + indexOffset });
           continue;
         }
 

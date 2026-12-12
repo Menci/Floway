@@ -8,9 +8,9 @@ import {
 } from './protocol.ts';
 import type { DumpAccumulator } from '../../../../../../dump/accumulator.ts';
 import {
+  createStreamKeepAliveWaiter,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
-  waitForStreamStepOrKeepAlive,
   wsTextMessage,
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
@@ -20,6 +20,7 @@ import {
 } from '../../lib/response-resource.ts';
 import {
   applyOpenAIResponsesSessionEvent,
+  isOpenAIResponsesSessionLifecycleEvent,
   type OpenAIResponsesTurnCommitter,
 } from '../../lib/session.ts';
 import type { Result, StreamReader } from '@floway-dev/pipeline';
@@ -27,7 +28,6 @@ import { eventFrame } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
-  type CanonicalOpenAIResponsesPayload,
   type ClientOpenAIResponsesStreamEvent,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
@@ -81,8 +81,6 @@ export const deliverWebSocketTurnStream = async (options: {
   readonly committer: OpenAIResponsesTurnCommitter;
   readonly resourceSources: ResponseResourceSources;
   readonly requestedModelId: string;
-  readonly payload: CanonicalOpenAIResponsesPayload;
-  readonly createdAt: number;
   readonly eventId: string | undefined;
   readonly dump: DumpAccumulator | null;
   readonly cancelTurnCall: () => void;
@@ -97,8 +95,6 @@ export const deliverWebSocketTurnStream = async (options: {
     committer,
     resourceSources,
     requestedModelId,
-    payload,
-    createdAt,
     eventId,
     dump,
     cancelTurnCall,
@@ -107,6 +103,7 @@ export const deliverWebSocketTurnStream = async (options: {
     evictPreviousSnapshot,
   } = options;
   const connectionSignal = ctx.scope.signal;
+  const keepAlive = createStreamKeepAliveWaiter<OpenAIResponsesStreamEventEx, OperationStreamError>(connectionSignal);
 
   let pendingNext: Promise<IteratorResult<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>> | null = null;
   let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
@@ -157,7 +154,7 @@ export const deliverWebSocketTurnStream = async (options: {
       pendingNext ??= reader.next();
       let raced;
       try {
-        raced = await waitForStreamStepOrKeepAlive(pendingNext, connectionSignal);
+        raced = await keepAlive.wait(pendingNext);
       } catch (nextError) {
         pendingNext = null;
         if (turn.interrupted) break;
@@ -199,11 +196,13 @@ export const deliverWebSocketTurnStream = async (options: {
       if (turn.interrupted) break;
       if (terminalEvent !== undefined) continue;
 
-      const { event } = await applyOpenAIResponsesSessionEvent(item.value, {
-        committer,
-        responseId: turn.responseId,
-        resourceSources,
-      });
+      const event = isOpenAIResponsesSessionLifecycleEvent(item.value.type)
+        ? (await applyOpenAIResponsesSessionEvent(item.value, {
+            committer,
+            responseId: turn.responseId,
+            resourceSources,
+          })).event
+        : item.value as ClientOpenAIResponsesStreamEvent;
 
       dump?.frame(eventFrame(event));
 
@@ -274,8 +273,7 @@ export const deliverWebSocketTurnStream = async (options: {
           incomplete_details: { reason: 'interrupted' },
         },
         {
-          request: payload,
-          createdAt,
+          ...resourceSources,
           stored: true,
         },
         true,
@@ -316,6 +314,7 @@ export const deliverWebSocketTurnStream = async (options: {
     failTurn(500, serverErrorEnvelope(error));
     dump?.failed(error);
   } finally {
+    keepAlive.dispose();
     clearInterruptWarning();
     turn.requestInterrupt = undefined;
     turn.cancelUpstream = undefined;

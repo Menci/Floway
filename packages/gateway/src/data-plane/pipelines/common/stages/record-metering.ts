@@ -4,6 +4,7 @@ import {
   recordScalarMetering,
   telemetryIdentity,
   wrapMeteredStream,
+  type MeteringStreamUsageContext,
   type MeteringUsageContext,
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
@@ -108,15 +109,16 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
       }
 
       const { head, body } = response.value;
-      const context: MeteringUsageContext<Op> = {
-        upstream: req.upstream,
-        model: req.model,
-        identity: telemetryIdentity(req.upstream, req.model),
-        payload: req.payload,
-        head,
-      };
+      const identity = telemetryIdentity(req.upstream, req.model);
 
       if (!isStream(body)) {
+        const context: MeteringUsageContext<Op> = {
+          upstream: req.upstream,
+          model: req.model,
+          identity,
+          payload: req.payload,
+          head,
+        };
         // Runs synchronously so fail-loud validation errors (such as
         // `foldsExclusiveCacheTokens` RangeError) propagate as stage panics.
         const extractFromResult = usageOptions?.extractFromResult as
@@ -134,6 +136,14 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         return rest;
       }
 
+      // Pass only non-payload metadata into the stream accumulator so `req.payload`
+      // becomes eligible for GC as soon as this stage returns.
+      const streamContext: MeteringStreamUsageContext = {
+        upstream: req.upstream,
+        model: req.model,
+        identity,
+        head,
+      };
       const stream = body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
       const isFirstOutputToken = options.isFirstOutputToken as
         | ((event: ProtocolStreamEvent<Op>) => boolean)
@@ -142,9 +152,9 @@ export const createRecordMeteringStage = <Op extends ProtocolOp>(
         | ((event: ProtocolStreamEvent<Op>) => boolean)
         | undefined;
       const createAccumulator = usageOptions?.createStreamAccumulator as
-        | ((ctx: MeteringUsageContext<Op>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>)
+        | ((ctx: MeteringStreamUsageContext) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>)
         | undefined;
-      const accumulator = createAccumulator !== undefined ? createAccumulator(context) : null;
+      const accumulator = createAccumulator !== undefined ? createAccumulator(streamContext) : null;
 
       const wrappedStream = wrapMeteredStream(scope, stream, {
         telemetry,

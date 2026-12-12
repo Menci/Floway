@@ -38,7 +38,7 @@ export type CarriedResources =
   | undefined;
 
 export interface ResourceOwner {
-  readonly ownedResources: Set<ResourceInternal>;
+  ownedResources: Set<ResourceInternal> | null;
   readonly submitDispose: (promise: Promise<unknown>) => void;
   readonly assertValue: ((value: unknown) => void) | null;
 }
@@ -117,7 +117,7 @@ export const carryResources = <T extends object>(
 const releaseCustody = (internal: ResourceInternal): void => {
   if (internal.state === 'discarded') return;
   internal.state = 'released';
-  internal.owner?.ownedResources.delete(internal);
+  internal.owner?.ownedResources?.delete(internal);
   internal.owner = null;
 };
 
@@ -203,7 +203,7 @@ export const createResource = <T, ChildScope>(
     disposeRequested: false,
   };
   resourceInternals.set(handle, internal);
-  owner.ownedResources.add(internal);
+  (owner.ownedResources ??= new Set()).add(internal);
   return handle;
 };
 
@@ -223,12 +223,12 @@ export const discardResource = (owner: ResourceOwner, internal: ResourceInternal
   } else {
     if (internal.owner !== owner) return;
     if (internal.state === 'released' || internal.state === 'discarded') {
-      owner.ownedResources.delete(internal);
+      owner.ownedResources?.delete(internal);
       internal.owner = null;
       return;
     }
   }
-  owner.ownedResources.delete(internal);
+  owner.ownedResources?.delete(internal);
   internal.owner = null;
   internal.state = 'discarded';
   startDispose(internal);
@@ -261,7 +261,7 @@ export const transferResourceOwnership = (
   if (internal.state !== 'unopened') {
     throw new Error(`Cannot transfer Resource in "${internal.state}" state: only unopened resources may transfer`);
   }
-  fromOwner.ownedResources.delete(internal);
+  fromOwner.ownedResources?.delete(internal);
   internal.owner = toOwner;
-  toOwner.ownedResources.add(internal);
+  (toOwner.ownedResources ??= new Set()).add(internal);
 };

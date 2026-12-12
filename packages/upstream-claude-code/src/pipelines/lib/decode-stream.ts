@@ -31,55 +31,59 @@ const formatStreamError = (error: OperationStreamError): string => {
 // Wraps the shared Anthropic Messages SSE decoder to emit a bounded rolling
 // 3-frame diagnostic warning when a Claude Code stream exits without a clean
 // terminal event (`message_stop` or `error`) and was not caller-aborted.
-export const decodeClaudeCodeAnthropicMessagesStream: DecodeProtocolStreamFn<'anthropicMessages'> = async function* (
-  frames,
-  { req, head, signal },
-) {
-  let rawSseFrameCount = 0;
-  const rawSseFrames: StreamDiagnosticFrame[] = [];
-  const observeRawSseFrame = (frame: SseFrame): void => {
-    rawSseFrameCount += 1;
-    rawSseFrames.push({
-      event: frame.event ?? null,
-      data: frame.data.length > STREAM_DIAGNOSTIC_FRAME_DATA_CHARS
-        ? `${frame.data.slice(0, STREAM_DIAGNOSTIC_FRAME_DATA_CHARS - 3)}...`
-        : frame.data,
-    });
-    if (rawSseFrames.length > STREAM_DIAGNOSTIC_FRAME_LIMIT) rawSseFrames.shift();
-  };
+export const decodeClaudeCodeAnthropicMessagesStream: DecodeProtocolStreamFn<'anthropicMessages'> = ({
+  req,
+  head,
+}) => {
+  const modelId = req.model.upstreamModelId;
+  const requestId = getHeader(head.headers, 'request-id') ?? null;
+  const cfRay = getHeader(head.headers, 'cf-ray') ?? null;
+  const traceResponse = getHeader(head.headers, 'traceresponse') ?? null;
 
-  let terminalEvent: 'message_stop' | 'error' | null = null;
-  let streamError: string | null = null;
-
-  const headerOrNull = (name: string): string | null =>
-    getHeader(head.headers, name) ?? null;
-
-  try {
-    for await (const item of decodeAnthropicMessagesStream(frames, { signal, onSseFrame: observeRawSseFrame })) {
-      if (!item.ok) {
-        streamError = formatStreamError(item.error);
-        yield item;
-        return;
-      }
-      if (item.value.type === 'message_stop') terminalEvent = 'message_stop';
-      else if (item.value.type === 'error') terminalEvent = 'error';
-      yield item;
-    }
-  } catch (error) {
-    streamError = oneLineError(error);
-    throw error;
-  } finally {
-    if (!signal.aborted && (terminalEvent === null || streamError !== null)) {
-      logWarn('claude_code_messages_stream_incomplete', {
-        model: req.model.upstreamModelId,
-        request_id: headerOrNull('request-id'),
-        cf_ray: headerOrNull('cf-ray'),
-        trace_response: headerOrNull('traceresponse'),
-        raw_sse_frames: rawSseFrameCount,
-        terminal_event: terminalEvent,
-        error: streamError,
-        last_sse_frames: JSON.stringify(rawSseFrames),
+  return async function* (frames, signal) {
+    let rawSseFrameCount = 0;
+    const rawSseFrames: StreamDiagnosticFrame[] = [];
+    const observeRawSseFrame = (frame: SseFrame): void => {
+      rawSseFrameCount += 1;
+      rawSseFrames.push({
+        event: frame.event ?? null,
+        data: frame.data.length > STREAM_DIAGNOSTIC_FRAME_DATA_CHARS
+          ? `${frame.data.slice(0, STREAM_DIAGNOSTIC_FRAME_DATA_CHARS - 3)}...`
+          : frame.data,
       });
+      if (rawSseFrames.length > STREAM_DIAGNOSTIC_FRAME_LIMIT) rawSseFrames.shift();
+    };
+
+    let terminalEvent: 'message_stop' | 'error' | null = null;
+    let streamError: string | null = null;
+
+    try {
+      for await (const item of decodeAnthropicMessagesStream(frames, { signal, onSseFrame: observeRawSseFrame })) {
+        if (!item.ok) {
+          streamError = formatStreamError(item.error);
+          yield item;
+          return;
+        }
+        if (item.value.type === 'message_stop') terminalEvent = 'message_stop';
+        else if (item.value.type === 'error') terminalEvent = 'error';
+        yield item;
+      }
+    } catch (error) {
+      streamError = oneLineError(error);
+      throw error;
+    } finally {
+      if (!signal.aborted && (terminalEvent === null || streamError !== null)) {
+        logWarn('claude_code_messages_stream_incomplete', {
+          model: modelId,
+          request_id: requestId,
+          cf_ray: cfRay,
+          trace_response: traceResponse,
+          raw_sse_frames: rawSseFrameCount,
+          terminal_event: terminalEvent,
+          error: streamError,
+          last_sse_frames: JSON.stringify(rawSseFrames),
+        });
+      }
     }
-  }
+  };
 };

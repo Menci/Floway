@@ -554,6 +554,40 @@ describe('parseHttpRequestBody', () => {
         },
       ],
     });
+    if (parsed.kind !== 'multipart') throw new Error('expected multipart');
+    const filePart = parsed.parts[3]!.value;
+    if (typeof filePart === 'string') throw new Error('expected uploaded file');
+    // Uploaded file bytes share the inbound ArrayBuffer zero-copy via subarray.
+    expect(filePart.bytes.buffer).toBe(bytes.buffer);
+
+    // Quoted boundary, binary CRLF payload, empty field, and omitted part Content-Type.
+    const rawMultipart = textEncoder.encode(
+      '--B1\r\n'
+      + 'Content-Disposition: form-data; name="empty"\r\n\r\n'
+      + '\r\n--B1\r\n'
+      + 'Content-Disposition: form-data; name="bin"; filename="raw.bin"\r\n\r\n'
+      + 'line1\r\n--B1notend\r\nline2'
+      + '\r\n--B1--\r\n',
+    );
+    const customParsed = await parseHttpRequestBody(rawMultipart, 'multipart/form-data; boundary="B1"');
+    expect(customParsed).toEqual({
+      kind: 'multipart',
+      parts: [
+        { name: 'empty', value: '' },
+        {
+          name: 'bin',
+          value: {
+            name: 'raw.bin',
+            mediaType: 'text/plain',
+            bytes: textEncoder.encode('line1\r\n--B1notend\r\nline2'),
+          },
+        },
+      ],
+    });
+    if (customParsed.kind !== 'multipart' || typeof customParsed.parts[1]!.value === 'string') {
+      throw new Error('expected uploaded file');
+    }
+    expect(customParsed.parts[1]!.value.bytes.buffer).toBe(rawMultipart.buffer);
 
     const malformed = await parseHttpRequestBody(
       textEncoder.encode('not-a-multipart-body'),

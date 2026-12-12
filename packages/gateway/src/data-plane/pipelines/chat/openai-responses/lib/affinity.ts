@@ -415,7 +415,9 @@ const canCarryAffinity = (item: OpenAIResponsesOutputItemEx): boolean =>
   && ['reasoning', 'compaction', 'compaction_summary', 'context_compaction', 'agent_message', 'program'].includes(item.type);
 
 const addSequenceOffset = <T extends OpenAIResponsesStreamEventEx>(event: T, offset: number): T =>
-  event.sequence_number === undefined ? event : { ...event, sequence_number: event.sequence_number + offset };
+  offset === 0 || event.sequence_number === undefined
+    ? event
+    : { ...event, sequence_number: event.sequence_number + offset };
 
 interface SyntheticPrefix {
   readonly originalOutputIndex: number;

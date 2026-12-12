@@ -18,8 +18,10 @@ export {
   toOwnedBytes,
 } from './lib/http-response.ts';
 export {
+  createStreamKeepAliveWaiter,
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
-  waitForStreamStepOrKeepAlive,
+  type StreamKeepAliveWaiter,
+  type StreamStepOrKeepAlive,
 } from './lib/keepalive.ts';
 export {
   emitUsageEntries,

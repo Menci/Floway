@@ -1,18 +1,25 @@
 import { assertExactSpec, assertHandoff } from './assertions.ts';
 import {
+  activeCallCount,
   assertScopeOpen,
   cancelCallRecord,
   checkChildNormalExit,
   cleanupScopeAbnormalExit,
+  createRootCancelNode,
   createScopeState,
+  detachRootCancelNode,
   discardResources,
+  getActiveCall,
+  getCancelNodeSignal,
   hasUnfulfilledResource,
   launchChildCall,
   prepareOutbound,
   releaseContinuation,
+  retainCancelNode,
   settleOwnedResourcesOnExit,
+  takeActiveCallEntries,
 } from './custody.ts';
-import type { BackgroundSubmitter, CallRecord, ScopeState, StageResult } from './custody.ts';
+import type { BackgroundSubmitter, CallRecord, CancelNode, ScopeState, StageResult } from './custody.ts';
 import { compiledInternals, edgeForTarget, getInternal } from '../graph/ir.ts';
 import type {
   BoundBranchInternal,
@@ -105,7 +112,8 @@ const makeCreateResource = <TChildScope>(
 
 const makeScopeMethods = (state: ScopeState): Scope => {
   const createPlainChildScope = (): { scope: Scope; state: ScopeState; lifecycle: ChildScopeLifecycle } => {
-    const childState = createScopeState(state.assertions, state.signal, state.submitBackground, state.onLog);
+    retainCancelNode(state.cancelNode);
+    const childState = createScopeState(state.assertions, state.cancelNode, state.submitBackground, state.onLog, true);
     return {
       scope: makeScopeMethods(childState),
       state: childState,
@@ -117,7 +125,9 @@ const makeScopeMethods = (state: ScopeState): Scope => {
   };
 
   return {
-    signal: state.signal,
+    get signal(): AbortSignal {
+      return getCancelNodeSignal(state.cancelNode);
+    },
     open: <T>(resource: Resource<T>): T => {
       assertScopeOpen(state, 'open');
       return openResource(state, resource);
@@ -132,7 +142,7 @@ const makeScopeMethods = (state: ScopeState): Scope => {
     },
     cancel: call => {
       assertScopeOpen(state, 'cancel');
-      const record = state.activeCalls.get(call);
+      const record = getActiveCall(state, call);
       if (record === undefined) {
         throw new Error('Invalid or already-cancelled call passed to cancel');
       }
@@ -149,13 +159,20 @@ const makeScopeMethods = (state: ScopeState): Scope => {
 const buildStageScope = (
   state: ScopeState,
   runContext: RunContext,
-  stageLog: Logger,
+  stageName: string,
   continuation: ContinuationContext | null,
 ): Record<string, unknown> => {
+  let cachedLog: Logger | null = null;
+  const getStageLog = (): Logger => {
+    cachedLog ??= createStageLogger(stageName, state.onLog);
+    return cachedLog;
+  };
+
   const createChildScope = (): { scope: Record<string, unknown>; state: ScopeState; lifecycle: ChildScopeLifecycle } => {
-    const childState = createScopeState(state.assertions, state.signal, state.submitBackground, state.onLog);
+    retainCancelNode(state.cancelNode);
+    const childState = createScopeState(state.assertions, state.cancelNode, state.submitBackground, state.onLog, true);
     return {
-      scope: buildStageScope(childState, runContext, stageLog, continuation),
+      scope: buildStageScope(childState, runContext, stageName, continuation),
       state: childState,
       lifecycle: {
         checkNormalExit: () => checkChildNormalExit(childState),
@@ -165,13 +182,41 @@ const buildStageScope = (
   };
 
   const scopeObj: Record<string, unknown> = {
-    ...makeScopeMethods(state),
+    get signal(): AbortSignal {
+      return getCancelNodeSignal(state.cancelNode);
+    },
+    open: <T>(resource: Resource<T>): T => {
+      assertScopeOpen(state, 'open');
+      return openResource(state, resource);
+    },
+    discard: (resource: Resource<unknown>): void => {
+      assertScopeOpen(state, 'discard');
+      const internal = getResourceInternal(resource);
+      if (internal === undefined) {
+        throw new Error('Invalid Resource passed to discard');
+      }
+      discardResource(state, internal, true);
+    },
+    cancel: (call: Promise<unknown>): void => {
+      assertScopeOpen(state, 'cancel');
+      const record = getActiveCall(state, call);
+      if (record === undefined) {
+        throw new Error('Invalid or already-cancelled call passed to cancel');
+      }
+      cancelCallRecord(state, call, record);
+    },
+    run: <Req, Res, S>(pipeline: CompiledPipeline<Req, Res, S>, request: Req, services: S): Promise<Res> => {
+      assertScopeOpen(state, 'run');
+      return startCompiledRun(state, pipeline, request, services);
+    },
     services: runContext.services,
-    log: stageLog,
+    get log(): Logger {
+      return getStageLog();
+    },
     detach: (worker: (services: unknown, log: Logger) => void | Promise<void>): void => {
       assertScopeOpen(state, 'detach');
       let armed = false;
-      const work = Promise.resolve().then(() => (armed ? worker(runContext.services, stageLog) : undefined));
+      const work = Promise.resolve().then(() => (armed ? worker(runContext.services, getStageLog()) : undefined));
       state.submitBackground(work, 'detached-worker');
       armed = true;
     },
@@ -195,13 +240,13 @@ const buildStageScope = (
       }
       const entry = resolvePipelineEntry(targetPipeline, targetStageIndex, nextReq, callKind === 'branch');
       const discovered = prepareOutbound(state, entry.req);
-      return launchChildCall(state, callKind, resProvides, resConsumes, childSignal => executeStage(
+      return launchChildCall(state, callKind, resProvides, resConsumes, childCancelNode => executeStage(
         entry.pipeline,
         entry.stageIndex,
         entry.req,
         discovered,
         state,
-        childSignal,
+        childCancelNode,
         runContext,
       ));
     };
@@ -246,42 +291,53 @@ const executeStage = async (
   req: Record<string, unknown>,
   incomingResources: ReadonlySet<ResourceInternal>,
   fromOwner: ScopeState,
-  signal: AbortSignal,
+  cancelNode: CancelNode,
   runContext: RunContext,
 ): Promise<StageResult> => {
   const stage = stageIndex < pipeline.steps.length ? pipeline.steps[stageIndex]! : pipeline.tail;
   if (stage.kind === 'pipeline') {
     throw new Error(`Invariant broken: unresolved pipeline tail "${stage.name}" reached executeStage`);
   }
-  const stageState = createScopeState(fromOwner.assertions, signal, fromOwner.submitBackground, fromOwner.onLog);
-  const stageLog = createStageLogger(stage.name, fromOwner.onLog);
+  const stageState = createScopeState(fromOwner.assertions, cancelNode, fromOwner.submitBackground, fromOwner.onLog);
 
   const continuation: ContinuationContext | null = stage.kind === 'terminal'
     ? null
     : { pipeline, stageIndex, stage, checkedRequest: fromOwner.assertions ? req : null };
-  const stageScope = buildStageScope(stageState, runContext, stageLog, continuation);
+  const stageScope = buildStageScope(stageState, runContext, stage.name, continuation);
 
   try {
     for (const resource of incomingResources) transferResourceOwnership(fromOwner, stageState, resource);
 
     const execution = stage.execute(req, stageScope);
-    // Drop the parameter binding before suspending so this async frame does
-    // not pin request payloads across downstream awaits in production mode.
+    // The kernel clears the `req` binding before awaiting so this frame frees
+    // request payloads immediately in production mode; streaming stages must
+    // complete this contract by capturing only the scalar fields needed inside
+    // `createStream`, `transformStream`, and post-stream closures.
     req = undefined as never;
     const res = await execution;
     stageState.closed = true;
 
     let contPromise: Promise<unknown> | null = null;
     let cont: CallRecord | null = null;
-    for (const [promise, record] of stageState.activeCalls) {
+    if (stageState.activeCallsMap !== null) {
+      for (const [promise, record] of stageState.activeCallsMap) {
+        if (record.kind === 'run') throw new Error(`Stage "${stage.name}" exited with an uncancelled scope.run() call`);
+        if (record.state !== 'fulfilled') {
+          throw new Error(`Stage "${stage.name}" exited with an uncancelled ${record.state} child call`);
+        }
+        if (cont !== null) {
+          throw new Error(`Stage "${stage.name}" exited with ${stageState.activeCallsMap.size} uncancelled fulfilled continuations`);
+        }
+        contPromise = promise;
+        cont = record;
+      }
+    } else if (stageState.singleCallPromise !== null) {
+      const record = stageState.singleCallRecord!;
       if (record.kind === 'run') throw new Error(`Stage "${stage.name}" exited with an uncancelled scope.run() call`);
       if (record.state !== 'fulfilled') {
         throw new Error(`Stage "${stage.name}" exited with an uncancelled ${record.state} child call`);
       }
-      if (cont !== null) {
-        throw new Error(`Stage "${stage.name}" exited with ${stageState.activeCalls.size} uncancelled fulfilled continuations`);
-      }
-      contPromise = promise;
+      contPromise = stageState.singleCallPromise;
       cont = record;
     }
 
@@ -336,13 +392,13 @@ const startCompiledRun = <Req, Res, S>(
     'run',
     null,
     null,
-    childSignal => executeStage(
+    childCancelNode => executeStage(
       entry.pipeline,
       entry.stageIndex,
       entry.req,
       discovered,
       caller,
-      childSignal,
+      childCancelNode,
       runContext,
     ),
     compiled.pipeline.response,
@@ -354,16 +410,20 @@ const closeHostState = (rootState: ScopeState): void => {
   rootState.closed = true;
 
   let leakError: Error | null = null;
-  if (rootState.activeCalls.size > 0) {
-    leakError = new Error(`Host closed with ${rootState.activeCalls.size} uncancelled run(s)`);
+  const remaining = activeCallCount(rootState);
+  if (remaining > 0) {
+    leakError = new Error(`Host closed with ${remaining} uncancelled run(s)`);
   } else if (hasUnfulfilledResource(rootState)) {
     leakError = new Error('Host closed with unfulfilled resource custody');
   }
 
   // Cancel active calls before discarding owned resources so leaf I/O observes
   // `signal.aborted === true` synchronously before any resource `dispose()` runs.
-  for (const [promise, record] of [...rootState.activeCalls.entries()]) cancelCallRecord(rootState, promise, record);
-  discardResources(rootState, [...rootState.ownedResources]);
+  for (const [promise, record] of takeActiveCallEntries(rootState)) cancelCallRecord(rootState, promise, record);
+  if (rootState.ownedResources !== null && rootState.ownedResources.size > 0) {
+    discardResources(rootState, [...rootState.ownedResources]);
+  }
+  detachRootCancelNode(rootState.cancelNode);
   if (leakError !== null) throw leakError;
 };
 
@@ -416,9 +476,18 @@ export const createHostScopeWithAssertions = (options: HostScopeOptions, asserti
       await Promise.allSettled([...pendingBackground]);
     }
   };
-  const rootState = createScopeState(assertions, options.signal, submitBackground, sink);
+  const rootCancelNode = createRootCancelNode(options.signal);
+  const rootState = createScopeState(assertions, rootCancelNode, submitBackground, sink);
+  const methods = makeScopeMethods(rootState);
   return {
-    ...makeScopeMethods(rootState),
+    get signal(): AbortSignal {
+      return getCancelNodeSignal(rootState.cancelNode);
+    },
+    open: methods.open,
+    discard: methods.discard,
+    cancel: methods.cancel,
+    run: methods.run,
+    createResource: methods.createResource,
     close: () => closeHostState(rootState),
     drainBackground,
   };

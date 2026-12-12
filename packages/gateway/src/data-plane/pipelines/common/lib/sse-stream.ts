@@ -3,7 +3,7 @@ import {
   isAbortedOperationStreamError,
   operationStreamErrorToError,
 } from './errors.ts';
-import { waitForStreamStepOrKeepAlive } from './keepalive.ts';
+import { createStreamKeepAliveWaiter } from './keepalive.ts';
 import type { GatewayServices } from '../space.ts';
 import {
   err,
@@ -49,13 +49,14 @@ export const wrapSseStream = <TEvent>(
       (async function* () {
         const handlers = createHandlers(producer);
         const signal = producer.signal;
+        const keepAlive = createStreamKeepAliveWaiter<TEvent, OperationStreamError>(signal);
         let pending: Promise<IteratorResult<Result<TEvent, OperationStreamError>>> | null = null;
         let reachedNativeDone = false;
 
         try {
           while (true) {
             pending ??= reader.next();
-            const raced = await waitForStreamStepOrKeepAlive(pending, signal);
+            const raced = await keepAlive.wait(pending);
             if (raced.kind === 'keepalive') {
               if (!signal.aborted) yield ok(handlers.keepAliveFrame);
               continue;
@@ -117,6 +118,7 @@ export const wrapSseStream = <TEvent>(
           reader.discard();
           throw panic;
         } finally {
+          keepAlive.dispose();
           if (!reachedNativeDone) {
             reader.discard();
           }

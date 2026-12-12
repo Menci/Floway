@@ -185,10 +185,9 @@ const createOpenAIResponsesSseHandlers = (
     panicLogMessage: 'OpenAI Responses streaming panic',
     onEvent: rawEvent => {
       if (emittedTerminal) return [];
-      const event: OpenAIResponsesStreamEventEx = {
-        ...rawEvent,
-        sequence_number: rawEvent.sequence_number ?? nextSequence,
-      };
+      const event: OpenAIResponsesStreamEventEx = rawEvent.sequence_number === undefined
+        ? { ...rawEvent, sequence_number: nextSequence }
+        : rawEvent;
       nextSequence = Math.max(nextSequence, (event.sequence_number ?? 0) + 1);
 
       if ('response' in event) announced = event.response;

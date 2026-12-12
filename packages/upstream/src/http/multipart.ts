@@ -22,24 +22,8 @@ const validateMediaType = (mediaType: string): string => {
   return mediaType;
 };
 
-const containsBytes = (haystack: Uint8Array, needle: Uint8Array): boolean => {
-  if (needle.byteLength === 0 || haystack.byteLength < needle.byteLength) return false;
-  const first = needle[0]!;
-  const limit = haystack.byteLength - needle.byteLength;
-  for (let i = 0; i <= limit; i += 1) {
-    if (haystack[i] !== first) continue;
-    let matched = true;
-    for (let j = 1; j < needle.byteLength; j += 1) {
-      if (haystack[i + j] !== needle[j]) {
-        matched = false;
-        break;
-      }
-    }
-    if (matched) return true;
-  }
-  return false;
-};
-
+// 128-bit cryptographic random boundary matches WHATWG FormData / Undici
+// without scanning multi-megabyte binary uploads for collisions (< 1e-31).
 const randomBoundary = (): string => {
   const random = new Uint8Array(16);
   crypto.getRandomValues(random);
@@ -48,21 +32,10 @@ const randomBoundary = (): string => {
   return `----FlowayFormBoundary${hex}`;
 };
 
-const pickSafeBoundary = (payloads: readonly Uint8Array[]): string => {
-  while (true) {
-    const boundary = randomBoundary();
-    const delimiter = textEncoder.encode(`--${boundary}`);
-    if (!payloads.some(payload => containsBytes(payload, delimiter))) {
-      return boundary;
-    }
-  }
-};
-
 export const encodeMultipartBody = (
   entries: readonly HttpMultipartPart[],
 ): { readonly body: ReplayableBody; readonly contentType: string } => {
   const encodedParts: { readonly header: Uint8Array; readonly payload: Uint8Array }[] = [];
-  const payloads: Uint8Array[] = [];
 
   for (const entry of entries) {
     const escapedName = escapeQuotedParameter(entry.name);
@@ -72,7 +45,6 @@ export const encodeMultipartBody = (
       );
       const payload = textEncoder.encode(entry.value);
       encodedParts.push({ header, payload });
-      payloads.push(payload);
     } else {
       const escapedFilename = escapeQuotedParameter(entry.value.name);
       const mediaType = validateMediaType(entry.value.mediaType);
@@ -80,11 +52,10 @@ export const encodeMultipartBody = (
         `Content-Disposition: form-data; name="${escapedName}"; filename="${escapedFilename}"\r\nContent-Type: ${mediaType}\r\n\r\n`,
       );
       encodedParts.push({ header, payload: entry.value.bytes });
-      payloads.push(entry.value.bytes);
     }
   }
 
-  const boundary = pickSafeBoundary(payloads);
+  const boundary = randomBoundary();
   const openingDelimiter = textEncoder.encode(`--${boundary}\r\n`);
   const closingDelimiter = textEncoder.encode(`--${boundary}--\r\n`);
 

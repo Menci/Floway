@@ -91,10 +91,21 @@ export interface MeteringUsageContext<
   readonly head: THead;
 }
 
+// Streaming accumulators receive only metadata and response head (omitting
+// `payload`) so long-lived stream closures release request payloads for GC.
+export type MeteringStreamUsageContext<
+  THead extends HttpResponseHead | null = HttpResponseHead,
+> = {
+  readonly upstream: UpstreamSnapshot;
+  readonly model: UpstreamModel;
+  readonly identity: TelemetryModelIdentity;
+  readonly head: THead;
+};
+
 export interface MeteringUsageOptions<Op extends ProtocolOp> {
   readonly createStreamAccumulator?: [ProtocolStreamEvent<Op>] extends [never]
     ? never
-    : (context: MeteringUsageContext<Op>) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>;
+    : (context: MeteringStreamUsageContext) => StreamUsageAccumulator<ProtocolStreamEvent<Op>>;
   readonly extractFromResult?: [ProtocolScalarResponse<Op>] extends [never]
     ? never
     : (result: ProtocolScalarResponse<Op>, context: MeteringUsageContext<Op>) => readonly UsageEntry[];

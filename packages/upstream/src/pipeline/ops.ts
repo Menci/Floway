@@ -204,15 +204,6 @@ export type ProtocolStreamOp = {
 export type ProtocolError<Op extends ProtocolOp> = ProtocolOpMap[Op]['error'];
 export type ProtocolOperationError<Op extends ProtocolOp> = OperationError<ProtocolError<Op>>;
 
-export interface DecodeProtocolStreamContext<Op extends ProtocolOp> {
-  readonly req: {
-    readonly model: UpstreamModel;
-    readonly payload: ProtocolOpMap[Op]['request']['payload'];
-  };
-  readonly head: HttpResponseHead;
-  readonly signal: AbortSignal;
-}
-
 export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
   readonly req: {
     readonly model: UpstreamModel;
@@ -222,8 +213,10 @@ export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
 }
 
 export type DecodeProtocolStreamFn<Op extends ProtocolOp> = (
+  context: DecodeProtocolScalarContext<Op>,
+) => (
   frames: AsyncIterable<Result<SseReadableFrame, HttpTransportFailure>>,
-  context: DecodeProtocolStreamContext<Op>,
+  signal: AbortSignal,
 ) => AsyncIterable<Result<ProtocolStreamEvent<Op>, OperationStreamError>>;
 
 export type DecodeProtocolScalarFn<Op extends ProtocolOp> = (
@@ -324,15 +317,18 @@ type ProtocolOpSpecs = {
 export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   openaiChatCompletions: {
     slug: 'openai-chat-completions',
-    decodeStream: (frames, { req, signal }) => decodeOpenAIChatCompletionsStream(frames, {
-      signal,
-      expectedChoices: req.payload.n ?? 1,
-    }),
+    decodeStream: ({ req }) => {
+      const expectedChoices = req.payload.n ?? 1;
+      return (frames, signal) => decodeOpenAIChatCompletionsStream(frames, {
+        signal,
+        expectedChoices,
+      });
+    },
     decodeError: decodeOpenAIError,
   },
   openaiResponses: {
     slug: 'openai-responses',
-    decodeStream: (frames, { signal }) => decodeOpenAIResponsesStream(frames, { signal }),
+    decodeStream: () => (frames, signal) => decodeOpenAIResponsesStream(frames, { signal }),
     decodeError: decodeOpenAIResponsesError,
   },
   openaiResponsesCompact: {
@@ -342,7 +338,7 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   },
   anthropicMessages: {
     slug: 'anthropic-messages',
-    decodeStream: (frames, { signal }) => decodeAnthropicMessagesStream(frames, { signal }),
+    decodeStream: () => (frames, signal) => decodeAnthropicMessagesStream(frames, { signal }),
     decodeError: decodeAnthropicError,
   },
   anthropicMessagesCountTokens: {
@@ -352,7 +348,7 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   },
   geminiGenerateContent: {
     slug: 'gemini-generate-content',
-    decodeStream: (frames, { signal }) => decodeGeminiGenerateContentStream(frames, { signal }),
+    decodeStream: () => (frames, signal) => decodeGeminiGenerateContentStream(frames, { signal }),
     decodeError: decodeGeminiGenerateContentError,
   },
   geminiGenerateContentCountTokens: {
@@ -362,7 +358,7 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   },
   openaiCompletions: {
     slug: 'openai-completions',
-    decodeStream: (frames, { signal }) => decodeOpenAICompletionsStream(frames, { signal }),
+    decodeStream: () => (frames, signal) => decodeOpenAICompletionsStream(frames, { signal }),
     decodeScalar: decodeJsonObject<OpenAICompletionsResult>,
     decodeError: decodeOpenAIError,
   },
@@ -373,19 +369,19 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   },
   openaiImagesGenerations: {
     slug: 'openai-images-generations',
-    decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
+    decodeStream: () => (frames, signal) => decodeOpenAIImagesStream(frames, { signal }),
     decodeScalar: decodeJsonObject<OpenAIImagesResultEx>,
     decodeError: decodeOpenAIError,
   },
   openaiImagesEdits: {
     slug: 'openai-images-edits',
-    decodeStream: (frames, { signal }) => decodeOpenAIImagesStream(frames, { signal }),
+    decodeStream: () => (frames, signal) => decodeOpenAIImagesStream(frames, { signal }),
     decodeScalar: decodeJsonObject<OpenAIImagesResultEx>,
     decodeError: decodeOpenAIError,
   },
   openaiAudioTranscriptions: {
     slug: 'openai-audio-transcriptions',
-    decodeStream: (frames, { signal }) => decodeOpenAIAudioTranscriptionsStream(frames, { signal }),
+    decodeStream: () => (frames, signal) => decodeOpenAIAudioTranscriptionsStream(frames, { signal }),
     decodeScalar: passthroughBufferedBody,
     decodeError: decodeOpenAIError,
   },
