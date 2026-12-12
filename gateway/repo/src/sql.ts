@@ -20,6 +20,8 @@ import type {
   GroupWithMembers,
   GroupsRepo,
   BackoffRow,
+  ClientSettingsRecord,
+  ClientSettingsRepo,
   ModelAliasesRepo,
   ModelAliasRecord,
   PerformanceOverviewQueryOptions,
@@ -72,8 +74,16 @@ import {
   type AgentSetupRepository,
   AgentSetupTokenCollisionError,
 } from '@floway-dev/gateway-agent-setup';
-import { assertWebSearchBackendName, parsePerformanceOperation, usageMetricRows } from '@floway-dev/gateway-contracts';
+import {
+  assertWebSearchBackendName,
+  parsePerformanceOperation,
+  parseStoredClientSettingsOverrides,
+  serializeClientSettingsOverrides,
+  usageMetricRows,
+} from '@floway-dev/gateway-contracts';
 import type {
+  ClientSettingsOverrideScope,
+  ClientSettingsOverrides,
   PerformanceBucketRow,
   PerformanceDimensions,
   PerformanceMetric,
@@ -99,13 +109,11 @@ interface ApiKeyRow {
   last_used_at: string | null;
   enabled: number;
   upstream_ids: string | null;
-  randomize_upstreams: number;
   deleted_at: string | null;
   dump_retention_seconds: number | null;
-  responses_retention_seconds: number;
 }
 
-const API_KEY_COLUMNS = 'id, user_id, name, key, server_secret, created_at, last_used_at, enabled, upstream_ids, randomize_upstreams, deleted_at, dump_retention_seconds, responses_retention_seconds';
+const API_KEY_COLUMNS = 'id, user_id, name, key, server_secret, created_at, last_used_at, enabled, upstream_ids, deleted_at, dump_retention_seconds';
 
 const serializeUpstreamIds = (value: readonly string[] | null): string | null => (value === null ? null : JSON.stringify(value));
 
@@ -138,10 +146,8 @@ const toApiKey = (row: ApiKeyRow): ApiKey => ({
   ...(row.last_used_at === null ? {} : { lastUsedAt: row.last_used_at }),
   enabled: row.enabled === 1,
   upstreamIds: parseUpstreamIds(row.upstream_ids, `api_keys.id=${row.id}`),
-  randomizeUpstreams: row.randomize_upstreams === 1,
   deletedAt: row.deleted_at,
   dumpRetentionSeconds: row.dump_retention_seconds,
-  openaiResponsesRetentionSeconds: row.responses_retention_seconds,
 });
 
 class SqlApiKeyRepo implements ApiKeyRepo {
@@ -196,7 +202,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
   async save(key: ApiKey): Promise<void> {
     await this.db
       .prepare(
-        `INSERT INTO api_keys (${API_KEY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO api_keys (${API_KEY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            user_id = excluded.user_id,
            name = excluded.name,
@@ -205,10 +211,8 @@ class SqlApiKeyRepo implements ApiKeyRepo {
            last_used_at = excluded.last_used_at,
            enabled = excluded.enabled,
            upstream_ids = excluded.upstream_ids,
-           randomize_upstreams = excluded.randomize_upstreams,
            deleted_at = excluded.deleted_at,
-           dump_retention_seconds = excluded.dump_retention_seconds,
-           responses_retention_seconds = excluded.responses_retention_seconds`,
+           dump_retention_seconds = excluded.dump_retention_seconds`,
       )
       .bind(
         key.id,
@@ -220,10 +224,8 @@ class SqlApiKeyRepo implements ApiKeyRepo {
         key.lastUsedAt ?? null,
         key.enabled ? 1 : 0,
         serializeUpstreamIds(key.upstreamIds),
-        key.randomizeUpstreams ? 1 : 0,
         key.deletedAt,
         key.dumpRetentionSeconds,
-        key.openaiResponsesRetentionSeconds,
       )
       .run();
   }
@@ -233,9 +235,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
     const hasKey = sqliteBoolean(patch.key !== undefined);
     const hasEnabled = sqliteBoolean(patch.enabled !== undefined);
     const hasUpstreamIds = sqliteBoolean(patch.upstreamIds !== undefined);
-    const hasRandomizeUpstreams = sqliteBoolean(patch.randomizeUpstreams !== undefined);
     const hasDumpRetention = sqliteBoolean(patch.dumpRetentionSeconds !== undefined);
-    const hasOpenAIResponsesRetention = sqliteBoolean(patch.openaiResponsesRetentionSeconds !== undefined);
     const row = await this.db
       .prepare(
         `UPDATE api_keys
@@ -243,9 +243,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
              key = CASE WHEN ? THEN ? ELSE key END,
              enabled = CASE WHEN ? THEN ? ELSE enabled END,
              upstream_ids = CASE WHEN ? THEN ? ELSE upstream_ids END,
-             randomize_upstreams = CASE WHEN ? THEN ? ELSE randomize_upstreams END,
-             dump_retention_seconds = CASE WHEN ? THEN ? ELSE dump_retention_seconds END,
-             responses_retention_seconds = CASE WHEN ? THEN ? ELSE responses_retention_seconds END
+             dump_retention_seconds = CASE WHEN ? THEN ? ELSE dump_retention_seconds END
          WHERE id = ? AND deleted_at IS NULL
          RETURNING ${API_KEY_COLUMNS}`,
       )
@@ -254,9 +252,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
         hasKey ? 1 : 0, patch.key ?? null,
         hasEnabled ? 1 : 0, patch.enabled ? 1 : 0,
         hasUpstreamIds ? 1 : 0, hasUpstreamIds ? serializeUpstreamIds(patch.upstreamIds!) : null,
-        hasRandomizeUpstreams ? 1 : 0, patch.randomizeUpstreams ? 1 : 0,
         hasDumpRetention ? 1 : 0, patch.dumpRetentionSeconds ?? null,
-        hasOpenAIResponsesRetention ? 1 : 0, patch.openaiResponsesRetentionSeconds ?? null,
         id,
       )
       .first<ApiKeyRow>();
@@ -271,7 +267,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
 
   async softDelete(id: string): Promise<boolean> {
     const result = await this.db
-      .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE id = ? AND deleted_at IS NULL')
+      .prepare('UPDATE api_keys SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
       .bind(new Date().toISOString(), id)
       .run();
     return (result.meta.changes ?? 0) > 0;
@@ -279,7 +275,7 @@ class SqlApiKeyRepo implements ApiKeyRepo {
 
   async softDeleteByUserId(userId: number): Promise<number> {
     const result = await this.db
-      .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE user_id = ? AND deleted_at IS NULL')
+      .prepare('UPDATE api_keys SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL')
       .bind(new Date().toISOString(), userId)
       .run();
     return result.meta.changes ?? 0;
@@ -1278,6 +1274,100 @@ class SqlSiteSettingsRepo implements SiteSettingsRepo {
   }
 }
 
+class SqlClientSettingsRepo implements ClientSettingsRepo {
+  constructor(private db: SqlDatabase) {}
+
+  async get(scope: ClientSettingsOverrideScope, scopeId: string): Promise<ClientSettingsOverrides> {
+    const row = await this.db
+      .prepare('SELECT settings_json FROM client_settings WHERE scope = ? AND scope_id = ?')
+      .bind(scope, scopeId)
+      .first<{ settings_json: string }>();
+    return row === null ? {} : parseStoredClientSettingsOverrides(row.settings_json, `client_settings.${scope}:${scopeId}`);
+  }
+
+  async getEffectiveLayers(userId: number, apiKeyId: string): Promise<{
+    global: ClientSettingsOverrides;
+    user: ClientSettingsOverrides;
+    key: ClientSettingsOverrides;
+  }> {
+    const userScopeId = String(userId);
+    const { results } = await this.db
+      .prepare(
+        `SELECT scope, scope_id, settings_json
+         FROM client_settings
+         WHERE (scope = 'global' AND scope_id = 'global')
+            OR (scope = 'user' AND scope_id = ?)
+            OR (scope = 'key' AND scope_id = ?)`,
+      )
+      .bind(userScopeId, apiKeyId)
+      .all<{ scope: ClientSettingsOverrideScope; scope_id: string; settings_json: string }>();
+    let global: ClientSettingsOverrides = {};
+    let user: ClientSettingsOverrides = {};
+    let key: ClientSettingsOverrides = {};
+    for (const row of results) {
+      const parsed = parseStoredClientSettingsOverrides(row.settings_json, `client_settings.${row.scope}:${row.scope_id}`);
+      if (row.scope === 'global') global = parsed;
+      else if (row.scope === 'user') user = parsed;
+      else key = parsed;
+    }
+    return { global, user, key };
+  }
+
+  async listByScope(scope: ClientSettingsOverrideScope, scopeIds: readonly string[]): Promise<Map<string, ClientSettingsOverrides>> {
+    const out = new Map<string, ClientSettingsOverrides>();
+    if (scopeIds.length === 0) return out;
+    const { results } = await this.db
+      .prepare(
+        `SELECT scope_id, settings_json
+         FROM client_settings
+         WHERE scope = ?
+           AND scope_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+      )
+      .bind(scope, JSON.stringify([...new Set(scopeIds)]))
+      .all<{ scope_id: string; settings_json: string }>();
+    for (const row of results) {
+      out.set(row.scope_id, parseStoredClientSettingsOverrides(row.settings_json, `client_settings.${scope}:${row.scope_id}`));
+    }
+    return out;
+  }
+
+  async save(scope: ClientSettingsOverrideScope, scopeId: string, settings: ClientSettingsOverrides): Promise<void> {
+    const serialized = serializeClientSettingsOverrides(settings);
+    if (serialized === null) {
+      await this.db
+        .prepare('DELETE FROM client_settings WHERE scope = ? AND scope_id = ?')
+        .bind(scope, scopeId)
+        .run();
+      return;
+    }
+    await this.db
+      .prepare(
+        `INSERT INTO client_settings (scope, scope_id, settings_json, updated_at)
+         VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         ON CONFLICT (scope, scope_id) DO UPDATE SET
+           settings_json = excluded.settings_json,
+           updated_at = excluded.updated_at`,
+      )
+      .bind(scope, scopeId, serialized)
+      .run();
+  }
+
+  async listAll(): Promise<ClientSettingsRecord[]> {
+    const { results } = await this.db
+      .prepare('SELECT scope, scope_id, settings_json FROM client_settings ORDER BY scope, scope_id')
+      .all<{ scope: ClientSettingsOverrideScope; scope_id: string; settings_json: string }>();
+    return results.map(row => ({
+      scope: row.scope,
+      scopeId: row.scope_id,
+      settings: parseStoredClientSettingsOverrides(row.settings_json, `client_settings.${row.scope}:${row.scope_id}`),
+    }));
+  }
+
+  async deleteAll(): Promise<void> {
+    await this.db.prepare('DELETE FROM client_settings').run();
+  }
+}
+
 class SqlWebSearchConfigRepo implements WebSearchConfigRepo {
   constructor(private db: SqlDatabase) {}
 
@@ -1803,6 +1893,7 @@ export class SqlRepo implements Repo {
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;
   upstreamModels: UpstreamModelsRepo;
@@ -1866,6 +1957,7 @@ export class SqlRepo implements Repo {
     this.webSearchUsage = new SqlWebSearchUsageRepo(db);
     this.performance = new SqlPerformanceRepo(db);
     this.siteSettings = new SqlSiteSettingsRepo(db);
+    this.clientSettings = new SqlClientSettingsRepo(db);
     this.webSearchConfig = new SqlWebSearchConfigRepo(db);
     this.upstreams = new SqlUpstreamRepo(db);
     this.upstreamModels = new SqlUpstreamModelsRepo(db);

@@ -17,6 +17,7 @@ import {
   apiKeyFromContext,
   authenticateRequest,
   backgroundSchedulerFromContext,
+  clientSettingsFromContext,
   effectiveUpstreamIdsFromContext,
   gatewayRuntimeBindingsFromContext,
   getRuntimeLocation,
@@ -233,7 +234,7 @@ export const servePipelineHttp = async (
     user,
     apiKey,
     upstreamIds: effectiveUpstreamIdsFromContext(c),
-    randomizeUpstreams: apiKey.randomizeUpstreams,
+    clientSettings: clientSettingsFromContext(c),
   };
   const bindings = gatewayRuntimeBindingsFromContext(c);
   const waitUntil = backgroundSchedulerFromContext(c);

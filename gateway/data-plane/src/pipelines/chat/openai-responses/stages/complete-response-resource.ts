@@ -43,7 +43,10 @@ export const completeOpenAIResponsesResourceStage = defineStep({
     const resourceSources: ResponseResourceSources = {
       request: extractResponseResourceRequestDefaults(req.payload),
       createdAt: Math.floor(scope.services.startedAt / 1000),
-      stored: httpSessionWritesState(scope.services.auth.apiKey, req.payload.store),
+      stored: httpSessionWritesState(
+        scope.services.auth.clientSettings.openaiResponsesRetentionSeconds.value,
+        req.payload.store,
+      ),
     };
 
     const res = await scope.next(req);

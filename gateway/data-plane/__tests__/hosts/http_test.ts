@@ -19,6 +19,7 @@ import {
 } from '../../src/pipelines/common/index.ts';
 import { renderOpenAIHostError } from '../../src/pipelines/common/lib/openai-errors.ts';
 import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from '../pipelines/common/test-fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { initBackgroundSchedulerResolver, type AuthVars } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
@@ -55,6 +56,7 @@ const mountAuthedTestRoute = (
   app.use('*', async (c, next) => {
     c.set('apiKey', apiKey);
     c.set('user', makeTestUser());
+    c.set('clientSettings', resolveClientSettings({}));
     await next();
   });
   app.all('/v1/test', handler);

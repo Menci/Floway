@@ -6,6 +6,7 @@ import {
 } from '../../../src/pipelines/common/stages/dispatch-upstream.ts';
 import { resetCompiledDataPlaneForTesting } from '../../../src/pipelines/compiled.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { installDumpStubs, type DumpStubHandle } from '@floway-dev/gateway-dump/testing';
 import type { ApiKey, Repo, User } from '@floway-dev/gateway-repo';
@@ -43,10 +44,8 @@ export const makeTestApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   createdAt: '2026-01-01T00:00:00.000Z',
   enabled: true,
   upstreamIds: null,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: null,
-  openaiResponsesRetentionSeconds: 0,
   ...overrides,
 });
 
@@ -56,7 +55,7 @@ const makeTestAuth = (overrides: Partial<GatewayAuth> = {}): GatewayAuth => {
     user: overrides.user ?? makeTestUser(),
     apiKey,
     upstreamIds: overrides.upstreamIds ?? apiKey.upstreamIds,
-    randomizeUpstreams: overrides.randomizeUpstreams ?? apiKey.randomizeUpstreams,
+    clientSettings: overrides.clientSettings ?? resolveClientSettings({}),
   };
 };
 

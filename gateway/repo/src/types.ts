@@ -2,6 +2,8 @@ import type { OverviewBucket, OverviewBucketId } from './telemetry-bucket-sql.ts
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '@floway-dev/gateway-access-control';
 import type { AgentSetupRepository } from '@floway-dev/gateway-agent-setup';
 import type {
+  ClientSettingsOverrideScope,
+  ClientSettingsOverrides,
   PerformanceDimensions,
   PerformanceGroupBy,
   PerformanceOverviewFilters,
@@ -65,14 +67,9 @@ export interface ApiKey {
   // these upstreams in this priority order.
   upstreamIds: string[] | null;
   enabled: boolean;
-  // Shuffle the effective upstream order once per model resolution.
-  randomizeUpstreams: boolean;
   deletedAt: string | null;
   // null = dump capture disabled; positive integer = seconds of retention.
   dumpRetentionSeconds: number | null;
-  // 0 = durable Stateful OpenAI Responses disabled; a positive value is seconds in
-  // whole-day increments. Reuse lifetime is quantized to UTC days.
-  openaiResponsesRetentionSeconds: number;
 }
 
 export interface User {
@@ -157,7 +154,7 @@ export interface ApiKeyRepo {
 
 export type ApiKeyUpdate = Partial<Pick<
   ApiKey,
-  'name' | 'key' | 'enabled' | 'upstreamIds' | 'randomizeUpstreams' | 'dumpRetentionSeconds' | 'openaiResponsesRetentionSeconds'
+  'name' | 'key' | 'enabled' | 'upstreamIds' | 'dumpRetentionSeconds'
 >>;
 
 export interface UserPreferencesRepo {
@@ -297,6 +294,25 @@ export interface SiteSettings {
 export interface SiteSettingsRepo {
   get(): Promise<SiteSettings>;
   save(settings: SiteSettings): Promise<void>;
+}
+
+export interface ClientSettingsRecord {
+  scope: ClientSettingsOverrideScope;
+  scopeId: string;
+  settings: ClientSettingsOverrides;
+}
+
+export interface ClientSettingsRepo {
+  get(scope: ClientSettingsOverrideScope, scopeId: string): Promise<ClientSettingsOverrides>;
+  getEffectiveLayers(userId: number, apiKeyId: string): Promise<{
+    global: ClientSettingsOverrides;
+    user: ClientSettingsOverrides;
+    key: ClientSettingsOverrides;
+  }>;
+  listByScope(scope: ClientSettingsOverrideScope, scopeIds: readonly string[]): Promise<Map<string, ClientSettingsOverrides>>;
+  save(scope: ClientSettingsOverrideScope, scopeId: string, settings: ClientSettingsOverrides): Promise<void>;
+  listAll(): Promise<ClientSettingsRecord[]>;
+  deleteAll(): Promise<void>;
 }
 
 export interface WebSearchConfigRepo {
@@ -610,6 +626,7 @@ export interface Repo {
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;
   upstreamModels: UpstreamModelsRepo;

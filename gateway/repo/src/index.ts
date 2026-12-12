@@ -35,10 +35,7 @@ export {
 } from './openai-responses-clone.ts';
 export { hashOpenAIResponsesJson } from './openai-responses-hash.ts';
 export {
-  isOpenAIResponsesRetentionSeconds,
   OPENAI_RESPONSES_REFRESH_GRANULARITY_MS,
-  OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
-  OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   openaiResponsesStateCutoff,
   quantizeOpenAIResponsesRefreshedAt,
 } from './openai-responses-retention.ts';
@@ -67,6 +64,8 @@ export type {
   ApiKey,
   BackoffRow,
   CatalogUpstreamRow,
+  ClientSettingsRecord,
+  ClientSettingsRepo,
   ExpirationDomain,
   ExpirationSweepCompletion,
   Group,

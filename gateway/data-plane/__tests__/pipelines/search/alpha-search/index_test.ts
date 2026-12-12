@@ -153,6 +153,7 @@ const mountAlphaSearchApp = (
   app.use('*', async (c, next) => {
     c.set('apiKey', apiKey);
     c.set('user', makeTestUser());
+    c.set('clientSettings', env.services.auth.clientSettings);
     await next();
   });
   app.post('/alpha/search', c => servePipelineHttp(c, getCompiledDataPlane().httpRoutes.alphaSearch));

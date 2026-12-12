@@ -18,7 +18,16 @@
 import { z } from 'zod';
 
 import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema } from '@floway-dev/gateway-access-control';
-import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES, RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '@floway-dev/gateway-contracts';
+import {
+  ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
+  CUSTOM_API_KEY_MAX_LENGTH,
+  KEY_SOURCES,
+  normalizeClientSettingsOverrides,
+  OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
+  OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  RETENTION_MAX_SECONDS,
+} from '@floway-dev/gateway-contracts';
 import { isTelemetryBucketGranularity, MODEL_KINDS, QUOTA_DISPLAYS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
 import { ALL_UPSTREAM_KINDS } from '@floway-dev/upstream';
 import {
@@ -125,7 +134,11 @@ const dumpRetentionSecondsSchema = z.number().int().positive().max(RETENTION_MAX
 // dashboard's whole-day OpenAI Responses contract at every control-plane boundary.
 const openaiResponsesRetentionSecondsSchema = z.union([
   z.literal(0),
-  z.number().int().min(SECONDS_PER_DAY).max(RETENTION_MAX_SECONDS).multipleOf(SECONDS_PER_DAY),
+  z.number()
+    .int()
+    .min(OPENAI_RESPONSES_RETENTION_MIN_SECONDS)
+    .max(OPENAI_RESPONSES_RETENTION_MAX_SECONDS)
+    .multipleOf(OPENAI_RESPONSES_RETENTION_STEP_SECONDS),
 ]);
 
 // `key_source` picks how the raw key on this create/rotate request is
@@ -141,13 +154,40 @@ const keySourceShape = {
 const apiKeyUpstreamIdsSchema = z.array(z.string().min(1))
   .refine(ids => new Set(ids).size === ids.length, { message: 'upstream_ids contains duplicates' }).nullable().exactOptional();
 
+const streamingHttpProtocolBooleansSchema = z.object({
+  openaiResponses: z.boolean().exactOptional(),
+  openaiChatCompletions: z.boolean().exactOptional(),
+  anthropicMessages: z.boolean().exactOptional(),
+  geminiGenerateContent: z.boolean().exactOptional(),
+  openaiCompletions: z.boolean().exactOptional(),
+  openaiAudioTranscriptions: z.boolean().exactOptional(),
+}).strict();
+
+const earlyStreamResponseOverrideSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('all'),
+    value: z.boolean(),
+  }).strict(),
+  z.object({
+    mode: z.literal('per-protocol'),
+    protocols: streamingHttpProtocolBooleansSchema,
+  }).strict(),
+]);
+
+export const clientSettingsOverridesBody = z.object({
+  randomizeUpstreams: z.boolean().exactOptional(),
+  openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
+  earlyStreamResponse: earlyStreamResponseOverrideSchema.exactOptional(),
+  openaiResponsesPingKeepAlive: z.boolean().exactOptional(),
+  anthropicMessagesCacheTtl: z.enum(ANTHROPIC_MESSAGES_CACHE_TTL_VALUES).exactOptional(),
+}).strict().transform(normalizeClientSettingsOverrides);
+
 export const createKeyBody = z.object({
   name: z.string().min(1),
   enabled: z.boolean().exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
-  randomize_upstreams: z.boolean().exactOptional(),
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
-  responses_retention_seconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
+  client_settings: clientSettingsOverridesBody.exactOptional(),
   ...keySourceShape,
 });
 
@@ -157,9 +197,8 @@ export const updateKeyBody = z.object({
   name: z.string().min(1).exactOptional(),
   enabled: z.boolean().exactOptional(),
   upstream_ids: apiKeyUpstreamIdsSchema,
-  randomize_upstreams: z.boolean().exactOptional(),
   dump_retention_seconds: dumpRetentionSecondsSchema.exactOptional(),
-  responses_retention_seconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
+  client_settings: clientSettingsOverridesBody.exactOptional(),
 });
 
 // --- upstreams ---
@@ -417,8 +456,14 @@ export const siteSettingsBody = z.object({
 
 // --- data transfer ---
 
+// Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
+// changes; incrementing this version never requires human approval.
+export const EXPORT_VERSION = 30;
+
 export const importBody = z.object({
-  version: z.literal(29, { error: 'version must be 29 — older export formats are not supported; re-export from the current deployment' }),
+  version: z.literal(EXPORT_VERSION, {
+    error: `version must be ${EXPORT_VERSION} — older export formats are not supported; re-export from the current deployment`,
+  }),
   mode: z.enum(['merge', 'replace'], { error: "mode must be 'merge' or 'replace'" }),
   data: z.unknown().exactOptional(),
 });

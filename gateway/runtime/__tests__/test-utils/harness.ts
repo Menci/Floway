@@ -1,7 +1,7 @@
 import { trackBackground } from './background-tracker.ts';
 import { initBackgroundSchedulerResolver } from '../../src/background.ts';
 import { initGatewayRuntimeBindingsResolver } from '../../src/bindings.ts';
-import type { WebSearchConfig } from '@floway-dev/gateway-contracts';
+import type { ClientSettingsOverrides, WebSearchConfig } from '@floway-dev/gateway-contracts';
 import { getDumpBroker, getDumpStore, initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
 import { getRepo, initRepo, type ApiKey, type User } from '@floway-dev/gateway-repo';
@@ -40,6 +40,7 @@ export interface SetupOptions {
   // the "no ADMIN_KEY at all" path need this explicit third value.
   adminKey?: string | null;
   apiKey?: ApiKey;
+  clientSettings?: ClientSettingsOverrides;
   // Pass `null` to start with an empty upstreams table; omit to seed a default
   // mock upstream record.
   upstream?: UpstreamRecord | null;
@@ -297,7 +298,7 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
       values: { 'Model.Use': true },
     });
 
-    const apiKey = options.apiKey ?? {
+    const apiKey: ApiKey = options.apiKey ?? {
       id: `key_${crypto.randomUUID()}`,
       userId: 2,
       name: 'Primary key',
@@ -306,12 +307,11 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
       createdAt: '2026-03-15T00:00:00.000Z',
       upstreamIds: null,
       enabled: true,
-      randomizeUpstreams: false,
       deletedAt: null,
       dumpRetentionSeconds: null,
-      openaiResponsesRetentionSeconds: 30 * 24 * 60 * 60,
     };
     await repo.apiKeys.save(apiKey);
+    await repo.clientSettings.save('key', apiKey.id, options.clientSettings ?? { openaiResponsesRetentionSeconds: 30 * 24 * 60 * 60 });
 
     const upstream = options.upstream === undefined ? buildMockUpstreamRecord() : options.upstream;
     if (upstream !== null) {
