@@ -8,10 +8,11 @@ import {
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
-} from './lib/encode-http.ts';
+} from './lib/errors.ts';
 import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import { adaptGeminiGenerateContentTranslatedStage } from './stages/adapt-translated.ts';
-import { encodeGeminiGenerateContentHttpStage } from './stages/encode-http.ts';
+import { collectGeminiGenerateContentStreamStage } from './stages/collect-stream.ts';
+import { encodeGeminiGenerateContentResponseStage } from './stages/encode-protocol-response.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
@@ -20,6 +21,7 @@ import { geminiGenerateContentTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -51,7 +53,9 @@ const geminiGenerateContentGeneratePipeline = compose({
   response: INBOUND_HTTP_RESPONSE,
   stages: [
     parseGeminiGenerateContentHttpStage,
-    encodeGeminiGenerateContentHttpStage,
+    encodeHttpStage,
+    encodeGeminiGenerateContentResponseStage,
+    collectGeminiGenerateContentStreamStage,
     createResolveCandidatesStage({
       kind: 'chat',
       supports: candidate => geminiGenerateContentGenerateTargetPicker.canServe(candidate.model.endpoints),

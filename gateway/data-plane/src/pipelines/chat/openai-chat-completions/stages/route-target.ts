@@ -3,7 +3,7 @@ import {
   chatTranslatedResponseEdge,
   executePairwiseTranslation,
 } from '../../common/index.ts';
-import { openaiChatCompletionsInputError } from '../lib/encode-http.ts';
+import { openaiChatCompletionsInputError } from '../lib/errors.ts';
 import { openaiChatCompletionsTargetPicker } from '../lib/shape.ts';
 import {
   defineBranch,

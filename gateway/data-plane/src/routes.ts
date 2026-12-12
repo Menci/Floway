@@ -10,7 +10,7 @@ import {
   anthropicMessagesRoute,
 } from './pipelines/chat/anthropic-messages/index.ts';
 import { geminiGenerateContentRoute } from './pipelines/chat/gemini-generate-content/index.ts';
-import { renderGeminiGenerateContentHostError } from './pipelines/chat/gemini-generate-content/lib/encode-http.ts';
+import { renderGeminiGenerateContentHostError } from './pipelines/chat/gemini-generate-content/lib/errors.ts';
 import { openaiChatCompletionsRoute } from './pipelines/chat/openai-chat-completions/index.ts';
 import {
   compileHostedToolSubRequests,

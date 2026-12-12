@@ -3,7 +3,7 @@ import {
   chatTranslatedResponseEdge,
   executePairwiseTranslation,
 } from '../../common/index.ts';
-import { geminiGenerateContentInputError } from '../lib/encode-http.ts';
+import { geminiGenerateContentInputError } from '../lib/errors.ts';
 import { geminiGenerateContentGenerateTargetPicker } from '../lib/shape.ts';
 import {
   defineBranch,

@@ -3,9 +3,15 @@ import {
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
+import {
+  collectOpenAIResponsesCompactStreamStage,
+  collectOpenAIResponsesStreamStage,
+} from './stages/collect-stream.ts';
 import { completeOpenAIResponsesResourceStage } from './stages/complete-response-resource.ts';
-import { encodeOpenAIResponsesCompactHttpStage } from './stages/encode-compact-http.ts';
-import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
+import {
+  encodeOpenAIResponsesCompactResponseStage,
+  encodeOpenAIResponsesResponseStage,
+} from './stages/encode-protocol-response.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
 import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-compact-http.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
@@ -16,6 +22,7 @@ import {
 import {
   compileHttpRoute,
   defineHttpRoute,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -48,7 +55,9 @@ export const createOpenAIResponsesRoute = (
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIResponsesHttpStage,
-      encodeOpenAIResponsesHttpStage,
+      encodeHttpStage,
+      encodeOpenAIResponsesResponseStage,
+      collectOpenAIResponsesStreamStage,
       completeOpenAIResponsesResourceStage,
       manageOpenAIResponsesHttpSessionStage,
       ...openaiResponsesRoutingStages(),
@@ -77,7 +86,9 @@ export const createOpenAIResponsesCompactRoute = (
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIResponsesCompactHttpStage,
-      encodeOpenAIResponsesCompactHttpStage,
+      encodeHttpStage,
+      encodeOpenAIResponsesCompactResponseStage,
+      collectOpenAIResponsesCompactStreamStage,
       manageOpenAIResponsesHttpSessionStage,
       ...openaiResponsesRoutingStages('gateway:openai-responses-compact'),
       createOpenAIResponsesDispatchTail(subRequests),

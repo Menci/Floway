@@ -9,7 +9,7 @@ import {
 import {
   anthropicMessagesErrorBody,
   anthropicMessagesInputError,
-} from '../../lib/encode-http.ts';
+} from '../../lib/errors.ts';
 import {
   defineBranch,
   required,

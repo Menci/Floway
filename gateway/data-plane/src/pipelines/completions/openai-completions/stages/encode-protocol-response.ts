@@ -1,7 +1,4 @@
-import {
-  createEncodeStreamOrScalarHttpStage,
-  jsonScalarEncoder,
-} from '../../../common/index.ts';
+import { createEncodeProtocolResponseStage } from '../../../common/index.ts';
 import {
   encodeOpenAISseFailure,
   wrapNonJsonApiError,
@@ -11,25 +8,24 @@ import {
   doneFrame,
   eventFrame,
   isOpenAIUsageOnlyEventShape,
-  sseCommentFrame,
   sseFrame,
 } from '@floway-dev/protocols/common';
-import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
+import {
+  isOpenAICompletionsErrorEvent,
+  type OpenAICompletionsStreamEventEx,
+} from '@floway-dev/protocols/openai-completions';
 
-const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 const DONE_FRAME = sseFrame('[DONE]');
 
-export const encodeOpenAICompletionsHttpStage = createEncodeStreamOrScalarHttpStage('openaiCompletions', {
-  name: 'gateway:openai-completions:encode-http',
+export const encodeOpenAICompletionsResponseStage = createEncodeProtocolResponseStage({
+  name: 'gateway:openai-completions:encode-protocol-response',
   needs: { includeUsage: required<boolean>() },
   wrapNonJson: wrapNonJsonApiError,
-  encodeScalar: jsonScalarEncoder,
   createSseHandlers: ({ includeUsage }) => {
     let sawErrorEvent = false;
     return {
-      keepAliveFrame: KEEP_ALIVE_FRAME,
       panicLogMessage: 'Mid-stream panic while encoding OpenAI Completions SSE response',
-      onEvent: (event, producer) => {
+      onEvent: (event: OpenAICompletionsStreamEventEx, producer) => {
         producer.services.dump?.frame(eventFrame(event));
         if (isOpenAICompletionsErrorEvent(event)) {
           sawErrorEvent = true;
@@ -46,8 +42,7 @@ export const encodeOpenAICompletionsHttpStage = createEncodeStreamOrScalarHttpSt
         producer.services.dump?.frame(doneFrame());
         return [DONE_FRAME];
       },
-      onStreamError: (streamError, producer) => [encodeOpenAISseFailure(streamError, producer.services.dump)],
-      onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
+      onError: (error, producer) => [encodeOpenAISseFailure(error, producer.services.dump)],
     };
   },
 });

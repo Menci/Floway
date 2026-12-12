@@ -1,29 +1,32 @@
 import {
-  jsonRenderedHttpError,
+  collectOperationStreamResponse,
+  createCollectStreamStage,
   protocolError,
   type GatewayServices,
+  type InboundProtocolResponse,
   type StreamCollector,
 } from '../../../common/index.ts';
+import { openaiInternalErrorPayload } from '../../../common/lib/openai-errors.ts';
+import { completeOpenAIResponsesCompaction } from '../lib/compact.ts';
 import {
-  localApiError,
-  openaiInternalErrorPayload,
-} from '../../../common/lib/openai-errors.ts';
-import { err, ok, type Err } from '@floway-dev/pipeline';
+  defineStep,
+  ok,
+  required,
+  service,
+} from '@floway-dev/pipeline';
 import {
   eventFrame,
   isJsonObject,
-  type OpenAIErrorBodyEx,
 } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
-  type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type {
-  OperationError,
-  OperationStreamError,
+import {
+  operationOk,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 const ERROR_HTTP_STATUS = new Map<string, number>([
@@ -64,73 +67,6 @@ const openaiResponsesErrorHttpStatus = (
   return 502;
 };
 
-interface OpenAIResponsesInputErrorDetails {
-  readonly message: string;
-  readonly param?: string | null;
-  readonly code?: string | null;
-  readonly errorType?: string;
-}
-
-export const openaiResponsesInputErrorBody = (
-  details: OpenAIResponsesInputErrorDetails,
-): OpenAIErrorBodyEx => ({
-  error: {
-    message: details.message,
-    type: details.errorType ?? 'invalid_request_error',
-    param: details.param === undefined ? 'input' : details.param,
-    code: details.code === undefined ? null : details.code,
-  },
-});
-
-export const openaiResponsesInputError = (
-  details: OpenAIResponsesInputErrorDetails,
-): Err<OperationError<OpenAIResponsesErrorBodyEx>> =>
-  protocolError(400, openaiResponsesInputErrorBody(details));
-
-export const openaiResponsesMissingModelError = (
-  modelId: string,
-): Err<OperationError<OpenAIResponsesErrorBodyEx>> =>
-  localApiError(404, `Model ${modelId} is not available on any configured upstream.`);
-
-export const openaiResponsesUnsupportedModelError = (
-  modelId: string,
-): Err<OperationError<OpenAIResponsesErrorBodyEx>> =>
-  localApiError(400, `Model ${modelId} does not support the /responses endpoint.`);
-
-export const openaiResponsesRoutingUnavailableError = (
-  message: string,
-): Err<OperationError<OpenAIResponsesErrorBodyEx>> =>
-  localApiError(400, message, {
-    param: 'input',
-    code: 'responses_item_routing_unavailable',
-  });
-
-export const wrapNonJsonOpenAIResponsesError = (text: string, status: number): OpenAIErrorBodyEx => {
-  const type = status >= 500 ? 'server_error' : 'invalid_request_error';
-  return {
-    error: {
-      type,
-      code: type,
-      message: text.length > 0 ? text : `OpenAI Responses request failed with status ${status}.`,
-      param: null,
-    },
-  };
-};
-
-export const openaiResponsesStreamErrorMessage = (error: OperationStreamError): string => {
-  switch (error.kind) {
-  case 'aborted':
-    return error.reason instanceof Error ? error.reason.message : 'OpenAI Responses stream aborted';
-  case 'transport':
-    return error.error.kind === 'aborted'
-      ? (error.error.reason instanceof Error ? error.error.reason.message : 'OpenAI Responses stream aborted')
-      : error.error.error.message;
-  case 'parse':
-  case 'incomplete':
-    return error.message;
-  }
-};
-
 const errorEventWithoutSequence = (
   event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
 ): Record<string, unknown> => {
@@ -138,7 +74,7 @@ const errorEventWithoutSequence = (
   return body;
 };
 
-export const createOpenAIResponsesCollector = (
+const createOpenAIResponsesCollector = (
   dump: GatewayServices['dump'],
   options?: { readonly recordFrames?: boolean },
 ): StreamCollector<OpenAIResponsesStreamEventEx, OpenAIResponsesResultEx> => {
@@ -161,15 +97,56 @@ export const createOpenAIResponsesCollector = (
 
       if (outcome.kind === 'error') {
         dump?.failed('message' in outcome.error ? outcome.error.message : outcome.error.error.message);
-        return err(jsonRenderedHttpError(
+        return protocolError(
           openaiResponsesErrorHttpStatus(outcome.error),
           errorEventWithoutSequence(outcome.error),
-        ));
+        );
       }
 
       const missingError = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
       dump?.failed(missingError);
-      return err(jsonRenderedHttpError(502, openaiInternalErrorPayload(missingError)));
+      return protocolError(502, openaiInternalErrorPayload(missingError));
     },
   };
 };
+
+const renderOpenAIResponsesStreamError = (cause: Error) =>
+  protocolError(502, openaiInternalErrorPayload(cause));
+
+export const collectOpenAIResponsesStreamStage = createCollectStreamStage('openaiResponses', {
+  createCollector: (_head, dump) => createOpenAIResponsesCollector(dump),
+  renderStreamError: renderOpenAIResponsesStreamError,
+});
+
+// `/responses/compact` is archived by the HTTP host as a unary JSON body,
+// so suppress synthetic SSE frame dumps while retaining failure logging.
+export const collectOpenAIResponsesCompactStreamStage = defineStep({
+  name: 'gateway:openai-responses-compact:collect-stream',
+  services: service<GatewayServices>(),
+  response: {
+    needs: {
+      response: required<ProtocolOperationResult<'openaiResponses'>>(),
+    },
+    consumes: ['response'],
+    provides: {
+      'inbound.response': required<InboundProtocolResponse>(),
+    },
+  },
+  execute: async (req, scope) => {
+    const { response, ...rest } = await scope.next(req);
+    const collected = await collectOperationStreamResponse(scope, response, {
+      createCollector: (_head, dump) => createOpenAIResponsesCollector(dump, { recordFrames: false }),
+      renderStreamError: renderOpenAIResponsesStreamError,
+    });
+    const inboundResponse: InboundProtocolResponse = collected.ok
+      ? operationOk(
+          collected.value.head,
+          completeOpenAIResponsesCompaction(collected.value.body, Math.floor(scope.services.startedAt / 1000)),
+        )
+      : collected;
+    return {
+      ...rest,
+      'inbound.response': inboundResponse,
+    };
+  },
+});

@@ -3,7 +3,7 @@ import {
   type GatewayServices,
   type InboundHttpResponseValue,
 } from '../../../common/index.ts';
-import { geminiGenerateContentRpcErrorPayload } from '../lib/encode-http.ts';
+import { geminiGenerateContentRpcErrorPayload } from '../lib/errors.ts';
 import { parseGeminiJsonObjectBody } from '../lib/parse-http.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';

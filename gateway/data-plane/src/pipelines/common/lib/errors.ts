@@ -2,15 +2,11 @@ import type { InboundHttpResponse } from '../space.ts';
 import type { AuthFailure } from '@floway-dev/gateway-runtime';
 import { isFailoverTransportError } from '@floway-dev/http';
 import {
+  deleteHeader,
   filterHeaders,
-  getHeader,
-  setHeader,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import {
-  isJsonMediaType,
-  type BufferedHttpBody,
-} from '@floway-dev/protocols/common';
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   protocolError,
   UpstreamContractError,
@@ -83,8 +79,10 @@ export interface RenderedHttpError {
   readonly body: BufferedHttpBody;
 }
 
-// Renders a protocol or raw operation error using the HTTP head carried on the
-// error arm directly.
+// Renders a protocol or raw operation error into `'inbound.http.framed'`.
+// Protocol and wrapped non-JSON errors strip upstream `content-type` so
+// `encodeHttpStage` filters blocked headers and assigns `application/json`
+// once; raw JSON errors pass their head through verbatim.
 export const renderOperationErrorResponse = (
   error: OperationError<unknown>,
   options: { readonly wrapNonJson: (text: string, status: number) => unknown },
@@ -100,36 +98,24 @@ export const renderOperationErrorResponse = (
   }
 
   const { status, headers: rawHeaders } = error.head;
-  const contentType = getHeader(rawHeaders, 'content-type') ?? null;
 
   if (error.kind === 'protocol') {
-    const filtered = filterResponseHeaders(rawHeaders, { stripContentType: true });
     return {
-      head: {
-        status,
-        headers: setHeader(filtered, 'content-type', 'application/json'),
-      },
+      head: { status, headers: deleteHeader(rawHeaders, 'content-type') },
       body: { kind: 'json', value: error.error },
     };
   }
 
-  const filtered = filterResponseHeaders(rawHeaders);
   if (error.body.kind === 'json') {
-    const headers = contentType !== null && isJsonMediaType(contentType)
-      ? filtered
-      : setHeader(filtered, 'content-type', 'application/json');
     return {
-      head: { status, headers },
+      head: error.head,
       body: error.body,
     };
   }
 
   const text = nonJsonErrorText(error.body);
   return {
-    head: {
-      status,
-      headers: setHeader(filterResponseHeaders(rawHeaders, { stripContentType: true }), 'content-type', 'application/json'),
-    },
+    head: { status, headers: deleteHeader(rawHeaders, 'content-type') },
     body: { kind: 'json', value: options.wrapNonJson(text, status) },
   };
 };
@@ -138,12 +124,12 @@ export const isAbortedOperationStreamError = (error: OperationStreamError): bool
   error.kind === 'aborted'
   || (error.kind === 'transport' && error.error.kind === 'aborted');
 
-export const abortedOperationStreamReason = (error: OperationStreamError, signal: AbortSignal): unknown => {
+export const abortedOperationStreamReason = (error: OperationStreamError): unknown => {
   if (error.kind === 'aborted' && error.reason !== undefined) return error.reason;
   if (error.kind === 'transport' && error.error.kind === 'aborted' && error.error.reason !== undefined) {
     return error.error.reason;
   }
-  return signal.aborted ? signal.reason : undefined;
+  return undefined;
 };
 
 export const operationStreamErrorToError = (error: OperationStreamError): Error => {
