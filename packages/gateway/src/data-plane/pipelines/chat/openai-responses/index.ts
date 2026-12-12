@@ -2,7 +2,10 @@ import {
   openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
 } from './dispatch.ts';
-import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
+import {
+  encodeOpenAIResponsesHttpStage,
+  openaiResponsesEarlyStream,
+} from './stages/encode-http.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import {
@@ -36,4 +39,5 @@ export const openaiResponsesEntry = {
     ],
   })),
   panicResponse: openaiPanicResponse,
+  earlyStream: openaiResponsesEarlyStream,
 };

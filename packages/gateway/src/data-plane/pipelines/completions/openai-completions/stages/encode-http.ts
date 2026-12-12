@@ -1,4 +1,5 @@
 import {
+  COMMENT_KEEP_ALIVE,
   createEncodeStreamOrScalarHttpStage,
   jsonScalarEncoder,
 } from '../../../common/index.ts';
@@ -11,12 +12,10 @@ import {
   doneFrame,
   eventFrame,
   isOpenAIUsageOnlyEventShape,
-  sseCommentFrame,
   sseFrame,
 } from '@floway-dev/protocols/common';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
 
-const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 const DONE_FRAME = sseFrame('[DONE]');
 
 export const encodeOpenAICompletionsHttpStage = createEncodeStreamOrScalarHttpStage('openaiCompletions', {
@@ -27,7 +26,7 @@ export const encodeOpenAICompletionsHttpStage = createEncodeStreamOrScalarHttpSt
   createSseHandlers: ({ includeUsage }) => {
     let sawErrorEvent = false;
     return {
-      keepAliveFrame: KEEP_ALIVE_FRAME,
+      keepAliveFrame: COMMENT_KEEP_ALIVE,
       panicLogMessage: 'Mid-stream panic while encoding OpenAI Completions SSE response',
       onEvent: (event, producer) => {
         producer.services.dump?.frame(eventFrame(event));

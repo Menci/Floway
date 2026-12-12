@@ -1,9 +1,5 @@
 import type { Context } from 'hono';
 
-import {
-  EARLY_STREAM_GRACE_PERIOD_MS,
-  type EarlyStreamRoutePolicy,
-} from './early-stream.ts';
 import { parseMultipartZeroCopy } from './multipart.ts';
 import { DumpAccumulator } from '../../dump/accumulator.ts';
 import {
@@ -21,7 +17,9 @@ import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   filterResponseHeaders,
   serializeBufferedHttpResponseBody,
+  sseResponseHeaders,
   toOwnedBytes,
+  type EarlyStreamRoutePolicy,
   type GatewayAuth,
   type GatewayServices,
   type InboundHttpRequest,
@@ -32,6 +30,7 @@ import {
   filterHeaders,
   headersFromWebHeaders,
   headersToPlainEntries,
+  setHeader,
   type CompiledPipeline,
   type HttpHeaders,
   type StreamReader,
@@ -54,6 +53,12 @@ const textEncoder = new TextEncoder();
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const forgivingUtf8Decoder = new TextDecoder();
 const EMPTY_BYTES = new Uint8Array(0);
+
+// Grace period before committing an early HTTP 200 SSE response. Fast local
+// validation failures and fast upstream responses (including 4xx/5xx with
+// headers like Retry-After) settle inside this window and preserve verbatim
+// HTTP status and headers; only slow upstream TTFB crosses into early SSE.
+export const EARLY_STREAM_GRACE_PERIOD_MS = 5_000;
 
 // Inbound body bytes read once at the HTTP host boundary so both payload
 // parsing and dump archival observe the exact same buffer. `streamError`
@@ -259,12 +264,11 @@ const buildEarlyStreamResponse = (options: {
     dump,
     waitUntil,
   } = options;
-  const wireLines: Array<[string, string]> = [
-    ['content-type', 'text/event-stream; charset=utf-8'],
-    ['cache-control', 'no-cache'],
-    ['x-accel-buffering', 'no'],
-    ...(earlyStream.extraSseHeaders?.map(([name, value]): [string, string] => [name, value]) ?? []),
-  ];
+  const wireLines = headersToPlainEntries(setHeader(
+    earlyStream.sseHeaders?.() ?? sseResponseHeaders({ headers: [] }),
+    'x-accel-buffering',
+    'no',
+  ));
   const responseHeaders = new Headers(wireLines);
 
   const capturedChunks: Uint8Array[] = [];
@@ -426,7 +430,6 @@ export const servePipelineHttp = async (
     user,
     apiKey,
     upstreamIds: effectiveUpstreamIdsFromContext(c),
-    randomizeUpstreams: clientSettings.randomizeUpstreams.value,
     clientSettings,
   };
   const bindings = gatewayRuntimeBindingsFromContext(c);

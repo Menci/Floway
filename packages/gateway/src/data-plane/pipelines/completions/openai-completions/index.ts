@@ -8,6 +8,7 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
+  openaiEarlyStreamPolicy,
   runFailoverStage,
 } from '../../common/index.ts';
 import {
@@ -94,4 +95,5 @@ export const openaiCompletionsEntry = {
     ],
   })),
   panicResponse: openaiPanicResponse,
+  earlyStream: openaiEarlyStreamPolicy('openaiCompletions'),
 };

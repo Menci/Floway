@@ -1,17 +1,23 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
   createEncodeDualModeHttpStage,
+  extractBufferedJsonOrText,
   jsonRenderedHttpError,
+  type EarlyStreamRoutePolicy,
   type GatewayServices,
+  type InboundHttpResponseValue,
   type StreamCollector,
 } from '../../../common/index.ts';
 import {
   internalGeminiGenerateContentErrorPayload,
   renderGeminiGenerateContentError,
 } from '../lib/encode-http.ts';
+import { parseGeminiGenerateContentUrl } from '../lib/parse-http.ts';
 import { err, ok } from '@floway-dev/pipeline';
 import {
   eventFrame,
+  isJsonObject,
+  sseFrame,
   sseRawFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -99,3 +105,32 @@ export const encodeGeminiGenerateContentHttpStage = createEncodeDualModeHttpStag
     onPanic: (panic, producer) => [encodeGeminiSseFailure(panic, producer.services.dump)],
   }),
 });
+
+const isGeminiSseRequest = (url: string): boolean => {
+  const parsed = parseGeminiGenerateContentUrl(url);
+  if (!parsed.ok || parsed.value.action !== 'streamGenerateContent') return false;
+  try {
+    return new URL(url, 'http://localhost').searchParams.get('alt') === 'sse';
+  } catch {
+    return false;
+  }
+};
+
+const formatGeminiEarlyError = (
+  response: InboundHttpResponseValue,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const { parsed, text } = extractBufferedJsonOrText(response);
+  const payload = isJsonObject(parsed) && isJsonObject(parsed.error)
+    ? parsed
+    : { error: { code: response.head.status, message: text || `HTTP ${response.head.status}`, status: 'UNKNOWN' } };
+  dump?.frame(eventFrame(payload));
+  return [sseFrame(JSON.stringify(payload))];
+};
+
+export const geminiGenerateContentEarlyStream: EarlyStreamRoutePolicy = {
+  protocol: 'geminiGenerateContent',
+  isStreamingRequest: url => isGeminiSseRequest(url),
+  keepAliveFrame: () => KEEP_ALIVE_FRAME,
+  formatBufferedErrorFrames: formatGeminiEarlyError,
+};

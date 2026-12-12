@@ -50,13 +50,11 @@ export const makeTestApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
 
 const makeTestAuth = (overrides: Partial<GatewayAuth> = {}): GatewayAuth => {
   const apiKey = overrides.apiKey ?? makeTestApiKey();
-  const clientSettings = overrides.clientSettings ?? resolveClientSettings({});
   return {
     user: overrides.user ?? makeTestUser(),
     apiKey,
     upstreamIds: overrides.upstreamIds ?? apiKey.upstreamIds,
-    randomizeUpstreams: overrides.randomizeUpstreams ?? clientSettings.randomizeUpstreams.value,
-    clientSettings,
+    clientSettings: overrides.clientSettings ?? resolveClientSettings({}),
   };
 };
 

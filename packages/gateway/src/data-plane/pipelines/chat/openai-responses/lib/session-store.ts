@@ -374,28 +374,28 @@ class MemoryOpenAIResponsesStatefulBacking implements OpenAIResponsesStatefulBac
 }
 
 export interface OpenAIResponsesStatePolicy {
-  readonly id: string;
-  readonly openaiResponsesRetentionSeconds: number;
+  readonly apiKeyId: string;
+  readonly retentionSeconds: number;
 }
 
 const createDurableBacking = (
   repo: Repo,
-  apiKey: OpenAIResponsesStatePolicy,
+  policy: OpenAIResponsesStatePolicy,
   requestStartedAt: number,
 ): RepoOpenAIResponsesStatefulBacking | null =>
-  apiKey.openaiResponsesRetentionSeconds === 0
+  policy.retentionSeconds === 0
     ? null
-    : new RepoOpenAIResponsesStatefulBacking(repo, requestStartedAt, apiKey.openaiResponsesRetentionSeconds);
+    : new RepoOpenAIResponsesStatefulBacking(repo, requestStartedAt, policy.retentionSeconds);
 
 export const createOpenAIResponsesHttpStore = (
   repo: Repo,
-  apiKey: OpenAIResponsesStatePolicy,
+  policy: OpenAIResponsesStatePolicy,
   requestStartedAt: number,
   store: boolean | undefined,
 ): OpenAIResponsesStatefulStore => {
-  const durable = createDurableBacking(repo, apiKey, requestStartedAt);
+  const durable = createDurableBacking(repo, policy, requestStartedAt);
   return new LayeredOpenAIResponsesStatefulStore({
-    apiKeyId: apiKey.id,
+    apiKeyId: policy.apiKeyId,
     reads: durable === null ? [] : [durable],
     writes: durable === null || store === false ? [] : [durable],
   });
@@ -404,7 +404,7 @@ export const createOpenAIResponsesHttpStore = (
 export interface OpenAIResponsesWebSocketSession {
   createStore(
     repo: Repo,
-    apiKey: OpenAIResponsesStatePolicy,
+    policy: OpenAIResponsesStatePolicy,
     requestStartedAt: number,
     store: boolean | undefined,
   ): OpenAIResponsesStatefulStore;
@@ -415,11 +415,11 @@ export const createOpenAIResponsesWebSocketSession = (): OpenAIResponsesWebSocke
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L125
   const local = new MemoryOpenAIResponsesStatefulBacking();
   return {
-    createStore(repo, apiKey, requestStartedAt, store) {
-      const durable = createDurableBacking(repo, apiKey, requestStartedAt);
+    createStore(repo, policy, requestStartedAt, store) {
+      const durable = createDurableBacking(repo, policy, requestStartedAt);
       const writes = store === false || durable === null ? [local] : [local, durable];
       return new LayeredOpenAIResponsesStatefulStore({
-        apiKeyId: apiKey.id,
+        apiKeyId: policy.apiKeyId,
         reads: durable === null ? [local] : [local, durable],
         writes,
       });

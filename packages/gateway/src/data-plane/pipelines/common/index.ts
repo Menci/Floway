@@ -1,5 +1,13 @@
 export { createAsyncMessageQueue } from './lib/async-queue.ts';
 export {
+  COMMENT_KEEP_ALIVE,
+  extractBufferedJsonOrText,
+  formatOpenAIJsonDataEarlyError,
+  isJsonStreamRequest,
+  openaiEarlyStreamPolicy,
+  type EarlyStreamRoutePolicy,
+} from './lib/early-stream.ts';
+export {
   filterResponseHeaders,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
