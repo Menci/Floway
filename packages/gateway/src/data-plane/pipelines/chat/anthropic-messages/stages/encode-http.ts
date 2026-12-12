@@ -2,7 +2,9 @@ import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
   createEncodeDualModeHttpStage,
   jsonRenderedHttpError,
+  renderedErrorText,
   type GatewayServices,
+  type RenderedHttpError,
   type StreamCollector,
 } from '../../../common/index.ts';
 import {
@@ -21,6 +23,7 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import {
   eventFrame,
+  isJsonObject,
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -83,6 +86,26 @@ const createAnthropicMessagesCollector = (
   };
 };
 
+const formatAnthropicEarlyError = (
+  response: RenderedHttpError,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const parsed = response.body.kind === 'json' ? response.body.value : null;
+  const event = isJsonObject(parsed) && parsed.type === 'error' && isJsonObject(parsed.error)
+    ? parsed
+    : {
+        type: 'error',
+        error: {
+          type: 'api_error',
+          message: isJsonObject(parsed) && isJsonObject(parsed.error) && typeof parsed.error.message === 'string'
+            ? parsed.error.message
+            : renderedErrorText(response) || `HTTP ${response.head.status}`,
+        },
+      };
+  dump?.frame(eventFrame(event));
+  return [sseFrame(JSON.stringify(event), 'error')];
+};
+
 export const encodeAnthropicMessagesHttpStage = createEncodeDualModeHttpStage('anthropicMessages', {
   name: 'gateway:anthropic-messages:encode-http',
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
@@ -106,4 +129,8 @@ export const encodeAnthropicMessagesHttpStage = createEncodeDualModeHttpStage('a
     onStreamError: (streamError, producer) => [encodeAnthropicSseFailure(streamError, producer.services.dump)],
     onPanic: (panic, producer) => [encodeAnthropicSseFailure(panic, producer.services.dump)],
   }),
+  earlyStream: {
+    protocol: 'anthropicMessages',
+    formatErrorFrames: formatAnthropicEarlyError,
+  },
 });

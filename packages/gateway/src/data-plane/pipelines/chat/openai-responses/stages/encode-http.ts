@@ -3,11 +3,14 @@ import {
   toInternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
+  COMMENT_KEEP_ALIVE,
   createEncodeDualModeHttpStage,
   jsonRenderedHttpError,
   jsonResponseHeaders,
+  renderedErrorText,
   sseResponseHeaders,
   type GatewayServices,
+  type RenderedHttpError,
   type SseStreamHandlers,
   type StreamCollector,
 } from '../../../common/index.ts';
@@ -29,7 +32,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   eventFrame,
-  sseCommentFrame,
+  isJsonObject,
   sseFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -44,7 +47,6 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import type { HttpResponseHead } from '@floway-dev/upstream';
 
-const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
 const DONE_FRAME = sseFrame('[DONE]');
 
@@ -181,7 +183,7 @@ const createOpenAIResponsesSseHandlers = (
   };
 
   return {
-    keepAliveFrame: KEEP_ALIVE_FRAME,
+    keepAliveFrame: COMMENT_KEEP_ALIVE,
     panicLogMessage: 'OpenAI Responses streaming panic',
     onEvent: rawEvent => {
       if (emittedTerminal) return [];
@@ -241,6 +243,47 @@ const createOpenAIResponsesSseHandlers = (
   };
 };
 
+const formatOpenAIResponsesEarlyError = (
+  response: RenderedHttpError,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const parsed = response.body.kind === 'json' ? response.body.value : null;
+  let code = `http_${response.head.status}`;
+  let message = '';
+  let nestedError: Record<string, unknown> | null = null;
+
+  if (isJsonObject(parsed)) {
+    if (isJsonObject(parsed.error)) {
+      const errObj = parsed.error;
+      if (typeof errObj.code === 'string') code = errObj.code;
+      else if (typeof errObj.type === 'string') code = errObj.type;
+      if (typeof errObj.message === 'string') message = errObj.message;
+      nestedError = { ...errObj, code };
+    } else if (typeof parsed.message === 'string') {
+      if (typeof parsed.code === 'string') code = parsed.code;
+      message = parsed.message;
+    }
+  }
+
+  if (message.length === 0) {
+    message = renderedErrorText(response) || `HTTP ${response.head.status}`;
+  }
+  const errorObject = nestedError !== null
+    ? { ...nestedError, message }
+    : { code, message };
+
+  const event = {
+    type: 'error',
+    sequence_number: 0,
+    code,
+    message,
+    param: null,
+    error: errorObject,
+  };
+  dump?.frame(eventFrame(event));
+  return [sseFrame(JSON.stringify(event), 'error'), DONE_FRAME];
+};
+
 export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('openaiResponses', {
   name: 'gateway:openai-responses:encode-http',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
@@ -249,4 +292,8 @@ export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('ope
   createSseHandlers: createOpenAIResponsesSseHandlers,
   jsonHeaders: buildOpenAIResponsesJsonHeaders,
   sseHeaders: buildOpenAIResponsesSseHeaders,
+  earlyStream: {
+    protocol: 'openaiResponses',
+    formatErrorFrames: formatOpenAIResponsesEarlyError,
+  },
 });

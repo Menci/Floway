@@ -2,7 +2,9 @@ import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
   createEncodeDualModeHttpStage,
   jsonRenderedHttpError,
+  renderedErrorText,
   type GatewayServices,
+  type RenderedHttpError,
   type StreamCollector,
 } from '../../../common/index.ts';
 import {
@@ -12,6 +14,8 @@ import {
 import { err, ok } from '@floway-dev/pipeline';
 import {
   eventFrame,
+  isJsonObject,
+  sseFrame,
   sseRawFrame,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -75,6 +79,24 @@ const createGeminiGenerateContentCollector = (
   };
 };
 
+const formatGeminiEarlyError = (
+  response: RenderedHttpError,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const parsed = response.body.kind === 'json' ? response.body.value : null;
+  const payload = isJsonObject(parsed) && isJsonObject(parsed.error)
+    ? parsed
+    : {
+        error: {
+          code: response.head.status,
+          message: renderedErrorText(response) || `HTTP ${response.head.status}`,
+          status: 'UNKNOWN',
+        },
+      };
+  dump?.frame(eventFrame(payload));
+  return [sseFrame(JSON.stringify(payload))];
+};
+
 export const encodeGeminiGenerateContentHttpStage = createEncodeDualModeHttpStage('geminiGenerateContent', {
   name: 'gateway:gemini-generate-content:encode-http',
   renderError: renderGeminiGenerateContentError,
@@ -98,4 +120,8 @@ export const encodeGeminiGenerateContentHttpStage = createEncodeDualModeHttpStag
     onStreamError: (streamError, producer) => [encodeGeminiSseFailure(streamError, producer.services.dump)],
     onPanic: (panic, producer) => [encodeGeminiSseFailure(panic, producer.services.dump)],
   }),
+  earlyStream: {
+    protocol: 'geminiGenerateContent',
+    formatErrorFrames: formatGeminiEarlyError,
+  },
 });

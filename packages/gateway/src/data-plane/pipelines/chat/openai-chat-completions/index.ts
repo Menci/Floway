@@ -25,7 +25,6 @@ import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -44,7 +43,6 @@ export const openaiChatCompletionsEntry = {
     spaces: [
       gatewaySpace,
       protocolOpSpaces.openaiChatCompletions,
-      chatStreamSpace,
       chatTranslationSpace,
       openaiStreamUsageSpace,
     ],

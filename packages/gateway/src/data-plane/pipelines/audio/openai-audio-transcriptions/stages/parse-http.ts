@@ -33,6 +33,7 @@ export const parseOpenAIAudioTranscriptionsHttpStage = defineStep({
     provides: {
       modelId: required<string>(),
       payload: required<OpenAIAudioTranscriptionRequest>(),
+      stream: required<boolean>(),
     },
   },
   shortCircuit: {
@@ -68,6 +69,7 @@ export const parseOpenAIAudioTranscriptionsHttpStage = defineStep({
       ...rest,
       modelId: modelPart.value,
       payload: { entries: body.parts },
+      stream: body.parts.some(part => part.name === 'stream' && part.value === 'true'),
     });
   },
 });
