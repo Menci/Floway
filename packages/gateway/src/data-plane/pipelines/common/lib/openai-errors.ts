@@ -1,13 +1,15 @@
-import { panicHttpStatus, protocolError } from './errors.ts';
+import { panicHttpStatus, protocolError, renderedErrorText, type RenderedHttpError } from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../shared/internal-error.ts';
 import type {
   GatewayServices,
   InboundHttpResponse,
 } from '../space.ts';
+import type { EarlyStreamFailure } from '../stages/early-stream.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
   eventFrame,
+  isJsonObject,
   openaiErrorBody,
   sseFrame,
   type OpenAIErrorBodyEx,
@@ -69,3 +71,23 @@ export const encodeOpenAISseFailure = (
   dump?.frame(eventFrame(payload));
   return sseFrame(JSON.stringify(payload));
 };
+
+const formatOpenAIJsonDataEarlyError = (
+  response: RenderedHttpError,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const parsed = response.body.kind === 'json' ? response.body.value : null;
+  const payload = isJsonObject(parsed) && isJsonObject(parsed.error)
+    ? parsed
+    : { error: { message: renderedErrorText(response) || `HTTP ${response.head.status}`, type: 'api_error' } };
+  dump?.frame(eventFrame(payload));
+  return [sseFrame(JSON.stringify(payload))];
+};
+
+export const formatOpenAIEarlyFailure = (
+  failure: EarlyStreamFailure,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] =>
+  failure.kind === 'panic'
+    ? [encodeOpenAISseFailure(failure.error, dump)]
+    : formatOpenAIJsonDataEarlyError(failure.response, dump);

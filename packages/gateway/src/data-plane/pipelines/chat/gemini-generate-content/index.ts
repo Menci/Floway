@@ -4,6 +4,8 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from './lib/affinity.ts';
 import {
+  formatGeminiEarlyFailure,
+  GEMINI_SSE_KEEP_ALIVE_FRAME,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentPanicResponse,
   geminiGenerateContentRoutingUnavailableError,
@@ -18,6 +20,7 @@ import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts'
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { geminiGenerateContentTarget } from './target.ts';
 import {
+  createEarlyStreamHttpStage,
   createResolveCandidatesStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -28,7 +31,6 @@ import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -40,7 +42,7 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const geminiGenerateContentGeneratePipeline = compose({
   name: 'gateway:gemini-generate-content',
-  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent, chatStreamSpace, chatTranslationSpace],
+  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent, chatTranslationSpace],
   request: {
     'inbound.http.headers': required,
     'inbound.http.body': required,
@@ -50,6 +52,10 @@ const geminiGenerateContentGeneratePipeline = compose({
   response: INBOUND_HTTP_RESPONSE,
   stages: [
     parseGeminiGenerateContentHttpStage,
+    createEarlyStreamHttpStage('geminiGenerateContent', {
+      keepAliveFrame: () => GEMINI_SSE_KEEP_ALIVE_FRAME,
+      onNonStreamError: formatGeminiEarlyFailure,
+    }),
     encodeGeminiGenerateContentHttpStage,
     createResolveCandidatesStage({
       kind: 'chat',
@@ -80,7 +86,7 @@ const geminiGenerateContentGeneratePipeline = compose({
 export const geminiGenerateContentEntry = {
   entry: compile(compose({
     name: 'gateway:gemini-generate-content:action',
-    spaces: [gatewaySpace, chatStreamSpace],
+    spaces: [gatewaySpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [

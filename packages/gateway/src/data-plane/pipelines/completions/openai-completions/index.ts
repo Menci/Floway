@@ -3,6 +3,7 @@ import { encodeOpenAICompletionsHttpStage } from './stages/encode-http.ts';
 import { parseOpenAICompletionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
+  createEarlyStreamHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   gatewaySpace,
@@ -11,6 +12,7 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
+  formatOpenAIEarlyFailure,
   localApiError,
   openaiPanicResponse,
   openaiUnsupportedUpstreamError,
@@ -72,6 +74,9 @@ export const openaiCompletionsEntry = {
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAICompletionsHttpStage,
+      createEarlyStreamHttpStage('openaiCompletions', {
+        onNonStreamError: formatOpenAIEarlyFailure,
+      }),
       encodeOpenAICompletionsHttpStage,
       createResolveCandidatesStage({
         kind: 'chat',

@@ -1,15 +1,36 @@
-import { protocolError } from '../../../common/index.ts';
-import { localApiError } from '../../../common/lib/openai-errors.ts';
-import type { Err } from '@floway-dev/pipeline';
 import {
+  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+} from './items.ts';
+import {
+  internalDebugErrorFields,
+  toInternalDebugError,
+} from '../../../../shared/internal-error.ts';
+import {
+  protocolError,
+  renderedErrorText,
+  sseResponseHeaders,
+  type EarlyStreamFailure,
+  type GatewayServices,
+  type RenderedHttpError,
+} from '../../../common/index.ts';
+import { localApiError } from '../../../common/lib/openai-errors.ts';
+import { setHeader, type Err, type HttpHeaders } from '@floway-dev/pipeline';
+import {
+  eventFrame,
   isJsonObject,
+  sseFrame,
   type OpenAIErrorBodyEx,
+  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
-import type {
-  OpenAIResponsesErrorBodyEx,
-  OpenAIResponsesStreamEventEx,
+import {
+  openaiResponsesProtocolFrameToSSEFrame,
+  type OpenAIResponsesErrorBodyEx,
+  type OpenAIResponsesErrorEx,
+  type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type {
+  HttpResponseHead,
   OperationError,
   OperationStreamError,
 } from '@floway-dev/upstream';
@@ -118,3 +139,97 @@ export const openaiResponsesStreamErrorMessage = (error: OperationStreamError): 
     return error.message;
   }
 };
+
+// https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
+export const OPENAI_RESPONSES_DONE_FRAME = sseFrame('[DONE]');
+
+export const buildOpenAIResponsesSseHeaders = (head: Pick<HttpResponseHead, 'headers'>): HttpHeaders => setHeader(
+  sseResponseHeaders(head),
+  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+);
+
+export const openaiResponsesInternalError = (error: unknown): OpenAIResponsesErrorEx => {
+  const debug = toInternalDebugError(error);
+  return {
+    code: debug.type,
+    message: debug.message,
+    provider_specific_fields: internalDebugErrorFields(debug),
+  };
+};
+
+// SDKs raise on the nested payload; the Responses event also has native top-level fields.
+// https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/core/streaming.ts#L69-L71
+export const encodeOpenAIResponsesErrorEvent = (
+  failure: OpenAIResponsesErrorEx,
+  sequenceNumber: number,
+  dump: GatewayServices['dump'],
+): SseWritableFrame => {
+  const frame = eventFrame<OpenAIResponsesStreamEventEx>({
+    type: 'error',
+    sequence_number: sequenceNumber,
+    code: failure.code,
+    message: failure.message,
+    param: null,
+    error: failure,
+  });
+  dump?.frame(frame);
+  return openaiResponsesProtocolFrameToSSEFrame(frame);
+};
+
+const encodeOpenAIResponsesInitialSseFailure = (
+  error: unknown,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => [
+  encodeOpenAIResponsesErrorEvent(openaiResponsesInternalError(error), 0, dump),
+  OPENAI_RESPONSES_DONE_FRAME,
+];
+
+const formatOpenAIResponsesEarlyError = (
+  response: RenderedHttpError,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const parsed = response.body.kind === 'json' ? response.body.value : null;
+  let code = `http_${response.head.status}`;
+  let message = '';
+  let nestedError: Record<string, unknown> | null = null;
+
+  if (isJsonObject(parsed)) {
+    if (isJsonObject(parsed.error)) {
+      const errObj = parsed.error;
+      if (typeof errObj.code === 'string') code = errObj.code;
+      else if (typeof errObj.type === 'string') code = errObj.type;
+      if (typeof errObj.message === 'string') message = errObj.message;
+      nestedError = { ...errObj, code };
+    } else if (typeof parsed.message === 'string') {
+      if (typeof parsed.code === 'string') code = parsed.code;
+      message = parsed.message;
+    }
+  }
+
+  if (message.length === 0) {
+    message = renderedErrorText(response) || `HTTP ${response.head.status}`;
+  }
+  const errorObject = nestedError !== null
+    ? { ...nestedError, message }
+    : { code, message };
+
+  const event = {
+    type: 'error',
+    sequence_number: 0,
+    code,
+    message,
+    param: null,
+    error: errorObject,
+  };
+  dump?.frame(eventFrame(event));
+  return [sseFrame(JSON.stringify(event), 'error'), OPENAI_RESPONSES_DONE_FRAME];
+};
+
+export const formatOpenAIResponsesEarlyFailure = (
+  failure: EarlyStreamFailure,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] =>
+  failure.kind === 'panic'
+    ? encodeOpenAIResponsesInitialSseFailure(failure.error, dump)
+    : formatOpenAIResponsesEarlyError(failure.response, dump);
