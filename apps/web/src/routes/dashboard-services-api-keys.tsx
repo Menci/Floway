@@ -4,6 +4,7 @@ import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-services-api-keys';
 import { requireDashboardSession } from './guards';
 import { abortOptions, api, callApi } from '../api/client';
+import { getClientSettings, type ClientSettingsSnapshot } from '../api/client-settings';
 import { mapResult, mergeResults } from '../api/partial-results';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../api/types';
 import type { AgentSetupLease } from '../components/api-keys/agent-setup';
@@ -22,6 +23,7 @@ import { ResourceListActions, ResourceListPanel } from '../components/ui/resourc
 import { useCopyToClipboard } from '../components/ui/use-copy-to-clipboard';
 import { useDialogInvocation } from '../components/ui/use-dialog-invocation';
 import { useRefresh } from '../components/ui/use-refresh';
+import { resolveClientSettings } from '@floway-dev/protocols/browser';
 
 const selectedKeyStorageKey = 'floway-agent-setup-selected-key';
 
@@ -31,6 +33,7 @@ interface ApiKeysPageData {
   keys: ApiKey[] | null;
   upstreams: UpstreamOption[] | null;
   models: ControlPlaneModel[] | null;
+  clientSettings: ClientSettingsSnapshot | null;
   error: string | null;
 }
 
@@ -41,23 +44,30 @@ interface LoaderData extends ApiKeysPageData {
 }
 
 const loadPageData = async (
-  current: Pick<ApiKeysPageData, 'keys' | 'upstreams' | 'models'>,
+  current: Pick<ApiKeysPageData, 'keys' | 'upstreams' | 'models' | 'clientSettings'>,
   signal?: AbortSignal,
 ): Promise<ApiKeysPageData> => {
-  const [keysRes, upstreamsRes, modelsRes] = await Promise.all([
+  const [keysRes, upstreamsRes, modelsRes, clientSettingsRes] = await Promise.all([
     callApi(() => api.api.keys.$get(undefined, abortOptions(signal))),
     callApi(() => api.api['upstream-options'].$get({ query: { view: 'key' } }, abortOptions(signal))),
     callApi(() => api.api.models.$get({ query: { include_unlisted: 'true' } }, abortOptions(signal))),
+    getClientSettings(signal),
   ]);
   const { values, error } = mergeResults(current, {
     keys: keysRes,
     upstreams: upstreamsRes,
     models: mapResult(modelsRes, body => body.data),
+    clientSettings: clientSettingsRes,
   });
   return { ...values, error };
 };
 
-const unloadedPageData: Pick<ApiKeysPageData, 'keys' | 'upstreams' | 'models'> = { keys: null, upstreams: null, models: null };
+const unloadedPageData: Pick<ApiKeysPageData, 'keys' | 'upstreams' | 'models' | 'clientSettings'> = {
+  keys: null,
+  upstreams: null,
+  models: null,
+  clientSettings: null,
+};
 
 export async function clientLoader(): Promise<LoaderData> {
   requireDashboardSession();
@@ -131,8 +141,11 @@ export default function DashboardServicesApiKeys({ loaderData }: Route.Component
     await refresh();
   };
 
-  const { keys, models, upstreams } = data;
-  const loaded = keys !== null && models !== null && upstreams !== null;
+  const { clientSettings, keys, models, upstreams } = data;
+  const loaded = keys !== null && models !== null && upstreams !== null && clientSettings !== null;
+  const parentClientSettings = clientSettings !== null
+    ? resolveClientSettings({ global: clientSettings.global, user: clientSettings.user })
+    : null;
 
   return (
     <section className="dashboard-page">
@@ -180,21 +193,23 @@ export default function DashboardServicesApiKeys({ loaderData }: Route.Component
           />
         </Panel>
 
-        {editorDialog.invocation?.value.kind === 'create' && <KeyDialog
+        {editorDialog.invocation?.value.kind === 'create' && parentClientSettings !== null && <KeyDialog
           open={editorDialog.isOpen}
           key={editorDialog.invocation.key}
           mode="create"
           onOpenChange={open => { if (!open) editorDialog.close(); }}
           onSaved={async key => { await refresh(); selectKey(key.id); }}
+          parentClientSettings={parentClientSettings}
           upstreams={upstreams}
         />}
-        {editorDialog.invocation?.value.kind === 'edit' && <KeyDialog
+        {editorDialog.invocation?.value.kind === 'edit' && parentClientSettings !== null && <KeyDialog
           open={editorDialog.isOpen}
           apiKey={editorDialog.invocation.value.apiKey}
           key={editorDialog.invocation.key}
           mode="edit"
           onOpenChange={open => { if (!open) editorDialog.close(); }}
           onSaved={refresh}
+          parentClientSettings={parentClientSettings}
           upstreams={upstreams}
         />}
         {rotateDialog.invocation && <RotateKeyDialog

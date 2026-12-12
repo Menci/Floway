@@ -3,15 +3,25 @@ import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { OutcomeToastProvider } from '../../src/components/ui/outcome-toast';
+import { i18n } from '../../src/i18n';
 import DashboardAdminSiteSettings from '../../src/routes/dashboard-admin-site-settings';
 import { useSiteSettingsStore } from '../../src/stores/site-settings-store';
 import { renderInApp } from '../render';
+import type { ClientSettingsOverrides } from '@floway-dev/protocols/browser';
 
 beforeEach(() => useSiteSettingsStore.setState({ siteName: null, loaded: false }));
 afterEach(() => vi.unstubAllGlobals());
 
-const renderPage = (siteName: string | null) => {
-  const loaderData = { siteName, error: null };
+const renderPage = (
+  siteName: string | null,
+  globalClientSettings: ClientSettingsOverrides = {},
+) => {
+  const loaderData = {
+    siteName,
+    error: null,
+    globalClientSettings,
+    clientSettingsError: null,
+  };
   return renderInApp(<RouterProvider router={createMemoryRouter([
     {
       path: '/',
@@ -57,4 +67,24 @@ it('reports a failed save instead of clearing the field', async () => {
   expect(await screen.findByText('Unavailable')).toBeTruthy();
   expect(view.container.querySelector('input')!.value).toBe('Old Name');
   expect(useSiteSettingsStore.getState().siteName).toBeNull();
+});
+
+it('saves global client settings overrides via PUT /api/client-settings/global', async () => {
+  const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), init });
+    return Response.json({ global: { randomizeUpstreams: true } });
+  }));
+  renderPage('Old Name');
+
+  fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') }));
+  fireEvent.click(await screen.findByRole('option', { name: i18n.t('common.on') }));
+  await act(async () => {
+    screen.getByRole('button', { name: i18n.t('settings.client.save') }).click();
+  });
+
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(new URL(requests[0]!.url, 'http://localhost').pathname).toBe('/api/client-settings/global');
+  expect(requests[0]!.init?.method).toBe('PUT');
+  expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ randomizeUpstreams: true });
 });
