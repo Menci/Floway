@@ -7,12 +7,12 @@ import type { SidecarCodec } from '../../../src/round-trip/codec.ts';
 import { ROUND_TRIP_SIDECAR_VERSION, encodeRoundTripSidecar } from '../../../src/round-trip/sidecar.ts';
 import { buildTargetPayloadFor, pairs } from '../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
-import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-const buildChatRequest = async (payload: OpenAIResponsesRequestPayloadEx, codec: SidecarCodec) => ({
+const buildChatRequest = async (payload: CanonicalOpenAIResponsesPayload, codec: SidecarCodec) => ({
   target: await buildTargetPayloadFor(pairs.responsesToChat[0], pairs.responsesToChat[1], { ...payload, stream: true }, { sidecarCodec: codec }),
 });
-const buildMessagesRequest = async (payload: OpenAIResponsesRequestPayloadEx, codec: SidecarCodec, options: { fallbackMaxOutputTokens?: number } = {}) => ({
+const buildMessagesRequest = async (payload: CanonicalOpenAIResponsesPayload, codec: SidecarCodec, options: { fallbackMaxOutputTokens?: number } = {}) => ({
   target: await buildTargetPayloadFor(pairs.responsesToMessages[0], pairs.responsesToMessages[1], { ...payload, stream: true }, { sidecarCodec: codec, ...options }),
 });
 
@@ -21,7 +21,6 @@ const replayedTurn: OpenAIResponsesSourceAssistantTurn = [
 ];
 
 const request = (sidecar: string): CanonicalOpenAIResponsesPayload => ({
-  model: 'test',
   tools: [
     { type: 'namespace', name: 'web', description: '', tools: [{ type: 'function', name: 'run', parameters: { type: 'object', properties: {} } }] },
   ],
@@ -74,7 +73,6 @@ it.each(['openaiChatCompletions', 'anthropicMessages'] as const)('bypasses ordin
     sourceTurnDigest: await computeOpenAIResponsesTurnDigest(calls),
   });
   const source: CanonicalOpenAIResponsesPayload = {
-    model: 'test',
     stream: true,
     input: [
       ...calls, createOpenAIResponsesSidecarItem('carrier', sidecar),
@@ -108,7 +106,6 @@ it.each(['openaiChatCompletions', 'anthropicMessages'] as const)('allocates bare
     sourceTurnDigest: await computeOpenAIResponsesTurnDigest([]),
   });
   const source: CanonicalOpenAIResponsesPayload = {
-    model: 'test',
     stream: true,
     input: [
       { type: 'function_call', namespace: 'a.b', name: 'run', call_id: 'first', arguments: '{}' },
@@ -152,7 +149,7 @@ it.each(['additional_tools', 'tool_search_output'] as const)('restores assistant
       ? { type, role: 'developer' as const, tools: [{ type: 'function' as const, name: 'lookup' }] }
       : { type, call_id: 'load', execution: 'client' as const, tools: [{ type: 'function' as const, name: 'lookup' }] };
     const source: CanonicalOpenAIResponsesPayload = {
-      model: 'test', stream: true, input: [...turns[0], carriers[0], inventory, ...turns[1], carriers[1]],
+      stream: true, input: [...turns[0], carriers[0], inventory, ...turns[1], carriers[1]],
     };
     const original = structuredClone(source);
     const result = target === 'openaiChatCompletions'

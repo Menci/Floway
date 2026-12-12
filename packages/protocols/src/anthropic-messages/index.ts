@@ -2,6 +2,7 @@ import type { ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
 import type * as Beta from './sdk-beta.ts';
 import type * as Native from './sdk-stable.ts';
 import type { AnthropicMessagesUsage, AnthropicMessagesUsageDelta, AnthropicMessagesUsageDeltaEx } from './usage.ts';
+import type { WithOpaqueBlobAffinity } from '../common/opaque-blob-affinity.ts';
 import type { OpenWire } from '../common/open-wire.ts';
 
 export { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS, ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from './constants.ts';
@@ -12,7 +13,6 @@ export type AnthropicMessagesThinkingConfig = OpenWire<Beta.BetaThinkingConfigPa
 export type AnthropicMessagesThinkingDisplay = NonNullable<OpenWire<Beta.BetaThinkingConfigEnabled['display']>>;
 
 export interface AnthropicMessagesPayload extends Omit<Native.MessageCreateParamsBase & Beta.MessageCreateParamsBase, 'model' | 'messages' | 'max_tokens' | 'system' | 'metadata' | 'stop_sequences' | 'stream' | 'temperature' | 'top_p' | 'top_k' | 'tools' | 'tool_choice' | 'thinking' | 'output_config' | 'service_tier' | 'speed'> {
-  model: string;
   messages: AnthropicMessagesMessage[];
   max_tokens: number;
   system?: string | AnthropicMessagesTextBlockParam[];
@@ -33,6 +33,10 @@ export interface AnthropicMessagesPayload extends Omit<Native.MessageCreateParam
   // protocol layer because the gateway treats `speed: 'fast'` as the canonical
   // client signal regardless of which upstream serves it.
   speed?: OpenWire<Beta.MessageCreateParamsBase['speed']>;
+}
+
+export interface AnthropicMessagesPayloadEx extends Omit<AnthropicMessagesPayload, 'messages'> {
+  messages: AnthropicMessagesMessageEx[];
 }
 
 // Request citation parameters and output citations differ in nullable file metadata.
@@ -96,8 +100,17 @@ export type AnthropicMessagesWebSearchToolResultError = Omit<OpenWire<Native.Web
 export type AnthropicMessagesWebSearchToolResultBlock = OpenWire<Native.WebSearchToolResultBlock | Beta.BetaWebSearchToolResultBlock>;
 export type AnthropicMessagesWebSearchToolResultBlockParam = OpenWire<Native.WebSearchToolResultBlockParam | Beta.BetaWebSearchToolResultBlockParam>;
 
+type AnnotateAnthropicOpaqueBlocks<TBlock> =
+  TBlock extends { type: 'thinking' }
+    ? TBlock & WithOpaqueBlobAffinity<'signature'>
+    : TBlock extends { type: 'redacted_thinking' }
+      ? TBlock & WithOpaqueBlobAffinity<'data'>
+      : TBlock;
+
 export type AnthropicMessagesThinkingBlock = OpenWire<Native.ThinkingBlock>;
+export type AnthropicMessagesThinkingBlockEx = AnthropicMessagesThinkingBlock & WithOpaqueBlobAffinity<'signature'>;
 export type AnthropicMessagesRedactedThinkingBlock = OpenWire<Native.RedactedThinkingBlock>;
+export type AnthropicMessagesRedactedThinkingBlockEx = AnthropicMessagesRedactedThinkingBlock & WithOpaqueBlobAffinity<'data'>;
 
 // The beta stop details add fallback guidance the stable details omit.
 export type AnthropicMessagesRefusalStopDetails = OpenWire<Native.RefusalStopDetails> & Partial<OpenWire<Omit<Beta.BetaRefusalStopDetails, keyof Native.RefusalStopDetails>>>;
@@ -108,6 +121,7 @@ export type AnthropicMessagesUserContentBlock = AnthropicMessagesInputContentBlo
 
 export type AnthropicMessagesAssistantContentBlock = OpenWire<Native.ContentBlock | Beta.BetaContentBlock>;
 export type AnthropicMessagesAssistantInputContentBlock = OpenWire<Native.ContentBlockParam | Beta.BetaContentBlockParam>;
+export type AnthropicMessagesAssistantInputContentBlockEx = AnnotateAnthropicOpaqueBlocks<AnthropicMessagesAssistantInputContentBlock>;
 export type AnthropicMessagesInputContentBlock = AnthropicMessagesAssistantInputContentBlock | AnthropicMessagesDocumentBlockEx | AnthropicMessagesToolResultBlockEx;
 
 export interface AnthropicMessagesUserMessage extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
@@ -118,6 +132,10 @@ export interface AnthropicMessagesUserMessage extends Omit<Beta.BetaMessageParam
 export interface AnthropicMessagesAssistantMessage extends Omit<Beta.BetaMessageParam, 'role' | 'content'> {
   role: 'assistant';
   content: string | AnthropicMessagesAssistantInputContentBlock[];
+}
+
+export interface AnthropicMessagesAssistantMessageEx extends Omit<AnthropicMessagesAssistantMessage, 'content'> {
+  content: string | AnthropicMessagesAssistantInputContentBlockEx[];
 }
 
 // The Anthropic Messages API role enum is "user" | "assistant" | "system"
@@ -131,6 +149,7 @@ export interface AnthropicMessagesSystemMessage extends Omit<Beta.BetaMessagePar
 }
 
 export type AnthropicMessagesMessage = AnthropicMessagesUserMessage | AnthropicMessagesAssistantMessage | AnthropicMessagesSystemMessage;
+export type AnthropicMessagesMessageEx = AnthropicMessagesUserMessage | AnthropicMessagesAssistantMessageEx | AnthropicMessagesSystemMessage;
 
 export interface AnthropicMessagesClientTool {
   type?: 'custom' | null;
@@ -163,6 +182,20 @@ export interface AnthropicMessagesResult extends Omit<Native.Message, 'content' 
   container: Native.Container | Beta.BetaContainer | null;
   stop_sequence: string | null;
   usage: AnthropicMessagesUsage;
+}
+
+// Official response from POST /v1/messages/count_tokens.
+// https://platform.claude.com/docs/en/api/messages-count-tokens
+export interface AnthropicMessagesCountTokensResult {
+  input_tokens: number;
+  [key: string]: unknown;
+}
+
+// GitHub Copilot's translated /v1/messages/count_tokens endpoint returns
+// `total_tokens` in place of Anthropic's `input_tokens`.
+export interface AnthropicMessagesCountTokensResultEx extends Omit<AnthropicMessagesCountTokensResult, 'input_tokens'> {
+  input_tokens?: number;
+  total_tokens?: number;
 }
 
 export type AnthropicMessagesStreamEventEx =
@@ -242,7 +275,10 @@ export interface AnthropicMessagesErrorEventEx {
   };
 }
 
-export { parseAnthropicMessagesStream, type ParseAnthropicMessagesStreamOptions } from './stream.ts';
+export {
+  decodeAnthropicMessagesStream,
+  type DecodeAnthropicMessagesStreamOptions,
+} from './stream.ts';
 
 // Parse an inbound `anthropic-beta` header into the comma-separated beta
 // slice that variant selection and policy filters consume. Returns an empty
@@ -255,3 +291,10 @@ export { generateAnthropicId } from './id.ts';
 export { createAnthropicMessagesEventAccumulator, isAnthropicMessagesErrorEvent, reassembleAnthropicMessagesEvents, type AnthropicMessagesEventAccumulator } from './reassemble.ts';
 export { anthropicMessagesProtocolFrameToSSEFrame } from './to-sse.ts';
 export { PROMPT_TOO_LONG_MESSAGE, buildPromptTooLongBody } from './context-window-error.ts';
+export {
+  decodeAnthropicError,
+  type AnthropicErrorBody,
+  type AnthropicErrorBodyEx,
+  type AnthropicErrorDetail,
+  type AnthropicErrorDetailEx,
+} from './error.ts';

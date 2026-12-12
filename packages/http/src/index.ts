@@ -15,13 +15,18 @@
 // unmasked binary payloads. Lets WebSocket-tunnelled protocols stay
 // runtime-agnostic in the same way TCP+TLS protocols already are.
 //
+// Wire-level HTTP transport package with zero workspace dependencies: handles
+// sockets, TLS, framing, and transport errors while higher-level redaction and
+// header wrappers (`Secret`, `HttpHeaders`) live in `@floway-dev/pipeline`.
+//
 // We intend to extract and publish this package as an independent library,
 // so its export surface is the whole protocol layer rather than the subset
 // the rest of the workspace happens to call — a root export with no in-repo
 // consumer is deliberate public API, not dead surface.
 
 export type { DuplexStream, Fetcher, FetchInit, HttpContentDecoders, HttpHeaderLines, HttpRequest, RawHttpResponse, ReplayableBody } from './types.ts';
-export { isReplayableBody, toRequestInit } from './request-body.ts';
+export { isReplayableBody, readReplayableBody, toRequestInit } from './request-body.ts';
+export { directFetcher } from './direct-fetcher.ts';
 
 export { fetchOnStream } from './fetch-on-stream.ts';
 export { parseHttpResponse, toWebResponse } from './parser.ts';
@@ -33,9 +38,9 @@ export type { CheckServerIdentity, PeerCertificateIdentity, UserspaceTlsOptions,
 export { wsUpgradeAndFrame } from './ws-upgrade.ts';
 export type { WsUpgradeOptions } from './ws-upgrade.ts';
 
-export { signalAbortReason } from './abort.ts';
+export { isAbortError, signalAbortReason } from './abort.ts';
 
-export { HttpProtocolError } from './errors.ts';
+export { HTTP_TRANSPORT_FAILURE, HttpProtocolError, HttpTransportError, isFailoverTransportError } from './errors.ts';
 export type { HttpProtocolErrorCode } from './errors.ts';
 
 export { STATUS_LINE } from './grammar.ts';

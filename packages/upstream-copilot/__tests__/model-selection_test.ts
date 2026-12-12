@@ -90,3 +90,16 @@ test('resolveCopilotRawModel prioritizes explicit 1m intent even when effort can
 
   assertEquals(resolved?.id, 'claude-opus-4.6-1m');
 });
+
+test('resolveCopilotRawModel falls back to base variant when fast is requested and no -fast sibling exists', () => {
+  const resolved = resolveCopilotRawModel(
+    models(
+      model('gpt-5.4'),
+      model('gpt-5.4-1m', { contextWindow: 1_000_000 }),
+    ),
+    'gpt-5.4',
+    { fast: true },
+  );
+
+  assertEquals(resolved?.id, 'gpt-5.4');
+});

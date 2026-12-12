@@ -61,10 +61,9 @@ const applyAnthropicMessagesUsageDelta = (usage: AnthropicMessagesUsage, update:
 
 const createBlockAccumulator = (event: Extract<AnthropicMessagesStreamEventEx, { type: 'content_block_start' }>): AnthropicMessagesBlockAccumulator => {
   const block = event.content_block;
-  const rawBlock = block as unknown as Record<string, unknown>;
   const knownKeys = KNOWN_BLOCK_KEYS_BY_TYPE[block.type] ?? FALLBACK_BLOCK_KNOWN;
   const extras: Record<string, unknown> = Object.create(null);
-  captureExtras(rawBlock, knownKeys, extras);
+  captureExtras(block, knownKeys, extras);
   const withExtras = <T extends AnthropicMessagesBlockAccumulator>(acc: T): T =>
     Object.keys(extras).length > 0 ? Object.assign(acc, { extras }) : acc;
 
@@ -162,7 +161,7 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       model = event.message.model;
       stopDetails = event.message.stop_details;
       usage = { ...event.message.usage };
-      captureExtras(event.message as unknown as Record<string, unknown>, KNOWN_MESSAGE_KEYS, resultExtras);
+      captureExtras(event.message, KNOWN_MESSAGE_KEYS, resultExtras);
       break;
     case 'content_block_start':
       blocks[event.index] = createBlockAccumulator(event);

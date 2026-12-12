@@ -1,5 +1,3 @@
-import { klona } from 'klona/json';
-
 import { partitionGeminiGenerateContentTurns, type GeminiGenerateContentConversationTurn as GeminiGenerateContentTurn } from './conversation-turns.ts';
 import type { GeminiGenerateContentSourceAssistantTurn } from './round-trip.ts';
 import { geminiFunctionParameters, geminiResponseSchema } from './schema.ts';
@@ -21,7 +19,7 @@ import type {
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
 import { geminiGenerateContentPartKind } from '@floway-dev/protocols/gemini-generate-content';
-import type { GeminiGenerateContentThinkingConfig, GeminiGenerateContentContent, GeminiGenerateContentPart, GeminiGenerateContentPayload, GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentThinkingConfig, GeminiGenerateContentContent, GeminiGenerateContentPart, GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 
 // Translate Google's named thinking levels to target effort names; the default
 // sentinel leaves effort unset. Preserve all other open-string values verbatim.
@@ -234,7 +232,7 @@ const geminiGenerateContentCallIds = (turn: GeminiGenerateContentSourceAssistant
   return callIds;
 };
 
-export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentRequest): SourceReading<GeminiGenerateContentSourceAssistantTurn> => {
+export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentPayload): SourceReading<GeminiGenerateContentSourceAssistantTurn> => {
   let contentIndex = 0;
   const instruction = geminiGenerateContentSystemToIR(payload.systemInstruction);
 
@@ -258,7 +256,7 @@ export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentR
   };
 };
 
-const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest): IRInputSettings => {
+const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentPayload): IRInputSettings => {
   const config = payload.generationConfig ?? undefined;
   const thinkingConfig = config?.thinkingConfig ?? undefined;
   const budget = thinkingConfig?.thinkingBudget ?? undefined;
@@ -276,12 +274,11 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest
   const effort = statedLevel ?? (budget === 0 ? 'none' : undefined);
   const schema = config === undefined ? undefined : geminiResponseSchema(config);
   const outputFormat: IRInputOutputFormat | undefined = schema !== undefined
-    ? { type: 'json_schema', schema: klona(schema), name: 'gemini_response' }
+    ? { type: 'json_schema', schema, name: 'gemini_response' }
     : config?.responseMimeType === 'application/json' ? { type: 'json_object' } : undefined;
   const serviceTier = generateContentServiceTierToIR(payload.serviceTier);
 
   return {
-    model: payload.model,
     stream: true,
     ...(config?.temperature == null ? {} : { temperature: config.temperature }),
     ...(config?.topP == null ? {} : { top_p: config.topP }),

@@ -28,7 +28,10 @@ interface TransformCall {
   fit?: string;
 }
 
-const recordingImages = (result: Uint8Array): { binding: ImagesBinding; transforms: TransformCall[]; outputs: { format: string; quality?: number }[] } => {
+const recordingImages = (
+  result: Uint8Array,
+  gate?: Promise<void>,
+): { binding: ImagesBinding; transforms: TransformCall[]; outputs: { format: string; quality?: number }[] } => {
   const transforms: TransformCall[] = [];
   const outputs: { format: string; quality?: number }[] = [];
   const binding: ImagesBinding = {
@@ -38,9 +41,10 @@ const recordingImages = (result: Uint8Array): { binding: ImagesBinding; transfor
           transforms.push(options);
           return transformer;
         },
-        output(options: { format: string; quality?: number }) {
+        async output(options: { format: string; quality?: number }) {
           outputs.push(options);
-          return Promise.resolve({ image: () => streamOf(result) });
+          if (gate) await gate;
+          return { image: () => streamOf(result) };
         },
       };
       return transformer;
@@ -49,7 +53,7 @@ const recordingImages = (result: Uint8Array): { binding: ImagesBinding; transfor
   return { binding, transforms, outputs };
 };
 
-const installMemoryStore = (): { store: Map<string, Uint8Array>; calls: { get: number; put: number } } => {
+const createMemoryStore = (): { store: Map<string, Uint8Array>; calls: { get: number; put: number }; cacheStore: ImageCacheStore } => {
   const store = new Map<string, Uint8Array>();
   const calls = { get: 0, put: 0 };
   const cacheStore: ImageCacheStore = {
@@ -66,16 +70,15 @@ const installMemoryStore = (): { store: Map<string, Uint8Array>; calls: { get: n
       return Promise.resolve();
     },
   };
-  initImageCacheStore(cacheStore);
-  return { store, calls };
+  return { store, calls, cacheStore };
 };
 
 const fixedTarget: ImageDimensions = { width: 50, height: 40 };
 
 test('compresses to WebP at the fixed quality, resizing to the resolved target, then caches', async () => {
   const { binding, transforms, outputs } = recordingImages(new Uint8Array([9, 9, 9]));
-  const { store, calls } = installMemoryStore();
-  const processor = createCloudflareImageProcessor(binding);
+  const { store, calls, cacheStore } = createMemoryStore();
+  const processor = createCloudflareImageProcessor(binding, cacheStore);
 
   const output = await processor.compressToWebp(PNG_1x1, fixedTarget);
 
@@ -85,4 +88,56 @@ test('compresses to WebP at the fixed quality, resizing to the resolved target, 
   assertEquals(store.size, 1);
   assert([...store.keys()][0].includes(':50x40:webp:q82'));
   assertEquals(calls.put, 1);
+});
+
+test('uses an explicit per-request cacheStore without calling getImageCacheStore and isolates concurrent processors', async () => {
+  initImageCacheStore({
+    get() {
+      throw new Error('global image cache store must not be called');
+    },
+    put() {
+      throw new Error('global image cache store must not be called');
+    },
+    sweepExpired() {
+      return Promise.resolve();
+    },
+  });
+
+  let releaseA!: () => void;
+  let releaseB!: () => void;
+  const gateA = new Promise<void>(resolve => { releaseA = resolve; });
+  const gateB = new Promise<void>(resolve => { releaseB = resolve; });
+
+  const imagesA = recordingImages(new Uint8Array([1, 2, 3]), gateA);
+  const imagesB = recordingImages(new Uint8Array([4, 5, 6]), gateB);
+  const storeA = createMemoryStore();
+  const storeB = createMemoryStore();
+
+  const processorA = createCloudflareImageProcessor(imagesA.binding, storeA.cacheStore);
+  const processorB = createCloudflareImageProcessor(imagesB.binding, storeB.cacheStore);
+
+  const pendingA = processorA.compressToWebp(PNG_1x1, fixedTarget);
+  const pendingB = processorB.compressToWebp(PNG_1x1, fixedTarget);
+
+  releaseB();
+  const outB = await pendingB;
+  releaseA();
+  const outA = await pendingA;
+
+  assertEquals([...outA], [1, 2, 3]);
+  assertEquals([...outB], [4, 5, 6]);
+  assertEquals(storeA.store.size, 1);
+  assertEquals(storeB.store.size, 1);
+  assertEquals(storeA.calls, { get: 1, put: 1 });
+  assertEquals(storeB.calls, { get: 1, put: 1 });
+
+  const cachedA = await processorA.compressToWebp(PNG_1x1, fixedTarget);
+  const cachedB = await processorB.compressToWebp(PNG_1x1, fixedTarget);
+
+  assertEquals([...cachedA], [1, 2, 3]);
+  assertEquals([...cachedB], [4, 5, 6]);
+  assertEquals(imagesA.outputs.length, 1);
+  assertEquals(imagesB.outputs.length, 1);
+  assertEquals(storeA.calls, { get: 2, put: 1 });
+  assertEquals(storeB.calls, { get: 2, put: 1 });
 });

@@ -4,35 +4,40 @@ import { routeOpenAIChatCompletionsViaOpenAIResponses } from '../../src/index.ts
 import {
   extractStandardIRError,
   irErrorFromStandardWire,
-  parseJSONErrorBody,
   unwrapErrorEnvelope,
 } from '../../src/shared/api-error.ts';
 import { isPlainJSONObject } from '../../src/shared/json/object.ts';
+import { rawJSON } from '../../src/shared/json/raw-json.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 
 const createTrip = async () => {
   const trip = await routeOpenAIChatCompletionsViaOpenAIResponses({
-    model: 'm', stream: true, messages: [{ role: 'user', content: 'hello' }],
+    stream: true, messages: [{ role: 'user', content: 'hello' }],
   }, { sidecarCodec: createTestSidecarCodec() });
   if (trip.type !== 'trip') throw new Error(trip.message);
   return trip;
 };
 
 const parseStandardBody = (value: unknown) => {
-  const parsed = parseJSONErrorBody(new TextEncoder().encode(JSON.stringify(value)));
-  if (!isPlainJSONObject(parsed)) return undefined;
-  const { source, envelopeDetails } = unwrapErrorEnvelope(parsed);
+  if (!isPlainJSONObject(value)) return undefined;
+  const { source, envelopeDetails } = unwrapErrorEnvelope(value);
   return extractStandardIRError(source, envelopeDetails, { requireMessage: true });
 };
 
-test('unrecognized encoding and nonobject JSON leave the upstream body untouched', async () => {
+test('nonobject and unrecognized parsed error bodies leave the upstream response untouched', async () => {
   const trip = await createTrip();
-  const invalid = new Uint8Array([
-    ...new TextEncoder().encode('{"error":{"message":"'), 255, ...new TextEncoder().encode('"}}'),
-  ]);
-  expect(trip.error(500, new Headers(), invalid)).toBeUndefined();
-  for (const body of ['null', '[]', '1.0', '502 Bad Gateway', 'some upstream prose: exceeds the context window of this model']) {
-    expect(trip.error(500, new Headers(), new TextEncoder().encode(body))).toBeUndefined();
+  for (const body of [
+    null,
+    undefined,
+    [],
+    1,
+    rawJSON.rawJSON('1.0'),
+    '502 Bad Gateway',
+    'some upstream prose: exceeds the context window of this model',
+    {},
+    { error: { code: 'context_length_exceeded' } },
+  ]) {
+    expect(trip.error(500, body)).toBeUndefined();
   }
 });
 

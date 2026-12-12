@@ -1,18 +1,8 @@
-import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
-import { mountCodexRoutes } from '../../../src/data-plane/codex/routes.ts';
-import { type AuthVars, authMiddleware } from '../../../src/middleware/auth.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
-import { buildChatGPTUpstreamRecord, buildCustomUpstreamRecord, requestApp, setupAppTest, warmModelsForTest } from '../../test-utils/app.ts';
+import { app as codexApp, buildChatGPTUpstreamRecord, buildCustomUpstreamRecord, requestApp, setupAppTest, warmModelsForTest } from '../../test-utils/app.ts';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-
-const buildCodexApp = () => {
-  const app = new Hono<{ Variables: AuthVars }>();
-  app.use('*', authMiddleware);
-  mountCodexRoutes(app);
-  return app;
-};
 
 const CODEX_USER_AGENT = 'codex_cli_rs/0.169.0';
 
@@ -35,7 +25,7 @@ interface CodexModelsResponse {
 
 const requestCodexModels = async (apiKey: string): Promise<Response> => {
   await warmModelsForTest();
-  return await buildCodexApp().request('/azure-api.codex/models', {
+  return await codexApp.request('/azure-api.codex/models', {
     headers: { authorization: `Bearer ${apiKey}`, 'user-agent': CODEX_USER_AGENT },
   });
 };
@@ -240,7 +230,7 @@ describe('Codex model-provider routes', () => {
 
   it('owns the namespaced alpha-search path', async () => {
     const { apiKey } = await setupAppTest();
-    const response = await buildCodexApp().request('/azure-api.codex/alpha/search', {
+    const response = await codexApp.request('/azure-api.codex/alpha/search', {
       method: 'POST',
       body: JSON.stringify({ commands: {} }),
       headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },

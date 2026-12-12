@@ -40,24 +40,24 @@ export interface PricingThresholdCoordinate {
 export type PricingCoordinateValue = string | PricingThresholdCoordinate;
 export type PricingSelector = Readonly<Record<string, PricingCoordinateValue>>;
 
-export type PricingRuntimeFacts = Readonly<{
+export type PricingContext = Readonly<{
   serviceTier?: string | null | undefined;
   inputTokens?: number | undefined;
 }>;
 
-type PricingRuntimeFactKey<Value> = {
-  [Key in keyof PricingRuntimeFacts]-?: Exclude<PricingRuntimeFacts[Key], null | undefined> extends Value ? Key : never;
-}[keyof PricingRuntimeFacts] & string;
+type PricingContextKey<Value> = {
+  [Key in keyof PricingContext]-?: Exclude<PricingContext[Key], null | undefined> extends Value ? Key : never;
+}[keyof PricingContext] & string;
 
 export type PricingAxis =
-  | { id: string; kind: 'equality'; label: string; fact: PricingRuntimeFactKey<string> }
-  | { id: string; kind: 'threshold'; label: string; fact: PricingRuntimeFactKey<number> };
+  | { id: string; kind: 'equality'; label: string; contextKey: PricingContextKey<string> }
+  | { id: string; kind: 'threshold'; label: string; contextKey: PricingContextKey<number> };
 
-// Each axis binds its authoring metadata to the runtime fact used for request
-// projection, so a new registry entry cannot silently remain runtime-inert.
+// Each axis binds its authoring metadata to the `PricingContext` field used for
+// request projection, so a new registry entry cannot silently remain runtime-inert.
 export const PRICING_AXES = [
-  { id: 'serviceTier', kind: 'equality', label: 'Service Tier', fact: 'serviceTier' },
-  { id: 'inputTokens', kind: 'threshold', label: 'Input Tokens', fact: 'inputTokens' },
+  { id: 'serviceTier', kind: 'equality', label: 'Service Tier', contextKey: 'serviceTier' },
+  { id: 'inputTokens', kind: 'threshold', label: 'Input Tokens', contextKey: 'inputTokens' },
 ] as const satisfies readonly PricingAxis[];
 
 export interface PricingEntry {
@@ -367,28 +367,28 @@ export const tokenPricingEntry = (publishedRates: PriceVector, selector?: Pricin
 
 export const tokenBasePricing = (publishedRates: PriceVector): ModelPricing => basePricing(perMillionTokenRates(publishedRates));
 
-const thresholdMatches = (coordinate: PricingThresholdCoordinate, fact: number): boolean =>
-  coordinate.operator === 'gt' ? fact > coordinate.value : fact >= coordinate.value;
+const thresholdMatches = (coordinate: PricingThresholdCoordinate, value: number): boolean =>
+  coordinate.operator === 'gt' ? value > coordinate.value : value >= coordinate.value;
 
-export const priceRequest = (pricing: ModelPricing | null, facts: PricingRuntimeFacts): PricedRequest => {
+export const priceRequest = (pricing: ModelPricing | null, context: PricingContext): PricedRequest => {
   const compiled = pricing ? compileModelPricing(pricing) : undefined;
   const selector: Record<string, PricingCoordinateValue> = {};
   for (const axis of PRICING_AXES) {
     if (axis.kind !== 'equality') continue;
-    const fact = facts[axis.fact];
-    if (fact != null) selector[axis.id] = fact;
+    const value = context[axis.contextKey];
+    if (value != null) selector[axis.id] = value;
   }
   const scopeKey = equalityScopeKey(canonicalizePricingSelector(selector));
   for (const axis of PRICING_AXES) {
     if (axis.kind !== 'threshold') continue;
-    const fact = facts[axis.fact];
-    if (fact === undefined) continue;
+    const value = context[axis.contextKey];
+    if (value === undefined) continue;
     const bandsByScope = compiled?.thresholdBandsByAxisAndEqualityScope.get(axis.id);
     const bands = [
       ...(bandsByScope?.get('{}') ?? []),
       ...(scopeKey === '{}' ? [] : (bandsByScope?.get(scopeKey) ?? [])),
     ].toSorted((a, b) => b.value - a.value);
-    const band = bands.find(coordinate => thresholdMatches(coordinate, fact));
+    const band = bands.find(coordinate => thresholdMatches(coordinate, value));
     if (band) selector[axis.id] = band;
   }
   const canonicalSelector = canonicalizePricingSelector(selector);

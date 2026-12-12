@@ -1,9 +1,14 @@
 import type { GeminiGenerateContentStreamEvent } from './index.ts';
-import { parseTargetStreamFrames } from '../common/parse-events.ts';
-import { parseSSEStream } from '../common/parse-sse.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '../common/sse.ts';
+import { isGeminiGenerateContentTerminalEvent } from './to-result.ts';
+import {
+  decodeTargetStreamFrames,
+  type ProtocolStreamError,
+  streamOk,
+  type StreamResult,
+} from '../common/decode-stream.ts';
+import type { SseReadableFrame } from '../common/sse.ts';
 
-export interface ParseGeminiGenerateContentStreamOptions {
+export interface DecodeGeminiGenerateContentStreamOptions {
   signal?: AbortSignal | undefined;
 }
 
@@ -21,19 +26,28 @@ export interface ParseGeminiGenerateContentStreamOptions {
 // ordinary frame.
 // https://github.com/googleapis/js-genai/blob/2cdb3b219eefced7fba83fa76474eea58d836d70/test/unit/api_client_test.ts#L136-L183
 // https://github.com/googleapis/go-genai/blob/1f7179b48142fffa8bc0fa6aa1a632633688b16a/api_client_test.go#L431-L439
-export const parseGeminiGenerateContentStream = (
-  body: ReadableStream<Uint8Array>,
-  options: ParseGeminiGenerateContentStreamOptions = {},
-): AsyncGenerator<ProtocolFrame<GeminiGenerateContentStreamEvent>> => (async function* () {
-  for await (const frame of parseTargetStreamFrames<GeminiGenerateContentStreamEvent>(parseSSEStream(body, options), {
-    protocol: 'Gemini generateContent',
-    // Gemini is the protocol that can carry a trailing bare JSON body.
-    onRawFrame: true,
-  })) {
-    if (frame.type === 'done') {
-      yield doneFrame();
+export const decodeGeminiGenerateContentStream = async function* <TTransport = unknown>(
+  frames: AsyncIterable<StreamResult<SseReadableFrame, TTransport>>,
+  options: DecodeGeminiGenerateContentStreamOptions = {},
+): AsyncGenerator<StreamResult<GeminiGenerateContentStreamEvent, ProtocolStreamError<TTransport>>, void, void> {
+  const { signal } = options;
+
+  for await (const frame of decodeTargetStreamFrames<GeminiGenerateContentStreamEvent, TTransport>(
+    frames,
+    {
+      protocol: 'Gemini generateContent',
+      onRawFrame: true,
+      signal,
+    },
+  )) {
+    if (!frame.ok) {
+      yield frame;
       return;
     }
-    yield eventFrame(frame.data);
+    if (frame.value.type === 'done') return;
+
+    const event = frame.value.data;
+    yield streamOk(event);
+    if (isGeminiGenerateContentTerminalEvent(event)) return;
   }
-})();
+};

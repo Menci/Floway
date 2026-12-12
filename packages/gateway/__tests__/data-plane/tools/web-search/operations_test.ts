@@ -68,3 +68,39 @@ test('open_page does not guess when multiple redirected pages are ambiguous', as
     expect(ir.results[0]?.snippet).toContain('No page returned');
   }
 });
+
+test('web-search rethrows backend errors only when session.signal is aborted', async () => {
+  const strayAbort = new DOMException('provider timeout', 'AbortError');
+  const active = new AbortController();
+  const makeSession = (signal: AbortSignal): WebSearchExecutionSession => ({
+    getBackend: () => Promise.resolve({
+      type: 'enabled',
+      backend: 'microsoft-web-iq',
+      impl: {
+        search: () => Promise.reject(strayAbort),
+        fetchPage: () => Promise.reject(strayAbort),
+      },
+    }),
+    filters: {},
+    apiKeyId: 'key',
+    pageCache: new Map(),
+    includeSearchActionSources: false,
+    signal,
+  });
+
+  const searchParsed = parseWebSearchOperations({ search_query: [{ q: 'floway' }] });
+  assert(searchParsed.kind === 'ops');
+  const searchOp = searchParsed.ops[0]!;
+  const activeSearchIr = await executeOperationToIr(searchOp, makeSession(active.signal), new Map());
+  expect(activeSearchIr.results[0]?.snippet).toContain('provider timeout');
+
+  const { parsed: openParsed, ops: openList } = openOps(['https://example.com/slow']);
+  const activeBatch = await startBatchFetch(openParsed, makeSession(active.signal));
+  const activeOpenIr = await executeOperationToIr(openList[0]!, makeSession(active.signal), activeBatch);
+  expect(activeOpenIr.results[0]?.snippet).toContain('provider timeout');
+
+  const aborted = new AbortController();
+  aborted.abort(strayAbort);
+  await expect(executeOperationToIr(searchOp, makeSession(aborted.signal), new Map())).rejects.toBe(strayAbort);
+  await expect(startBatchFetch(openParsed, makeSession(aborted.signal))).rejects.toBe(strayAbort);
+});

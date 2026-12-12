@@ -102,7 +102,7 @@ const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): 
   setOwnProperty(acc, key, value);
 };
 
-export const captureExtras = (source: Record<string, unknown>, knownKeys: ReadonlySet<string>, into: Record<string, unknown>): void => {
+export const captureExtras = (source: object, knownKeys: ReadonlySet<string>, into: Record<string, unknown>): void => {
   for (const [key, value] of Object.entries(source)) {
     if (knownKeys.has(key)) continue;
     accumulate(into, key, value);

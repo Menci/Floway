@@ -31,7 +31,6 @@ test('a cold candidate read returns empty without triggering upstream I/O', asyn
         randomizeUpstreams: false,
         model: 'eventual-model',
         kind: 'chat',
-        runtimeLocation: 'TEST',
       });
       expect(result.candidates).toEqual([]);
       expect(result.sawModel).toBe(false);
@@ -70,10 +69,9 @@ test('randomizes upstream candidate groups without splitting or reordering a gro
           randomizeUpstreams: true,
           model: 'or/gpt-4o',
           kind: 'chat',
-          runtimeLocation: 'TEST',
         });
         assertEquals(
-          resolved.candidates.map(candidate => `${candidate.model.id}@${candidate.upstream.upstreamId}`),
+          resolved.candidates.map(candidate => `${candidate.model.id}@${candidate.upstream.id}`),
           ['or/gpt-4o@up_b', 'gpt-4o@up_b', 'or/gpt-4o@up_a', 'gpt-4o@up_a'],
         );
         expect(random).toHaveBeenCalledOnce();
@@ -113,11 +111,11 @@ test('enumerateModelCandidates: healthy upstream still resolves alongside a reje
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const resolvedExisting = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'ok-model', kind: 'chat', runtimeLocation: 'TEST' });
-      assertEquals(resolvedExisting.candidates.map(m => m.upstream.upstreamId), ['up_ok']);
+      const resolvedExisting = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'ok-model', kind: 'chat' });
+      assertEquals(resolvedExisting.candidates.map(m => m.upstream.id), ['up_ok']);
       assertEquals(resolvedExisting.candidates[0]?.model.id, 'ok-model');
 
-      const resolvedMissing = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'unknown-model', kind: 'chat', runtimeLocation: 'TEST' });
+      const resolvedMissing = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'unknown-model', kind: 'chat' });
       assertEquals(resolvedMissing.candidates.length, 0);
     },
   );
@@ -179,10 +177,10 @@ describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
       buildCatalogFetch({ up_a: ['gpt-5'], up_b: ['claude'] }),
       async () => {
         const resolved = await enumerateModelCandidates({
-          upstreamIds: null, randomizeUpstreams: false, model: 'interleaved-duplicates', kind: 'chat', runtimeLocation: 'TEST',
+          upstreamIds: null, randomizeUpstreams: false, model: 'interleaved-duplicates', kind: 'chat',
         });
         expect(resolved.candidates.map(candidate => ({
-          binding: `${candidate.model.id}@${candidate.upstream.upstreamId}`,
+          binding: `${candidate.model.id}@${candidate.upstream.id}`,
           effort: candidate.rules?.reasoning?.effort,
         }))).toEqual([
           { binding: 'gpt-5@up_a', effort: 'low' },

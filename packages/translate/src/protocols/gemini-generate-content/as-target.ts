@@ -8,10 +8,11 @@ import { assignCallIds, type IRInputToolResultItemWithCallId, type MatchedCall, 
 import { allocateToolNames, type ToolNameContext } from '../../composition/request/tool-names.ts';
 import type { IRInputRequestHeader, IRInputTurn } from '../../ir/input/types.ts';
 import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
-import type { GeminiGenerateContentRequest, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
+import type { TranslateOptions } from '../../types.ts';
+import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
 interface GenerateContentTargetContext extends ToolNameContext {
-  readonly fallbackModel: string;
+  readonly fallbackModel?: string;
   readonly envelopedFunctionToolNames: ReadonlySet<string>;
 }
 
@@ -43,7 +44,7 @@ const restoredCallsOf = (
 
 export const geminiGenerateContentTargetProtocol: TargetProtocol<
   'geminiGenerateContent',
-  GeminiGenerateContentRequest,
+  GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
   GenerateContentTargetContext
 > = {
@@ -51,6 +52,7 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
   write: (
     request: IRInputRequestHeader,
     turns: readonly (IRInputTurn | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>)[],
+    options: TranslateOptions,
   ) => {
     const restoredCallCounts = new Map<RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn>, number>();
     const matched = new Map<IRInputToolResultItemWithCallId, MatchedCall<RestoredGenerateContentCall>>();
@@ -96,7 +98,7 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
       payload,
       context: {
         ...flattened.context,
-        fallbackModel: payload.model,
+        ...(options.fallbackModel === undefined ? {} : { fallbackModel: options.fallbackModel }),
         envelopedFunctionToolNames: enveloped.names,
       },
     };

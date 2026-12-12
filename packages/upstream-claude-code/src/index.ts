@@ -1,11 +1,40 @@
+import { ensureClaudeCodeAccessToken } from './access-token.ts';
 import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
-import { createClaudeCodeUpstream } from './upstream.ts';
-import type { UpstreamModule } from '@floway-dev/upstream';
+import { getClaudeCodeModels } from './models.ts';
+import { claudeCodePipelines } from './pipelines/index.ts';
+import { readClaudeCodeUpstreamState } from './state.ts';
+import { fetchClaudeCodeUsageProbe, persistClaudeCodeUsageProbe } from './usage-probe.ts';
+import {
+  runScheduledUsageRefresh,
+  upstreamRegistry,
+  type UpstreamRecord,
+  type UpstreamRegistration,
+  type UpstreamScheduledOptions,
+} from '@floway-dev/upstream';
 
-export const claudeCodeUpstreamModule: UpstreamModule = {
-  create: createClaudeCodeUpstream,
-  defaultFlags: CLAUDE_CODE_DEFAULT_FLAGS,
+const runClaudeCodeScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
+  const account = readClaudeCodeUpstreamState(record.state).accounts[0];
+  // Setup tokens carry only user:inference; usage requires user:profile.
+  // https://github.com/Wei-Shaw/sub2api/blob/3a6fd1c9db07203ca308aaba69e502bc1f35b307/backend/internal/service/account_usage_service.go#L477-L491
+  if (account.state !== 'active' || account.tokenKind !== 'oauth') return;
+  await runScheduledUsageRefresh(record, options, account.usageProbeSnapshot?.fetchedAt ?? null, async (fetcher, repo) => {
+    const access = await ensureClaudeCodeAccessToken({ upstreamId: record.id, repo: repo.upstreams, fetcher });
+    const probe = await fetchClaudeCodeUsageProbe(access.entry.token, fetcher);
+    await persistClaudeCodeUsageProbe(record.id, probe, repo);
+  });
 };
+
+export const claudeCodeUpstreamRegistration: UpstreamRegistration = {
+  kind: 'claude-code',
+  defaultFlags: CLAUDE_CODE_DEFAULT_FLAGS,
+  pipelines: claudeCodePipelines,
+  getModels: getClaudeCodeModels,
+  runScheduledTask: runClaudeCodeScheduledTask,
+};
+
+upstreamRegistry.register(claudeCodeUpstreamRegistration);
+
+export { getClaudeCodeModels } from './models.ts';
 
 export * from './config.ts';
 export * from './state.ts';
@@ -19,9 +48,6 @@ export * from './detection.ts';
 export * from './headers.ts';
 export * from './log.ts';
 export * from './quota.ts';
-export * from './interceptors/anthropic-messages/system-blocks.ts';
 export * from './pricing.ts';
-export * from './fetch.ts';
-export * from './upstream.ts';
 
 export { claudeCodeProbeMetrics } from './upstream-metrics.ts';

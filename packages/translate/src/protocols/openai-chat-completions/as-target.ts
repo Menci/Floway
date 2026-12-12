@@ -7,7 +7,7 @@ import { assignCallIds, type IRInputToolResultItemWithCallId, type PendingCall }
 import { allocateToolNames, type ToolNameContext } from '../../composition/request/tool-names.ts';
 import type { InputAssistantTurnFor } from '../../round-trip/input-assistant-turn.ts';
 import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
-import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
 type ChatRestoredAssistantTurn = InputAssistantTurnFor<'openaiChatCompletions'>;
 
@@ -55,7 +55,7 @@ const callsOf = (piece: RestoredAssistantTurn<ChatRestoredAssistantTurn>): reado
 };
 
 export const openaiChatCompletionsTargetProtocol: TargetProtocol<
-  'openaiChatCompletions', OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsTargetContext
+  'openaiChatCompletions', OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsTargetContext
 > = {
   name: 'openaiChatCompletions',
   // This wire addresses a callable by one bare name, so every grouped

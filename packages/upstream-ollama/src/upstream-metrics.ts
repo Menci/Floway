@@ -1,6 +1,5 @@
 import { readOllamaAccountUsage } from './account-usage.ts';
-import type { UpstreamMetrics } from '@floway-dev/upstream';
-import { quotaPercentDisplay, resolveUpstreamMetricDisplaySeries as resolveDisplaySeries, upstreamMetricAxisPriority, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricIdentity, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
+import { quotaPercentDisplay, resolveUpstreamMetricDisplaySeries as resolveDisplaySeries, upstreamMetricAxisPriority, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricDisplaySeries, type UpstreamMetricIdentity, type UpstreamMetrics, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
 
 export const ollamaMetrics = (body: unknown): UpstreamMetrics => {
   const { included, purchasedBalanceUsd, activity } = readOllamaAccountUsage(body);
@@ -16,7 +15,7 @@ export const ollamaMetrics = (body: unknown): UpstreamMetrics => {
   return metrics;
 };
 
-export const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions): UpstreamMetricDisplay | null => {
+const resolveUpstreamMetricDisplay = ({ name, labels }: UpstreamMetricIdentity, options: UpstreamMetricDisplayOptions): UpstreamMetricDisplay | null => {
   if (name === 'quota.remaining_percent' && typeof labels.window === 'string') {
     const session = labels.window === 'session';
     return quotaPercentDisplay(options, 'remaining', {

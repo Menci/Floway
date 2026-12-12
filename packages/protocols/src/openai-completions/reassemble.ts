@@ -1,4 +1,5 @@
-import type { OpenAICompletionsChoice, OpenAICompletionsResult, OpenAICompletionsStreamEvent, OpenAICompletionsUsage } from './index.ts';
+import type { OpenAICompletionsChoice, OpenAICompletionsResult, OpenAICompletionsStreamEventEx, OpenAICompletionsUsage } from './index.ts';
+import { isOpenAICompletionsErrorEvent, openaiCompletionsErrorPayloadMessage } from './stream.ts';
 import { isJsonObject } from '../common/json.ts';
 
 // Fold a /v1/completions streaming chunk sequence back into the
@@ -29,11 +30,12 @@ const accumulateLogprobs = (current: unknown, incoming: unknown): unknown => {
   return result;
 };
 
-export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<OpenAICompletionsStreamEvent>): Promise<OpenAICompletionsResult> => {
+export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<OpenAICompletionsStreamEventEx>): Promise<OpenAICompletionsResult> => {
   let id = '';
   let model = '';
   let created = 0;
   let systemFingerprint: string | undefined;
+  let serviceTier: string | null | undefined;
   let lastUsage: OpenAICompletionsUsage | undefined;
 
   interface ChoiceAccumulator {
@@ -44,6 +46,9 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
   const choices = new Map<number, ChoiceAccumulator>();
 
   for await (const chunk of chunks) {
+    if (isOpenAICompletionsErrorEvent(chunk)) {
+      throw new Error(`Upstream OpenAI Completions SSE error: ${openaiCompletionsErrorPayloadMessage(chunk)}`);
+    }
     if (!id && chunk.id) {
       id = chunk.id;
       model = chunk.model;
@@ -51,6 +56,9 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
     }
     if (systemFingerprint === undefined && chunk.system_fingerprint !== undefined) {
       systemFingerprint = chunk.system_fingerprint;
+    }
+    if (chunk.service_tier !== undefined) {
+      serviceTier = chunk.service_tier;
     }
     if (chunk.usage) {
       lastUsage = chunk.usage;
@@ -86,5 +94,6 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
   };
   if (lastUsage) result.usage = lastUsage;
   if (systemFingerprint !== undefined) result.system_fingerprint = systemFingerprint;
+  if (serviceTier !== undefined) result.service_tier = serviceTier;
   return result;
 };

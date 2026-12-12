@@ -3,10 +3,10 @@ import { test } from 'vitest';
 import { buildTargetPayloadFor, pairs } from '../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
 import type { OpenAIChatCompletionsAssistantMessageEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { OpenAIResponsesRequestPayloadEx, OpenAIResponsesToolChoice } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesToolChoice } from '@floway-dev/protocols/openai-responses';
 import { assertEquals } from '@floway-dev/test-utils';
 
-const buildWithTestSidecar = async (payload: OpenAIResponsesRequestPayloadEx) => {
+const buildWithTestSidecar = async (payload: CanonicalOpenAIResponsesPayload) => {
   const streamed = { ...payload, stream: true };
   return {
     target: await buildTargetPayloadFor(pairs.responsesToChat[0], pairs.responsesToChat[1], streamed, { sidecarCodec: createTestSidecarCodec() }),
@@ -15,7 +15,7 @@ const buildWithTestSidecar = async (payload: OpenAIResponsesRequestPayloadEx) =>
 
 test('preserves a refusal-only assistant turn between client turns', async () => {
   const { target } = await buildWithTestSidecar({
-    model: 'model', input: [
+    input: [
       { type: 'message', role: 'user', content: 'Q' },
       { type: 'message', role: 'assistant', content: [{ type: 'refusal', refusal: 'Cannot help.' }] },
       { type: 'message', role: 'user', content: 'Why?' },
@@ -30,7 +30,6 @@ test('preserves a refusal-only assistant turn between client turns', async () =>
 
 test('buildTargetPayload merges adjacent assistant reasoning text and tool calls', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     input: [
       { type: 'message', role: 'user', content: 'Hi' },
       {
@@ -79,7 +78,6 @@ test('buildTargetPayload merges adjacent assistant reasoning text and tool calls
     reasoning: { effort: 'medium' },
   });
 
-  assertEquals(result.target.model, 'gpt-test');
   assertEquals(result.target.max_completion_tokens, 256);
   assertEquals('max_tokens' in result.target, false);
   assertEquals(result.target.metadata, { trace_id: 'trace_123' });
@@ -124,8 +122,7 @@ test('buildTargetPayload merges adjacent assistant reasoning text and tool calls
 
 test('buildTargetPayload wraps custom tools as single-string function tools and records their names', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
-    input: 'hi',
+    input: [{ type: 'message', role: 'user', content: 'hi' }],
     instructions: null,
     temperature: null,
     top_p: null,
@@ -174,7 +171,6 @@ test.each([
   { name: 'text array', output: [{ type: 'input_text' as const, text: 'first\n' }, { type: 'input_text' as const, text: 'second' }], expected: 'first\nsecond' },
 ])('buildTargetPayload projects custom_tool_call history with $name output into wrapped tool_calls shape', async ({ output, expected }) => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     input: [
       { type: 'message', role: 'user', content: 'apply this patch' },
       {
@@ -223,7 +219,6 @@ test.each([
 
 test('buildTargetPayload lifts input_file from custom_tool_call_output', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     input: [
       { type: 'custom_tool_call', call_id: 'call_1', name: 'lookup', input: '{}' },
       { type: 'custom_tool_call_output', call_id: 'call_1', output: [{ type: 'input_file', file_id: 'file_1', filename: 'result.txt' }] },
@@ -237,7 +232,6 @@ test('buildTargetPayload lifts input_file from custom_tool_call_output', async (
 
 test('buildTargetPayload keeps parallel tool outputs contiguous when developer and user messages interleave', async () => {
   const result = await buildWithTestSidecar({
-    model: 'gpt-test',
     input: [
       { type: 'message', role: 'user', content: 'Inspect both images' },
       { type: 'function_call', call_id: 'call_img_1', name: 'view_image', arguments: '{"path":"a.png"}', status: 'completed' },

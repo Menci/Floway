@@ -38,7 +38,7 @@ const ownValue = (value: unknown, key: string): unknown => {
   return Reflect.get(value, key);
 };
 
-test('SQL upstream repo preserves opaque provider data while restoring only the model enabledFlags Set', async () => {
+test('SQL upstream repo preserves opaque provider data while restoring model enabledFlags as an array', async () => {
   const fullRepo = new SqlRepo(await createSqliteTestDb());
   await saveUpstreamForTest(fullRepo.upstreams, baseRecord());
   const inserted = (await fullRepo.upstreams.getById('up_test'))!;
@@ -53,7 +53,7 @@ test('SQL upstream repo preserves opaque provider data while restoring only the 
   });
 
   const model = (await fullRepo.upstreamModels.listByUpstream('up_test'))[0]?.model;
-  assertEquals(model?.enabledFlags instanceof Set, true);
+  assertEquals(Array.isArray(model?.enabledFlags), true);
   assertEquals(ownValue(model?.upstreamData, 'enabledFlags'), ['provider-private']);
   assertEquals(ownValue(ownValue(ownValue(model?.upstreamData, 'future'), '__proto__'), 'marker'), 'provider');
 });

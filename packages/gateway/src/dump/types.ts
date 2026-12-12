@@ -20,26 +20,24 @@ import type {
 } from './schemas.ts';
 
 export type DumpRecordId = string;
+export type DumpTargetApi = 'anthropicMessages' | 'geminiGenerateContent' | 'openaiResponses' | 'openaiChatCompletions';
 export type DumpCapture = z.infer<typeof dumpCaptureSchema>;
 
 export type DumpUpstreamRef = z.infer<typeof dumpUpstreamRefSchema>;
 
 // What went wrong on a failed turn. Either a categorized api-error envelope
-// (real upstream non-2xx or a gateway-synthesized envelope — `kind` matches
-// `ApiErrorResult.source`) or an uncategorized failure (anything the
-// respond layer / passthrough-serve caught or observed mid-flight: thrown
-// exceptions, source-emitted error events, downstream cancels, write
-// errors) carrying its one-line reason text. The categorized form stores
-// no status — `DumpMetadata.status` already does.
+// (`'upstream'` for a remote non-2xx or `'gateway'` for a locally synthesized
+// error) or an uncategorized failure (thrown exceptions, mid-stream error
+// events, downstream cancels, write errors) carrying its one-line reason text.
+// The categorized form stores no status — `DumpMetadata.status` already does.
 export type DumpErrorMeta = z.infer<typeof dumpErrorSchema>;
 
 export type DumpMetadata = z.infer<typeof dumpMetadataSchema>;
 
-// Canonical protocol frame the gateway's respond layer fans out to every
-// dump-enabled key. Stored as ProtocolFrame (not the SSE-serialized form)
-// so the gateway's live fold and the dashboard's cold fold can share the
-// same `collectXProtocolEventsToResult` reducer; the SSE wire view is
-// derived on demand by the dashboard via `XProtocolFrameToSSEFrame`.
+// Canonical protocol frame recorded by encoding stages for dump-enabled keys.
+// Stored as ProtocolFrame (not the SSE-serialized form) so the dashboard's
+// cold fold can run `collectXProtocolEventsToResult` and derive the SSE wire
+// view on demand via `XProtocolFrameToSSEFrame`.
 //
 // `unknown` for the event payload because the storage layer is protocol-
 // agnostic — the dashboard dispatches the right per-protocol serializer
@@ -63,7 +61,7 @@ export type PreparedDumpRequestBody = {
   readonly decodedByteLength: number;
 };
 
-export interface DumpWriteRequest {
+interface DumpWriteRequest {
   method: string;
   path: string;
   headers: Array<[string, string]>;
@@ -76,7 +74,7 @@ export type StoredDumpResponseBody =
   | { type: 'none' };
 
 // The pre-translation (target-protocol) view of what the upstream returned.
-// Present only for turns that traversed a translation (`executeTranslation`)
+// Present only for turns that traversed cross-protocol translation
 // and only when the inner attempt produced events or an upstream api-error.
 // Native turns and gateway-synthesized errors have no upstream view.
 export interface StoredDumpUpstreamResponse {
@@ -121,13 +119,6 @@ export type DumpBody =
   | { encoding: 'utf8'; data: string }
   | { encoding: 'base64'; data: string };
 
-interface DumpRequest {
-  method: string;
-  path: string;
-  headers: Array<[string, string]>;
-  body: DumpBody;
-}
-
 export type DumpResponseBody =
   | { type: 'stream'; events: DumpStreamEvent[] }
   | { type: 'bytes'; body: DumpBody }
@@ -139,16 +130,19 @@ export interface DumpUpstreamResponse {
   body: DumpResponseBody;
 }
 
-interface DumpResponse {
-  status: number | null;
-  headers: Array<[string, string]>;
-  body: DumpResponseBody;
-  readonly upstream?: DumpUpstreamResponse;
-}
-
 export type DumpRecord = {
   capture?: DumpCapture;
   meta: DumpMetadata;
-  request: DumpRequest;
-  response: DumpResponse;
+  request: {
+    method: string;
+    path: string;
+    headers: Array<[string, string]>;
+    body: DumpBody;
+  };
+  response: {
+    status: number | null;
+    headers: Array<[string, string]>;
+    body: DumpResponseBody;
+    readonly upstream?: DumpUpstreamResponse;
+  };
 };

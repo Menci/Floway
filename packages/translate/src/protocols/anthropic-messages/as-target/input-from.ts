@@ -186,18 +186,21 @@ const parseArguments = (argumentsJson: string): unknown => {
   }
 };
 
+const isObjectSchema = (schema: Readonly<Record<string, unknown>>): schema is AnthropicMessagesClientTool['input_schema'] =>
+  schema.type === 'object';
+
 const toolFromIR = (tool: IRInputTool): AnthropicMessagesClientTool => {
   const schema = tool.type === 'function'
     ? tool.parameters ?? { type: 'object', properties: {} }
     : buildCustomToolInputSchema(tool.format);
-  if (schema.type !== 'object') throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
+  if (!isObjectSchema(schema)) throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
   return {
     // Messages states this kind for a declaration that is not one of its own
     // native tool types, which is every declaration this IR carries.
     type: 'custom',
     name: tool.name,
     ...(tool.description === undefined ? {} : { description: tool.description }),
-    input_schema: { ...schema, type: 'object' },
+    input_schema: schema,
     ...(tool.type === 'function' && tool.strict !== undefined ? { strict: tool.strict } : {}),
   };
 };
@@ -331,7 +334,6 @@ export const anthropicMessagesHeaderFromIR = (
     : { ...(selected ?? { type: 'auto' as const }), disable_parallel_tool_use: !parallel };
   return {
     ...anthropicMessagesSettingsFromIR(request.settings),
-    model: request.settings.model,
     max_tokens: request.settings.max_output_tokens ?? request.settings.max_visible_output_tokens
       ?? options.fallbackMaxOutputTokens ?? ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
     // A trip guarantees a streaming request; a request that says otherwise
@@ -342,7 +344,7 @@ export const anthropicMessagesHeaderFromIR = (
   };
 };
 
-export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Omit<Partial<AnthropicMessagesPayload>, 'model'> => {
+export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Partial<AnthropicMessagesPayload> => {
   const ceiling = settings.max_output_tokens ?? settings.max_visible_output_tokens;
   const format = settings.output_format;
   const formatConfig = format?.type === 'json_schema' && format.schema !== undefined

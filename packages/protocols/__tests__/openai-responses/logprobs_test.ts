@@ -3,9 +3,9 @@ import { expect, test } from 'vitest';
 import { eventFrame } from '../../src/common/index.ts';
 import type { OpenAIResponsesOutputLogprobEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx, OpenAIResponsesStreamLogprobEx } from '../../src/openai-responses/index.ts';
 import { reassembleOpenAIResponsesEvents } from '../../src/openai-responses/reassemble.ts';
-import { parseOpenAIResponsesStream } from '../../src/openai-responses/stream.ts';
+import { decodeOpenAIResponsesStream } from '../../src/openai-responses/stream.ts';
 import { openaiResponsesProtocolFrameToSSEFrame } from '../../src/openai-responses/to-sse.ts';
-import { sseFrameBody } from '../common/test-utils.ts';
+import { formatSseFrames, sseFrames } from '../common/test-utils.ts';
 
 const resultWithLogprobs = (logprobs: OpenAIResponsesOutputLogprobEx[]): OpenAIResponsesResultEx => ({
   id: 'response',
@@ -27,14 +27,17 @@ const preserveLogprobs = async (logprobs: OpenAIResponsesOutputLogprobEx[]): Pro
     { type: 'response.output_text.done', sequence_number: 1, item_id: 'message', output_index: 0, content_index: 0, text: 'answer', logprobs },
     { type: 'response.completed', sequence_number: 2, response: result },
   ];
-  const frames = [];
-  for await (const frame of parseOpenAIResponsesStream(sseFrameBody(...nativeEvents.map(event => openaiResponsesProtocolFrameToSSEFrame(eventFrame(event)))))) {
-    if (frame.type === 'event') frames.push(frame);
+  const events: OpenAIResponsesStreamEventEx[] = [];
+  for await (const item of decodeOpenAIResponsesStream(sseFrames(formatSseFrames(
+    ...nativeEvents.map(event => openaiResponsesProtocolFrameToSSEFrame(eventFrame(event))),
+  )))) {
+    expect(item.ok).toBe(true);
+    if (item.ok) events.push(item.value);
   }
-  const spans = frames.flatMap(frame => frame.event.type === 'response.output_text.delta' || frame.event.type === 'response.output_text.done' ? [frame.event.logprobs] : []);
+  const spans = events.flatMap(event => event.type === 'response.output_text.delta' || event.type === 'response.output_text.done' ? [event.logprobs] : []);
   expect(spans).toEqual([logprobs, logprobs]);
   const restored = await reassembleOpenAIResponsesEvents((async function* () {
-    for (const frame of frames) yield frame.event;
+    for (const event of events) yield event;
   })());
   expect(restored).toEqual(result);
 };

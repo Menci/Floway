@@ -1,8 +1,9 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
+import { parseCustomConfigFromSnapshot } from '../src/config.ts';
 import { assertCustomUpstreamRecord } from '../src/index.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_test',
@@ -92,5 +93,13 @@ test('assertCustomUpstreamRecord rejects malformed opaque config instead of drop
       }),
     Error,
   );
+});
 
+test('parseCustomConfigFromSnapshot memoizes parsed config per snapshot instance', () => {
+  const firstSnapshot = toUpstreamSnapshot({ ...baseRecord, version: 1 });
+  const secondSnapshot = toUpstreamSnapshot({ ...baseRecord, version: 1 });
+
+  const first = parseCustomConfigFromSnapshot(firstSnapshot);
+  expect(parseCustomConfigFromSnapshot(firstSnapshot)).toBe(first);
+  expect(parseCustomConfigFromSnapshot(secondSnapshot)).not.toBe(first);
 });

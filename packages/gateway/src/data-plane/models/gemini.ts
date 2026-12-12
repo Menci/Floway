@@ -1,11 +1,11 @@
-import { loadModelListingCatalog } from './load.ts';
+import { loadModelListingCatalog, type ModelListingRepo } from './load.ts';
 import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
-import { getRepo } from '../../repo/index.ts';
-import type { ModelAliasesRepo, User } from '../../repo/types.ts';
-import { gatewayErrorStatus } from '../chat/gemini-generate-content/errors.ts';
+import type { User } from '../../repo/types.ts';
+import { gatewayRuntimeBindingsFromContext } from '../../runtime/bindings.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
+import type { InternalModel } from '../upstreams/catalog.ts';
 import type { ModelPricing } from '@floway-dev/protocols/common';
-import type { InternalModel } from '@floway-dev/upstream';
+import { geminiGenerateContentStatusForHttpStatus } from '@floway-dev/protocols/gemini-generate-content';
 
 type GeminiGenerationMethod = 'generateContent' | 'streamGenerateContent' | 'countTokens';
 
@@ -46,7 +46,7 @@ const toGeminiModel = (model: InternalModel): GeminiModel => {
 
 const geminiError = (status: number, message: string): Response =>
   Response.json(
-    { error: { code: status, message, status: gatewayErrorStatus(status) } },
+    { error: { code: status, message, status: geminiGenerateContentStatusForHttpStatus(status) } },
     { status: status as 400 | 404 | 500 | 502 },
   );
 
@@ -59,9 +59,9 @@ const geminiModelLoadError = (error: unknown): Response =>
 const loadGeminiModels = async (
   subject: User,
   upstreamFilter: readonly string[] | null,
-  aliasRepo: ModelAliasesRepo,
+  repo: ModelListingRepo,
 ): Promise<GeminiModel[]> => {
-  const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(subject, upstreamFilter, aliasRepo);
+  const { callerAddressable, gatewayAddressable, realModels, aliases } = await loadModelListingCatalog(subject, upstreamFilter, repo);
   // Gemini surfaces chat-kind models only; filter both the real catalog and
   // the synthesized alias entries before the merge so the alias collision
   // step only ever weighs chat-on-chat.
@@ -79,7 +79,7 @@ const loadGeminiModels = async (
 // Gemini client; the route paths themselves carry no protocol meaning.
 export const serveGeminiModels = async (c: AuthedContext): Promise<Response> => {
   try {
-    return Response.json({ models: await loadGeminiModels(userFromContext(c), effectiveUpstreamIdsFromContext(c), getRepo().modelAliases) });
+    return Response.json({ models: await loadGeminiModels(userFromContext(c), effectiveUpstreamIdsFromContext(c), gatewayRuntimeBindingsFromContext(c).repo) });
   } catch (error) {
     return geminiModelLoadError(error);
   }
@@ -91,7 +91,7 @@ export const serveGeminiModelInfo = async (c: AuthedContext): Promise<Response> 
 
   const modelId = rawModelId.replace(/^models\//, '');
   try {
-    const model = (await loadGeminiModels(userFromContext(c), effectiveUpstreamIdsFromContext(c), getRepo().modelAliases)).find(candidate => candidate.baseModelId === modelId || candidate.name === `models/${modelId}`);
+    const model = (await loadGeminiModels(userFromContext(c), effectiveUpstreamIdsFromContext(c), gatewayRuntimeBindingsFromContext(c).repo)).find(candidate => candidate.baseModelId === modelId || candidate.name === `models/${modelId}`);
     if (!model) return geminiError(404, `Model not found: ${modelId}`);
     return Response.json(model);
   } catch (error) {

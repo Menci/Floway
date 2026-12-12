@@ -58,5 +58,5 @@ const payloadCases: Array<{
 ];
 
 test.each(payloadCases)('rejectProgrammaticOpenAIResponsesPayload rejects $name', ({ payload, message }) => {
-  expect(() => rejectProgrammaticOpenAIResponsesPayload({ model: 'gpt-test', input: [], ...payload })).toThrow(message);
+  expect(() => rejectProgrammaticOpenAIResponsesPayload({ input: [], ...payload })).toThrow(message);
 });

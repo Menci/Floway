@@ -4,7 +4,8 @@
 
 import type { CatalogModel, CodexCatalogCapabilities, CodexReasoningLevel, CodexServiceTier } from './catalog.ts';
 import { synthesizedBaseInstructions } from './synthesized-base-instructions.ts';
-import type { InternalModel, UpstreamModel } from '@floway-dev/upstream';
+import type { InternalModel } from '../upstreams/catalog.ts';
+import type { UpstreamModel } from '@floway-dev/upstream';
 import type { ChatGPTCodexModelMetadata } from '@floway-dev/upstream-chatgpt';
 
 // Keep the established 128K compaction policy for synthesized models whose

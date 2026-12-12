@@ -98,6 +98,46 @@ test.each([
   if (apiKey.length > 100) expect(message).not.toContain(apiKey.slice(0, 100));
 });
 
+test('a model-list error redacts an echoed x-goog-api-key credential', async () => {
+  const { repo, record } = await setupCustom();
+  const apiKey = 'AIza-secret-gemini-key';
+  const configured = await repo.upstreams.replace({
+    previous: record,
+    upstream: {
+      ...record,
+      config: {
+        ...record.config as Record<string, unknown>,
+        apiKey,
+        modelsFetch: { enabled: true, authStyle: 'x-goog-api-key', endpoint: '/v1beta/models' },
+      },
+    },
+  });
+  if (configured === null) throw new Error('credential update failed');
+  await withMockedFetch(
+    request => {
+      const googKey = request.headers.get('x-goog-api-key');
+      return new Response(JSON.stringify({ error: `rejected ${googKey}` }), {
+        status: 401,
+        headers: { 'content-type': 'application/json', 'x-error': googKey! },
+      });
+    },
+    async () => {
+      try {
+        await refreshModelsExplicit(targetFor(configured), 'TEST');
+        throw new Error('refresh unexpectedly succeeded');
+      } catch (error) {
+        expect(error).toBeInstanceOf(UpstreamModelsUnavailableError);
+        const response = (error as UpstreamModelsUnavailableError).displayResponse;
+        expect(JSON.stringify(response)).toContain('rejected [REDACTED]');
+        expect(JSON.stringify(response)).not.toContain(apiKey);
+      }
+    },
+  );
+  const message = (await repo.upstreams.getById(record.id))?.modelsCache.lastError?.message;
+  expect(message).toContain('rejected [REDACTED]');
+  expect(message).not.toContain(apiKey);
+});
+
 test('model discovery redacts an endpoint query credential', async () => {
   const parameter = 'X-Amz-Signature';
   const { repo, record } = await setupCustom();

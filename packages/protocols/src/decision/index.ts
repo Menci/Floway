@@ -162,6 +162,7 @@ export interface CanonicalDecisionResponse {
   // weights behind a stable alias.
   model?: string;
   answers: readonly DecisionAnswer[];
+  readonly usage: DecisionUsage;
 }
 
 // On OpenAI Decisions, `cachedTokens` and `cacheWriteTokens` are subsets of
@@ -181,6 +182,7 @@ export interface ParsedDecisionRequest {
 
 export { DEFAULT_DECISION_PATHS } from './default-paths.ts';
 export {
+  decisionRequestIncompatibility,
   parseDecisionRequest,
   parseDecisionResponse,
   parseDecisionUsage,

@@ -1,10 +1,10 @@
 import { vi } from 'vitest';
 
-import { UpstreamGoneError, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { UpstreamGoneError, type UpstreamRecord, type UpstreamStateRepo } from '@floway-dev/upstream';
 
 export interface UpstreamStateRepoStub {
-  getById: ReturnType<typeof vi.fn<UpstreamsRepoSlim['getById']>>;
-  saveState: ReturnType<typeof vi.fn<UpstreamsRepoSlim['saveState']>>;
+  getById: ReturnType<typeof vi.fn<UpstreamStateRepo['getById']>>;
+  saveState: ReturnType<typeof vi.fn<UpstreamStateRepo['saveState']>>;
   // Documents actually written, in order. A mutator that hands back the state
   // it was given leaves this empty, which is how a suite asserts that a write
   // path decided there was nothing to do.

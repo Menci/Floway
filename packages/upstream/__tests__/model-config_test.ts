@@ -1,17 +1,16 @@
 import { describe, expect, test } from 'vitest';
 
 import { chatField, modelsField, pricingField } from '../src/model-config.ts';
-import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('pricingField rejects malformed entries and duplicate coordinates', () => {
-  assertThrows(() => pricingField({ entries: [{ rates: { input_tokens: '1', ouput: 4 } }] }, 'pricing'), Error);
-  assertThrows(() => pricingField({
+  expect(() => pricingField({ entries: [{ rates: { input_tokens: '1', ouput: 4 } }] }, 'pricing')).toThrow(Error);
+  expect(() => pricingField({
     entries: [
       { rates: { input_tokens: '1' } },
       { selector: { serviceTier: 'priority' }, rates: { input_tokens: '2' } },
       { selector: { serviceTier: 'priority' }, rates: { input_tokens: '3' } },
     ],
-  }, 'pricing'), Error);
+  }, 'pricing')).toThrow(Error);
 });
 
 describe('chatField', () => {
@@ -76,11 +75,11 @@ describe('modelsField rerank targets', () => {
 
 test('modelsField derives kind from endpoints when omitted', () => {
   const [embedding] = modelsField([{ upstreamModelId: 'e', endpoints: { openaiEmbeddings: {} } }], 'custom');
-  assertEquals(embedding.kind, 'embedding');
+  expect(embedding.kind).toBe('embedding');
   const [image] = modelsField([{ upstreamModelId: 'i', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } }], 'custom');
-  assertEquals(image.kind, 'image');
+  expect(image.kind).toBe('image');
   const [audio] = modelsField([{ upstreamModelId: 'a', endpoints: { openaiAudioTranscriptions: {} } }], 'custom');
-  assertEquals(audio.kind, 'transcription');
+  expect(audio.kind).toBe('transcription');
   const [chat] = modelsField([{ upstreamModelId: 'c', endpoints: { openaiResponses: {} } }], 'custom');
-  assertEquals(chat.kind, 'chat');
+  expect(chat.kind).toBe('chat');
 });

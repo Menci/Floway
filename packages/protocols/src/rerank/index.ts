@@ -40,6 +40,16 @@ export interface ParsedRerankRequest {
 }
 
 export { DEFAULT_RERANK_PATHS } from './default-paths.ts';
+export type {
+  CohereErrorBody,
+  CohereErrorBodyEx,
+  JinaErrorBody,
+  JinaErrorBodyEx,
+  JinaFieldError,
+  RerankErrorBody,
+  VoyageErrorBody,
+  VoyageErrorBodyEx,
+} from './error.ts';
 export {
   parseRerankRequest,
   parseRerankResponse,

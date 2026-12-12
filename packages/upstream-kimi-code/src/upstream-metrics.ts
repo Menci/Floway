@@ -1,6 +1,5 @@
 import { KIMI_CODE_WINDOW_SECONDS, readKimiCodeUsage, type KimiCodeQuotaWindow } from './usage.ts';
-import type { UpstreamMetrics } from '@floway-dev/upstream';
-import { quotaPercentDisplay, resolveUpstreamMetricDisplaySeries, upstreamMetricAxisPriority, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricIdentity, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
+import { quotaPercentDisplay, resolveUpstreamMetricDisplaySeries, upstreamMetricAxisPriority, type UpstreamMetricDisplay, type UpstreamMetricDisplayOptions, type UpstreamMetricIdentity, type UpstreamMetrics, type UpstreamMetricSample } from '@floway-dev/upstream/browser';
 
 export const kimiCodeMetrics = (data: unknown): UpstreamMetrics => readKimiCodeUsage(data).windows.map(window => ({
   name: 'quota.used_percent', labels: { window: window.id }, value: window.usedRatio * 100,

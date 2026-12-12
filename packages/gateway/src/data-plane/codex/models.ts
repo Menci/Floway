@@ -16,9 +16,8 @@
 
 import { resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizeCatalogEntry } from './synthesize.ts';
-import { getRepo } from '../../repo/index.ts';
 import type { User } from '../../repo/types.ts';
-import { loadModelListingCatalog } from '../models/load.ts';
+import { loadModelListingCatalog, type ModelListingRepo } from '../models/load.ts';
 import type { AddressableIdEntry } from '../shared/listing/addressable.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
 import { DEFAULT_CLIENT_SETTINGS, selectCodexAutoApprovalModel } from '@floway-dev/protocols/common';
@@ -114,11 +113,12 @@ export const loadCodexCatalog = async (
   subject: User,
   userAgent: string | undefined,
   upstreamIds: readonly string[] | null,
+  repo: ModelListingRepo,
   autoApprovalModels: readonly string[] = DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
 ): Promise<CodexCatalog> => {
   const [resolution, listing] = await Promise.all([
     resolveCodexCatalog(userAgent),
-    loadModelListingCatalog(subject, upstreamIds, getRepo().modelAliases),
+    loadModelListingCatalog(subject, upstreamIds, repo),
   ]);
   const merged = mergeAliasesIntoModels({
     realModels: listing.realModels,

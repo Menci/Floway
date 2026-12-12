@@ -26,7 +26,7 @@ export const getCodexModelsPreview = async (c: CtxWithQuery<typeof codexModelsQu
   if (upstreamIds !== null && upstreamIds.length === 0) {
     return c.json({ slugs: [] as string[] });
   }
-  const { models } = await loadCodexCatalog(userFromContext(c), undefined, upstreamIds, []);
+  const { models } = await loadCodexCatalog(userFromContext(c), undefined, upstreamIds, getRepo(), []);
   return c.json({ slugs: models.map(model => model.slug) });
 };
 

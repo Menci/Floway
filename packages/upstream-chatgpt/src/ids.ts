@@ -1,6 +1,16 @@
+import { sha256 } from '@noble/hashes/sha2.js';
 import { v4, v7 } from 'uuid';
 
-import { sha256Json } from '@floway-dev/upstream';
+import { jsonByteChunks } from '@floway-dev/protocols/common';
+
+const textEncoder = new TextEncoder();
+
+const sha256Json = (value: unknown, prefix = ''): Uint8Array => {
+  const hash = sha256.create();
+  if (prefix.length > 0) hash.update(textEncoder.encode(prefix));
+  for (const chunk of jsonByteChunks(value)) hash.update(chunk);
+  return hash.digest();
+};
 
 // Format SHA-256 digests as UUIDv4-shaped opaque identifiers for Floway-owned
 // stable ids where we intentionally do not mimic Codex's random persisted device id.

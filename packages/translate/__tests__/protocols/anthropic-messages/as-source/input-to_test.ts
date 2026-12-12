@@ -4,7 +4,7 @@ import { readAnthropicMessagesRequest } from '../../../../src/protocols/anthropi
 
 test('empty thinking does not enter IR or split visible text', () => {
   const reading = readAnthropicMessagesRequest({
-    model: 'm', max_tokens: 32, messages: [{
+    max_tokens: 32, messages: [{
       role: 'assistant', content: [
         { type: 'text', text: 'before' },
         { type: 'thinking', thinking: '', signature: 'opaque' },
@@ -29,7 +29,7 @@ test('reads document metadata and nested part attributes into the IR', () => {
     start_char_index: 0, end_char_index: 7,
   };
   const reading = readAnthropicMessagesRequest({
-    model: 'm', max_tokens: 32, messages: [{
+    max_tokens: 32, messages: [{
       role: 'user',
       content: [{
         type: 'document', title: 'Report', context: 'USD', citations: { enabled: true },
@@ -64,7 +64,7 @@ test('reads document metadata and nested part attributes into the IR', () => {
 test('distinguishes null document metadata from absent metadata', () => {
   const document = { type: 'document' as const, source: { type: 'text' as const, media_type: 'text/plain' as const, data: 'body' } };
   const reading = readAnthropicMessagesRequest({
-    model: 'm', max_tokens: 32, messages: [{
+    max_tokens: 32, messages: [{
       role: 'user', content: [
         document,
         { ...document, title: null, context: null, citations: null, cache_control: null },
