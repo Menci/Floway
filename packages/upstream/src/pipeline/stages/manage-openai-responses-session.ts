@@ -6,15 +6,18 @@ import type {
 } from '../../responses-session.ts';
 import { operationOk } from '../error.ts';
 import {
-  advanceUpstreamResponsesPrefixHashMany,
+  advanceUpstreamResponsesPrefixStateMany,
   classifyOpenAIResponsesPreviousResponseMismatch,
   computeUpstreamResponsesExpiresAt,
   computeUpstreamResponsesPrefixSeed,
+  createUpstreamResponsesPrefixState,
+  finalizeUpstreamResponsesPrefixHash,
   findLastCompactionIndex,
   outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
   type UpstreamResponsesPrefixCandidate,
   type UpstreamResponsesPrefixScan,
+  type UpstreamResponsesPrefixState,
 } from '../lib/openai-responses-session.ts';
 import type { OperationStreamError } from '../ops.ts';
 import type { ProtocolOperationResult, UpstreamServices } from '../space.ts';
@@ -51,14 +54,14 @@ interface UpstreamSessionWriteContext {
   readonly upstreamId: string;
   readonly upstreamVersion: number;
   readonly seedHash: string;
-  readonly afterInputHash: string;
+  readonly afterInputState: UpstreamResponsesPrefixState;
   readonly parentPrefixHash: string | null;
   readonly inputHasCompactionTrigger: boolean;
   readonly retentionSeconds: number;
 }
 
 const hasExternalStateReference = (payload: CanonicalOpenAIResponsesPayload): boolean =>
-  payload.conversation != null || payload.prompt != null;
+  payload.previous_response_id != null || payload.conversation != null || payload.prompt != null;
 
 const computeSeedHash = (
   resolveScopeHeaders: ManageOpenAIResponsesSessionOptions['resolveScopeHeaders'],
@@ -93,7 +96,8 @@ const stripInjectedPreviousResponseId = (
 };
 
 const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
-  (item.type === 'message' && item.role === 'user')
+  item.type === 'reasoning'
+  || (item.type === 'message' && item.role === 'user')
   || isOpenAIResponsesCompactionItem(item);
 
 const buildStoredRecord = (
@@ -101,11 +105,21 @@ const buildStoredRecord = (
   response: OpenAIResponsesResultEx,
   nowMs: number,
 ): UpstreamResponsesSessionRecord | null => {
-  if (response.store === false || typeof response.id !== 'string' || response.id.length === 0) {
+  if (
+    response.store === false
+    || response.truncation === 'auto'
+    || typeof response.id !== 'string'
+    || response.id.length === 0
+  ) {
     return null;
   }
   const outputItems = outputItemsToReplayableInputItems(response.output);
-  if (outputItems === null || outputItems.length === 0 || !isOpenAIResponsesOutputBoundaryItem(outputItems.at(-1)!)) {
+  if (
+    outputItems === null
+    || outputItems.length === 0
+    || !isOpenAIResponsesOutputBoundaryItem(outputItems.at(-1)!)
+    || !outputItems.some(item => item.type !== 'reasoning')
+  ) {
     return null;
   }
 
@@ -114,17 +128,21 @@ const buildStoredRecord = (
   let parentPrefixHash: string | null;
   if (lastCompactionIndex >= 0) {
     // Persist a compaction root only when preceding items are retained
-    // user/compaction items, hashing all of `outputItems` to keep them in the key.
+    // user/compaction items (or skipped reasoning), hashing all of `outputItems`.
     if (!outputItems.slice(0, lastCompactionIndex).every(isRetainedCompactionPrefixItem)) {
       return null;
     }
-    prefixHash = advanceUpstreamResponsesPrefixHashMany(write.seedHash, outputItems);
+    prefixHash = finalizeUpstreamResponsesPrefixHash(
+      advanceUpstreamResponsesPrefixStateMany(createUpstreamResponsesPrefixState(write.seedHash), outputItems),
+    );
     parentPrefixHash = null;
   } else {
     // `compaction_trigger` is ephemeral and never replayed by clients, so
     // persisting a turn that did not compact would create an unmatchable row.
     if (write.inputHasCompactionTrigger) return null;
-    prefixHash = advanceUpstreamResponsesPrefixHashMany(write.afterInputHash, outputItems);
+    prefixHash = finalizeUpstreamResponsesPrefixHash(
+      advanceUpstreamResponsesPrefixStateMany(write.afterInputState, outputItems),
+    );
     parentPrefixHash = write.parentPrefixHash;
   }
 
@@ -303,17 +321,20 @@ export const createManageOpenAIResponsesSessionStage = (
           req.model,
           req['outbound.http.headers'],
         );
-        const afterInputHash = scan !== null
-          ? advanceUpstreamResponsesPrefixHashMany(
-              scan.hashAtHashedThrough,
+        const afterInputState = scan !== null
+          ? advanceUpstreamResponsesPrefixStateMany(
+              scan.stateAtHashedThrough,
               req.payload.input.slice(scan.hashedThroughIndex),
             )
-          : advanceUpstreamResponsesPrefixHashMany(seedHash, req.payload.input);
+          : advanceUpstreamResponsesPrefixStateMany(
+              createUpstreamResponsesPrefixState(seedHash),
+              req.payload.input,
+            );
         writeContext = {
           upstreamId: req.upstream.id,
           upstreamVersion: req.upstream.version,
           seedHash,
-          afterInputHash,
+          afterInputState,
           parentPrefixHash: matchedHit?.prefixHash ?? null,
           inputHasCompactionTrigger: req.payload.input.some(item => item.type === 'compaction_trigger'),
           retentionSeconds,

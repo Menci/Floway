@@ -251,6 +251,16 @@ describe('OpenAI Responses stateful egress end-to-end integration', () => {
           ],
         });
       }
+      if (n === 3) {
+        return sseFor({
+          responseId: 'resp_up_3',
+          output: [
+            { type: 'reasoning', id: 'rs_up_3', summary: [], encrypted_content: 'enc_up_3' },
+            textMessage('msg_up_3a', 'Turn '),
+            textMessage('msg_up_3b', 'reply 3'),
+          ],
+        });
+      }
       return sseFor({
         responseId: `resp_up_${n}`,
         output: [textMessage(`msg_up_${n}`, `Turn reply ${n}`)],
