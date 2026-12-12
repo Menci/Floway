@@ -121,7 +121,7 @@ function OverridableOpenAIResponsesRetentionCard({
           presets={OPENAI_RESPONSES_RETENTION_PRESETS}
           value={comboboxValueForRetention(value)}
         />}
-        description={t(`settings.client.openaiResponsesRetention.descriptions.${scope}`)}
+        description={t('settings.client.openaiResponsesRetention.description')}
         header={t('settings.client.openaiResponsesRetention.title')}
         icon={<Database24Regular />}
       />

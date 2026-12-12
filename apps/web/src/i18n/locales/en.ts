@@ -2197,15 +2197,11 @@ const en = {
         },
         randomizeUpstreams: {
           title: 'Randomize upstream order',
-          description: 'Shuffle the upstream order for each new request, while preserving upstream affinity for existing sessions',
+          description: 'Shuffle upstream order for new requests while keeping session affinity',
         },
         openaiResponsesRetention: {
           title: 'Stateful OpenAI Responses retention',
-          descriptions: {
-            global: 'Default window for how long OpenAI Responses items stay available for follow-up requests to reference by ID',
-            user: 'Default window for your API keys\' OpenAI Responses items to stay available for follow-up requests to reference by ID',
-            key: 'How long this key\'s OpenAI Responses items stay available for a follow-up request to reference by ID',
-          },
+          description: 'How long OpenAI Responses items stay available to reference by ID',
           warnings: {
             global: {
               disable: 'Saving will delete stored OpenAI Responses items for API keys that inherit the global setting. Follow-up requests that reference them by ID will no longer find them.',
@@ -2223,11 +2219,11 @@ const en = {
         },
         earlyStreamResponse: {
           title: 'Early streaming HTTP response',
-          description: 'Commit HTTP 200 SSE headers and keep-alive frames when an upstream takes longer than 5 seconds to respond, preserving normal HTTP status codes for fast responses and errors',
+          description: 'Send HTTP 200 SSE headers and keep-alives after 5s to prevent client timeouts',
         },
         openaiResponsesPingKeepAlive: {
           title: 'OpenAI Responses SSE ping keep-alive',
-          description: 'Send event: ping ({"type":"ping"}) instead of : keepalive comments on OpenAI Responses streams for clients such as Codex that ignore SSE comments for idle timeouts',
+          description: 'Send {"type":"ping"} events instead of SSE comments for clients like Codex',
         },
         protocols: {
           openaiResponses: 'OpenAI Responses',

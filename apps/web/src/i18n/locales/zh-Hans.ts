@@ -2163,15 +2163,11 @@ const zhHansCN = {
         },
         randomizeUpstreams: {
           title: '随机排列上游顺序',
-          description: '为每个新请求随机排列上游顺序，同时为已有会话保留上游亲和性',
+          description: '为新请求随机排列上游顺序，并保留会话亲和性',
         },
         openaiResponsesRetention: {
           title: 'Stateful OpenAI Responses 保留',
-          descriptions: {
-            global: '默认配置 OpenAI Responses 条目可被后续请求按 ID 引用的保留时长',
-            user: '为你的 API 密钥默认配置 OpenAI Responses 条目可被后续请求按 ID 引用的保留时长',
-            key: '该 API 密钥的 OpenAI Responses 条目可被后续请求按 ID 引用的时长',
-          },
+          description: 'OpenAI Responses 条目可供后续按 ID 引用的保留时长',
           warnings: {
             global: {
               disable: '保存后会删除继承全局设置的 API 密钥已存储的 OpenAI Responses 条目。后续请求按 ID 引用时将无法找到。',
@@ -2189,11 +2185,11 @@ const zhHansCN = {
         },
         earlyStreamResponse: {
           title: '提前响应流式 HTTP 请求',
-          description: '当上游超过 5 秒仍未响应时，提前返回 HTTP 200 SSE 响应头与保活帧以防止客户端超时，同时为快速响应和快速错误保留原始 HTTP 状态码',
+          description: '上游超过 5 秒未响应时提前返回 200 SSE 与保活帧，防止客户端超时',
         },
         openaiResponsesPingKeepAlive: {
           title: 'OpenAI Responses SSE ping 保活',
-          description: '在 OpenAI Responses 流上发送 event: ping（{"type":"ping"}）替代 : keepalive 注释，适用于 Codex 等仅在收到数据事件时才重置空闲超时的客户端',
+          description: '发送 {"type":"ping"} 事件替代保活注释，适配 Codex 等客户端',
         },
         protocols: {
           openaiResponses: 'OpenAI Responses',
