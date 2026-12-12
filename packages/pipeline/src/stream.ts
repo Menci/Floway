@@ -1,5 +1,6 @@
 import { isResource } from './core/resource.ts';
 import type { Resource } from './core/resource.ts';
+import { createScopedResource } from './core/runtime/host.ts';
 import type { Scope } from './core/scope.ts';
 import { isResult } from './result.ts';
 import type { Result } from './result.ts';
@@ -56,15 +57,17 @@ const buildStream = <
   TScope extends Scope,
 >(
   scope: TScope,
-  movedSource: Resource<unknown> | null,
+  movedResources: readonly Resource<unknown>[],
+  movedCalls: readonly Promise<unknown>[],
   makeIterable: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
   onDisposeUnopened?: () => void | Promise<void>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> => {
   type T = ResultOk<Item>;
   type E = ResultErr<Item>;
 
-  const resource = scope.createResource<StreamReader<T, E>>({
-    ...(movedSource === null ? {} : { move: [movedSource] }),
+  const resource = createScopedResource<StreamReader<T, E>, TScope>(scope, {
+    ...(movedResources.length === 0 ? {} : { moveResources: movedResources }),
+    ...(movedCalls.length === 0 ? {} : { moveCalls: movedCalls }),
     setup: ({ scope: childScope, control, assertValue }) => {
       let iterator: AsyncIterator<Item> | null = null;
       let pullRequested = false;
@@ -160,7 +163,10 @@ const buildStream = <
           if (done) return;
           if (!pullRequested) {
             done = true;
-            if (movedSource !== null) childScope.discard(movedSource);
+            // Cancel moved calls before discarding moved resources so leaf I/O
+            // observes `signal.aborted === true` synchronously before drain.
+            for (const movedCall of movedCalls) childScope.cancel(movedCall);
+            for (const movedResource of movedResources) childScope.discard(movedResource);
             if (onDisposeUnopened !== undefined) {
               try {
                 const cleanup = onDisposeUnopened();
@@ -223,7 +229,7 @@ export const createStream = <
   factory: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
   options?: { readonly onDisposeUnopened?: () => void | Promise<void> },
 ): Stream<ResultOk<Item>, ResultErr<Item>> =>
-  buildStream(scope, null, factory, options?.onDisposeUnopened);
+  buildStream(scope, [], [], factory, options?.onDisposeUnopened);
 
 // `factory` stays alive for the entire stream lifetime. Callers must extract
 // only the scalar values required during streaming before invoking
@@ -239,4 +245,21 @@ export const transformStream = <
   source: Stream<TIn, EIn>,
   factory: (reader: StreamReader<TIn, EIn>, producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
 ): Stream<ResultOk<Item>, ResultErr<Item>> =>
-  buildStream(scope, source, producer => factory(producer.open(source), producer));
+  buildStream(scope, [source], [], producer => factory(producer.open(source), producer));
+
+// Adopts an active child call (`scope.next`, `scope.to.*`, or `scope.run`)
+// into a lazy `Stream` whose producer owns the call's cancellation and
+// response-resource custody. The producer must call `producer.cancel(call)`
+// before normal exit; disposing the stream before first pull or on abnormal
+// exit cancels the call automatically. Callers must extract only scalar values
+// before invoking `streamFromCall` so request payloads remain GC-eligible.
+export const streamFromCall = <
+  TRes,
+  Item extends Result<any, any> = never,
+  TScope extends Scope = Scope,
+>(
+  scope: TScope,
+  call: Promise<TRes>,
+  factory: (call: Promise<TRes>, producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
+): Stream<ResultOk<Item>, ResultErr<Item>> =>
+  buildStream(scope, [], [call], producer => factory(call, producer));

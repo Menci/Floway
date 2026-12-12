@@ -14,9 +14,10 @@ import {
   isStream,
   ok,
   required,
+  streamFromCall,
   transformStream,
 } from '../src/index.ts';
-import type { BackgroundErrorSource, Result, Stream } from '../src/index.ts';
+import type { BackgroundErrorSource, Result, Stream, StreamReader } from '../src/index.ts';
 
 describe('Floway Stream and StreamReader semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
@@ -913,5 +914,179 @@ describe('Floway Stream and StreamReader semantics', () => {
     await Promise.all(bg);
 
     expect(out).toEqual(['reply:hello', 'reply:world']);
+  });
+
+  it('adopts a pending, fulfilled, or rejected child call via streamFromCall, enforces cancel-and-join, and cancels moved calls on unopened dispose or parent abort', async () => {
+    type Mode = 'pending' | 'fulfilled' | 'panic' | 'unopened-dispose' | 'parent-abort' | 'forget-cancel';
+    const space = defineSpace<
+      { readonly mode: Mode },
+      { readonly stream: Stream<string, string> }
+    >();
+
+    let releaseUpstream!: () => void;
+    let upstreamGate = new Promise<void>(resolve => { releaseUpstream = resolve; });
+    let upstreamAborted = false;
+
+    const earlyWrapper = defineStep({
+      name: 'early-wrapper',
+      request: { needs: { mode: required<Mode>() } },
+      response: {
+        needs: { stream: required<Stream<string, string>>() },
+        provides: { stream: required<Stream<string, string>>() },
+      },
+      shortCircuit: {
+        stream: required<Stream<string, string>>(),
+      },
+      execute: async (req, scope) => {
+        const mode = req.mode;
+        const call = scope.next(req);
+        if (mode === 'fulfilled') await call;
+        const stream = streamFromCall(scope, call, (pendingCall, producer) => (async function* () {
+          let innerReader: StreamReader<string, string> | null = null;
+          try {
+            yield ok('prelude');
+            if (producer.signal.aborted) {
+              yield err('aborted');
+              return;
+            }
+            let settled: { readonly stream: Stream<string, string> };
+            try {
+              settled = await pendingCall;
+            } catch (panic) {
+              yield ok(`caught:${panic instanceof Error ? panic.message : String(panic)}`);
+              return;
+            }
+            innerReader = producer.open(settled.stream);
+            for await (const item of innerReader) {
+              yield item;
+            }
+            innerReader = null;
+          } finally {
+            if (mode !== 'forget-cancel') producer.cancel(pendingCall);
+            innerReader?.discard();
+          }
+        })());
+        // Original scope lost call custody to the stream.
+        expect(() => scope.cancel(call)).toThrow(/Invalid or already-cancelled call/);
+        return { stream };
+      },
+    });
+
+    const upstream = defineTerminal({
+      name: 'slow-upstream',
+      request: { mode: required<Mode>() },
+      response: { stream: required<Stream<string, string>>() },
+      execute: async (req, scope) => {
+        if (req.mode === 'pending' || req.mode === 'unopened-dispose' || req.mode === 'parent-abort') {
+          await new Promise<void>(resolve => {
+            if (scope.signal.aborted) {
+              upstreamAborted = true;
+              resolve();
+              return;
+            }
+            const onAbort = (): void => {
+              upstreamAborted = true;
+              resolve();
+            };
+            scope.signal.addEventListener('abort', onAbort, { once: true });
+            void upstreamGate.then(() => {
+              scope.signal.removeEventListener('abort', onAbort);
+              resolve();
+            });
+          });
+        }
+        if (req.mode === 'panic') throw new Error('late-upstream-boom');
+        return {
+          stream: createStream(scope, async function* () {
+            yield ok('chunk-1');
+            yield ok('chunk-2');
+          }),
+        };
+      },
+    });
+
+    const compiled = compile(compose({
+      name: 'stream-from-call',
+      spaces: [space],
+      request: { mode: required },
+      response: { stream: required },
+      stages: [earlyWrapper, upstream],
+    }));
+
+    // 1. Pending call resolves after prelude frame and pumps inner stream cleanly.
+    const bg1: Promise<unknown>[] = [];
+    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg1.push(p); } });
+    const c1 = host1.run(compiled, { mode: 'pending' }, {});
+    const r1 = host1.open((await c1).stream);
+    expect(await r1.next()).toEqual({ done: false, value: ok('prelude') });
+    const nextPull = r1.next();
+    releaseUpstream();
+    expect(await nextPull).toEqual({ done: false, value: ok('chunk-1') });
+    expect(await r1.next()).toEqual({ done: false, value: ok('chunk-2') });
+    expect(await r1.next()).toEqual({ done: true, value: undefined });
+    host1.cancel(c1);
+    host1.close();
+    await Promise.all(bg1);
+
+    // 2. Fulfilled call (unopened resource) and rejected call (late panic) both adopt cleanly.
+    for (const [mode, expected] of [
+      ['fulfilled', ['prelude', 'chunk-1', 'chunk-2']],
+      ['panic', ['prelude', 'caught:late-upstream-boom']],
+    ] as const) {
+      const bg: Promise<unknown>[] = [];
+      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
+      const call = host.run(compiled, { mode }, {});
+      const items: string[] = [];
+      for await (const item of host.open((await call).stream)) {
+        if (item.ok) items.push(item.value);
+      }
+      expect(items).toEqual(expected);
+      host.cancel(call);
+      host.close();
+      await Promise.all(bg);
+    }
+
+    // 3. Disposing the stream before first pull cancels the moved pending call synchronously.
+    upstreamAborted = false;
+    upstreamGate = new Promise<void>(resolve => { releaseUpstream = resolve; });
+    const bg3: Promise<unknown>[] = [];
+    const host3 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg3.push(p); } });
+    const c3 = host3.run(compiled, { mode: 'unopened-dispose' }, {});
+    const res3 = await c3;
+    host3.discard(res3.stream);
+    expect(upstreamAborted).toBe(true);
+    host3.cancel(c3);
+    host3.close();
+    await Promise.all(bg3);
+
+    // 4. Parent signal abort propagates to the moved pending call while stream is active.
+    upstreamAborted = false;
+    upstreamGate = new Promise<void>(resolve => { releaseUpstream = resolve; });
+    const abortController = new AbortController();
+    const bg4: Promise<unknown>[] = [];
+    const host4 = createHostScope({ signal: abortController.signal, waitUntil: p => { bg4.push(p); } });
+    const c4 = host4.run(compiled, { mode: 'parent-abort' }, {});
+    const r4 = host4.open((await c4).stream);
+    expect(await r4.next()).toEqual({ done: false, value: ok('prelude') });
+    abortController.abort();
+    expect(upstreamAborted).toBe(true);
+    expect(await r4.next()).toEqual({ done: false, value: err('aborted') });
+    host4.cancel(c4);
+    r4.discard();
+    host4.close();
+    await Promise.all(bg4);
+
+    // 5. Forgetting producer.cancel(call) fails loudly on normal stream exit.
+    const bg5: Promise<unknown>[] = [];
+    const host5 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg5.push(p); } });
+    const c5 = host5.run(compiled, { mode: 'forget-cancel' }, {});
+    const r5 = host5.open((await c5).stream);
+    expect(await r5.next()).toEqual({ done: false, value: ok('prelude') });
+    expect(await r5.next()).toEqual({ done: false, value: ok('chunk-1') });
+    expect(await r5.next()).toEqual({ done: false, value: ok('chunk-2') });
+    await expect(r5.next()).rejects.toThrow(/uncancelled child call/);
+    host5.cancel(c5);
+    host5.close();
+    await Promise.all(bg5);
   });
 });

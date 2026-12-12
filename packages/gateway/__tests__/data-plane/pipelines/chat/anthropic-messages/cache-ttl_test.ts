@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { overrideAnthropicMessagesCacheTtl } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/lib/shape.ts';
+import { overrideAnthropicMessagesCacheTtl } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/lib/cache-ttl.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import {
   buildCustomUpstreamRecord,

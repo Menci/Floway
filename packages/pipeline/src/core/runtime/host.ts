@@ -18,6 +18,7 @@ import {
   retainCancelNode,
   settleOwnedResourcesOnExit,
   takeActiveCallEntries,
+  transferCallOwnership,
 } from './custody.ts';
 import type { BackgroundSubmitter, CallRecord, CancelNode, ScopeState, StageResult } from './custody.ts';
 import { compiledInternals, edgeForTarget, getInternal } from '../graph/ir.ts';
@@ -87,26 +88,71 @@ const resolvePipelineEntry = (
   return { pipeline: resolvedPipeline, stageIndex: resolvedIndex, req: resolvedReq };
 };
 
+const scopeResourceCreators = new WeakMap<
+  object,
+  <T>(init: ResourceInit<T, any>) => Resource<T>
+>();
+
+type ResourceChildScopeOf<TScope extends Scope> =
+  TScope extends { readonly close: () => void } ? Scope : TScope;
+
+// Package-internal Layer 1 -> Layer 2 SPI for constructing `Resource<T>`
+// handles (such as `Stream<T, E>`). Kept out of `@floway-dev/pipeline`'s public
+// export surface so business stages construct streams exclusively through the
+// vetted `stream.ts` constructors rather than ad-hoc resources.
+export const createScopedResource = <T, TScope extends Scope>(
+  scope: TScope,
+  init: ResourceInit<T, ResourceChildScopeOf<TScope>>,
+): Resource<T> => {
+  const create = scopeResourceCreators.get(scope);
+  if (create === undefined) throw new Error('Invalid Scope passed to createScopedResource');
+  return create(init);
+};
+
 const makeCreateResource = <TChildScope>(
   state: ScopeState,
   createChildScope: () => { scope: TChildScope; state: ScopeState; lifecycle: ChildScopeLifecycle },
 ) => <T>(init: ResourceInit<T, TChildScope>): Resource<T> => {
   assertScopeOpen(state, 'createResource');
-  const toMove: ResourceInternal[] = [];
-  if (init.move !== undefined && init.move.length > 0) {
-    const seen = new Set<ResourceInternal>();
-    for (const item of init.move) {
+  const toMoveResources: ResourceInternal[] = [];
+  const seenResources = new Set<ResourceInternal>();
+  if (init.moveResources !== undefined && init.moveResources.length > 0) {
+    for (const item of init.moveResources) {
       const internal = getResourceInternal(item);
-      if (internal === undefined) throw new Error('Invalid Resource passed to createResource move');
-      if (internal.owner !== state || internal.state !== 'unopened' || seen.has(internal)) {
+      if (internal === undefined) throw new Error('Invalid Resource passed to createResource moveResources');
+      if (internal.owner !== state || internal.state !== 'unopened' || seenResources.has(internal)) {
         throw new Error('Cannot move Resource: holder does not own unopened custody');
       }
-      seen.add(internal);
-      toMove.push(internal);
+      seenResources.add(internal);
+      toMoveResources.push(internal);
+    }
+  }
+  const toMoveCalls: Array<{ readonly call: Promise<unknown>; readonly record: CallRecord }> = [];
+  if (init.moveCalls !== undefined && init.moveCalls.length > 0) {
+    const seenCalls = new Set<Promise<unknown>>();
+    for (const call of init.moveCalls) {
+      if (seenCalls.has(call)) {
+        throw new Error('Cannot move call: duplicate call passed to createResource moveCalls');
+      }
+      const record = getActiveCall(state, call);
+      if (record === undefined) {
+        throw new Error('Invalid or already-cancelled call passed to createResource moveCalls');
+      }
+      if (record.state === 'fulfilled' && record.transferredResources !== null) {
+        for (const resource of record.transferredResources) {
+          if (resource.owner !== state || resource.state !== 'unopened' || seenResources.has(resource)) {
+            throw new Error('Cannot move call: holder does not own unopened custody of its returned resources');
+          }
+          seenResources.add(resource);
+        }
+      }
+      seenCalls.add(call);
+      toMoveCalls.push({ call, record });
     }
   }
   const { scope, state: childState, lifecycle } = createChildScope();
-  for (const internal of toMove) transferResourceOwnership(state, childState, internal);
+  for (const internal of toMoveResources) transferResourceOwnership(state, childState, internal);
+  for (const { call, record } of toMoveCalls) transferCallOwnership(state, childState, call, record);
   return createResource(state, init.setup, scope, lifecycle);
 };
 
@@ -124,7 +170,7 @@ const makeScopeMethods = (state: ScopeState): Scope => {
     };
   };
 
-  return {
+  const scopeObj: Scope = {
     get signal(): AbortSignal {
       return getCancelNodeSignal(state.cancelNode);
     },
@@ -152,8 +198,9 @@ const makeScopeMethods = (state: ScopeState): Scope => {
       assertScopeOpen(state, 'run');
       return startCompiledRun(state, pipeline, request, services);
     },
-    createResource: makeCreateResource(state, createPlainChildScope),
   };
+  scopeResourceCreators.set(scopeObj, makeCreateResource(state, createPlainChildScope));
+  return scopeObj;
 };
 
 const buildStageScope = (
@@ -220,8 +267,8 @@ const buildStageScope = (
       state.submitBackground(work, 'detached-worker');
       armed = true;
     },
-    createResource: makeCreateResource(state, createChildScope),
   };
+  scopeResourceCreators.set(scopeObj, makeCreateResource(state, createChildScope));
 
   if (continuation !== null) {
     const bindCall = (
@@ -459,7 +506,7 @@ export const createHostScope = (options: CoreHostScopeOptions): HostScope => {
   const rootCancelNode = createRootCancelNode(options.signal);
   const rootState = createScopeState(options.assertions, rootCancelNode, submitBackground, options.onLog);
   const methods = makeScopeMethods(rootState);
-  return {
+  const hostScope: HostScope = {
     get signal(): AbortSignal {
       return getCancelNodeSignal(rootState.cancelNode);
     },
@@ -467,8 +514,9 @@ export const createHostScope = (options: CoreHostScopeOptions): HostScope => {
     discard: methods.discard,
     cancel: methods.cancel,
     run: methods.run,
-    createResource: methods.createResource,
     close: () => closeHostState(rootState),
     drainBackground,
   };
+  scopeResourceCreators.set(hostScope, scopeResourceCreators.get(methods)!);
+  return hostScope;
 };

@@ -5,6 +5,7 @@ import {
 } from '../../../common/index.ts';
 import {
   encodeOpenAISseFailure,
+  formatOpenAIJsonDataEarlyError,
   wrapNonJsonApiError,
 } from '../../../common/lib/openai-errors.ts';
 import { required } from '@floway-dev/pipeline';
@@ -20,7 +21,11 @@ const DONE_FRAME = sseFrame('[DONE]');
 
 export const encodeOpenAICompletionsHttpStage = createEncodeStreamOrScalarHttpStage('openaiCompletions', {
   name: 'gateway:openai-completions:encode-http',
-  needs: { includeUsage: required<boolean>() },
+  needs: {
+    includeUsage: required<boolean>(),
+    stream: required<boolean>(),
+  },
+  consumes: ['stream'],
   wrapNonJson: wrapNonJsonApiError,
   encodeScalar: jsonScalarEncoder,
   createSseHandlers: ({ includeUsage }) => {
@@ -48,5 +53,10 @@ export const encodeOpenAICompletionsHttpStage = createEncodeStreamOrScalarHttpSt
       onStreamError: (streamError, producer) => [encodeOpenAISseFailure(streamError, producer.services.dump)],
       onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
     };
+  },
+  earlyStream: {
+    protocol: 'openaiCompletions',
+    wantsStream: ({ stream }) => stream,
+    formatErrorFrames: formatOpenAIJsonDataEarlyError,
   },
 });

@@ -1,9 +1,11 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { EARLY_STREAM_GRACE_PERIOD_MS } from '../../../src/data-plane/hosts/http.ts';
-import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../src/data-plane/pipelines/common/lib/keepalive.ts';
-import { saveUpstreamForTest } from '../../repo/upstreams.ts';
-import { FakeTime } from '../../test-time.ts';
+import {
+  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  EARLY_STREAM_GRACE_PERIOD_MS,
+} from '../../../../src/data-plane/pipelines/common/index.ts';
+import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
+import { FakeTime } from '../../../test-time.ts';
 import {
   buildCustomUpstreamRecord,
   requestApp,
@@ -13,8 +15,8 @@ import {
   sseOpenAIResponsesResponse,
   sseResponse,
   warmModelsForTest,
-} from '../../test-utils/app.ts';
-import { flushBackground } from '../../test-utils/background-tracker.ts';
+} from '../../../test-utils/app.ts';
+import { flushBackground } from '../../../test-utils/background-tracker.ts';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -383,6 +385,83 @@ test('multi-level inheritance (global -> user -> key) controls early streaming a
   }
 });
 
+test('slow transport failure past grace period emits protocol-native SSE error, Gemini streamGenerateContent works without ?alt=sse, and client cancel aborts upstream', async () => {
+  const { repo, apiKey } = await setupAllProtocolUpstream();
+  await repo.clientSettings.save('global', 'global', {
+    earlyStreamResponse: { mode: 'all', value: true },
+  });
+
+  const time = new FakeTime();
+  try {
+    // 1. Slow transport error past grace period emits in-band SSE error + periodic keep-alive while waiting.
+    const pendingTransport = deferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingTransport.promise);
+    const errPromise = requestApp('/v1/responses', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-chat', input: 'hi', stream: true }),
+    });
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const errRes = await errPromise;
+    expect(errRes.status).toBe(200);
+    const errReader = errRes.body!.getReader();
+    expect(decode((await errReader.read()).value)).toBe(': keepalive\n\n');
+
+    const secondKeepalive = errReader.read();
+    await time.tickAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+    expect(decode((await secondKeepalive).value)).toBe(': keepalive\n\n');
+
+    pendingTransport.reject(new TypeError('upstream socket reset'));
+    const errorTail = await readAllRemaining(errReader);
+    expect(errorTail).toContain('event: error');
+    expect(errorTail).toContain('upstream socket reset');
+    await flushBackground();
+
+    // 2. Gemini streamGenerateContent without `?alt=sse` shares encode-http's `stream` flag and commits early SSE.
+    const pendingGemini = deferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => pendingGemini.promise);
+    const geminiPromise = requestApp('/v1beta/models/omni-chat:streamGenerateContent', {
+      method: 'POST',
+      headers: { 'x-goog-api-key': apiKey.key, 'content-type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+    });
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const geminiRes = await geminiPromise;
+    expect(geminiRes.status).toBe(200);
+    expect(geminiRes.headers.get('x-accel-buffering')).toBe('no');
+    const geminiReader = geminiRes.body!.getReader();
+    expect(decode((await geminiReader.read()).value)).toBe('\n\n');
+    pendingGemini.resolve(PROTOCOL_CASES[3]!.makeUpstreamSuccess());
+    expect(await readAllRemaining(geminiReader)).toContain('hello gemini');
+    await flushBackground();
+
+    // 3. Client disconnecting after early commit cancels the adopted upstream call's AbortSignal.
+    let upstreamSignal: AbortSignal | undefined;
+    const pendingCancel = deferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce((_input, init) => {
+      upstreamSignal = init?.signal ?? undefined;
+      return pendingCancel.promise;
+    });
+    const cancelPromise = requestApp('/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-chat', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+    await time.tickAsync(EARLY_STREAM_GRACE_PERIOD_MS);
+    const cancelRes = await cancelPromise;
+    expect(cancelRes.status).toBe(200);
+    const cancelReader = cancelRes.body!.getReader();
+    expect(decode((await cancelReader.read()).value)).toBe(': keepalive\n\n');
+    expect(upstreamSignal?.aborted).toBe(false);
+    await cancelReader.cancel();
+    expect(upstreamSignal?.aborted).toBe(true);
+    pendingCancel.reject(new DOMException('Aborted', 'AbortError'));
+    await flushBackground();
+  } finally {
+    time.restore();
+  }
+});
+
 test('openaiResponsesPingKeepAlive switches OpenAI Responses keepalives to event: ping across normal and early streams', async () => {
   const { repo, apiKey } = await setupAllProtocolUpstream();
   const encoder = new TextEncoder();
@@ -466,7 +545,7 @@ test('openaiResponsesPingKeepAlive switches OpenAI Responses keepalives to event
     const earlyReader = earlyRes.body!.getReader();
     const earlyPrelude = await earlyReader.read();
     expect(decode(earlyPrelude.value)).toBe('event: ping\ndata: {"type":"ping"}\n\n');
-    pendingUpstream.resolve(PROTOCOL_CASES[0].makeUpstreamSuccess());
+    pendingUpstream.resolve(PROTOCOL_CASES[0]!.makeUpstreamSuccess());
     await readAllRemaining(earlyReader);
     await flushBackground();
 
@@ -482,7 +561,7 @@ test('openaiResponsesPingKeepAlive switches OpenAI Responses keepalives to event
     const keyOffReader = keyOffRes.body!.getReader();
     const keyOffPrelude = await keyOffReader.read();
     expect(decode(keyOffPrelude.value)).toBe(': keepalive\n\n');
-    pendingOff.resolve(PROTOCOL_CASES[0].makeUpstreamSuccess());
+    pendingOff.resolve(PROTOCOL_CASES[0]!.makeUpstreamSuccess());
     await readAllRemaining(keyOffReader);
     await flushBackground();
   } finally {

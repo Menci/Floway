@@ -8,7 +8,6 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from './fixtures.ts';
-import { chatStreamSpace } from '../../../../../src/data-plane/pipelines/chat/common/index.ts';
 import { openaiResponsesEntry } from '../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -200,7 +199,6 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       spaces: [
         gatewaySpace,
         protocolOpSpaces.openaiResponses,
-        chatStreamSpace,
       ],
       request: INBOUND_HTTP_REQUEST,
       response: INBOUND_HTTP_RESPONSE,

@@ -35,8 +35,11 @@ export const anthropicMessagesTarget = compose({
       isInBandError: isAnthropicMessagesErrorEvent,
       usage: anthropicMessagesUsageOptions,
     }),
-    shapeAnthropicMessagesRequestStage,
+    // Policy overrides run before `shapeAnthropicMessagesRequestStage` so stateless
+    // `model.enabledFlags` and `candidate.rules` remain the final gateway shaping
+    // pass; keep shape placement comments synchronized across the four chat targets.
     overrideAnthropicMessagesCacheTtlStage,
+    shapeAnthropicMessagesRequestStage,
     createEnforceStreamCompletenessStage('anthropicMessages', {
       missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
       createTracker: createAnthropicMessagesStreamCompletenessTracker,
@@ -61,8 +64,10 @@ export const anthropicMessagesCountTokensTarget = compose({
     createRecordMeteringStage('anthropicMessagesCountTokens', {
       operation: 'chat',
     }),
-    shapeAnthropicMessagesRequestStage,
+    // Same policy-before-shape order as `anthropicMessagesTarget`; keep shape
+    // placement comments synchronized across the four chat targets.
     overrideAnthropicMessagesCacheTtlStage,
+    shapeAnthropicMessagesRequestStage,
     createDispatchUpstreamStage('anthropicMessagesCountTokens', {
       unsupportedUpstreamError: upstreamKind =>
         anthropicMessagesGatewayError(

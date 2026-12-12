@@ -10,10 +10,7 @@ import {
 } from './lib/encode-http.ts';
 import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
-import {
-  anthropicMessagesEarlyStream,
-  encodeAnthropicMessagesHttpStage,
-} from './stages/encode-http.ts';
+import { encodeAnthropicMessagesHttpStage } from './stages/encode-http.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
 import { shimAnthropicMessagesWebSearchStage } from './stages/shim-web-search.ts';
@@ -30,7 +27,6 @@ import {
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
@@ -47,7 +43,7 @@ export { anthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
 export const anthropicMessagesEntry = {
   entry: compile(compose({
     name: 'gateway:anthropic-messages',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatStreamSpace, chatTranslationSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatTranslationSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -82,5 +78,4 @@ export const anthropicMessagesEntry = {
     ],
   })),
   panicResponse: anthropicMessagesPanicResponse,
-  earlyStream: anthropicMessagesEarlyStream,
 };

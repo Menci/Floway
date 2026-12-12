@@ -18,7 +18,6 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  openaiEarlyStreamPolicy,
   runFailoverStage,
 } from '../../common/index.ts';
 import { openaiPanicResponse } from '../../common/lib/openai-errors.ts';
@@ -26,7 +25,6 @@ import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -45,7 +43,6 @@ export const openaiChatCompletionsEntry = {
     spaces: [
       gatewaySpace,
       protocolOpSpaces.openaiChatCompletions,
-      chatStreamSpace,
       chatTranslationSpace,
       openaiStreamUsageSpace,
     ],
@@ -79,5 +76,4 @@ export const openaiChatCompletionsEntry = {
     ],
   })),
   panicResponse: openaiPanicResponse,
-  earlyStream: openaiEarlyStreamPolicy('openaiChatCompletions'),
 };

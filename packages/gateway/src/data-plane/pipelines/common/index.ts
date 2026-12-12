@@ -1,18 +1,11 @@
 export { createAsyncMessageQueue } from './lib/async-queue.ts';
 export {
-  COMMENT_KEEP_ALIVE,
-  extractBufferedJsonOrText,
-  formatOpenAIJsonDataEarlyError,
-  isJsonStreamRequest,
-  openaiEarlyStreamPolicy,
-  type EarlyStreamRoutePolicy,
-} from './lib/early-stream.ts';
-export {
   filterResponseHeaders,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
   panicHttpStatus,
   protocolError,
+  renderedErrorText,
   renderOperationErrorResponse,
   type RenderedHttpError,
 } from './lib/errors.ts';
@@ -44,6 +37,9 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export {
+  COMMENT_KEEP_ALIVE,
+  EARLY_STREAM_GRACE_PERIOD_MS,
+  wrapEarlySseStream,
   wrapSseStream,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';

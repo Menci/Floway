@@ -1,5 +1,5 @@
 import type { GatewayServices } from '../../../common/index.ts';
-import { overrideAnthropicMessagesCacheTtl } from '../lib/shape.ts';
+import { overrideAnthropicMessagesCacheTtl } from '../lib/cache-ttl.ts';
 import { defineStep, required, service } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 

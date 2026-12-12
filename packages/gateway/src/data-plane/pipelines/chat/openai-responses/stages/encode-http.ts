@@ -5,14 +5,12 @@ import {
 import {
   COMMENT_KEEP_ALIVE,
   createEncodeDualModeHttpStage,
-  extractBufferedJsonOrText,
-  isJsonStreamRequest,
   jsonRenderedHttpError,
   jsonResponseHeaders,
+  renderedErrorText,
   sseResponseHeaders,
-  type EarlyStreamRoutePolicy,
   type GatewayServices,
-  type InboundHttpResponseValue,
+  type RenderedHttpError,
   type SseStreamHandlers,
   type StreamCollector,
 } from '../../../common/index.ts';
@@ -257,6 +255,47 @@ const createOpenAIResponsesSseHandlers = (
   };
 };
 
+const formatOpenAIResponsesEarlyError = (
+  response: RenderedHttpError,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const parsed = response.body.kind === 'json' ? response.body.value : null;
+  let code = `http_${response.head.status}`;
+  let message = '';
+  let nestedError: Record<string, unknown> | null = null;
+
+  if (isJsonObject(parsed)) {
+    if (isJsonObject(parsed.error)) {
+      const errObj = parsed.error;
+      if (typeof errObj.code === 'string') code = errObj.code;
+      else if (typeof errObj.type === 'string') code = errObj.type;
+      if (typeof errObj.message === 'string') message = errObj.message;
+      nestedError = { ...errObj, code };
+    } else if (typeof parsed.message === 'string') {
+      if (typeof parsed.code === 'string') code = parsed.code;
+      message = parsed.message;
+    }
+  }
+
+  if (message.length === 0) {
+    message = renderedErrorText(response) || `HTTP ${response.head.status}`;
+  }
+  const errorObject = nestedError !== null
+    ? { ...nestedError, message }
+    : { code, message };
+
+  const event = {
+    type: 'error',
+    sequence_number: 0,
+    code,
+    message,
+    param: null,
+    error: errorObject,
+  };
+  dump?.frame(eventFrame(event));
+  return [sseFrame(JSON.stringify(event), 'error'), DONE_FRAME];
+};
+
 export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('openaiResponses', {
   name: 'gateway:openai-responses:encode-http',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
@@ -265,47 +304,8 @@ export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('ope
   createSseHandlers: createOpenAIResponsesSseHandlers,
   jsonHeaders: buildOpenAIResponsesJsonHeaders,
   sseHeaders: buildOpenAIResponsesSseHeaders,
+  earlyStream: {
+    protocol: 'openaiResponses',
+    formatErrorFrames: formatOpenAIResponsesEarlyError,
+  },
 });
-
-const formatOpenAIResponsesEarlyError = (
-  response: InboundHttpResponseValue,
-  dump: GatewayServices['dump'],
-): readonly SseWritableFrame[] => {
-  const { parsed, text } = extractBufferedJsonOrText(response);
-  let code = `http_${response.head.status}`;
-  let message = text || `HTTP ${response.head.status}`;
-  let nestedError: Record<string, unknown> = { code, message };
-
-  if (isJsonObject(parsed)) {
-    if (isJsonObject(parsed.error)) {
-      const errObj = parsed.error;
-      if (typeof errObj.code === 'string') code = errObj.code;
-      else if (typeof errObj.type === 'string') code = errObj.type;
-      if (typeof errObj.message === 'string') message = errObj.message;
-      nestedError = { ...errObj, code, message };
-    } else if (typeof parsed.message === 'string') {
-      if (typeof parsed.code === 'string') code = parsed.code;
-      message = parsed.message;
-      nestedError = { code, message };
-    }
-  }
-
-  const event = {
-    type: 'error',
-    sequence_number: 0,
-    code,
-    message,
-    param: null,
-    error: nestedError,
-  };
-  dump?.frame(eventFrame(event));
-  return [sseFrame(JSON.stringify(event), 'error'), DONE_FRAME];
-};
-
-export const openaiResponsesEarlyStream: EarlyStreamRoutePolicy = {
-  protocol: 'openaiResponses',
-  isStreamingRequest: isJsonStreamRequest,
-  keepAliveFrame: openaiResponsesKeepAliveFrame,
-  formatBufferedErrorFrames: formatOpenAIResponsesEarlyError,
-  sseHeaders: () => buildOpenAIResponsesSseHeaders({ headers: [] }),
-};

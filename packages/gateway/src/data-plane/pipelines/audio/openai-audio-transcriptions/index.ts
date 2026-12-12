@@ -1,8 +1,5 @@
 import { openaiAudioTranscriptionsUsageOptions } from './lib/usage.ts';
-import {
-  encodeOpenAIAudioTranscriptionsHttpStage,
-  openaiAudioTranscriptionsEarlyStream,
-} from './stages/encode-http.ts';
+import { encodeOpenAIAudioTranscriptionsHttpStage } from './stages/encode-http.ts';
 import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
@@ -53,5 +50,4 @@ export const openaiAudioTranscriptionsEntry = {
     ],
   })),
   panicResponse: openaiPanicResponse,
-  earlyStream: openaiAudioTranscriptionsEarlyStream,
 };

@@ -14,12 +14,9 @@ import { gatewayRuntimeBindingsFromContext } from '../../runtime/bindings.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import {
   createGatewayServices,
-  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   filterResponseHeaders,
   serializeBufferedHttpResponseBody,
-  sseResponseHeaders,
   toOwnedBytes,
-  type EarlyStreamRoutePolicy,
   type GatewayAuth,
   type GatewayServices,
   type InboundHttpRequest,
@@ -30,35 +27,24 @@ import {
   filterHeaders,
   headersFromWebHeaders,
   headersToPlainEntries,
-  setHeader,
   type CompiledPipeline,
   type HttpHeaders,
-  type StreamReader,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import {
-  isEarlyStreamResponseEnabled,
   isMultipartFormDataMediaType,
   parseJSONWithRawNumbers,
   serializeSseFrame,
   type HttpMultipartPart,
   type HttpRequestBody,
-  type ResolvedClientSettings,
-  type SseWritableFrame,
   type UploadedFile,
 } from '@floway-dev/protocols/common';
-import { UpstreamContractError, type AbortedFailure } from '@floway-dev/upstream';
+import { UpstreamContractError } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
 const fatalUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const forgivingUtf8Decoder = new TextDecoder();
 const EMPTY_BYTES = new Uint8Array(0);
-
-// Grace period before committing an early HTTP 200 SSE response. Fast local
-// validation failures and fast upstream responses (including 4xx/5xx with
-// headers like Retry-After) settle inside this window and preserve verbatim
-// HTTP status and headers; only slow upstream TTFB crosses into early SSE.
-export const EARLY_STREAM_GRACE_PERIOD_MS = 5_000;
 
 // Inbound body bytes read once at the HTTP host boundary so both payload
 // parsing and dump archival observe the exact same buffer. `streamError`
@@ -179,58 +165,19 @@ const submitDumpWrite = (
   waitUntil(tracked);
 };
 
-type SettledCallOutcome =
-  | { readonly ok: true; readonly value: InboundHttpResponse }
-  | { readonly ok: false; readonly error: unknown };
-
-type TimedOutcome =
-  | { readonly kind: 'settled'; readonly outcome: SettledCallOutcome }
-  | { readonly kind: 'timeout' }
-  | { readonly kind: 'aborted' };
-
-const waitForSettledCallOrTimeout = (
-  settledCall: Promise<SettledCallOutcome>,
-  signal: AbortSignal,
-  timeoutMs: number,
-): Promise<TimedOutcome> => {
-  if (signal.aborted) return Promise.resolve({ kind: 'aborted' });
-  return new Promise(resolve => {
-    let done = false;
-    const finish = (result: TimedOutcome): void => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      signal.removeEventListener('abort', onAbort);
-      resolve(result);
-    };
-    const onAbort = (): void => finish({ kind: 'aborted' });
-    const timer = setTimeout(() => finish({ kind: 'timeout' }), timeoutMs);
-    signal.addEventListener('abort', onAbort, { once: true });
-    void settledCall.then(outcome => finish({ kind: 'settled', outcome }));
-  });
-};
-
 const launchInboundHttpCall = async (
   host: ReturnType<typeof createHostScope>,
   entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>,
   c: AuthedContext,
   requestBody: { bytes: Uint8Array; readonly streamError: string | null },
   services: GatewayServices,
-  earlyStream: EarlyStreamRoutePolicy | undefined,
-  clientSettings: ResolvedClientSettings,
-): Promise<{
-  readonly call: Promise<InboundHttpResponse>;
-  readonly wantsEarlyStream: boolean;
-}> => {
+): Promise<{ readonly call: Promise<InboundHttpResponse> }> => {
   // Inbound body bytes and parsed payloads must be constructed and released
   // inside this inner frame so `servePipelineHttp` retains only the `call`
-  // handle and scalar flag across `await`, keeping request buffers eligible for GC.
+  // handle across `await call`, keeping request buffers eligible for GC.
   const rawBytes: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
   requestBody.bytes = EMPTY_BYTES;
   const parsedBody = await parseHttpRequestBody(rawBytes, c.req.raw.headers.get('content-type'));
-  const wantsEarlyStream = earlyStream !== undefined
-    && isEarlyStreamResponseEnabled(clientSettings, earlyStream.protocol)
-    && earlyStream.isStreamingRequest(c.req.url, parsedBody);
   return {
     call: host.run(entry, {
       'inbound.http.url': c.req.url,
@@ -238,179 +185,7 @@ const launchInboundHttpCall = async (
       'inbound.http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
       'inbound.http.body': parsedBody,
     }, services),
-    wantsEarlyStream,
   };
-};
-
-const buildEarlyStreamResponse = (options: {
-  readonly call: Promise<InboundHttpResponse>;
-  readonly settledCall: Promise<SettledCallOutcome>;
-  readonly host: ReturnType<typeof createHostScope>;
-  readonly inboundSignal: AbortSignal;
-  readonly earlyStream: EarlyStreamRoutePolicy;
-  readonly keepAliveChunk: Uint8Array;
-  readonly panicResponse: (error: unknown) => InboundHttpResponse;
-  readonly dump: DumpAccumulator | null;
-  readonly waitUntil: BackgroundScheduler;
-}): Response => {
-  const {
-    call,
-    settledCall,
-    host,
-    inboundSignal,
-    earlyStream,
-    keepAliveChunk,
-    panicResponse,
-    dump,
-    waitUntil,
-  } = options;
-  const wireLines = headersToPlainEntries(setHeader(
-    earlyStream.sseHeaders?.() ?? sseResponseHeaders({ headers: [] }),
-    'x-accel-buffering',
-    'no',
-  ));
-  const responseHeaders = new Headers(wireLines);
-
-  const capturedChunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  let streamError: string | null = null;
-  let tornDown = false;
-  let phase: 'prelude' | 'waiting' | 'pumping' = 'prelude';
-  let reader: StreamReader<SseWritableFrame, AbortedFailure> | null = null;
-
-  const recordChunk = (chunk: Uint8Array): void => {
-    if (dump !== null && chunk.byteLength > 0) {
-      capturedChunks.push(chunk.slice());
-      totalBytes += chunk.byteLength;
-    }
-  };
-
-  const teardown = (): void => {
-    if (tornDown) return;
-    tornDown = true;
-    host.cancel(call);
-    reader?.discard();
-    host.close();
-    if (dump !== null) {
-      const bytes = concatChunks(capturedChunks, totalBytes);
-      capturedChunks.length = 0;
-      submitDumpWrite(dump, {
-        status: 200,
-        headers: wireLines,
-        rawCaptured: true,
-        streamed: true,
-        bytes,
-        payloadBytes: totalBytes,
-        streamError,
-      }, () => host.drainBackground(), waitUntil);
-    }
-  };
-
-  const emitBufferedErrorAndClose = (
-    controller: ReadableStreamDefaultController<Uint8Array>,
-    response: InboundHttpResponse['inbound.http.response'],
-  ): void => {
-    for (const frame of earlyStream.formatBufferedErrorFrames(response, dump)) {
-      const chunk = textEncoder.encode(serializeSseFrame(frame));
-      if (chunk.byteLength === 0) continue;
-      recordChunk(chunk);
-      controller.enqueue(chunk);
-    }
-    teardown();
-    controller.close();
-  };
-
-  const readable = new ReadableStream<Uint8Array>({
-    pull: async controller => {
-      try {
-        if (phase === 'prelude') {
-          phase = 'waiting';
-          if (inboundSignal.aborted) {
-            teardown();
-            controller.close();
-            return;
-          }
-          recordChunk(keepAliveChunk);
-          controller.enqueue(keepAliveChunk);
-          return;
-        }
-
-        if (phase === 'waiting') {
-          const waited = await waitForSettledCallOrTimeout(
-            settledCall,
-            inboundSignal,
-            DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
-          );
-          if (waited.kind === 'aborted') {
-            teardown();
-            controller.close();
-            return;
-          }
-          if (waited.kind === 'timeout') {
-            recordChunk(keepAliveChunk);
-            controller.enqueue(keepAliveChunk);
-            return;
-          }
-          const { outcome } = waited;
-          if (!outcome.ok) {
-            if (inboundSignal.aborted) {
-              teardown();
-              controller.close();
-              return;
-            }
-            dump?.failed(outcome.error);
-            emitBufferedErrorAndClose(controller, panicResponse(outcome.error)['inbound.http.response']);
-            return;
-          }
-          const { head, body } = outcome.value['inbound.http.response'];
-          if (body.kind !== 'sse' || !allowsBody(head.status)) {
-            emitBufferedErrorAndClose(controller, outcome.value['inbound.http.response']);
-            return;
-          }
-          reader = host.open(body.stream);
-          phase = 'pumping';
-        }
-
-        while (reader !== null) {
-          const step = await reader.next();
-          if (step.done) {
-            teardown();
-            controller.close();
-            return;
-          }
-          const item = step.value;
-          if (!item.ok) {
-            streamError = 'Stream aborted';
-            teardown();
-            controller.close();
-            return;
-          }
-          const chunk = textEncoder.encode(serializeSseFrame(item.value));
-          if (chunk.byteLength === 0) continue;
-          recordChunk(chunk);
-          controller.enqueue(chunk);
-          return;
-        }
-      } catch (error) {
-        streamError = error instanceof Error ? error.message : String(error);
-        if (!tornDown && !inboundSignal.aborted) {
-          dump?.failed(error);
-        }
-        teardown();
-        controller.error(error);
-      }
-    },
-    cancel: reason => {
-      streamError ??= reason instanceof Error
-        ? reason.message
-        : reason !== undefined
-          ? String(reason)
-          : 'Client cancelled response stream';
-      teardown();
-    },
-  }, { highWaterMark: 0 });
-
-  return new Response(readable, { status: 200, headers: responseHeaders });
 };
 
 export const servePipelineHttp = async (
@@ -418,19 +193,17 @@ export const servePipelineHttp = async (
   options: {
     readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
     readonly panicResponse: (error: unknown) => InboundHttpResponse;
-    readonly earlyStream?: EarlyStreamRoutePolicy;
   },
 ): Promise<Response> => {
   const startedAt = Date.now();
   const requestBody = await readRequestBody(c);
   const apiKey = apiKeyFromContext(c);
   const user = userFromContext(c);
-  const clientSettings = clientSettingsFromContext(c);
   const auth: GatewayAuth = {
     user,
     apiKey,
     upstreamIds: effectiveUpstreamIdsFromContext(c),
-    clientSettings,
+    clientSettings: clientSettingsFromContext(c),
   };
   const bindings = gatewayRuntimeBindingsFromContext(c);
   const waitUntil = backgroundSchedulerFromContext(c);
@@ -470,54 +243,11 @@ export const servePipelineHttp = async (
     waitUntil,
   });
 
-  const { call, wantsEarlyStream } = await launchInboundHttpCall(
-    host,
-    options.entry,
-    c,
-    requestBody,
-    services,
-    options.earlyStream,
-    clientSettings,
-  );
+  const { call } = await launchInboundHttpCall(host, options.entry, c, requestBody, services);
 
   let res: InboundHttpResponse;
   try {
-    if (wantsEarlyStream && options.earlyStream !== undefined) {
-      const settledCall: Promise<SettledCallOutcome> = call.then(
-        value => ({ ok: true as const, value }),
-        error => ({ ok: false as const, error }),
-      );
-      const grace = await waitForSettledCallOrTimeout(
-        settledCall,
-        inboundSignal,
-        EARLY_STREAM_GRACE_PERIOD_MS,
-      );
-      if (grace.kind === 'aborted') {
-        host.cancel(call);
-        host.close();
-        return new Response(null, { status: 499 });
-      }
-      if (grace.kind === 'timeout') {
-        const keepAliveChunk = textEncoder.encode(
-          serializeSseFrame(options.earlyStream.keepAliveFrame(clientSettings)),
-        );
-        return buildEarlyStreamResponse({
-          call,
-          settledCall,
-          host,
-          inboundSignal,
-          earlyStream: options.earlyStream,
-          keepAliveChunk,
-          panicResponse: options.panicResponse,
-          dump,
-          waitUntil,
-        });
-      }
-      if (!grace.outcome.ok) throw grace.outcome.error;
-      res = grace.outcome.value;
-    } else {
-      res = await call;
-    }
+    res = await call;
   } catch (error) {
     host.cancel(call);
     host.close();

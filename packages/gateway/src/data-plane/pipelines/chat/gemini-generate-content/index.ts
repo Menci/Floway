@@ -11,10 +11,7 @@ import {
 } from './lib/encode-http.ts';
 import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import { adaptGeminiGenerateContentTranslatedStage } from './stages/adapt-translated.ts';
-import {
-  encodeGeminiGenerateContentHttpStage,
-  geminiGenerateContentEarlyStream,
-} from './stages/encode-http.ts';
+import { encodeGeminiGenerateContentHttpStage } from './stages/encode-http.ts';
 import { parseGeminiGenerateContentHttpStage } from './stages/parse-http.ts';
 import { routeGeminiGenerateContentActionStage } from './stages/route-action.ts';
 import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts';
@@ -31,7 +28,6 @@ import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createUnwrapAffinityStage,
@@ -43,7 +39,7 @@ import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const geminiGenerateContentGeneratePipeline = compose({
   name: 'gateway:gemini-generate-content',
-  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent, chatStreamSpace, chatTranslationSpace],
+  spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent, chatTranslationSpace],
   request: {
     'inbound.http.headers': required,
     'inbound.http.body': required,
@@ -83,7 +79,7 @@ const geminiGenerateContentGeneratePipeline = compose({
 export const geminiGenerateContentEntry = {
   entry: compile(compose({
     name: 'gateway:gemini-generate-content:action',
-    spaces: [gatewaySpace, chatStreamSpace],
+    spaces: [gatewaySpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
@@ -94,5 +90,4 @@ export const geminiGenerateContentEntry = {
     ],
   })),
   panicResponse: geminiGenerateContentPanicResponse,
-  earlyStream: geminiGenerateContentEarlyStream,
 };

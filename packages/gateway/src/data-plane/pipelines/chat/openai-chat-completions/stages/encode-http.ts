@@ -7,6 +7,7 @@ import {
 } from '../../../common/index.ts';
 import {
   encodeOpenAISseFailure,
+  formatOpenAIJsonDataEarlyError,
   openaiInternalErrorPayload,
   wrapNonJsonApiError,
 } from '../../../common/lib/openai-errors.ts';
@@ -88,5 +89,9 @@ export const encodeOpenAIChatCompletionsHttpStage = createEncodeDualModeHttpStag
       onStreamError: (streamError, producer) => [encodeOpenAISseFailure(streamError, producer.services.dump)],
       onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
     };
+  },
+  earlyStream: {
+    protocol: 'openaiChatCompletions',
+    formatErrorFrames: formatOpenAIJsonDataEarlyError,
   },
 });
