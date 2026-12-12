@@ -460,7 +460,6 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
         };
         return {
           response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
-          'outbound.http.dialStartedAt': performance.now() - 250,
         };
       },
     }, async () => {
@@ -516,8 +515,9 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       });
     });
 
-    // Unary compact must land in neutral performance bucket with no TTFT/TPOT sample
-    // even when output retains an assistant `message` item and upstream reported `dialStartedAt`.
+    // Unary compact omits `dialStartedAt` at the upstream decode boundary and
+    // must land in the neutral performance bucket with no TTFT/TPOT sample even
+    // when output retains an assistant `message` item.
     const perfRows = await env.repo.performance.listAll();
     expect(perfRows).toHaveLength(1);
     expect(perfRows[0]!.requests).toBe(1);

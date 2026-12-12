@@ -5,10 +5,8 @@ import {
 } from '../../common/index.ts';
 import { openaiResponsesInputError } from '../lib/encode-http.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
-import type { OpenAIResponsesAction } from '../space.ts';
 import {
   defineBranch,
-  optional,
   required,
   service,
 } from '@floway-dev/pipeline';
@@ -22,6 +20,7 @@ import {
   routeOpenAIResponsesViaOpenAIChatCompletions,
 } from '@floway-dev/translate';
 import type {
+  OpenAIResponsesAction,
   ProtocolOperationResult,
   UpstreamModel,
 } from '@floway-dev/upstream';
@@ -32,7 +31,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
   request: {
     model: required<UpstreamModel>(),
     payload: required<CanonicalOpenAIResponsesPayload>(),
-    openaiResponsesAction: optional<OpenAIResponsesAction>(),
+    action: required<OpenAIResponsesAction>(),
   },
   shortCircuit: {
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -70,7 +69,7 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
     if (targetApi === 'openaiResponses') {
       return await scope.to.self(req);
     }
-    if (req.openaiResponsesAction === 'compact') {
+    if (req.action === 'compact') {
       throw new Error(
         `routeOpenAIResponsesTargetStage: action='compact' reached translated targetApi='${targetApi}' — shimOpenAIResponsesCompactStage must pivot compact to generate`,
       );

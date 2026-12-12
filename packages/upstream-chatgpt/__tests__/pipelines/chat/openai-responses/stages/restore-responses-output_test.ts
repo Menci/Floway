@@ -44,7 +44,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
     const pipeline = compose({
       name: 'test:chatgpt-restore-responses-output',
       spaces: [protocolOpSpaces.openaiResponses],
-      request: {},
+      request: { action: required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesRestoreResponsesOutputStage,
@@ -68,7 +68,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
       ],
     });
 
-    await runPipeline(pipeline, {}, undefined, {
+    await runPipeline(pipeline, { action: 'generate' }, undefined, {
       onResponse: async (res, host) => {
         if (res.response.ok) {
           for await (const chunk of host.open(res.response.value.body)) {
@@ -84,11 +84,11 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
     });
   });
 
-  test('passes through error responses untouched', async () => {
+  test('passes through error responses and compact action untouched', async () => {
     const pipeline = compose({
       name: 'test:chatgpt-restore-responses-output-error',
       spaces: [protocolOpSpaces.openaiResponses],
-      request: {},
+      request: { action: required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesRestoreResponsesOutputStage,
@@ -108,7 +108,7 @@ describe('chatgptOpenAIResponsesRestoreResponsesOutputStage', () => {
       ],
     });
 
-    const outcome = await runPipeline(pipeline, {}, undefined);
+    const outcome = await runPipeline(pipeline, { action: 'generate' }, undefined);
     expect(outcome.response.response.ok).toBe(false);
   });
 });

@@ -3,24 +3,16 @@ import {
   toInternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
-  collectStream,
   createEncodeDualModeHttpStage,
-  isAbortedOperationStreamError,
   jsonRenderedHttpError,
   jsonResponseHeaders,
-  operationStreamErrorToError,
-  renderOperationErrorResponse,
   sseResponseHeaders,
   type GatewayServices,
-  type InboundHttpResponseValue,
-  type RenderedHttpError,
   type SseStreamHandlers,
-  type StreamCollector,
 } from '../../../common/index.ts';
 import { openaiInternalErrorPayload } from '../../../common/lib/openai-errors.ts';
-import { completeOpenAIResponsesCompaction } from '../lib/compact.ts';
 import {
-  openaiResponsesErrorHttpStatus,
+  createOpenAIResponsesCollector,
   wrapNonJsonOpenAIResponsesError,
 } from '../lib/encode-http.ts';
 import {
@@ -28,11 +20,6 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../lib/items.ts';
 import {
-  defineStep,
-  err,
-  ok,
-  required,
-  service,
   setHeader,
   type HttpHeaders,
   type StageScope,
@@ -46,13 +33,12 @@ import {
 import {
   isOpenAIResponsesErrorEvent,
   isOpenAIResponsesTerminalEvent,
-  OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
   openaiResponsesProtocolFrameToSSEFrame,
   type OpenAIResponsesErrorEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { HttpResponseHead, ProtocolOperationResult } from '@floway-dev/upstream';
+import type { HttpResponseHead } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
@@ -69,67 +55,6 @@ const buildOpenAIResponsesSseHeaders = (head: Pick<HttpResponseHead, 'headers'>)
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 );
-
-const errorEventWithoutSequence = (
-  event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
-): Record<string, unknown> => {
-  const { sequence_number: _sequenceNumber, ...body } = event;
-  return body;
-};
-
-const createOpenAIResponsesCollector = (
-  _head: HttpResponseHead,
-  dump: GatewayServices['dump'],
-  options?: { readonly recordFrames?: boolean },
-): StreamCollector<OpenAIResponsesStreamEventEx, OpenAIResponsesResultEx> => {
-  const recordFrames = options?.recordFrames ?? true;
-  let terminalResponse: OpenAIResponsesResultEx | undefined;
-  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
-
-  return {
-    push: event => {
-      if (recordFrames) dump?.frame(eventFrame(event));
-      if (isOpenAIResponsesErrorEvent(event)) {
-        errorEvent = event;
-      }
-      if (
-        terminalResponse === undefined
-        && (event.type === 'response.completed'
-          || event.type === 'response.incomplete'
-          || event.type === 'response.failed')
-      ) {
-        terminalResponse = event.response;
-      }
-    },
-    finish: () => {
-      if (terminalResponse !== undefined) {
-        if (terminalResponse.status === 'failed' && errorEvent !== undefined) {
-          dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-          return err(jsonRenderedHttpError(
-            openaiResponsesErrorHttpStatus(errorEvent),
-            errorEventWithoutSequence(errorEvent),
-          ));
-        }
-        if (terminalResponse.status === 'failed') {
-          dump?.failed('OpenAI Responses response.failed');
-        }
-        return ok(terminalResponse);
-      }
-
-      if (errorEvent !== undefined) {
-        dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-        return err(jsonRenderedHttpError(
-          openaiResponsesErrorHttpStatus(errorEvent),
-          errorEventWithoutSequence(errorEvent),
-        ));
-      }
-
-      const missingError = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
-      dump?.failed(missingError);
-      return err(jsonRenderedHttpError(502, openaiInternalErrorPayload(missingError)));
-    },
-  };
-};
 
 const createOpenAIResponsesSseHandlers = (
   _req: Record<never, never>,
@@ -261,68 +186,4 @@ export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('ope
   createSseHandlers: createOpenAIResponsesSseHandlers,
   jsonHeaders: buildOpenAIResponsesJsonHeaders,
   sseHeaders: buildOpenAIResponsesSseHeaders,
-});
-
-export const encodeOpenAIResponsesCompactHttpStage = defineStep({
-  name: 'gateway:openai-responses-compact:encode-http',
-  services: service<GatewayServices>(),
-  response: {
-    needs: {
-      response: required<ProtocolOperationResult<'openaiResponses'>>(),
-    },
-    consumes: ['response'],
-    provides: {
-      'inbound.http.response': required<InboundHttpResponseValue>(),
-    },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next(req);
-    const { response, ...rest } = res;
-    if (!response.ok) {
-      return {
-        ...rest,
-        'inbound.http.response': renderOperationErrorResponse(response.error, {
-          wrapNonJson: wrapNonJsonOpenAIResponsesError,
-        }),
-      };
-    }
-
-    const { head, body } = response.value;
-    // `/responses/compact` is archived by the HTTP host as a unary JSON body,
-    // so suppress synthetic SSE frame dumps while retaining failure logging.
-    const collected = await collectStream(
-      scope,
-      body,
-      createOpenAIResponsesCollector(head, scope.services.dump, { recordFrames: false }),
-      (streamError): RenderedHttpError => {
-        if (isAbortedOperationStreamError(streamError) || scope.signal.aborted) {
-          return { head: { status: 499, headers: [] }, body: { kind: 'none' } };
-        }
-        const cause = operationStreamErrorToError(streamError);
-        scope.services.dump?.failed(cause);
-        return jsonRenderedHttpError(502, openaiInternalErrorPayload(cause));
-      },
-    );
-    if (!collected.ok) {
-      return {
-        ...rest,
-        'inbound.http.response': collected.error,
-      };
-    }
-
-    const completed = completeOpenAIResponsesCompaction(
-      collected.value,
-      Math.floor(scope.services.startedAt / 1000),
-    );
-    return {
-      ...rest,
-      'inbound.http.response': {
-        head: {
-          status: head.status,
-          headers: jsonResponseHeaders(head),
-        },
-        body: { kind: 'json' as const, value: completed },
-      },
-    };
-  },
 });

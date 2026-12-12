@@ -308,6 +308,7 @@ test('Copilot plugin selects raw variants that support the target endpoint', asy
       const [upstreamModel] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!upstreamModel) throw new Error('expected model');
       await runCopilotPipeline('openaiResponses', copilotUpstream, repo, upstreamModel, {
+        action: 'generate',
         payload: {
           input: [{
             type: 'additional_tools',
@@ -361,7 +362,8 @@ test('Copilot plugin runs OpenAI Responses prep on compact and sends x-initiator
     async () => {
       const [upstreamModel] = await copilotUpstreamRegistration.getModels(copilotUpstream, { fetcher: directFetcher, repo });
       if (!upstreamModel) throw new Error('expected model');
-      const { response } = await runCopilotPipeline('openaiResponsesCompact', copilotUpstream, repo, upstreamModel, {
+      const { response, events } = await runCopilotPipeline('openaiResponses', copilotUpstream, repo, upstreamModel, {
+        action: 'compact',
         payload: {
           input: [
             {
@@ -388,7 +390,10 @@ test('Copilot plugin runs OpenAI Responses prep on compact and sends x-initiator
       });
 
       if (!response.response.ok) throw new Error(`expected compaction result, got error: ${JSON.stringify(response.response.error)}`);
-      assertEquals(response.response.value.body.object, 'response.compaction');
+      assertEquals(response['outbound.http.dialStartedAt'], undefined);
+      const terminal = events.find(item => item.ok && item.value.type === 'response.completed');
+      if (!terminal?.ok || terminal.value.type !== 'response.completed') throw new Error('expected response.completed');
+      assertEquals(terminal.value.response.object, 'response.compaction');
     },
   );
 
@@ -471,6 +476,7 @@ test('Copilot plugin forces stream=true for streaming endpoints and leaves count
         payload: { messages: [{ role: 'user', content: 'hi' }] },
       });
       await runCopilotPipeline('openaiResponses', copilotUpstream, repo, byId.get('gpt-resp')!, {
+        action: 'generate',
         payload: { input: [] },
       });
       await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, byId.get('claude-msg')!, {
@@ -918,6 +924,7 @@ test('Copilot plugin merges the -fast raw variant and reaches it through service
 
       for (const tier of [undefined, 'priority', 'fast', 'flex'] as const) {
         const { response } = await runCopilotPipeline('openaiResponses', copilotUpstream, repo, sol, {
+          action: 'generate',
           payload: {
             input: [],
             ...(tier !== undefined ? { service_tier: tier } : {}),

@@ -14,13 +14,11 @@ import {
   openaiResponsesStreamErrorMessage,
 } from '../../lib/encode-http.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
-import type { OpenAIResponsesAction } from '../../space.ts';
 import {
   createStream,
   defineStep,
   err,
   ok,
-  optional,
   required,
   service,
   type CompiledPipeline,
@@ -54,6 +52,7 @@ import type { SidecarCodec } from '@floway-dev/translate';
 import {
   formatBufferedBodySnippet,
   operationOk,
+  type OpenAIResponsesAction,
   type OperationError,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -1308,7 +1307,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     needs: {
       model: required<UpstreamModel>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
-      openaiResponsesAction: optional<OpenAIResponsesAction>(),
+      action: required<OpenAIResponsesAction>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -1333,7 +1332,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
 
     // Native compaction returns a compacted snapshot that may echo recent
     // history items; only request-side hosted-tool rewriting applies.
-    if (req.openaiResponsesAction === 'compact') {
+    if (req.action === 'compact') {
       return await scope.next(turn1Req);
     }
 

@@ -3,16 +3,12 @@ import {
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from './dispatch.ts';
-import { openaiResponsesActionSpace } from './space.ts';
-import {
-  encodeOpenAIResponsesCompactHttpStage,
-  encodeOpenAIResponsesHttpStage,
-} from './stages/encode-http.ts';
+import { completeOpenAIResponsesResourceStage } from './stages/complete-response-resource.ts';
+import { encodeOpenAIResponsesCompactHttpStage } from './stages/encode-compact-http.ts';
+import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
-import {
-  parseOpenAIResponsesCompactHttpStage,
-  parseOpenAIResponsesHttpStage,
-} from './stages/parse-http.ts';
+import { parseOpenAIResponsesCompactHttpStage } from './stages/parse-compact-http.ts';
+import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -36,13 +32,13 @@ export const openaiResponsesEntry = {
       protocolOpSpaces.openaiResponses,
       chatStreamSpace,
       chatTranslationSpace,
-      openaiResponsesActionSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIResponsesHttpStage,
       encodeOpenAIResponsesHttpStage,
+      completeOpenAIResponsesResourceStage,
       manageOpenAIResponsesHttpSessionStage,
       ...openaiResponsesRoutingStages(),
       serializeOpenAIResponsesStreamItemsStage,
@@ -59,7 +55,6 @@ export const openaiResponsesCompactEntry = {
       gatewaySpace,
       protocolOpSpaces.openaiResponses,
       chatTranslationSpace,
-      openaiResponsesActionSpace,
     ],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,

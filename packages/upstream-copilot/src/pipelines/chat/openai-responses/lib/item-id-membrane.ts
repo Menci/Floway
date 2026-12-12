@@ -3,7 +3,6 @@ import { encodeHex } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesInputItem,
-  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
@@ -290,12 +289,52 @@ export const normalizeStreamEvent = (
   return { ...carrier, item_id: trackedAt(state, carrier.output_index).publicId } as OpenAIResponsesStreamEventEx;
 };
 
-export const normalizeCompactionResult = (
-  response: OpenAIResponsesCompactionResultEx,
-): OpenAIResponsesCompactionResultEx => ({
-  ...response,
-  output: response.output.map(item => {
-    if (!isOpenAIResponsesCompactionItem(item)) return item;
-    return normalizeObservedItem(item, createPublicItemId('compaction'));
-  }),
-});
+// Synthesized compaction streams carry retained user/assistant messages whose
+// client-safe IDs were freshly minted alongside raw Copilot compaction items.
+// Rewrite only compaction items while sharing `StreamItemIdState` across
+// `output_item.added`, `output_item.done`, and terminal `response` snapshots so
+// every frame advertises the same public `cmp_*` ID.
+export const normalizeCompactionStreamEvent = (
+  event: OpenAIResponsesStreamEventEx,
+  state: StreamItemIdState,
+): OpenAIResponsesStreamEventEx => {
+  if (event.type === 'response.output_item.added') {
+    if (!isOpenAIResponsesCompactionItem(event.item)) return event;
+    const tracked = trackObservedItem(state, event.output_index, event.item);
+    if (tracked.added) {
+      throw new TypeError(`Copilot OpenAI Responses emitted output_item.added twice for output_index ${event.output_index}`);
+    }
+    tracked.added = true;
+    return { ...event, item: normalizeObservedItem(event.item, tracked.publicId) };
+  }
+
+  if (event.type === 'response.output_item.done') {
+    if (!isOpenAIResponsesCompactionItem(event.item)) return event;
+    const tracked = trackObservedItem(state, event.output_index, event.item);
+    return { ...event, item: normalizeObservedItem(event.item, tracked.publicId) };
+  }
+
+  if (
+    event.type === 'response.queued'
+    || event.type === 'response.created'
+    || event.type === 'response.in_progress'
+    || event.type === 'response.completed'
+    || event.type === 'response.incomplete'
+    || event.type === 'response.failed'
+  ) {
+    if (event.response.output.length === 0) return event;
+    return {
+      ...event,
+      response: {
+        ...event.response,
+        output: event.response.output.map((item, outputIndex) => {
+          if (!isOpenAIResponsesCompactionItem(item)) return item;
+          const tracked = trackObservedItem(state, outputIndex, item);
+          return normalizeObservedItem(item, tracked.publicId);
+        }),
+      },
+    };
+  }
+
+  return event;
+};

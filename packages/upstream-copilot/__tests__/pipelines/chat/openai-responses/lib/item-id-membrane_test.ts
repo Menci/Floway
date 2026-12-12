@@ -6,7 +6,7 @@ import {
 } from '../../../../../src/pipelines/chat/openai-responses/lib/item-id-carrier.ts';
 import {
   createStreamItemIdState,
-  normalizeCompactionResult,
+  normalizeCompactionStreamEvent,
   normalizeStreamEvent,
   restoreInputItemIds,
 } from '../../../../../src/pipelines/chat/openai-responses/lib/item-id-membrane.ts';
@@ -240,7 +240,7 @@ test('restoreInputItemIds restores owned blob ids, leaves foreign items unchange
   })).toThrow();
 });
 
-test('normalizeCompactionResult wraps compaction items without touching retained messages', () => {
+test('normalizeCompactionStreamEvent wraps compaction items consistently across frames without touching retained messages', () => {
   const compactResult: OpenAIResponsesCompactionResultEx = {
     id: 'resp_cmp',
     object: 'response.compaction',
@@ -250,13 +250,30 @@ test('normalizeCompactionResult wraps compaction items without touching retained
     ],
   };
 
-  const normalized = normalizeCompactionResult(compactResult);
-  expect('id' in normalized.output[0]! ? normalized.output[0]!.id : undefined).toBe('msg_retained');
-  const compaction = normalized.output[1]!;
+  const state = createStreamItemIdState();
+  const normalized = openaiResponsesResultToEvents(
+    compactResult as unknown as OpenAIResponsesResultEx,
+    { genericOutputItems: true, terminal: 'response.completed' },
+  ).map(frame => normalizeCompactionStreamEvent(frame.event, state));
+
+  const terminal = eventAt(normalized, 'response.completed').response;
+  expect('id' in terminal.output[0]! ? terminal.output[0]!.id : undefined).toBe('msg_retained');
+  const compaction = terminal.output[1]!;
   if (!isOpenAIResponsesCompactionItem(compaction) || typeof compaction.encrypted_content !== 'string') {
     throw new Error('expected compaction item');
   }
   expect(compaction.id).toMatch(/^cmp_[0-9a-f]{32}$/);
+  const addedCompaction = normalized.find(
+    event => event.type === 'response.output_item.added' && event.output_index === 1,
+  );
+  const doneCompaction = normalized.find(
+    event => event.type === 'response.output_item.done' && event.output_index === 1,
+  );
+  if (addedCompaction?.type !== 'response.output_item.added' || doneCompaction?.type !== 'response.output_item.done') {
+    throw new Error('expected compaction lifecycle events');
+  }
+  expect(addedCompaction.item.id).toBe(compaction.id);
+  expect(doneCompaction.item.id).toBe(compaction.id);
   expect(unwrapCopilotItemId(compaction.encrypted_content)).toMatchObject({
     kind: 'owned',
     value: 'compact state',

@@ -1,6 +1,7 @@
 import { formatBufferedBodySnippet } from '../../http/body.ts';
 import {
   UpstreamContractError,
+  type HttpResponseHead,
   type HttpTransportFailure,
 } from '../../http/types.ts';
 import type { UpstreamModel } from '../../model.ts';
@@ -42,7 +43,45 @@ export type DecodeProtocolResponseStageOptions<Op extends ProtocolOp> = {
     ? { readonly scalar?: never }
     : { readonly scalar?: DecodeProtocolScalarFn<Op> });
 
-export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
+export const decodeFramedResponseOutcome = <Op extends ProtocolOp>(
+  op: Op,
+  framedResult: Result<OutboundHttpFramedResponse, HttpTransportFailure>,
+):
+  | {
+    readonly kind: 'ok';
+    readonly head: HttpResponseHead;
+    readonly body: Extract<OutboundHttpFramedResponse, { readonly kind: 'ok' }>['body'];
+  }
+  | { readonly kind: 'error'; readonly response: ProtocolOperationResult<Op> } => {
+  if (!framedResult.ok) {
+    return {
+      kind: 'error',
+      response: err(operationErrorFromTransportFailure(framedResult.error)),
+    };
+  }
+
+  const framed = framedResult.value;
+  if (framed.kind === 'body-error') {
+    return {
+      kind: 'error',
+      response: err(operationErrorFromTransportFailure(framed.error, framed.head)),
+    };
+  }
+
+  if (framed.kind === 'error-body') {
+    const decoded = PROTOCOL_OPS[op].decodeError?.(framed.body) ?? null;
+    return {
+      kind: 'error',
+      response: decoded === null
+        ? rawError(framed.head, framed.body)
+        : protocolError(framed.head.status, decoded.error, framed.head.headers),
+    };
+  }
+
+  return { kind: 'ok', head: framed.head, body: framed.body };
+};
+
+export const createDecodeProtocolResponseStage = <Op extends Exclude<ProtocolOp, 'openaiResponses'>>(
   op: Op,
   options?: DecodeProtocolResponseStageOptions<Op>,
 ) => {
@@ -72,40 +111,15 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
       const res = await scope.next(req);
       const { 'outbound.http.framed': framedResult, ...rest } = res;
 
-      if (!framedResult.ok) {
+      const outcome = decodeFramedResponseOutcome(op, framedResult);
+      if (outcome.kind === 'error') {
         return {
           ...rest,
-          response: err(operationErrorFromTransportFailure(framedResult.error)),
+          response: outcome.response,
         };
       }
 
-      const framed = framedResult.value;
-      if (framed.kind === 'body-error') {
-        return {
-          ...rest,
-          response: err(operationErrorFromTransportFailure(framed.error, framed.head)),
-        };
-      }
-
-      if (framed.kind === 'error-body') {
-        const decoded = spec.decodeError?.(framed.body) ?? null;
-        if (decoded === null) {
-          return {
-            ...rest,
-            response: rawError(framed.head, framed.body),
-          };
-        }
-        return {
-          ...rest,
-          response: protocolError(
-            framed.head.status,
-            decoded.error,
-            framed.head.headers,
-          ),
-        };
-      }
-
-      const { head, body } = framed;
+      const { head, body } = outcome;
       const contentType = getHeader(head.headers, 'content-type') ?? null;
 
       if (body.kind === 'sse') {

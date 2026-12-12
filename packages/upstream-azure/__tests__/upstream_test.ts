@@ -116,7 +116,7 @@ const runAzurePipeline = async <Op extends AzureOp>(
 };
 
 describe('azureUpstreamRegistration', () => {
-  test('exposes all 11 Azure pipelines on azureUpstreamRegistration.pipelines', () => {
+  test('exposes all 10 Azure pipelines on azureUpstreamRegistration.pipelines', () => {
     expect(Object.keys(azureUpstreamRegistration.pipelines).sort()).toEqual([
       'anthropicMessages',
       'anthropicMessagesCountTokens',
@@ -128,7 +128,6 @@ describe('azureUpstreamRegistration', () => {
       'openaiImagesEdits',
       'openaiImagesGenerations',
       'openaiResponses',
-      'openaiResponsesCompact',
     ]);
   });
 
@@ -277,6 +276,7 @@ describe('azureUpstreamRegistration', () => {
       {
         upstream: snapshot,
         model: upstreamModel!,
+        action: 'generate',
         payload: {
           input: [{
             type: 'additional_tools',
@@ -360,7 +360,7 @@ describe('azureUpstreamRegistration', () => {
     expect(errors).toEqual(['incomplete']);
   });
 
-  test('openaiResponsesCompact projects payload via toCompactPayloadShape, fills namespace descriptions, and preserves upstream errors', async () => {
+  test('openaiResponses compact action projects payload via toCompactPayloadShape, fills namespace descriptions, synthesizes SSE, omits dialStartedAt, and preserves upstream errors', async () => {
     const record = azureRecord();
     const [upstreamModel] = await azureUpstreamRegistration.getModels(record, {
       fetcher: directFetcher,
@@ -370,11 +370,13 @@ describe('azureUpstreamRegistration', () => {
 
     let observedUrl = '';
     let observedBody: Record<string, unknown> | undefined;
+    let terminalResponse: unknown;
     const okRes = await runAzurePipeline(
-      'openaiResponsesCompact',
+      'openaiResponses',
       {
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
+        action: 'compact',
         payload: {
           tools: [{ type: 'namespace', name: 'top_ns', description: '', tools: [] }],
           temperature: 0.5,
@@ -392,6 +394,16 @@ describe('azureUpstreamRegistration', () => {
         observedBody = await readBodyJson(init.body);
         return jsonResponse({ id: 'cmp_1', object: 'response.compaction', output: [] });
       },
+      async (res, host) => {
+        expect(res.response.ok).toBe(true);
+        if (!res.response.ok) return;
+        for await (const item of host.open(res.response.value.body)) {
+          expect(item.ok).toBe(true);
+          if (item.ok && item.value.type === 'response.completed') {
+            terminalResponse = item.value.response;
+          }
+        }
+      },
     );
 
     expect(observedUrl).toBe('https://example.openai.azure.com/openai/v1/responses/compact');
@@ -404,16 +416,15 @@ describe('azureUpstreamRegistration', () => {
         tools: [{ type: 'namespace', name: 'search_ns', description: 'Tools in the search_ns namespace.', tools: [] }],
       }],
     });
-    expect(okRes.response.ok).toBe(true);
-    if (okRes.response.ok) {
-      expect(okRes.response.value.body).toEqual({ id: 'cmp_1', object: 'response.compaction', output: [] });
-    }
+    expect(okRes['outbound.http.dialStartedAt']).toBeUndefined();
+    expect(terminalResponse).toEqual({ id: 'cmp_1', object: 'response.compaction', output: [] });
 
     const errRes = await runAzurePipeline(
-      'openaiResponsesCompact',
+      'openaiResponses',
       {
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
+        action: 'compact',
         payload: { input: [{ type: 'message', role: 'user', content: 'hello' }] },
       },
       async () => new Response('{"error":"upstream rejected the request"}', {

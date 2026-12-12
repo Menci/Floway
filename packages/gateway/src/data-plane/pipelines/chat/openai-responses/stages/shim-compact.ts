@@ -8,7 +8,6 @@ import {
   syntheticStreamFromResult,
 } from '../lib/compact.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
-import type { OpenAIResponsesAction } from '../space.ts';
 import {
   defineStep,
   optional,
@@ -22,6 +21,7 @@ import {
   hasFlag,
   operationOk,
   type HttpResponseHead,
+  type OpenAIResponsesAction,
   type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
@@ -32,8 +32,8 @@ const compactResponseSlots = () => ({
 });
 
 // Unconditionally expands portable gateway-owned compaction containers, and
-// handles both `/responses/compact` (`openaiResponsesAction === 'compact'`)
-// and `compaction_trigger` RemoteCompactionV2 turns when the compact shim or
+// handles both `/responses/compact` (`action === 'compact'`) and
+// `compaction_trigger` RemoteCompactionV2 turns when the compact shim or
 // compact-decrypt is active.
 export const shimOpenAIResponsesCompactStage = defineStep({
   name: 'gateway:openai-responses:shim-compact',
@@ -41,11 +41,11 @@ export const shimOpenAIResponsesCompactStage = defineStep({
     needs: {
       model: required<UpstreamModel>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
-      openaiResponsesAction: optional<OpenAIResponsesAction>(),
+      action: required<OpenAIResponsesAction>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
-      openaiResponsesAction: optional<OpenAIResponsesAction>(),
+      action: required<OpenAIResponsesAction>(),
     },
   },
   response: {
@@ -57,7 +57,7 @@ export const shimOpenAIResponsesCompactStage = defineStep({
     const expanded = expandShimCompactionItems(req.payload);
     const expandedReq = expanded === req.payload ? req : { ...req, payload: expanded };
 
-    const callerIsCompact = req.openaiResponsesAction === 'compact';
+    const callerIsCompact = req.action === 'compact';
     if (!callerIsCompact && !containsCompactionTrigger(expanded.input)) {
       return await scope.next(expandedReq);
     }
@@ -74,7 +74,7 @@ export const shimOpenAIResponsesCompactStage = defineStep({
         runGenerate: payload => scope.next({
           ...expandedReq,
           payload,
-          openaiResponsesAction: 'generate',
+          action: 'generate',
         }),
       });
       if (simulated.kind === 'error') {
@@ -114,7 +114,7 @@ export const shimOpenAIResponsesCompactStage = defineStep({
       runReplay: payload => scope.next({
         ...expandedReq,
         payload,
-        openaiResponsesAction: 'generate',
+        action: 'generate',
       }),
     });
     if (decrypted.kind === 'error') {

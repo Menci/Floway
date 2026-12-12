@@ -82,7 +82,6 @@ import {
   decodeOpenAIResponsesError,
   decodeOpenAIResponsesStream,
   type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
@@ -97,9 +96,11 @@ import {
 // failures; syntactically valid protocol wire error events stay `Ok` items.
 export type OperationStreamError = ProtocolStreamError<HttpTransportFailure>;
 
+export type OpenAIResponsesAction = 'generate' | 'compact';
+
 // Canonical op descriptor table:
 // - `request` holds all op-specific request fields as equal siblings (`payload`
-//   has the same status as `anthropicBeta`), and every internal payload omits model selection so Gemini shares the exact
+//   has the same status as `anthropicBeta` and `action`), and every internal payload omits model selection so Gemini shares the exact
 //   same upstream contract as all other protocols between edge URL parsing and
 //   outbound URL formatting.
 // - `response` declares each op's protocol response directly (stream, scalar,
@@ -111,13 +112,11 @@ export interface ProtocolOpMap {
     readonly error: OpenAIErrorBodyEx;
   };
   readonly openaiResponses: {
-    readonly request: { payload: CanonicalOpenAIResponsesPayload };
+    readonly request: {
+      payload: CanonicalOpenAIResponsesPayload;
+      action: OpenAIResponsesAction;
+    };
     readonly response: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>;
-    readonly error: OpenAIResponsesErrorBodyEx;
-  };
-  readonly openaiResponsesCompact: {
-    readonly request: { payload: CanonicalOpenAIResponsesPayload };
-    readonly response: OpenAIResponsesCompactionResultEx;
     readonly error: OpenAIResponsesErrorBodyEx;
   };
   readonly anthropicMessages: {
@@ -329,11 +328,6 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
   openaiResponses: {
     slug: 'openai-responses',
     decodeStream: () => (frames, signal) => decodeOpenAIResponsesStream(frames, { signal }),
-    decodeError: decodeOpenAIResponsesError,
-  },
-  openaiResponsesCompact: {
-    slug: 'openai-responses-compact',
-    decodeScalar: decodeJsonObject<OpenAIResponsesCompactionResultEx>,
     decodeError: decodeOpenAIResponsesError,
   },
   anthropicMessages: {

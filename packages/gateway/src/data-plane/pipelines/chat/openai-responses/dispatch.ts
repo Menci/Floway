@@ -8,7 +8,6 @@ import {
   openaiResponsesUnsupportedModelError,
 } from './lib/encode-http.ts';
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
-import { openaiResponsesActionSpace } from './space.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
 import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
@@ -24,7 +23,7 @@ import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  CHAT_TARGET_REQUEST,
+  CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
@@ -61,8 +60,8 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
 
 export const openaiResponsesDispatchTail = compose({
   name: 'gateway:openai-responses:dispatch',
-  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace, openaiResponsesActionSpace],
-  request: { ...CHAT_TARGET_REQUEST, openaiResponsesAction: optional },
+  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
+  request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
   stages: [
     shimOpenAIResponsesCompactStage,

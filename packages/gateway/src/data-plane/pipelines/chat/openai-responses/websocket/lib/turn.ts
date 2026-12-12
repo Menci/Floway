@@ -39,6 +39,7 @@ import {
   compile,
   compose,
   getHeader,
+  required,
   type StreamReader,
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
@@ -50,7 +51,7 @@ import {
 const webSocketTurn = compile(compose({
   name: 'gateway:openai-responses-websocket:turn',
   spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
-  request: GATEWAY_CORE_REQUEST,
+  request: { ...GATEWAY_CORE_REQUEST, action: required },
   response: GATEWAY_CORE_RESPONSE,
   stages: [
     ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
@@ -153,6 +154,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
         'inbound.http.headers': ctx.headers,
         modelId: requestedModelId,
         payload: hydratedPayload,
+        action: 'generate',
       },
       turnServices,
     );

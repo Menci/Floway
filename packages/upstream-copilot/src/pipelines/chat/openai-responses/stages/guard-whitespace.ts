@@ -8,6 +8,7 @@ import {
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
+  type OpenAIResponsesAction,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
@@ -21,6 +22,11 @@ const whitespaceAbortErrorEvent = (): OpenAIResponsesStreamEventEx => ({
 
 export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
   name: 'copilot:openai-responses:guard-whitespace',
+  request: {
+    needs: {
+      action: required<OpenAIResponsesAction>(),
+    },
+  },
   response: {
     needs: {
       response: required<ProtocolOperationResult<'openaiResponses'>>(),
@@ -31,7 +37,7 @@ export const copilotOpenAIResponsesGuardWhitespaceStage = defineStep({
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    if (!res.response.ok) return res;
+    if (req.action !== 'generate' || !res.response.ok) return res;
 
     const { head, body } = res.response.value;
     const guarded = createStream(scope, producer => (async function* () {
