@@ -1,8 +1,7 @@
-import {
-  filterResponseHeaders,
-  type RenderedHttpError,
-} from './errors.ts';
+import { filterResponseHeaders } from './errors.ts';
 import type {
+  InboundHttpFramedBody,
+  InboundHttpFramedValue,
   InboundHttpResponse,
   InboundHttpResponseValue,
 } from '../space.ts';
@@ -50,8 +49,16 @@ export const serializeBufferedHttpResponseBody = (
   }
 };
 
-// Top-level Space value constructor for inbound HTTP responses, attaching
+// Top-level Space value constructors for inbound HTTP responses, attaching
 // linear resource custody directly on the Space slot object for SSE streams.
+export const inboundHttpFramedValue = (
+  head: HttpResponseHead,
+  body: InboundHttpFramedBody,
+): InboundHttpFramedValue =>
+  body.kind === 'sse'
+    ? carryResources({ head, body }, body.stream)
+    : { head, body };
+
 export const inboundHttpResponseValue = (
   head: HttpResponseHead,
   body: HttpResponseBody<SseWritableFrame, AbortedFailure>,
@@ -60,28 +67,22 @@ export const inboundHttpResponseValue = (
     ? carryResources({ head, body }, body.stream)
     : { head, body };
 
-export const jsonRenderedHttpError = (
-  status: number,
-  value: unknown,
-  headers: HttpHeaders = [],
-): RenderedHttpError => ({
-  head: {
-    status,
-    headers: setHeader(
-      filterResponseHeaders(headers, { stripContentType: true }),
-      'content-type',
-      'application/json',
-    ),
-  },
-  body: { kind: 'json', value },
-});
-
 export const jsonErrorHttpResponse = (
   status: number,
   body: unknown,
   headers: HttpHeaders = [],
 ): InboundHttpResponse => ({
-  'inbound.http.response': jsonRenderedHttpError(status, body, headers),
+  'inbound.http.response': {
+    head: {
+      status,
+      headers: setHeader(
+        filterResponseHeaders(headers, { stripContentType: true }),
+        'content-type',
+        'application/json',
+      ),
+    },
+    body: { kind: 'json', value: body },
+  },
 });
 
 export const sseResponseHeaders = (head: Pick<HttpResponseHead, 'headers'>): HttpHeaders => setHeader(

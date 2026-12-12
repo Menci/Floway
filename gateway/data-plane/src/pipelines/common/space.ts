@@ -5,9 +5,11 @@ import {
   defineSpace,
   required,
   type HttpHeaders,
+  type Result,
   type Stream,
 } from '@floway-dev/pipeline';
 import type {
+  BufferedHttpBody,
   HttpRequestBody,
   SseWritableFrame,
 } from '@floway-dev/protocols/common';
@@ -15,6 +17,8 @@ import type {
   AbortedFailure,
   HttpResponseBody,
   HttpResponseHead,
+  OperationError,
+  OperationOk,
   OperationResponse,
   ProtocolOp,
   UpstreamModel,
@@ -30,14 +34,29 @@ export interface UsageEntry {
 }
 
 // Inbound client HTTP traffic and outbound remote HTTP traffic share symmetrical
-// 4-key request shapes (`url`/`method`/`headers`/`body`) and single-key response
-// shapes (`inbound.http.response` vs `outbound.http.{raw,framed}` / `response`).
+// 4-key request shapes (`url`/`method`/`headers`/`body`) and layered response
+// shapes (`inbound.http.{framed,response}` vs `outbound.http.{raw,framed}`).
 export interface InboundHttpRequest {
   'inbound.http.url': string;
   'inbound.http.method': string;
   'inbound.http.headers': HttpHeaders;
   'inbound.http.body': HttpRequestBody;
 }
+
+export type InboundHttpFramedBody =
+  | BufferedHttpBody
+  | {
+    readonly kind: 'sse';
+    readonly stream: Stream<SseWritableFrame, AbortedFailure>;
+    readonly keepAliveFrame?: SseWritableFrame;
+  };
+
+export interface InboundHttpFramedValue {
+  readonly head: HttpResponseHead;
+  readonly body: InboundHttpFramedBody;
+}
+
+export type InboundProtocolResponse = Result<OperationOk<unknown>, OperationError<unknown>>;
 
 export interface InboundHttpResponseValue {
   readonly head: HttpResponseHead;
@@ -81,6 +100,8 @@ export interface GatewayRequest extends InboundHttpRequest {
 }
 
 interface GatewayResponse extends InboundHttpResponse {
+  'inbound.response': InboundProtocolResponse;
+  'inbound.http.framed': InboundHttpFramedValue;
   'outbound.http.dialStartedAt': number;
 }
 

@@ -8,7 +8,8 @@ import {
   openaiChatCompletionsUnsupportedModelError,
 } from './lib/encode-http.ts';
 import { openaiChatCompletionsTargetPicker } from './lib/shape.ts';
-import { encodeOpenAIChatCompletionsHttpStage } from './stages/encode-http.ts';
+import { collectOpenAIChatCompletionsStreamStage } from './stages/collect-stream.ts';
+import { encodeOpenAIChatCompletionsResponseStage } from './stages/encode-protocol-response.ts';
 import { parseOpenAIChatCompletionsHttpStage } from './stages/parse-http.ts';
 import { routeOpenAIChatCompletionsTargetStage } from './stages/route-target.ts';
 import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
@@ -16,6 +17,7 @@ import { openaiChatCompletionsTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -53,7 +55,9 @@ export const openaiChatCompletionsRoute = defineHttpRoute(
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIChatCompletionsHttpStage,
-      encodeOpenAIChatCompletionsHttpStage,
+      encodeHttpStage,
+      encodeOpenAIChatCompletionsResponseStage,
+      collectOpenAIChatCompletionsStreamStage,
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => openaiChatCompletionsTargetPicker.canServe(candidate.model.endpoints),

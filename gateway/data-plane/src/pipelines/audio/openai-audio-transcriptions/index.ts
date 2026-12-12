@@ -1,11 +1,12 @@
 import { openaiAudioTranscriptionsUsageOptions } from './lib/usage.ts';
-import { encodeOpenAIAudioTranscriptionsHttpStage } from './stages/encode-http.ts';
+import { encodeOpenAIAudioTranscriptionsResponseStage } from './stages/encode-protocol-response.ts';
 import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -30,7 +31,8 @@ export const openaiAudioTranscriptionsRoute = defineHttpRoute(
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIAudioTranscriptionsHttpStage,
-      encodeOpenAIAudioTranscriptionsHttpStage,
+      encodeHttpStage,
+      encodeOpenAIAudioTranscriptionsResponseStage,
       createResolveCandidatesStage({
         kind: 'transcription',
         supports: candidate => candidate.model.endpoints.openaiAudioTranscriptions !== undefined,

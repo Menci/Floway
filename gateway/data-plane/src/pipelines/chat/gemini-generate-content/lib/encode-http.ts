@@ -151,7 +151,7 @@ const rawErrorSnippet = (body: BufferedHttpBody): string => {
 };
 
 export const renderGeminiGenerateContentError = (
-  error: OperationError<GeminiGenerateContentErrorResponse>,
+  error: OperationError<unknown>,
 ): RenderedHttpError => {
   if (error.kind === 'transport') {
     throw error.error;

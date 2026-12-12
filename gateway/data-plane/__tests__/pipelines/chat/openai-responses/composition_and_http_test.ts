@@ -15,10 +15,12 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../../../../src/pipelines/chat/openai-responses/lib/items.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../../../../src/pipelines/chat/openai-responses/lib/usage.ts';
-import { encodeOpenAIResponsesHttpStage } from '../../../../src/pipelines/chat/openai-responses/stages/encode-http.ts';
+import { collectOpenAIResponsesStreamStage } from '../../../../src/pipelines/chat/openai-responses/stages/collect-stream.ts';
+import { encodeOpenAIResponsesResponseStage } from '../../../../src/pipelines/chat/openai-responses/stages/encode-protocol-response.ts';
 import { parseOpenAIResponsesHttpStage } from '../../../../src/pipelines/chat/openai-responses/stages/parse-http.ts';
 import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -207,7 +209,9 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       response: INBOUND_HTTP_RESPONSE,
       stages: [
         parseOpenAIResponsesHttpStage,
-        encodeOpenAIResponsesHttpStage,
+        encodeHttpStage,
+        encodeOpenAIResponsesResponseStage,
+        collectOpenAIResponsesStreamStage,
         defineTerminal({
           name: 'test:slow-stream',
           request: { payload: required<CanonicalOpenAIResponsesPayload>() },

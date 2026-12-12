@@ -4,6 +4,7 @@ import {
   createRecordMeteringStage,
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -17,7 +18,7 @@ import {
   openaiUnsupportedUpstreamError,
 } from '../../../common/lib/openai-errors.ts';
 import { openaiImagesUsageOptions } from '../lib/usage.ts';
-import { createEncodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
+import { createEncodeOpenAIImagesResponseStage } from '../stages/encode-protocol-response.ts';
 import { compose } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
@@ -58,7 +59,8 @@ export const openaiImagesEditsRoute = defineHttpRoute(
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIImagesEditsHttpStage,
-      createEncodeOpenAIImagesHttpStage('openaiImagesEdits'),
+      encodeHttpStage,
+      createEncodeOpenAIImagesResponseStage('openaiImagesEdits'),
       openaiImagesEditsCore,
     ],
   }),

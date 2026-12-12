@@ -4,8 +4,9 @@ import {
   routeGeminiGenerateContentCountTokensTargetStage,
 } from './stages/route-target.ts';
 import {
-  createEncodeJsonHttpStage,
+  createEncodeProtocolResponseStage,
   createResolveCandidatesStage,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
@@ -32,8 +33,8 @@ import { geminiGenerateContentCountTokensTarget } from '../target.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-const encodeGeminiGenerateContentCountTokensHttpStage = createEncodeJsonHttpStage({
-  name: 'gateway:gemini-generate-content-count-tokens:encode-http',
+const encodeGeminiGenerateContentCountTokensResponseStage = createEncodeProtocolResponseStage({
+  name: 'gateway:gemini-generate-content-count-tokens:encode-protocol-response',
   wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
     status,
     text.trim() || 'Upstream token counting request failed.',
@@ -51,7 +52,8 @@ export const geminiGenerateContentCountTokensPipeline = compose({
   response: INBOUND_HTTP_RESPONSE,
   stages: [
     parseGeminiGenerateContentCountTokensHttpStage,
-    encodeGeminiGenerateContentCountTokensHttpStage,
+    encodeHttpStage,
+    encodeGeminiGenerateContentCountTokensResponseStage,
     createResolveCandidatesStage({
       kind: 'chat',
       supports: candidate => geminiGenerateContentCountTokensTargetPicker.canServe(candidate.model.endpoints),

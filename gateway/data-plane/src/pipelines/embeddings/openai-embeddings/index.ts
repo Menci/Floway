@@ -2,10 +2,11 @@ import { parseOpenAIEmbeddingsHttpStage } from './stages/parse-http.ts';
 import { tokenUsage } from '../../../shared/telemetry/usage.ts';
 import {
   createDispatchUpstreamStage,
-  createEncodeJsonHttpStage,
+  createEncodeProtocolResponseStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -28,8 +29,8 @@ const tokenUsageFromOpenAIEmbeddingsBody = (body: OpenAIEmbeddingsResultEx): Tok
   return typeof promptTokens === 'number' ? tokenUsage({ input: promptTokens }) : null;
 };
 
-const encodeOpenAIEmbeddingsHttpStage = createEncodeJsonHttpStage({
-  name: 'gateway:openai-embeddings:encode-http',
+const encodeOpenAIEmbeddingsResponseStage = createEncodeProtocolResponseStage({
+  name: 'gateway:openai-embeddings:encode-protocol-response',
   wrapNonJson: wrapNonJsonApiError,
 });
 
@@ -41,7 +42,8 @@ export const openaiEmbeddingsRoute = defineHttpRoute(
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIEmbeddingsHttpStage,
-      encodeOpenAIEmbeddingsHttpStage,
+      encodeHttpStage,
+      encodeOpenAIEmbeddingsResponseStage,
       createResolveCandidatesStage({
         kind: 'embedding',
         supports: candidate => candidate.model.endpoints.openaiEmbeddings !== undefined,

@@ -4,9 +4,10 @@ import {
   routeAnthropicMessagesCountTokensTargetStage,
 } from './stages/route-target.ts';
 import {
-  createEncodeJsonHttpStage,
+  createEncodeProtocolResponseStage,
   createResolveCandidatesStage,
   defineHttpRoute,
+  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -46,8 +47,8 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-const encodeAnthropicMessagesCountTokensHttpStage = createEncodeJsonHttpStage({
-  name: 'gateway:anthropic-messages-count-tokens:encode-http',
+const encodeAnthropicMessagesCountTokensResponseStage = createEncodeProtocolResponseStage({
+  name: 'gateway:anthropic-messages-count-tokens:encode-protocol-response',
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
 });
 
@@ -90,7 +91,8 @@ export const anthropicMessagesCountTokensRoute = defineHttpRoute(
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseAnthropicMessagesCountTokensHttpStage,
-      encodeAnthropicMessagesCountTokensHttpStage,
+      encodeHttpStage,
+      encodeAnthropicMessagesCountTokensResponseStage,
       createResolveCandidatesStage({
         kind: 'chat',
         supports: candidate => anthropicMessagesCountTokensTargetPicker.canServe(candidate.model.endpoints),

@@ -1,5 +1,4 @@
 import {
-  jsonRenderedHttpError,
   protocolError,
   type GatewayServices,
   type StreamCollector,
@@ -8,7 +7,7 @@ import {
   localApiError,
   openaiInternalErrorPayload,
 } from '../../../common/lib/openai-errors.ts';
-import { err, ok, type Err } from '@floway-dev/pipeline';
+import { ok, type Err } from '@floway-dev/pipeline';
 import {
   eventFrame,
   isJsonObject,
@@ -165,10 +164,10 @@ export const createOpenAIResponsesCollector = (
       if (terminalResponse !== undefined) {
         if (terminalResponse.status === 'failed' && errorEvent !== undefined) {
           dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-          return err(jsonRenderedHttpError(
+          return protocolError(
             openaiResponsesErrorHttpStatus(errorEvent),
             errorEventWithoutSequence(errorEvent),
-          ));
+          );
         }
         if (terminalResponse.status === 'failed') {
           dump?.failed('OpenAI Responses response.failed');
@@ -178,15 +177,15 @@ export const createOpenAIResponsesCollector = (
 
       if (errorEvent !== undefined) {
         dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-        return err(jsonRenderedHttpError(
+        return protocolError(
           openaiResponsesErrorHttpStatus(errorEvent),
           errorEventWithoutSequence(errorEvent),
-        ));
+        );
       }
 
       const missingError = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
       dump?.failed(missingError);
-      return err(jsonRenderedHttpError(502, openaiInternalErrorPayload(missingError)));
+      return protocolError(502, openaiInternalErrorPayload(missingError));
     },
   };
 };

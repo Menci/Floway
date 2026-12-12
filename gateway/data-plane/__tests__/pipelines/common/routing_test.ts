@@ -16,7 +16,10 @@ import {
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../../../src/pipelines/common/lib/openai-errors.ts';
-import { wrapSseStream } from '../../../src/pipelines/common/lib/sse-stream.ts';
+import {
+  frameSseStream,
+  withSseKeepAlive,
+} from '../../../src/pipelines/common/lib/sse-stream.ts';
 import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
@@ -28,7 +31,8 @@ import {
   type InboundHttpResponse,
 } from '../../../src/pipelines/common/space.ts';
 import { createDispatchUpstreamStage } from '../../../src/pipelines/common/stages/dispatch-upstream.ts';
-import { createEncodeJsonHttpStage } from '../../../src/pipelines/common/stages/encode-http.ts';
+import { encodeHttpStage } from '../../../src/pipelines/common/stages/encode-http.ts';
+import { createEncodeProtocolResponseStage } from '../../../src/pipelines/common/stages/encode-protocol-response.ts';
 import { createResolveCandidatesStage } from '../../../src/pipelines/common/stages/resolve-candidates.ts';
 import { runFailoverStage } from '../../../src/pipelines/common/stages/run-failover.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
@@ -849,7 +853,11 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             return await scope.next({ ...rest, modelId: 'gpt-5', payload: { prompt: 'hi' } });
           },
         }),
-        createEncodeJsonHttpStage({ wrapNonJson: wrapNonJsonApiError }),
+        encodeHttpStage,
+        createEncodeProtocolResponseStage({
+          name: 'test:completions-encode',
+          wrapNonJson: wrapNonJsonApiError,
+        }),
         defineStep({
           name: 'test:completions-inject',
           request: {
@@ -939,7 +947,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }
   });
 
-  it('wrapSseStream emits keep-alive via fake timers and never emits onEof/onPanic when cancelled mid-pull', async () => {
+  it('frameSseStream + withSseKeepAlive emits keep-alive via fake timers and never emits onEof/onError when cancelled mid-pull', async () => {
     vi.useFakeTimers();
     const env = createTestPipelineEnv();
     let eofCalls = 0;
@@ -967,20 +975,19 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
               producer.signal.addEventListener('abort', () => resolve(), { once: true });
             });
           })());
-          const wrapped = wrapSseStream(scope, upstreamStream, () => ({
-            keepAliveFrame: sseCommentFrame('keepalive'),
+          const framed = frameSseStream(scope, upstreamStream, () => ({
             panicLogMessage: 'test panic',
             onEvent: value => [sseFrame(value)],
             onEof: () => {
               eofCalls += 1;
               return [sseFrame('[DONE]')];
             },
-            onStreamError: () => [],
-            onPanic: () => {
+            onError: () => {
               panicCalls += 1;
               return [];
             },
           }));
+          const wrapped = withSseKeepAlive(scope, framed, sseCommentFrame('keepalive'));
           return {
             'inbound.http.response': inboundHttpResponseValue(
               { status: 200, headers: [['content-type', 'text/event-stream']] },

@@ -17,15 +17,16 @@ export {
   type RenderedHttpError,
 } from './lib/errors.ts';
 export {
+  inboundHttpFramedValue,
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
-  jsonRenderedHttpError,
   jsonResponseHeaders,
   serializeBufferedHttpResponseBody,
   sseResponseHeaders,
   toOwnedBytes,
 } from './lib/http-response.ts';
 export {
+  COMMENT_KEEP_ALIVE_FRAME,
   createStreamKeepAliveWaiter,
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   type StreamKeepAliveWaiter,
@@ -44,7 +45,8 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export {
-  wrapSseStream,
+  frameSseStream,
+  withSseKeepAlive,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';
 export { createGatewayServices, type ReauthenticateResult } from './services.ts';
@@ -63,26 +65,31 @@ export {
   type GatewayRequest,
   type GatewayServices,
   type GatewayWebSocketServices,
+  type InboundHttpFramedBody,
+  type InboundHttpFramedValue,
   type InboundHttpRequest,
   type InboundHttpResponse,
   type InboundHttpResponseValue,
+  type InboundProtocolResponse,
   type InboundWebSocketRequest,
   type InboundWebSocketResponse,
   type InboundWebSocketResponseValue,
   type UsageEntry,
   type WebSocketMessage,
 } from './space.ts';
-export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export {
-  bufferedScalarEncoder,
-  createEncodeBufferedHttpStage,
-  createEncodeCollectedJsonHttpStage,
-  createEncodeDualModeHttpStage,
-  createEncodeJsonHttpStage,
-  createEncodeStreamOrScalarHttpStage,
-  jsonScalarEncoder,
+  collectOperationStreamResponse,
+  collectStream,
+  createCollectStreamStage,
   type StreamCollector,
-} from './stages/encode-http.ts';
+} from './stages/collect-stream.ts';
+export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
+export { encodeHttpStage } from './stages/encode-http.ts';
+export {
+  createEncodeProtocolResponseStage,
+  type EncodeProtocolResponseKey,
+  type EncodeProtocolResponseStageOptions,
+} from './stages/encode-protocol-response.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
 export { runFailoverStage } from './stages/run-failover.ts';
