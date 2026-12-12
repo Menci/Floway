@@ -39,9 +39,9 @@ strictly on top of `src/core/`:
 - `secret.ts` — opaque `Secret<T>` wrapper and explicit `unwrapSecret`.
 - `headers.ts` — immutable `HttpHeaders` entry-list helpers integrated with `Secret<string>`.
 - `stream.ts` — lazy single-channel `Stream<T, E>` (`createStream`,
-  `transformStream`, `streamFromCall`, `isStream`) built purely on
-  `core/resource.ts`, internal `createScopedResource` (`core/runtime/host.ts`),
-  `core/scope.ts`, and `result.ts`.
+  `CreateStreamOptions`, `isStream`) built purely on `core/resource.ts`,
+  internal `createScopedResource` (`core/runtime/host.ts`), `core/scope.ts`,
+  and `result.ts`.
 - `log.ts` — `Secret`-redacting `redactLogSink` and `defaultLogSink` layered
   over `core/log.ts`.
 - `host.ts` — public `createHostScope` wrapping `core/runtime/host.ts` with
@@ -52,51 +52,46 @@ strictly on top of `src/core/`:
 
 ## Lifecycle & Custody Model
 
-Every lifecycle invariant in `@floway-dev/pipeline` reflects direct, orthogonal
-ownership rather than cross-layer glue:
-
 - **Binary stage-boundary values**: Every value crossing a stage boundary is
   either synchronous immutable data or a linear-custody `Resource<T>` (such as
-  `Stream<T, E>`). Unresolved `Promise` / `Future` / `Deferred` handles never
-  cross stage boundaries; post-stream side effects stay inside the owning stage
-  via `scope.detach(...)`.
+  `Stream<T, E>`). Post-stream side effects stay inside the owning stage via
+  `scope.detach(...)`.
 - **Package-private resource creation**: `createScopedResource` is an internal
-  Layer 1 -> Layer 2 SPI. External consumers construct streams solely through
-  `createStream`, `transformStream`, and `streamFromCall`, keeping `Resource<T>`
-  linear custody uniform and preventing ad-hoc resource wrappers in business
-  stages.
-- **Creation-time linear custody transfer (`moveResources` / `moveCalls`)**:
-  Unopened `Resource<T>` handles and active child calls (`scope.next`,
-  `scope.to.*`, `scope.run`) may transfer custody from a scope exclusively into
-  a newly created `Resource`'s child scope at creation time. Moving an already
-  `opened` resource or injecting custody into an existing resource is
-  forbidden: new-resource-only transfer keeps `CancelNode` parent-child
-  topology exact, avoids mid-flight pull aliasing, and ensures atomic rollback
-  if validation or `setup` fails.
-- **Orthogonal custody verbs & cancel-and-join**: `open`/`discard` operate
-  exclusively on `Resource<T>`; `run`/`cancel` operate exclusively on child
-  calls. Every non-continuation child call — including `scope.run()` calls and
-  calls adopted into a stream via `streamFromCall` — requires explicit
-  `cancel(call)` before normal exit (enforced loudly by leak checks — "police,
-  not janitor"). Abandoning live work always runs `cancel(call)` synchronously
-  before `discard(resource)` so leaf I/O observes `signal.aborted === true`
-  before drain runs.
-- **Single cancellation authority & single stream exit path**:
-  `signal.aborted` is the sole cancellation authority. `Stream<T, E>` uses one
-  lazy start, one cancellation channel (`scope.signal`), and one exit path
-  (drain to native `{ done: true }` through normal iteration, without
-  `iterator.return()` or a second `disposeSignal`); streams disposed before
-  their first pull complete immediately after cancelling moved calls and
-  discarding moved resources.
-- **Three independent panic domains**: Expected failures and aborts travel as
-  `Result<T, E>` values; `throw` unconditionally means panic and propagates
-  strictly along explicit `await` dependency edges (stage, stream, detached
-  background). Severed background work routes through host `waitUntil` and
-  `onBackgroundError`.
+  Layer 1 -> Layer 2 SPI; external callers construct `Resource<T>` handles
+  solely through `createStream(scope, factory, options?)`, keeping custody
+  uniform.
+- **Creation-time custody transfer (`moveResources` / `moveCalls`)**: Moving
+  unopened `Resource<T>` handles or active child calls (`scope.next`,
+  `scope.to.*`, `scope.run`) into a `Resource`'s child scope is permitted
+  exclusively at creation time of that new `Resource`. Restricting moves to
+  unopened handles at creation time keeps `CancelNode` parent-child topology
+  exact, avoids mid-flight pull aliasing, validates all transfers before
+  mutating custody, and cleans up moved custody via abnormal child-scope
+  cleanup if `setup` throws.
+- **Orthogonal custody verbs & explicit call cancellation**: `open`/`discard`
+  operate exclusively on `Resource<T>`; `cancel` operates exclusively on child
+  calls (`next`, `to.*`, `run`). Every non-continuation child call — including
+  `scope.run()` calls and calls moved via `createStream(..., { moveCalls })` —
+  requires explicit `cancel(call)` before normal exit, or exit leak checks
+  throw. Abandoning live work always runs `cancel(call)` synchronously before
+  `discard(resource)` so leaf I/O observes `signal.aborted === true` before
+  drain runs.
+- **Single cancellation authority & single stream exit path**: `scope.signal`
+  (`signal.aborted`) is the sole cancellation authority. `Stream<T, E>` starts
+  lazily on the first pull and drains active producers to native
+  `{ done: true }` through normal iteration (without calling
+  `iterator.return()`); disposing an unpulled stream skips starting the
+  producer while still cancelling moved calls, discarding moved resources, and
+  running any `onDisposeUnopened` hook.
+- **Three independent panic domains (stage, stream, detached background)**:
+  Expected failures and aborts travel as `Result<T, E>` values; `throw`
+  unconditionally means panic. Stage and stream panics propagate strictly along
+  explicit `await` dependency edges (`await call`, `await reader.next()`),
+  while detached workers and severed background work route through host
+  `waitUntil` and `onBackgroundError`.
 - **Stream-closure memory hygiene**: The kernel clears `req` before `await`ing
   stage execution; streaming stages complete this contract by extracting only
-  the scalar values needed during streaming before invoking `createStream`,
-  `transformStream`, or `streamFromCall`.
+  the scalar values needed during streaming before invoking `createStream`.
 
 ## Rules
 

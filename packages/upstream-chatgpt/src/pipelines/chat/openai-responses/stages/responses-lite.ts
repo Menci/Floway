@@ -4,9 +4,9 @@ import {
 } from '../../../../responses-lite.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../common/lib/codex-request.ts';
 import {
+  createStream,
   defineStep,
   required,
-  transformStream,
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -53,16 +53,18 @@ export const chatgptOpenAIResponsesLiteMembraneStage = defineStep({
     }
 
     const { head, body } = res.response.value;
-    const projected = transformStream(scope, body, reader => (async function* () {
+    const movedFields = encoded.movedFields;
+    const projected = createStream(scope, producer => (async function* () {
+      const reader = producer.open(body);
       try {
-        for await (const item of projectMovedChatGPTResponsesFields(reader, encoded.movedFields)) {
+        for await (const item of projectMovedChatGPTResponsesFields(reader, movedFields)) {
           yield item;
           if (!item.ok) return;
         }
       } finally {
         reader.discard();
       }
-    })());
+    })(), { moveResources: [body] });
 
     return {
       ...res,

@@ -10,11 +10,10 @@ import {
 } from './keepalive.ts';
 import type { GatewayServices } from '../space.ts';
 import {
+  createStream,
   err,
   isStream,
   ok,
-  streamFromCall,
-  transformStream,
   type Err,
   type Result,
   type StageScope,
@@ -169,11 +168,11 @@ export const wrapSseStream = <TEvent>(
   stream: Stream<TEvent, OperationStreamError>,
   createHandlers: (producer: StageScope<GatewayServices>) => SseStreamHandlers<TEvent>,
 ): Stream<SseWritableFrame, AbortedFailure> =>
-  transformStream<TEvent, OperationStreamError, Result<SseWritableFrame, AbortedFailure>, StageScope<GatewayServices>>(
+  createStream(
     scope,
-    stream,
-    (reader, producer) =>
-      (async function* () {
+    producer =>
+      (async function* (): AsyncGenerator<Result<SseWritableFrame, AbortedFailure>> {
+        const reader = producer.open(stream);
         let reachedNativeDone = false;
         try {
           yield* pumpSseStream(reader, producer, createHandlers(producer), () => {
@@ -183,6 +182,7 @@ export const wrapSseStream = <TEvent>(
           if (!reachedNativeDone) reader.discard();
         }
       })(),
+    { moveResources: [stream] },
   );
 
 export const wrapEarlySseStream = <
@@ -201,11 +201,10 @@ export const wrapEarlySseStream = <
     ) => readonly SseWritableFrame[];
   },
 ): Stream<SseWritableFrame, AbortedFailure> =>
-  streamFromCall<{ readonly response: TResponse }, Result<SseWritableFrame, AbortedFailure>, StageScope<GatewayServices>>(
+  createStream(
     scope,
-    call,
-    (pendingCall, producer) =>
-      (async function* () {
+    producer =>
+      (async function* (): AsyncGenerator<Result<SseWritableFrame, AbortedFailure>> {
         const handlers = options.createHandlers(producer);
         const signal = producer.signal;
         let innerReader: StreamReader<TEvent, OperationStreamError> | null = null;
@@ -314,10 +313,11 @@ export const wrapEarlySseStream = <
         } finally {
           // Cancel the adopted call before discarding any open inner reader so
           // leaf I/O observes `signal.aborted === true` before drain runs.
-          producer.cancel(pendingCall);
+          producer.cancel(call);
           if (innerReader !== null && !innerReachedNativeDone) {
             innerReader.discard();
           }
         }
       })(),
+    { moveCalls: [call] },
   );

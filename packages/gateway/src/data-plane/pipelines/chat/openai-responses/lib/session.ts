@@ -17,8 +17,8 @@ import {
 import type { StoredOpenAIResponsesItem } from '../../../../../repo/types.ts';
 import { protocolError, type GatewayServices } from '../../../common/index.ts';
 import {
+  createStream,
   ok,
-  transformStream,
   type Err,
   type Result,
   type StageScope,
@@ -314,8 +314,9 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
     stored: store.writesState,
   };
 
-  return transformStream(scope, source, reader =>
+  return createStream(scope, producer =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+      const reader = producer.open(source);
       const committer = createOpenAIResponsesTurnCommitter(store, responseId);
       let sawTerminal = false;
 
@@ -345,7 +346,7 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
       } finally {
         reader.discard();
       }
-    })());
+    })(), { moveResources: [source] });
 };
 
 export const persistCompactionOutput = async (
