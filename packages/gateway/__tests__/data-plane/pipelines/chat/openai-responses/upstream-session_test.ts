@@ -16,7 +16,7 @@ import {
   findOpenAIResponsesBoundaryIndices,
   outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
-} from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/upstream-state.ts';
+} from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/upstream-session.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -76,7 +76,7 @@ const makeCustomEvents = (options: {
   return events;
 };
 
-describe('OpenAI Responses upstream-state hashing & mismatch helpers', () => {
+describe('OpenAI Responses upstream-session hashing & mismatch helpers', () => {
   it('normalizes strictly equivalent item encodings identically while preserving 1:1 semantic distinctions', () => {
     const seed = computeUpstreamResponsesPrefixSeed('gpt-5', []);
 
@@ -344,7 +344,7 @@ describe('OpenAI Responses upstream-state hashing & mismatch helpers', () => {
   });
 });
 
-describe('manageOpenAIResponsesUpstreamStateStage integration', () => {
+describe('manageOpenAIResponsesUpstreamSessionStage integration', () => {
   const statefulConfig = (retentionSeconds = 3600) =>
     makeTestCustomUpstreamConfig({ openaiResponsesRetentionSeconds: retentionSeconds });
 
@@ -916,7 +916,7 @@ describe('manageOpenAIResponsesUpstreamStateStage integration', () => {
     });
 
     const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
-    let mode: 'normal' | 'unsupported' | 'retained_compaction' = 'normal';
+    let mode: 'normal' | 'unsupported' | 'retained_compaction' | 'assistant_before_compaction' = 'normal';
 
     await withStubResponses({
       onGenerate: async ({ payload }) => {
@@ -959,6 +959,35 @@ describe('manageOpenAIResponsesUpstreamStateStage integration', () => {
                     role: 'assistant',
                     status: 'completed',
                     content: [{ type: 'output_text', text: 'After retained', annotations: [] }],
+                  },
+                ],
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        if (mode === 'assistant_before_compaction') {
+          return {
+            storedRetentionSeconds: 3600,
+            response: {
+              kind: 'events',
+              events: makeCustomEvents({
+                responseId: `resp_abc_${n}`,
+                output: [
+                  {
+                    type: 'function_call',
+                    id: `fc_${n}`,
+                    call_id: `call_${n}`,
+                    name: 'lookup',
+                    arguments: '{}',
+                    status: 'completed',
+                  },
+                  { type: 'compaction', id: `cmp_abc_${n}`, encrypted_content: 'cmp_blob_mid_turn' },
+                  {
+                    type: 'message',
+                    id: `msg_abc_${n}`,
+                    role: 'assistant',
+                    status: 'completed',
+                    content: [{ type: 'output_text', text: 'After mid-turn', annotations: [] }],
                   },
                 ],
               }).map(e => ok(e)),
@@ -1038,8 +1067,11 @@ describe('manageOpenAIResponsesUpstreamStateStage integration', () => {
       expect(seenPayloads).toHaveLength(countAfterTurn2 + 1);
       expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
 
-      // Compaction with preceding items (`lastCompactionIndex > 0`) must not store a sliced root.
+      // Compaction preceded solely by retained user messages persists the full
+      // `[retained_user, compaction, msg]` root: omitting `retained_user` must miss,
+      // while replaying the full retained root hits `resp_rc_*`.
       mode = 'retained_compaction';
+      const retainedTurn = seenPayloads.length + 1;
       await invokeHttpEntry(openaiResponsesEntry, env, {
         headers: { 'x-tenant-id': 'tenant-c' },
         body: { model: 'gpt-test', stream: false, input: 'Trigger retained compaction' },
@@ -1054,6 +1086,47 @@ describe('manageOpenAIResponsesUpstreamStateStage integration', () => {
             { type: 'compaction', encrypted_content: 'cmp_blob_retained' },
             { type: 'message', role: 'assistant', content: 'After retained' },
             { type: 'message', role: 'user', content: 'Must not resurrect dropped user item' },
+          ],
+        },
+      });
+      expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
+
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-c' },
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Retained user' },
+            { type: 'compaction', encrypted_content: 'cmp_blob_retained' },
+            { type: 'message', role: 'assistant', content: 'After retained' },
+            { type: 'message', role: 'user', content: 'Follow up with retained user' },
+          ],
+        },
+      });
+      expect(seenPayloads.at(-1)!.previous_response_id).toBe(`resp_rc_${retainedTurn}`);
+      expect(seenPayloads.at(-1)!.input).toEqual([
+        { type: 'message', role: 'user', content: 'Follow up with retained user' },
+      ]);
+
+      // Compaction preceded by a non-user assistant item (`function_call`) must skip persisting.
+      mode = 'assistant_before_compaction';
+      const midTurn = seenPayloads.length + 1;
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-e' },
+        body: { model: 'gpt-test', stream: false, input: 'Trigger mid-turn compaction' },
+      });
+      mode = 'normal';
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-e' },
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'function_call', call_id: `call_${midTurn}`, name: 'lookup', arguments: '{}' },
+            { type: 'compaction', encrypted_content: 'cmp_blob_mid_turn' },
+            { type: 'message', role: 'assistant', content: 'After mid-turn' },
+            { type: 'message', role: 'user', content: 'Must skip' },
           ],
         },
       });

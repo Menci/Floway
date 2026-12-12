@@ -12,7 +12,7 @@ import {
   findLastCompactionIndex,
   outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
-} from '../lib/upstream-state.ts';
+} from '../lib/upstream-session.ts';
 import {
   defineStep,
   isStream,
@@ -24,6 +24,7 @@ import {
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import {
+  isOpenAIResponsesCompactionItem,
   isOpenAIResponsesOutputBoundaryItem,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
@@ -81,6 +82,10 @@ const stripInjectedPreviousResponseId = (
   }
 };
 
+const isRetainedCompactionPrefixItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
+  (item.type === 'message' && item.role === 'user')
+  || isOpenAIResponsesCompactionItem(item);
+
 const buildStoredRecord = (options: {
   readonly upstreamId: string;
   readonly apiKeyId: string;
@@ -114,17 +119,15 @@ const buildStoredRecord = (options: {
   const lastCompactionIndex = findLastCompactionIndex(outputItems);
   let prefixHash: string;
   let parentPrefixHash: string | null;
-  if (lastCompactionIndex === 0) {
-    // Compaction at output index 0 unambiguously replaced server history with
-    // `[compaction, ...post]`, starting a fresh chain root from the seed.
+  if (lastCompactionIndex >= 0) {
+    // Only persist a compaction root when every item preceding the final
+    // compaction item is a retained user message or compaction item, hashing
+    // the full `outputItems` so retained user context is never sliced off.
+    if (!outputItems.slice(0, lastCompactionIndex).every(isRetainedCompactionPrefixItem)) {
+      return null;
+    }
     prefixHash = advanceUpstreamResponsesPrefixHashMany(seedHash, outputItems);
     parentPrefixHash = null;
-  } else if (lastCompactionIndex > 0) {
-    // Items preceding compaction in `response.output` cannot be distinguished
-    // unambiguously between retained RemoteCompactionV2 user messages and
-    // discarded pre-compaction turns; skip persisting rather than risking a
-    // false hit that resurrects dropped context.
-    return null;
   } else {
     // `compaction_trigger` is an ephemeral control item never replayed in
     // subsequent turns; skip persisting when upstream emitted no compaction.
@@ -157,8 +160,8 @@ const buildStoredRecord = (options: {
 //   did not reject `previous_response_id` as unsupported, and the stream
 //   completes with `response.store !== false`, awaiting persistence before
 //   yielding `response.completed`.
-export const manageOpenAIResponsesUpstreamStateStage = defineStep({
-  name: 'gateway:openai-responses:manage-upstream-state',
+export const manageOpenAIResponsesUpstreamSessionStage = defineStep({
+  name: 'gateway:openai-responses:manage-upstream-session',
   services: service<GatewayServices>(),
   request: {
     needs: {
