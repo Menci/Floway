@@ -22,6 +22,7 @@ import {
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import {
+  createOpenAIResponsesEventAccumulator,
   isOpenAIResponsesErrorEvent,
   isOpenAIResponsesTerminalEvent,
   openaiResponsesProtocolFrameToSSEFrame,
@@ -41,7 +42,7 @@ const createOpenAIResponsesSseHandlers = (
   let upstreamFailure: OpenAIResponsesErrorEx | undefined;
   let nextSequence = 0;
   let emittedTerminal = false;
-  const completedItems = new Map<number, OpenAIResponsesResultEx['output'][number]>();
+  const accumulator = createOpenAIResponsesEventAccumulator();
 
   const encodeEvent = (event: OpenAIResponsesStreamEventEx): SseWritableFrame => {
     const frame = eventFrame(event);
@@ -52,9 +53,6 @@ const createOpenAIResponsesSseHandlers = (
   const buildFailedTrailer = (failure: OpenAIResponsesErrorEx): readonly SseWritableFrame[] => {
     if (announced === undefined) return [DONE_FRAME];
     // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L419-L444
-    const output = [...completedItems]
-      .sort(([left], [right]) => left - right)
-      .map(([, item]) => item);
     return [
       encodeEvent({
         type: 'response.failed',
@@ -62,7 +60,7 @@ const createOpenAIResponsesSseHandlers = (
         response: {
           ...announced,
           status: 'failed',
-          output,
+          output: accumulator.outputItems(),
           incomplete_details: null,
           error: failure,
         },
@@ -104,9 +102,7 @@ const createOpenAIResponsesSseHandlers = (
       nextSequence = Math.max(nextSequence, (event.sequence_number ?? 0) + 1);
 
       if ('response' in event) announced = event.response;
-      if (event.type === 'response.output_item.done') {
-        completedItems.set(event.output_index, event.item);
-      }
+      accumulator.accept(event);
       if (isOpenAIResponsesErrorEvent(event)) {
         // https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/resources/responses/responses.ts
         const failure: OpenAIResponsesErrorEx = event.error !== undefined

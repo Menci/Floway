@@ -15,13 +15,11 @@ export type {
   InternalModel,
 } from './upstreams/catalog.ts';
 export {
-  hasLocalManualCatalog,
   isModelsRefreshConfigurationError,
   modelsRefreshErrorMessage,
   refreshModels,
   refreshModelsExplicit,
   scheduleUpstreamModelsRefresh,
-  supportsManualModels,
   upstreamRequiresNetworkForModels,
 } from './upstreams/models-refresh.ts';
 export {

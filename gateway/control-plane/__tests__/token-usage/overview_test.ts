@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import type { TokenUsageOverviewResponse } from '@floway-dev/gateway-contracts';
 import type { ApiKey } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest, tokenUsageMetrics } from '@floway-dev/gateway-repo/testing';
@@ -86,8 +86,8 @@ test('/api/token-usage/overview preserves hard-deleted key usage under synthetic
 test('/api/token-usage/overview shows the union of visible user rows and upstream columns', async () => {
   const { repo, apiKey } = await setupAppTest();
   await repo.apiKeys.save(adminKey);
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up-a', name: 'A' }));
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up-b', name: 'B' }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'up-a', name: 'A' }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'up-b', name: 'B' }));
   await repo.accessRecords.save({
     principal: { kind: 'user', id: apiKey.userId },
     scope: { kind: 'upstream', upstreamId: 'up-b' },

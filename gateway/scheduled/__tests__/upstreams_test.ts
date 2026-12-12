@@ -3,126 +3,157 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { runUpstreamScheduledTasks } from '../src/upstreams.ts';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
-import type { Fetcher } from '@floway-dev/http';
-import type { UpstreamRecord } from '@floway-dev/upstream';
-
-const mocks = vi.hoisted(() => ({ fetch: vi.fn<Fetcher>() }));
-vi.mock('@floway-dev/gateway-dial', async importOriginal => ({
-  ...(await importOriginal<typeof import('@floway-dev/gateway-dial')>()),
-  createPerRequestFetcher: async () => () => mocks.fetch,
-}));
-
-const usageBody = (amount = 3.5) => ({ range: '7d', scope: 'self', from: '2026-10-04T00:00:00Z', until: '2026-10-11T12:00:00Z', totals: { request_count: 15, usage_usd: amount } });
-const balanceBody = (amount = 3.5) => ({ included: { balance_usd: 60 - amount, allowance_usd: 60, period: { from: '2026-10-01T00:00:00Z', until: '2026-11-01T00:00:00Z' } }, purchased: { balance_usd: 25 } });
-const NOW = Date.parse('2026-10-11T12:00:00Z');
-const access = { token: 'access', expiresAt: NOW + 86_400_000, refreshedAt: new Date(NOW).toISOString() };
-const base = (id: string, kind: UpstreamRecord['kind'], config: unknown, state: unknown): UpstreamRecord => ({
-  id, kind, config, state, name: id, enabled: true, usageRefreshIntervalMinutes: 5,
-  sortOrder: 0, createdAt: '', updatedAt: '', optionOverrides: {}, disabledPublicModelIds: [],
-  proxyFallbackList: [{ id: 'direct_fetch' }], modelPrefix: null, hue: 210,
-});
-const copilot = (id = 'copilot') => base(id, 'copilot', {
-  githubHost: 'github.com', githubToken: 'github', user: { login: 'tester', avatar_url: '', name: null, id: 1 },
-}, null);
-const chatgpt = () => base('chatgpt', 'chatgpt', {
-  accounts: [{ email: 'test@example.com', chatgptAccountId: 'account', chatgptUserId: null, planType: 'plus' }],
-}, { accounts: [{ chatgptAccountId: 'account', refresh_token: null, state: 'active', state_updated_at: new Date(NOW).toISOString(), openaiDeviceId: '11111111-2222-4333-8444-555555555555', accessToken: access, quotaSnapshot: null }] });
-const claude = (setupToken = false) => base('claude', 'claude-code', {
-  accounts: [{ email: 'test@example.com', accountUuid: 'account', organizationUuid: null, subscriptionType: 'max', rateLimitTier: null }],
-}, { accounts: [{ accountUuid: 'account', tokenKind: setupToken ? 'setup-token' : 'oauth', refreshToken: setupToken ? null : 'refresh', state: 'active', stateUpdatedAt: new Date(NOW).toISOString(), accessToken: access, quotaSnapshot: null, usageProbeSnapshot: null }] });
-const ollama = () => base('ollama', 'ollama', { baseUrl: 'https://ollama.com', apiKey: 'key', cloudUsage: true }, null);
+import { buildMockUpstreamRecord } from '@floway-dev/gateway-runtime/testing';
+import { initSocketDial } from '@floway-dev/platform';
+import { resetSocketDialForTesting } from '@floway-dev/platform/testing';
+import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { createMockUpstreamRegistration, withMockUpstreamRegistrations } from '@floway-dev/upstream/testing';
 
 let repo: SqlRepo;
+
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(NOW);
-  mocks.fetch.mockReset();
   repo = new SqlRepo(await createSqliteTestDb());
   initRepo(repo);
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-test('Floway dispatches every provider and persists read-only subscription probes', async () => {
-  for (const record of [copilot(), chatgpt(), claude(), ollama(), base('custom', 'custom', { baseUrl: 'https://custom.example', apiKey: '', endpoints: {}, ingressHeadersRules: [], modelsFetch: { enabled: false, authStyle: 'bearer' } }, null), base('azure', 'azure', { endpoint: 'https://test.openai.azure.com', apiKey: 'key' }, null)]) {
-    await repo.upstreams.insert({ upstream: record });
-  }
-  mocks.fetch.mockImplementation(async (url, init) => {
-    expect(init.method ?? 'GET').toBe('GET');
-    const path = new URL(url).pathname;
-    if (path === '/copilot_internal/user') return Response.json({ quota_snapshots: { premium_interactions: { entitlement: 300, quota_remaining: 200, percent_remaining: 200 / 3, unlimited: false } } });
-    if (path === '/backend-api/wham/usage') {
-      expect(new Headers(init.headers).get('chatgpt-account-id')).toBe('account');
-      return Response.json({ plan_type: 'plus', rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_at: NOW / 1000 + 60 } }, additional_rate_limits: [{ metered_feature: 'images', rate_limit: { secondary_window: { used_percent: 50, limit_window_seconds: 604_800, reset_at: NOW / 1000 + 600 } } }] });
-    }
-    if (path === '/api/oauth/usage') return Response.json({ five_hour: { utilization: 10, resets_at: new Date(NOW + 60_000).toISOString() } });
-    if (path === '/api/usage') return Response.json(usageBody());
-    if (path === '/api/balance') return Response.json(balanceBody());
-    throw new Error(`Unexpected scheduled request ${url}`);
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetSocketDialForTesting();
+});
+
+test('dispatches scheduled tasks for enabled upstreams with an interval and passes working fetcher and repo', async () => {
+  const seen: string[] = [];
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({
+      id: 'up_sched_a',
+      kind: 'copilot',
+      usageRefreshIntervalMinutes: 5,
+      config: { baseUrl: 'https://sched-a.example.com', apiKey: 'sk-a' },
+    }),
   });
-  await runUpstreamScheduledTasks('TEST');
-  expect(mocks.fetch).toHaveBeenCalledTimes(5);
-  expect((await repo.upstreams.getById('chatgpt'))?.state).toMatchObject({ accounts: [{ quotaSnapshot: { codex: { data: { primary_used_percent: 25, primary_window_minutes: 300 } }, images: { data: { secondary_used_percent: 50, secondary_window_minutes: 10080 } } } }] });
-  expect((await repo.upstreams.getById('copilot'))?.state).toMatchObject({ quotaSnapshot: { fetchedAt: NOW } });
-  expect((await repo.upstreams.getById('claude'))?.state).toMatchObject({ accounts: [{ usageProbeSnapshot: { fetchedAt: NOW, data: { five_hour: { utilization: 10 } } } }] });
-  expect((await repo.upstreams.getById('ollama'))?.state).toMatchObject({ usageProbe: { observation: { fetchedAt: NOW, data: { usage: usageBody(), balance: balanceBody() } } } });
-  await runUpstreamScheduledTasks('TEST');
-  expect(mocks.fetch).toHaveBeenCalledTimes(5);
-  vi.setSystemTime(NOW + 300_000);
-  await runUpstreamScheduledTasks('TEST');
-  expect(mocks.fetch).toHaveBeenCalledTimes(10);
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({
+      id: 'up_sched_b',
+      kind: 'chatgpt',
+      usageRefreshIntervalMinutes: 15,
+      config: { baseUrl: 'https://sched-b.example.com', apiKey: 'sk-b' },
+    }),
+  });
+
+  const makeRegistration = (kind: 'copilot' | 'chatgpt') =>
+    createMockUpstreamRegistration({
+      kind,
+      runScheduledTask: async (record, { fetcher, repo: runtimeRepo }) => {
+        seen.push(record.id);
+        const cfg = record.config as { baseUrl: string };
+        const doFetch = await fetcher(record);
+        const res = await doFetch(`${cfg.baseUrl}/probe`, { method: 'GET', headers: {} });
+        const payload = await res.json() as { quota: number };
+        await runtimeRepo.upstreams.saveState(record.id, () => ({ quota: payload.quota }));
+      },
+    });
+
+  await withMockUpstreamRegistrations([makeRegistration('copilot'), makeRegistration('chatgpt')], async () => {
+    await withMockedFetch(request => {
+      const hostname = new URL(request.url).hostname;
+      return jsonResponse({ quota: hostname === 'sched-a.example.com' ? 42 : 99 });
+    }, async () => {
+      await runUpstreamScheduledTasks('TEST');
+    });
+  });
+
+  expect(seen.toSorted()).toEqual(['up_sched_a', 'up_sched_b']);
+  expect((await repo.upstreams.getById('up_sched_a'))?.state).toEqual({ quota: 42 });
+  expect((await repo.upstreams.getById('up_sched_b'))?.state).toEqual({ quota: 99 });
 });
 
-test('opt-out, disabled upstreams, setup tokens and local Ollama issue no probes', async () => {
-  for (const record of [{ ...copilot('opt-out'), usageRefreshIntervalMinutes: 0 }, { ...copilot('disabled'), enabled: false }, claude(true), { ...ollama(), config: { baseUrl: 'https://local.example', cloudUsage: false } }]) {
-    await repo.upstreams.insert({ upstream: record });
-  }
-  await runUpstreamScheduledTasks(null);
-  expect(mocks.fetch).not.toHaveBeenCalled();
+test('skips disabled upstreams, zero-interval opt-outs, and registrations without runScheduledTask', async () => {
+  const ran = vi.fn(async () => {});
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({ id: 'up_disabled', kind: 'copilot', enabled: false, usageRefreshIntervalMinutes: 5 }),
+  });
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({ id: 'up_opt_out', kind: 'copilot', enabled: true, usageRefreshIntervalMinutes: 0 }),
+  });
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({ id: 'up_no_task', kind: 'custom', enabled: true, usageRefreshIntervalMinutes: 5 }),
+  });
+
+  await withMockUpstreamRegistrations([
+    createMockUpstreamRegistration({ kind: 'copilot', runScheduledTask: ran }),
+    createMockUpstreamRegistration({ kind: 'custom' }),
+  ], async () => {
+    await runUpstreamScheduledTasks('TEST');
+  });
+
+  expect(ran).not.toHaveBeenCalled();
 });
 
-test('locationless scheduled tasks still probe upstreams with colo-scoped-only egress policies', async () => {
-  await repo.upstreams.insert({ upstream: { ...copilot('scoped'), proxyFallbackList: [{ id: 'direct_fetch', colos: ['HKG'] }] } });
-  mocks.fetch.mockImplementation(async () => Response.json({ quota_snapshots: { premium_interactions: { entitlement: 300, quota_remaining: 200, percent_remaining: 200 / 3, unlimited: false } } }));
-  await runUpstreamScheduledTasks(null);
-  expect(mocks.fetch).toHaveBeenCalledTimes(1);
-  expect((await repo.upstreams.getById('scoped'))?.state).toMatchObject({ quotaSnapshot: { fetchedAt: NOW } });
+test('locationless scheduled tasks still reach upstreams with colo-scoped-only egress policies', async () => {
+  const blocked = new Error('connect rejected');
+  initSocketDial({
+    connect: async () => { throw blocked; },
+    startTls: async () => { throw new Error('unexpected startTls'); },
+    shouldConnectErrorFallbackToFetch: error => error === blocked,
+  });
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({
+      id: 'up_scoped',
+      kind: 'copilot',
+      usageRefreshIntervalMinutes: 5,
+      config: { baseUrl: 'https://scoped.example.com', apiKey: 'sk-scoped' },
+      proxyFallbackList: [{ id: 'direct_fetch', colos: ['HKG'] }],
+    }),
+  });
+
+  const registration = createMockUpstreamRegistration({
+    kind: 'copilot',
+    runScheduledTask: async (record, { fetcher, repo: runtimeRepo }) => {
+      const cfg = record.config as { baseUrl: string };
+      const doFetch = await fetcher(record);
+      const res = await doFetch(`${cfg.baseUrl}/probe`, { method: 'GET', headers: {} });
+      const data = await res.json() as { ok: boolean };
+      await runtimeRepo.upstreams.saveState(record.id, () => ({ probed: data.ok }));
+    },
+  });
+
+  await withMockUpstreamRegistrations([registration], async () => {
+    await withMockedFetch(() => jsonResponse({ ok: true }), async () => {
+      await runUpstreamScheduledTasks(null);
+    });
+  });
+
+  expect((await repo.upstreams.getById('up_scoped'))?.state).toEqual({ probed: true });
 });
 
-test('a usage endpoint auth failure preserves inference credential health and other upstreams still run', async () => {
-  await repo.upstreams.insert({ upstream: chatgpt() });
-  await repo.upstreams.insert({ upstream: ollama() });
-  mocks.fetch.mockImplementation(async url => new URL(url).hostname === 'chatgpt.com'
-    ? new Response('usage scope denied', { status: 403 })
-    : Response.json(new URL(url).pathname === '/api/usage' ? usageBody() : balanceBody()));
-  await expect(runUpstreamScheduledTasks('TEST')).rejects.toThrow();
-  expect((await repo.upstreams.getById('chatgpt'))?.state).toMatchObject({ accounts: [{ state: 'active' }] });
-  expect((await repo.upstreams.getById('ollama'))?.state).toMatchObject({ usageProbe: { observation: { fetchedAt: NOW } } });
-});
+test('isolates per-upstream failures and aggregates errors while letting healthy upstreams finish', async () => {
+  const rootCause = new Error('probe failed');
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({ id: 'up_fail', kind: 'chatgpt', usageRefreshIntervalMinutes: 5 }),
+  });
+  await repo.upstreams.insert({
+    upstream: buildMockUpstreamRecord({ id: 'up_ok', kind: 'copilot', usageRefreshIntervalMinutes: 5 }),
+  });
 
-test('configured minutes control polling using existing usage observations', async () => {
-  const record = { ...copilot(), usageRefreshIntervalMinutes: 15 };
-  await repo.upstreams.insert({ upstream: record });
-  mocks.fetch.mockImplementation(async () => Response.json({ quota_snapshots: { premium_interactions: { entitlement: 300, quota_remaining: 200, percent_remaining: 200 / 3, unlimited: false } } }));
-  await runUpstreamScheduledTasks('TEST');
-  vi.setSystemTime(NOW + 60_000);
-  await runUpstreamScheduledTasks('TEST');
-  expect(mocks.fetch).toHaveBeenCalledTimes(1);
-  const updateInterval = async (minutes: number) => {
-    const stored = (await repo.upstreams.getById(record.id))!;
-    expect(await repo.upstreams.replace({ previous: stored, upstream: { ...stored, usageRefreshIntervalMinutes: minutes } })).not.toBeNull();
-  };
-  await updateInterval(1);
-  await runUpstreamScheduledTasks('TEST');
-  expect(mocks.fetch).toHaveBeenCalledTimes(2);
-  await updateInterval(15);
-  vi.setSystemTime(NOW + 15 * 60_000);
-  await runUpstreamScheduledTasks('TEST');
-  expect(mocks.fetch).toHaveBeenCalledTimes(2);
-  vi.setSystemTime(NOW + 16 * 60_000);
-  await runUpstreamScheduledTasks('TEST');
-  expect(mocks.fetch).toHaveBeenCalledTimes(3);
-  await updateInterval(0);
-  vi.setSystemTime(NOW + 24 * 60 * 60_000);
-  await runUpstreamScheduledTasks('TEST');
-  expect(mocks.fetch).toHaveBeenCalledTimes(3);
+  await withMockUpstreamRegistrations([
+    createMockUpstreamRegistration({
+      kind: 'chatgpt',
+      runScheduledTask: async () => { throw rootCause; },
+    }),
+    createMockUpstreamRegistration({
+      kind: 'copilot',
+      runScheduledTask: async (record, { repo: runtimeRepo }) => {
+        await runtimeRepo.upstreams.saveState(record.id, () => ({ healthy: true }));
+      },
+    }),
+  ], async () => {
+    const caught = await runUpstreamScheduledTasks('TEST').catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(AggregateError);
+    const errors = (caught as AggregateError).errors as Error[];
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toContain('up_fail');
+    expect(errors[0]?.cause).toBe(rootCause);
+  });
+
+  expect((await repo.upstreams.getById('up_ok'))?.state).toEqual({ healthy: true });
 });

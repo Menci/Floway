@@ -1,10 +1,9 @@
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 
-import { exportData, importData } from '../../src/data-transfer/routes.ts';
-import { zValidator } from '../../src/middleware/zod-validator.ts';
+import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
 import { exportQuery, importBody } from '../../src/schemas.ts';
-import { upstreamRecordToFullJson } from '../../src/upstreams/serialize.ts';
+import { testUpstreamRegistry, installTestUpstreamRegistrations, upstreamRecordToFullJson } from '../test-utils/app.ts';
 import type { PerformanceTelemetryRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
@@ -23,8 +22,11 @@ import {
   tokenUsageMetrics,
   type GroupWithMembers,
 } from '@floway-dev/gateway-repo/testing';
+import { zValidator } from '@floway-dev/gateway-runtime';
 import { DEFAULT_WEB_SEARCH_CONFIG } from '@floway-dev/gateway-web-search/testing';
 import { assertEquals } from '@floway-dev/test-utils';
+
+const { exportData, importData } = createDataTransferRoutes(testUpstreamRegistry);
 
 const KEY_A: ApiKey = {
   id: 'key-a',
@@ -95,13 +97,9 @@ const CUSTOM_UPSTREAM: StoredUpstreamRecord = {
   hue: 210,
   config: {
     baseUrl: 'https://custom.example.com',
-    ingressHeadersRules: [
-      { key: 'x-request-id', value: null },
-      { key: 'x-route', value: 'backup' },
-    ],
     apiKey: 'sk-custom',
     endpoints: { openaiChatCompletions: {}, openaiResponses: {} },
-    modelsFetch: { enabled: true, authStyle: 'bearer', endpoint: '/models' },
+    modelsFetch: { enabled: true, endpoint: '/models' },
   },
   state: null,
 };
@@ -109,7 +107,7 @@ const CUSTOM_UPSTREAM: StoredUpstreamRecord = {
 const COPILOT_UPSTREAM: StoredUpstreamRecord = {
   id: 'up_copilot_a',
   kind: 'copilot',
-  name: 'GitHub Copilot (alice)',
+  name: 'Remote A',
   enabled: true,
   usageRefreshIntervalMinutes: 0,
   sortOrder: 0,
@@ -123,16 +121,13 @@ const COPILOT_UPSTREAM: StoredUpstreamRecord = {
   modelsCache: EMPTY_MODELS_CACHE,
   hue: 210,
   config: {
-    githubHost: 'github.com',
-    githubToken: 'ghu-alice',
-    user: {
-      id: 100,
-      login: 'alice',
-      name: 'Alice',
-      avatar_url: 'https://example.com/a.png',
-    },
+    baseUrl: 'https://remote.example.com',
+    apiKey: 'sk-remote',
   },
-  state: null,
+  state: {
+    account: 'alice',
+    secret: 'rt_alice_v3',
+  },
 };
 
 const AZURE_MANUAL_MODELS = [
@@ -152,7 +147,7 @@ const AZURE_MANUAL_MODELS = [
 const AZURE_UPSTREAM: StoredUpstreamRecord = {
   id: 'up_azure_a',
   kind: 'azure',
-  name: 'Azure A',
+  name: 'Local A',
   enabled: true,
   usageRefreshIntervalMinutes: 0,
   sortOrder: 20,
@@ -166,45 +161,10 @@ const AZURE_UPSTREAM: StoredUpstreamRecord = {
   modelsCache: EMPTY_MODELS_CACHE,
   hue: 210,
   config: {
-    endpoint: 'https://example.openai.azure.com',
+    baseUrl: 'https://local.example.com',
     apiKey: 'az-key',
   },
   state: null,
-};
-
-const CHATGPT_UPSTREAM: StoredUpstreamRecord = {
-  id: 'up_chatgpt_a',
-  kind: 'chatgpt',
-  name: 'ChatGPT (alice)',
-  enabled: true,
-  usageRefreshIntervalMinutes: 0,
-  sortOrder: 30,
-  createdAt: '2026-01-01T00:00:00.000Z',
-  updatedAt: '2026-01-01T00:00:00.000Z',
-  optionOverrides: {},
-  disabledPublicModelIds: [],
-  proxyFallbackList: [],
-  modelPrefix: null,
-  version: 1,
-  modelsCache: EMPTY_MODELS_CACHE,
-  hue: 210,
-  config: {
-    accounts: [{
-      email: 'alice@example.com',
-      chatgptAccountId: 'acc_alice',
-      chatgptUserId: 'usr_alice',
-      planType: 'plus',
-    }],
-  },
-  state: {
-    accounts: [{
-      chatgptAccountId: 'acc_alice',
-      refresh_token: 'rt_alice_v3',
-      state: 'active',
-      state_updated_at: '2026-01-01T00:00:00.000Z',
-      openaiDeviceId: '11111111-2222-4333-8444-555555555555',
-    }],
-  },
 };
 
 const USAGE_1: UsageRecord = {
@@ -294,6 +254,7 @@ const PERFORMANCE_2: PerformanceTelemetryRecord = {
 };
 
 const setup = (repo: Repo = new InMemoryRepo()) => {
+  installTestUpstreamRegistrations();
   initRepo(repo);
   const app = new Hono();
   app.get('/export', zValidator('query', exportQuery), exportData);
@@ -469,9 +430,9 @@ test('import merge upserts by repository key without clearing unrelated rows', a
   assertEquals(result.status, 200);
   assertEquals((await repo.apiKeys.list()).map(key => key.name), ['Alice Updated', 'Bob']);
   assertEquals((await repo.upstreams.list()).map(upstream => [upstream.id, upstream.name, upstream.sortOrder]), [
-    ['up_copilot_a', 'GitHub Copilot (alice)', 0],
+    ['up_copilot_a', 'Remote A', 0],
     ['up_custom_a', 'Custom Updated', 1],
-    ['up_azure_a', 'Azure A', 2],
+    ['up_azure_a', 'Local A', 2],
   ]);
   assertEquals(await repo.usage.listAll(), [USAGE_1]);
   assertEquals(await repo.webSearchUsage.listAll(), [WEB_SEARCH_USAGE_1]);
@@ -603,7 +564,7 @@ test('import rejects invalid records before clearing existing data', async () =>
     ...EMPTY_ACCESS_TRANSFER,
     users: [SEED_ADMIN],
     apiKeys: [],
-    upstreams: [{ ...upstreamRecordToFullJson(CUSTOM_UPSTREAM), config: { baseUrl: 'https://custom.example.com', apiKey: 'sk', endpoints: { bogus: {} } } }],
+    upstreams: [{ ...upstreamRecordToFullJson(CUSTOM_UPSTREAM), config: { baseUrl: '', apiKey: 'sk' } }],
     usage: [],
     searchUsage: [],
     upstreamMetrics: [],
@@ -830,7 +791,6 @@ test('a full v29 export re-imports verbatim — the export→import round trip i
   await saveUpstreamForTest(repo.upstreams, COPILOT_UPSTREAM);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
   await saveUpstreamForTest(repo.upstreams, AZURE_UPSTREAM, { manualModels: AZURE_MANUAL_MODELS });
-  await saveUpstreamForTest(repo.upstreams, CHATGPT_UPSTREAM);
   await repo.usage.set(USAGE_1);
   await repo.usage.set(USAGE_2);
   await repo.webSearchUsage.set(WEB_SEARCH_USAGE_1);
@@ -854,10 +814,10 @@ test('a full v29 export re-imports verbatim — the export→import round trip i
   // invariant, so this test fails the moment the two sides drift.
   const result = await doImport(app, 'replace', exported.data, 29);
   assertEquals(result.status, 200);
-  assertEquals(result.body.imported, { users: 2, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 4, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
+  assertEquals(result.body.imported, { users: 2, userPreferences: 0, groups: 0, accessRecords: 0, apiKeys: 2, upstreams: 3, proxies: 0, usage: 2, searchUsage: 2, upstreamMetrics: 0, performance: 2 });
 
   // Spot-check fidelity across collection types (order-independent).
-  assertEquals((await repo.upstreams.list()).find(u => u.id === 'up_chatgpt_a')?.state, CHATGPT_UPSTREAM.state);
+  assertEquals((await repo.upstreams.list()).find(u => u.id === 'up_copilot_a')?.state, COPILOT_UPSTREAM.state);
   assertEquals((await repo.users.listIncludingDeleted()).find(u => u.id === USER_BOB.id), USER_BOB);
   const restoredKeyB = await repo.apiKeys.findByRawKey(KEY_B.key);
   assertEquals(restoredKeyB?.userId, USER_BOB.id);

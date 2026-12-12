@@ -1,7 +1,4 @@
-import { ollamaUpstreamRegistration } from './registration.ts';
-import { upstreamRegistry } from '@floway-dev/upstream';
-
-upstreamRegistry.register(ollamaUpstreamRegistration);
+export { ollamaUpstreamRegistration } from './registration.ts';
 
 export {
   assertOllamaUpstreamRecord,

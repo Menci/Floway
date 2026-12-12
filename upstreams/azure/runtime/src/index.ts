@@ -1,7 +1,4 @@
-import { azureUpstreamRegistration } from './registration.ts';
-import { upstreamRegistry } from '@floway-dev/upstream';
-
-upstreamRegistry.register(azureUpstreamRegistration);
+export { azureUpstreamRegistration } from './registration.ts';
 
 export {
   assertAzureUpstreamRecord,

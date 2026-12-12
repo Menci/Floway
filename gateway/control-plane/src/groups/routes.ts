@@ -1,8 +1,7 @@
-import type { CtxWithJson } from '../middleware/zod-validator.ts';
 import type { createGroupBody, updateGroupBody } from '../schemas.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { Group } from '@floway-dev/gateway-repo';
-import type { AuthedContext } from '@floway-dev/gateway-runtime';
+import type { AuthedContext, CtxWithJson } from '@floway-dev/gateway-runtime';
 
 const parseGroupId = (raw: string): number | null => {
   const id = Number(raw);

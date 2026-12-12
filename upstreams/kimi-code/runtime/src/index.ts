@@ -1,7 +1,4 @@
-import { kimiCodeUpstreamRegistration } from './registration.ts';
-import { upstreamRegistry } from '@floway-dev/upstream';
-
-upstreamRegistry.register(kimiCodeUpstreamRegistration);
+export { kimiCodeUpstreamRegistration } from './registration.ts';
 
 export { pricingForKimiCodePublicModelId } from './pricing.ts';
 export { parseKimiCodeUpstreamConfig, assertKimiCodeUpstreamRecord, kimiCodeStateSurvivesConfigChange, type KimiCodeUpstreamConfig } from './config.ts';

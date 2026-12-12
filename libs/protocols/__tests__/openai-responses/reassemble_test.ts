@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest';
 
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from '../../src/openai-responses/index.ts';
-import { reassembleOpenAIResponsesEvents } from '../../src/openai-responses/reassemble.ts';
+import {
+  createOpenAIResponsesEventAccumulator,
+  reassembleOpenAIResponsesEvents,
+} from '../../src/openai-responses/reassemble.ts';
 import { assertRejects } from '@floway-dev/test-utils';
 
 function makeEvents<T = OpenAIResponsesStreamEventEx>(chunks: Array<{ event?: string; data: unknown }>): AsyncIterable<T> {
@@ -61,4 +64,41 @@ test.each([
     expect(result).toBe(terminal);
     expect(result.output).toEqual(output);
   }
+});
+
+test('createOpenAIResponsesEventAccumulator tracks closed output items in output_index order and classifies outcomes', () => {
+  const first: OpenAIResponsesOutputItemEx = { type: 'reasoning', id: 'rs_1', summary: [] };
+  const second: OpenAIResponsesOutputItemEx = {
+    type: 'message',
+    id: 'msg_1',
+    status: 'completed',
+    role: 'assistant',
+    content: [{ type: 'output_text', text: 'Done', annotations: [] }],
+  };
+  const terminal: OpenAIResponsesResultEx = {
+    id: 'resp_done',
+    object: 'response',
+    model: 'gpt-test',
+    status: 'completed',
+    output: [first, second],
+    error: null,
+    incomplete_details: null,
+  };
+
+  const acc = createOpenAIResponsesEventAccumulator();
+  expect(acc.outcome()).toEqual({ kind: 'missing-terminal' });
+
+  acc.accept({ type: 'response.output_item.done', output_index: 1, item: second });
+  acc.accept({ type: 'response.output_item.done', output_index: 0, item: first });
+  expect(acc.outputItem(0)).toBe(first);
+  expect(acc.outputItem(1)).toBe(second);
+  expect(acc.outputItems()).toEqual([first, second]);
+
+  acc.accept({ type: 'response.completed', response: terminal });
+  expect(acc.outcome()).toEqual({
+    kind: 'response',
+    event: { type: 'response.completed', response: terminal },
+    response: terminal,
+  });
+  expect(acc.result()).toBe(terminal);
 });

@@ -11,16 +11,15 @@ import {
 import type { Fetcher } from '@floway-dev/http';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import {
-  hasLocalManualCatalog,
-  supportsManualModels,
   upstreamRegistry,
+  upstreamRequiresNetworkForModels,
   UpstreamModelsUnavailableError,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
-export { hasLocalManualCatalog, supportsManualModels };
+export { upstreamRequiresNetworkForModels };
 
 const getUpstreamRegistration = (kind: UpstreamRecord['kind']) => upstreamRegistry.get(kind);
 
@@ -28,15 +27,6 @@ export type ModelsRefreshResult =
   | { readonly kind: 'discovered'; readonly entries: UpstreamModelEntry[]; readonly publication: 'published'; readonly version: number }
   | { readonly kind: 'discovered'; readonly entries: UpstreamModelEntry[]; readonly publication: 'lost-race' }
   | { readonly kind: 'backoff' | 'not-due' | 'superseded' };
-
-export const upstreamRequiresNetworkForModels = (record: Pick<UpstreamRecord, 'kind' | 'config'>): boolean => {
-  if (hasLocalManualCatalog(record.kind)) return false;
-  if (record.kind === 'custom') {
-    const cfg = record.config as { modelsFetch?: { enabled?: boolean } } | null | undefined;
-    return cfg?.modelsFetch?.enabled !== false;
-  }
-  return true;
-};
 
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const credentialHeaders = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key'] as const;
@@ -146,8 +136,9 @@ const tagModelEntries = (
   manualModels: readonly UpstreamModelConfig[],
   models: readonly UpstreamModel[],
 ): UpstreamModelEntry[] => {
-  if (hasLocalManualCatalog(kind)) return models.map(model => ({ source: 'manual', model }));
-  if (kind !== 'custom' && kind !== 'ollama') return models.map(model => ({ source: 'auto', model }));
+  const { catalogMode } = getUpstreamRegistration(kind);
+  if (catalogMode === 'local-manual') return models.map(model => ({ source: 'manual', model }));
+  if (catalogMode === 'remote') return models.map(model => ({ source: 'auto', model }));
   const manualUpstreamIds = new Set(manualModels.map(model => model.upstreamModelId));
   return models.map(model => ({
     source: manualUpstreamIds.has(model.upstreamModelId) ? 'manual' : 'auto',
@@ -177,7 +168,7 @@ const runSavedRefresh = async (input: {
     return { kind: 'backoff' };
   }
 
-  const manualModels = supportsManualModels(record.kind)
+  const manualModels = getUpstreamRegistration(record.kind).catalogMode !== 'remote'
     ? await repo.upstreamModels.listManualModels(record.id)
     : [];
 

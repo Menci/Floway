@@ -1,7 +1,4 @@
-import { copilotUpstreamRegistration } from './registration.ts';
-import { upstreamRegistry } from '@floway-dev/upstream';
-
-upstreamRegistry.register(copilotUpstreamRegistration);
+export { copilotUpstreamRegistration } from './registration.ts';
 
 export {
   clearInProcessCopilotTokenCache,

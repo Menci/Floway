@@ -19,7 +19,7 @@ import {
   isJsonObject,
 } from '@floway-dev/protocols/common';
 import {
-  isOpenAIResponsesErrorEvent,
+  createOpenAIResponsesEventAccumulator,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
@@ -79,44 +79,27 @@ const createOpenAIResponsesCollector = (
   options?: { readonly recordFrames?: boolean },
 ): StreamCollector<OpenAIResponsesStreamEventEx, OpenAIResponsesResultEx> => {
   const recordFrames = options?.recordFrames ?? true;
-  let terminalResponse: OpenAIResponsesResultEx | undefined;
-  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
+  const accumulator = createOpenAIResponsesEventAccumulator();
 
   return {
     push: event => {
       if (recordFrames) dump?.frame(eventFrame(event));
-      if (isOpenAIResponsesErrorEvent(event)) {
-        errorEvent = event;
-      }
-      if (
-        terminalResponse === undefined
-        && (event.type === 'response.completed'
-          || event.type === 'response.incomplete'
-          || event.type === 'response.failed')
-      ) {
-        terminalResponse = event.response;
-      }
+      accumulator.accept(event);
     },
     finish: () => {
-      if (terminalResponse !== undefined) {
-        if (terminalResponse.status === 'failed' && errorEvent !== undefined) {
-          dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
-          return protocolError(
-            openaiResponsesErrorHttpStatus(errorEvent),
-            errorEventWithoutSequence(errorEvent),
-          );
-        }
-        if (terminalResponse.status === 'failed') {
+      const outcome = accumulator.outcome();
+      if (outcome.kind === 'response') {
+        if (outcome.response.status === 'failed') {
           dump?.failed('OpenAI Responses response.failed');
         }
-        return ok(terminalResponse);
+        return ok(outcome.response);
       }
 
-      if (errorEvent !== undefined) {
-        dump?.failed('message' in errorEvent ? errorEvent.message : errorEvent.error.message);
+      if (outcome.kind === 'error') {
+        dump?.failed('message' in outcome.error ? outcome.error.message : outcome.error.error.message);
         return protocolError(
-          openaiResponsesErrorHttpStatus(errorEvent),
-          errorEventWithoutSequence(errorEvent),
+          openaiResponsesErrorHttpStatus(outcome.error),
+          errorEventWithoutSequence(outcome.error),
         );
       }
 

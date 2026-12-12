@@ -160,6 +160,7 @@ export interface StubResponsesHandlers {
 
 export const makeSimpleResponseEvents = (options: {
   readonly responseId?: string;
+  readonly previousResponseId?: string | null;
   readonly messageId?: string;
   readonly model?: string;
   readonly text?: string;
@@ -187,6 +188,7 @@ export const makeSimpleResponseEvents = (options: {
     output: [],
     error: null,
     incomplete_details: null,
+    ...(options.previousResponseId !== undefined ? { previous_response_id: options.previousResponseId } : {}),
   };
   return [
     { type: 'response.created', sequence_number: 0, response: baseResponse },

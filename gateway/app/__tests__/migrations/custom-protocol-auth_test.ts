@@ -3,8 +3,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 
 import { decodeUpstreamConfig, migrationSqlByFilename } from '@floway-dev/gateway-repo/testing';
-import type { UpstreamRecord } from '@floway-dev/upstream';
-import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
 
 const MIGRATION = '0100_custom_protocol_auth.sql';
 
@@ -31,12 +29,17 @@ const migratedConfigs = (): Record<string, unknown> => {
 };
 
 test('migration 0100 moves authStyle into modelsFetch and stores anonymous custom upstreams as an empty API key', () => {
-  const rows = migratedConfigs() as Record<string, { config: unknown; version: number }>;
-  for (const [id, expectedApiKey, expectedAuthStyle, expectedVersion] of [['up_none', '', 'bearer', 5], ['up_bearer', 'sk-bearer', 'bearer', 6], ['up_models_fetch_override', 'sk-override', 'x-api-key', 7], ['up_missing', '', 'bearer', 8]] as const) {
-    const parsed = assertCustomUpstreamRecord({ id, kind: 'custom', config: rows[id]!.config } as unknown as UpstreamRecord);
-    expect(parsed.config.apiKey).toBe(expectedApiKey);
-    expect(parsed.config.modelsFetch.authStyle).toBe(expectedAuthStyle);
-    expect('authStyle' in parsed.config).toBe(false);
+  const rows = migratedConfigs() as Record<string, { config: Record<string, unknown>; version: number }>;
+  for (const [id, expectedApiKey, expectedEnabled, expectedAuthStyle, expectedVersion] of [
+    ['up_none', '', false, 'bearer', 5],
+    ['up_bearer', 'sk-bearer', false, 'bearer', 6],
+    ['up_models_fetch_override', 'sk-override', true, 'x-api-key', 7],
+    ['up_missing', '', false, 'bearer', 8],
+  ] as const) {
+    const config = rows[id]!.config;
+    expect(config.apiKey).toBe(expectedApiKey);
+    expect(config.modelsFetch).toEqual({ enabled: expectedEnabled, authStyle: expectedAuthStyle, endpoint: null });
+    expect('authStyle' in config).toBe(false);
     expect(rows[id]!.version).toBe(expectedVersion);
   }
   const azure = rows.up_unrelated!;

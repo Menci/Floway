@@ -1,43 +1,42 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { scheduleModelsCacheRefreshes } from '../src/models-refresh.ts';
 import { initRepo, MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
+import { buildMockUpstreamRecord, mockModelsResponse } from '@floway-dev/gateway-runtime/testing';
 import { initSocketDial } from '@floway-dev/platform';
 import { resetSocketDialForTesting } from '@floway-dev/platform/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
+import {
+  createMockUpstreamRegistration,
+  installMockUpstreamRegistrations,
+  withMockUpstreamRegistrations,
+} from '@floway-dev/upstream/testing';
+
+beforeEach(() => {
+  installMockUpstreamRegistrations();
+});
 
 afterEach(() => resetSocketDialForTesting());
 
-const custom = (id: string, enabled: boolean): UpstreamRecord => ({
+const mockUpstream = (id: string, enabled: boolean): UpstreamRecord => buildMockUpstreamRecord({
   id,
-  kind: 'custom',
   name: id,
-  usageRefreshIntervalMinutes: 0,
   enabled,
-  sortOrder: 0,
-  createdAt: '2026-08-01T00:00:00.000Z',
-  updatedAt: '2026-08-01T00:00:00.000Z',
   config: {
     baseUrl: `https://${id}.example.com`,
     apiKey: 'key',
     endpoints: { openaiChatCompletions: {} },
-    ingressHeadersRules: [],
+    modelsFetch: { enabled: true },
   },
-  state: null,
-  optionOverrides: {},
-  disabledPublicModelIds: [],
-  proxyFallbackList: [{ id: 'direct_fetch' }],
-  modelPrefix: null,
-  hue: 210,
 });
 
 test('scheduled maintenance submits enabled refreshes without waiting for model I/O', async () => {
   const repo = new InMemoryRepo();
   initRepo(repo);
-  await saveUpstreamForTest(repo.upstreams, custom('enabled', true));
-  await saveUpstreamForTest(repo.upstreams, custom('disabled', false));
+  await saveUpstreamForTest(repo.upstreams, mockUpstream('enabled', true));
+  await saveUpstreamForTest(repo.upstreams, mockUpstream('disabled', false));
   let resolveFetch: ((response: Response) => void) | null = null;
   const requested: string[] = [];
 
@@ -54,7 +53,7 @@ test('scheduled maintenance submits enabled refreshes without waiting for model 
       await vi.waitFor(() => expect(requested).toEqual(['enabled.example.com']));
       expect((await repo.upstreams.getById('enabled'))?.modelsCache.fetchedAt).toBeNull();
 
-      resolveFetch!(Response.json({ data: [{ id: 'enabled-public' }] }));
+      resolveFetch!(Response.json(mockModelsResponse([{ id: 'enabled-public' }])));
       await background[0];
       expect((await repo.upstreams.getById('enabled'))?.modelsCache).toMatchObject({
         revision: MODEL_CATALOG_REVISION,
@@ -71,21 +70,33 @@ test('one malformed upstream does not prevent later refreshes from being schedul
   initRepo(repo);
   // The scheduler visits upstreams in repository order, so the malformed row
   // has to sort first explicitly instead of relying on insertion order.
-  await saveUpstreamForTest(repo.upstreams, { ...custom('malformed', true), sortOrder: 0, config: null });
-  await saveUpstreamForTest(repo.upstreams, { ...custom('healthy', true), sortOrder: 1 });
+  await saveUpstreamForTest(repo.upstreams, { ...mockUpstream('malformed', true), sortOrder: 0, config: null });
+  await saveUpstreamForTest(repo.upstreams, { ...mockUpstream('healthy', true), sortOrder: 1 });
   const background: Promise<unknown>[] = [];
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const defaultCustom = createMockUpstreamRegistration({ kind: 'custom', catalogMode: 'hybrid' });
 
   try {
-    await withMockedFetch(
-      () => Response.json({ data: [{ id: 'healthy-model' }] }),
-      async () => {
-        await scheduleModelsCacheRefreshes('TEST', promise => { background.push(promise); });
-        expect(background).toHaveLength(2);
-        const settled = await Promise.allSettled(background);
-        expect(settled.map(result => result.status)).toEqual(['rejected', 'fulfilled']);
-      },
-    );
+    await withMockUpstreamRegistrations([
+      createMockUpstreamRegistration({
+        kind: 'custom',
+        catalogMode: 'hybrid',
+        getModels: async (record, options) => {
+          if (record.config === null) throw new Error('Invalid upstream config');
+          return await defaultCustom.getModels(record, options);
+        },
+      }),
+    ], async () => {
+      await withMockedFetch(
+        () => Response.json(mockModelsResponse([{ id: 'healthy-model' }])),
+        async () => {
+          await scheduleModelsCacheRefreshes('TEST', promise => { background.push(promise); });
+          expect(background).toHaveLength(2);
+          const settled = await Promise.allSettled(background);
+          expect(settled.map(result => result.status)).toEqual(['rejected', 'fulfilled']);
+        },
+      );
+    });
   } finally {
     error.mockRestore();
   }
@@ -97,9 +108,9 @@ test('locationless scheduled events still refresh colo-scoped-only egress polici
   const repo = new InMemoryRepo();
   initRepo(repo);
   await repo.proxies.save({ id: 'bad-scoped', name: 'Bad scoped proxy', url: 'not a URL', dialTimeoutSeconds: null });
-  await saveUpstreamForTest(repo.upstreams, { ...custom('scoped', true), proxyFallbackList: [{ id: 'bad-scoped', colos: ['HKG'] }] });
+  await saveUpstreamForTest(repo.upstreams, { ...mockUpstream('scoped', true), proxyFallbackList: [{ id: 'bad-scoped', colos: ['HKG'] }] });
   await saveUpstreamForTest(repo.upstreams, {
-    ...custom('global', true),
+    ...mockUpstream('global', true),
     proxyFallbackList: [
       { id: 'bad-scoped', colos: ['HKG'] },
       { id: 'direct_fetch' },
@@ -122,7 +133,7 @@ test('locationless scheduled events still refresh colo-scoped-only egress polici
     request => {
       const host = new URL(request.url).hostname;
       requested.push(host);
-      return Response.json({ data: [{ id: `${host.split('.')[0]}-model` }] });
+      return Response.json(mockModelsResponse([{ id: `${host.split('.')[0]}-model` }]));
     },
     async () => {
       await scheduleModelsCacheRefreshes(null, promise => { background.push(promise); });

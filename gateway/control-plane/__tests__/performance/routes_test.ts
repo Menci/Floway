@@ -1,12 +1,12 @@
 import { test } from 'vitest';
 
-import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test('/api/performance/overview keeps only the none axis global for a non-admin', async () => {
   const { repo, apiKey } = await setupAppTest();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'copilot:1', name: 'Self visible' }));
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({ id: 'copilot:1', name: 'Self visible' }));
   await repo.apiKeys.save({
     id: 'key_admin_owned',
     userId: 1,

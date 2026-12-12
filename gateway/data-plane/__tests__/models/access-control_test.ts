@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { buildCustomUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
+import { buildMockUpstreamRecord, requestApp, setupAppTest } from '../test-utils/app.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
-import { projectCustomModels } from '@floway-dev/upstream-custom/testing';
+import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 const listingManualModels = (id: string): UpstreamModelConfig[] => [{
   upstreamModelId: `model-${id}`,
@@ -19,15 +19,15 @@ test('restricted data-plane aliases keep gateway-wide metadata and caller-scoped
   await repo.modelAliases.deleteAll();
   await repo.upstreams.deleteAll();
   for (const [id, host, sortOrder] of [['a', 'a.example.com', 0], ['b', 'b.example.com', 1]] as const) {
-    const upstream = buildCustomUpstreamRecord({
+    const upstream = buildMockUpstreamRecord({
       id,
       name: id,
       sortOrder,
       config: {
         baseUrl: `https://${host}`,
         apiKey: 'sk',
-        ingressHeadersRules: [],
         endpoints: id === 'a' ? { openaiChatCompletions: {} } : { anthropicMessages: {} },
+        modelsFetch: { enabled: false },
       },
     });
     const manualModels = listingManualModels(id);
@@ -38,7 +38,13 @@ test('restricted data-plane aliases keep gateway-wide metadata and caller-scoped
       version: persisted.version,
       revision: MODEL_CATALOG_REVISION,
       fetchedAt: 1,
-      models: projectCustomModels(persisted, manualModels),
+      models: manualModels.map(model => stubUpstreamModel({
+        id: model.upstreamModelId,
+        upstreamModelId: model.upstreamModelId,
+        kind: model.kind,
+        limits: model.limits ?? {},
+        endpoints: model.endpoints ?? { openaiChatCompletions: {} },
+      })),
     });
   }
   await repo.accessRecords.deleteByPrincipal({ kind: 'user', id: apiKey.userId });

@@ -1,11 +1,10 @@
 import { expect, test } from 'vitest';
 
-import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
+import { buildMockUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { ModelPricing, RerankTarget } from '@floway-dev/protocols/common';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
 const saveRerankUpstream = async (
   repo: Repo,
@@ -13,16 +12,14 @@ const saveRerankUpstream = async (
   pricing?: ModelPricing,
 ): Promise<void> => {
   await repo.upstreams.deleteAll();
-  clearInProcessCopilotTokenCache();
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+  await saveUpstreamForTest(repo.upstreams, buildMockUpstreamRecord({
     id: 'up_rerank',
     name: 'Rerank Provider',
     config: {
       baseUrl: 'https://rerank.example.com',
-      ingressHeadersRules: [],
       apiKey: 'sk-rerank',
       endpoints: {},
-      modelsFetch: { enabled: false, authStyle: 'bearer' },
+      modelsFetch: { enabled: false },
     },
   }), {
     manualModels: [{
