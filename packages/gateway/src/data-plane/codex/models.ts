@@ -21,7 +21,7 @@ import type { User } from '../../repo/types.ts';
 import { loadModelListingCatalog } from '../models/load.ts';
 import type { AddressableIdEntry } from '../shared/listing/addressable.ts';
 import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
-import { DEFAULT_CODEX_AUTO_APPROVAL_MODELS, selectCodexAutoApprovalModel } from '@floway-dev/protocols/common';
+import { DEFAULT_CLIENT_SETTINGS, selectCodexAutoApprovalModel } from '@floway-dev/protocols/common';
 import { chatgptCodexModelMetadata } from '@floway-dev/upstream-chatgpt';
 
 // Pure transformation: client catalog + addressable entries →
@@ -32,7 +32,7 @@ export const assembleCodexCatalog = (
   catalog: CodexCatalog,
   addressable: readonly AddressableIdEntry[],
   capabilities: CodexCatalogCapabilities = {},
-  autoApprovalModels: readonly string[] = DEFAULT_CODEX_AUTO_APPROVAL_MODELS,
+  autoApprovalModels: readonly string[] = DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
 ): CodexCatalog => {
   const catalogBySlug = new Map<string, CatalogModel>();
   const catalogTierById = new Map<string, CodexServiceTier>();
@@ -114,7 +114,7 @@ export const loadCodexCatalog = async (
   subject: User,
   userAgent: string | undefined,
   upstreamIds: readonly string[] | null,
-  autoApprovalModels: readonly string[] = DEFAULT_CODEX_AUTO_APPROVAL_MODELS,
+  autoApprovalModels: readonly string[] = DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
 ): Promise<CodexCatalog> => {
   const [resolution, listing] = await Promise.all([
     resolveCodexCatalog(userAgent),

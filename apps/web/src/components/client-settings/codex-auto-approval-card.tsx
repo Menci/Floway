@@ -1,64 +1,59 @@
-import { AddRegular, CheckmarkCircle16Filled, DeleteRegular, ShieldCheckmark24Regular } from '@fluentui/react-icons';
+import { DeleteRegular, Info16Regular, ShieldCheckmark24Regular } from '@fluentui/react-icons';
 import { useRef, useState } from 'react';
 
 import { findMatchedCodexApprovalRule, type CodexModelsPreviewState } from './codex-preview';
 import { formatInheritedLabel } from './overridable-controls';
 import { fluentComponents } from '../../fluent';
-import { type TFunction, useTranslation } from '../../i18n/translation';
-import { Dropdown, Input, LISTBOX_POSITIONING } from '../ui/fluent-form-controls';
+import { useTranslation } from '../../i18n/translation';
+import { Dropdown, LISTBOX_POSITIONING } from '../ui/fluent-form-controls';
+import { OutcomeMessageBar } from '../ui/outcome-message-bar';
+import { RegexInput } from '../ui/regex-input';
 import { moveItem, ReorderHandle, useReorderList } from '../ui/reorder-list';
-import { SettingsCard, SettingsExpander, SettingsExpanderItem } from '../ui/settings-card';
-import { StatusBadge } from '../ui/status-badge';
+import { SettingsCard, SettingsExpander } from '../ui/settings-card';
 import { TooltipIconButton } from '../ui/tooltip-icon-button';
 import {
+  DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
   isValidCodexAutoApprovalPattern,
   type ResolvedSettingValue,
 } from '@floway-dev/protocols/browser';
 
-const { Button, Field, Option, Text, Tooltip, makeStyles, mergeClasses } = fluentComponents;
+const { Button, Field, Option, Text, Tooltip, makeStyles } = fluentComponents;
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 
-// Matches SettingsExpanderItem's WinUI inset (16px card padding + 46px icon column)
-// and trailing chevron gutter (36px) so flush rule rows align directly under the
-// expander header text and trailing control column.
-const ICON_COLUMN_INSET = '62px';
-
 const useStyles = makeStyles({
-  ruleList: {
+  body: {
+    display: 'grid',
+    rowGap: '8px',
+  },
+  list: {
+    display: 'grid',
     listStyleType: 'none',
     margin: 0,
     padding: 0,
+    rowGap: '8px',
   },
-  ruleRow: {
-    alignItems: 'center',
-    backgroundColor: 'var(--winui-card-background-fill-secondary)',
-    borderTopStyle: 'solid',
-    borderTopWidth: '1px',
-    borderTopColor: 'var(--winui-card-stroke-default)',
-    boxSizing: 'border-box',
-    display: 'grid',
-    gridTemplateColumns: '20px minmax(0, 1fr) auto',
+  row: {
+    alignItems: 'start',
     columnGap: '8px',
-    minHeight: '52px',
-    paddingBlock: '8px',
-    paddingInlineEnd: '36px',
-    paddingInlineStart: ICON_COLUMN_INSET,
-    '@container floway-settings-row (width < 476px)': {
-      paddingInlineEnd: '16px',
-    },
-    '@container floway-settings-row (width < 286px)': {
-      paddingInlineStart: '16px',
-    },
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr) auto',
+    paddingInlineStart: '10px',
+    position: 'relative',
   },
-  ruleRowFirst: {
-    borderTopWidth: 0,
-  },
-  rank: {
-    color: 'var(--winui-text-fill-secondary)',
-    fontVariantNumeric: 'tabular-nums',
-    textAlign: 'center',
-    userSelect: 'none',
+  // WinUI 3 selection indicator pill (3px x 16px, 1.5px radius) anchored to the
+  // vertical center of the 34px RegexInput box so validation messages below do
+  // not shift the pill off the input line.
+  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ListViewItem_themeresources.xaml#L57-L60
+  winnerPill: {
+    backgroundColor: 'var(--winui-accent-fill-default)',
+    borderRadius: '1.5px',
+    height: '16px',
+    insetInlineStart: 0,
+    pointerEvents: 'none',
+    position: 'absolute',
+    top: '9px',
+    width: '3px',
   },
   ruleField: {
     minWidth: 0,
@@ -66,53 +61,43 @@ const useStyles = makeStyles({
   rowActions: {
     alignItems: 'center',
     display: 'inline-flex',
-    columnGap: '2px',
+    flexShrink: 0,
+    height: '34px',
+    justifyContent: 'flex-end',
+  },
+  rowActionsSingle: {
+    width: '24px',
+  },
+  rowActionsPair: {
+    width: '48px',
+  },
+  statusLine: {
+    alignItems: 'center',
+    columnGap: '4px',
+    display: 'flex',
+    marginTop: '2px',
+    paddingInlineStart: '6px',
+  },
+  infoButton: {
+    color: 'var(--winui-text-fill-secondary)',
     flexShrink: 0,
   },
-  matchIcon: {
-    color: 'var(--colorPaletteGreenForeground1)',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '24px',
-    height: '24px',
+  caption: {
+    color: 'var(--winui-text-fill-secondary)',
+    overflowWrap: 'anywhere',
   },
-  monoText: {
+  matchedSlug: {
+    color: 'var(--winui-text-fill-primary)',
     fontFamily: 'var(--fontFamilyMonospace)',
-  },
-  footerRow: {
-    alignItems: 'center',
-    backgroundColor: 'var(--winui-card-background-fill-secondary)',
-    borderTopStyle: 'solid',
-    borderTopWidth: '1px',
-    borderTopColor: 'var(--winui-card-stroke-default)',
-    boxSizing: 'border-box',
-    display: 'flex',
-    minHeight: '52px',
-    paddingBlock: '8px',
-    paddingInlineEnd: '36px',
-    paddingInlineStart: ICON_COLUMN_INSET,
-    '@container floway-settings-row (width < 476px)': {
-      paddingInlineEnd: '16px',
-    },
-    '@container floway-settings-row (width < 286px)': {
-      paddingInlineStart: '16px',
-    },
   },
 });
 
-export type CodexApprovalMode = 'inherit' | 'codex' | 'custom';
+export type CodexApprovalMode = 'inherit' | 'auto' | 'custom';
 
 export const codexApprovalModeFor = (value: readonly string[] | undefined): CodexApprovalMode => {
   if (value === undefined) return 'inherit';
-  if (value.length === 0) return 'codex';
+  if (value.length === 0) return 'auto';
   return 'custom';
-};
-
-export const summarizeCodexRules = (patterns: readonly string[], t: TFunction): string => {
-  if (patterns.length === 0) return t('settings.client.codexAutoApproval.codexChooses');
-  if (patterns.length === 1) return patterns[0]!;
-  return t('settings.client.codexAutoApproval.ruleCount', { count: patterns.length });
 };
 
 export interface CodexAutoApprovalCardProps {
@@ -134,24 +119,26 @@ export function CodexAutoApprovalCard({
   const { t } = useTranslation();
   const [openOnCustomSelect, setOpenOnCustomSelect] = useState(false);
   const [touched, setTouched] = useState<ReadonlySet<number>>(() => new Set());
-  const addRuleButtonRef = useRef<HTMLButtonElement>(null);
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
-  const nextRowKeyRef = useRef(1);
+  const nextRowKeyRef = useRef(2);
 
   const mode = codexApprovalModeFor(value);
   const effectiveRules = value ?? parent.value;
   const hasInvalid = value?.some(pattern => !isValidCodexAutoApprovalPattern(pattern)) ?? false;
 
   const [rowIds, setRowIds] = useState<number[]>(() => effectiveRules.map((_, index) => index + 1));
+  const [trailingKey, setTrailingKey] = useState<number>(() => effectiveRules.length + 1);
+
   const allocateRowKey = () => {
-    const base = Math.max(nextRowKeyRef.current, ...rowIds, 0) + 1;
+    const base = Math.max(nextRowKeyRef.current, trailingKey, ...rowIds, 0) + 1;
     nextRowKeyRef.current = base;
     return base;
   };
   if (rowIds.length !== effectiveRules.length) {
-    const start = Math.max(0, ...rowIds);
+    const start = Math.max(0, trailingKey, ...rowIds);
     const synced = effectiveRules.map((_, index) => rowIds[index] ?? start + index + 1);
     setRowIds(synced);
+    if (synced.includes(trailingKey)) setTrailingKey(start + effectiveRules.length + 2);
   }
 
   const reorder = useReorderList({
@@ -168,14 +155,14 @@ export function CodexAutoApprovalCard({
     ? findMatchedCodexApprovalRule(preview.slugs, effectiveRules)
     : null;
 
-  const inheritLabel = formatInheritedLabel(
-    summarizeCodexRules(parent.value, t),
-    parent.source,
-    t,
-  );
+  const parentModeLabel = parent.value.length === 0
+    ? t('settings.client.codexAutoApproval.auto')
+    : t('settings.client.codexAutoApproval.custom');
+  const inheritLabel = formatInheritedLabel(parentModeLabel, parent.source, t);
+
   const labels: Record<CodexApprovalMode, string> = {
     inherit: inheritLabel,
-    codex: t('settings.client.codexAutoApproval.codexChooses'),
+    auto: t('settings.client.codexAutoApproval.auto'),
     custom: t('settings.client.codexAutoApproval.custom'),
   };
 
@@ -186,43 +173,61 @@ export function CodexAutoApprovalCard({
       onChange(undefined);
       return;
     }
-    if (selected === 'codex') {
+    if (selected === 'auto') {
       setOpenOnCustomSelect(false);
       onChange([]);
       return;
     }
     setOpenOnCustomSelect(true);
     if (value !== undefined && value.length > 0) return;
-    const seeded = parent.value.length > 0 ? [...parent.value] : [''];
+    const seeded = value === undefined && parent.value.length > 0
+      ? [...parent.value]
+      : [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN];
     setRowIds(seeded.map(() => allocateRowKey()));
+    setTrailingKey(allocateRowKey());
     onChange(seeded);
   };
 
   const updateRule = (index: number, nextPattern: string) => {
+    // Clearing the final rule back to empty collapses it seamlessly into the
+    // trailing empty row (preserving its React key and focus) so two blank
+    // boxes never stack and the remaining custom rules stay valid.
+    if (nextPattern === '' && index === effectiveRules.length - 1 && effectiveRules.length > 1) {
+      const demotedKey = rowIds[index] ?? allocateRowKey();
+      setTrailingKey(demotedKey);
+      setRowIds(prev => prev.slice(0, -1));
+      setTouched(prev => {
+        const nextTouched = new Set(prev);
+        nextTouched.delete(index);
+        return nextTouched;
+      });
+      onChange(effectiveRules.slice(0, -1));
+      return;
+    }
     const next = [...effectiveRules];
     next[index] = nextPattern;
     onChange(next);
   };
 
-  const appendRule = () => {
-    const next = [...effectiveRules, ''];
-    setRowIds(prev => [...prev, allocateRowKey()]);
-    onChange(next);
-    const focusIndex = next.length - 1;
-    queueMicrotask(() => inputRefs.current[focusIndex]?.focus());
+  const handleTrailingChange = (nextPattern: string) => {
+    if (nextPattern === '') return;
+    // Promote the trailing row's React key into `rowIds` so the input keeps
+    // DOM identity, caret position, and IME composition while a fresh blank
+    // row appears beneath it.
+    const promotedKey = trailingKey;
+    setRowIds(prev => [...prev, promotedKey]);
+    setTrailingKey(allocateRowKey());
+    onChange([...effectiveRules, nextPattern]);
   };
 
   const removeRule = (index: number) => {
+    if (effectiveRules.length <= 1) return;
     const next = effectiveRules.filter((_, i) => i !== index);
     setRowIds(prev => prev.filter((_, i) => i !== index));
     setTouched(new Set());
     onChange(next);
-    if (next.length === 0) {
-      queueMicrotask(() => addRuleButtonRef.current?.focus());
-    } else {
-      const nextFocus = index < next.length ? index : next.length - 1;
-      queueMicrotask(() => inputRefs.current[nextFocus]?.focus());
-    }
+    const nextFocus = index < next.length ? index : next.length - 1;
+    queueMicrotask(() => inputRefs.current[nextFocus]?.focus());
   };
 
   const header = t('settings.client.codexAutoApproval.title');
@@ -242,7 +247,7 @@ export function CodexAutoApprovalCard({
       value={labels[mode]}
     >
       <Option text={labels.inherit} value="inherit">{labels.inherit}</Option>
-      <Option text={labels.codex} value="codex">{labels.codex}</Option>
+      <Option text={labels.auto} value="auto">{labels.auto}</Option>
       <Option text={labels.custom} value="custom">{labels.custom}</Option>
     </Dropdown>
   );
@@ -259,121 +264,149 @@ export function CodexAutoApprovalCard({
     );
   }
 
-  const renderPreviewBadge = () => {
-    if (preview === undefined || preview.status === 'loading') return null;
-    if (preview.status === 'error') {
-      return <StatusBadge tone="warning">{t('settings.client.codexAutoApproval.previewUnavailable')}</StatusBadge>;
+  const showTrailingRow = effectiveRules.length === 0
+    || effectiveRules[effectiveRules.length - 1]!.trim() !== '';
+  const actionsWidthClass = effectiveRules.length > 1
+    ? styles.rowActionsPair
+    : styles.rowActionsSingle;
+
+  const renderStatusText = () => {
+    if (preview?.status === 'error') {
+      return (
+        <Text className={styles.caption} role="status" size={200}>
+          {t('settings.client.codexAutoApproval.previewUnavailable')}
+        </Text>
+      );
     }
-    if (hasInvalid) {
-      return <StatusBadge tone="neutral">—</StatusBadge>;
+    if (preview?.status !== 'ready' || hasInvalid) {
+      return (
+        <Text className={styles.caption} role="status" size={200}>
+          {t('settings.client.codexAutoApproval.matched')} —
+        </Text>
+      );
     }
     if (matched === null) {
-      return <StatusBadge tone="neutral">{t('settings.client.codexAutoApproval.noMatch')}</StatusBadge>;
+      return (
+        <Text className={styles.caption} role="status" size={200}>
+          {t('settings.client.codexAutoApproval.noMatch')}
+        </Text>
+      );
     }
     return (
-      <StatusBadge tone="success">
-        <span className={styles.monoText}>{matched.slug}</span>
-      </StatusBadge>
+      <Text className={styles.caption} role="status" size={200}>
+        {t('settings.client.codexAutoApproval.matched')}{' '}
+        <span className={styles.matchedSlug}>{matched.slug}</span>
+      </Text>
     );
   };
-
-  const showPreviewRow = preview !== undefined && preview.status !== 'loading';
 
   return (
     <SettingsExpander
       action={action}
-      contentFlush
       defaultOpen={openOnCustomSelect}
       description={description}
       header={header}
       icon={<ShieldCheckmark24Regular />}
       revealOn={openOnCustomSelect || hasInvalid}
     >
-      {showPreviewRow && (
-        <SettingsExpanderItem
-          action={renderPreviewBadge()}
-          header={t('settings.client.codexAutoApproval.matched')}
-        />
-      )}
+      <div className={styles.body}>
+        {preview?.status === 'error' && (
+          <OutcomeMessageBar intent="warning">{preview.message}</OutcomeMessageBar>
+        )}
 
-      <ol
-        aria-label={t('settings.client.codexAutoApproval.rules')}
-        {...reorder.listProps(styles.ruleList)}
-      >
-        {effectiveRules.map((pattern, index) => {
-          const valid = isValidCodexAutoApprovalPattern(pattern);
-          const showError = value !== undefined && !valid && (touched.has(index) || pattern !== '');
-          const isWinner = matched?.ruleIndex === index;
-          return (
-            <li
-              {...reorder.itemProps(index, mergeClasses(styles.ruleRow, !showPreviewRow && index === 0 && styles.ruleRowFirst))}
-              key={rowIds[index] ?? index}
-            >
-              <Text className={styles.rank} size={200}>{index + 1}</Text>
-              <Field
-                className={styles.ruleField}
-                validationMessage={showError
-                  ? t(pattern.trim() === ''
-                      ? 'settings.client.codexAutoApproval.required'
-                      : 'settings.client.codexAutoApproval.invalidRegex')
-                  : undefined}
-                validationState={showError ? 'error' : 'none'}
-              >
-                <Input
-                  aria-label={t('settings.client.codexAutoApproval.rule', { number: index + 1 })}
-                  autoComplete="off"
-                  disabled={disabled}
-                  input={{
-                    className: 'font-mono',
-                    ref: node => {
-                      inputRefs.current[index] = node;
-                    },
-                  }}
-                  onBlur={() => setTouched(prev => new Set(prev).add(index))}
-                  onChange={(_, data) => updateRule(index, data.value)}
-                  placeholder="gpt-.*-luna"
-                  spellCheck={false}
-                  value={pattern}
-                />
-              </Field>
-              <div className={styles.rowActions}>
-                {isWinner && (
-                  <Tooltip content={matched.slug} relationship="label">
-                    <span className={styles.matchIcon}>
-                      <CheckmarkCircle16Filled />
-                    </span>
-                  </Tooltip>
-                )}
-                {effectiveRules.length > 1 && (
-                  <ReorderHandle
-                    {...reorder.handleProps(index)}
-                    label={t('settings.client.codexAutoApproval.reorderRule', { number: index + 1 })}
-                  />
-                )}
-                <TooltipIconButton
-                  danger
-                  disabled={disabled}
-                  icon={<DeleteRegular />}
-                  label={t('settings.client.codexAutoApproval.removeRule', { number: index + 1 })}
-                  onClick={() => removeRule(index)}
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-
-      <div className={styles.footerRow}>
-        <Button
-          disabled={disabled}
-          icon={<AddRegular />}
-          onClick={appendRule}
-          ref={addRuleButtonRef}
-          size="small"
-          type="button"
+        <ol
+          aria-label={t('settings.client.codexAutoApproval.rules')}
+          {...reorder.listProps(styles.list)}
         >
-          {t('settings.client.codexAutoApproval.addRule')}
-        </Button>
+          {[
+            ...effectiveRules.map((pattern, index) => ({
+              kind: 'rule' as const,
+              key: rowIds[index] ?? index,
+              index,
+              pattern,
+            })),
+            ...(showTrailingRow ? [{ kind: 'trailing' as const, key: trailingKey }] : []),
+          ].map(entry => {
+            if (entry.kind === 'trailing') {
+              return (
+                <li className={styles.row} key={entry.key}>
+                  <Field className={styles.ruleField}>
+                    <RegexInput
+                      aria-label={t('settings.client.codexAutoApproval.rule', { number: effectiveRules.length + 1 })}
+                      disabled={disabled}
+                      onChange={handleTrailingChange}
+                      placeholder={t('settings.client.codexAutoApproval.addRulePlaceholder')}
+                      value=""
+                    />
+                  </Field>
+                  <div aria-hidden className={`${styles.rowActions} ${actionsWidthClass}`} />
+                </li>
+              );
+            }
+            const { index, pattern } = entry;
+            const valid = isValidCodexAutoApprovalPattern(pattern);
+            const showError = value !== undefined && !valid && (touched.has(index) || pattern !== '');
+            const isWinner = matched?.ruleIndex === index;
+            return (
+              <li
+                {...reorder.itemProps(index, styles.row)}
+                key={entry.key}
+              >
+                <Field
+                  className={styles.ruleField}
+                  validationMessage={showError
+                    ? t(pattern.trim() === ''
+                        ? 'settings.client.codexAutoApproval.required'
+                        : 'settings.client.codexAutoApproval.invalidRegex')
+                    : undefined}
+                  validationState={showError ? 'error' : 'none'}
+                >
+                  <RegexInput
+                    aria-label={t('settings.client.codexAutoApproval.rule', { number: index + 1 })}
+                    disabled={disabled}
+                    inputRef={node => {
+                      inputRefs.current[index] = node;
+                    }}
+                    onBlur={() => setTouched(prev => new Set(prev).add(index))}
+                    onChange={nextPattern => updateRule(index, nextPattern)}
+                    placeholder="gpt-.*-luna"
+                    value={pattern}
+                  />
+                </Field>
+                <div className={`${styles.rowActions} ${actionsWidthClass}`}>
+                  {effectiveRules.length > 1 && (
+                    <ReorderHandle
+                      {...reorder.handleProps(index)}
+                      label={t('settings.client.codexAutoApproval.reorderRule', { number: index + 1 })}
+                    />
+                  )}
+                  <TooltipIconButton
+                    danger
+                    disabled={disabled || effectiveRules.length <= 1}
+                    icon={<DeleteRegular />}
+                    label={t('settings.client.codexAutoApproval.removeRule', { number: index + 1 })}
+                    onClick={() => removeRule(index)}
+                  />
+                </div>
+                {isWinner && <span aria-hidden className={styles.winnerPill} />}
+              </li>
+            );
+          })}
+        </ol>
+
+        <div className={styles.statusLine}>
+          <Tooltip content={t('settings.client.codexAutoApproval.rulesHint')} relationship="description">
+            <Button
+              appearance="subtle"
+              aria-label={t('settings.client.codexAutoApproval.rulesHintLabel')}
+              className={styles.infoButton}
+              icon={<Info16Regular />}
+              size="small"
+              type="button"
+            />
+          </Tooltip>
+          {renderStatusText()}
+        </div>
       </div>
     </SettingsExpander>
   );

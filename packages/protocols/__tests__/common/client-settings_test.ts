@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import {
   DEFAULT_CLIENT_SETTINGS,
-  DEFAULT_CODEX_AUTO_APPROVAL_MODELS,
+  DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
   STREAMING_HTTP_PROTOCOLS,
   isEarlyStreamResponseEnabled,
   isValidCodexAutoApprovalPattern,
@@ -30,7 +30,7 @@ describe('client settings resolution', () => {
       source: 'default',
     });
     expect(resolved.codexAutoApprovalModels).toEqual({
-      value: DEFAULT_CODEX_AUTO_APPROVAL_MODELS,
+      value: DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
       source: 'default',
     });
     expect(resolved.earlyStreamResponse.mode).toBe('all');
@@ -218,8 +218,8 @@ describe('selectCodexAutoApprovalModel', () => {
   test('matches the entire case-sensitive slug, including alternatives', () => {
     const slugs = ['approval-v2', 'vendor/approver', 'Approver', 'approver'];
     expect(selectCodexAutoApprovalModel(slugs, ['approval|approver'])).toBe('approver');
-    expect(selectCodexAutoApprovalModel(['vendor/codex-auto-review'], DEFAULT_CODEX_AUTO_APPROVAL_MODELS)).toBeNull();
-    expect(selectCodexAutoApprovalModel(['codex-auto-review'], DEFAULT_CODEX_AUTO_APPROVAL_MODELS)).toBe('codex-auto-review');
+    expect(selectCodexAutoApprovalModel(['vendor/codex-auto-review'], [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN])).toBeNull();
+    expect(selectCodexAutoApprovalModel(['codex-auto-review'], [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN])).toBe('codex-auto-review');
     expect(selectCodexAutoApprovalModel([], ['.*'])).toBeNull();
     expect(selectCodexAutoApprovalModel(slugs, [])).toBeNull();
   });

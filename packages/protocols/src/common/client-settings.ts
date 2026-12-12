@@ -21,9 +21,9 @@ export const OPENAI_RESPONSES_RETENTION_STEP_SECONDS = 86_400;
 export const OPENAI_RESPONSES_RETENTION_MIN_SECONDS = OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
 export const OPENAI_RESPONSES_RETENTION_MAX_SECONDS = 10 * 365 * OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
 
-// Codex's built-in auto-approval model slug.
+// Codex's built-in auto-approval model slug, seeded when switching from Auto to Custom.
 // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/model-provider/src/provider.rs#L99
-export const DEFAULT_CODEX_AUTO_APPROVAL_MODELS = ['codex-auto-review'] as const;
+export const DEFAULT_CODEX_AUTO_APPROVAL_PATTERN = 'codex-auto-review';
 
 export const isValidCodexAutoApprovalPattern = (pattern: string): boolean => {
   if (pattern.trim() === '') return false;
@@ -99,7 +99,7 @@ export const DEFAULT_CLIENT_SETTINGS = {
   openaiResponsesRetentionSeconds: 0,
   earlyStreamResponse: false,
   openaiResponsesPingKeepAlive: false,
-  codexAutoApprovalModels: DEFAULT_CODEX_AUTO_APPROVAL_MODELS as readonly string[],
+  codexAutoApprovalModels: [] as readonly string[],
 } as const;
 
 export interface ResolvedClientSettings {

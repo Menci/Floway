@@ -109,8 +109,8 @@ describe('Codex model-provider routes', () => {
         const old = await requestApp('/models', { headers: { authorization: `Bearer ${apiKey.key}`, 'user-agent': 'codex_cli_rs/0.144.0' } });
         expect((await old.json() as CodexModelsResponse).models.find(m => m.slug === 'audio-model')).toMatchObject({ input_modalities: ['text'] });
         expect(catalog.models.length).toBeGreaterThan(0);
-        expect(catalog.models.every(model => model.auto_review_model_override === 'codex-auto-review')).toBe(true);
-        for (const [rules, expected] of [[[], null], [['hidden-codex'], null], [['gpt-.*-luna', 'codex-auto-review'], 'gpt-5.6-luna']] as const) {
+        expect(catalog.models.every(model => model.auto_review_model_override === null)).toBe(true);
+        for (const [rules, expected] of [[['codex-auto-review'], 'codex-auto-review'], [[], null], [['hidden-codex'], null], [['gpt-.*-luna', 'codex-auto-review'], 'gpt-5.6-luna']] as const) {
           const saved = await requestApp('/api/client-settings/global', {
             method: 'PUT', headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
             body: JSON.stringify({ codexAutoApprovalModels: rules }),
@@ -209,6 +209,12 @@ describe('Codex model-provider routes', () => {
       const unrestrictedCatalog = await unrestricted.json() as CodexModelsResponse;
       expect(unrestrictedCatalog.models).toContainEqual(expect.objectContaining({ slug: 'codex-auto-review' }));
       expect(unrestrictedCatalog.models).toContainEqual(expect.objectContaining({
+        slug: 'parent-model', auto_review_model_override: null,
+      }));
+
+      await repo.clientSettings.save('global', 'global', { codexAutoApprovalModels: ['codex-auto-review'] });
+      const unrestrictedCustom = await (await requestCodexModels(apiKey.key)).json() as CodexModelsResponse;
+      expect(unrestrictedCustom.models).toContainEqual(expect.objectContaining({
         slug: 'parent-model', auto_review_model_override: 'codex-auto-review',
       }));
 
