@@ -24,10 +24,8 @@ const key = (now: number): ApiKey => ({
   serverSecret: '55'.repeat(32),
   createdAt: new Date(now).toISOString(),
   upstreamIds: null,
-  randomizeUpstreams: false,
   deletedAt: null,
   dumpRetentionSeconds: 3600,
-  openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS,
 });
 
 const responseItem = (id: string, refreshedAt: number, apiKeyId = 'key-a'): StoredOpenAIResponsesItem => ({
@@ -75,7 +73,8 @@ test('one fair driver drains bounded OpenAI Responses and dump backlogs', async 
   initFileStore(files);
   const dumps = new FileDumpStore(db, files);
   initDumpStore(dumps);
-  await repo.apiKeys.save({ ...key(now), dumpRetentionSeconds: 7200, openaiResponsesRetentionSeconds: 2 * OPENAI_RESPONSES_RETENTION_SECONDS });
+  await repo.apiKeys.save({ ...key(now), dumpRetentionSeconds: 7200 });
+  await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: 2 * OPENAI_RESPONSES_RETENTION_SECONDS });
 
   const openaiResponsesExpiredAt = now - 2 * OPENAI_RESPONSES_REFRESH_GRANULARITY_MS - 1;
   const dumpExpiredAt = now - 3600_000 - 1;
@@ -88,7 +87,8 @@ test('one fair driver drains bounded OpenAI Responses and dump backlogs', async 
     await dumps.put('key-a', dumpRecord(`01K00000000000000000${String(index).padStart(4, '0')}`, dumpExpiredAt));
   }
   await dumps.put('key-a', dumpRecord('01K00000000000000000LIVE', now));
-  await repo.apiKeys.update('key-a', { dumpRetentionSeconds: 3600, openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
+  await repo.apiKeys.update('key-a', { dumpRetentionSeconds: 3600 });
+  await repo.clientSettings.save('key', 'key-a', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
 
   await sweepExpirations(now);
 
@@ -113,16 +113,18 @@ test('a partial hot key yields the current tick to another due key', async () =>
   const repo = new SqlRepo(db);
   initRepo(repo);
   initFileStore(new MemoryFileStore());
-  await repo.apiKeys.save({ ...key(now), id: 'a-hot', key: 'raw-a-hot', serverSecret: '77'.repeat(32), openaiResponsesRetentionSeconds: 2 * OPENAI_RESPONSES_RETENTION_SECONDS });
-  await repo.apiKeys.save({ ...key(now), id: 'b-small', key: 'raw-b-small', serverSecret: '88'.repeat(32), openaiResponsesRetentionSeconds: 2 * OPENAI_RESPONSES_RETENTION_SECONDS });
+  await repo.apiKeys.save({ ...key(now), id: 'a-hot', key: 'raw-a-hot', serverSecret: '77'.repeat(32) });
+  await repo.apiKeys.save({ ...key(now), id: 'b-small', key: 'raw-b-small', serverSecret: '88'.repeat(32) });
+  await repo.clientSettings.save('key', 'a-hot', { openaiResponsesRetentionSeconds: 2 * OPENAI_RESPONSES_RETENTION_SECONDS });
+  await repo.clientSettings.save('key', 'b-small', { openaiResponsesRetentionSeconds: 2 * OPENAI_RESPONSES_RETENTION_SECONDS });
   const expiredAt = now - 2 * OPENAI_RESPONSES_REFRESH_GRANULARITY_MS - 1;
   await repo.openaiResponsesItems.insertMany(
     Array.from({ length: 450 }, (_, index) => responseItem(`msg-hot-${index}`, expiredAt, 'a-hot')),
     0,
   );
   await repo.openaiResponsesItems.insertMany([responseItem('msg-small', expiredAt, 'b-small')], 0);
-  await repo.apiKeys.update('a-hot', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
-  await repo.apiKeys.update('b-small', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
+  await repo.clientSettings.save('key', 'a-hot', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
+  await repo.clientSettings.save('key', 'b-small', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
 
   await sweepExpirations(now);
 
@@ -198,4 +200,38 @@ test('bounded cleanup backfill tracks rows whose API key was hard-deleted', asyn
   } finally {
     raw.close();
   }
+});
+
+test('global and user retention reductions schedule and drain inherited API key items', async () => {
+  const now = Date.UTC(2026, 6, 23, 12);
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  const db = await createSqliteTestDb();
+  const repo = new SqlRepo(db);
+  initRepo(repo);
+  initFileStore(new MemoryFileStore());
+  await repo.apiKeys.save({ ...key(now), id: 'key-inherit', key: 'raw-inherit', serverSecret: '66'.repeat(32) });
+  await repo.apiKeys.save({ ...key(now), id: 'key-override', key: 'raw-override', serverSecret: '99'.repeat(32) });
+
+  await repo.clientSettings.save('global', 'global', { openaiResponsesRetentionSeconds: 7 * OPENAI_RESPONSES_RETENTION_SECONDS });
+  await repo.clientSettings.save('key', 'key-override', { openaiResponsesRetentionSeconds: 7 * OPENAI_RESPONSES_RETENTION_SECONDS });
+
+  const twoDaysOld = now - 2 * OPENAI_RESPONSES_REFRESH_GRANULARITY_MS - 1;
+  await repo.openaiResponsesItems.insertMany([
+    responseItem('msg-inherit', twoDaysOld, 'key-inherit'),
+    responseItem('msg-override', twoDaysOld, 'key-override'),
+  ], 0);
+
+  // Lower global retention to 1 day: key-inherit expires immediately, while
+  // key-override keeps its explicit 7-day retention.
+  await repo.clientSettings.save('global', 'global', { openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
+  await sweepExpirations(now);
+
+  expect(await repo.openaiResponsesItems.lookupMany('key-inherit', ['msg-inherit'], 0)).toEqual([]);
+  expect(await repo.openaiResponsesItems.lookupMany('key-override', ['msg-override'], 0)).toHaveLength(1);
+
+  // Clearing the key override lets key-override inherit global 1-day retention and sweep.
+  await repo.clientSettings.save('key', 'key-override', {});
+  await sweepExpirations(now + 60_000);
+  expect(await repo.openaiResponsesItems.lookupMany('key-override', ['msg-override'], 0)).toEqual([]);
 });

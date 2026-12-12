@@ -26,6 +26,42 @@ export {
 
 export type { QuotaDisplay, SupportedLanguage, UserPreferences } from './common/preferences.ts';
 
+export {
+  ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
+  CLIENT_SETTINGS_OVERRIDE_SCOPES,
+  CLIENT_SETTINGS_SCOPES,
+  DEFAULT_CLIENT_SETTINGS,
+  EMPTY_CLIENT_SETTINGS_OVERRIDES,
+  OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+  OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
+  OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  STREAMING_HTTP_PROTOCOLS,
+  isAnthropicMessagesCacheTtl,
+  isEarlyStreamResponseEnabled,
+  isEmptyClientSettingsOverrides,
+  isOpenAIResponsesRetentionSeconds,
+  normalizeClientSettingsOverrides,
+  normalizeProtocolOverridableOverride,
+  parseClientSettingsOverrides,
+  resolveClientSettings,
+  resolveProtocolOverridable,
+  resolveScalarOverridable,
+} from './common/client-settings.ts';
+
+export type {
+  AnthropicMessagesCacheTtl,
+  ClientSettingsLayers,
+  ClientSettingsOverrideScope,
+  ClientSettingsOverrides,
+  ClientSettingsScope,
+  EarlyStreamResponseOverride,
+  ProtocolOverridableOverride,
+  ResolvedClientSettings,
+  ResolvedProtocolOverridable,
+  ResolvedSettingValue,
+  StreamingHttpProtocol,
+} from './common/client-settings.ts';
+
 export { parseAnthropicBetaHeader } from './anthropic-messages/beta-header.ts';
 
 export {

@@ -38,8 +38,8 @@ beforeAll(async () => {
   await repo.apiKeys.save({
     id: 'statistics-key', userId: 1, name: 'Statistics', key: 'statistics-secret',
     serverSecret: '01'.repeat(32), createdAt: '2026-11-01T00:00:00.000Z',
-    upstreamIds: null, randomizeUpstreams: false, deletedAt: null,
-    dumpRetentionSeconds: null, openaiResponsesRetentionSeconds: 0,
+    upstreamIds: null, deletedAt: null,
+    dumpRetentionSeconds: null,
   });
   await repo.usage.set({
     keyId: 'statistics-key', model: 'statistics-model', upstream: null,
