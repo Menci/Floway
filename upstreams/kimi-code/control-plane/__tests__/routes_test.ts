@@ -1,13 +1,13 @@
 import { expect, test, vi } from 'vitest';
 
-import { kimiCodeControlPlanePlugin } from '../src/index.ts';
+import { kimiCodeControlPlaneRegistration } from '../src/index.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { MOCKED_FETCH_EGRESS, setupAppTest } from '@floway-dev/gateway-runtime/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import type { BlueprintUpstreamRecordBase, SerializedUpstreamRecordBase } from '@floway-dev/upstream-control-plane';
-import { createVendorPluginRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
+import { createVendorControlPlaneRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
 
 const config = { region: 'china', apiKey: 'sk-kimi-obviously-fake-test-key' } as const;
 
@@ -56,7 +56,7 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
   created_at: record.createdAt,
   updated_at: record.updatedAt,
   option_overrides: record.optionOverrides,
-  option_defaults: kimiCodeControlPlanePlugin.runtime.defaultOptions,
+  option_defaults: kimiCodeControlPlaneRegistration.runtime.defaultOptions,
   disabled_public_model_ids: [...record.disabledPublicModelIds],
   proxy_fallback_list: [...record.proxyFallbackList],
   model_prefix: record.modelPrefix,
@@ -66,14 +66,14 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
 const draft = () => {
   const { hue: _hue, ...base }: BlueprintUpstreamRecordBase & { hue: number } = serializeBase(kimiRecord({ id: '', name: '' }));
   return {
-    ...kimiCodeControlPlanePlugin.serializeBlueprint(base),
+    ...kimiCodeControlPlaneRegistration.serializeBlueprint(base),
     config,
     proxy_fallback_list: MOCKED_FETCH_EGRESS,
   };
 };
 
 const fullEnvelope = (record: UpstreamRecord) =>
-  kimiCodeControlPlanePlugin.serializeFull(serializeBase(record), record, []);
+  kimiCodeControlPlaneRegistration.serializeFull(serializeBase(record), record, []);
 
 const fullUpstreamActionError = async (subject: { isAdmin: boolean }, upstreamId: string) => {
   if (upstreamId === '') {
@@ -85,7 +85,7 @@ const fullUpstreamActionError = async (subject: { isAdmin: boolean }, upstreamId
 };
 
 const createApp = () =>
-  createVendorPluginRouteTestApp(kimiCodeControlPlanePlugin, { fullUpstreamActionError });
+  createVendorControlPlaneRouteTestApp(kimiCodeControlPlaneRegistration, { fullUpstreamActionError });
 
 test('draft quota and optional profile probes use coding auth and do not persist a record', async () => {
   const { adminSession, repo } = await setupAppTest({ upstream: null });
@@ -155,7 +155,7 @@ test('saved quota and profile actions persist observations, metrics and a redact
     accountProbe: { observation: { data: { userLevelName: 'Ultra' } }, error: null },
   });
   expect(await repo.upstreamMetrics.listAll()).toHaveLength(2);
-  expect(kimiCodeControlPlanePlugin.serializeRedacted(serializeBase(saved), saved, [])).toMatchObject({
+  expect(kimiCodeControlPlaneRegistration.serializeRedacted(serializeBase(saved), saved, [])).toMatchObject({
     kind: 'kimi-code',
     config: { region: 'china', apiKeySet: true },
     state: saved.state,
@@ -234,7 +234,7 @@ test.each([
 
     const storedBeforeRotate = (await repo.upstreams.getById(record.id))!;
     const rotatedConfig = { ...config, apiKey: 'sk-kimi-fake-rotated-key' };
-    expect(kimiCodeControlPlanePlugin.stateSurvivesConfigChange!(storedBeforeRotate.config, rotatedConfig)).toBe(false);
+    expect(kimiCodeControlPlaneRegistration.stateSurvivesConfigChange!(storedBeforeRotate.config, rotatedConfig)).toBe(false);
     const rotated = await repo.upstreams.replace({
       previous: storedBeforeRotate,
       upstream: { ...storedBeforeRotate, config: rotatedConfig, state: null },
@@ -242,7 +242,7 @@ test.each([
     expect(rotated).not.toBeNull();
 
     if (restore) {
-      expect(kimiCodeControlPlanePlugin.stateSurvivesConfigChange!(rotated!.config, config)).toBe(false);
+      expect(kimiCodeControlPlaneRegistration.stateSurvivesConfigChange!(rotated!.config, config)).toBe(false);
       const restored = await repo.upstreams.replace({
         previous: rotated!,
         upstream: { ...rotated!, config, state: null },

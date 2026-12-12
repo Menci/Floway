@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { copilotControlPlanePlugin } from '../src/index.ts';
+import { copilotControlPlaneRegistration } from '../src/index.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest, seedModelsCache } from '@floway-dev/gateway-repo/testing';
 import { flushBackground, MOCKED_FETCH_EGRESS, setupAppTest } from '@floway-dev/gateway-runtime/testing';
@@ -14,7 +14,7 @@ import {
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 import type { SerializedUpstreamRecordBase, UpstreamChange } from '@floway-dev/upstream-control-plane';
-import { createVendorPluginRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
+import { createVendorControlPlaneRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
 
 const timestamp = '2026-04-29T00:00:00.000Z';
 
@@ -74,7 +74,7 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
   created_at: record.createdAt,
   updated_at: record.updatedAt,
   option_overrides: record.optionOverrides,
-  option_defaults: copilotControlPlanePlugin.runtime.defaultOptions,
+  option_defaults: copilotControlPlaneRegistration.runtime.defaultOptions,
   disabled_public_model_ids: [...record.disabledPublicModelIds],
   proxy_fallback_list: [...record.proxyFallbackList],
   model_prefix: record.modelPrefix,
@@ -82,7 +82,7 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
 });
 
 const envelopeFromRecord = (record: UpstreamRecord): Record<string, unknown> =>
-  copilotControlPlanePlugin.serializeFull(serializeBase(record), record, []) as unknown as Record<string, unknown>;
+  copilotControlPlaneRegistration.serializeFull(serializeBase(record), record, []) as unknown as Record<string, unknown>;
 
 const fullUpstreamActionError = async (subject: { isAdmin: boolean }, upstreamId: string) => {
   if (upstreamId === '') {
@@ -103,8 +103,8 @@ const copilotBlueprintEnvelope = {
   proxy_fallback_list: MOCKED_FETCH_EGRESS,
 };
 
-const createApp = (options?: Parameters<typeof createVendorPluginRouteTestApp>[1]) =>
-  createVendorPluginRouteTestApp(copilotControlPlanePlugin, {
+const createApp = (options?: Parameters<typeof createVendorControlPlaneRouteTestApp>[1]) =>
+  createVendorControlPlaneRouteTestApp(copilotControlPlaneRegistration, {
     fullUpstreamActionError,
     ...options,
   });
@@ -280,7 +280,7 @@ test('/api/upstreams/copilot/oauth/device-login/poll clears the previous identit
       });
       if (updated === null) throw new Error('Concurrent upstream modification');
       change.refreshContext.scheduler((async () => {
-        const models = await copilotControlPlanePlugin.runtime.getModels(updated, {
+        const models = await copilotControlPlaneRegistration.runtime.getModels(updated, {
           fetcher: directFetcher,
           repo: createUpstreamRuntimeRepo(repo),
         });
@@ -346,7 +346,7 @@ test('mergeConfigPatch rejects direct config edits on a copilot row', () => {
   const existing = buildCopilotRecord();
   let errorMessage = '';
   try {
-    copilotControlPlanePlugin.mergeConfigPatch!(existing, {
+    copilotControlPlaneRegistration.mergeConfigPatch!(existing, {
       githubHost: 'github.com',
       githubToken: 'ghu_hijack',
       user: { login: 'x', id: 0, avatar_url: '', name: null },
@@ -436,7 +436,7 @@ test('serializeRedacted redacts Copilot GitHub token inside config and exposes t
       copilotToken: { token: 'tok-secret', expiresAt: 4102444800, baseUrl: 'https://api.enterprise.githubcopilot.com' },
     },
   });
-  const result = copilotControlPlanePlugin.serializeRedacted(serializeBase(record), record, []);
+  const result = copilotControlPlaneRegistration.serializeRedacted(serializeBase(record), record, []);
   assertEquals(result.kind, 'copilot');
   if (result.state === null) throw new Error('Expected a Copilot response with state');
   assertEquals('githubToken' in result.config, false);

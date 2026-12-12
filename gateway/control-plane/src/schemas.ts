@@ -167,7 +167,8 @@ export const updateKeyBody = z.object({
 // Update is kind-agnostic: kind is read from the existing record, and
 // the config shape is validated by the handler against that record's kind.
 // Patches omit fields they don't change; `config` may be a partial patch object
-// that the handler merges with the existing config through the owning plugin.
+// that the handler merges with the existing config through the owning
+// registration.
 //
 // `kind` may appear in the body so the handler can return the canonical
 // "kind cannot be changed" 400 when a caller tries to switch kinds;
@@ -186,8 +187,8 @@ export const updateUpstreamBody = z.object({
   hue: upstreamHueSchema.exactOptional(),
   // Patches only carry field diffs, not per-kind shape validation — the
   // handler dispatches on the existing row's kind through its registered
-  // control-plane plugin. `z.record(z.unknown())` blocks primitives / arrays /
-  // null from reaching the handler as `config`.
+  // control-plane registration. `z.record(z.unknown())` blocks primitives /
+  // arrays / null from reaching the handler as `config`.
   config: z.record(z.string(), z.unknown()).exactOptional(),
   manual_models: z.array(upstreamModelSchema).exactOptional(),
 });

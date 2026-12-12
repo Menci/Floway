@@ -22,7 +22,7 @@ import type { Fetcher } from '@floway-dev/http';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
 import {
   cloneValue,
-  defineUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
   hasSecret,
   recordOnlyBody,
   resolveControlPlaneFetcher,
@@ -119,7 +119,7 @@ const createOllamaControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) => 
     .post('/usage', zValidator('json', ollamaUsageBody), ollamaUsage);
 };
 
-export const ollamaControlPlanePlugin = defineUpstreamControlPlanePlugin<OllamaDashboardUpstreamRecord>()({
+export const ollamaControlPlaneRegistration = defineUpstreamControlPlaneRegistration<OllamaDashboardUpstreamRecord>()({
   kind: 'ollama',
   runtime: ollamaUpstreamRegistration,
   createBodyFields: {

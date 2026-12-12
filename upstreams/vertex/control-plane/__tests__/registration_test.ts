@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { vertexControlPlanePlugin } from '../src/index.ts';
+import { vertexControlPlaneRegistration } from '../src/index.ts';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { stubUpstreamRuntimeRepo } from '@floway-dev/upstream/testing';
 import {
@@ -63,7 +63,7 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
   created_at: record.createdAt,
   updated_at: record.updatedAt,
   option_overrides: record.optionOverrides,
-  option_defaults: vertexControlPlanePlugin.runtime.defaultOptions,
+  option_defaults: vertexControlPlaneRegistration.runtime.defaultOptions,
   disabled_public_model_ids: [...record.disabledPublicModelIds],
   proxy_fallback_list: [...record.proxyFallbackList],
   model_prefix: record.modelPrefix,
@@ -75,25 +75,25 @@ const blueprintBase = (): BlueprintUpstreamRecordBase => {
   return base;
 };
 
-test('Vertex plugin validates create payloads, resolves projectId from ADC, redacts credentials, and projects manual models', async () => {
-  const schema = buildCreateUpstreamBodySchema([vertexControlPlanePlugin]);
+test('Vertex registration validates create payloads, resolves projectId from ADC, redacts credentials, and projects manual models', async () => {
+  const schema = buildCreateUpstreamBodySchema([vertexControlPlaneRegistration]);
   const parsed = schema.parse(createBody());
 
   const rawRecord = buildVertexRecord({ config: parsed.config });
-  const normalizedConfig = vertexControlPlanePlugin.normalizeConfig(rawRecord);
+  const normalizedConfig = vertexControlPlaneRegistration.normalizeConfig(rawRecord);
   expect(normalizedConfig).toEqual({ projectId: 'quota-project', location: 'global', credentials });
 
-  const validatedModels = vertexControlPlanePlugin.validateManualModels!(parsed.manual_models);
+  const validatedModels = vertexControlPlaneRegistration.validateManualModels!(parsed.manual_models);
   expect(validatedModels.map(model => model.upstreamModelId)).toEqual(['gemini-2.5-pro', 'claude-sonnet-4-5@20250929']);
 
   const stored = buildVertexRecord({ config: normalizedConfig });
-  const redacted = vertexControlPlanePlugin.serializeRedacted(serializeBase(stored), stored, validatedModels);
+  const redacted = vertexControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, validatedModels);
   expect(redacted.kind).toBe('vertex');
   expect(redacted.config).toEqual({ projectId: 'quota-project', location: 'global', credentialsSet: true });
   expect(redacted.manual_models.map(model => model.upstreamModelId)).toEqual(['gemini-2.5-pro', 'claude-sonnet-4-5@20250929']);
   expect(redacted.state).toBeNull();
 
-  const blueprint = vertexControlPlanePlugin.serializeBlueprint(blueprintBase());
+  const blueprint = vertexControlPlaneRegistration.serializeBlueprint(blueprintBase());
   expect(blueprint.kind).toBe('vertex');
   expect(blueprint.config).toEqual({ projectId: '', location: 'global', credentials: '' });
   expect(blueprint.manual_models).toEqual([]);
@@ -109,45 +109,45 @@ test('Vertex plugin validates create payloads, resolves projectId from ADC, reda
 
 test('patching Vertex config keeps stored credentials when omitted and exposes full config via serializeFull', () => {
   const stored = buildVertexRecord({
-    config: vertexControlPlanePlugin.normalizeConfig(buildVertexRecord()),
+    config: vertexControlPlaneRegistration.normalizeConfig(buildVertexRecord()),
   });
 
   // Matches the generic PATCH config merge (shallow merge existing + patch)
-  // followed by plugin `normalizeConfig`.
+  // followed by registration `normalizeConfig`.
   const merged = {
     ...(stored.config as Record<string, unknown>),
     projectId: 'quota-project',
     location: 'us-east5',
     credentialsSet: true,
   };
-  const updatedConfig = vertexControlPlanePlugin.normalizeConfig({ ...stored, config: merged });
+  const updatedConfig = vertexControlPlaneRegistration.normalizeConfig({ ...stored, config: merged });
   expect(updatedConfig).toEqual({ projectId: 'quota-project', location: 'us-east5', credentials });
 
   const updated = { ...stored, config: updatedConfig };
-  const full = vertexControlPlanePlugin.serializeFull(serializeBase(updated), updated, manualModels);
+  const full = vertexControlPlaneRegistration.serializeFull(serializeBase(updated), updated, manualModels);
   expect(full.config).toEqual({ projectId: 'quota-project', location: 'us-east5', credentials });
 });
 
 test('Vertex persisted access token state is redacted on serializeRedacted, survives location edits, and resets on credential change', () => {
-  const initialConfig = vertexControlPlanePlugin.normalizeConfig(buildVertexRecord());
+  const initialConfig = vertexControlPlaneRegistration.normalizeConfig(buildVertexRecord());
   const expiresAt = Date.now() + 3_600_000;
   const stored = buildVertexRecord({
     config: initialConfig,
     state: { accessToken: { token: 'ya29.secret-bearer', expiresAt } },
   });
 
-  const redacted = vertexControlPlanePlugin.serializeRedacted(serializeBase(stored), stored, manualModels);
+  const redacted = vertexControlPlaneRegistration.serializeRedacted(serializeBase(stored), stored, manualModels);
   expect(redacted.state).toEqual({ accessToken: { expiresAt } });
   expect(JSON.stringify(redacted)).not.toContain('ya29.secret-bearer');
 
-  const full = vertexControlPlanePlugin.serializeFull(serializeBase(stored), stored, manualModels);
+  const full = vertexControlPlaneRegistration.serializeFull(serializeBase(stored), stored, manualModels);
   expect(full.state).toEqual({ accessToken: { token: 'ya29.secret-bearer', expiresAt } });
 
-  const locationEditedConfig = vertexControlPlanePlugin.normalizeConfig({
+  const locationEditedConfig = vertexControlPlaneRegistration.normalizeConfig({
     ...stored,
     config: { projectId: 'quota-project', location: 'us-east5', credentials },
   });
-  expect(vertexControlPlanePlugin.stateSurvivesConfigChange!(initialConfig, locationEditedConfig)).toBe(true);
+  expect(vertexControlPlaneRegistration.stateSurvivesConfigChange!(initialConfig, locationEditedConfig)).toBe(true);
 
   const rotatedCredentials = JSON.stringify({
     type: 'authorized_user',
@@ -156,23 +156,23 @@ test('Vertex persisted access token state is redacted on serializeRedacted, surv
     refresh_token: 'refresh-token-rotated',
     quota_project_id: 'quota-project',
   });
-  const rotatedConfig = vertexControlPlanePlugin.normalizeConfig({
+  const rotatedConfig = vertexControlPlaneRegistration.normalizeConfig({
     ...stored,
     config: { projectId: 'quota-project', location: 'us-east5', credentials: rotatedCredentials },
   });
-  expect(vertexControlPlanePlugin.stateSurvivesConfigChange!(locationEditedConfig, rotatedConfig)).toBe(false);
+  expect(vertexControlPlaneRegistration.stateSurvivesConfigChange!(locationEditedConfig, rotatedConfig)).toBe(false);
 });
 
-test('Vertex plugin refuses configs and manual models the upstream cannot serve', () => {
+test('Vertex registration refuses configs and manual models the upstream cannot serve', () => {
   expect(() =>
-    vertexControlPlanePlugin.normalizeConfig(
+    vertexControlPlaneRegistration.normalizeConfig(
       buildVertexRecord({
         config: { projectId: 'my-project', location: 'global', credentials: '{"type":"external_account"}' },
       }),
     )).toThrow();
 
   expect(() =>
-    vertexControlPlanePlugin.validateManualModels!([
+    vertexControlPlaneRegistration.validateManualModels!([
       { kind: 'chat', upstreamModelId: 'gemini-2.5-pro', endpoints: { openaiResponses: {} } },
     ])).toThrow();
 });

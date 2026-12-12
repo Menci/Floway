@@ -82,7 +82,7 @@ describe('upstreamModelSchema rerank', () => {
   });
 });
 
-test('createUpstreamBody rejects unregistered kinds and missing required plugin config fields', () => {
+test('createUpstreamBody rejects unregistered kinds and missing required registration config fields', () => {
   const valid = {
     kind: 'custom' as const,
     name: 'Anonymous',

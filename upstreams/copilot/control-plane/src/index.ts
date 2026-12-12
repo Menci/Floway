@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createCopilotControlPlaneRoutes } from './routes.ts';
 import {
   cloneValue,
-  defineUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
   hasSecret,
   type DashboardUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
@@ -43,7 +43,7 @@ type CopilotDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   state: CopilotUpstreamState | StoredCopilotUpstreamState | null;
 };
 
-export const copilotControlPlanePlugin = defineUpstreamControlPlanePlugin<CopilotDashboardUpstreamRecord>()({
+export const copilotControlPlaneRegistration = defineUpstreamControlPlaneRegistration<CopilotDashboardUpstreamRecord>()({
   kind: 'copilot',
   runtime: copilotUpstreamRegistration,
   createBodyFields: {

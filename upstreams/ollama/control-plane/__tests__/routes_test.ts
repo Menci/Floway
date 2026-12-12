@@ -1,13 +1,13 @@
 import { test } from 'vitest';
 
-import { ollamaControlPlanePlugin } from '../src/index.ts';
+import { ollamaControlPlaneRegistration } from '../src/index.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { MOCKED_FETCH_EGRESS, setupAppTest } from '@floway-dev/gateway-runtime/testing';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import type { SerializedUpstreamRecordBase } from '@floway-dev/upstream-control-plane';
-import { createVendorPluginRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
+import { createVendorControlPlaneRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
 
 type JsonObject = Record<string, any>;
 
@@ -41,7 +41,7 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
   created_at: record.createdAt,
   updated_at: record.updatedAt,
   option_overrides: record.optionOverrides,
-  option_defaults: ollamaControlPlanePlugin.runtime.defaultOptions,
+  option_defaults: ollamaControlPlaneRegistration.runtime.defaultOptions,
   disabled_public_model_ids: [...record.disabledPublicModelIds],
   proxy_fallback_list: [...record.proxyFallbackList],
   model_prefix: record.modelPrefix,
@@ -61,8 +61,8 @@ test('manual Ollama usage refresh commits activity and current balance together'
   const { repo, adminSession } = await setupAppTest({ upstream: null });
   const record = buildOllamaRecord();
   await saveUpstreamForTest(repo.upstreams, record);
-  const app = createVendorPluginRouteTestApp(ollamaControlPlanePlugin, { fullUpstreamActionError });
-  const envelope = ollamaControlPlanePlugin.serializeFull(serializeBase(record), record, []);
+  const app = createVendorControlPlaneRouteTestApp(ollamaControlPlaneRegistration, { fullUpstreamActionError });
+  const envelope = ollamaControlPlaneRegistration.serializeFull(serializeBase(record), record, []);
 
   const paths: string[] = [];
   await withMockedFetch(request => {

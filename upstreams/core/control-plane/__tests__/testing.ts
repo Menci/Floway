@@ -4,15 +4,15 @@ import { z } from 'zod';
 
 import { hasSecret, isRecord } from '../src/helpers.ts';
 import {
-  defineUpstreamControlPlanePlugin,
-  type AnyUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
+  type AnyUpstreamControlPlaneRegistration,
   type BlueprintUpstreamRecordBase,
   type DashboardUpstreamRecordBase,
   type FullUpstreamActionErrorFn,
   type SaveUpstreamFn,
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRouteDeps,
-} from '../src/plugin.ts';
+} from '../src/registration.ts';
 import { modelEndpointsSchema, recordOnlyBody, upstreamModelSchema } from '../src/schemas.ts';
 import { getRepo } from '@floway-dev/gateway-repo';
 import {
@@ -40,14 +40,14 @@ const mockConfigSchema = z.object({
 
 const mockManualModelsSchema = z.array(upstreamModelSchema).default([]);
 
-export interface MockRedactedConfig {
+interface MockRedactedConfig {
   baseUrl: string;
   apiKeySet: boolean;
   endpoints?: Record<string, unknown>;
   modelsFetch?: { enabled?: boolean; endpoint?: string };
 }
 
-export interface MockFullConfig {
+interface MockFullConfig {
   baseUrl: string;
   apiKey: string;
   endpoints?: Record<string, unknown>;
@@ -114,7 +114,7 @@ const redactMockState = (state: unknown): Record<string, unknown> | null => {
   return { ...rest, ...(typeof state.secret === 'string' ? { secretSet: state.secret.length > 0 } : {}) };
 };
 
-export interface MockControlPlanePluginOptions<Kind extends UpstreamKind = UpstreamKind> {
+interface MockControlPlaneRegistrationOptions<Kind extends UpstreamKind = UpstreamKind> {
   readonly kind: Kind;
   readonly catalogMode?: MockUpstreamRegistrationOptions['catalogMode'];
   readonly immutableConfig?: boolean;
@@ -123,8 +123,8 @@ export interface MockControlPlanePluginOptions<Kind extends UpstreamKind = Upstr
   readonly runtime?: MockUpstreamRegistrationOptions;
 }
 
-export const createMockControlPlanePlugin = <const Kind extends UpstreamKind>(
-  options: MockControlPlanePluginOptions<Kind>,
+const createMockControlPlaneRegistration = <const Kind extends UpstreamKind>(
+  options: MockControlPlaneRegistrationOptions<Kind>,
 ) => {
   const catalogMode = options.catalogMode ?? 'hybrid';
   const supportsManual = catalogMode !== 'remote';
@@ -150,7 +150,7 @@ export const createMockControlPlanePlugin = <const Kind extends UpstreamKind>(
           })
     : undefined;
 
-  return defineUpstreamControlPlanePlugin<MockDashboardRecord<Kind>>()({
+  return defineUpstreamControlPlaneRegistration<MockDashboardRecord<Kind>>()({
     kind: options.kind,
     runtime,
     createBodyFields: {
@@ -204,25 +204,25 @@ export const createMockControlPlanePlugin = <const Kind extends UpstreamKind>(
   });
 };
 
-// Pure-mock plugin set covering hybrid, remote (immutable config + state +
+// Pure-mock registration set covering hybrid, remote (immutable config + state +
 // action route), and local-manual catalog modes with zero vendor dependencies.
-export const createMockControlPlanePlugins = () => [
-  createMockControlPlanePlugin({ kind: 'custom', catalogMode: 'hybrid' }),
-  createMockControlPlanePlugin({
+export const createMockControlPlaneRegistrations = () => [
+  createMockControlPlaneRegistration({ kind: 'custom', catalogMode: 'hybrid' }),
+  createMockControlPlaneRegistration({
     kind: 'copilot',
     catalogMode: 'remote',
     immutableConfig: true,
     supportsState: true,
     withActionRoute: true,
   }),
-  createMockControlPlanePlugin({ kind: 'azure', catalogMode: 'local-manual' }),
+  createMockControlPlaneRegistration({ kind: 'azure', catalogMode: 'local-manual' }),
 ] as const;
 
-// Mounts a single upstream control-plane plugin's action routes behind
+// Mounts a single upstream control-plane registration's action routes behind
 // control-plane auth so vendor control-plane packages can test their own HTTP
 // routes without importing `@floway-dev/gateway-control-plane`.
-export const createVendorPluginRouteTestApp = (
-  plugin: AnyUpstreamControlPlanePlugin,
+export const createVendorControlPlaneRouteTestApp = (
+  registration: AnyUpstreamControlPlaneRegistration,
   options: {
     readonly fullUpstreamActionError?: FullUpstreamActionErrorFn;
     readonly saveUpstream?: SaveUpstreamFn;
@@ -267,8 +267,8 @@ export const createVendorPluginRouteTestApp = (
       : internalErrorResponse(error, c))
     .use('/api/*', controlPlaneAuthMiddleware);
 
-  if (plugin.createRoutes) {
-    app.route(`/api/upstreams/${plugin.kind}`, plugin.createRoutes(deps));
+  if (registration.createRoutes) {
+    app.route(`/api/upstreams/${registration.kind}`, registration.createRoutes(deps));
   }
   return app;
 };

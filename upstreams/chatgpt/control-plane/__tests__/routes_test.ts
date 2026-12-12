@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { chatgptControlPlanePlugin } from '../src/index.ts';
+import { chatgptControlPlaneRegistration } from '../src/index.ts';
 import { chatgptImportExchangeBody } from '../src/routes.ts';
 import { getRepo, type StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
@@ -8,7 +8,7 @@ import { MOCKED_FETCH_EGRESS, setupAppTest } from '@floway-dev/gateway-runtime/t
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import type { BlueprintUpstreamRecordBase, SerializedUpstreamRecordBase } from '@floway-dev/upstream-control-plane';
-import { createVendorPluginRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
+import { createVendorControlPlaneRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
 
 const timestamp = '2026-04-29T00:00:00.000Z';
 
@@ -42,7 +42,7 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
   created_at: record.createdAt,
   updated_at: record.updatedAt,
   option_overrides: record.optionOverrides,
-  option_defaults: chatgptControlPlanePlugin.runtime.defaultOptions,
+  option_defaults: chatgptControlPlaneRegistration.runtime.defaultOptions,
   disabled_public_model_ids: [...record.disabledPublicModelIds],
   proxy_fallback_list: [...record.proxyFallbackList],
   model_prefix: record.modelPrefix,
@@ -52,14 +52,14 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
 const blueprintEnvelope = (overrides: Record<string, unknown> = {}): Record<string, unknown> => {
   const { hue: _hue, ...base }: BlueprintUpstreamRecordBase & { hue: number } = serializeBase(buildChatGPTRecord({ id: '', name: '' }));
   return {
-    ...chatgptControlPlanePlugin.serializeBlueprint(base),
+    ...chatgptControlPlaneRegistration.serializeBlueprint(base),
     proxy_fallback_list: MOCKED_FETCH_EGRESS,
     ...overrides,
   };
 };
 
 const envelopeFromRecord = (record: UpstreamRecord): Record<string, unknown> =>
-  chatgptControlPlanePlugin.serializeFull(serializeBase(record), record, []) as unknown as Record<string, unknown>;
+  chatgptControlPlaneRegistration.serializeFull(serializeBase(record), record, []) as unknown as Record<string, unknown>;
 
 const fullUpstreamActionError = async (subject: { isAdmin: boolean }, upstreamId: string) => {
   if (upstreamId === '') {
@@ -71,7 +71,7 @@ const fullUpstreamActionError = async (subject: { isAdmin: boolean }, upstreamId
 };
 
 const createApp = () =>
-  createVendorPluginRouteTestApp(chatgptControlPlanePlugin, { fullUpstreamActionError });
+  createVendorControlPlaneRouteTestApp(chatgptControlPlaneRegistration, { fullUpstreamActionError });
 
 const authed = (adminSession: string, body: unknown): RequestInit => ({
   method: 'POST',
@@ -139,9 +139,9 @@ const createChatGPTUpstreamViaExchange = async (
   const { patch } = (await exchange.json()) as { patch: { config: unknown; state: unknown } };
   const record = buildChatGPTRecord({
     config: patch.config,
-    state: chatgptControlPlanePlugin.validateCreateState!(patch.state),
+    state: chatgptControlPlaneRegistration.validateCreateState!(patch.state),
   });
-  const normalized = { ...record, config: chatgptControlPlanePlugin.normalizeConfig(record) };
+  const normalized = { ...record, config: chatgptControlPlaneRegistration.normalizeConfig(record) };
   await saveUpstreamForTest(getRepo().upstreams, normalized);
   return { id: normalized.id };
 };
@@ -307,7 +307,7 @@ test('serializeRedacted exposes ChatGPT capability and bearer timing without the
       }],
     },
   });
-  const result = chatgptControlPlanePlugin.serializeRedacted(serializeBase(record), record, []);
+  const result = chatgptControlPlaneRegistration.serializeRedacted(serializeBase(record), record, []);
   const configAccount = result.config.accounts[0];
   const account = result.state.accounts[0];
   assertEquals(configAccount.chatgptAccountId, null);

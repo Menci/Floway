@@ -8,11 +8,11 @@ import {
 } from '@floway-dev/upstream';
 import {
   cloneValue,
-  type AnyUpstreamControlPlanePlugin,
-  type BlueprintSerializedForPlugins,
+  type AnyUpstreamControlPlaneRegistration,
+  type BlueprintSerializedForUpstreams,
   type BlueprintUpstreamRecordBase,
-  type FullSerializedForPlugins,
-  type RedactedSerializedForPlugins,
+  type FullSerializedForUpstreams,
+  type RedactedSerializedForUpstreams,
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
@@ -50,22 +50,22 @@ const blueprintBase = (kind: UpstreamKind): BlueprintUpstreamRecordBase => ({
   model_prefix: null,
 });
 
-export const serializeUpstreamRedacted = <Plugins extends readonly AnyUpstreamControlPlanePlugin[]>(
-  registry: UpstreamControlPlaneRegistry<Plugins>,
+export const serializeUpstreamRedacted = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
+  registry: UpstreamControlPlaneRegistry<Registrations>,
   upstream: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[] = [],
-): RedactedSerializedForPlugins<Plugins> =>
+): RedactedSerializedForUpstreams<Registrations> =>
   registry.get(upstream.kind).serializeRedacted(serializeBase(upstream), upstream, manualModels);
 
-export const serializeUpstreamFull = <Plugins extends readonly AnyUpstreamControlPlanePlugin[]>(
-  registry: UpstreamControlPlaneRegistry<Plugins>,
+export const serializeUpstreamFull = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
+  registry: UpstreamControlPlaneRegistry<Registrations>,
   upstream: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[] = [],
-): FullSerializedForPlugins<Plugins> =>
+): FullSerializedForUpstreams<Registrations> =>
   registry.get(upstream.kind).serializeFull(serializeBase(upstream), upstream, manualModels);
 
-export const serializeUpstreamBlueprint = <Plugins extends readonly AnyUpstreamControlPlanePlugin[]>(
-  registry: UpstreamControlPlaneRegistry<Plugins>,
+export const serializeUpstreamBlueprint = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
+  registry: UpstreamControlPlaneRegistry<Registrations>,
   kind: UpstreamKind,
-): BlueprintSerializedForPlugins<Plugins> =>
+): BlueprintSerializedForUpstreams<Registrations> =>
   registry.get(kind).serializeBlueprint(blueprintBase(kind));

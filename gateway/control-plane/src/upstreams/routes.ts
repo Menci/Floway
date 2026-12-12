@@ -37,12 +37,12 @@ import {
 } from '@floway-dev/upstream';
 import {
   upstreamErrorMessage as errorMessage,
-  type AnyUpstreamControlPlanePlugin,
-  type BlueprintResponseForPlugins,
+  type AnyUpstreamControlPlaneRegistration,
+  type BlueprintResponseForUpstreams,
   type CreateUpstreamBodySchema,
-  type FullResponseForPlugins,
+  type FullResponseForUpstreams,
   type ListedUpstreamModel,
-  type RedactedResponseForPlugins,
+  type RedactedResponseForUpstreams,
   type SerializedUpstreamRecordBase,
   type UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
@@ -169,13 +169,13 @@ interface CreateUpstreamBodyFields {
   state?: unknown;
 }
 
-export const createUpstreamRouteHandlers = <Plugins extends readonly AnyUpstreamControlPlanePlugin[]>(
-  registry: UpstreamControlPlaneRegistry<Plugins>,
+export const createUpstreamRouteHandlers = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
+  registry: UpstreamControlPlaneRegistry<Registrations>,
 ) => {
-  type RedactedResponse = RedactedResponseForPlugins<Plugins>;
-  type FullResponse = FullResponseForPlugins<Plugins>;
+  type RedactedResponse = RedactedResponseForUpstreams<Registrations>;
+  type FullResponse = FullResponseForUpstreams<Registrations>;
   type UpstreamResponse = RedactedResponse | FullResponse;
-  type BlueprintResponse = BlueprintResponseForPlugins<Plugins>;
+  type BlueprintResponse = BlueprintResponseForUpstreams<Registrations>;
 
   const serializeForResponse = async <Response>(
     record: StoredUpstreamRecord,
@@ -185,9 +185,9 @@ export const createUpstreamRouteHandlers = <Plugins extends readonly AnyUpstream
     baseSerialize: (r: UpstreamRecord, models?: readonly UpstreamModelConfig[]) => SerializedUpstreamRecordBase,
     includeQuota = true,
   ): Promise<Response> => {
-    const plugin = registry.get(record.kind);
-    const projection = plugin.projectResponse !== undefined
-      ? await plugin.projectResponse(record, { includeQuota })
+    const registration = registry.get(record.kind);
+    const projection = registration.projectResponse !== undefined
+      ? await registration.projectResponse(record, { includeQuota })
       : {};
     const serialized = baseSerialize(record, manualModels);
     return {
@@ -236,10 +236,10 @@ export const createUpstreamRouteHandlers = <Plugins extends readonly AnyUpstream
 
   const mergeConfigPatch = (existing: UpstreamRecord, patch: unknown): ValidationResult<unknown> => {
     if (!isRecord(patch)) return { ok: false, error: 'config must be an object' };
-    const plugin = registry.get(existing.kind);
-    if (plugin.mergeConfigPatch !== undefined) {
+    const registration = registry.get(existing.kind);
+    if (registration.mergeConfigPatch !== undefined) {
       try {
-        return { ok: true, value: plugin.mergeConfigPatch(existing, patch) };
+        return { ok: true, value: registration.mergeConfigPatch(existing, patch) };
       } catch (error) {
         return { ok: false, error: errorMessage(error) };
       }
@@ -426,9 +426,9 @@ export const createUpstreamRouteHandlers = <Plugins extends readonly AnyUpstream
     });
   };
 
-  const createUpstream = async (c: CtxWithJson<CreateUpstreamBodySchema<Plugins>>) => {
+  const createUpstream = async (c: CtxWithJson<CreateUpstreamBodySchema<Registrations>>) => {
     const body = c.req.valid('json') as unknown as CreateUpstreamBodyFields;
-    const plugin = registry.get(body.kind);
+    const registration = registry.get(body.kind);
 
     const proxyFallbackList = normalizeProxyFallbackList(body.proxy_fallback_list ?? []);
     const knownProxyIds = await loadKnownProxyIds();
@@ -440,7 +440,7 @@ export const createUpstreamRouteHandlers = <Plugins extends readonly AnyUpstream
     const modelPrefix = modelPrefixResult.value;
 
     let manualModels: UpstreamModelConfig[] | undefined;
-    if (plugin.validateManualModels !== undefined) {
+    if (registration.validateManualModels !== undefined) {
       const validated = validateManualModelsForKind(body.kind, body.manual_models);
       if (!validated.ok) return c.json({ error: validated.error }, 400);
       manualModels = validated.value;
@@ -448,9 +448,9 @@ export const createUpstreamRouteHandlers = <Plugins extends readonly AnyUpstream
 
     const now = new Date().toISOString();
     let validatedState: unknown = null;
-    if (plugin.validateCreateState !== undefined) {
+    if (registration.validateCreateState !== undefined) {
       try {
-        validatedState = plugin.validateCreateState(body.state);
+        validatedState = registration.validateCreateState(body.state);
       } catch (err) {
         return c.json({ error: `Invalid state for ${body.kind}: ${errorMessage(err)}` }, 400);
       }

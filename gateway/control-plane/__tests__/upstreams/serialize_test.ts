@@ -43,7 +43,7 @@ beforeEach(() => {
   installTestUpstreamRegistrations();
 });
 
-test('serializeUpstreamRedacted redacts config and state secrets and includes manual_models only for manual-capable plugins', () => {
+test('serializeUpstreamRedacted redacts config and state secrets and includes manual_models only for manual-capable registrations', () => {
   const hybrid = upstreamRecordToJson(baseRecord, manualModels);
   assertEquals(hybrid.kind, 'custom');
   assertEquals('apiKey' in hybrid.config, false);

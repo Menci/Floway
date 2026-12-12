@@ -219,7 +219,7 @@ test('Upstream.Edit.Full returns raw configuration, accepts full patches, and li
   assertEquals(await proxies.json(), [{ id: 'proxy_a', name: 'Proxy A' }]);
 });
 
-test('plugin action routes require Full and keep create drafts admin-only', async () => {
+test('upstream action routes require Full and keep create drafts admin-only', async () => {
   const { repo, apiKey } = await setupAppTest();
   await saveUpstreamForTest(repo.upstreams, restrictedRecord());
   const call = (id: string) => requestApp('/api/upstreams/copilot/ping', {

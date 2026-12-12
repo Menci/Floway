@@ -9,7 +9,7 @@ import {
 } from '@floway-dev/upstream-azure';
 import {
   cloneValue,
-  defineUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
   hasSecret,
   statelessUpstream,
   upstreamModelSchema,
@@ -39,7 +39,7 @@ const azureManualModelsSchema = z.array(upstreamModelSchema)
     message: 'rerank models require a custom upstream',
   });
 
-export const azureControlPlanePlugin = defineUpstreamControlPlanePlugin<AzureDashboardUpstreamRecord>()({
+export const azureControlPlaneRegistration = defineUpstreamControlPlaneRegistration<AzureDashboardUpstreamRecord>()({
   kind: 'azure',
   runtime: azureUpstreamRegistration,
   createBodyFields: {

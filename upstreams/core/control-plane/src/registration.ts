@@ -79,7 +79,7 @@ export interface ListedUpstreamModel extends UpstreamModelConfig {
   endpoints: ModelEndpoints;
 }
 
-export interface UpstreamControlPlanePlugin<
+interface UpstreamControlPlaneRegistration<
   Kind extends UpstreamKind = UpstreamKind,
   CreateFields extends z.ZodRawShape = z.ZodRawShape,
   Redacted extends SerializedUpstreamRecordBase & { kind: Kind } = SerializedUpstreamRecordBase & { kind: Kind },
@@ -121,7 +121,7 @@ export interface UpstreamControlPlanePlugin<
   readonly __dashboardRecordType?: DashboardRecord;
 }
 
-export type AnyUpstreamControlPlanePlugin = UpstreamControlPlanePlugin<
+export type AnyUpstreamControlPlaneRegistration = UpstreamControlPlaneRegistration<
   any,
   any,
   any,
@@ -132,7 +132,7 @@ export type AnyUpstreamControlPlanePlugin = UpstreamControlPlanePlugin<
   any
 >;
 
-export const defineUpstreamControlPlanePlugin = <
+export const defineUpstreamControlPlaneRegistration = <
   DashboardRecord extends DashboardUpstreamRecordBase & { kind: UpstreamKind },
 >() => <
   const CreateFields extends z.ZodRawShape,
@@ -142,8 +142,8 @@ export const defineUpstreamControlPlanePlugin = <
   ResponseProjection extends Record<string, unknown> = Record<never, never>,
   RoutesSchema extends Schema = BlankSchema,
 >(
-  plugin: Omit<
-    UpstreamControlPlanePlugin<
+  registration: Omit<
+    UpstreamControlPlaneRegistration<
       DashboardRecord['kind'],
       CreateFields,
       Redacted,
@@ -155,7 +155,7 @@ export const defineUpstreamControlPlanePlugin = <
     >,
     '__dashboardRecordType'
   >,
-): UpstreamControlPlanePlugin<
+): UpstreamControlPlaneRegistration<
   DashboardRecord['kind'],
   CreateFields,
   Redacted,
@@ -164,9 +164,9 @@ export const defineUpstreamControlPlanePlugin = <
   ResponseProjection,
   DashboardRecord,
   RoutesSchema
-> => plugin;
+> => registration;
 
-export type PluginCreateInput<P> = P extends UpstreamControlPlanePlugin<
+type ControlPlaneCreateInput<R> = R extends UpstreamControlPlaneRegistration<
   infer Kind,
   infer CreateFields,
   any,
@@ -179,7 +179,7 @@ export type PluginCreateInput<P> = P extends UpstreamControlPlanePlugin<
   ? z.input<z.ZodObject<typeof upstreamBaseFields & { kind: z.ZodLiteral<Kind> } & CreateFields>>
   : never;
 
-export type PluginCreateOutput<P> = P extends UpstreamControlPlanePlugin<
+type ControlPlaneCreateOutput<R> = R extends UpstreamControlPlaneRegistration<
   infer Kind,
   infer CreateFields,
   any,
@@ -192,55 +192,55 @@ export type PluginCreateOutput<P> = P extends UpstreamControlPlanePlugin<
   ? z.output<z.ZodObject<typeof upstreamBaseFields & { kind: z.ZodLiteral<Kind> } & CreateFields>>
   : never;
 
-export type CreateUpstreamBodySchema<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  z.ZodType<PluginCreateOutput<Plugins[number]>, PluginCreateInput<Plugins[number]>>;
+export type CreateUpstreamBodySchema<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  z.ZodType<ControlPlaneCreateOutput<Registrations[number]>, ControlPlaneCreateInput<Registrations[number]>>;
 
-export type RedactedSerializedForPlugins<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  Plugins[number] extends infer P
-    ? P extends UpstreamControlPlanePlugin<any, any, infer Redacted, any, any, any, any, any>
+export type RedactedSerializedForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  Registrations[number] extends infer R
+    ? R extends UpstreamControlPlaneRegistration<any, any, infer Redacted, any, any, any, any, any>
       ? Redacted
       : never
     : never;
 
-export type FullSerializedForPlugins<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  Plugins[number] extends infer P
-    ? P extends UpstreamControlPlanePlugin<any, any, any, infer Full, any, any, any, any>
+export type FullSerializedForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  Registrations[number] extends infer R
+    ? R extends UpstreamControlPlaneRegistration<any, any, any, infer Full, any, any, any, any>
       ? Full
       : never
     : never;
 
-export type BlueprintSerializedForPlugins<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  Plugins[number] extends infer P
-    ? P extends UpstreamControlPlanePlugin<any, any, any, any, infer Blueprint, any, any, any>
+export type BlueprintSerializedForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  Registrations[number] extends infer R
+    ? R extends UpstreamControlPlaneRegistration<any, any, any, any, infer Blueprint, any, any, any>
       ? Blueprint
       : never
     : never;
 
-export type RedactedResponseForPlugins<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  Plugins[number] extends infer P
-    ? P extends UpstreamControlPlanePlugin<any, any, infer Redacted, any, any, infer Projection, any, any>
+export type RedactedResponseForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  Registrations[number] extends infer R
+    ? R extends UpstreamControlPlaneRegistration<any, any, infer Redacted, any, any, infer Projection, any, any>
       ? Redacted & { modelsCache: ModelsCacheStatus } & Projection
       : never
     : never;
 
-export type FullResponseForPlugins<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  Plugins[number] extends infer P
-    ? P extends UpstreamControlPlanePlugin<any, any, any, infer Full, any, infer Projection, any, any>
+export type FullResponseForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  Registrations[number] extends infer R
+    ? R extends UpstreamControlPlaneRegistration<any, any, any, infer Full, any, infer Projection, any, any>
       ? Full & { modelsCache: ModelsCacheStatus } & Projection
       : never
     : never;
 
-export type BlueprintResponseForPlugins<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  BlueprintSerializedForPlugins<Plugins> & { modelsCache: ModelsCacheStatus };
+export type BlueprintResponseForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  BlueprintSerializedForUpstreams<Registrations> & { modelsCache: ModelsCacheStatus };
 
-export type DashboardUpstreamRecordForPlugins<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  Plugins[number] extends infer P
-    ? P extends UpstreamControlPlanePlugin<any, any, any, any, any, any, infer DashboardRecord, any>
+export type DashboardUpstreamRecordForUpstreams<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  Registrations[number] extends infer R
+    ? R extends UpstreamControlPlaneRegistration<any, any, any, any, any, any, infer DashboardRecord, any>
       ? DashboardRecord
       : never
     : never;
 
-type PluginMountedRouteSchema<P> = P extends UpstreamControlPlanePlugin<
+type UpstreamMountedRouteSchema<R> = R extends UpstreamControlPlaneRegistration<
   infer Kind,
   any,
   any,
@@ -255,48 +255,48 @@ type PluginMountedRouteSchema<P> = P extends UpstreamControlPlanePlugin<
     : MergeSchemaPath<RoutesSchema, `/${Kind}`>
   : never;
 
-export type MergePluginRoutesSchema<Plugins extends readonly AnyUpstreamControlPlanePlugin[]> =
-  [PluginMountedRouteSchema<Plugins[number]>] extends [never]
+export type MergeUpstreamControlPlaneRoutesSchema<Registrations extends readonly AnyUpstreamControlPlaneRegistration[]> =
+  [UpstreamMountedRouteSchema<Registrations[number]>] extends [never]
     ? BlankSchema
-    : PluginMountedRouteSchema<Plugins[number]>;
+    : UpstreamMountedRouteSchema<Registrations[number]>;
 
 export interface UpstreamControlPlaneRegistry<
-  Plugins extends readonly AnyUpstreamControlPlanePlugin[] = readonly AnyUpstreamControlPlanePlugin[],
+  Registrations extends readonly AnyUpstreamControlPlaneRegistration[] = readonly AnyUpstreamControlPlaneRegistration[],
 > {
-  readonly plugins: Plugins;
-  get(kind: UpstreamKind): AnyUpstreamControlPlanePlugin;
+  readonly registrations: Registrations;
+  get(kind: UpstreamKind): AnyUpstreamControlPlaneRegistration;
   has(kind: string): kind is UpstreamKind;
-  list(): readonly AnyUpstreamControlPlanePlugin[];
+  list(): readonly AnyUpstreamControlPlaneRegistration[];
   kinds(): readonly UpstreamKind[];
 }
 
 export const createUpstreamControlPlaneRegistry = <
-  const Plugins extends readonly AnyUpstreamControlPlanePlugin[],
+  const Registrations extends readonly AnyUpstreamControlPlaneRegistration[],
 >(
-  plugins: Plugins,
-): UpstreamControlPlaneRegistry<Plugins> => {
-  const byKind = new Map<UpstreamKind, AnyUpstreamControlPlanePlugin>();
-  for (const plugin of plugins) {
-    if (byKind.has(plugin.kind)) {
-      throw new Error(`Upstream control-plane plugin "${plugin.kind}" is already registered`);
+  registrations: Registrations,
+): UpstreamControlPlaneRegistry<Registrations> => {
+  const byKind = new Map<UpstreamKind, AnyUpstreamControlPlaneRegistration>();
+  for (const registration of registrations) {
+    if (byKind.has(registration.kind)) {
+      throw new Error(`Upstream control-plane registration "${registration.kind}" is already registered`);
     }
-    byKind.set(plugin.kind, plugin);
+    byKind.set(registration.kind, registration);
   }
   const orderedKinds = [...byKind.keys()];
   return {
-    plugins,
+    registrations,
     get(kind) {
-      const plugin = byKind.get(kind);
-      if (plugin === undefined) {
-        throw new Error(`Upstream control-plane plugin "${kind}" is not registered`);
+      const registration = byKind.get(kind);
+      if (registration === undefined) {
+        throw new Error(`Upstream control-plane registration "${kind}" is not registered`);
       }
-      return plugin;
+      return registration;
     },
     has(kind): kind is UpstreamKind {
       return byKind.has(kind as UpstreamKind);
     },
     list() {
-      return plugins;
+      return registrations;
     },
     kinds() {
       return orderedKinds;
@@ -305,20 +305,20 @@ export const createUpstreamControlPlaneRegistry = <
 };
 
 export const buildCreateUpstreamBodySchema = <
-  const Plugins extends readonly AnyUpstreamControlPlanePlugin[],
+  const Registrations extends readonly AnyUpstreamControlPlaneRegistration[],
 >(
-  plugins: Plugins,
-): CreateUpstreamBodySchema<Plugins> => {
-  const branches = plugins.map(plugin => z.object({
-    kind: z.literal(plugin.kind),
+  registrations: Registrations,
+): CreateUpstreamBodySchema<Registrations> => {
+  const branches = registrations.map(registration => z.object({
+    kind: z.literal(registration.kind),
     ...upstreamBaseFields,
-    ...plugin.createBodyFields,
+    ...registration.createBodyFields,
   }));
   if (branches.length === 0) {
-    throw new Error('At least one upstream control-plane plugin is required');
+    throw new Error('At least one upstream control-plane registration is required');
   }
   return z.discriminatedUnion(
     'kind',
     branches as [z.ZodObject<any>, ...z.ZodObject<any>[]],
-  ) as unknown as CreateUpstreamBodySchema<Plugins>;
+  ) as unknown as CreateUpstreamBodySchema<Registrations>;
 };

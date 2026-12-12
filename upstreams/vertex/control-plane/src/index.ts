@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
 import {
   cloneValue,
-  defineUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
   hasSecret,
   upstreamModelSchema,
   type DashboardUpstreamRecordBase,
@@ -46,7 +46,7 @@ const vertexConfigSchema = z.object({
 const vertexManualModelsSchema = z.array(upstreamModelSchema)
   .min(1, 'manual_models must be a non-empty array');
 
-export const vertexControlPlanePlugin = defineUpstreamControlPlanePlugin<VertexDashboardUpstreamRecord>()({
+export const vertexControlPlaneRegistration = defineUpstreamControlPlaneRegistration<VertexDashboardUpstreamRecord>()({
   kind: 'vertex',
   runtime: vertexUpstreamRegistration,
   createBodyFields: {

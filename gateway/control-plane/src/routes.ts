@@ -27,8 +27,8 @@ import { type AuthedContext, type AuthVars, controlPlaneAuthMiddleware, getRunti
 import {
   buildCreateUpstreamBodySchema,
   createUpstreamControlPlaneRegistry,
-  type AnyUpstreamControlPlanePlugin,
-  type MergePluginRoutesSchema,
+  type AnyUpstreamControlPlaneRegistration,
+  type MergeUpstreamControlPlaneRoutesSchema,
 } from '@floway-dev/upstream-control-plane';
 
 const adminOnlyMiddleware = async (c: AuthedContext, next: Next) => {
@@ -39,15 +39,15 @@ const adminOnlyMiddleware = async (c: AuthedContext, next: Next) => {
 };
 
 // Builds the control-plane route tree for an arbitrary tuple of upstream
-// control-plane plugins. Chained route registration flows every core path and
-// every plugin's `/api/upstreams/<kind>/*` sub-app schema into the returned
-// Hono type so RPC clients retain full path/method/payload inference without
-// enumerating vendors inside `@floway-dev/gateway-control-plane`.
-export const createControlPlaneRoutes = <const Plugins extends readonly AnyUpstreamControlPlanePlugin[]>(
-  plugins: Plugins,
+// control-plane registrations. Chained route registration flows every core path
+// and every registration's `/api/upstreams/<kind>/*` sub-app schema into the
+// returned Hono type so RPC clients retain full path/method/payload inference
+// without enumerating vendors inside `@floway-dev/gateway-control-plane`.
+export const createControlPlaneRoutes = <const Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
+  registrations: Registrations,
 ) => {
-  const registry = createUpstreamControlPlaneRegistry(plugins);
-  const createUpstreamBody = buildCreateUpstreamBodySchema(plugins);
+  const registry = createUpstreamControlPlaneRegistry(registrations);
+  const createUpstreamBody = buildCreateUpstreamBodySchema(registrations);
   const {
     listUpstreams,
     reorderUpstreams,
@@ -60,15 +60,15 @@ export const createControlPlaneRoutes = <const Plugins extends readonly AnyUpstr
   } = createUpstreamRouteHandlers(registry);
   const { exportData, importData } = createDataTransferRoutes(registry);
 
-  const pluginRoutes = new Hono<{ Variables: AuthVars }>();
-  for (const plugin of plugins) {
-    if (plugin.createRoutes !== undefined) {
-      pluginRoutes.route(`/${plugin.kind}`, plugin.createRoutes({ saveUpstream, fullUpstreamActionError }));
+  const upstreamActionRoutes = new Hono<{ Variables: AuthVars }>();
+  for (const registration of registrations) {
+    if (registration.createRoutes !== undefined) {
+      upstreamActionRoutes.route(`/${registration.kind}`, registration.createRoutes({ saveUpstream, fullUpstreamActionError }));
     }
   }
-  const typedPluginRoutes = pluginRoutes as Hono<
+  const typedUpstreamActionRoutes = upstreamActionRoutes as Hono<
     { Variables: AuthVars },
-    MergePluginRoutesSchema<Plugins>,
+    MergeUpstreamControlPlaneRoutesSchema<Registrations>,
     '/'
   >;
 
@@ -102,7 +102,7 @@ export const createControlPlaneRoutes = <const Plugins extends readonly AnyUpstr
     .post('/api/upstreams/reorder', zValidator('json', reorderUpstreamsBody), reorderUpstreams)
     // Mount literal per-upstream action sub-apps ahead of `/:id` so static
     // vendor paths always win over parameterized routes.
-    .route('/api/upstreams', typedPluginRoutes)
+    .route('/api/upstreams', typedUpstreamActionRoutes)
     .get('/api/upstreams/:id', getUpstream)
     .patch('/api/upstreams/:id', zValidator('json', updateUpstreamBody), updateUpstream)
     .post('/api/upstreams/:id/list-models', fetchSavedModels)

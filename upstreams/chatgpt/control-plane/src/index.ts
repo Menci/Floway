@@ -18,7 +18,7 @@ import {
 } from '@floway-dev/upstream-chatgpt';
 import {
   cloneValue,
-  defineUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
   hasSecret,
   type DashboardUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
@@ -65,7 +65,7 @@ type ChatGPTDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   chatgpt_quota?: ChatGPTQuotaSnapshotMap | null;
 };
 
-export const chatgptControlPlanePlugin = defineUpstreamControlPlanePlugin<ChatGPTDashboardUpstreamRecord>()({
+export const chatgptControlPlaneRegistration = defineUpstreamControlPlaneRegistration<ChatGPTDashboardUpstreamRecord>()({
   kind: 'chatgpt',
   runtime: chatgptUpstreamRegistration,
   createBodyFields: {

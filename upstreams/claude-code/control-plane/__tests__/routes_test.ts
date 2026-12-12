@@ -1,13 +1,13 @@
 import { test } from 'vitest';
 
-import { claudeCodeControlPlanePlugin } from '../src/index.ts';
+import { claudeCodeControlPlaneRegistration } from '../src/index.ts';
 import { getRepo, type StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { MOCKED_FETCH_EGRESS, setupAppTest } from '@floway-dev/gateway-runtime/testing';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import type { BlueprintUpstreamRecordBase, SerializedUpstreamRecordBase } from '@floway-dev/upstream-control-plane';
-import { createVendorPluginRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
+import { createVendorControlPlaneRouteTestApp } from '@floway-dev/upstream-control-plane/testing';
 
 const timestamp = '2026-04-29T00:00:00.000Z';
 
@@ -39,7 +39,7 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
   created_at: record.createdAt,
   updated_at: record.updatedAt,
   option_overrides: record.optionOverrides,
-  option_defaults: claudeCodeControlPlanePlugin.runtime.defaultOptions,
+  option_defaults: claudeCodeControlPlaneRegistration.runtime.defaultOptions,
   disabled_public_model_ids: [...record.disabledPublicModelIds],
   proxy_fallback_list: [...record.proxyFallbackList],
   model_prefix: record.modelPrefix,
@@ -49,13 +49,13 @@ const serializeBase = (record: UpstreamRecord): SerializedUpstreamRecordBase => 
 const blueprintEnvelope = (): Record<string, unknown> => {
   const { hue: _hue, ...base }: BlueprintUpstreamRecordBase & { hue: number } = serializeBase(buildClaudeCodeRecord({ id: '', name: '' }));
   return {
-    ...claudeCodeControlPlanePlugin.serializeBlueprint(base),
+    ...claudeCodeControlPlaneRegistration.serializeBlueprint(base),
     proxy_fallback_list: MOCKED_FETCH_EGRESS,
   };
 };
 
 const envelopeFromRecord = (record: UpstreamRecord): Record<string, unknown> =>
-  claudeCodeControlPlanePlugin.serializeFull(serializeBase(record), record, []) as unknown as Record<string, unknown>;
+  claudeCodeControlPlaneRegistration.serializeFull(serializeBase(record), record, []) as unknown as Record<string, unknown>;
 
 const fullUpstreamActionError = async (subject: { isAdmin: boolean }, upstreamId: string) => {
   if (upstreamId === '') {
@@ -67,7 +67,7 @@ const fullUpstreamActionError = async (subject: { isAdmin: boolean }, upstreamId
 };
 
 const createApp = () =>
-  createVendorPluginRouteTestApp(claudeCodeControlPlanePlugin, { fullUpstreamActionError });
+  createVendorControlPlaneRouteTestApp(claudeCodeControlPlaneRegistration, { fullUpstreamActionError });
 
 const authed = (adminSession: string, body: unknown): RequestInit => ({
   method: 'POST',
@@ -117,9 +117,9 @@ const createClaudeCodeUpstreamViaExchange = async (
   const { patch } = (await exchange.json()) as { patch: { config: unknown; state: unknown } };
   const record = buildClaudeCodeRecord({
     config: patch.config,
-    state: claudeCodeControlPlanePlugin.validateCreateState!(patch.state),
+    state: claudeCodeControlPlaneRegistration.validateCreateState!(patch.state),
   });
-  const normalized = { ...record, config: claudeCodeControlPlanePlugin.normalizeConfig(record) };
+  const normalized = { ...record, config: claudeCodeControlPlaneRegistration.normalizeConfig(record) };
   await saveUpstreamForTest(getRepo().upstreams, normalized);
   return { id: normalized.id };
 };

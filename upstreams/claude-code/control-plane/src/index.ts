@@ -17,7 +17,7 @@ import {
 } from '@floway-dev/upstream-claude-code';
 import {
   cloneValue,
-  defineUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
   hasSecret,
   type DashboardUpstreamRecordBase,
 } from '@floway-dev/upstream-control-plane';
@@ -56,7 +56,7 @@ type ClaudeCodeDashboardUpstreamRecord = DashboardUpstreamRecordBase & {
   state: ClaudeCodeUpstreamState;
 };
 
-export const claudeCodeControlPlanePlugin = defineUpstreamControlPlanePlugin<ClaudeCodeDashboardUpstreamRecord>()({
+export const claudeCodeControlPlaneRegistration = defineUpstreamControlPlaneRegistration<ClaudeCodeDashboardUpstreamRecord>()({
   kind: 'claude-code',
   runtime: claudeCodeUpstreamRegistration,
   createBodyFields: {

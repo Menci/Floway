@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
 import {
   cloneValue,
-  defineUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
   hasSecret,
   isRecord,
   modelEndpointsSchema,
@@ -61,7 +61,7 @@ const customConfigSchema = z.object({
 
 const customManualModelsSchema = z.array(upstreamModelSchema);
 
-export const customControlPlanePlugin = defineUpstreamControlPlanePlugin<CustomDashboardUpstreamRecord>()({
+export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistration<CustomDashboardUpstreamRecord>()({
   kind: 'custom',
   runtime: customUpstreamRegistration,
   createBodyFields: {

@@ -12,7 +12,7 @@ import {
 import type { Fetcher } from '@floway-dev/http';
 import {
   cloneValue,
-  defineUpstreamControlPlanePlugin,
+  defineUpstreamControlPlaneRegistration,
   hasSecret,
   recordOnlyBody,
   resolveControlPlaneFetcher,
@@ -81,7 +81,7 @@ const createKimiCodeControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) =
     .post('/usage', zValidator('json', kimiCodeUsageBody), kimiCodeUsage);
 };
 
-export const kimiCodeControlPlanePlugin = defineUpstreamControlPlanePlugin<KimiCodeDashboardUpstreamRecord>()({
+export const kimiCodeControlPlaneRegistration = defineUpstreamControlPlaneRegistration<KimiCodeDashboardUpstreamRecord>()({
   kind: 'kimi-code',
   runtime: kimiCodeUpstreamRegistration,
   createBodyFields: {

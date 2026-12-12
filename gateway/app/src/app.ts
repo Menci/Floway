@@ -1,13 +1,14 @@
-import { BUILTIN_UPSTREAM_PLUGINS } from './upstreams/index.ts';
+import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
 import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
 import { mountDataPlane } from '@floway-dev/gateway-data-plane';
 import { controlPlaneAuthMiddleware } from '@floway-dev/gateway-runtime';
 
 // Builds the control-plane Hono instance bound to the built-in upstream
-// plugins so its inferred return type exposes every generic and vendor route
-// to Hono RPC clients without pulling the data plane into frontend type checks.
+// registrations so its inferred return type exposes every generic and vendor
+// route to Hono RPC clients without pulling the data plane into frontend type
+// checks.
 const createBuiltinControlPlaneApp = () =>
-  createControlPlaneApp(BUILTIN_UPSTREAM_PLUGINS);
+  createControlPlaneApp(BUILTIN_UPSTREAM_REGISTRATIONS);
 
 export type ControlPlaneAppType = ReturnType<typeof createBuiltinControlPlaneApp>;
 

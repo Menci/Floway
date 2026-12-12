@@ -134,7 +134,7 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
     throw new Error("legacy 'flag_overrides' field is no longer supported; re-export with current code");
   }
   const kind = parseValue(upstreamKindSchema, wire.kind);
-  const plugin = registry.get(kind);
+  const registration = registry.get(kind);
   const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
   const sortOrder = Math.floor(parseValue(finiteSortOrderSchema, wire.sort_order));
   const id = parseValue(nonEmptyStringSchema('id'), wire.id);
@@ -142,8 +142,8 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
     throw new Error('id must use a raw upstream id, not a legacy provider-prefixed identity');
   }
 
-  const manualModels = plugin.validateManualModels !== undefined
-    ? plugin.validateManualModels(wire.manual_models)
+  const manualModels = registration.validateManualModels !== undefined
+    ? registration.validateManualModels(wire.manual_models)
     : undefined;
 
   const record: UpstreamRecord = {
@@ -161,9 +161,9 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
     modelPrefix: parseValue(parsedBy(normalizeModelPrefix).optional().default(null), wire.model_prefix),
     hue: parseValue(parsedBy(normalizeUpstreamHue), wire.hue),
     config: wire.config,
-    state: plugin.normalizeImportState !== undefined ? plugin.normalizeImportState(wire.state) : null,
+    state: registration.normalizeImportState !== undefined ? registration.normalizeImportState(wire.state) : null,
   };
-  const normalizeConfig = plugin.normalizeImportConfig ?? plugin.normalizeConfig;
+  const normalizeConfig = registration.normalizeImportConfig ?? registration.normalizeConfig;
   return {
     record: { ...record, config: normalizeConfig(record) },
     ...(manualModels !== undefined ? { manualModels } : {}),

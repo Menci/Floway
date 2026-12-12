@@ -12,17 +12,17 @@ import {
   buildCreateUpstreamBodySchema,
   createUpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
-import { createMockControlPlanePlugins } from '@floway-dev/upstream-control-plane/testing';
+import { createMockControlPlaneRegistrations } from '@floway-dev/upstream-control-plane/testing';
 
 export * from '@floway-dev/gateway-runtime/testing';
 
-export const TEST_UPSTREAM_PLUGINS = createMockControlPlanePlugins();
+const TEST_UPSTREAM_REGISTRATIONS = createMockControlPlaneRegistrations();
 
-export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_PLUGINS);
-export const createUpstreamBody = buildCreateUpstreamBodySchema(TEST_UPSTREAM_PLUGINS);
+export const testUpstreamRegistry = createUpstreamControlPlaneRegistry(TEST_UPSTREAM_REGISTRATIONS);
+export const createUpstreamBody = buildCreateUpstreamBodySchema(TEST_UPSTREAM_REGISTRATIONS);
 
 export const installTestUpstreamRegistrations = () =>
-  installMockUpstreamRegistrations(TEST_UPSTREAM_PLUGINS.map(plugin => plugin.runtime));
+  installMockUpstreamRegistrations(TEST_UPSTREAM_REGISTRATIONS.map(registration => registration.runtime));
 
 export const upstreamRecordToJson = (
   upstream: UpstreamRecord,
@@ -38,10 +38,10 @@ export const blueprintUpstreamRecord = (kind: UpstreamKind) =>
   serializeUpstreamBlueprint(testUpstreamRegistry, kind);
 
 const harness = createAppTestHarness({
-  app: createControlPlaneApp(TEST_UPSTREAM_PLUGINS),
+  app: createControlPlaneApp(TEST_UPSTREAM_REGISTRATIONS),
   installDefaultMocks: false,
   onReset: installTestUpstreamRegistrations,
   refreshUpstreamModels: refreshModels,
 });
 
-export const { app, requestApp, requestAppWithWarmModels, setupAppTest, warmModelsForTest } = harness;
+export const { requestApp, requestAppWithWarmModels, setupAppTest } = harness;

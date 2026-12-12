@@ -27,8 +27,8 @@ import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
 import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 import type {
-  AnyUpstreamControlPlanePlugin,
-  FullSerializedForPlugins,
+  AnyUpstreamControlPlaneRegistration,
+  FullSerializedForUpstreams,
   UpstreamControlPlaneRegistry,
 } from '@floway-dev/upstream-control-plane';
 
@@ -116,8 +116,8 @@ const normalizeUpstreamOrder = (upstreams: readonly ImportedUpstream[]): Importe
   .toSorted((left, right) => left.record.sortOrder - right.record.sortOrder || left.record.createdAt.localeCompare(right.record.createdAt) || left.record.id.localeCompare(right.record.id))
   .map((entry, sortOrder) => ({ ...entry, record: { ...entry.record, sortOrder } }));
 
-export const createDataTransferRoutes = <Plugins extends readonly AnyUpstreamControlPlanePlugin[]>(
-  registry: UpstreamControlPlaneRegistry<Plugins>,
+export const createDataTransferRoutes = <Registrations extends readonly AnyUpstreamControlPlaneRegistration[]>(
+  registry: UpstreamControlPlaneRegistry<Registrations>,
 ) => {
   const exportData = async (c: CtxWithQuery<typeof exportQuery>) => {
     const repo = getRepo();
@@ -144,7 +144,7 @@ export const createDataTransferRoutes = <Plugins extends readonly AnyUpstreamCon
       upstreams.filter(u => registry.get(u.kind).validateManualModels !== undefined).map(u => u.id),
     );
 
-    const payload: ExportPayload<FullSerializedForPlugins<Plugins>> = {
+    const payload: ExportPayload<FullSerializedForUpstreams<Registrations>> = {
       version: EXPORT_VERSION,
       exportedAt: new Date().toISOString(),
       data: {
