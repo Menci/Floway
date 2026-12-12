@@ -11,7 +11,10 @@ export const CUSTOM_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-compact-shim': true,
   'openai-responses-compact-decrypt': false,
   'openai-responses-collaboration-shim': true,
-  'openai-responses-custom-tool-shim': false,
+  // Most OpenAI-compatible custom upstreams reject `type: "custom"` tools on
+  // Chat Completions and Responses; operators targeting official OpenAI can
+  // toggle this off alongside the other compatibility shims.
+  'custom-tool-shim': true,
   'openai-responses-agent-message-shim': false,
   'openai-responses-standalone-tool-output-shim': false,
   'serialize-stream-items': false,

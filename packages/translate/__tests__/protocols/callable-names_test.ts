@@ -38,7 +38,8 @@ const expectOriginalCalls = async (records: AsyncIterable<IRRecord>, namespace: 
 
 test.each(['files'])('Chat restores callable names and kinds in namespace %s while retaining native aliases', async namespace => {
   const written = openaiChatCompletionsTargetProtocol.write(request(namespace), [], { sidecarCodec: createTestSidecarCodec() });
-  const names = written.payload.tools?.flatMap(tool => tool.type === 'function' ? [tool.function.name] : []);
+  const names = written.payload.tools?.flatMap(tool =>
+    tool.type === 'function' ? [tool.function.name] : tool.type === 'custom' ? [tool.custom.name] : []);
   expect(names).toHaveLength(2);
   const [functionName, customName] = names!;
   expect(functionName).not.toBe(customName);
@@ -47,7 +48,7 @@ test.each(['files'])('Chat restores callable names and kinds in namespace %s whi
       index: 0, delta: {
         role: 'assistant', tool_calls: [
           { index: 0, id: 'f', type: 'function', function: { name: functionName, arguments: '{}' } },
-          { index: 1, id: 'c', type: 'function', function: { name: customName, arguments: '{"input":"raw"}' } },
+          { index: 1, id: 'c', type: 'custom', custom: { name: customName, input: 'raw' } },
         ],
       }, finish_reason: 'tool_calls',
     }],
@@ -55,6 +56,7 @@ test.each(['files'])('Chat restores callable names and kinds in namespace %s whi
   const capture = createRoundTripReaderCapture<'openaiChatCompletions'>();
   await expectOriginalCalls(openaiChatCompletionsTargetProtocol.readEvents(iterate(frames), written.context, capture.roundTrip), namespace);
   expect(capture.turns.get(0)?.turn.tool_calls).toMatchObject([
-    { function: { name: functionName } }, { function: { name: customName } },
+    { type: 'function', function: { name: functionName } },
+    { type: 'custom', custom: { name: customName } },
   ]);
 });

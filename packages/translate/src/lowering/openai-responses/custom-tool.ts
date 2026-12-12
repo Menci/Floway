@@ -1,9 +1,11 @@
-import { openaiResponsesInputError } from './encode-http.ts';
 import {
+  allocateLoweredCustomToolName,
   buildCustomToolInputSchema,
+  CustomToolLoweringError,
   unwrapCustomToolInput,
+  wrapCustomToolInput,
   type CustomToolFormatSpec,
-} from '@floway-dev/protocols/common';
+} from '../custom-tool.ts';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
@@ -21,34 +23,12 @@ import {
   type OpenAIResponsesTool,
   type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  hasFlag,
-  type UpstreamModel,
-} from '@floway-dev/upstream';
 
-// Some OpenAI Responses-compatible upstreams reject `type: "custom"` tools
-// outright or whitelist only specific names/formats (for example Kimi Code
-// accepts only `apply_patch` with `grammar+lark` and rejects Codex Code Mode's
-// `exec`). Lower every `custom` tool declaration, selector, and history item
-// onto a single-string `{ input: string }` `function` tool using the same
-// wrapper contract as cross-protocol translation, then restore native
-// `custom_tool_call` events and echoed declarations on egress.
-//
-// Only acts on native OpenAI Responses targets when
-// `openai-responses-custom-tool-shim` is enabled; translated targets already
-// lower custom tools inside `@floway-dev/translate`.
+// Lowers OpenAI Responses `type: "custom"` declarations, selectors, and
+// history onto single-string `{ input: string }` `function` tools, and
+// restores native `custom_tool_call` stream events and echoed declarations on
+// egress.
 // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts
-
-const MAX_TOOL_NAME_LENGTH = 64;
-
-class CustomToolInputError extends Error {
-  readonly param: string;
-
-  constructor(message: string, param: string) {
-    super(message);
-    this.param = param;
-  }
-}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -66,12 +46,25 @@ interface LoweredCustomTool {
   originalTool?: OpenAIResponsesCustomTool;
 }
 
-interface CustomToolLoweringPlan {
+export interface OpenAIResponsesCustomToolLoweringPlan {
   readonly loweredByOriginal: Map<string, LoweredCustomTool>;
   readonly originalByWire: Map<string, LoweredCustomTool>;
   readonly flatFunctionNames: Set<string>;
   readonly undeclaredChoiceNames: Set<string>;
 }
+
+export type LowerOpenAIResponsesCustomToolsResult =
+  | { readonly kind: 'unchanged' }
+  | {
+    readonly kind: 'rewritten';
+    readonly payload: CanonicalOpenAIResponsesPayload;
+    readonly plan: OpenAIResponsesCustomToolLoweringPlan;
+  }
+  | {
+    readonly kind: 'error';
+    readonly message: string;
+    readonly param: string;
+  };
 
 const toolListsOf = (
   payload: CanonicalOpenAIResponsesPayload,
@@ -108,16 +101,16 @@ const parseCustomToolFormat = (
 ): CustomToolFormatSpec | undefined => {
   if (format === undefined || format === null) return undefined;
   if (!isRecord(format)) {
-    throw new CustomToolInputError(`Invalid type for '${path}': expected an object.`, path);
+    throw new CustomToolLoweringError(`Invalid type for '${path}': expected an object.`, path);
   }
   if (format.type === 'text') return { type: 'text' };
   if (format.type === 'grammar' && typeof format.syntax === 'string' && typeof format.definition === 'string') {
     return { type: 'grammar', syntax: format.syntax, definition: format.definition };
   }
-  throw new CustomToolInputError(`Cannot lower an unrecognized custom tool format at '${path}'.`, path);
+  throw new CustomToolLoweringError(`Cannot lower an unrecognized custom tool format at '${path}'.`, path);
 };
 
-const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload): CustomToolLoweringPlan => {
+const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesCustomToolLoweringPlan => {
   const functionNamesByScope = new Map<string, Set<string>>();
   const takenByScope = new Map<string, Set<string>>();
   const ensureSet = (map: Map<string, Set<string>>, key: string): Set<string> => {
@@ -174,22 +167,11 @@ const buildLoweringPlan = (payload: CanonicalOpenAIResponsesPayload): CustomTool
       return existing;
     }
     const scope = scopeKey(namespace);
-    const functionNames = functionNamesByScope.get(scope);
-    const taken = ensureSet(takenByScope, scope);
-    let wireName = name;
-    if (functionNames?.has(name)) {
-      for (let suffix = 2; ; suffix++) {
-        const ending = `_${suffix}`;
-        const candidate = `${name.slice(0, MAX_TOOL_NAME_LENGTH - ending.length)}${ending}`;
-        if (!taken.has(candidate)) {
-          wireName = candidate;
-          taken.add(candidate);
-          break;
-        }
-      }
-    } else {
-      taken.add(wireName);
-    }
+    const wireName = allocateLoweredCustomToolName(
+      name,
+      functionNamesByScope.get(scope),
+      ensureSet(takenByScope, scope),
+    );
     const entry: LoweredCustomTool = {
       ...(namespace === undefined ? {} : { namespace }),
       originalName: name,
@@ -241,7 +223,7 @@ const lowerCustomToolDeclaration = (
 
 const lowerTools = (
   tools: readonly OpenAIResponsesTool[],
-  plan: CustomToolLoweringPlan,
+  plan: OpenAIResponsesCustomToolLoweringPlan,
   basePath: string,
 ): OpenAIResponsesTool[] => tools.map((tool, index) => {
   const path = `${basePath}[${index}]`;
@@ -264,7 +246,7 @@ const lowerTools = (
 
 const restoreTools = (
   tools: readonly OpenAIResponsesTool[],
-  plan: CustomToolLoweringPlan,
+  plan: OpenAIResponsesCustomToolLoweringPlan,
 ): OpenAIResponsesTool[] => tools.map(tool => {
   if (tool.type === 'function') {
     const entry = plan.originalByWire.get(scopeNameKey(undefined, tool.name));
@@ -301,7 +283,7 @@ const matchQualifiedSelector = (
 
 const lowerToolChoice = (
   choice: OpenAIResponsesToolChoice | null,
-  plan: CustomToolLoweringPlan,
+  plan: OpenAIResponsesCustomToolLoweringPlan,
 ): OpenAIResponsesToolChoice | null => {
   if (!isRecord(choice)) return choice;
   const lowerSelector = (selector: Record<string, unknown>, path: string): Record<string, unknown> => {
@@ -310,7 +292,7 @@ const lowerToolChoice = (
     if (flat !== undefined) return { ...selector, type: 'function', name: flat.wireName };
     const qualified = matchQualifiedSelector(selector.name, plan.loweredByOriginal.values(), 'originalName');
     if (qualified.length > 1) {
-      throw new CustomToolInputError(`Cannot lower ambiguous custom tool selector '${selector.name}'.`, path);
+      throw new CustomToolLoweringError(`Cannot lower ambiguous custom tool selector '${selector.name}'.`, path);
     }
     if (qualified.length === 1) {
       const { entry, separator } = qualified[0]!;
@@ -330,7 +312,7 @@ const lowerToolChoice = (
 
 const restoreToolChoice = (
   choice: OpenAIResponsesToolChoice | null,
-  plan: CustomToolLoweringPlan,
+  plan: OpenAIResponsesCustomToolLoweringPlan,
 ): OpenAIResponsesToolChoice | null => {
   if (!isRecord(choice)) return choice;
   const restoreSelector = (selector: Record<string, unknown>): Record<string, unknown> => {
@@ -374,7 +356,7 @@ const toClientCustomToolCallId = (id: string | undefined): string => {
 const lowerInputItem = (
   item: CanonicalOpenAIResponsesInputItem,
   index: number,
-  plan: CustomToolLoweringPlan,
+  plan: OpenAIResponsesCustomToolLoweringPlan,
 ): CanonicalOpenAIResponsesInputItem => {
   if (item.type === 'additional_tools' || item.type === 'tool_search_output') {
     if (!hasCustomToolInList(item.tools)) return item;
@@ -387,7 +369,7 @@ const lowerInputItem = (
       ...rest,
       type: 'function_call',
       name: entry.wireName,
-      arguments: JSON.stringify({ input: rawInput }),
+      arguments: wrapCustomToolInput(rawInput),
       ...(id === undefined ? {} : { id: toUpstreamFunctionCallId(id) }),
     };
     return lowered;
@@ -405,7 +387,7 @@ const lowerInputItem = (
 
 const resolveLoweredCall = (
   item: { readonly name: string; readonly namespace?: string | null },
-  plan: CustomToolLoweringPlan,
+  plan: OpenAIResponsesCustomToolLoweringPlan,
 ): LoweredCustomTool | undefined => {
   const namespace = typeof item.namespace === 'string' ? item.namespace : undefined;
   const direct = plan.originalByWire.get(scopeNameKey(namespace, item.name));
@@ -444,7 +426,7 @@ interface TrackedCustomCall {
   unwrappedInput?: string;
 }
 
-export const createCustomToolStreamRestorer = (plan: CustomToolLoweringPlan) => {
+export const createOpenAIResponsesCustomToolStreamRestorer = (plan: OpenAIResponsesCustomToolLoweringPlan) => {
   const trackedByIndex = new Map<number, TrackedCustomCall>();
   const trackedByUpstreamId = new Map<string, TrackedCustomCall>();
   const clientIdByUpstreamId = new Map<string, string>();
@@ -653,15 +635,11 @@ export const createCustomToolStreamRestorer = (plan: CustomToolLoweringPlan) => 
   };
 };
 
-export const rewriteCustomToolShimPayload = (
+export const lowerOpenAIResponsesCustomTools = (
   payload: CanonicalOpenAIResponsesPayload,
-  model: Pick<UpstreamModel, 'enabledFlags'>,
-) => {
-  if (!hasFlag(model, 'openai-responses-custom-tool-shim')) {
-    return { kind: 'unchanged' as const };
-  }
+): LowerOpenAIResponsesCustomToolsResult => {
   if (!hasCustomToolSurface(payload)) {
-    return { kind: 'unchanged' as const };
+    return { kind: 'unchanged' };
   }
 
   const plan = buildLoweringPlan(payload);
@@ -673,21 +651,18 @@ export const rewriteCustomToolShimPayload = (
       ...(toolChoice === undefined ? {} : { tool_choice: lowerToolChoice(toolChoice, plan) }),
       input: payload.input.map((item, index) => lowerInputItem(item, index, plan)),
     };
-    return { kind: 'rewritten' as const, payload: rewrittenPayload, plan };
+    return { kind: 'rewritten', payload: rewrittenPayload, plan };
   } catch (error) {
-    if (error instanceof CustomToolInputError) {
-      return {
-        kind: 'error' as const,
-        error: openaiResponsesInputError({ message: error.message, param: error.param }),
-      };
+    if (error instanceof CustomToolLoweringError) {
+      return { kind: 'error', message: error.message, param: error.param };
     }
     throw error;
   }
 };
 
-export const restoreCustomToolCompactionOutput = (
+export const restoreOpenAIResponsesCustomToolCompactionOutput = (
   result: OpenAIResponsesCompactionResultEx,
-  plan: CustomToolLoweringPlan,
+  plan: OpenAIResponsesCustomToolLoweringPlan,
 ): OpenAIResponsesCompactionResultEx => {
   if (!Array.isArray(result.output)) return result;
   let changed = false;

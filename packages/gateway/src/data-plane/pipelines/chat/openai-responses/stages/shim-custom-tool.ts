@@ -1,7 +1,4 @@
-import {
-  createCustomToolStreamRestorer,
-  rewriteCustomToolShimPayload,
-} from '../lib/custom-tool-shim.ts';
+import { openaiResponsesInputError } from '../lib/encode-http.ts';
 import {
   defineStep,
   ok,
@@ -14,6 +11,11 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
+  createOpenAIResponsesCustomToolStreamRestorer,
+  lowerOpenAIResponsesCustomTools,
+} from '@floway-dev/translate/lowering';
+import {
+  hasFlag,
   operationOk,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -21,9 +23,9 @@ import {
 } from '@floway-dev/upstream';
 
 // Lowers `type: "custom"` tool declarations, selectors, and history onto
-// single-string `{ input: string }` `function` tools in target for native
-// OpenAI Responses targets with `openai-responses-custom-tool-shim` enabled,
-// then restores native `custom_tool_call` stream events and echoed declarations.
+// single-string `{ input: string }` `function` tools in target when
+// `custom-tool-shim` is enabled, then restores native `custom_tool_call`
+// stream events and echoed declarations on egress.
 export const shimOpenAIResponsesCustomToolStage = defineStep({
   name: 'gateway:openai-responses:shim-custom-tool',
   request: {
@@ -43,10 +45,14 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const rewritten = rewriteCustomToolShimPayload(req.payload, req.model);
+    if (!hasFlag(req.model, 'custom-tool-shim')) return await scope.next(req);
+
+    const rewritten = lowerOpenAIResponsesCustomTools(req.payload);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
-      return { response: rewritten.error };
+      return {
+        response: openaiResponsesInputError({ message: rewritten.message, param: rewritten.param }),
+      };
     }
 
     const res = await scope.next({
@@ -56,7 +62,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body: stream } = res.response.value;
-    const restoreEvent = createCustomToolStreamRestorer(rewritten.plan);
+    const restoreEvent = createOpenAIResponsesCustomToolStreamRestorer(rewritten.plan);
     const wrappedStream = transformStream(scope, stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
         try {

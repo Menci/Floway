@@ -1,0 +1,335 @@
+import { afterEach, expect, test, vi } from 'vitest';
+
+import {
+  allocateLoweredCustomToolName,
+  buildCustomToolInputSchema,
+  createOpenAIChatCompletionsCustomToolStreamRestorer,
+  createOpenAIResponsesCustomToolStreamRestorer,
+  lowerOpenAIChatCompletionsCustomTools,
+  lowerOpenAIResponsesCustomTools,
+  MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH,
+  restoreOpenAIResponsesCustomToolCompactionOutput,
+  unwrapCustomToolInput,
+  wrapCustomToolInput,
+} from '../../src/lowering/index.ts';
+import type {
+  OpenAIChatCompletionsPayloadEx,
+  OpenAIChatCompletionsStreamEvent,
+} from '@floway-dev/protocols/openai-chat-completions';
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesCompactionResultEx,
+  OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
+import { assert, assertEquals } from '@floway-dev/test-utils';
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+test('buildCustomToolInputSchema encodes text, regex, lark, and custom syntax formats', () => {
+  assertEquals(buildCustomToolInputSchema(undefined), {
+    type: 'object',
+    additionalProperties: false,
+    required: ['input'],
+    properties: { input: { type: 'string' } },
+  });
+  assertEquals(buildCustomToolInputSchema({ type: 'text' }), {
+    type: 'object',
+    additionalProperties: false,
+    required: ['input'],
+    properties: { input: { type: 'string' } },
+  });
+  assertEquals(buildCustomToolInputSchema({ type: 'grammar', syntax: 'regex', definition: '^[a-z]+$' }), {
+    type: 'object',
+    additionalProperties: false,
+    required: ['input'],
+    properties: { input: { type: 'string', description: 'Regex: ^[a-z]+$' } },
+  });
+  assertEquals(buildCustomToolInputSchema({ type: 'grammar', syntax: 'lark', definition: 'start: "ok"' }), {
+    type: 'object',
+    additionalProperties: false,
+    required: ['input'],
+    properties: { input: { type: 'string', description: 'Lark grammar: start: "ok"' } },
+  });
+});
+
+test('wrapCustomToolInput and unwrapCustomToolInput round-trip string input and preserve malformed wrappers verbatim', () => {
+  assertEquals(unwrapCustomToolInput(wrapCustomToolInput('*** Begin Patch\n*** End Patch')), '*** Begin Patch\n*** End Patch');
+  assertEquals(unwrapCustomToolInput(''), '');
+  assertEquals(unwrapCustomToolInput('{not-json'), '{not-json');
+
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  assertEquals(unwrapCustomToolInput('{"other":1}'), '{"other":1}');
+  assertEquals(unwrapCustomToolInput('{"input":123}'), '{"input":123}');
+  expect(warn).toHaveBeenCalledTimes(2);
+});
+
+test('allocateLoweredCustomToolName keeps bare names unless a function collides and stays within 64 characters', () => {
+  const fnNames = new Set(['edit']);
+  const taken = new Set(['edit']);
+  assertEquals(allocateLoweredCustomToolName('apply_patch', fnNames, taken), 'apply_patch');
+  assertEquals(allocateLoweredCustomToolName('edit', fnNames, taken), 'edit_2');
+  assertEquals(allocateLoweredCustomToolName('edit', fnNames, taken), 'edit_3');
+
+  const maxLenName = 'a'.repeat(MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH);
+  const longFnNames = new Set([maxLenName]);
+  const longTaken = new Set([maxLenName]);
+  const longAlias = allocateLoweredCustomToolName(maxLenName, longFnNames, longTaken);
+  expect(longAlias).not.toBe(maxLenName);
+  expect(longAlias.length).toBeLessThanOrEqual(MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH);
+});
+
+test('OpenAI Responses custom-tool lowering and restoration handles collisions, streams, and compaction', () => {
+  const payload: CanonicalOpenAIResponsesPayload = {
+    input: [
+      { type: 'custom_tool_call', id: 'ctc_1', call_id: 'call_1', name: 'edit', input: 'patch' },
+      { type: 'custom_tool_call_output', call_id: 'call_1', output: 'ok' },
+    ],
+    tools: [
+      { type: 'function', name: 'edit', parameters: { type: 'object' } },
+      { type: 'custom', name: 'edit', description: 'Freeform edit', format: { type: 'text' } },
+    ],
+    tool_choice: { type: 'custom', name: 'edit' },
+  };
+  const lowered = lowerOpenAIResponsesCustomTools(payload);
+  assert(lowered.kind === 'rewritten');
+  assertEquals(lowered.payload.tool_choice, { type: 'function', name: 'edit_2' });
+  assertEquals(lowered.payload.input, [
+    { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'edit_2', arguments: '{"input":"patch"}' },
+    { type: 'function_call_output', call_id: 'call_1', output: 'ok' },
+  ]);
+
+  const restoreEvent = createOpenAIResponsesCustomToolStreamRestorer(lowered.plan);
+  const restored = restoreEvent({
+    type: 'response.output_item.done',
+    output_index: 0,
+    item: { type: 'function_call', id: 'fc_2', call_id: 'call_2', name: 'edit_2', arguments: '{"input":"hello"}', status: 'completed' },
+  } as OpenAIResponsesStreamEventEx);
+  assertEquals(restored, [{
+    type: 'response.output_item.done',
+    output_index: 0,
+    item: {
+      type: 'custom_tool_call',
+      id: 'ctc_2',
+      call_id: 'call_2',
+      name: 'edit',
+      input: 'hello',
+      status: 'completed',
+    },
+  }]);
+
+  const compactionInput: OpenAIResponsesCompactionResultEx = {
+    id: 'cmp_1',
+    object: 'response.compaction',
+    created_at: 1,
+    output: [
+      { type: 'function_call', id: 'fc_2', call_id: 'call_2', name: 'edit_2', arguments: '{"input":"hello"}' },
+    ],
+    usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+  };
+  const compacted = restoreOpenAIResponsesCustomToolCompactionOutput(compactionInput, lowered.plan);
+  assertEquals(compacted.output, [
+    { type: 'custom_tool_call', id: 'ctc_2', call_id: 'call_2', name: 'edit', input: 'hello' },
+  ]);
+});
+
+test('OpenAI Chat Completions custom-tool lowering rewrites declarations, selectors, history, and preserves extra fields', () => {
+  const payload: OpenAIChatCompletionsPayloadEx = {
+    stream: true,
+    messages: [
+      { role: 'user', content: 'apply patch' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: 'call_1',
+            type: 'custom',
+            custom: { name: 'edit', input: 'raw patch' },
+            extra_content: { thought_signature: 'sig_1' },
+          },
+          {
+            id: 'call_2',
+            type: 'function',
+            function: { name: 'edit', arguments: '{"path":"a"}' },
+          },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: 'applied' },
+    ],
+    tools: [
+      { type: 'function', function: { name: 'edit', parameters: { type: 'object' } } },
+      {
+        type: 'custom',
+        custom: {
+          name: 'edit',
+          description: 'Apply freeform patch',
+          format: { type: 'grammar', grammar: { syntax: 'lark', definition: 'start: "ok"' } },
+        },
+      },
+    ],
+    tool_choice: {
+      type: 'allowed_tools',
+      allowed_tools: {
+        mode: 'required',
+        tools: [{ type: 'custom', custom: { name: 'edit' } }, { type: 'function', function: { name: 'edit' } }],
+      },
+    },
+  };
+
+  const lowered = lowerOpenAIChatCompletionsCustomTools(payload);
+  assert(lowered.kind === 'rewritten');
+  assertEquals(lowered.plan.loweredByOriginal.get('edit')?.wireName, 'edit_2');
+  assertEquals(lowered.payload.tools, [
+    { type: 'function', function: { name: 'edit', parameters: { type: 'object' } } },
+    {
+      type: 'function',
+      function: {
+        name: 'edit_2',
+        description: 'Apply freeform patch',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['input'],
+          properties: { input: { type: 'string', description: 'Lark grammar: start: "ok"' } },
+        },
+        strict: false,
+      },
+    },
+  ]);
+  assertEquals(lowered.payload.tool_choice, {
+    type: 'allowed_tools',
+    allowed_tools: {
+      mode: 'required',
+      tools: [{ type: 'function', function: { name: 'edit_2' } }, { type: 'function', function: { name: 'edit' } }],
+    },
+  });
+
+  const assistant = lowered.payload.messages[1];
+  assert(assistant.role === 'assistant');
+  assertEquals(assistant.tool_calls, [
+    {
+      id: 'call_1',
+      type: 'function',
+      function: { name: 'edit_2', arguments: '{"input":"raw patch"}' },
+      extra_content: { thought_signature: 'sig_1' },
+    },
+    {
+      id: 'call_2',
+      type: 'function',
+      function: { name: 'edit', arguments: '{"path":"a"}' },
+    },
+  ]);
+
+  assertEquals(
+    lowerOpenAIChatCompletionsCustomTools({
+      stream: true,
+      messages: [],
+      tools: [{ type: 'custom', custom: { name: 'bad', format: { type: 'unknown' } as never } }],
+    }),
+    {
+      kind: 'error',
+      message: "Cannot lower an unrecognized custom tool format at 'tools[0].custom.format'.",
+      param: 'tools[0].custom.format',
+    },
+  );
+});
+
+const chatChunk = (
+  tool_calls: NonNullable<OpenAIChatCompletionsStreamEvent['choices'][number]['delta']['tool_calls']>,
+  finish_reason: string | null = null,
+): OpenAIChatCompletionsStreamEvent => ({
+  id: 'chatcmpl_1',
+  object: 'chat.completion.chunk',
+  created: 1,
+  model: 'model',
+  choices: [{ index: 0, delta: { tool_calls }, finish_reason }],
+});
+
+const toolCallDeltasOf = (events: readonly unknown[]) =>
+  (events as OpenAIChatCompletionsStreamEvent[]).map(event => ({
+    tool_calls: event.choices[0]?.delta.tool_calls,
+    finish_reason: event.choices[0]?.finish_reason,
+  }));
+
+test('OpenAI Chat Completions stream restorer handles multi-chunk, late-name, parallel mixed calls, single-chunk merge, and EOF flush', () => {
+  const lowered = lowerOpenAIChatCompletionsCustomTools({
+    stream: true,
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [
+      { type: 'custom', custom: { name: 'patch' } },
+      { type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } },
+    ],
+  });
+  assert(lowered.kind === 'rewritten');
+
+  // 1. Multi-chunk custom call + parallel native function call + late-name custom call.
+  const restorer = createOpenAIChatCompletionsCustomToolStreamRestorer(lowered.plan);
+  assertEquals(toolCallDeltasOf(restorer.push(chatChunk([
+    { index: 0, id: 'call_0', type: 'function', function: { name: 'patch', arguments: '{"input":' } },
+  ]))), [{
+    tool_calls: [{ index: 0, id: 'call_0', type: 'custom', custom: { name: 'patch', input: '' } }],
+    finish_reason: null,
+  }]);
+
+  // Buffered argument fragment produces no premature output chunk.
+  assertEquals(restorer.push(chatChunk([
+    { index: 0, function: { arguments: '"line1\\nline2"}' } },
+  ])), []);
+
+  // Parallel native function call passes straight through.
+  assertEquals(toolCallDeltasOf(restorer.push(chatChunk([
+    { index: 1, id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{"q":"a"}' } },
+  ]))), [{
+    tool_calls: [{ index: 1, id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{"q":"a"}' } }],
+    finish_reason: null,
+  }]);
+
+  // Late-name custom call buffers until its name arrives on the terminal chunk.
+  assertEquals(restorer.push(chatChunk([
+    { index: 2, id: 'call_2', type: 'function', function: { arguments: '{"input":"late"}' } },
+  ])), []);
+
+  // Terminal chunk emits a pre-finish chunk carrying both index 0's flushed input and
+  // index 2's merged opening+input entry (without duplicating index 2), followed by finish_reason.
+  assertEquals(toolCallDeltasOf(restorer.push(chatChunk([
+    { index: 2, function: { name: 'patch' } },
+  ], 'tool_calls'))), [
+    {
+      tool_calls: [
+        { index: 2, id: 'call_2', type: 'custom', custom: { name: 'patch', input: 'late' } },
+        { index: 0, custom: { input: 'line1\nline2' } },
+      ],
+      finish_reason: null,
+    },
+    {
+      tool_calls: undefined,
+      finish_reason: 'tool_calls',
+    },
+  ]);
+  assertEquals(restorer.flush(), []);
+
+  // 2. Single-chunk open + terminal finish_reason merges into one delta entry before finish_reason.
+  const singleRestorer = createOpenAIChatCompletionsCustomToolStreamRestorer(lowered.plan);
+  assertEquals(toolCallDeltasOf(singleRestorer.push(chatChunk([
+    { index: 0, id: 'call_single', type: 'function', function: { name: 'patch', arguments: '{"input":"one-shot"}' } },
+  ], 'tool_calls'))), [
+    {
+      tool_calls: [{ index: 0, id: 'call_single', type: 'custom', custom: { name: 'patch', input: 'one-shot' } }],
+      finish_reason: null,
+    },
+    {
+      tool_calls: undefined,
+      finish_reason: 'tool_calls',
+    },
+  ]);
+
+  // 3. EOF without finish_reason flushes buffered custom input verbatim on malformed JSON.
+  const eofRestorer = createOpenAIChatCompletionsCustomToolStreamRestorer(lowered.plan);
+  eofRestorer.push(chatChunk([
+    { index: 0, id: 'call_eof', type: 'function', function: { name: 'patch', arguments: '{broken' } },
+  ]));
+  assertEquals(toolCallDeltasOf(eofRestorer.flush()), [{
+    tool_calls: [{ index: 0, custom: { input: '{broken' } }],
+    finish_reason: null,
+  }]);
+});

@@ -10,9 +10,7 @@ import {
 import { openaiResponsesTargetPicker } from './lib/shape.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
-import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import { shimOpenAIResponsesCompactTriggerStage } from './stages/shim-compact-trigger.ts';
-import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiResponsesTarget } from './target.ts';
 import {
@@ -67,8 +65,6 @@ export const openaiResponsesDispatchTail = compose({
   request: CHAT_TARGET_REQUEST,
   response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
   stages: [
-    shimOpenAIResponsesAgentMessageStage,
-    shimOpenAIResponsesStandaloneToolOutputStage,
     shimOpenAIResponsesCompactTriggerStage,
     runOpenAIResponsesHostedToolsStage,
     routeOpenAIResponsesTargetStage.to({

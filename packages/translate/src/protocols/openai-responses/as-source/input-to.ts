@@ -20,6 +20,8 @@ import type {
   IRInputUserContentPart,
   IRInputClientItem,
 } from '../../../ir/input/types.ts';
+import { lowerOpenAIResponsesAgentMessageContent } from '../../../lowering/openai-responses/agent-message.ts';
+import { lowerOpenAIResponsesStandaloneToolOutputContent } from '../../../lowering/openai-responses/standalone-tool-output.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
 import type {
@@ -131,7 +133,7 @@ const assistantItems = (items: readonly CanonicalOpenAIResponsesInputItem[]): IR
   }
 }).filter((item): item is IRInputAssistantItem => item !== undefined);
 
-const clientItems = (items: readonly CanonicalOpenAIResponsesInputItem[]): IRInputClientItem[] => items.flatMap((item): IRInputClientItem[] => {
+const clientItems = (items: readonly CanonicalOpenAIResponsesInputItem[], startIndex: number): IRInputClientItem[] => items.flatMap((item, offset): IRInputClientItem[] => {
   rejectProgramCaller(item);
   switch (item.type) {
   case 'message':
@@ -141,11 +143,17 @@ const clientItems = (items: readonly CanonicalOpenAIResponsesInputItem[]): IRInp
     case 'developer': return [{ type: 'message' as const, role: item.role, content: textPartsToIR(item) }];
     default: throw new TranslateInputException(`Invalid role '${item.role}' in input message.`);
     }
+  case 'agent_message': {
+    const lowered = lowerOpenAIResponsesAgentMessageContent(item);
+    if (!lowered.ok) throw new TranslateInputException(lowered.message, { param: lowered.param });
+    return [{ type: 'message' as const, role: 'user' as const, content: userContent(lowered.content) }];
+  }
   case 'function_call_output': {
-    // A standalone output answers no call, and no other protocol can carry a
-    // tool result without one. Rejecting it here keeps the input IR free of
-    // call-less tool results.
-    if (item.call_id == null) throw new TranslateInputException('Cannot translate a function call output without a call_id.');
+    if (item.call_id == null) {
+      const lowered = lowerOpenAIResponsesStandaloneToolOutputContent(item, startIndex + offset);
+      if (!lowered.ok) throw new TranslateInputException(lowered.message, { param: lowered.param });
+      return [{ type: 'message' as const, role: 'user' as const, content: userContent(lowered.content) }];
+    }
     const result: IRInputToolResultItem = {
       type: 'tool_result',
       call_id: item.call_id,
@@ -178,7 +186,7 @@ const openaiResponsesInstructionsToIR = (instructions: string | null | undefined
 
 const openaiResponsesTurnToIR = (turn: OpenAIResponsesConversationTurn): IRInputTurn[] => {
   const items = turn.items;
-  if (turn.role !== 'assistant') return [{ kind: 'client', items: clientItems(items) }];
+  if (turn.role !== 'assistant') return [{ kind: 'client', items: clientItems(items, turn.startIndex) }];
   // Keep an assistant turn even when all its items are dropped, preserving its boundary between client turns.
   return [{ kind: 'assistant', items: assistantItems(items) }];
 };

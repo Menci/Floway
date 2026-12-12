@@ -4,10 +4,7 @@ import {
   rewriteCollaborationShimPayload,
 } from '../../lib/collaboration-shim.ts';
 import { lowerCompactInputShims } from '../../lib/compact.ts';
-import {
-  restoreCustomToolCompactionOutput,
-  rewriteCustomToolShimPayload,
-} from '../../lib/custom-tool-shim.ts';
+import { openaiResponsesInputError } from '../../lib/encode-http.ts';
 import { prepareHostedToolsRequest } from '../../stages/run-hosted-tools/index.ts';
 import {
   defineStep,
@@ -16,6 +13,11 @@ import {
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
+  lowerOpenAIResponsesCustomTools,
+  restoreOpenAIResponsesCustomToolCompactionOutput,
+} from '@floway-dev/translate/lowering';
+import {
+  hasFlag,
   operationOk,
   type ProtocolOperationResult,
   type UpstreamModel,
@@ -109,9 +111,13 @@ export const shimOpenAIResponsesCompactCustomToolStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
   },
   execute: async (req, scope) => {
-    const customTool = rewriteCustomToolShimPayload(req.payload, req.model);
+    if (!hasFlag(req.model, 'custom-tool-shim')) return await scope.next(req);
+
+    const customTool = lowerOpenAIResponsesCustomTools(req.payload);
     if (customTool.kind === 'error') {
-      return { response: customTool.error };
+      return {
+        response: openaiResponsesInputError({ message: customTool.message, param: customTool.param }),
+      };
     }
     if (customTool.kind !== 'rewritten') {
       return await scope.next(req);
@@ -121,7 +127,7 @@ export const shimOpenAIResponsesCompactCustomToolStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const restored = restoreCustomToolCompactionOutput(body, customTool.plan);
+    const restored = restoreOpenAIResponsesCustomToolCompactionOutput(body, customTool.plan);
     return restored === body
       ? res
       : { ...res, response: operationOk(head, restored) };
