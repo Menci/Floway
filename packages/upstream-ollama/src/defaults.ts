@@ -10,7 +10,7 @@ export const OLLAMA_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-compact-shim': true,
   'openai-responses-compact-decrypt': false,
   'openai-responses-collaboration-shim': true,
-  // Ollama does not support OpenAI `type: "custom"` grammar tools on either
+  // Ollama does not support OpenAI `type: "custom"` tools on either
   // Chat Completions or Responses.
   'custom-tool-shim': true,
   'openai-responses-agent-message-shim': false,

@@ -1,8 +1,7 @@
 import type { FlagDefaults, FlagOverrides, UpstreamModel } from '@floway-dev/upstream';
 
-// Exhaustive flag defaults for GitHub Copilot upstreams. Provider-wide
-// defaults; per-Claude-model deltas live in `defaultFlagsForCopilotModel`
-// below.
+// Provider-wide flag defaults for GitHub Copilot upstreams; per-model deltas
+// live in `defaultFlagsForCopilotModel` below.
 export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
   'vendor-qwen': false,
@@ -165,7 +164,7 @@ export const defaultFlagsForCopilotModel = (model: Omit<UpstreamModel, 'enabledF
       overrides['rewrite-mid-conv-system-to-user'] = true;
     }
   }
-  if (model.endpoints.openaiChatCompletions !== undefined && model.endpoints.openaiResponses === undefined) {
+  if (model.endpoints.openaiChatCompletions !== undefined) {
     overrides['custom-tool-shim'] = true;
   }
   return overrides;

@@ -3,7 +3,7 @@ import {
   restoreCollaborationCompactionOutput,
   rewriteCollaborationShimPayload,
 } from '../../lib/collaboration-shim.ts';
-import { lowerCompactInputShims } from '../../lib/compact.ts';
+import { expandShimCompactionItems } from '../../lib/compact.ts';
 import { openaiResponsesInputError } from '../../lib/encode-http.ts';
 import { prepareHostedToolsRequest } from '../../stages/run-hosted-tools/index.ts';
 import {
@@ -13,7 +13,9 @@ import {
 } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
+  lowerOpenAIResponsesAgentMessages,
   lowerOpenAIResponsesCustomTools,
+  lowerOpenAIResponsesStandaloneToolOutputs,
   restoreOpenAIResponsesCustomToolCompactionOutput,
 } from '@floway-dev/translate/lowering';
 import {
@@ -38,14 +40,30 @@ export const shimOpenAIResponsesCompactInputStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
   },
   execute: async (req, scope) => {
-    const prepared = lowerCompactInputShims(req.payload, req.model);
-    if (!prepared.ok) {
-      return { response: prepared.error };
+    let input = req.payload.input;
+
+    if (hasFlag(req.model, 'openai-responses-agent-message-shim')) {
+      const lowered = lowerOpenAIResponsesAgentMessages(input);
+      if (lowered.kind === 'error') {
+        return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
+      }
+      if (lowered.kind === 'rewritten') input = lowered.input;
     }
+
+    if (hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
+      const lowered = lowerOpenAIResponsesStandaloneToolOutputs(input);
+      if (lowered.kind === 'error') {
+        return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
+      }
+      if (lowered.kind === 'rewritten') input = lowered.input;
+    }
+
+    const nextPayload = input === req.payload.input ? req.payload : { ...req.payload, input };
+    const expanded = expandShimCompactionItems(nextPayload);
     return await scope.next(
-      prepared.payload === req.payload
+      expanded === req.payload
         ? req
-        : { ...req, payload: prepared.payload },
+        : { ...req, payload: expanded },
     );
   },
 });

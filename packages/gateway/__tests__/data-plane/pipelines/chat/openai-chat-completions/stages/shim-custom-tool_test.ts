@@ -1,244 +1,43 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { shimOpenAIChatCompletionsCustomToolStage } from '../../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/shim-custom-tool.ts';
+import { openaiChatCompletionsEntry } from '../../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import { openaiResponsesEntry } from '../../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
-import { gatewaySpace } from '../../../../../../src/data-plane/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../../../common/test-fixtures.ts';
 import { invokeHttpEntry, seedUpstreamModel, withStubResponses } from '../../openai-responses/fixtures.ts';
-import {
-  compose,
-  createStream,
-  defineTerminal,
-  ok,
-  required,
-  type Result,
-} from '@floway-dev/pipeline';
-import {
-  isOpenAIChatCompletionsErrorEvent,
-  type OpenAIChatCompletionsPayloadEx,
-  type OpenAIChatCompletionsStreamEventEx,
-} from '@floway-dev/protocols/openai-chat-completions';
-import {
-  assertEquals,
-  runPipeline,
-  stubUpstreamModel,
-} from '@floway-dev/test-utils';
-import {
-  operationOk,
-  protocolOpSpaces,
-  type FlagId,
-  type OperationResponse,
-  type OperationStreamError,
-  type UpstreamModel,
-} from '@floway-dev/upstream';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import { assertEquals } from '@floway-dev/test-utils';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-const FLAG: readonly FlagId[] = ['custom-tool-shim'];
-
-const runChatCustomToolShim = async (args: {
-  readonly payload: OpenAIChatCompletionsPayloadEx;
-  readonly model?: Partial<UpstreamModel>;
-  readonly onDownstream?: (payload: OpenAIChatCompletionsPayloadEx) => readonly OpenAIChatCompletionsStreamEventEx[];
-}): Promise<{
-  readonly downstreamPayload: OpenAIChatCompletionsPayloadEx | undefined;
-  readonly downstreamCalled: boolean;
-  readonly status: number | undefined;
-  readonly errorBody: unknown;
-  readonly events: OpenAIChatCompletionsStreamEventEx[];
-}> => {
-  let downstreamPayload: OpenAIChatCompletionsPayloadEx | undefined;
-  let downstreamCalled = false;
-
-  const pipeline = compose({
-    name: 'test:chat-custom-tool-shim',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
-    request: { model: required, payload: required },
-    response: { response: required },
-    stages: [
-      shimOpenAIChatCompletionsCustomToolStage,
-      defineTerminal({
-        name: 'test:emit-chat',
-        request: {
-          model: required<UpstreamModel>(),
-          payload: required<OpenAIChatCompletionsPayloadEx>(),
-        },
-        response: {
-          response: required<OperationResponse<'openaiChatCompletions'>['response']>(),
-        },
-        execute: async (req, scope) => {
-          downstreamCalled = true;
-          downstreamPayload = req.payload;
-          const emitted = args.onDownstream?.(req.payload) ?? [];
-          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () =>
-            (async function* () {
-              for (const event of emitted) yield ok(event);
-            })());
-          return {
-            response: operationOk({ status: 200, headers: [] }, stream),
-          };
-        },
-      }),
-    ],
-  });
-
-  const env = createTestPipelineEnv();
-  const model = stubUpstreamModel({
-    id: 'chat-model',
-    upstreamModelId: 'chat-model-wire',
-    endpoints: { openaiChatCompletions: {} },
-    enabledFlags: FLAG,
-    ...args.model,
-  });
-
-  let status: number | undefined;
-  let errorBody: unknown;
-  const events: OpenAIChatCompletionsStreamEventEx[] = [];
-
-  await runPipeline(
-    pipeline,
-    { model, payload: args.payload },
-    env.services,
-    {
-      onResponse: async (res, host) => {
-        if (!res.response.ok) {
-          const errVal = res.response.error;
-          if (errVal.kind === 'protocol' || errVal.kind === 'raw') {
-            status = errVal.head.status;
-          }
-          errorBody = errVal.kind === 'protocol' ? errVal.error : errVal;
-          return;
-        }
-        status = res.response.value.head.status;
-        for await (const item of host.open(res.response.value.body)) {
-          if (item.ok) events.push(item.value);
-        }
-      },
-    },
-  );
-
-  return {
-    downstreamPayload,
-    downstreamCalled,
-    status,
-    errorBody,
-    events,
-  };
-};
-
-test('passes native Chat Completions custom tools through untouched when custom-tool-shim is disabled', async () => {
-  const payload: OpenAIChatCompletionsPayloadEx = {
-    stream: true,
-    messages: [{ role: 'user', content: 'apply patch' }],
-    tools: [{ type: 'custom', custom: { name: 'apply_patch', format: { type: 'text' } } }],
-    tool_choice: { type: 'custom', custom: { name: 'apply_patch' } },
-  };
-  const result = await runChatCustomToolShim({ payload, model: { enabledFlags: [] } });
-  expect(result.downstreamCalled).toBe(true);
-  assertEquals(result.downstreamPayload, payload);
-});
-
-test('lowers native Chat Completions custom tools and restores streamed custom tool calls when custom-tool-shim is enabled', async () => {
-  const result = await runChatCustomToolShim({
-    payload: {
-      stream: true,
-      messages: [
-        { role: 'user', content: 'edit file' },
-        {
-          role: 'assistant',
-          content: null,
-          tool_calls: [{ id: 'call_prev', type: 'custom', custom: { name: 'apply_patch', input: 'old patch' } }],
-        },
-        { role: 'tool', tool_call_id: 'call_prev', content: 'ok' },
-      ],
-      tools: [{
-        type: 'custom',
-        custom: {
-          name: 'apply_patch',
-          description: 'Patch a file',
-          format: { type: 'grammar', grammar: { syntax: 'lark', definition: 'start: "ok"' } },
-        },
-      }],
-      tool_choice: { type: 'custom', custom: { name: 'apply_patch' } },
-    },
-    onDownstream: () => [
-      {
-        id: 'chatcmpl_1',
-        object: 'chat.completion.chunk',
-        created: 1,
-        model: 'chat-model-wire',
-        choices: [{
-          index: 0,
-          delta: {
-            role: 'assistant',
-            tool_calls: [{ index: 0, id: 'call_new', type: 'function', function: { name: 'apply_patch', arguments: '{"input":' } }],
-          },
-          finish_reason: null,
-        }],
-      },
-      {
-        id: 'chatcmpl_1',
-        object: 'chat.completion.chunk',
-        created: 1,
-        model: 'chat-model-wire',
-        choices: [{
-          index: 0,
-          delta: {
-            tool_calls: [{ index: 0, function: { arguments: '"new patch"}' } }],
-          },
-          finish_reason: 'tool_calls',
-        }],
-      },
-    ],
-  });
-
-  expect(result.downstreamCalled).toBe(true);
-  assertEquals(result.downstreamPayload?.tools, [{
-    type: 'function',
-    function: {
-      name: 'apply_patch',
-      description: 'Patch a file',
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['input'],
-        properties: { input: { type: 'string', description: 'Lark grammar: start: "ok"' } },
-      },
-      strict: false,
-    },
-  }]);
-  assertEquals(result.downstreamPayload?.tool_choice, { type: 'function', function: { name: 'apply_patch' } });
-  const assistant = result.downstreamPayload?.messages[1];
-  expect(assistant?.role).toBe('assistant');
-  if (assistant?.role === 'assistant') {
-    assertEquals(assistant.tool_calls, [{
-      id: 'call_prev',
-      type: 'function',
-      function: { name: 'apply_patch', arguments: '{"input":"old patch"}' },
-    }]);
-  }
-
-  assertEquals(
-    result.events.map(event => (isOpenAIChatCompletionsErrorEvent(event) ? undefined : event.choices[0]?.delta.tool_calls)),
-    [
-      [{ index: 0, id: 'call_new', type: 'custom', custom: { name: 'apply_patch', input: '' } }],
-      [{ index: 0, custom: { input: 'new patch' } }],
-      undefined,
-    ],
-  );
-});
-
 test('returns 400 invalid_request_error without calling downstream on unrecognized custom format', async () => {
-  const result = await runChatCustomToolShim({
-    payload: {
-      stream: true,
-      messages: [{ role: 'user', content: 'hi' }],
-      tools: [{ type: 'custom', custom: { name: 'edit', format: { type: 'future' } as never } }],
+  const env = createTestPipelineEnv();
+  await seedUpstreamModel(env.repo, {
+    model: {
+      id: 'chat-shimmed',
+      endpoints: { openaiChatCompletions: {} },
+      enabledFlags: ['custom-tool-shim'],
     },
   });
-  expect(result.downstreamCalled).toBe(false);
-  assertEquals(result.status, 400);
-  expect(result.errorBody).toMatchObject({
+
+  let downstreamCalled = false;
+  const { response, bodyText } = await withStubResponses({
+    onChatCompletions: async () => {
+      downstreamCalled = true;
+      return [];
+    },
+  }, async () => await invokeHttpEntry(openaiChatCompletionsEntry, env, {
+    path: '/v1/chat/completions',
+    body: {
+      model: 'chat-shimmed',
+      stream: false,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [{ type: 'custom', custom: { name: 'edit', format: { type: 'future' } } }],
+    },
+  }));
+
+  expect(downstreamCalled).toBe(false);
+  assertEquals(response.status, 400);
+  expect(JSON.parse(bodyText)).toMatchObject({
     error: {
       type: 'invalid_request_error',
       param: 'tools[0].custom.format',

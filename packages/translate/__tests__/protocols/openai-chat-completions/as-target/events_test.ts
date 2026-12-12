@@ -112,7 +112,7 @@ test('upgrades a native custom tool call when type and custom payload arrive aft
     chunk([{ index: 0, delta: { tool_calls: [{ index: 0, type: 'custom', custom: { name: 'freeform', input: 'he' } }] }, finish_reason: null }]),
     chunk([{ index: 0, delta: { tool_calls: [{ index: 0, custom: { input: 'llo' } }] }, finish_reason: 'tool_calls' }]),
   ]);
-  expect(result.appends.map(record => record.value)).toEqual(['he', 'llo']);
+  expect(result.appends.map(record => [record.path.at(-1), record.value])).toEqual([['input', 'he'], ['input', 'llo']]);
   expect(result.finalized.targetTurn).toMatchObject({
     tool_calls: [{ id: 'custom_late', type: 'custom', custom: { name: 'freeform', input: 'hello' } }],
   });

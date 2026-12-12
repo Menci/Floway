@@ -1,4 +1,4 @@
-export const MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH = 64;
+const MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH = 64;
 
 export type CustomToolFormatSpec =
   | { readonly type: 'text' }
@@ -57,15 +57,10 @@ export const unwrapCustomToolInput = (wrappedArguments: string): string => {
   return wrappedArguments;
 };
 
-// Allocate a wire function name for a lowered `custom` tool in a scope that
-// may already declare a `function` tool of the same name. Keeps the bare name
-// unchanged unless a `function` tool occupies it, then appends `_2`, `_3`, ...
-// while staying within the wire name length limit.
 export const allocateLoweredCustomToolName = (
   name: string,
   functionNames: ReadonlySet<string> | undefined,
   taken: Set<string>,
-  maxLength = MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH,
 ): string => {
   if (!functionNames?.has(name)) {
     taken.add(name);
@@ -73,7 +68,7 @@ export const allocateLoweredCustomToolName = (
   }
   for (let suffix = 2; ; suffix++) {
     const ending = `_${suffix}`;
-    const candidate = `${name.slice(0, maxLength - ending.length)}${ending}`;
+    const candidate = `${name.slice(0, MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH - ending.length)}${ending}`;
     if (!taken.has(candidate)) {
       taken.add(candidate);
       return candidate;

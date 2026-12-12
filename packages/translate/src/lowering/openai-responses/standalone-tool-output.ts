@@ -10,7 +10,9 @@ import type {
 
 // Codex renders standalone additional context as a user message wrapped in
 // `<external_{name}>` markers when `untrusted_as_tool_output` is disabled.
+// https://github.com/openai/codex/blob/8011b92bc82d4cc1b6dc3f35c0cd28768c797c97/codex-rs/context-fragments/src/additional_context.rs#L35-L46
 // https://github.com/openai/codex/blob/8011b92bc82d4cc1b6dc3f35c0cd28768c797c97/codex-rs/context-fragments/src/additional_context.rs#L59-L148
+// https://github.com/openai/codex/issues/42088
 export const lowerOpenAIResponsesStandaloneToolOutputContent = (
   item: OpenAIResponsesFunctionCallOutputItem,
   index: number,
@@ -46,7 +48,7 @@ export const lowerOpenAIResponsesStandaloneToolOutputs = (
   input: readonly CanonicalOpenAIResponsesInputItem[],
 ): LowerOpenAIResponsesInputResult => {
   if (!input.some(item => item.type === 'function_call_output' && item.call_id == null)) {
-    return { ok: true, changed: false, input };
+    return { kind: 'unchanged' };
   }
   const loweredInput: CanonicalOpenAIResponsesInputItem[] = [];
   for (const [index, item] of input.entries()) {
@@ -55,8 +57,8 @@ export const lowerOpenAIResponsesStandaloneToolOutputs = (
       continue;
     }
     const lowered = lowerOpenAIResponsesStandaloneToolOutputContent(item, index);
-    if (!lowered.ok) return lowered;
+    if (!lowered.ok) return { kind: 'error', message: lowered.message, param: lowered.param };
     loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
   }
-  return { ok: true, changed: true, input: loweredInput };
+  return { kind: 'rewritten', input: loweredInput };
 };

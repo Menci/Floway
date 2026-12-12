@@ -378,7 +378,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
         name: '',
         pendingInput: '',
         pendingTextFragmentIds: [],
-        kind: call.type === 'custom' || call.custom !== undefined ? 'custom' : 'function',
+        kind: 'function',
         callIdAssigned: false,
       };
       choice.tools.set(call.index, tool);

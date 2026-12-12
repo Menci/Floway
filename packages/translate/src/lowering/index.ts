@@ -1,22 +1,9 @@
 export {
-  allocateLoweredCustomToolName,
-  buildCustomToolInputSchema,
-  CustomToolLoweringError,
-  MAX_LOWERED_CUSTOM_TOOL_NAME_LENGTH,
-  unwrapCustomToolInput,
-  wrapCustomToolInput,
-  type CustomToolFormatSpec,
-} from './custom-tool.ts';
-
-export {
-  lowerOpenAIResponsesAgentMessageContent,
   lowerOpenAIResponsesAgentMessages,
   type LowerOpenAIResponsesInputResult,
-  type OpenAIResponsesLoweredContentResult,
 } from './openai-responses/agent-message.ts';
 
 export {
-  lowerOpenAIResponsesStandaloneToolOutputContent,
   lowerOpenAIResponsesStandaloneToolOutputs,
 } from './openai-responses/standalone-tool-output.ts';
 

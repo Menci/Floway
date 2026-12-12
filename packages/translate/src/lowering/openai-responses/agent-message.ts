@@ -165,15 +165,15 @@ export const lowerOpenAIResponsesAgentMessageContent = (
 };
 
 export type LowerOpenAIResponsesInputResult =
-  | { readonly ok: true; readonly changed: false; readonly input: readonly CanonicalOpenAIResponsesInputItem[] }
-  | { readonly ok: true; readonly changed: true; readonly input: CanonicalOpenAIResponsesInputItem[] }
-  | { readonly ok: false; readonly message: string; readonly param: string };
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'rewritten'; readonly input: CanonicalOpenAIResponsesInputItem[] }
+  | { readonly kind: 'error'; readonly message: string; readonly param: string };
 
 export const lowerOpenAIResponsesAgentMessages = (
   input: readonly CanonicalOpenAIResponsesInputItem[],
 ): LowerOpenAIResponsesInputResult => {
   if (!input.some(item => item.type === 'agent_message')) {
-    return { ok: true, changed: false, input };
+    return { kind: 'unchanged' };
   }
   const loweredInput: CanonicalOpenAIResponsesInputItem[] = [];
   for (const item of input) {
@@ -182,8 +182,8 @@ export const lowerOpenAIResponsesAgentMessages = (
       continue;
     }
     const lowered = lowerOpenAIResponsesAgentMessageContent(item);
-    if (!lowered.ok) return lowered;
+    if (!lowered.ok) return { kind: 'error', message: lowered.message, param: lowered.param };
     loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
   }
-  return { ok: true, changed: true, input: loweredInput };
+  return { kind: 'rewritten', input: loweredInput };
 };

@@ -184,9 +184,9 @@ const openaiResponsesInstructionsToIR = (instructions: string | null | undefined
   ? { kind: 'client', items: [{ type: 'instruction', content: [{ type: 'text', text: instructions }] }] }
   : undefined;
 
-const openaiResponsesTurnToIR = (turn: OpenAIResponsesConversationTurn): IRInputTurn[] => {
+const openaiResponsesTurnToIR = (turn: OpenAIResponsesConversationTurn, startIndex: number): IRInputTurn[] => {
   const items = turn.items;
-  if (turn.role !== 'assistant') return [{ kind: 'client', items: clientItems(items, turn.startIndex) }];
+  if (turn.role !== 'assistant') return [{ kind: 'client', items: clientItems(items, startIndex) }];
   // Keep an assistant turn even when all its items are dropped, preserving its boundary between client turns.
   return [{ kind: 'assistant', items: assistantItems(items) }];
 };
@@ -388,6 +388,7 @@ export const readOpenAIResponsesRequest = (canonical: CanonicalOpenAIResponsesPa
   rejectProgrammaticOpenAIResponsesPayload(canonical);
 
   const instruction = openaiResponsesInstructionsToIR(canonical.instructions);
+  let itemIndex = 0;
   return {
     request: {
       settings: openaiResponsesSettingsToIR(canonical),
@@ -395,14 +396,18 @@ export const readOpenAIResponsesRequest = (canonical: CanonicalOpenAIResponsesPa
     },
     turns: [
       ...(instruction === undefined ? [] : [{ kind: 'client' as const, toIRInputTurns: () => [instruction] }]),
-      ...partitionOpenAIResponsesTurns(canonical.input).map(turn => turn.role === 'assistant'
-        ? {
-            kind: 'assistant' as const,
-            assistantTurn: turn.items,
-            toIRInputTurns: () => openaiResponsesTurnToIR(turn),
-            callIds: () => openaiResponsesCallIds(turn.items),
-          }
-        : { kind: 'client' as const, toIRInputTurns: () => openaiResponsesTurnToIR(turn) }),
+      ...partitionOpenAIResponsesTurns(canonical.input).map(turn => {
+        const startIndex = itemIndex;
+        itemIndex += turn.items.length;
+        return turn.role === 'assistant'
+          ? {
+              kind: 'assistant' as const,
+              assistantTurn: turn.items,
+              toIRInputTurns: () => openaiResponsesTurnToIR(turn, startIndex),
+              callIds: () => openaiResponsesCallIds(turn.items),
+            }
+          : { kind: 'client' as const, toIRInputTurns: () => openaiResponsesTurnToIR(turn, startIndex) };
+      }),
     ],
   };
 };

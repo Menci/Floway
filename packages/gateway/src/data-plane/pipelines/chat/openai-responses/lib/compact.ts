@@ -1,4 +1,3 @@
-import { openaiResponsesInputError } from './encode-http.ts';
 import { completeUsage } from './response-resource.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
@@ -34,13 +33,7 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  lowerOpenAIResponsesAgentMessages,
-  lowerOpenAIResponsesStandaloneToolOutputs,
-} from '@floway-dev/translate/lowering';
-import {
-  hasFlag,
   UpstreamContractError,
-  type FlagId,
   type HttpResponseHead,
   type OperationError,
   type OperationStreamError,
@@ -477,31 +470,4 @@ export const runDecryptCompactionOutput = async <
     },
     ...(lastTranslation === undefined ? {} : { upstreamTranslation: lastTranslation }),
   };
-};
-
-export const lowerCompactInputShims = (
-  payload: CanonicalOpenAIResponsesPayload,
-  model: { readonly enabledFlags: readonly FlagId[] },
-): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> } => {
-  let input = payload.input;
-
-  if (hasFlag(model, 'openai-responses-agent-message-shim')) {
-    const lowered = lowerOpenAIResponsesAgentMessages(input);
-    if (!lowered.ok) {
-      return { ok: false, error: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
-    }
-    if (lowered.changed) input = lowered.input;
-  }
-
-  if (hasFlag(model, 'openai-responses-standalone-tool-output-shim')) {
-    const lowered = lowerOpenAIResponsesStandaloneToolOutputs(input);
-    if (!lowered.ok) {
-      return { ok: false, error: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
-    }
-    if (lowered.changed) input = lowered.input;
-  }
-
-  const nextPayload = input === payload.input ? payload : { ...payload, input };
-  const expanded = expandShimCompactionItems(nextPayload);
-  return { ok: true, payload: expanded };
 };

@@ -22,10 +22,6 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-// Lowers `type: "custom"` tool declarations, selectors, and assistant history
-// calls onto single-string `{ input: string }` `function` tools in target when
-// `custom-tool-shim` is enabled, then restores native `type: "custom"` tool
-// call deltas on egress.
 export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
   name: 'gateway:openai-chat-completions:shim-custom-tool',
   request: {
@@ -52,7 +48,6 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
     if (rewritten.kind === 'error') {
       return {
         response: openaiChatCompletionsInputError({
-          type: 'input-error',
           message: rewritten.message,
           param: rewritten.param,
         }),

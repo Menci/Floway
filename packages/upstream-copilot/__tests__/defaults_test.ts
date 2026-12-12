@@ -4,7 +4,6 @@ import { defaultFlagsForCopilotModel } from '../src/defaults.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-// Minimal UpstreamModel stand-in — defaultFlagsForCopilotModel reads `id` and `endpoints`.
 const model = (
   id: string,
   endpoints: UpstreamModel['endpoints'] = {},

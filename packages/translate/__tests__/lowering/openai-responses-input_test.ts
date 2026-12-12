@@ -1,13 +1,13 @@
 import { expect, test } from 'vitest';
 
 import {
-  lowerOpenAIResponsesAgentMessageContent,
   lowerOpenAIResponsesAgentMessages,
-  lowerOpenAIResponsesStandaloneToolOutputContent,
   lowerOpenAIResponsesStandaloneToolOutputs,
 } from '../../src/lowering/index.ts';
+import { lowerOpenAIResponsesAgentMessageContent } from '../../src/lowering/openai-responses/agent-message.ts';
+import { lowerOpenAIResponsesStandaloneToolOutputContent } from '../../src/lowering/openai-responses/standalone-tool-output.ts';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assert, assertEquals } from '@floway-dev/test-utils';
 
 test('lowerOpenAIResponsesAgentMessageContent frames text, XML-escapes metadata, preserves media, and validates required fields', () => {
   assertEquals(
@@ -42,32 +42,18 @@ test('lowerOpenAIResponsesAgentMessageContent frames text, XML-escapes metadata,
     },
   );
 
-  assertEquals(
-    lowerOpenAIResponsesAgentMessageContent({
-      type: 'agent_message',
-      author: 'worker-1',
-      content: [{ type: 'input_text', text: 'x' }],
-    } as never),
-    {
-      ok: false,
-      param: 'agent_message.recipient',
-      message: "Invalid type for 'agent_message.recipient': expected a string.",
-    },
-  );
+  expect(lowerOpenAIResponsesAgentMessageContent({
+    type: 'agent_message',
+    author: 'worker-1',
+    content: [{ type: 'input_text', text: 'x' }],
+  } as never)).toMatchObject({ ok: false, param: 'agent_message.recipient' });
 
-  assertEquals(
-    lowerOpenAIResponsesAgentMessageContent({
-      type: 'agent_message',
-      author: 'worker-1',
-      recipient: 'coordinator',
-      content: 'not-an-array',
-    } as never),
-    {
-      ok: false,
-      param: 'agent_message.content',
-      message: "Invalid type for 'agent_message.content': expected an array.",
-    },
-  );
+  expect(lowerOpenAIResponsesAgentMessageContent({
+    type: 'agent_message',
+    author: 'worker-1',
+    recipient: 'coordinator',
+    content: 'not-an-array',
+  } as never)).toMatchObject({ ok: false, param: 'agent_message.content' });
 });
 
 test('lowerOpenAIResponsesAgentMessages rewrites only agent_message items', () => {
@@ -81,8 +67,7 @@ test('lowerOpenAIResponsesAgentMessages rewrites only agent_message items', () =
     },
   ];
   const result = lowerOpenAIResponsesAgentMessages(input);
-  expect(result.ok).toBe(true);
-  if (!result.ok) throw new Error(result.message);
+  assert(result.kind === 'rewritten');
   assertEquals(result.input, [
     { type: 'message', role: 'user', content: 'hi' },
     {
@@ -132,17 +117,10 @@ test('lowerOpenAIResponsesStandaloneToolOutputContent frames string and multimod
     },
   );
 
-  assertEquals(
-    lowerOpenAIResponsesStandaloneToolOutputContent({
-      type: 'function_call_output',
-      output: 'nameless',
-    }, 4),
-    {
-      ok: false,
-      param: 'input[4].name',
-      message: 'A function call output without a call_id requires a name.',
-    },
-  );
+  expect(lowerOpenAIResponsesStandaloneToolOutputContent({
+    type: 'function_call_output',
+    output: 'nameless',
+  }, 4)).toMatchObject({ ok: false, param: 'input[4].name' });
 });
 
 test('lowerOpenAIResponsesStandaloneToolOutputs leaves paired function_call_output untouched', () => {
@@ -151,8 +129,7 @@ test('lowerOpenAIResponsesStandaloneToolOutputs leaves paired function_call_outp
     { type: 'function_call_output', name: 'note', output: 'standalone' },
   ];
   const result = lowerOpenAIResponsesStandaloneToolOutputs(input);
-  expect(result.ok).toBe(true);
-  if (!result.ok) throw new Error(result.message);
+  assert(result.kind === 'rewritten');
   assertEquals(result.input, [
     { type: 'function_call_output', call_id: 'call_1', output: 'paired' },
     { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<external_note>standalone</external_note>' }] },

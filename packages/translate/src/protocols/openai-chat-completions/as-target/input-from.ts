@@ -211,7 +211,7 @@ const toolFromIR = (tool: IRInputTool): OpenAIChatCompletionsTool => {
         ...(tool.description === undefined ? {} : { description: tool.description }),
         ...(format === undefined ? {} : {
           format: format.type === 'grammar'
-            ? { type: 'grammar', grammar: { definition: format.definition, syntax: format.syntax as 'lark' | 'regex' } }
+            ? { type: 'grammar', grammar: { definition: format.definition, syntax: format.syntax } }
             : { type: 'text' },
         }),
       },

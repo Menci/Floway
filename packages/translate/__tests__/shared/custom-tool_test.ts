@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { buildCustomToolInputSchema, unwrapCustomToolInput } from '../../src/shared/custom-tool.ts';
+import { unwrapCustomToolInput } from '../../src/lowering/custom-tool.ts';
+import { buildCustomToolInputSchema } from '../../src/shared/custom-tool.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 test('buildCustomToolInputSchema returns plain single-string schema when format.definition is empty', () => {

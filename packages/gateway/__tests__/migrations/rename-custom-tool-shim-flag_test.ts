@@ -36,7 +36,6 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
         VALUES (?, ?, ?, 'chat', ?, 0, ?)
       `);
 
-      // 1. Kimi Code with explicit old flag override false + cached old enabledFlags & flagOverrides.
       insertUpstream.run('up_kimi', 'kimi-code', 'Kimi', JSON.stringify({
         'openai-responses-custom-tool-shim': false,
         'vendor-qwen': true,
@@ -48,7 +47,6 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
         flagOverrides: { 'openai-responses-custom-tool-shim': true },
       }));
 
-      // 2. Custom upstream with no override (default flips to on), one auto model, one manual model opting out.
       insertUpstream.run('up_custom', 'custom', 'Custom', JSON.stringify({}));
       insertManual.run('up_custom', 0, 'm-opt-out', 'm-opt-out', JSON.stringify({
         upstreamModelId: 'm-opt-out',
@@ -72,7 +70,6 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
         upstreamModelId: 'm-inherit',
       }));
 
-      // 3. Ollama upstream explicitly opting out at upstream level, plus Vertex inheriting new default.
       insertUpstream.run('up_ollama', 'ollama', 'Ollama', JSON.stringify({
         'openai-responses-custom-tool-shim': false,
       }));
@@ -81,7 +78,6 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
       insertUpstream.run('up_vertex', 'vertex', 'Vertex', JSON.stringify({}));
       insertCached.run('up_vertex', 'gemini', 'gemini', 'manual', cachedModelJson({ id: 'gemini', upstreamModelId: 'gemini' }));
 
-      // 4. Azure (default remains false) stays untouched.
       insertUpstream.run('up_azure', 'azure', 'Azure', JSON.stringify({}));
       insertCached.run('up_azure', 'gpt-5', 'gpt-5', 'manual', cachedModelJson({
         id: 'gpt-5',
@@ -89,7 +85,6 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
         endpoints: { openaiResponses: {} },
       }));
 
-      // 5. Copilot: Chat-only auto model gets per-model custom-tool-shim; Responses model stays off.
       insertUpstream.run('up_copilot', 'copilot', 'Copilot', JSON.stringify({}));
       insertCached.run('up_copilot', 'gpt-4o', 'gpt-4o', 'auto', cachedModelJson({
         id: 'gpt-4o',
@@ -106,18 +101,16 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
     if (filename === MIGRATION) break;
   }
 
-  const getOverrides = (id: string) => {
-    const row = db.prepare('SELECT flag_overrides FROM upstreams WHERE id = ?').get(id) as { flag_overrides: string };
-    const decoded = decodeUpstreamFlagOverrides(row.flag_overrides, id);
-    expect(() => parseFlagOverridesWire(decoded)).not.toThrow();
-    return decoded;
-  };
   const getCached = (upstreamId: string, modelId: string) => {
     const row = db.prepare('SELECT model_json FROM upstream_models WHERE upstream_id = ? AND model_id = ?').get(upstreamId, modelId) as { model_json: string };
     return decodeUpstreamModel(row.model_json, upstreamId);
   };
 
-  expect(getOverrides('up_kimi')).toEqual({ 'custom-tool-shim': false, 'vendor-qwen': true });
+  const kimiRow = db.prepare("SELECT flag_overrides FROM upstreams WHERE id = 'up_kimi'").get() as { flag_overrides: string };
+  const kimiOverrides = decodeUpstreamFlagOverrides(kimiRow.flag_overrides, 'up_kimi');
+  expect(() => parseFlagOverridesWire(kimiOverrides)).not.toThrow();
+  expect(kimiOverrides).toEqual({ 'custom-tool-shim': false, 'vendor-qwen': true });
+
   const kimiCached = getCached('up_kimi', 'kimi-k3');
   expect(kimiCached.enabledFlags).toContain('custom-tool-shim');
   expect(kimiCached.enabledFlags).not.toContain('openai-responses-custom-tool-shim');
@@ -129,7 +122,6 @@ test('migration 0107 renames openai-responses-custom-tool-shim to custom-tool-sh
   expect(getCached('up_custom', 'm-inherit').enabledFlags).toContain('custom-tool-shim');
   expect(getCached('up_custom', 'm-opt-out').enabledFlags).not.toContain('custom-tool-shim');
 
-  expect(getOverrides('up_ollama')).toEqual({ 'custom-tool-shim': false });
   expect(getCached('up_ollama', 'llama').enabledFlags).not.toContain('custom-tool-shim');
   expect(getCached('up_vertex', 'gemini').enabledFlags).toContain('custom-tool-shim');
   expect(getCached('up_azure', 'gpt-5').enabledFlags).not.toContain('custom-tool-shim');

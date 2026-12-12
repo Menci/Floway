@@ -8,11 +8,6 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-// Lowers `function_call_output` items without `call_id` to `<external_{name}>`
-// user messages in target when `openai-responses-standalone-tool-output-shim`
-// is enabled.
-// https://github.com/openai/codex/blob/8011b92bc82d4cc1b6dc3f35c0cd28768c797c97/codex-rs/context-fragments/src/additional_context.rs#L35-L46
-// https://github.com/openai/codex/issues/42088
 export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
   name: 'gateway:openai-responses:shim-standalone-tool-output',
   request: {
@@ -32,10 +27,10 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
       return await scope.next(req);
     }
     const lowered = lowerOpenAIResponsesStandaloneToolOutputs(req.payload.input);
-    if (!lowered.ok) {
+    if (lowered.kind === 'error') {
       return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
     }
-    if (!lowered.changed) {
+    if (lowered.kind === 'unchanged') {
       return await scope.next(req);
     }
     return await scope.next({
