@@ -1,6 +1,7 @@
 import { isResource } from './core/resource.ts';
 import type { Resource } from './core/resource.ts';
 import { createScopedResource } from './core/runtime/host.ts';
+import type { ResourceChildScopeOf } from './core/runtime/host.ts';
 import type { Scope } from './core/scope.ts';
 import { isResult } from './result.ts';
 import type { Result } from './result.ts';
@@ -48,8 +49,6 @@ export interface CreateStreamOptions {
 
 type ResultOk<Item> = Item extends { readonly ok: true; readonly value: infer T } ? T : never;
 type ResultErr<Item> = Item extends { readonly ok: false; readonly error: infer E } ? E : never;
-type StreamProducerScope<TScope extends Scope> =
-  TScope extends { readonly close: () => void } ? Scope : TScope;
 
 const streamHandles = new WeakSet<object>();
 
@@ -57,29 +56,34 @@ export const isStream = (value: unknown): value is Stream<unknown, unknown> =>
   isResource(value) && streamHandles.has(value);
 
 const noop = (): void => {};
+const EMPTY_RESOURCES: readonly Resource<unknown>[] = [];
+const EMPTY_CALLS: readonly Promise<unknown>[] = [];
 
-// `factory` stays alive for the entire stream lifetime. Callers must extract
-// only the scalar values required during streaming before invoking
-// `createStream` so request payloads become eligible for GC as soon as the
-// owning stage returns.
+// `factory` stays alive for the entire stream lifetime. Extract only the
+// scalars and moved resources/calls needed during streaming before calling
+// `createStream` so request payloads become eligible for GC on stage return.
 export const createStream = <
   Item extends Result<any, any> = never,
   TScope extends Scope = Scope,
 >(
   scope: TScope,
-  factory: (producer: StreamProducerScope<TScope>) => AsyncIterable<Item>,
+  factory: (producer: ResourceChildScopeOf<TScope>) => AsyncIterable<Item>,
   options?: CreateStreamOptions,
 ): Stream<ResultOk<Item>, ResultErr<Item>> => {
   type T = ResultOk<Item>;
   type E = ResultErr<Item>;
 
-  const movedResources = options?.moveResources ?? [];
-  const movedCalls = options?.moveCalls ?? [];
+  const movedResources = options?.moveResources !== undefined && options.moveResources.length > 0
+    ? [...options.moveResources]
+    : EMPTY_RESOURCES;
+  const movedCalls = options?.moveCalls !== undefined && options.moveCalls.length > 0
+    ? [...options.moveCalls]
+    : EMPTY_CALLS;
   const onDisposeUnopened = options?.onDisposeUnopened;
 
   const resource = createScopedResource<StreamReader<T, E>, TScope>(scope, {
-    ...(movedResources.length === 0 ? {} : { moveResources: movedResources }),
-    ...(movedCalls.length === 0 ? {} : { moveCalls: movedCalls }),
+    moveResources: movedResources,
+    moveCalls: movedCalls,
     setup: ({ scope: childScope, control, assertValue }) => {
       let iterator: AsyncIterator<Item> | null = null;
       let pullRequested = false;
@@ -93,7 +97,7 @@ export const createStream = <
       let drainStarted = false;
 
       const ensureIterator = (): AsyncIterator<Item> => {
-        iterator ??= factory(childScope as StreamProducerScope<TScope>)[Symbol.asyncIterator]();
+        iterator ??= factory(childScope)[Symbol.asyncIterator]();
         return iterator;
       };
 
@@ -175,8 +179,8 @@ export const createStream = <
           if (done) return;
           if (!pullRequested) {
             done = true;
-            // Cancel moved calls before discarding moved resources so leaf I/O
-            // observes `signal.aborted === true` synchronously before drain.
+            // Cancel moved calls before discarding unopened moved resources so moved
+            // call subtrees abort synchronously before any resource `dispose()` runs.
             for (const movedCall of movedCalls) childScope.cancel(movedCall);
             for (const movedResource of movedResources) childScope.discard(movedResource);
             if (onDisposeUnopened !== undefined) {

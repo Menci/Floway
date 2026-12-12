@@ -17,7 +17,6 @@ import {
 import {
   decodeSSEFrames,
   isEventStreamMediaType,
-  type SseReadableFrame,
 } from '@floway-dev/protocols/common';
 
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
@@ -76,7 +75,7 @@ export const readHttpResponseStage = defineStep({
     }
 
     if (isEventStream) {
-      const stream = createStream<Result<SseReadableFrame, HttpTransportFailure>>(
+      const stream = createStream(
         scope,
         producer => decodeSSEFrames(producer.open(body)),
         { moveResources: [body] },

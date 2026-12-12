@@ -42,10 +42,10 @@ export const wrapSseStream = <TEvent>(
   stream: Stream<TEvent, OperationStreamError>,
   createHandlers: (producer: StageScope<GatewayServices>) => SseStreamHandlers<TEvent>,
 ): Stream<SseWritableFrame, AbortedFailure> =>
-  createStream<Result<SseWritableFrame, AbortedFailure>, StageScope<GatewayServices>>(
+  createStream(
     scope,
     producer =>
-      (async function* () {
+      (async function* (): AsyncGenerator<Result<SseWritableFrame, AbortedFailure>> {
         const reader = producer.open(stream);
         const handlers = createHandlers(producer);
         const signal = producer.signal;

@@ -26,15 +26,6 @@ export interface ResourceSetupResult<T> {
   readonly dispose: () => void | Promise<void>;
 }
 
-// Custody transfer (`moveResources` and `moveCalls`) is permitted exclusively
-// when constructing a new `Resource` so the child scope starts fresh and
-// inherits the exact `CancelNode` parent of any moved child calls.
-export interface ResourceInit<T, ChildScope = unknown> {
-  readonly moveResources?: readonly Resource<unknown>[];
-  readonly moveCalls?: readonly Promise<unknown>[];
-  readonly setup: (context: ResourceSetupContext<ChildScope>) => ResourceSetupResult<T>;
-}
-
 export type CarriedResources =
   | Resource<unknown>
   | readonly (Resource<unknown> | null | undefined)[]

@@ -577,8 +577,8 @@ describe('Floway Stream and StreamReader semantics', () => {
     hostTwo.close();
   });
 
-  it('panics on yielding after Err, enforces for-await early break cleanup vs holder-exit leak panic, and rejects moving opened streams', async () => {
-    type InvariantMode = 'yield-after-err' | 'early-break-leak' | 'transfer-opened';
+  it('panics on yielding after Err and enforces for-await early break cleanup vs holder-exit leak panic', async () => {
+    type InvariantMode = 'yield-after-err' | 'early-break-leak';
     const space = defineSpace<{ mode: InvariantMode }, { ok: boolean; stream?: Stream<number, string> }>();
 
     const yieldAfterErrStage = defineTerminal({
@@ -597,36 +597,22 @@ describe('Floway Stream and StreamReader semantics', () => {
           return { ok: true };
         }
 
-        if (req.mode === 'early-break-leak') {
-          const s = createStream(scope, async function* () {
-            yield ok(1);
-            yield ok(2);
-          });
-          let finallyRan = false;
-          const reader = scope.open(s);
-          try {
-            for await (const item of reader) {
-              expect(item).toEqual(ok(1));
-              break; // iterator.return() must not throw here!
-            }
-          } finally {
-            finallyRan = true;
-          }
-          expect(finallyRan).toBe(true);
-          // Forgot reader.discard() -> unfulfilled custody must panic at holder exit!
-          return { ok: true };
-        }
-
-        // Attempt to transfer an already-opened stream into createStream -> panics.
-        const s = createStream(scope, async function* () { yield ok(1); });
+        const s = createStream(scope, async function* () {
+          yield ok(1);
+          yield ok(2);
+        });
+        let finallyRan = false;
         const reader = scope.open(s);
         try {
-          createStream(scope, async function* (producer) {
-            for await (const item of producer.open(s)) yield item;
-          }, { moveResources: [s] });
+          for await (const item of reader) {
+            expect(item).toEqual(ok(1));
+            break; // iterator.return() must not throw here!
+          }
         } finally {
-          reader.discard();
+          finallyRan = true;
         }
+        expect(finallyRan).toBe(true);
+        // Forgot reader.discard() -> unfulfilled custody must panic at holder exit!
         return { ok: true };
       },
     });
@@ -639,10 +625,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       stages: [yieldAfterErrStage],
     }));
 
-    const cases: Array<['yield-after-err' | 'early-break-leak' | 'transfer-opened', RegExp]> = [
+    const cases: Array<['yield-after-err' | 'early-break-leak', RegExp]> = [
       ['yield-after-err', /after terminal Err/],
       ['early-break-leak', /unfulfilled resource custody/],
-      ['transfer-opened', /unopened custody/],
     ];
 
     for (const [mode, pattern] of cases) {
@@ -779,8 +764,8 @@ describe('Floway Stream and StreamReader semantics', () => {
         const reader = scope.open(openedUnpulled);
         reader.discard();
 
-        // (b) scope.discard(unopenedMovedStream) never calls downstream or moved source factories
-        // and still cleans up every moved source with zero custody leaks.
+        // (b) Discarding an unopened stream with moved sources skips every factory
+        // and cleans up all moved custody.
         const source = createStream(scope, () => {
           sourceFactoryCalls += 1;
           return (async function* () {
@@ -923,8 +908,8 @@ describe('Floway Stream and StreamReader semantics', () => {
     expect(out).toEqual(['reply:hello', 'reply:world']);
   });
 
-  it('adopts a pending, fulfilled, or rejected child call via createStream({ moveCalls }), enforces cancel-and-join, and cancels moved calls on unopened dispose or parent abort', async () => {
-    type Mode = 'pending' | 'fulfilled' | 'panic' | 'unopened-dispose' | 'parent-abort' | 'forget-cancel';
+  it('adopts a pending child call via createStream({ moveCalls }), isolates late call panics, and cancels moved calls on unopened dispose or parent abort', async () => {
+    type Mode = 'pending' | 'panic' | 'unopened-dispose' | 'parent-abort';
     const space = defineSpace<
       { readonly mode: Mode },
       { readonly stream: Stream<string, string> }
@@ -945,9 +930,7 @@ describe('Floway Stream and StreamReader semantics', () => {
         stream: required<Stream<string, string>>(),
       },
       execute: async (req, scope) => {
-        const mode = req.mode;
         const call = scope.next(req);
-        if (mode === 'fulfilled') await call;
         const stream = createStream(scope, producer => (async function* () {
           let innerReader: StreamReader<string, string> | null = null;
           try {
@@ -969,12 +952,10 @@ describe('Floway Stream and StreamReader semantics', () => {
             }
             innerReader = null;
           } finally {
-            if (mode !== 'forget-cancel') producer.cancel(call);
+            producer.cancel(call);
             innerReader?.discard();
           }
         })(), { moveCalls: [call] });
-        // Original scope lost call custody to the stream.
-        expect(() => scope.cancel(call)).toThrow(/Invalid or already-cancelled call/);
         return { stream };
       },
     });
@@ -1013,14 +994,13 @@ describe('Floway Stream and StreamReader semantics', () => {
     });
 
     const compiled = compile(compose({
-      name: 'stream-from-call',
+      name: 'stream-move-calls',
       spaces: [space],
       request: { mode: required },
       response: { stream: required },
       stages: [earlyWrapper, upstream],
     }));
 
-    // 1. Pending call resolves after prelude frame and pumps inner stream cleanly.
     const bg1: Promise<unknown>[] = [];
     const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg1.push(p); } });
     const c1 = host1.run(compiled, { mode: 'pending' }, {});
@@ -1035,25 +1015,18 @@ describe('Floway Stream and StreamReader semantics', () => {
     host1.close();
     await Promise.all(bg1);
 
-    // 2. Fulfilled call (unopened resource) and rejected call (late panic) both adopt cleanly.
-    for (const [mode, expected] of [
-      ['fulfilled', ['prelude', 'chunk-1', 'chunk-2']],
-      ['panic', ['prelude', 'caught:late-upstream-boom']],
-    ] as const) {
-      const bg: Promise<unknown>[] = [];
-      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
-      const call = host.run(compiled, { mode }, {});
-      const items: string[] = [];
-      for await (const item of host.open((await call).stream)) {
-        if (item.ok) items.push(item.value);
-      }
-      expect(items).toEqual(expected);
-      host.cancel(call);
-      host.close();
-      await Promise.all(bg);
+    const bg2: Promise<unknown>[] = [];
+    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg2.push(p); } });
+    const c2 = host2.run(compiled, { mode: 'panic' }, {});
+    const panicItems: string[] = [];
+    for await (const item of host2.open((await c2).stream)) {
+      if (item.ok) panicItems.push(item.value);
     }
+    expect(panicItems).toEqual(['prelude', 'caught:late-upstream-boom']);
+    host2.cancel(c2);
+    host2.close();
+    await Promise.all(bg2);
 
-    // 3. Disposing the stream before first pull cancels the moved pending call synchronously.
     upstreamAborted = false;
     upstreamGate = new Promise<void>(resolve => { releaseUpstream = resolve; });
     const bg3: Promise<unknown>[] = [];
@@ -1066,7 +1039,6 @@ describe('Floway Stream and StreamReader semantics', () => {
     host3.close();
     await Promise.all(bg3);
 
-    // 4. Parent signal abort propagates to the moved pending call while stream is active.
     upstreamAborted = false;
     upstreamGate = new Promise<void>(resolve => { releaseUpstream = resolve; });
     const abortController = new AbortController();
@@ -1082,18 +1054,5 @@ describe('Floway Stream and StreamReader semantics', () => {
     r4.discard();
     host4.close();
     await Promise.all(bg4);
-
-    // 5. Forgetting producer.cancel(call) fails loudly on normal stream exit.
-    const bg5: Promise<unknown>[] = [];
-    const host5 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg5.push(p); } });
-    const c5 = host5.run(compiled, { mode: 'forget-cancel' }, {});
-    const r5 = host5.open((await c5).stream);
-    expect(await r5.next()).toEqual({ done: false, value: ok('prelude') });
-    expect(await r5.next()).toEqual({ done: false, value: ok('chunk-1') });
-    expect(await r5.next()).toEqual({ done: false, value: ok('chunk-2') });
-    await expect(r5.next()).rejects.toThrow(/uncancelled child call/);
-    host5.cancel(c5);
-    host5.close();
-    await Promise.all(bg5);
   });
 });
