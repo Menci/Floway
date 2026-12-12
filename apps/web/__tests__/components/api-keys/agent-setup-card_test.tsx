@@ -138,26 +138,6 @@ describe('Agent Setup card fields', () => {
     }
   });
 
-  it('shows the select-key banner on both tabs and hides lease liveness without an active lease', () => {
-    renderInApp(
-      <AgentSetupCard
-        clipboard={clipboard}
-        initialApiKeyId={null}
-        initialError={null}
-        initialLease={null}
-        models={[]}
-        selectedKey={null}
-      />,
-    );
-
-    expect(screen.getByText(i18n.t('apiKeys.agentSetup.selectKey'))).toBeTruthy();
-    expect(screen.queryByText(i18n.t('apiKeys.agentSetup.expires'))).toBeNull();
-
-    act(() => { screen.getByRole('tab', { name: i18n.t('apiKeys.agentSetup.snippetsTab') }).click(); });
-    expect(screen.getByText(i18n.t('apiKeys.agentSetup.selectKey'))).toBeTruthy();
-    expect(screen.queryByText(i18n.t('apiKeys.agentSetup.expires'))).toBeNull();
-  });
-
   it('shows lease liveness only on the setup tab when a live lease exists', () => {
     renderInApp(<Host />);
     expect(screen.getByText(text => text.includes(i18n.t('apiKeys.agentSetup.expires')))).toBeTruthy();

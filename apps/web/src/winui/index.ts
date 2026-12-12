@@ -1,6 +1,7 @@
 import { accordionCss } from './controls/accordion.css';
 import { avatarCss } from './controls/avatar.css';
 import { badgeTagCss } from './controls/badge-tag.css';
+import { breadcrumbCss } from './controls/breadcrumb.css';
 import { buttonCss } from './controls/button.css';
 import { calendarRangeCss } from './controls/calendar-range.css';
 import { cardCss } from './controls/card.css';
@@ -17,6 +18,7 @@ import { popoverCss } from './controls/popover.css';
 import { progressCss } from './controls/progress.css';
 import { scopeExpressionCss } from './controls/scope-expression.css';
 import { scrollbarCss } from './controls/scrollbar.css';
+import { searchableMenuCss } from './controls/searchable-menu.css';
 import { selectCss } from './controls/select.css';
 import { switchCss } from './controls/switch.css';
 import { tableCss } from './controls/table.css';
@@ -43,6 +45,7 @@ export const winuiCss = [
   accordionCss,
   avatarCss,
   badgeTagCss,
+  breadcrumbCss,
   buttonCss,
   cardCss,
   calendarRangeCss,
@@ -60,6 +63,7 @@ export const winuiCss = [
   progressCss,
   scrollbarCss,
   scopeExpressionCss,
+  searchableMenuCss,
   selectCss,
   switchCss,
   tableCss,

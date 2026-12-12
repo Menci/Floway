@@ -133,7 +133,6 @@ const zhHansCN = {
     },
     upstreams: {
       title: '上游',
-      description: '管理上游的路由优先级、可用状态、模型目录和连接配置',
       kinds: {
         custom: {
           label: '自定义',
@@ -748,7 +747,6 @@ const zhHansCN = {
       },
       aliases: {
         title: '模型别名',
-        description: '创建虚拟模型 ID，将请求路由到一个或多个目标模型，并可锁定请求规则',
         listTitle: '别名',
         empty: '尚未配置别名。',
         columns: {
@@ -1040,7 +1038,6 @@ const zhHansCN = {
     },
     playground: {
       title: '对话',
-      description: '使用已配置的 API 密钥和协议向对话模型发送测试消息',
       system: '自定义系统提示词',
       systemPlaceholder: '可选的模型指令',
       key: 'API 密钥',
@@ -1095,7 +1092,6 @@ const zhHansCN = {
     },
     proxies: {
       title: '代理',
-      description: '供上游代理路由使用的出口代理',
       listTitle: '代理列表',
       empty: '暂无代理。添加代理后即可路由出口流量。',
       unknownAddress: '无法识别的地址',
@@ -1214,7 +1210,6 @@ const zhHansCN = {
     },
     search: {
       title: '搜索',
-      description: '网络搜索后端与 OpenAI 托管搜索路由',
       backendLabel: '后端',
       backendHint: '处理 Anthropic Messages 与 OpenAI Responses 网络搜索工具调用的外部后端',
       backend: {
@@ -1254,7 +1249,16 @@ const zhHansCN = {
     },
     apiKeys: {
       title: 'API 密钥',
-      description: '客户端调用 Floway 使用的密钥',
+      breadcrumbLabel: 'API 密钥导航',
+      switcher: {
+        triggerAriaLabel: '{{name}}，切换 API 密钥',
+        placeholder: '筛选 API 密钥',
+        clearFilter: '清除筛选',
+        empty: '没有匹配的 API 密钥',
+      },
+      newItem: {
+        title: '新建 API 密钥',
+      },
       upstreamAccess: {
         title: '限制可用上游',
         description: '关闭时，所有可选择的上游均可用',
@@ -1268,64 +1272,68 @@ const zhHansCN = {
       },
       empty: '还没有 API 密钥。创建一个后即可调用 Floway。',
       actions: {
-        create: '创建 API 密钥',
-        refresh: '刷新 API 密钥',
-        save: '保存更改',
+        create: '创建',
+        createAndReturn: '创建并返回',
+        save: '保存',
+        saveAndReturn: '保存并返回',
         copy: '复制',
-        edit: '编辑 API 密钥',
-        editNamed: '编辑 API 密钥 {{name}}',
         rotate: '轮换 API 密钥',
-        rotateNamed: '轮换 API 密钥 {{name}}',
         delete: '删除 API 密钥',
-        deleteNamed: '删除 API 密钥 {{name}}',
         viewCapturedRequests: '查看已捕获的请求',
-        viewCapturedRequestsNamed: '查看 {{name}} 的已捕获请求',
       },
       toast: {
         create: {
           pending: '正在创建 API 密钥 {{name}}',
           success: '已创建 API 密钥 {{name}}',
-          error: '无法创建 API 密钥 {{name}}：{{message}}',
         },
         edit: {
           pending: '正在保存 API 密钥 {{name}}',
           success: '已保存 API 密钥 {{name}}',
-          error: '无法保存 API 密钥 {{name}}：{{message}}',
         },
         rotate: {
           pending: '正在轮换 API 密钥 {{name}}',
           success: '已完成轮换 API 密钥 {{name}}',
-          error: '无法轮换 API 密钥 {{name}}：{{message}}',
         },
         delete: {
           pending: '正在删除 API 密钥 {{name}}',
           success: '已删除 API 密钥 {{name}}',
-          error: '无法删除 API 密钥 {{name}}：{{message}}',
         },
       },
-      table: {
-        title: 'API 密钥',
-        name: '名称',
-        upstreams: '上游',
-        upstreamOrder: '上游顺序',
-        created: '创建时间',
-        lastUsed: '最近使用',
-        actions: '操作',
-        select: '选择密钥',
-        selectNamed: '选择 {{name}}',
-        never: '从未使用',
+      list: {
+        ariaLabel: 'API 密钥',
+        actionsNamed: '{{name}} 的更多操作',
+        toggleNamed: '启用 {{name}}',
+        neverUsed: '从未使用',
         usedOn: '使用于 {{date}}',
+        tooltipUpstreams: '可用上游',
+        tooltipLastUsed: '上次使用',
+        tooltipCreated: '创建时间',
       },
       source: {
         generate: '随机生成',
         custom: '自定义',
       },
-      dialog: {
-        createTitle: '创建 API 密钥',
-        editTitle: '编辑 API 密钥',
+      detail: {
+        documentTitleNew: '新建 API 密钥',
+        documentTitleEdit: '编辑 API 密钥',
+        sectionSettings: '设置',
+        sectionActions: '管理',
+        rotateDescription: '生成新密钥或设置自定义密钥以替换当前密钥',
+        viewCapturedRequestsDescription: '查看通过该 API 密钥捕获的近期模型请求',
+        deleteDescription: '永久删除该 API 密钥，使其立即停止工作',
+        leave: {
+          title: '有未保存的更改',
+          message: '离开此页面并放弃对该 API 密钥的更改？',
+          stay: '留在此页',
+          leave: '放弃并离开',
+        },
       },
       form: {
+        enabled: '启用',
+        enabledHint: '关闭后，使用该 API 密钥认证的请求将被拒绝',
         name: '名称',
+        nameHint: '用于在控制台和用量视图中识别该密钥的名称',
+        namePlaceholder: '输入 API 密钥名称',
         customKey: '自定义 API 密钥',
         customKeyPlaceholder: '粘贴自定义 API 密钥',
         retention: '请求捕获保留',
@@ -1342,12 +1350,8 @@ const zhHansCN = {
       upstreams: {
         all: '全部',
         none: '无',
-        summary: '{{first}} +{{count, number}}',
-        inheritsTitle: '继承全局上游顺序',
-      },
-      upstreamOrder: {
-        configured: '优先级顺序',
-        random: '随机',
+        summary: '{{first}} 及另外 {{count, number}} 个',
+        allAvailable: '全部可用上游',
       },
       retention: {
         offCapture: '关闭（不记录）',
@@ -1371,7 +1375,6 @@ const zhHansCN = {
       },
       configuration: {
         title: 'Agent 配置',
-        usingKey: '此处使用 <strong>{{name}}</strong> API 密钥。',
         claudeCode: 'Claude Code',
         codex: 'Codex',
         pi: 'Pi',
@@ -1390,8 +1393,6 @@ const zhHansCN = {
         commandPending: '正在准备安装命令…',
         modelSelection: '模型选择',
         miscSettings: '杂项设置',
-        selectKey: '请先在上方选择 API 密钥。',
-        noKey: '请先创建 API 密钥。',
         expired: '此安装链接已过期，请重试生成新链接。',
         timedOut: '网关未在规定时间内响应。',
         retry: '重试',
@@ -1437,7 +1438,6 @@ const zhHansCN = {
     },
     apiDocs: {
       title: 'API 文档',
-      description: '基础 URL、API 密钥认证与支持的端点',
       endpointsTitle: 'API 端点',
       endpointsDescription: '除非路径中另有协议前缀，短路径均为对应 /v1 路径的别名。模型列表默认返回 OpenAI/Anthropic 格式，对 Gemini SDK 客户端返回 Gemini 的模型列表格式。',
       docsLink: '文档',
@@ -1490,7 +1490,6 @@ const zhHansCN = {
     },
     requests: {
       title: '请求记录',
-      description: '已捕获请求记录、路由结果和错误详情',
       apiKey: '请求列表使用的 API 密钥',
       listLabel: '已捕获的请求',
       empty: '尚未记录任何请求',
@@ -1603,7 +1602,6 @@ const zhHansCN = {
       },
       usage: {
         title: '使用量',
-        description: '按用户、API 密钥、模型和上游查看 token 用量与流量',
         empty: '此时间范围内没有使用记录',
         callout: {
           requests: '请求',
@@ -1662,7 +1660,6 @@ const zhHansCN = {
       },
       performance: {
         title: '性能',
-        description: '按模型、上游和操作等维度查看首 Token 时间、输出速度与错误数',
         empty: '此时间范围内没有性能记录',
         actions: {
           refresh: '刷新性能数据',
@@ -1789,7 +1786,6 @@ const zhHansCN = {
     },
     directory: {
       title: '用户与用户组',
-      description: '管理用户账号、管理员角色和用户组成员',
       users: {
         search: '搜索用户',
         tabs: {
@@ -1922,7 +1918,6 @@ const zhHansCN = {
     },
     permissions: {
       title: '权限',
-      description: '用户与用户组的资源访问权限',
       tableLabel: '权限规则',
       search: '搜索规则',
       noMatches: '没有匹配的规则',
@@ -2052,7 +2047,6 @@ const zhHansCN = {
     },
     backupRestore: {
       title: '备份 / 恢复',
-      description: '下载此网关全部数据的完整副本，或从此前的导出中恢复',
       export: {
         heading: '导出',
         cardTitle: '下载备份',
@@ -2110,7 +2104,6 @@ const zhHansCN = {
     settings: {
       account: {
         title: '设置',
-        description: '额度展示、语言、密码与开发者工具',
         appearance: '外观',
         security: '安全',
         developer: '开发者',
@@ -2149,7 +2142,6 @@ const zhHansCN = {
       },
       site: {
         title: '站点设置',
-        description: '设置此部署对外显示的名称',
         name: '站点名称',
         nameHint: '显示在图标旁和浏览器标题中。留空则使用内置名称。',
         namePlaceholder: 'Floway',
