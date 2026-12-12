@@ -20,8 +20,75 @@ import {
 import { LANGUAGE_LABELS, useUiTextEditorStore } from '../../i18n/ui-text-editor/store';
 import { copyToClipboard } from '../ui/copy-to-clipboard';
 import { Textarea } from '../ui/fluent-form-controls';
+import { ScrollArea, useScrollAreaHost } from '../ui/scroll-area';
 
-const { Button, Label, Tooltip } = fluentComponents;
+const { Button, Label, Tooltip, mergeClasses, useMergedRefs } = fluentComponents;
+
+function CandidateKeyListbox({
+  activeKey,
+  candidates,
+  emptyPlaceholder,
+  getCandidatePreview,
+  highlightedIndex,
+  listboxId,
+  listboxRef,
+  onHighlight,
+  onSelect,
+  optionIdFor,
+}: {
+  activeKey: string;
+  candidates: string[];
+  emptyPlaceholder: string;
+  getCandidatePreview: (key: string) => string;
+  highlightedIndex: number;
+  listboxId: string;
+  listboxRef: MutableRefObject<HTMLDivElement | null>;
+  onHighlight: (index: number) => void;
+  onSelect: (key: string) => void;
+  optionIdFor: (index: number) => string;
+}) {
+  const { hostProps, viewportRef, viewportStyle } = useScrollAreaHost({ axes: 'vertical', noTabIndex: true });
+  const mergedHostRef = useMergedRefs(listboxRef, hostProps.ref);
+
+  return (
+    <div
+      {...hostProps}
+      className={mergeClasses(hostProps.className, 'floway-ui-text-editor-key-listbox')}
+      id={listboxId}
+      ref={mergedHostRef}
+      role="listbox"
+    >
+      <div className="floway-ui-text-editor-key-listbox-viewport" ref={viewportRef} style={viewportStyle}>
+        <div className="floway-combobox-listbox-content">
+          {candidates.map((candidateKey, index) => {
+            const selected = candidateKey === activeKey;
+            const highlighted = index === highlightedIndex;
+            const preview = getCandidatePreview(candidateKey);
+            return (
+              <button
+                key={candidateKey}
+                aria-selected={selected}
+                className="fui-Option floway-ui-text-editor-key-option"
+                data-highlighted={highlighted ? 'true' : 'false'}
+                data-option-index={index}
+                id={optionIdFor(index)}
+                role="option"
+                type="button"
+                onClick={() => onSelect(candidateKey)}
+                onMouseEnter={() => onHighlight(index)}
+              >
+                <span className="floway-ui-text-editor-key-option-value">
+                  {preview.length > 0 ? preview : emptyPlaceholder}
+                </span>
+                <span className="floway-ui-text-editor-key-option-key">{candidateKey}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export interface EditorFlyoutProps {
   initialKey: string;
@@ -345,43 +412,28 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
         />
 
         {hasMultipleCandidates && dropdownOpen && (
-          <div
-            ref={listboxRef}
-            className="floway-ui-text-editor-key-listbox"
-            id={listboxId}
-            role="listbox"
-          >
-            <div className="floway-combobox-listbox-content">
-              {candidates.map((candidateKey, index) => {
-                const selected = candidateKey === activeKey;
-                const highlighted = index === highlightedIndex;
-                const preview = getCandidatePreview(candidateKey);
-                return (
-                  <button
-                    key={candidateKey}
-                    aria-selected={selected}
-                    className="fui-Option floway-ui-text-editor-key-option"
-                    data-highlighted={highlighted ? 'true' : 'false'}
-                    data-option-index={index}
-                    id={optionIdFor(index)}
-                    role="option"
-                    type="button"
-                    onClick={() => switchKey(candidateKey)}
-                    onMouseEnter={() => setHighlightedIndex(index)}
-                  >
-                    <span className="floway-ui-text-editor-key-option-value">
-                      {preview.length > 0 ? preview : t('common.uiTextEditor.emptyTextPlaceholder')}
-                    </span>
-                    <span className="floway-ui-text-editor-key-option-key">{candidateKey}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <CandidateKeyListbox
+            activeKey={activeKey}
+            candidates={candidates}
+            emptyPlaceholder={t('common.uiTextEditor.emptyTextPlaceholder')}
+            getCandidatePreview={getCandidatePreview}
+            highlightedIndex={highlightedIndex}
+            listboxId={listboxId}
+            listboxRef={listboxRef}
+            onHighlight={setHighlightedIndex}
+            onSelect={switchKey}
+            optionIdFor={optionIdFor}
+          />
         )}
       </div>
 
-      <div className="floway-ui-text-editor-body">
+      <ScrollArea
+        axes="vertical"
+        className="floway-ui-text-editor-body-scroll"
+        contentClassName="floway-ui-text-editor-body"
+        noTabIndex
+        viewportClassName="floway-ui-text-editor-body-viewport"
+      >
         {supportedLanguages.map((language, index) => {
           const original = getOriginal(language, activeKey) ?? '';
           const modified = values[language] !== original;
@@ -436,7 +488,7 @@ export function EditorFlyout({ anchorRect, candidates, escapeHandlerRef, initial
             onFocus={() => setDropdownOpen(false)}
           />
         </div>
-      </div>
+      </ScrollArea>
 
       <div className="floway-ui-text-editor-footer">
         <div className="floway-ui-text-editor-footer-start">
