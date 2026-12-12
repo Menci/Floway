@@ -34,6 +34,9 @@ export const geminiGenerateContentTarget = compose({
       isInBandError: isGeminiGenerateContentErrorEvent,
       usage: geminiGenerateContentUsageOptions,
     }),
+    // Final stateless gateway shaping pass (`model.enabledFlags` + `candidate.rules`);
+    // place client-policy/semantic request transforms before it and keep placement
+    // comments synchronized across the four chat targets.
     shapeGeminiGenerateContentRequestStage,
     createEnforceStreamCompletenessStage('geminiGenerateContent', {
       missingTerminalMessage: GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
@@ -58,6 +61,8 @@ export const geminiGenerateContentCountTokensTarget = compose({
     createRecordMeteringStage('geminiGenerateContentCountTokens', {
       operation: 'chat',
     }),
+    // Same shaping boundary as `geminiGenerateContentTarget`; keep placement
+    // comments synchronized across the four chat targets.
     shapeGeminiGenerateContentRequestStage,
     createDispatchUpstreamStage('geminiGenerateContentCountTokens', {
       unsupportedUpstreamError: upstreamKind =>

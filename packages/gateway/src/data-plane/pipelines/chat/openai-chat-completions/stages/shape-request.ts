@@ -11,7 +11,15 @@ import { defineStep, required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { hasFlag, type UpstreamModel } from '@floway-dev/upstream';
 
-// Request-only payload shaping (stateless, infallible, no services or response transforms).
+// Target-side request shaping: stateless, infallible, and `services`-free
+// transforms driven by `model.enabledFlags` (including DeepSeek/Qwen/Mistral
+// outbound normalizers) and `candidate.rules`. Client-policy and semantic
+// request transforms run before this stage so `candidate.rules` finalize
+// outbound request fields; upstream wire quirks stay in the owning upstream
+// package.
+// Keep this boundary comment synchronized across all four chat
+// `stages/shape-request.ts` and `target.ts` files (preserving protocol-specific
+// differences) and review sibling chat targets together when changing it.
 export const shapeOpenAIChatCompletionsRequestStage = defineStep({
   name: 'gateway:openai-chat-completions:shape-request',
   request: {
