@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -43,6 +44,7 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
+import { encodeBase64url } from '@floway-dev/protocols/common';
 import {
   toOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesInputItem,
@@ -344,6 +346,29 @@ describe('OpenAI Responses upstream-session helpers', () => {
     expect(afterContinuation).toBe(advanceUpstreamResponsesPrefixHashMany(seed, [
       { type: 'message', role: 'user', content: 'q' },
       { type: 'message', role: 'assistant', content: 'Prefix' },
+    ]));
+
+    // Streaming canonical JSON writer preserves key-order invariance across deeply
+    // nested objects (including extra keys on merged assistant messages) and keeps
+    // surrogate pairs intact across the 32 KiB escape chunk boundary.
+    const surrogateBoundaryText = `${'a'.repeat(32_767)}\u{1F680}"tail"`;
+    const expectedSurrogateHash = encodeBase64url(
+      sha256(new TextEncoder().encode(JSON.stringify([
+        seed,
+        { content: [{ text: surrogateBoundaryText, type: 'input_text' }], role: 'user', type: 'message' },
+      ]))),
+    );
+    expect(hashItem(seed, {
+      type: 'message',
+      role: 'user',
+      content: surrogateBoundaryText,
+    })).toBe(expectedSurrogateHash);
+    const mergedExtraKeys = advanceUpstreamResponsesPrefixHashMany(seed, [
+      { type: 'message', role: 'assistant', content: 'A', extra: { b: 2, a: 1 } } as unknown as CanonicalOpenAIResponsesInputItem,
+      { type: 'message', role: 'assistant', content: 'B', extra: { a: 1, b: 2 } } as unknown as CanonicalOpenAIResponsesInputItem,
+    ]);
+    expect(mergedExtraKeys).toBe(advanceUpstreamResponsesPrefixHashMany(seed, [
+      { type: 'message', role: 'assistant', content: 'AB', extra: { a: 1, b: 2 } } as unknown as CanonicalOpenAIResponsesInputItem,
     ]));
 
     expect(outputItemsToReplayableInputItems([

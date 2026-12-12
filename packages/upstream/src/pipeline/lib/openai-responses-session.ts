@@ -5,7 +5,6 @@ import {
   encodeBase64url,
   isJsonObject,
   isOpenAIErrorBody,
-  jsonByteChunks,
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
@@ -19,24 +18,143 @@ const UPSTREAM_RESPONSES_MAX_LOOKUP_CANDIDATES = 4;
 
 const PREFIX_HASH_DOMAIN_TAG = 'floway:egress-prefix:v1';
 
-const sha256Base64url = (value: unknown): string => {
-  const hash = sha256.create();
-  for (const chunk of jsonByteChunks(value)) hash.update(chunk);
-  return encodeBase64url(hash.digest());
+const HASH_STRING_FLUSH_THRESHOLD = 8 * 1024;
+const HASH_ENCODE_SCRATCH = new Uint8Array(16 * 1024);
+const JSON_STRING_ESCAPE_CHUNK_CHARS = 32 * 1024;
+const textEncoder = new TextEncoder();
+
+// Strings without quotes, backslashes, ASCII control chars, or UTF-16 surrogates
+// need no JSON escaping and can be framed directly without copying multi-MB values.
+const NEEDS_JSON_ESCAPE_PATTERN = /[\\"\u0000-\u001f\ud800-\udfff]/;
+
+const writeJsonString = (value: string, write: (chunk: string) => void): void => {
+  if (!NEEDS_JSON_ESCAPE_PATTERN.test(value)) {
+    if (value.length < HASH_STRING_FLUSH_THRESHOLD) {
+      write(`"${value}"`);
+    } else {
+      write('"');
+      write(value);
+      write('"');
+    }
+    return;
+  }
+  if (value.length < JSON_STRING_ESCAPE_CHUNK_CHARS) {
+    write(JSON.stringify(value));
+    return;
+  }
+  write('"');
+  for (let offset = 0; offset < value.length;) {
+    let end = Math.min(value.length, offset + JSON_STRING_ESCAPE_CHUNK_CHARS);
+    if (end < value.length) {
+      const lastCode = value.charCodeAt(end - 1);
+      const nextCode = value.charCodeAt(end);
+      if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+        end += 1;
+      }
+    }
+    const escaped = JSON.stringify(value.slice(offset, end));
+    write(escaped.slice(1, -1));
+    offset = end;
+  }
+  write('"');
 };
 
-const canonicalizeJsonValue = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(canonicalizeJsonValue);
+const isJsonOmittedValue = (value: unknown): boolean =>
+  value === undefined || typeof value === 'function' || typeof value === 'symbol';
+
+// Streams deterministic key-sorted JSON directly from normalized JS values
+// without allocating recursive cloned objects or generator frames.
+const writeCanonicalJson = (value: unknown, write: (chunk: string) => void): void => {
+  if (typeof value === 'string') {
+    writeJsonString(value, write);
+    return;
+  }
+  if (typeof value === 'number') {
+    write(Number.isFinite(value) ? String(value) : 'null');
+    return;
+  }
+  if (typeof value === 'boolean') {
+    write(value ? 'true' : 'false');
+    return;
   }
   if (value === null || typeof value !== 'object') {
-    return value;
+    write('null');
+    return;
   }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, entry]) => entry !== undefined)
-    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([key, entry]) => [key, canonicalizeJsonValue(entry)] as const);
-  return Object.fromEntries(entries);
+  if (Array.isArray(value)) {
+    write('[');
+    for (let index = 0; index < value.length; index++) {
+      if (index > 0) write(',');
+      const entry = value[index];
+      if (isJsonOmittedValue(entry)) {
+        write('null');
+      } else {
+        writeCanonicalJson(entry, write);
+      }
+    }
+    write(']');
+    return;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length > 1) keys.sort();
+  write('{');
+  let first = true;
+  for (const key of keys) {
+    const entry = obj[key];
+    if (isJsonOmittedValue(entry)) continue;
+    if (!first) write(',');
+    first = false;
+    writeJsonString(key, write);
+    write(':');
+    writeCanonicalJson(entry, write);
+  }
+  write('}');
+};
+
+const stringifyCanonicalJson = (value: unknown): string => {
+  let out = '';
+  writeCanonicalJson(value, chunk => {
+    out += chunk;
+  });
+  return out;
+};
+
+const feedUtf8ToHash = (hash: ReturnType<typeof sha256.create>, text: string): void => {
+  let offset = 0;
+  while (offset < text.length) {
+    const { read, written } = textEncoder.encodeInto(
+      offset === 0 ? text : text.slice(offset),
+      HASH_ENCODE_SCRATCH,
+    );
+    if (written > 0) hash.update(HASH_ENCODE_SCRATCH.subarray(0, written));
+    offset += read;
+  }
+};
+
+const sha256Base64url = (value: unknown): string => {
+  const hash = sha256.create();
+  let buffered = '';
+  const write = (chunk: string): void => {
+    if (chunk.length >= HASH_STRING_FLUSH_THRESHOLD) {
+      if (buffered.length > 0) {
+        feedUtf8ToHash(hash, buffered);
+        buffered = '';
+      }
+      feedUtf8ToHash(hash, chunk);
+      return;
+    }
+    buffered += chunk;
+    if (buffered.length >= HASH_STRING_FLUSH_THRESHOLD) {
+      feedUtf8ToHash(hash, buffered);
+      buffered = '';
+    }
+  };
+  writeCanonicalJson(value, write);
+  if (buffered.length > 0) {
+    feedUtf8ToHash(hash, buffered);
+  }
+  return encodeBase64url(hash.digest());
 };
 
 // Wrap parsed vs unparseable upstream-emitted JSON strings in disjoint objects
@@ -44,7 +162,7 @@ const canonicalizeJsonValue = (value: unknown): unknown => {
 // order converges without colliding with raw invalid JSON strings.
 const canonicalizeStringifiedJson = (raw: string): Record<string, unknown> => {
   try {
-    return { parsed: canonicalizeJsonValue(JSON.parse(raw)) };
+    return { parsed: JSON.parse(raw) };
   } catch {
     return { raw };
   }
@@ -71,37 +189,19 @@ const makePureTextPart = (part: PureTextPart): Record<string, unknown> => (
     : { refusal: part.value, type: 'refusal' }
 );
 
-// Coalesce adjacent plain text parts of the same type and drop empty plain text
-// parts while preserving non-text parts and parts carrying extra keys such as
-// `prompt_cache_breakpoint`.
-const coalesceCanonicalContentParts = (parts: readonly unknown[]): unknown[] => {
-  const coalesced: unknown[] = [];
-  for (const part of parts) {
-    const pure = extractPureTextPart(part);
-    if (pure === null) {
-      coalesced.push(part);
-      continue;
-    }
-    if (pure.value === '') continue;
-    const prev = coalesced.at(-1);
-    const prevPure = prev === undefined ? null : extractPureTextPart(prev);
-    if (prevPure !== null && prevPure.type === pure.type) {
-      coalesced[coalesced.length - 1] = makePureTextPart({
-        ...pure,
-        value: prevPure.value + pure.value,
-      });
-    } else {
-      coalesced.push(makePureTextPart(pure));
+const deleteOwnUndefined = (record: Record<string, unknown>): void => {
+  for (const key in record) {
+    if (record[key] === undefined) {
+      delete record[key];
     }
   }
-  return coalesced;
 };
 
-const canonicalizeContentPart = (
+const normalizeContentPart = (
   part: unknown,
   isAssistant: boolean,
 ): unknown => {
-  if (!isJsonObject(part)) return canonicalizeJsonValue(part);
+  if (!isJsonObject(part)) return part;
   const next: Record<string, unknown> = { ...part };
 
   delete next.id;
@@ -132,7 +232,41 @@ const canonicalizeContentPart = (
     }
   }
 
-  return canonicalizeJsonValue(next);
+  deleteOwnUndefined(next);
+  return next;
+};
+
+const pushCoalescedContentPart = (coalesced: unknown[], part: unknown): void => {
+  const pure = extractPureTextPart(part);
+  if (pure === null) {
+    coalesced.push(part);
+    return;
+  }
+  if (pure.value === '') return;
+  const prev = coalesced.at(-1);
+  const prevPure = prev === undefined ? null : extractPureTextPart(prev);
+  if (prevPure !== null && prevPure.type === pure.type) {
+    coalesced[coalesced.length - 1] = makePureTextPart({
+      ...pure,
+      value: prevPure.value + pure.value,
+    });
+  } else {
+    coalesced.push(makePureTextPart(pure));
+  }
+};
+
+// Coalesce adjacent plain text parts of the same type and drop empty plain text
+// parts while preserving non-text parts and parts carrying extra keys such as
+// `prompt_cache_breakpoint`.
+const normalizeAndCoalesceContentParts = (
+  parts: readonly unknown[],
+  isAssistant: boolean,
+): unknown[] => {
+  const coalesced: unknown[] = [];
+  for (const rawPart of parts) {
+    pushCoalescedContentPart(coalesced, normalizeContentPart(rawPart, isAssistant));
+  }
+  return coalesced;
 };
 
 // Fingerprint-only item canonicalization (never sent upstream):
@@ -140,7 +274,7 @@ const canonicalizeContentPart = (
 //   that omit reasoning items still match stored upstream sessions.
 // - Strips ephemeral envelope/output-only metadata across all non-reference
 //   items, normalizes `function_call.arguments` as semantic JSON, and folds
-//   adjacent plain text content parts.
+//   adjacent plain text content parts without recursively cloning nested trees.
 export const canonicalizeOpenAIResponsesInputItem = (
   item: CanonicalOpenAIResponsesInputItem,
 ): unknown | null => {
@@ -163,16 +297,11 @@ export const canonicalizeOpenAIResponsesInputItem = (
     const isAssistant = record.role === 'assistant';
     delete record.phase;
     if (typeof record.content === 'string') {
-      record.content = coalesceCanonicalContentParts([
-        canonicalizeContentPart(
-          { type: isAssistant ? 'output_text' : 'input_text', text: record.content },
-          isAssistant,
-        ),
-      ]);
+      record.content = record.content === ''
+        ? []
+        : [{ text: record.content, type: isAssistant ? 'output_text' : 'input_text' }];
     } else if (Array.isArray(record.content)) {
-      record.content = coalesceCanonicalContentParts(
-        record.content.map(part => canonicalizeContentPart(part, isAssistant)),
-      );
+      record.content = normalizeAndCoalesceContentParts(record.content, isAssistant);
     }
   } else if (type === 'web_search_call') {
     // `web_search_call.results` is output-only (rejected on input replay).
@@ -210,9 +339,7 @@ export const canonicalizeOpenAIResponsesInputItem = (
       delete record.caller;
     }
     if (Array.isArray(record.output)) {
-      record.output = coalesceCanonicalContentParts(
-        record.output.map(part => canonicalizeContentPart(part, false)),
-      );
+      record.output = normalizeAndCoalesceContentParts(record.output, false);
     }
   } else if (type === 'shell_call_output' && Array.isArray(record.output)) {
     record.output = record.output.map(entry => {
@@ -222,7 +349,8 @@ export const canonicalizeOpenAIResponsesInputItem = (
     });
   }
 
-  return canonicalizeJsonValue(record);
+  deleteOwnUndefined(record);
+  return record;
 };
 
 interface CanonicalAssistantMessage extends Record<string, unknown> {
@@ -245,16 +373,18 @@ const canMergeAssistantMessages = (
   const rightKeys = Object.keys(right);
   if (leftKeys.length === 3 && rightKeys.length === 3) return true;
   if (leftKeys.length !== rightKeys.length) return false;
-  return JSON.stringify({ ...left, content: null }) === JSON.stringify({ ...right, content: null });
+  return stringifyCanonicalJson({ ...left, content: null }) === stringifyCanonicalJson({ ...right, content: null });
 };
 
 const mergeAssistantMessages = (
   left: CanonicalAssistantMessage,
   right: CanonicalAssistantMessage,
-): CanonicalAssistantMessage => ({
-  ...left,
-  content: coalesceCanonicalContentParts([...left.content, ...right.content]),
-});
+): CanonicalAssistantMessage => {
+  const merged: unknown[] = [];
+  for (const part of left.content) pushCoalescedContentPart(merged, part);
+  for (const part of right.content) pushCoalescedContentPart(merged, part);
+  return { ...left, content: merged };
+};
 
 // Incremental Merkle chain state that buffers a trailing canonical assistant
 // message so adjacent assistant messages (including across skipped `reasoning`
