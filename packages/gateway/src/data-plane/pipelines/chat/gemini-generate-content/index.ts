@@ -4,6 +4,9 @@ import {
   unwrapGeminiGenerateContentAffinity,
 } from './lib/affinity.ts';
 import {
+  encodeGeminiSseFailure,
+  formatGeminiEarlyError,
+  GEMINI_SSE_KEEP_ALIVE_FRAME,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentPanicResponse,
   geminiGenerateContentRoutingUnavailableError,
@@ -18,6 +21,7 @@ import { routeGeminiGenerateContentTargetStage } from './stages/route-target.ts'
 import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { geminiGenerateContentTarget } from './target.ts';
 import {
+  createEarlyStreamHttpStage,
   createResolveCandidatesStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -49,6 +53,14 @@ const geminiGenerateContentGeneratePipeline = compose({
   response: INBOUND_HTTP_RESPONSE,
   stages: [
     parseGeminiGenerateContentHttpStage,
+    createEarlyStreamHttpStage({
+      name: 'gateway:gemini-generate-content:early-stream',
+      protocol: 'geminiGenerateContent',
+      keepAliveFrame: () => GEMINI_SSE_KEEP_ALIVE_FRAME,
+      formatErrorFrames: formatGeminiEarlyError,
+      onPanic: (panic, producer) => [encodeGeminiSseFailure(panic, producer.services.dump)],
+      panicLogMessage: 'Mid-stream panic while encoding Gemini GenerateContent SSE response',
+    }),
     encodeGeminiGenerateContentHttpStage,
     createResolveCandidatesStage({
       kind: 'chat',

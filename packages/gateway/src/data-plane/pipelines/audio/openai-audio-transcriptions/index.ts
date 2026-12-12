@@ -2,7 +2,9 @@ import { openaiAudioTranscriptionsUsageOptions } from './lib/usage.ts';
 import { encodeOpenAIAudioTranscriptionsHttpStage } from './stages/encode-http.ts';
 import { parseOpenAIAudioTranscriptionsHttpStage } from './stages/parse-http.ts';
 import {
+  COMMENT_KEEP_ALIVE,
   createDispatchUpstreamStage,
+  createEarlyStreamHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
   gatewaySpace,
@@ -11,6 +13,8 @@ import {
   runFailoverStage,
 } from '../../common/index.ts';
 import {
+  encodeOpenAISseFailure,
+  formatOpenAIJsonDataEarlyError,
   localApiError,
   openaiPanicResponse,
   openaiUnsupportedUpstreamError,
@@ -29,6 +33,15 @@ export const openaiAudioTranscriptionsEntry = {
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseOpenAIAudioTranscriptionsHttpStage,
+      createEarlyStreamHttpStage({
+        name: 'gateway:openai-audio-transcriptions:early-stream',
+        protocol: 'openaiAudioTranscriptions',
+        consumeStream: true,
+        keepAliveFrame: () => COMMENT_KEEP_ALIVE,
+        formatErrorFrames: formatOpenAIJsonDataEarlyError,
+        onPanic: (panic, producer) => [encodeOpenAISseFailure(panic, producer.services.dump)],
+        panicLogMessage: 'Mid-stream panic while encoding OpenAI Audio Transcriptions SSE',
+      }),
       encodeOpenAIAudioTranscriptionsHttpStage,
       createResolveCandidatesStage({
         kind: 'transcription',

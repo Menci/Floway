@@ -2,13 +2,13 @@ import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
   createEncodeDualModeHttpStage,
   jsonRenderedHttpError,
-  renderedErrorText,
   type GatewayServices,
-  type RenderedHttpError,
   type StreamCollector,
 } from '../../../common/index.ts';
 import {
+  ANTHROPIC_SSE_KEEP_ALIVE_FRAME,
   anthropicMessagesErrorHttpStatus,
+  encodeAnthropicSseFailure,
   internalAnthropicMessagesErrorPayload,
   wrapNonJsonAnthropicMessagesError,
 } from '../lib/encode-http.ts';
@@ -21,27 +21,8 @@ import {
   type AnthropicMessagesResult,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import {
-  eventFrame,
-  isJsonObject,
-  sseFrame,
-  type SseWritableFrame,
-} from '@floway-dev/protocols/common';
+import { eventFrame } from '@floway-dev/protocols/common';
 import type { HttpResponseHead } from '@floway-dev/upstream';
-
-const KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
-
-// Anthropic's SSE error body uses its Messages API error types.
-// https://github.com/anthropics/anthropic-sdk-typescript/blob/3f13f60335f8bcf91a782785f4f16e4267c999ad/src/resources/shared.ts#L247-L255
-const encodeAnthropicSseFailure = (
-  error: unknown,
-  dump: GatewayServices['dump'],
-): SseWritableFrame => {
-  const payload = internalAnthropicMessagesErrorPayload(toInternalDebugError(error));
-  const event = { ...payload, error: { ...payload.error, type: 'api_error' } };
-  dump?.frame(eventFrame(event));
-  return sseFrame(JSON.stringify(event), 'error');
-};
 
 const createAnthropicMessagesCollector = (
   head: HttpResponseHead,
@@ -86,26 +67,6 @@ const createAnthropicMessagesCollector = (
   };
 };
 
-const formatAnthropicEarlyError = (
-  response: RenderedHttpError,
-  dump: GatewayServices['dump'],
-): readonly SseWritableFrame[] => {
-  const parsed = response.body.kind === 'json' ? response.body.value : null;
-  const event = isJsonObject(parsed) && parsed.type === 'error' && isJsonObject(parsed.error)
-    ? parsed
-    : {
-        type: 'error',
-        error: {
-          type: 'api_error',
-          message: isJsonObject(parsed) && isJsonObject(parsed.error) && typeof parsed.error.message === 'string'
-            ? parsed.error.message
-            : renderedErrorText(response) || `HTTP ${response.head.status}`,
-        },
-      };
-  dump?.frame(eventFrame(event));
-  return [sseFrame(JSON.stringify(event), 'error')];
-};
-
 export const encodeAnthropicMessagesHttpStage = createEncodeDualModeHttpStage('anthropicMessages', {
   name: 'gateway:anthropic-messages:encode-http',
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
@@ -115,7 +76,7 @@ export const encodeAnthropicMessagesHttpStage = createEncodeDualModeHttpStage('a
     internalAnthropicMessagesErrorPayload(toInternalDebugError(cause)),
   ),
   createSseHandlers: () => ({
-    keepAliveFrame: KEEP_ALIVE_FRAME,
+    keepAliveFrame: ANTHROPIC_SSE_KEEP_ALIVE_FRAME,
     panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
     onEvent: (event, producer) => {
       const frame = eventFrame(event);
@@ -129,8 +90,4 @@ export const encodeAnthropicMessagesHttpStage = createEncodeDualModeHttpStage('a
     onStreamError: (streamError, producer) => [encodeAnthropicSseFailure(streamError, producer.services.dump)],
     onPanic: (panic, producer) => [encodeAnthropicSseFailure(panic, producer.services.dump)],
   }),
-  earlyStream: {
-    protocol: 'anthropicMessages',
-    formatErrorFrames: formatAnthropicEarlyError,
-  },
 });

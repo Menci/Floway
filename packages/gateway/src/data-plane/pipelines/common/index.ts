@@ -19,6 +19,7 @@ export {
   toOwnedBytes,
 } from './lib/http-response.ts';
 export {
+  COMMENT_KEEP_ALIVE,
   createStreamKeepAliveWaiter,
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   type StreamKeepAliveWaiter,
@@ -37,9 +38,6 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export {
-  COMMENT_KEEP_ALIVE,
-  EARLY_STREAM_GRACE_PERIOD_MS,
-  wrapEarlySseStream,
   wrapSseStream,
   type SseStreamHandlers,
 } from './lib/sse-stream.ts';
@@ -69,6 +67,11 @@ export {
   type WebSocketMessage,
 } from './space.ts';
 export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
+export {
+  createEarlyStreamHttpStage,
+  EARLY_STREAM_GRACE_PERIOD_MS,
+  type EarlyStreamStageOptions,
+} from './stages/early-stream.ts';
 export {
   bufferedScalarEncoder,
   createEncodeBufferedHttpStage,

@@ -7,7 +7,10 @@ import {
   jsonErrorHttpResponse,
   panicHttpStatus,
   protocolError,
+  renderedErrorText,
+  type GatewayServices,
   type InboundHttpResponse,
+  type RenderedHttpError,
 } from '../../../common/index.ts';
 import type { Err } from '@floway-dev/pipeline';
 import {
@@ -15,6 +18,12 @@ import {
   type AnthropicErrorBodyEx,
   type AnthropicMessagesErrorEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
+import {
+  eventFrame,
+  isJsonObject,
+  sseFrame,
+  type SseWritableFrame,
+} from '@floway-dev/protocols/common';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type { OperationError } from '@floway-dev/upstream';
 
@@ -118,3 +127,37 @@ export const wrapNonJsonAnthropicMessagesError = (
   'api_error',
   text.trim() || `Upstream returned HTTP ${status}.`,
 );
+
+export const ANTHROPIC_SSE_KEEP_ALIVE_FRAME: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
+
+// Anthropic's SSE error body uses its Messages API error types.
+// https://github.com/anthropics/anthropic-sdk-typescript/blob/3f13f60335f8bcf91a782785f4f16e4267c999ad/src/resources/shared.ts#L247-L255
+export const encodeAnthropicSseFailure = (
+  error: unknown,
+  dump: GatewayServices['dump'],
+): SseWritableFrame => {
+  const payload = internalAnthropicMessagesErrorPayload(toInternalDebugError(error));
+  const event = { ...payload, error: { ...payload.error, type: 'api_error' } };
+  dump?.frame(eventFrame(event));
+  return sseFrame(JSON.stringify(event), 'error');
+};
+
+export const formatAnthropicEarlyError = (
+  response: RenderedHttpError,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const parsed = response.body.kind === 'json' ? response.body.value : null;
+  const event = isJsonObject(parsed) && parsed.type === 'error' && isJsonObject(parsed.error)
+    ? parsed
+    : {
+        type: 'error',
+        error: {
+          type: 'api_error',
+          message: isJsonObject(parsed) && isJsonObject(parsed.error) && typeof parsed.error.message === 'string'
+            ? parsed.error.message
+            : renderedErrorText(response) || `HTTP ${response.head.status}`,
+        },
+      };
+  dump?.frame(eventFrame(event));
+  return [sseFrame(JSON.stringify(event), 'error')];
+};

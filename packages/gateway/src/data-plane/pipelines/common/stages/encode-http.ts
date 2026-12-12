@@ -11,11 +11,7 @@ import {
   sseResponseHeaders,
 } from '../lib/http-response.ts';
 import {
-  EARLY_STREAM_GRACE_PERIOD_MS,
-  waitForCallOrTimeout,
-  wrapEarlySseStream,
   wrapSseStream,
-  type SettledCallOutcome,
   type SseStreamHandlers,
 } from '../lib/sse-stream.ts';
 import type { GatewayServices, InboundHttpResponseValue } from '../space.ts';
@@ -25,7 +21,6 @@ import {
   isStream,
   required,
   service,
-  setHeader,
   type Err,
   type HttpHeaders,
   type Ok,
@@ -37,12 +32,7 @@ import {
   type Stream,
   type TypedKeySpec,
 } from '@floway-dev/pipeline';
-import {
-  isEarlyStreamResponseEnabled,
-  type BufferedHttpBody,
-  type SseWritableFrame,
-  type StreamingHttpProtocol,
-} from '@floway-dev/protocols/common';
+import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import type {
   HttpResponseHead,
   OperationError,
@@ -156,25 +146,10 @@ const encodeSseHttpResponse = <TEvent>(
   },
 );
 
-interface EarlyStreamEncodeConfig<TEvent, ReqNeeds extends TypedKeySpec> {
-  readonly protocol: StreamingHttpProtocol;
-  readonly wantsStream: (request: PickTypedSpec<ReqNeeds>) => boolean;
-  readonly sseHeaders: () => HttpHeaders;
-  readonly createSseHandlers: (
-    request: PickTypedSpec<ReqNeeds>,
-    producer: StageScope<GatewayServices>,
-  ) => SseStreamHandlers<TEvent>;
-  readonly formatErrorFrames: (
-    response: RenderedHttpError,
-    dump: GatewayServices['dump'],
-  ) => readonly SseWritableFrame[];
-}
-
 const defineEncodeHttpStage = <
   TResponse extends Result<OperationOk<any>, OperationError<any>>,
   const ReqNeeds extends TypedKeySpec = Record<never, never>,
   const ReqConsumes extends readonly (keyof ReqNeeds & string)[] = readonly [],
-  TEvent = never,
 >(options: {
   readonly name: string;
   readonly needs?: ReqNeeds;
@@ -185,7 +160,6 @@ const defineEncodeHttpStage = <
     request: PickTypedSpec<ReqNeeds>,
     scope: StageScope<GatewayServices>,
   ) => InboundHttpResponseValue | Promise<InboundHttpResponseValue>;
-  readonly earlyStream?: EarlyStreamEncodeConfig<TEvent, ReqNeeds>;
 }) => {
   const needs = (options.needs ?? {}) as ReqNeeds;
   const consumes = (options.consumes ?? []) as ReqConsumes;
@@ -220,62 +194,6 @@ const defineEncodeHttpStage = <
     );
   };
 
-  const finishExecute = async (
-    neededInput: PickTypedSpec<ReqNeeds>,
-    call: Promise<{ readonly response: TResponse } & Record<string, unknown>>,
-    scope: StageScope<GatewayServices>,
-  ): Promise<Record<string, unknown>> => {
-    const earlyStream = options.earlyStream;
-    const wantsEarlyStream = earlyStream !== undefined
-      && isEarlyStreamResponseEnabled(scope.services.auth.clientSettings, earlyStream.protocol)
-      && earlyStream.wantsStream(neededInput);
-
-    if (!wantsEarlyStream) {
-      const res = await call;
-      const { response, ...rest } = res;
-      return {
-        ...rest,
-        'inbound.http.response': await renderResult(response, neededInput, scope),
-      };
-    }
-
-    const settledCall: Promise<SettledCallOutcome<{ readonly response: TResponse } & Record<string, unknown>>> = call.then(
-      value => ({ ok: true as const, value }),
-      error => ({ ok: false as const, error }),
-    );
-    const grace = await waitForCallOrTimeout(settledCall, scope.signal, EARLY_STREAM_GRACE_PERIOD_MS);
-    if (grace.kind === 'aborted') {
-      scope.cancel(call);
-      return {
-        'inbound.http.response': {
-          head: { status: 499, headers: [] },
-          body: { kind: 'none' },
-        },
-      };
-    }
-    if (grace.kind === 'settled') {
-      if (!grace.outcome.ok) throw grace.outcome.error;
-      const { response, ...rest } = grace.outcome.value;
-      return {
-        ...rest,
-        'inbound.http.response': await renderResult(response, neededInput, scope),
-      };
-    }
-
-    const headers = setHeader(earlyStream.sseHeaders(), 'x-accel-buffering', 'no');
-    const stream = wrapEarlySseStream<TEvent, TResponse>(scope, call, settledCall, {
-      createHandlers: producer => earlyStream.createSseHandlers(neededInput, producer),
-      renderError: options.renderError,
-      formatErrorFrames: earlyStream.formatErrorFrames,
-    });
-    return {
-      'inbound.http.response': inboundHttpResponseValue(
-        { status: 200, headers },
-        { kind: 'sse', stream },
-      ),
-    };
-  };
-
   return defineStep({
     name: options.name,
     services: service<GatewayServices>(),
@@ -292,20 +210,14 @@ const defineEncodeHttpStage = <
         'inbound.http.response': required<InboundHttpResponseValue>(),
       },
     },
-    shortCircuit: {
-      'inbound.http.response': required<InboundHttpResponseValue>(),
-    },
-    // Synchronous trampoline drops `req` and `nextReq` from the stack before
-    // any await so multi-MB request payloads stay eligible for GC during slow
-    // upstream TTFB and streaming.
-    execute: (req, scope) => {
+    execute: async (req, scope) => {
       const { neededInput, nextReq } = splitRequest(req as Record<string, unknown>);
-      const call = scope.next(nextReq as Parameters<typeof scope.next>[0]);
-      return finishExecute(
-        neededInput,
-        call as Promise<{ readonly response: TResponse } & Record<string, unknown>>,
-        scope,
-      ) as ReturnType<typeof scope.next> & Promise<{ 'inbound.http.response': InboundHttpResponseValue }>;
+      const res = await scope.next(nextReq as Parameters<typeof scope.next>[0]);
+      const { response, ...rest } = res;
+      return {
+        ...rest,
+        'inbound.http.response': await renderResult(response, neededInput, scope),
+      };
     },
   });
 };
@@ -367,33 +279,13 @@ export const createEncodeStreamOrScalarHttpStage = <
       request: PickTypedSpec<ExtraNeeds>,
       producer: StageScope<GatewayServices>,
     ) => SseStreamHandlers<ProtocolStreamEvent<Op>>;
-    readonly earlyStream?: {
-      readonly protocol: StreamingHttpProtocol;
-      readonly wantsStream: (request: PickTypedSpec<ExtraNeeds>) => boolean;
-      readonly formatErrorFrames: (
-        response: RenderedHttpError,
-        dump: GatewayServices['dump'],
-      ) => readonly SseWritableFrame[];
-    };
   } & HttpErrorRenderer<ProtocolOperationError<Op>>,
-) => {
-  const buildSseHeaders = options.sseHeaders ?? sseResponseHeaders;
-  return defineEncodeHttpStage<ProtocolOperationResult<Op>, ExtraNeeds, ExtraConsumes, ProtocolStreamEvent<Op>>({
+) =>
+  defineEncodeHttpStage<ProtocolOperationResult<Op>, ExtraNeeds, ExtraConsumes>({
     name: options.name,
     ...(options.needs !== undefined ? { needs: options.needs } : {}),
     ...(options.consumes !== undefined ? { consumes: options.consumes } : {}),
     renderError: resolveErrorRenderer(options),
-    ...(options.earlyStream !== undefined
-      ? {
-          earlyStream: {
-            protocol: options.earlyStream.protocol,
-            wantsStream: options.earlyStream.wantsStream,
-            sseHeaders: () => buildSseHeaders({ status: options.sseStatus ?? 200, headers: [] }),
-            createSseHandlers: options.createSseHandlers,
-            formatErrorFrames: options.earlyStream.formatErrorFrames,
-          },
-        }
-      : {}),
     encodeOk: ({ head, body }, extraInput, scope) => {
       if (!isStream(body)) {
         return encodeScalarHttpResponse(head, options.encodeScalar(body as ProtocolScalarResponse<Op>, head));
@@ -408,7 +300,6 @@ export const createEncodeStreamOrScalarHttpStage = <
       );
     },
   });
-};
 
 type DualModeStreamOp = {
   [K in ProtocolOp]: ProtocolResponse<K> extends Stream<any, OperationStreamError> ? K : never;
@@ -444,13 +335,6 @@ export const createEncodeDualModeHttpStage = <
     ) => SseStreamHandlers<ProtocolStreamEvent<Op>>;
     readonly jsonHeaders?: (head: HttpResponseHead) => HttpHeaders;
     readonly sseHeaders?: (head: HttpResponseHead) => HttpHeaders;
-    readonly earlyStream?: {
-      readonly protocol: StreamingHttpProtocol;
-      readonly formatErrorFrames: (
-        response: RenderedHttpError,
-        dump: GatewayServices['dump'],
-      ) => readonly SseWritableFrame[];
-    };
   } & HttpErrorRenderer<ProtocolOperationError<Op>>,
 ) => {
   const extraConsumes = options.consumes ?? [];
@@ -460,32 +344,12 @@ export const createEncodeDualModeHttpStage = <
   } as DualModeBaseNeeds & ExtraNeeds;
   const consumes = ['stream', ...extraConsumes] as readonly ['stream', ...ExtraConsumes];
   const buildJsonHeaders = options.jsonHeaders ?? jsonResponseHeaders;
-  const buildSseHeaders = options.sseHeaders ?? sseResponseHeaders;
 
-  return defineEncodeHttpStage<
-    ProtocolOperationResult<Op>,
-    DualModeBaseNeeds & ExtraNeeds,
-    readonly ['stream', ...ExtraConsumes],
-    ProtocolStreamEvent<Op>
-  >({
+  return defineEncodeHttpStage<ProtocolOperationResult<Op>, DualModeBaseNeeds & ExtraNeeds, readonly ['stream', ...ExtraConsumes]>({
     name: options.name,
     needs,
     consumes,
     renderError: resolveErrorRenderer(options),
-    ...(options.earlyStream !== undefined
-      ? {
-          earlyStream: {
-            protocol: options.earlyStream.protocol,
-            wantsStream: request => (request as Record<string, unknown>).stream as boolean,
-            sseHeaders: () => buildSseHeaders({ status: 200, headers: [] }),
-            createSseHandlers: (request, producer) => {
-              const { stream: _stream, ...extraInput } = request as Record<string, unknown>;
-              return options.createSseHandlers(extraInput as PickTypedSpec<ExtraNeeds>, producer);
-            },
-            formatErrorFrames: options.earlyStream.formatErrorFrames,
-          },
-        }
-      : {}),
     encodeOk: async ({ head, body }, request, scope) => {
       const { stream: rawStream, ...extraInput } = request as Record<string, unknown>;
       const wantsStream = rawStream as boolean;

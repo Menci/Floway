@@ -1,22 +1,19 @@
 import {
-  internalDebugErrorFields,
-  toInternalDebugError,
-} from '../../../../shared/internal-error.ts';
-import {
-  COMMENT_KEEP_ALIVE,
   createEncodeDualModeHttpStage,
   jsonRenderedHttpError,
   jsonResponseHeaders,
-  renderedErrorText,
-  sseResponseHeaders,
   type GatewayServices,
-  type RenderedHttpError,
   type SseStreamHandlers,
   type StreamCollector,
 } from '../../../common/index.ts';
 import { openaiInternalErrorPayload } from '../../../common/lib/openai-errors.ts';
 import {
+  buildOpenAIResponsesSseHeaders,
+  encodeOpenAIResponsesErrorEvent,
+  OPENAI_RESPONSES_DONE_FRAME,
   openaiResponsesErrorHttpStatus,
+  openaiResponsesInternalError,
+  openaiResponsesKeepAliveFrame,
   wrapNonJsonOpenAIResponsesError,
 } from '../lib/encode-http.ts';
 import {
@@ -32,9 +29,6 @@ import {
 } from '@floway-dev/pipeline';
 import {
   eventFrame,
-  isJsonObject,
-  sseFrame,
-  type ResolvedClientSettings,
   type SseWritableFrame,
 } from '@floway-dev/protocols/common';
 import {
@@ -48,28 +42,8 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import type { HttpResponseHead } from '@floway-dev/upstream';
 
-// https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L82-L86
-const DONE_FRAME = sseFrame('[DONE]');
-const PING_KEEP_ALIVE: SseWritableFrame = sseFrame(JSON.stringify({ type: 'ping' }), 'ping');
-
-// Rust `eventsource-stream` discards SSE comments without yielding, so clients
-// such as OpenAI Codex never reset their stream idle timer on `: keepalive`,
-// whereas `event: ping` + `{"type":"ping"}` resets the timer and hits their
-// wildcard branch. Official Node/Python SDK stream helpers reject unknown event
-// types, so this remains opt-in via client settings.
-// https://github.com/jpopesculian/eventsource-stream/blob/3d46f1c758f9ee4681e9da0427556d24c53f9c01/src/event_stream.rs#L70
-// https://github.com/openai/codex/blob/cc02805fc5bdf6690c3aae14678d5785c55909f8/codex-rs/codex-api/src/sse/responses.rs#L622-L720
-const openaiResponsesKeepAliveFrame = (clientSettings: ResolvedClientSettings): SseWritableFrame =>
-  clientSettings.openaiResponsesPingKeepAlive.value ? PING_KEEP_ALIVE : COMMENT_KEEP_ALIVE;
-
 const buildOpenAIResponsesJsonHeaders = (head: HttpResponseHead): HttpHeaders => setHeader(
   jsonResponseHeaders(head),
-  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
-  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
-);
-
-const buildOpenAIResponsesSseHeaders = (head: Pick<HttpResponseHead, 'headers'>): HttpHeaders => setHeader(
-  sseResponseHeaders(head),
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 );
@@ -150,7 +124,7 @@ const createOpenAIResponsesSseHandlers = (
   };
 
   const buildFailedTrailer = (failure: OpenAIResponsesErrorEx): readonly SseWritableFrame[] => {
-    if (announced === undefined) return [DONE_FRAME];
+    if (announced === undefined) return [OPENAI_RESPONSES_DONE_FRAME];
     // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L419-L444
     const output = [...completedItems]
       .sort(([left], [right]) => left - right)
@@ -167,29 +141,15 @@ const createOpenAIResponsesSseHandlers = (
           error: failure,
         },
       }),
-      DONE_FRAME,
+      OPENAI_RESPONSES_DONE_FRAME,
     ];
   };
 
   const encodeOpenAIResponsesSseFailure = (error: unknown): readonly SseWritableFrame[] => {
     if (upstreamFailure !== undefined) return buildFailedTrailer(upstreamFailure);
-    const debug = toInternalDebugError(error);
-    const failure: OpenAIResponsesErrorEx = {
-      code: debug.type,
-      message: debug.message,
-      provider_specific_fields: internalDebugErrorFields(debug),
-    };
-    // SDKs raise on the nested payload; the Responses event also has native top-level fields.
-    // https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/core/streaming.ts#L69-L71
+    const failure = openaiResponsesInternalError(error);
     return [
-      encodeEvent({
-        type: 'error',
-        sequence_number: nextSequence++,
-        code: failure.code,
-        message: failure.message,
-        param: null,
-        error: failure,
-      }),
+      encodeOpenAIResponsesErrorEvent(failure, nextSequence++, producer.services.dump),
       ...buildFailedTrailer(failure),
     ];
   };
@@ -241,7 +201,7 @@ const createOpenAIResponsesSseHandlers = (
         if (event.type === 'response.failed') {
           producer.services.dump?.failed(event.response.error?.message ?? 'OpenAI Responses response.failed');
         }
-        frames.push(DONE_FRAME);
+        frames.push(OPENAI_RESPONSES_DONE_FRAME);
       }
       return frames;
     },
@@ -255,47 +215,6 @@ const createOpenAIResponsesSseHandlers = (
   };
 };
 
-const formatOpenAIResponsesEarlyError = (
-  response: RenderedHttpError,
-  dump: GatewayServices['dump'],
-): readonly SseWritableFrame[] => {
-  const parsed = response.body.kind === 'json' ? response.body.value : null;
-  let code = `http_${response.head.status}`;
-  let message = '';
-  let nestedError: Record<string, unknown> | null = null;
-
-  if (isJsonObject(parsed)) {
-    if (isJsonObject(parsed.error)) {
-      const errObj = parsed.error;
-      if (typeof errObj.code === 'string') code = errObj.code;
-      else if (typeof errObj.type === 'string') code = errObj.type;
-      if (typeof errObj.message === 'string') message = errObj.message;
-      nestedError = { ...errObj, code };
-    } else if (typeof parsed.message === 'string') {
-      if (typeof parsed.code === 'string') code = parsed.code;
-      message = parsed.message;
-    }
-  }
-
-  if (message.length === 0) {
-    message = renderedErrorText(response) || `HTTP ${response.head.status}`;
-  }
-  const errorObject = nestedError !== null
-    ? { ...nestedError, message }
-    : { code, message };
-
-  const event = {
-    type: 'error',
-    sequence_number: 0,
-    code,
-    message,
-    param: null,
-    error: errorObject,
-  };
-  dump?.frame(eventFrame(event));
-  return [sseFrame(JSON.stringify(event), 'error'), DONE_FRAME];
-};
-
 export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('openaiResponses', {
   name: 'gateway:openai-responses:encode-http',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
@@ -304,8 +223,4 @@ export const encodeOpenAIResponsesHttpStage = createEncodeDualModeHttpStage('ope
   createSseHandlers: createOpenAIResponsesSseHandlers,
   jsonHeaders: buildOpenAIResponsesJsonHeaders,
   sseHeaders: buildOpenAIResponsesSseHeaders,
-  earlyStream: {
-    protocol: 'openaiResponses',
-    formatErrorFrames: formatOpenAIResponsesEarlyError,
-  },
 });

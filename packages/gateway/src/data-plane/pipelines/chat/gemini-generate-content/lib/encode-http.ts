@@ -7,15 +7,26 @@ import {
   filterResponseHeaders,
   jsonErrorHttpResponse,
   protocolError,
+  renderedErrorText,
+  type GatewayServices,
   type InboundHttpResponse,
   type RenderedHttpError,
 } from '../../../common/index.ts';
 import { setHeader, type Err } from '@floway-dev/pipeline';
-import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
+  eventFrame,
+  isJsonObject,
+  sseFrame,
+  sseRawFrame,
+  type BufferedHttpBody,
+  type SseWritableFrame,
+} from '@floway-dev/protocols/common';
+import {
+  geminiGenerateContentProtocolFrameToSSEFrame,
   geminiGenerateContentStatusForHttpStatus,
   googleRpcHttpStatusCode,
   type GeminiGenerateContentErrorResponse,
+  type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { TranslateInputError } from '@floway-dev/translate';
 import type { OperationError } from '@floway-dev/upstream';
@@ -181,4 +192,39 @@ export const renderGeminiGenerateContentError = (
       ),
     },
   };
+};
+
+// GenerateContent defines no keep-alive event, and Google's Go SDK rejects
+// SSE comments: every `\n\n`-delimited block must start with `data:`, except
+// an empty one, which it skips.
+// https://github.com/googleapis/go-genai/blob/14c58404fc12605053e7f2fab4986cb442c2a6c6/api_client.go#L494-L553
+// https://github.com/googleapis/go-genai/blob/14c58404fc12605053e7f2fab4986cb442c2a6c6/api_client.go#L660-L663
+export const GEMINI_SSE_KEEP_ALIVE_FRAME: SseWritableFrame = sseRawFrame('\n\n');
+
+export const encodeGeminiSseFailure = (
+  error: unknown,
+  dump: GatewayServices['dump'],
+): SseWritableFrame => {
+  const payload = internalGeminiGenerateContentErrorPayload(500, toInternalDebugError(error));
+  const frame = eventFrame<GeminiGenerateContentStreamEvent>(payload);
+  dump?.frame(frame);
+  return geminiGenerateContentProtocolFrameToSSEFrame(frame)!;
+};
+
+export const formatGeminiEarlyError = (
+  response: RenderedHttpError,
+  dump: GatewayServices['dump'],
+): readonly SseWritableFrame[] => {
+  const parsed = response.body.kind === 'json' ? response.body.value : null;
+  const payload = isJsonObject(parsed) && isJsonObject(parsed.error)
+    ? parsed
+    : {
+        error: {
+          code: response.head.status,
+          message: renderedErrorText(response) || `HTTP ${response.head.status}`,
+          status: 'UNKNOWN',
+        },
+      };
+  dump?.frame(eventFrame(payload));
+  return [sseFrame(JSON.stringify(payload))];
 };
