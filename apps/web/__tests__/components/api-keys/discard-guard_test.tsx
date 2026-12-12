@@ -6,6 +6,7 @@ import { KeyDialog } from '../../../src/components/api-keys/editor';
 import { OutcomeToastProvider } from '../../../src/components/ui/outcome-toast';
 import { i18n } from '../../../src/i18n';
 import { renderInApp } from '../../render';
+import { resolveClientSettings } from '@floway-dev/protocols/browser';
 
 // A key dialog holds a name, a key of the operator's own, an upstream selection
 // and two retention windows, none of which exist anywhere else while the dialog
@@ -16,11 +17,10 @@ const apiKey: ApiKey = {
   name: 'First key',
   key: 'sk-first',
   upstream_ids: null,
-  randomize_upstreams: false,
   created_at: '2026-01-01T00:00:00.000Z',
   last_used_at: null,
   dump_retention_seconds: null,
-  responses_retention_seconds: 0,
+  client_settings: {},
 };
 
 const renderKeyDialog = (onOpenChange: (open: boolean) => void) => renderInApp(
@@ -31,6 +31,7 @@ const renderKeyDialog = (onOpenChange: (open: boolean) => void) => renderInApp(
       onOpenChange={onOpenChange}
       onSaved={vi.fn()}
       open
+      parentClientSettings={resolveClientSettings({})}
       upstreams={[]}
     />
   </OutcomeToastProvider>,

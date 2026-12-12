@@ -6,12 +6,12 @@ import { KeyDialog } from '../../../src/components/api-keys/editor';
 import { OutcomeToastProvider } from '../../../src/components/ui/outcome-toast';
 import { i18n } from '../../../src/i18n';
 import { renderInApp } from '../../render';
+import { resolveClientSettings } from '@floway-dev/protocols/browser';
 
 const apiKey: ApiKey = {
   id: 'empty', name: 'Empty key', key: 'sk-empty', upstream_ids: [],
-  randomize_upstreams: false,
   created_at: '2026-01-01T00:00:00.000Z', last_used_at: null,
-  dump_retention_seconds: null, responses_retention_seconds: 0,
+  dump_retention_seconds: null, client_settings: {},
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -23,7 +23,7 @@ describe('API key upstream limits', () => {
     const onSaved = vi.fn(async () => {});
     renderInApp(<OutcomeToastProvider><KeyDialog
       {...(mode === 'create' ? { mode } : { mode, apiKey })}
-      onOpenChange={vi.fn()} onSaved={onSaved} open upstreams={[]}
+      onOpenChange={vi.fn()} onSaved={onSaved} open parentClientSettings={resolveClientSettings({})} upstreams={[]}
     /></OutcomeToastProvider>);
     const toggle = screen.getByRole('switch', { name: i18n.t('apiKeys.upstreamAccess.title') });
     if (mode === 'create') {
@@ -57,9 +57,36 @@ describe('API key upstream limits', () => {
       onOpenChange={vi.fn()}
       onSaved={vi.fn(async () => {})}
       open
+      parentClientSettings={resolveClientSettings({})}
       upstreams={[]}
     /></OutcomeToastProvider>);
 
     expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('submits client_settings overrides from the key dialog', async () => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(apiKey));
+    vi.stubGlobal('fetch', fetch);
+    const onSaved = vi.fn(async () => {});
+    renderInApp(<OutcomeToastProvider><KeyDialog
+      apiKey={apiKey}
+      mode="edit"
+      onOpenChange={vi.fn()}
+      onSaved={onSaved}
+      open
+      parentClientSettings={resolveClientSettings({ global: { randomizeUpstreams: true } })}
+      upstreams={[]}
+    /></OutcomeToastProvider>);
+
+    fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') }));
+    fireEvent.click(await screen.findByRole('option', { name: i18n.t('common.off') }));
+
+    const save = screen.getByRole('button', { name: i18n.t('apiKeys.actions.save') });
+    await act(async () => { save.click(); });
+    expect(onSaved).toHaveBeenCalledOnce();
+    const requestInit = fetch.mock.calls[0]![1];
+    expect(JSON.parse(String(requestInit?.body))).toMatchObject({
+      client_settings: { randomizeUpstreams: false },
+    });
   });
 });
