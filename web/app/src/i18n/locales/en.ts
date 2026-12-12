@@ -197,6 +197,8 @@ const en = {
         documentTitleCopy: 'Copy upstream',
         unsaved: 'Unsaved changes',
         pathOverridesHint: 'Leave an entry blank to use its default /v1 path.',
+        openaiResponsesRetentionHint: 'How long this upstream retains stored OpenAI Responses items for `previous_response_id` chaining. Leave disabled if the upstream does not retain responses.',
+        openaiResponsesRetentionOff: 'Disabled',
         disabledModelsHint: 'Disabled models stay hidden from the catalog and routing while their metadata remains editable.',
         disabledModelsPlaceholder: 'Search models…',
         disabledModelsSelected_one: '{{count, number}} model disabled',
@@ -234,6 +236,7 @@ const en = {
           catalogPath: 'Catalog path',
           defaultEndpoints: 'Default LLM endpoints',
           pathOverrides: 'Path overrides',
+          openaiResponsesRetention: 'OpenAI Responses retention',
         },
         auth: {
           bearer: 'Bearer Auth',
@@ -447,7 +450,7 @@ const en = {
             openaiResponsesStore: {
               label: 'Upstream response storage',
               description: 'Preserve the client’s `store` field or always send `store: false`',
-              details: 'Applies to outgoing OpenAI Responses requests.\nFloway manages response state itself and never relies on upstream stateful storage. Choosing **Force false** always sends `store: false` regardless of the client’s request, which helps satisfy stateless upstreams and restrict upstream data retention.',
+              details: 'Applies to outgoing OpenAI Responses requests.\nChoosing **Force false** always sends `store: false` regardless of the client’s request and disables upstream `previous_response_id` session chaining, which helps satisfy stateless upstreams and restrict upstream data retention.',
               values: {
                 preserve: 'Preserve client',
                 'force-false': 'Force false',

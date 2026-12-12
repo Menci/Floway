@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { assertCustomUpstreamRecord, parseCustomConfigFromSnapshot } from '../src/config.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
+import { CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS } from '@floway-dev/upstream-custom-shared';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_test',
@@ -101,4 +102,27 @@ test('parseCustomConfigFromSnapshot memoizes parsed config per snapshot instance
   const first = parseCustomConfigFromSnapshot(firstSnapshot);
   expect(parseCustomConfigFromSnapshot(firstSnapshot)).toBe(first);
   expect(parseCustomConfigFromSnapshot(secondSnapshot)).not.toBe(first);
+});
+
+test('openaiResponsesRetentionSeconds defaults to 0 and validates bounds', () => {
+  expect(assertCustomUpstreamRecord(baseRecord).config.openaiResponsesRetentionSeconds).toBe(0);
+  expect(
+    assertCustomUpstreamRecord({
+      ...baseRecord,
+      config: {
+        ...(baseRecord.config as Record<string, unknown>),
+        openaiResponsesRetentionSeconds: CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
+      },
+    }).config.openaiResponsesRetentionSeconds,
+  ).toBe(CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS);
+
+  for (const invalid of [-1, 1.5, '3600', CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS + 1]) {
+    assertThrows(
+      () => assertCustomUpstreamRecord({
+        ...baseRecord,
+        config: { ...(baseRecord.config as Record<string, unknown>), openaiResponsesRetentionSeconds: invalid },
+      }),
+      Error,
+    );
+  }
 });

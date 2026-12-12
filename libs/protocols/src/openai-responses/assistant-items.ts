@@ -1,3 +1,4 @@
+import { isOpenAIResponsesCompactionItem } from './compact.ts';
 import type { CanonicalOpenAIResponsesInputItem } from './index.ts';
 
 // Assistant-produced entries in the Responses input item union.
@@ -11,3 +12,7 @@ const assistantItemTypes = new Set<CanonicalOpenAIResponsesInputItem['type']>([
 export const isOpenAIResponsesAssistantInputItem = (item: CanonicalOpenAIResponsesInputItem): boolean => item.type === 'message'
   ? item.role === 'assistant'
   : assistantItemTypes.has(item.type);
+
+// Items that can terminate a stored response output, marking valid `previous_response_id` split points.
+export const isOpenAIResponsesOutputBoundaryItem = (item: CanonicalOpenAIResponsesInputItem): boolean =>
+  isOpenAIResponsesAssistantInputItem(item) || isOpenAIResponsesCompactionItem(item);

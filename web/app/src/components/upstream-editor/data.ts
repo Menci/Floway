@@ -16,6 +16,7 @@ import {
   type UpstreamKind,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
+import { parsedRetention, type RetentionValue } from '@floway-dev/web-ui';
 
 type CreateUpstreamBody = InferRequestType<typeof api.api.upstreams.$post>['json'];
 type UpdateUpstreamBody = InferRequestType<typeof api.api.upstreams[':id']['$patch']>['json'];
@@ -63,6 +64,17 @@ export interface ModelRow {
   hasAuto: boolean;
 }
 
+export type CustomEditorConfig = Omit<
+  Extract<UpstreamRecord, { kind: 'custom' }>['config'],
+  'openaiResponsesRetentionSeconds'
+> & {
+  openaiResponsesRetentionSeconds: Exclude<RetentionValue, null>;
+};
+
+export type UpstreamEditorConfig =
+  | CustomEditorConfig
+  | Exclude<UpstreamRecord, { kind: 'custom' }>['config'];
+
 export interface UpstreamEditorValues {
   name: string;
   enabled: boolean;
@@ -72,7 +84,7 @@ export interface UpstreamEditorValues {
   modelPrefix: UpstreamRecord['model_prefix'];
   disabledPublicModelIds: string[];
   optionOverrides: UpstreamRecord['option_overrides'];
-  config: UpstreamRecord['config'];
+  config: UpstreamEditorConfig;
   state: UpstreamRecord['state'];
   manualModels: UpstreamModelConfig[];
 }
@@ -117,7 +129,7 @@ export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEdi
   if (!isPersisted(record) || hasLocalManualCatalog(record)) return false;
   switch (record.kind) {
   case 'custom': {
-    const custom = config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
+    const custom = config as CustomEditorConfig;
     return Boolean(custom.baseUrl) && custom.modelsFetch.enabled;
   }
   case 'ollama':
@@ -268,6 +280,9 @@ const configFromValues = (record: UpstreamRecord, values: UpstreamEditorValues):
       if (entries.length) custom.pathOverrides = Object.fromEntries(entries);
       else delete custom.pathOverrides;
     }
+    custom.openaiResponsesRetentionSeconds = parsedRetention(
+      (values.config as CustomEditorConfig).openaiResponsesRetentionSeconds,
+    );
   }
   return config as unknown as UpstreamRecord['config'];
 };

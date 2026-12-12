@@ -1,6 +1,7 @@
 import { sweepExpirations } from './expiration-sweeps.ts';
 import { scheduleModelsCacheRefreshes } from './models-refresh.ts';
 import { collectSpilledFiles } from './spilled-files.ts';
+import { sweepUpstreamResponsesState } from './upstream-responses-state.ts';
 import { runUpstreamScheduledTasks } from './upstreams.ts';
 import type { ScheduledMaintenanceRepo } from '@floway-dev/gateway-repo';
 import { getRepo } from '@floway-dev/gateway-repo';
@@ -73,6 +74,8 @@ export const runScheduledMaintenance = async (
     };
     try {
       await runSweep('expirations.sweep', () => sweepExpirations(nowMs));
+      await heartbeat.assertOwned();
+      await runSweep('upstreamResponsesState.sweep', () => sweepUpstreamResponsesState(nowMs));
       await heartbeat.assertOwned();
       await runSweep('spilledFiles.collect', () => collectSpilledFiles(nowMs));
       await heartbeat.assertOwned();

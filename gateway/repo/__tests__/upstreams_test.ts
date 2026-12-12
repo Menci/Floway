@@ -358,6 +358,7 @@ test('model pricing migrations materialize legacy semantics as base-unit metric 
     apiKey: '',
     ingressHeadersRules: [],
     modelsFetch: { enabled: false, authStyle: 'bearer', endpoint: null },
+    openaiResponsesRetentionSeconds: 0,
   });
   assertEquals(models, [
     {

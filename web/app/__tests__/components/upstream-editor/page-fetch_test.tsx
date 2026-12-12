@@ -74,6 +74,7 @@ const customRecord = upstreamRecord('up_custom', {
   config: {
     baseUrl: 'https://custom.example.com', apiKey: '', ingressHeadersRules: [],
     endpoints: { openaiChatCompletions: {} }, modelsFetch: { enabled: true, authStyle: 'bearer' },
+    openaiResponsesRetentionSeconds: 0,
   },
   manual_models: [],
   modelsCache: populatedCache,
