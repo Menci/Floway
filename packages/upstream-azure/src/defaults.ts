@@ -9,6 +9,7 @@ export const AZURE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   inlineSystem: 'keep',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsCustomTools: 'native',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',

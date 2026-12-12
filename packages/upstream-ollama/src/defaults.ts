@@ -9,11 +9,14 @@ export const OLLAMA_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   inlineSystem: 'keep',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  // Ollama does not support OpenAI `type: "custom"` tools on either
+  // Chat Completions or Responses.
+  openaiChatCompletionsCustomTools: 'shim',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',
   openaiResponsesCollaboration: 'shim',
-  openaiResponsesCustomTools: 'native',
+  openaiResponsesCustomTools: 'shim',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesStandaloneToolOutput: 'native',
   openaiResponsesNullUnresolvedFunctionCallNamespace: true,

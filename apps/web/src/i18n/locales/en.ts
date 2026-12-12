@@ -137,7 +137,6 @@ const en = {
     },
     upstreams: {
       title: 'Upstreams',
-      description: 'Manage upstream routing priority, availability, model catalogs, and connection settings',
       kinds: {
         custom: {
           label: 'Custom',
@@ -372,6 +371,7 @@ const en = {
           groups: {
             general: 'General',
             messagesAndTools: 'Messages & Tools',
+            openaiChatCompletions: 'OpenAI Chat Completions',
             openaiResponses: 'OpenAI Responses',
             anthropicMessages: 'Anthropic Messages',
           },
@@ -440,6 +440,15 @@ const en = {
               description: 'Rewrite `tool_choice` to none whenever `tools` is an empty array',
               details: 'Some upstreams reject requests that send an empty `tools: []` array alongside an active `tool_choice` such as `auto`.\nWhen enabled and the request’s tool list is empty, Floway sets `tool_choice` to the protocol’s disabled form (`{ type: "none" }` on Anthropic Messages, `"none"` on OpenAI Chat Completions and Responses, and `functionCallingConfig.mode: "NONE"` on Gemini).',
             },
+            openaiChatCompletionsCustomTools: {
+              label: 'Custom tools',
+              description: 'Forward `type: "custom"` tools natively or lower them to function tools',
+              details: 'Many OpenAI Chat Completions upstreams reject `type: "custom"` tools outright or allow only specific names and grammar formats.\n**Floway handled** lowers every `custom` tool declaration, `tool_choice` selector, and history item to a single-string `{ input: string }` `function` tool on OpenAI Chat Completions targets, then restores native `custom` tool calls on egress. Targets without native `custom` tool support (such as Anthropic Messages or Gemini) lower custom tools automatically during protocol translation.',
+              values: {
+                native: 'Native',
+                shim: 'Floway handled',
+              },
+            },
             openaiResponsesCompaction: {
               label: 'Context compaction',
               description: 'Handle `/responses/compact` and `compaction_trigger` natively or via Floway',
@@ -480,7 +489,7 @@ const en = {
             openaiResponsesCustomTools: {
               label: 'Custom tools',
               description: 'Forward `type: "custom"` tools natively or lower them to function tools',
-              details: 'Some OpenAI Responses-compatible upstreams reject `type: "custom"` tools outright or allow only specific names and grammar formats (for example, rejecting Codex Code Mode’s `exec`).\n**Floway handled** lowers every `custom` tool declaration, `tool_choice` selector, and history item to a single-string `{ input: string }` `function` tool on native Responses targets, then restores native `custom_tool_call` outputs and echoed declarations on egress. Non-Responses targets lower custom tools automatically during protocol translation.',
+              details: 'Some OpenAI Responses-compatible upstreams reject `type: "custom"` tools outright or allow only specific names and grammar formats (for example, rejecting Codex Code Mode’s `exec`).\n**Floway handled** lowers every `custom` tool declaration, `tool_choice` selector, and history item to a single-string `{ input: string }` `function` tool on OpenAI Responses targets, then restores native `custom_tool_call` outputs and echoed declarations on egress. Targets without native `custom` tool support (such as Anthropic Messages or Gemini) lower custom tools automatically during protocol translation.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -489,7 +498,7 @@ const en = {
             openaiResponsesAgentMessages: {
               label: 'Agent messages',
               description: 'Forward `agent_message` input items natively or rewrite as framed user messages',
-              details: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses upstreams reject or silently drop.\n**Floway handled** rewrites `agent_message` items into ordinary `user` messages explicitly framed as coming from another agent (including inside compaction input). Non-Responses target endpoints always use **Floway handled**.',
+              details: 'Codex sends sub-agent tasks and inter-agent messages as `agent_message` input items, which some OpenAI Responses upstreams reject or silently drop.\n**Floway handled** rewrites `agent_message` items into ordinary `user` messages explicitly framed as coming from another agent (including inside compaction input). Non-Responses target endpoints lower these items automatically during protocol translation.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -498,7 +507,7 @@ const en = {
             openaiResponsesStandaloneToolOutput: {
               label: 'Standalone tool outputs',
               description: 'Forward `function_call_output` without `call_id` natively or rewrite as user messages',
-              details: 'Codex injects context such as `/goal` objectives and companion pages as `function_call_output` items with no `call_id`, which strict Responses upstreams reject.\n**Floway handled** rewrites those items into `user` messages wrapped in `<external_{name}>` tags (including inside compaction input). Non-Responses target endpoints always use **Floway handled**.',
+              details: 'Codex injects context such as `/goal` objectives and companion pages as `function_call_output` items with no `call_id`, which strict Responses upstreams reject.\n**Floway handled** rewrites those items into `user` messages wrapped in `<external_{name}>` tags (including inside compaction input). Non-Responses target endpoints lower these items automatically during protocol translation.',
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
@@ -824,7 +833,6 @@ const en = {
       },
       aliases: {
         title: 'Model Aliases',
-        description: 'Create virtual model IDs that route to one or more target models with optional locked request rules',
         listTitle: 'Aliases',
         empty: 'No aliases configured.',
         columns: {
@@ -1117,7 +1125,6 @@ const en = {
     },
     playground: {
       title: 'Playground',
-      description: 'Send test messages to configured chat models across protocols and API keys',
       system: 'Custom system prompt',
       systemPlaceholder: 'Optional instructions for the model',
       key: 'API Key',
@@ -1172,7 +1179,6 @@ const en = {
     },
     proxies: {
       title: 'Proxy',
-      description: 'Outbound proxies used by upstream proxy routing',
       listTitle: 'Proxies',
       empty: 'No proxies configured. Add a proxy to route outbound traffic.',
       unknownAddress: 'Unrecognized address',
@@ -1293,7 +1299,6 @@ const en = {
     },
     search: {
       title: 'Search',
-      description: 'Web search backends and OpenAI hosted search routing',
       backendLabel: 'Backend',
       backendHint: 'External backend for Anthropic Messages and OpenAI Responses web search tool calls',
       backend: {
@@ -1333,7 +1338,16 @@ const en = {
     },
     apiKeys: {
       title: 'API Keys',
-      description: 'Keys for clients calling Floway',
+      breadcrumbLabel: 'API keys navigation',
+      switcher: {
+        triggerAriaLabel: '{{name}}, switch API key',
+        placeholder: 'Filter API keys',
+        clearFilter: 'Clear filter',
+        empty: 'No matching API keys',
+      },
+      newItem: {
+        title: 'New API key',
+      },
       upstreamAccess: {
         title: 'Limit available upstreams',
         description: 'When off, all selectable upstreams are available',
@@ -1348,64 +1362,68 @@ const en = {
       },
       empty: 'No API keys yet. Create one to call Floway.',
       actions: {
-        create: 'Create API Key',
-        refresh: 'Refresh API keys',
-        save: 'Save changes',
+        create: 'Create',
+        createAndReturn: 'Create and return',
+        save: 'Save',
+        saveAndReturn: 'Save and return',
         copy: 'Copy',
-        edit: 'Edit key',
-        editNamed: 'Edit key {{name}}',
         rotate: 'Rotate key',
-        rotateNamed: 'Rotate key {{name}}',
         delete: 'Delete key',
-        deleteNamed: 'Delete key {{name}}',
         viewCapturedRequests: 'View captured requests',
-        viewCapturedRequestsNamed: 'View captured requests for {{name}}',
       },
       toast: {
         create: {
           pending: 'Creating API key {{name}}',
           success: 'Created API key {{name}}',
-          error: 'Could not create API key {{name}}: {{message}}',
         },
         edit: {
           pending: 'Saving API key {{name}}',
           success: 'Saved API key {{name}}',
-          error: 'Could not save API key {{name}}: {{message}}',
         },
         rotate: {
           pending: 'Rotating API key {{name}}',
           success: 'Finished rotating API key {{name}}',
-          error: 'Could not rotate API key {{name}}: {{message}}',
         },
         delete: {
           pending: 'Deleting API key {{name}}',
           success: 'Deleted API key {{name}}',
-          error: 'Could not delete API key {{name}}: {{message}}',
         },
       },
-      table: {
-        title: 'API Keys',
-        name: 'Name',
-        upstreams: 'Upstreams',
-        upstreamOrder: 'Upstream order',
-        created: 'Created',
-        lastUsed: 'Last Used',
-        actions: 'Actions',
-        select: 'Select a key',
-        selectNamed: 'Select {{name}}',
-        never: 'Never',
+      list: {
+        ariaLabel: 'API keys',
+        actionsNamed: 'More actions for {{name}}',
+        toggleNamed: 'Enable {{name}}',
+        neverUsed: 'Never used',
         usedOn: 'Used on {{date}}',
+        tooltipUpstreams: 'Available upstreams',
+        tooltipLastUsed: 'Last used',
+        tooltipCreated: 'Created',
       },
       source: {
         generate: 'Randomly generate',
         custom: 'Custom',
       },
-      dialog: {
-        createTitle: 'Create API Key',
-        editTitle: 'Edit API Key',
+      detail: {
+        documentTitleNew: 'New API key',
+        documentTitleEdit: 'Edit API key',
+        sectionSettings: 'Settings',
+        sectionActions: 'Management',
+        rotateDescription: 'Generate a new token or set a custom key to replace the current one',
+        viewCapturedRequestsDescription: 'Inspect recent model requests captured under this API key',
+        deleteDescription: 'Permanently revoke this API key so clients can no longer use it',
+        leave: {
+          title: 'Unsaved changes',
+          message: 'Leave this page and discard your changes to this API key?',
+          stay: 'Stay',
+          leave: 'Discard and leave',
+        },
       },
       form: {
+        enabled: 'Enabled',
+        enabledHint: 'When off, requests authenticated with this API key are rejected',
         name: 'Name',
+        nameHint: 'Label used to identify this key in the dashboard and usage views',
+        namePlaceholder: 'Enter API key name',
         customKey: 'Custom API key',
         customKeyPlaceholder: 'Paste custom API key',
         retention: 'Request capture retention',
@@ -1422,12 +1440,8 @@ const en = {
       upstreams: {
         all: 'All',
         none: 'None',
-        summary: '{{first}} +{{count, number}}',
-        inheritsTitle: 'Inherits the global upstream order',
-      },
-      upstreamOrder: {
-        configured: 'Priority order',
-        random: 'Random',
+        summary: '{{first}} and {{count, number}} more',
+        allAvailable: 'All available upstreams',
       },
       retention: {
         offCapture: 'Off (do not capture)',
@@ -1451,7 +1465,6 @@ const en = {
       },
       configuration: {
         title: 'Agent Setup',
-        usingKey: 'This uses the <strong>{{name}}</strong> API key.',
         claudeCode: 'Claude Code',
         codex: 'Codex',
         pi: 'Pi',
@@ -1470,8 +1483,6 @@ const en = {
         commandPending: 'Preparing setup command…',
         modelSelection: 'Model selection',
         miscSettings: 'Miscellaneous settings',
-        selectKey: 'Select an API key above.',
-        noKey: 'Create an API key to use Agent Setup.',
         expired: 'This setup link has expired. Retry to create a fresh link.',
         timedOut: 'The gateway did not answer in time.',
         retry: 'Retry',
@@ -1517,7 +1528,6 @@ const en = {
     },
     apiDocs: {
       title: 'API Docs',
-      description: 'Base URL, API key authentication, and supported endpoints',
       endpointsTitle: 'API Endpoints',
       endpointsDescription: 'Short paths are aliases of their /v1 counterparts unless a protocol prefix is shown. The model list returns the OpenAI/Anthropic format by default and Gemini’s models list format for Gemini SDK clients.',
       docsLink: 'Docs',
@@ -1570,7 +1580,6 @@ const en = {
     },
     requests: {
       title: 'Requests',
-      description: 'Captured request records, routing outcomes, and error details',
       apiKey: 'API key for the request list',
       listLabel: 'Captured requests',
       empty: 'No requests recorded yet',
@@ -1685,7 +1694,6 @@ const en = {
       },
       usage: {
         title: 'Usage',
-        description: 'Track token usage and traffic volume across users, keys, models, and upstreams',
         empty: 'No usage records in this range',
         callout: {
           requests: 'Req',
@@ -1745,7 +1753,6 @@ const en = {
       },
       performance: {
         title: 'Performance',
-        description: 'Inspect time to first token, output speed, and errors across models, upstreams, and operations',
         empty: 'No performance records in this range',
         actions: {
           refresh: 'Refresh performance',
@@ -1873,7 +1880,6 @@ const en = {
     },
     directory: {
       title: 'Users & Groups',
-      description: 'Manage user accounts, administrator roles, and group memberships',
       users: {
         search: 'Search users',
         tabs: {
@@ -2008,7 +2014,6 @@ const en = {
     },
     permissions: {
       title: 'Permissions',
-      description: 'Resource access for users and groups',
       tableLabel: 'Permission rules',
       search: 'Search rules',
       noMatches: 'No matching rules',
@@ -2138,7 +2143,6 @@ const en = {
     },
     backupRestore: {
       title: 'Backup / Restore',
-      description: 'Download a full copy of everything this gateway holds, or restore it from an earlier export',
       export: {
         heading: 'Export',
         cardTitle: 'Download backup',
@@ -2207,7 +2211,6 @@ const en = {
     settings: {
       account: {
         title: 'Settings',
-        description: 'Quota display, language, password, and developer tools',
         appearance: 'Appearance',
         security: 'Security',
         developer: 'Developer',
@@ -2246,7 +2249,6 @@ const en = {
       },
       site: {
         title: 'Site settings',
-        description: 'Set the display name shown across this deployment',
         name: 'Site name',
         nameHint: 'Shown beside the mark and in the browser title. Leave blank to use the built-in name.',
         namePlaceholder: 'Floway',

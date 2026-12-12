@@ -101,15 +101,15 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
   try {
     const requestBytes = webSocketMessageBytes(rawMessage);
     const authed = await ctx.scope.services.reauthenticate();
-    if (authed === null) {
-      failTurn(401, {
+    if (!authed.ok) {
+      failTurn(authed.failure.status, {
         type: 'authentication_error',
-        code: 'invalid_api_key',
-        message: 'Invalid API key.',
+        code: authed.failure.reason,
+        message: authed.failure.message,
       });
       return;
     }
-    apiKeyId = authed.apiKey.id;
+    apiKeyId = authed.auth.apiKey.id;
 
     const frame = parseWebSocketCreateFrame(webSocketMessageText(rawMessage));
     eventId = frame.eventId;
@@ -123,7 +123,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     const startedAt = Date.now();
     const createdAt = Math.floor(startedAt / 1000);
     const turnServices = ctx.scope.services.createTurnServices({
-      auth: authed,
+      auth: authed.auth,
       requestBytes,
       startedAt,
     });

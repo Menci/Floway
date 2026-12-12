@@ -1,8 +1,8 @@
 import { restoreChatGPTResponsesOutput } from '../../../../responses-output.ts';
 import {
+  createStream,
   defineStep,
   required,
-  transformStream,
 } from '@floway-dev/pipeline';
 import {
   operationOk,
@@ -26,7 +26,8 @@ export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const restored = transformStream(scope, body, reader => (async function* () {
+    const restored = createStream(scope, producer => (async function* () {
+      const reader = producer.open(body);
       try {
         for await (const item of restoreChatGPTResponsesOutput(reader)) {
           yield item;
@@ -35,7 +36,7 @@ export const chatgptOpenAIResponsesRestoreResponsesOutputStage = defineStep({
       } finally {
         reader.discard();
       }
-    })());
+    })(), { moveResources: [body] });
 
     return {
       ...res,

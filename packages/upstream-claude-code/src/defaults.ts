@@ -22,6 +22,7 @@ export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   inlineSystem: 'rewrite-disallowed',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsCustomTools: 'native',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'native',
   openaiResponsesImageGeneration: 'native',

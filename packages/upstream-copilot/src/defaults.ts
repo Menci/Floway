@@ -14,6 +14,9 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   inlineSystem: 'keep',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  // Copilot's `/chat/completions` backend does not accept OpenAI `type: "custom"`
+  // tools, while its `/responses` backend supports them natively.
+  openaiChatCompletionsCustomTools: 'shim',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',

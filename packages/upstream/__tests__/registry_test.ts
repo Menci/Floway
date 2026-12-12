@@ -13,6 +13,7 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   emptyToolsToolChoiceNone: false,
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  openaiChatCompletionsCustomTools: 'native',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'native',
   openaiResponsesCompaction: 'native',

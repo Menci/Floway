@@ -1,8 +1,3 @@
-import { openaiResponsesInputError } from './encode-http.ts';
-import {
-  lowerAgentMessageContent,
-  lowerStandaloneToolOutputContent,
-} from './items.ts';
 import { completeUsage } from './response-resource.ts';
 import { sumOpenAIResponsesUsage } from './usage.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
@@ -42,7 +37,6 @@ import {
   type HttpResponseHead,
   type OperationError,
   type OperationStreamError,
-  type UpstreamOptionValues,
 } from '@floway-dev/upstream';
 
 // Vendored from openai/codex (Apache-2.0):
@@ -476,53 +470,4 @@ export const runDecryptCompactionOutput = async <
     },
     ...(lastTranslation === undefined ? {} : { upstreamTranslation: lastTranslation }),
   };
-};
-
-export const lowerCompactInputShims = (
-  payload: CanonicalOpenAIResponsesPayload,
-  options: UpstreamOptionValues,
-): { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload } | { readonly ok: false; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> } => {
-  let input = payload.input;
-
-  if (
-    options.openaiResponsesAgentMessages === 'shim'
-    && input.some(item => item.type === 'agent_message')
-  ) {
-    const lowered: CanonicalOpenAIResponsesInputItem[] = [];
-    for (const item of input) {
-      if (item.type !== 'agent_message') {
-        lowered.push(item);
-        continue;
-      }
-      const result = lowerAgentMessageContent(item);
-      if (!result.ok) {
-        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
-      }
-      lowered.push({ type: 'message', role: 'user', content: result.content });
-    }
-    input = lowered;
-  }
-
-  if (
-    options.openaiResponsesStandaloneToolOutput === 'shim'
-    && input.some(item => item.type === 'function_call_output' && item.call_id == null)
-  ) {
-    const lowered: CanonicalOpenAIResponsesInputItem[] = [];
-    for (const [index, item] of input.entries()) {
-      if (item.type !== 'function_call_output' || item.call_id != null) {
-        lowered.push(item);
-        continue;
-      }
-      const result = lowerStandaloneToolOutputContent(item, index);
-      if (!result.ok) {
-        return { ok: false, error: openaiResponsesInputError({ message: result.message, param: result.param }) };
-      }
-      lowered.push({ type: 'message', role: 'user', content: result.content });
-    }
-    input = lowered;
-  }
-
-  const nextPayload = input === payload.input ? payload : { ...payload, input };
-  const expanded = expandShimCompactionItems(nextPayload);
-  return { ok: true, payload: expanded };
 };

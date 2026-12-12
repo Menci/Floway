@@ -46,6 +46,7 @@ const STUB_OPTIONS: UpstreamOptionValues = {
   emptyToolsToolChoiceNone: false,
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  openaiChatCompletionsCustomTools: 'native',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'native',
   openaiResponsesCompaction: 'native',

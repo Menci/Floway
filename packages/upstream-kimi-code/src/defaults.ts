@@ -9,6 +9,7 @@ export const KIMI_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   inlineSystem: 'keep',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsCustomTools: 'shim',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',

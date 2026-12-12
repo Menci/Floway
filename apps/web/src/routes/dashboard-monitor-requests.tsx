@@ -164,8 +164,8 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
   };
 
   return (
-    <section className="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)] gap-[18px] min-w-0">
-      <DashboardPageHeader description={t('requests.description')} title={t('requests.title')} />
+    <section className="flex flex-col h-full min-h-0 gap-[18px] min-w-0">
+      <DashboardPageHeader title={t('requests.title')} />
       {keysError && (keys === null || keys.length === 0) ? (
         <OutcomeMessageBar onDismiss={() => setReplacement({ ...shown, keysError: null })}>{keysError}</OutcomeMessageBar>
       ) : keys === null ? (
@@ -182,7 +182,7 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           />
         </Panel>
       ) : selectedKeyId ? narrow ? <>
-        <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
+        <Panel className="!block flex-1 overflow-hidden min-w-0" padding="flush">
           <RequestListPanel
             key={selectedKeyId}
             q={q} failures={failures} onFilterChange={changeFilter}
@@ -218,7 +218,7 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           </DrawerBody>
         </OverlayDrawer>
       </> : (
-        <div className={`h-full min-h-0 min-w-0 grid grid-cols-[minmax(0,1fr)_420px] ${PANE_GAP_CLASS}`}>
+        <div className={`flex-1 min-h-0 min-w-0 grid grid-cols-[minmax(0,1fr)_420px] ${PANE_GAP_CLASS}`}>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
             <RequestDetailPanel collected={loaderData.collected} upstreamCollected={loaderData.upstreamCollected} error={loaderData.recordError} record={loaderData.record} recordId={selectedRecordId} retainLastRecord={false} />
           </Panel>

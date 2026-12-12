@@ -6,18 +6,17 @@ import type {
 } from '../http.ts';
 import {
   carryResources,
+  createStream,
   defineStep,
   err,
   getHeader,
   ok,
   required,
-  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import {
   decodeSSEFrames,
   isEventStreamMediaType,
-  type SseReadableFrame,
 } from '@floway-dev/protocols/common';
 
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
@@ -76,11 +75,11 @@ export const readHttpResponseStage = defineStep({
     }
 
     if (isEventStream) {
-      const stream = transformStream<
-        Uint8Array,
-        HttpTransportFailure,
-        Result<SseReadableFrame, HttpTransportFailure>
-      >(scope, body, reader => decodeSSEFrames(reader));
+      const stream = createStream(
+        scope,
+        producer => decodeSSEFrames(producer.open(body)),
+        { moveResources: [body] },
+      );
 
       return {
         ...rest,

@@ -22,6 +22,7 @@ test('the live catalog owns model capabilities, context, thinking requirement an
       endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
       chat: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
     });
+    expect(models[0].options.openaiChatCompletionsCustomTools).toBe('shim');
     expect(models[0].options.openaiResponsesAgentMessages).toBe('shim');
     expect(models[0].options.openaiResponsesCustomTools).toBe('shim');
     expect(models[1].chat?.reasoning).toEqual({ mandatory: false });

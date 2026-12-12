@@ -39,6 +39,7 @@ export const makeTestApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   key: 'sk-pipeline-test',
   serverSecret: TEST_SERVER_SECRET,
   createdAt: '2026-01-01T00:00:00.000Z',
+  enabled: true,
   upstreamIds: null,
   randomizeUpstreams: false,
   deletedAt: null,

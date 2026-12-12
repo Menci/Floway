@@ -17,6 +17,7 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   emptyToolsToolChoiceNone: false,
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  openaiChatCompletionsCustomTools: 'native',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'shim',
   openaiResponsesCompaction: 'shim',

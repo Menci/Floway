@@ -24,6 +24,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   inlineSystem: 'keep',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsCustomTools: 'shim',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',
@@ -66,7 +67,7 @@ function StatefulOptionsEditor({
 }
 
 describe('UpstreamOptionsEditor', () => {
-  it('renders all 4 section headings and all 19 option controls with icons and default inherited labels', () => {
+  it('renders all 5 section headings and all 20 option controls with icons and default inherited labels', () => {
     const { container } = renderInApp(<StatefulOptionsEditor />);
 
     for (const groupId of UPSTREAM_OPTION_GROUPS) {

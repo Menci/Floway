@@ -1,17 +1,20 @@
 import { test } from 'vitest';
 
-import { defaultOptionsForCopilotModel } from '../src/defaults.ts';
+import { COPILOT_DEFAULT_OPTIONS, defaultOptionsForCopilotModel } from '../src/defaults.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
 // Minimal UpstreamModel stand-in — defaultOptionsForCopilotModel only reads `id`,
 // so `kind`/`endpoints`/`limits` can be blank shape-satisfiers.
-const model = (id: string): Omit<UpstreamModel, 'options'> => ({
+const model = (
+  id: string,
+  endpoints: UpstreamModel['endpoints'] = {},
+): Omit<UpstreamModel, 'options'> => ({
   id,
   upstreamModelId: id,
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
   kind: 'chat',
-  endpoints: {},
+  endpoints,
   limits: {},
 });
 
@@ -31,4 +34,11 @@ test('defaultOptionsForCopilotModel falls back to rewrite-all when a Claude id c
   // tuple) narrows the overlay to invalid-placement rewriting.
   assertEquals(defaultOptionsForCopilotModel(model('claude-opus')), REWRITE_ALL);
   assertEquals(defaultOptionsForCopilotModel(model('claude-sonnet-4-5-20250929')), REWRITE_ALL);
+});
+
+test('COPILOT_DEFAULT_OPTIONS shims custom tools on Chat Completions while keeping Responses native', () => {
+  assertEquals(COPILOT_DEFAULT_OPTIONS.openaiChatCompletionsCustomTools, 'shim');
+  assertEquals(COPILOT_DEFAULT_OPTIONS.openaiResponsesCustomTools, 'native');
+  assertEquals(defaultOptionsForCopilotModel(model('gpt-4o', { openaiChatCompletions: {} })), {});
+  assertEquals(defaultOptionsForCopilotModel(model('gpt-5-codex', { openaiResponses: {} })), {});
 });

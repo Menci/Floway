@@ -14,6 +14,7 @@
 export const UPSTREAM_OPTION_GROUPS = [
   'general',
   'messagesAndTools',
+  'openaiChatCompletions',
   'openaiResponses',
   'anthropicMessages',
 ] as const;
@@ -84,6 +85,13 @@ export const UPSTREAM_OPTION_SPECS = {
   emptyToolsToolChoiceNone: {
     kind: 'boolean',
     group: 'messagesAndTools',
+  },
+
+  // OpenAI Chat Completions
+  openaiChatCompletionsCustomTools: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'openaiChatCompletions',
   },
 
   // OpenAI Responses

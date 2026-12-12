@@ -455,6 +455,7 @@ test('scoped non-admin /v1/models pre-prunes upstreams, honors model rules, pres
     deletedAt: null,
     dumpRetentionSeconds: null,
     openaiResponsesRetentionSeconds: 0,
+    enabled: true,
     randomizeUpstreams: false,
   });
 

@@ -1,20 +1,11 @@
 import { openaiResponsesInputError } from '../lib/encode-http.ts';
-import { lowerAgentMessageContent } from '../lib/items.ts';
-import { openaiResponsesTargetPicker } from '../lib/shape.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
-import type {
-  CanonicalOpenAIResponsesInputItem,
-  CanonicalOpenAIResponsesPayload,
-} from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { lowerOpenAIResponsesAgentMessages } from '@floway-dev/translate/lowering';
 import type {
   ProtocolOperationResult,
   UpstreamModel,
 } from '@floway-dev/upstream';
-
-// Lowers `agent_message` items to framed user messages when the target is not
-// OpenAI Responses (translators do not support it) or when
-// `openaiResponsesAgentMessages` is `'shim'`.
-// https://github.com/openai/codex/blob/0a2eb4696c26ac33204bcd255721ab30220a4774/codex-rs/protocol/src/models.rs#L1036-L1046
 export const shimOpenAIResponsesAgentMessageStage = defineStep({
   name: 'gateway:openai-responses:shim-agent-message',
   request: {
@@ -30,30 +21,19 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
-    if (targetApi === 'openaiResponses' && req.model.options.openaiResponsesAgentMessages !== 'shim') {
+    if (req.model.options.openaiResponsesAgentMessages !== 'shim') {
       return await scope.next(req);
     }
-    if (!req.payload.input.some(item => item.type === 'agent_message')) {
+    const lowered = lowerOpenAIResponsesAgentMessages(req.payload);
+    if (lowered.kind === 'error') {
+      return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
+    }
+    if (lowered.kind === 'unchanged') {
       return await scope.next(req);
     }
-
-    const loweredInput: CanonicalOpenAIResponsesInputItem[] = [];
-    for (const item of req.payload.input) {
-      if (item.type !== 'agent_message') {
-        loweredInput.push(item);
-        continue;
-      }
-      const lowered = lowerAgentMessageContent(item);
-      if (!lowered.ok) {
-        return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
-      }
-      loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
-    }
-
     return await scope.next({
       ...req,
-      payload: { ...req.payload, input: loweredInput },
+      payload: lowered.payload,
     });
   },
 });

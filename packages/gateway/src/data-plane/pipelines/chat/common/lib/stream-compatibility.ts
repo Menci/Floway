@@ -1,6 +1,6 @@
 import {
+  createStream,
   ok,
-  transformStream,
   type Result,
   type StageScope,
   type Stream,
@@ -40,7 +40,8 @@ const serializeStreamItems = <T, S>(
   isError: (event: T) => boolean,
   mapOut?: (event: T, sequence: number) => T,
 ): Stream<T, OperationStreamError> =>
-  transformStream(scope, source, (reader, producer) => (async function* (): AsyncGenerator<Result<T, OperationStreamError>> {
+  createStream(scope, producer => (async function* (): AsyncGenerator<Result<T, OperationStreamError>> {
+    const reader = producer.open(source);
     let current: number | undefined;
     let buffered: T[] = [];
     let sequence = 0;
@@ -95,7 +96,7 @@ const serializeStreamItems = <T, S>(
     } finally {
       reader.discard();
     }
-  })());
+  })(), { moveResources: [source] });
 
 export const serializeAnthropicMessagesStream = <S>(
   scope: StageScope<S>,

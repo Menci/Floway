@@ -12,6 +12,7 @@ export const CHATGPT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   inlineSystem: 'keep',
   disableReasoningOnForcedToolChoice: false,
   emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsCustomTools: 'native',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'native',
   openaiResponsesImageGeneration: 'native',

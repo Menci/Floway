@@ -6,9 +6,9 @@ import { decodeUpstreamManualModel, decodeUpstreamModel, decodeUpstreamOptionOve
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
 import { parseOptionOverridesWire } from '@floway-dev/upstream';
 
-const MIGRATION = '0107_upstream_options.sql';
+const MIGRATION = '0109_upstream_options.sql';
 
-test('migration 0107 converts upstreams, manual models, and cached upstream_models from flags to typed options', () => {
+test('migration 0109 converts upstreams, manual models, and cached upstream_models from flags to typed options', () => {
   const db = new DatabaseSync(':memory:');
   for (const [filename, sql] of migrationSqlByFilename) {
     if (filename === MIGRATION) {
@@ -26,6 +26,7 @@ test('migration 0107 converts upstreams, manual models, and cached upstream_mode
         'empty-tools-tool-choice-none': true,
         'openai-responses-store-false': true,
         'openai-responses-web-search-shim': false,
+        'custom-tool-shim': false,
         'anthropic-messages-web-search-shim': false,
         'strip-billing-attribution': false,
       }));
@@ -76,6 +77,7 @@ test('migration 0107 converts upstreams, manual models, and cached upstream_mode
           'vendor-deepseek': false,
           'rewrite-developer-to-system': true,
           'rewrite-system-to-developer': true,
+          'custom-tool-shim': true,
         },
       }));
 
@@ -133,7 +135,7 @@ test('migration 0107 converts upstreams, manual models, and cached upstream_mode
         enabledFlags: [
           'vendor-mistral',
           'openai-responses-compact-decrypt',
-          'openai-responses-custom-tool-shim',
+          'custom-tool-shim',
           'openai-responses-agent-message-shim',
           'openai-responses-standalone-tool-output-shim',
           'rewrite-system-to-developer',
@@ -152,7 +154,9 @@ test('migration 0107 converts upstreams, manual models, and cached upstream_mode
     anthropicMessagesWebSearch: 'native',
     disableReasoningOnForcedToolChoice: true,
     emptyToolsToolChoiceNone: true,
+    openaiChatCompletionsCustomTools: 'native',
     openaiResponsesCompaction: 'native',
+    openaiResponsesCustomTools: 'native',
     openaiResponsesStore: 'force-false',
     openaiResponsesWebSearch: 'native',
     streamItemSerialization: 'always',
@@ -184,7 +188,9 @@ test('migration 0107 converts upstreams, manual models, and cached upstream_mode
   const manualDecrypt = db.prepare("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_custom' AND upstream_model_id = 'm-decrypt'").get() as { config_json: string };
   expect(parseOptionOverridesWire(decodeUpstreamManualModel(manualDecrypt.config_json, 'up_custom').optionOverrides)).toEqual({
     instructionRole: 'system',
+    openaiChatCompletionsCustomTools: 'shim',
     openaiResponsesCompaction: 'native-decrypt',
+    openaiResponsesCustomTools: 'shim',
     vendorDialect: 'qwen',
   });
   expect(JSON.parse(manualDecrypt.config_json)).not.toHaveProperty('flagOverrides');
@@ -206,6 +212,7 @@ test('migration 0107 converts upstreams, manual models, and cached upstream_mode
     emptyToolsToolChoiceNone: false,
     inlineSystem: 'rewrite-all',
     instructionRole: 'preserve',
+    openaiChatCompletionsCustomTools: 'native',
     openaiResponsesAgentMessages: 'native',
     openaiResponsesCollaboration: 'shim',
     openaiResponsesCompaction: 'shim',
@@ -226,6 +233,7 @@ test('migration 0107 converts upstreams, manual models, and cached upstream_mode
   const decodedMistral = decodeUpstreamModel(cachedMistral.model_json, 'up_custom');
   expect(decodedMistral.options).toMatchObject({
     vendorDialect: 'mistral',
+    openaiChatCompletionsCustomTools: 'shim',
     openaiResponsesCompaction: 'native-decrypt',
     openaiResponsesCustomTools: 'shim',
     openaiResponsesAgentMessages: 'shim',

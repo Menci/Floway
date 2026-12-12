@@ -317,6 +317,7 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   inlineSystem: ChatSettings24Regular,
   disableReasoningOnForcedToolChoice: LightbulbFilament24Regular,
   emptyToolsToolChoiceNone: BoxDismiss24Regular,
+  openaiChatCompletionsCustomTools: WrenchScrewdriver24Regular,
   openaiResponsesCompaction: ArrowMinimizeVertical24Regular,
   openaiResponsesWebSearch: GlobeSearch24Regular,
   openaiResponsesImageGeneration: ImageSparkle24Regular,
@@ -333,6 +334,7 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
 const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[]> = {
   general: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'general'),
   messagesAndTools: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'messagesAndTools'),
+  openaiChatCompletions: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'openaiChatCompletions'),
   openaiResponses: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'openaiResponses'),
   anthropicMessages: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'anthropicMessages'),
 };
