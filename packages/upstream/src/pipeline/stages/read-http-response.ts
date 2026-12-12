@@ -6,12 +6,12 @@ import type {
 } from '../http.ts';
 import {
   carryResources,
+  createStream,
   defineStep,
   err,
   getHeader,
   ok,
   required,
-  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import {
@@ -76,11 +76,11 @@ export const readHttpResponseStage = defineStep({
     }
 
     if (isEventStream) {
-      const stream = transformStream<
-        Uint8Array,
-        HttpTransportFailure,
-        Result<SseReadableFrame, HttpTransportFailure>
-      >(scope, body, reader => decodeSSEFrames(reader));
+      const stream = createStream<Result<SseReadableFrame, HttpTransportFailure>>(
+        scope,
+        producer => decodeSSEFrames(producer.open(body)),
+        { moveResources: [body] },
+      );
 
       return {
         ...rest,

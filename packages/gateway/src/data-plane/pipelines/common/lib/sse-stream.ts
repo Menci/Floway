@@ -6,9 +6,9 @@ import {
 import { createStreamKeepAliveWaiter } from './keepalive.ts';
 import type { GatewayServices } from '../space.ts';
 import {
+  createStream,
   err,
   ok,
-  transformStream,
   type Result,
   type StageScope,
   type Stream,
@@ -42,11 +42,11 @@ export const wrapSseStream = <TEvent>(
   stream: Stream<TEvent, OperationStreamError>,
   createHandlers: (producer: StageScope<GatewayServices>) => SseStreamHandlers<TEvent>,
 ): Stream<SseWritableFrame, AbortedFailure> =>
-  transformStream<TEvent, OperationStreamError, Result<SseWritableFrame, AbortedFailure>, StageScope<GatewayServices>>(
+  createStream<Result<SseWritableFrame, AbortedFailure>, StageScope<GatewayServices>>(
     scope,
-    stream,
-    (reader, producer) =>
+    producer =>
       (async function* () {
+        const reader = producer.open(stream);
         const handlers = createHandlers(producer);
         const signal = producer.signal;
         const keepAlive = createStreamKeepAliveWaiter<TEvent, OperationStreamError>(signal);
@@ -124,4 +124,5 @@ export const wrapSseStream = <TEvent>(
           }
         }
       })(),
+    { moveResources: [stream] },
   );

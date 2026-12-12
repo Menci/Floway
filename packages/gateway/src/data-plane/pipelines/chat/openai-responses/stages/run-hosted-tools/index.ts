@@ -15,12 +15,12 @@ import {
 } from '../../lib/encode-http.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
+  createStream,
   defineStep,
   err,
   ok,
   required,
   service,
-  transformStream,
   type CompiledPipeline,
   type Err,
   type Result,
@@ -1349,8 +1349,9 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
       ? turn1Payload.max_tool_calls
       : undefined;
 
-    const wrappedStream = transformStream(scope, firstStream, (turn1Reader, producer) =>
+    const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+        const turn1Reader = producer.open(firstStream);
         const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>>([turn1Reader]);
         const activeCalls = new Set<Promise<unknown>>();
 
@@ -1603,7 +1604,7 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
           for (const r of activeReaders) r.discard();
           activeReaders.clear();
         }
-      })());
+      })(), { moveResources: [firstStream] });
 
     return {
       ...firstRes,

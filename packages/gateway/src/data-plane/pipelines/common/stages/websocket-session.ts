@@ -6,11 +6,11 @@ import type {
 } from '../space.ts';
 import {
   carryResources,
+  createStream,
   defineTerminal,
   ok,
   required,
   service,
-  transformStream,
   type HttpHeaders,
   type Result,
   type StageScope,
@@ -69,10 +69,13 @@ export const createWebSocketSessionStage = (
     'inbound.ws.response': required<InboundWebSocketResponseValue>(),
   },
   execute: async (req, scope) => {
-    const outboundStream = transformStream(
+    const inboundUrl = req['inbound.http.url'];
+    const inboundHeaders = req['inbound.http.headers'];
+    const inboundMessages = req['inbound.ws.messages'];
+    const outboundStream = createStream(
       scope,
-      req['inbound.ws.messages'],
-      (inboundReader, producer) => (async function* (): AsyncGenerator<Result<WebSocketMessage, never>> {
+      producer => (async function* (): AsyncGenerator<Result<WebSocketMessage, never>> {
+        const inboundReader = producer.open(inboundMessages);
         const outbound = createAsyncMessageQueue<WebSocketMessage>();
         let closePromise: Promise<void> | null = null;
         let hasPumpError = false;
@@ -81,8 +84,8 @@ export const createWebSocketSessionStage = (
 
         const handler = options.createSession({
           scope: producer,
-          url: req['inbound.http.url'],
-          headers: req['inbound.http.headers'],
+          url: inboundUrl,
+          headers: inboundHeaders,
           emit: message => !producer.signal.aborted && outbound.push(message),
           close: () => { outbound.close(); },
         });
@@ -142,6 +145,7 @@ export const createWebSocketSessionStage = (
           }
         }
       })(),
+      { moveResources: [inboundMessages] },
     );
 
     const headers = options.headers ?? [];

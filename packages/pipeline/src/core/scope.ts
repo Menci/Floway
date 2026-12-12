@@ -1,5 +1,5 @@
 import type { Logger, LogSink } from './log.ts';
-import type { Resource, ResourceInit } from './resource.ts';
+import type { Resource } from './resource.ts';
 import type { CompiledPipeline } from './spec.ts';
 
 export type BackgroundErrorSource =
@@ -30,7 +30,6 @@ export interface Scope {
     request: NoInfer<Req>,
     services: NoInfer<S>,
   ) => Promise<Res>;
-  readonly createResource: <T>(init: ResourceInit<T, Scope>) => Resource<T>;
 }
 
 export interface HostScope extends Scope {
@@ -43,12 +42,11 @@ export interface HostScope extends Scope {
 // post-stream persistence so async side effects stay co-located with the
 // stage that observes completion.
 export type StageScope<S = unknown, Next = never, To = never> =
-  Omit<Scope, 'createResource'>
+  Scope
   & {
     readonly services: S;
     readonly log: Logger;
     readonly detach: (worker: (services: S, log: Logger) => void | Promise<void>) => void;
-    readonly createResource: <T>(init: ResourceInit<T, StageScope<S, Next, To>>) => Resource<T>;
   }
   & ([Next] extends [never] ? unknown : { readonly next: Next })
   & ([To] extends [never] ? unknown : { readonly to: To });
