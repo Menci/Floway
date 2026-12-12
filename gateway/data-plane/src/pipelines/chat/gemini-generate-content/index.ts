@@ -8,7 +8,7 @@ import {
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentUnsupportedModelError,
-} from './lib/encode-http.ts';
+} from './lib/errors.ts';
 import { geminiGenerateContentGenerateTargetPicker } from './lib/shape.ts';
 import { adaptGeminiGenerateContentTranslatedStage } from './stages/adapt-translated.ts';
 import { collectGeminiGenerateContentStreamStage } from './stages/collect-stream.ts';

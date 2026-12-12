@@ -31,7 +31,7 @@ import {
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
   wrapNonJsonAnthropicMessagesError,
-} from '../lib/encode-http.ts';
+} from '../lib/errors.ts';
 import {
   buildWebSearchInvalidRequestError,
   prepareAnthropicMessagesWebSearchShimRequest,

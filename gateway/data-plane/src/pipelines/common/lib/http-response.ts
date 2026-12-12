@@ -1,7 +1,5 @@
 import { filterResponseHeaders } from './errors.ts';
 import type {
-  InboundHttpFramedBody,
-  InboundHttpFramedValue,
   InboundHttpResponse,
   InboundHttpResponseValue,
 } from '../space.ts';
@@ -49,16 +47,8 @@ export const serializeBufferedHttpResponseBody = (
   }
 };
 
-// Top-level Space value constructors for inbound HTTP responses, attaching
+// Top-level Space value constructor for inbound HTTP responses, attaching
 // linear resource custody directly on the Space slot object for SSE streams.
-export const inboundHttpFramedValue = (
-  head: HttpResponseHead,
-  body: InboundHttpFramedBody,
-): InboundHttpFramedValue =>
-  body.kind === 'sse'
-    ? carryResources({ head, body }, body.stream)
-    : { head, body };
-
 export const inboundHttpResponseValue = (
   head: HttpResponseHead,
   body: HttpResponseBody<SseWritableFrame, AbortedFailure>,

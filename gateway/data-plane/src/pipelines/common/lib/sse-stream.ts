@@ -3,11 +3,7 @@ import {
   isAbortedOperationStreamError,
   operationStreamErrorToError,
 } from './errors.ts';
-import {
-  COMMENT_KEEP_ALIVE_FRAME,
-  createStreamKeepAliveWaiter,
-  DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
-} from './keepalive.ts';
+import { createStreamKeepAliveWaiter } from './keepalive.ts';
 import type { GatewayServices } from '../space.ts';
 import {
   createStream,
@@ -18,14 +14,19 @@ import {
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
-import type { SseWritableFrame } from '@floway-dev/protocols/common';
+import {
+  sseCommentFrame,
+  type SseWritableFrame,
+} from '@floway-dev/protocols/common';
 import type {
   AbortedFailure,
   OperationStreamError,
 } from '@floway-dev/upstream';
 
+const DEFAULT_KEEP_ALIVE_FRAME: SseWritableFrame = sseCommentFrame('keepalive');
+
 export interface SseStreamHandlers<TEvent> {
-  readonly panicLogMessage?: string;
+  readonly panicLogMessage: string;
   readonly onEvent: (
     event: TEvent,
     producer: StageScope<GatewayServices>,
@@ -37,14 +38,10 @@ export interface SseStreamHandlers<TEvent> {
   ) => readonly SseWritableFrame[];
 }
 
-// Pure protocol-to-SSE stream codec: transforms typed protocol events, stream
-// errors, and mid-stream panics into writable SSE frames without transport
-// keep-alive timers.
 export const frameSseStream = <TEvent>(
   scope: StageScope<GatewayServices>,
   stream: Stream<TEvent, OperationStreamError>,
   createHandlers: (producer: StageScope<GatewayServices>) => SseStreamHandlers<TEvent>,
-  defaultPanicLogMessage = 'Mid-stream panic while encoding SSE response',
 ): Stream<SseWritableFrame, AbortedFailure> =>
   createStream(
     scope,
@@ -53,23 +50,18 @@ export const frameSseStream = <TEvent>(
         const reader = producer.open(stream);
         const handlers = createHandlers(producer);
         const signal = producer.signal;
-        let reachedNativeDone = false;
 
         try {
           for await (const item of reader) {
             if (signal.aborted) {
-              yield err(signal.reason === undefined
-                ? { kind: 'aborted' }
-                : { kind: 'aborted', reason: signal.reason });
-              reader.discard();
+              yield err({ kind: 'aborted', reason: signal.reason });
               return;
             }
 
             if (!item.ok) {
               if (isAbortedOperationStreamError(item.error)) {
-                const reason = abortedOperationStreamReason(item.error, signal);
+                const reason = abortedOperationStreamReason(item.error);
                 yield err(reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
-                reader.discard();
                 return;
               }
               const streamError = operationStreamErrorToError(item.error);
@@ -77,7 +69,6 @@ export const frameSseStream = <TEvent>(
               for (const frame of handlers.onError(streamError, producer)) {
                 yield ok(frame);
               }
-              reader.discard();
               return;
             }
 
@@ -86,7 +77,6 @@ export const frameSseStream = <TEvent>(
             }
           }
 
-          reachedNativeDone = true;
           if (handlers.onEof !== undefined && !signal.aborted) {
             for (const frame of handlers.onEof(producer)) {
               yield ok(frame);
@@ -94,32 +84,25 @@ export const frameSseStream = <TEvent>(
           }
         } catch (panic) {
           if (!signal.aborted) {
-            producer.log.error(handlers.panicLogMessage ?? defaultPanicLogMessage, panic);
+            producer.log.error(handlers.panicLogMessage, panic);
             producer.services.dump?.failed(panic);
             for (const frame of handlers.onError(panic, producer)) {
               yield ok(frame);
             }
-            reader.discard();
             return;
           }
-          reader.discard();
           throw panic;
         } finally {
-          if (!reachedNativeDone) {
-            reader.discard();
-          }
+          reader.discard();
         }
       })(),
     { moveResources: [stream] },
   );
 
-// Transport-level SSE keep-alive wrapper: injects periodic idle keep-alive
-// frames and races pending downstream pulls against client abort.
 export const withSseKeepAlive = (
   scope: Scope,
   stream: Stream<SseWritableFrame, AbortedFailure>,
-  keepAliveFrame: SseWritableFrame = COMMENT_KEEP_ALIVE_FRAME,
-  intervalMs = DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
+  keepAliveFrame: SseWritableFrame = DEFAULT_KEEP_ALIVE_FRAME,
 ): Stream<SseWritableFrame, AbortedFailure> =>
   createStream(
     scope,
@@ -127,9 +110,8 @@ export const withSseKeepAlive = (
       (async function* (): AsyncGenerator<Result<SseWritableFrame, AbortedFailure>> {
         const reader = producer.open(stream);
         const signal = producer.signal;
-        const keepAlive = createStreamKeepAliveWaiter<SseWritableFrame, AbortedFailure>(signal, intervalMs);
+        const keepAlive = createStreamKeepAliveWaiter<SseWritableFrame, AbortedFailure>(signal);
         let pending: Promise<IteratorResult<Result<SseWritableFrame, AbortedFailure>>> | null = null;
-        let reachedNativeDone = false;
 
         try {
           while (true) {
@@ -142,35 +124,20 @@ export const withSseKeepAlive = (
             if (raced.kind === 'aborted') {
               void pending.catch(() => {});
               pending = null;
-              yield err(signal.reason === undefined
-                ? { kind: 'aborted' }
-                : { kind: 'aborted', reason: signal.reason });
-              reader.discard();
+              yield err({ kind: 'aborted', reason: signal.reason });
               return;
             }
 
             pending = null;
             const { step } = raced;
-            if (step.done) {
-              reachedNativeDone = true;
-              return;
-            }
+            if (step.done) return;
 
             yield step.value;
-            if (!step.value.ok) {
-              reader.discard();
-              return;
-            }
+            if (!step.value.ok) return;
           }
-        } catch (panic) {
-          if (pending !== null) void pending.catch(() => {});
-          reader.discard();
-          throw panic;
         } finally {
           keepAlive.dispose();
-          if (!reachedNativeDone) {
-            reader.discard();
-          }
+          reader.discard();
         }
       })(),
     { moveResources: [stream] },

@@ -17,7 +17,7 @@ import { sidecarCodecFactoryFor, SidecarDomain } from '../../../common/index.ts'
 import {
   openaiResponsesInputError,
   openaiResponsesStreamErrorMessage,
-} from '../../lib/encode-http.ts';
+} from '../../lib/errors.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
   compile,

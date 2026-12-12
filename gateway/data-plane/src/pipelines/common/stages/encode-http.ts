@@ -14,9 +14,6 @@ import {
   required,
 } from '@floway-dev/pipeline';
 
-// Pure inbound HTTP framing step: normalizes response headers for each body
-// kind and wraps SSE streams with downstream idle keep-alive. Protocol codecs
-// emit `'inbound.http.framed'` upstream of this stage.
 export const encodeHttpStage = defineStep({
   name: 'gateway:encode-http',
   response: {

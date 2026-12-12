@@ -7,7 +7,7 @@ import {
   anthropicMessagesMissingModelError,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
-} from './lib/encode-http.ts';
+} from './lib/errors.ts';
 import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
 import { collectAnthropicMessagesStreamStage } from './stages/collect-stream.ts';

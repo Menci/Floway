@@ -8,7 +8,7 @@ import {
 import {
   anthropicMessagesErrorHttpStatus,
   internalAnthropicMessagesErrorPayload,
-} from '../lib/encode-http.ts';
+} from '../lib/errors.ts';
 import { ok } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
@@ -64,7 +64,6 @@ const createAnthropicMessagesCollector = (
 };
 
 export const collectAnthropicMessagesStreamStage = createCollectStreamStage('anthropicMessages', {
-  name: 'gateway:anthropic-messages:collect-stream',
   createCollector: createAnthropicMessagesCollector,
   renderStreamError: cause => protocolError(
     502,

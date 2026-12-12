@@ -488,7 +488,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       }),
     ));
 
-    // Headers already flushed after round 1 emitted response.created; encode-http catches the
+    // Headers already flushed after round 1 emitted response.created; encode-protocol-response catches the
     // propagated stream panic cleanly (no uncancelled child call error!) and emits error + response.failed + [DONE].
     expect(response.status).toBe(200);
     const frames = parseSseEvents(bodyText);

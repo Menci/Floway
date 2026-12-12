@@ -1,4 +1,4 @@
-import { createEncodeProtocolResponseStage } from '../../../common/index.ts';
+import { createEncodeInboundProtocolResponseStage } from '../../../common/index.ts';
 import {
   encodeOpenAISseFailure,
   wrapNonJsonApiError,
@@ -18,9 +18,8 @@ import {
 
 const DONE_FRAME: SseWritableFrame = sseFrame('[DONE]');
 
-export const encodeOpenAIChatCompletionsResponseStage = createEncodeProtocolResponseStage({
+export const encodeOpenAIChatCompletionsResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:openai-chat-completions:encode-protocol-response',
-  responseKey: 'inbound.response',
   needs: { includeUsage: required<boolean>() },
   consumes: ['includeUsage'],
   wrapNonJson: wrapNonJsonApiError,

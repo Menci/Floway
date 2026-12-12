@@ -43,7 +43,7 @@ export interface InboundHttpRequest {
   'inbound.http.body': HttpRequestBody;
 }
 
-export type InboundHttpFramedBody =
+type InboundHttpFramedBody =
   | BufferedHttpBody
   | {
     readonly kind: 'sse';

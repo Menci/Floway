@@ -3,11 +3,11 @@ import {
   toInternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
-  createEncodeProtocolResponseStage,
+  createEncodeInboundProtocolResponseStage,
   type GatewayServices,
   type SseStreamHandlers,
 } from '../../../common/index.ts';
-import { wrapNonJsonOpenAIResponsesError } from '../lib/encode-http.ts';
+import { wrapNonJsonOpenAIResponsesError } from '../lib/errors.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
@@ -153,9 +153,8 @@ const createOpenAIResponsesSseHandlers = (
   };
 };
 
-export const encodeOpenAIResponsesResponseStage = createEncodeProtocolResponseStage({
+export const encodeOpenAIResponsesResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:openai-responses:encode-protocol-response',
-  responseKey: 'inbound.response',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
   okHeaders: headers => setHeader(
     headers,
@@ -165,8 +164,7 @@ export const encodeOpenAIResponsesResponseStage = createEncodeProtocolResponseSt
   createSseHandlers: createOpenAIResponsesSseHandlers,
 });
 
-export const encodeOpenAIResponsesCompactResponseStage = createEncodeProtocolResponseStage({
+export const encodeOpenAIResponsesCompactResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:openai-responses-compact:encode-protocol-response',
-  responseKey: 'inbound.response',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
 });

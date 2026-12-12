@@ -6,7 +6,7 @@ import {
   openaiChatCompletionsMissingModelError,
   openaiChatCompletionsRoutingUnavailableError,
   openaiChatCompletionsUnsupportedModelError,
-} from './lib/encode-http.ts';
+} from './lib/errors.ts';
 import { openaiChatCompletionsTargetPicker } from './lib/shape.ts';
 import { collectOpenAIChatCompletionsStreamStage } from './stages/collect-stream.ts';
 import { encodeOpenAIChatCompletionsResponseStage } from './stages/encode-protocol-response.ts';

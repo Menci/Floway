@@ -3,7 +3,7 @@ import {
   protocolError,
   type GatewayServices,
 } from '../../../common/index.ts';
-import { internalAnthropicMessagesErrorPayload } from '../lib/encode-http.ts';
+import { internalAnthropicMessagesErrorPayload } from '../lib/errors.ts';
 import { anthropicMessagesGenerateTargetPicker } from '../lib/shape.ts';
 import {
   buildWebSearchInvalidRequestError,

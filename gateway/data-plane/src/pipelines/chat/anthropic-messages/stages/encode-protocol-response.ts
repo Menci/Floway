@@ -1,12 +1,12 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
-  createEncodeProtocolResponseStage,
+  createEncodeInboundProtocolResponseStage,
   type GatewayServices,
 } from '../../../common/index.ts';
 import {
   internalAnthropicMessagesErrorPayload,
   wrapNonJsonAnthropicMessagesError,
-} from '../lib/encode-http.ts';
+} from '../lib/errors.ts';
 import {
   anthropicMessagesProtocolFrameToSSEFrame,
   type AnthropicMessagesStreamEventEx,
@@ -31,9 +31,8 @@ const encodeAnthropicSseFailure = (
   return sseFrame(JSON.stringify(event), 'error');
 };
 
-export const encodeAnthropicMessagesResponseStage = createEncodeProtocolResponseStage({
+export const encodeAnthropicMessagesResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:anthropic-messages:encode-protocol-response',
-  responseKey: 'inbound.response',
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
   keepAliveFrame: KEEP_ALIVE_FRAME,
   createSseHandlers: () => ({

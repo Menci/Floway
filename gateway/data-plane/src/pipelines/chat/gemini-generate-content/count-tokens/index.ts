@@ -28,7 +28,7 @@ import {
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentRpcErrorPayload,
   geminiGenerateContentUnsupportedModelError,
-} from '../lib/encode-http.ts';
+} from '../lib/errors.ts';
 import { geminiGenerateContentCountTokensTarget } from '../target.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';

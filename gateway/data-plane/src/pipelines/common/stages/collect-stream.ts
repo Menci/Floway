@@ -20,6 +20,7 @@ import {
 } from '@floway-dev/pipeline';
 import {
   operationOk,
+  PROTOCOL_OPS,
   type HttpResponseHead,
   type OperationError,
   type OperationOk,
@@ -70,9 +71,8 @@ export const collectOperationStreamResponse = async <TEvent, TCollected>(
       dump: GatewayServices['dump'],
     ) => StreamCollector<TEvent, TCollected, OperationError<unknown>>;
     readonly renderStreamError: (cause: Error) => Err<OperationError<unknown>>;
-    readonly mapValue?: (value: TCollected, services: GatewayServices) => unknown;
   },
-): Promise<InboundProtocolResponse> => {
+): Promise<Result<OperationOk<TCollected>, OperationError<unknown>>> => {
   if (!response.ok) return response;
 
   const { head, body } = response.value;
@@ -91,23 +91,17 @@ export const collectOperationStreamResponse = async <TEvent, TCollected>(
   );
   if (!collected.ok) return collected;
 
-  const value = options.mapValue !== undefined
-    ? options.mapValue(collected.value, scope.services)
-    : collected.value;
-  return operationOk(head, value);
+  return operationOk(head, collected.value);
 };
 
 type StreamOnlyOp = {
   [Op in ProtocolOp]: ProtocolResponse<Op> extends Stream<any, OperationStreamError> ? Op : never;
 }[ProtocolOp];
 
-// Standalone stage for stream-only protocol pipelines that collects the event
-// stream into a scalar response whenever the inbound client sets `stream: false`,
-// passing streaming responses straight through on `'inbound.response'`.
 export const createCollectStreamStage = <Op extends StreamOnlyOp, TCollected>(
-  _op: Op,
+  op: Op,
   options: {
-    readonly name: string;
+    readonly name?: string;
     readonly createCollector: (
       head: HttpResponseHead,
       dump: GatewayServices['dump'],
@@ -116,7 +110,7 @@ export const createCollectStreamStage = <Op extends StreamOnlyOp, TCollected>(
   },
 ) =>
   defineStep({
-    name: options.name,
+    name: options.name ?? `gateway:${PROTOCOL_OPS[op].slug}:collect-stream`,
     services: service<GatewayServices>(),
     request: {
       needs: {
@@ -136,7 +130,7 @@ export const createCollectStreamStage = <Op extends StreamOnlyOp, TCollected>(
     execute: async (req, scope) => {
       const { stream: wantsStream, ...nextReq } = req;
       const { response, ...rest } = await scope.next(nextReq);
-      if (wantsStream || !response.ok) {
+      if (wantsStream) {
         return {
           ...rest,
           'inbound.response': response,

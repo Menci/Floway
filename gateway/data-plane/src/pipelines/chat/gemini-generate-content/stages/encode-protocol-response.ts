@@ -1,12 +1,12 @@
 import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
-  createEncodeProtocolResponseStage,
+  createEncodeInboundProtocolResponseStage,
   type GatewayServices,
 } from '../../../common/index.ts';
 import {
   internalGeminiGenerateContentErrorPayload,
   renderGeminiGenerateContentError,
-} from '../lib/encode-http.ts';
+} from '../lib/errors.ts';
 import {
   eventFrame,
   sseRawFrame,
@@ -35,9 +35,8 @@ const encodeGeminiSseFailure = (
   return geminiGenerateContentProtocolFrameToSSEFrame(frame)!;
 };
 
-export const encodeGeminiGenerateContentResponseStage = createEncodeProtocolResponseStage({
+export const encodeGeminiGenerateContentResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:gemini-generate-content:encode-protocol-response',
-  responseKey: 'inbound.response',
   renderError: renderGeminiGenerateContentError,
   keepAliveFrame: KEEP_ALIVE_FRAME,
   createSseHandlers: () => ({

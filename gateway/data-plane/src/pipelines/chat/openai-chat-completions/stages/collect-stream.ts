@@ -43,7 +43,6 @@ const createOpenAIChatCompletionsCollector = (
 };
 
 export const collectOpenAIChatCompletionsStreamStage = createCollectStreamStage('openaiChatCompletions', {
-  name: 'gateway:openai-chat-completions:collect-stream',
   createCollector: (_head, dump) => createOpenAIChatCompletionsCollector(dump),
   renderStreamError: cause => protocolError(502, openaiInternalErrorPayload(cause)),
 });

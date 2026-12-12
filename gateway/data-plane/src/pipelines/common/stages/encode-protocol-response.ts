@@ -2,7 +2,6 @@ import {
   renderOperationErrorResponse,
   type RenderedHttpError,
 } from '../lib/errors.ts';
-import { inboundHttpFramedValue } from '../lib/http-response.ts';
 import {
   frameSseStream,
   type SseStreamHandlers,
@@ -13,6 +12,7 @@ import type {
   InboundProtocolResponse,
 } from '../space.ts';
 import {
+  carryResources,
   defineStep,
   isStream,
   required,
@@ -33,8 +33,6 @@ import type {
   OperationOk,
   OperationStreamError,
 } from '@floway-dev/upstream';
-
-export type EncodeProtocolResponseKey = 'response' | 'inbound.response';
 
 type ProtocolErrorRenderer =
   | {
@@ -58,15 +56,13 @@ type DirectResponseSlot<TEvent, TScalar> = Result<
   OperationError<unknown>
 >;
 
-export type EncodeProtocolResponseStageOptions<
+type EncodeProtocolResponseStageOptions<
   TEvent = never,
   TScalar = unknown,
   ReqNeeds extends TypedKeySpec = Record<never, never>,
   ReqConsumes extends readonly (keyof ReqNeeds & string)[] = readonly [],
-  TResponseKey extends EncodeProtocolResponseKey = 'response',
 > = {
   readonly name: string;
-  readonly responseKey?: TResponseKey;
   readonly needs?: ReqNeeds;
   readonly consumes?: ReqConsumes;
   readonly encodeScalar?: (value: TScalar) => BufferedHttpBody;
@@ -79,27 +75,113 @@ export type EncodeProtocolResponseStageOptions<
   ) => SseStreamHandlers<TEvent>;
 } & ProtocolErrorRenderer;
 
-const defineDirectProtocolResponseStep = <
+const EMPTY_NEEDED_INPUT: Record<string, unknown> = Object.freeze({});
+
+const createRequestSplitter = <
+  ReqNeeds extends TypedKeySpec,
+  ReqConsumes extends readonly (keyof ReqNeeds & string)[],
+>(
+  needKeys: readonly string[],
+  consumes: ReqConsumes,
+): ((reqRecord: Record<string, unknown>) => {
+  readonly neededInput: PickTypedSpec<ReqNeeds>;
+  readonly nextReq: Record<string, unknown>;
+}) => {
+  if (needKeys.length === 0) {
+    return reqRecord => ({
+      neededInput: EMPTY_NEEDED_INPUT as PickTypedSpec<ReqNeeds>,
+      nextReq: reqRecord,
+    });
+  }
+  const pickNeeded = (reqRecord: Record<string, unknown>): PickTypedSpec<ReqNeeds> => {
+    const neededInput: Record<string, unknown> = {};
+    for (const key of needKeys) {
+      if (Object.hasOwn(reqRecord, key)) {
+        neededInput[key] = reqRecord[key];
+      }
+    }
+    return neededInput as PickTypedSpec<ReqNeeds>;
+  };
+  if (consumes.length === 0) {
+    return reqRecord => ({ neededInput: pickNeeded(reqRecord), nextReq: reqRecord });
+  }
+  return reqRecord => {
+    const nextReq: Record<string, unknown> = { ...reqRecord };
+    for (const key of consumes) {
+      delete nextReq[key];
+    }
+    return { neededInput: pickNeeded(reqRecord), nextReq };
+  };
+};
+
+const buildProtocolResponseEncoder = <
   TEvent,
   TScalar,
   const ReqNeeds extends TypedKeySpec,
   const ReqConsumes extends readonly (keyof ReqNeeds & string)[],
 >(
-  name: string,
-  needs: ReqNeeds,
-  consumes: ReqConsumes,
-  splitRequest: (reqRecord: Record<string, unknown>) => {
-    readonly neededInput: PickTypedSpec<ReqNeeds>;
-    readonly nextReq: Record<string, unknown>;
-  },
-  encodeResult: (
-    response: Result<OperationOk<unknown>, OperationError<unknown>>,
+  options: EncodeProtocolResponseStageOptions<TEvent, TScalar, ReqNeeds, ReqConsumes>,
+) => {
+  const needs = (options.needs ?? {}) as ReqNeeds;
+  const consumes = (options.consumes ?? []) as ReqConsumes;
+  const splitRequest = createRequestSplitter<ReqNeeds, ReqConsumes>(Object.keys(needs), consumes);
+  const renderError = resolveErrorRenderer(options);
+
+  const encodeResult = (
+    response: InboundProtocolResponse,
     neededInput: PickTypedSpec<ReqNeeds>,
     scope: StageScope<GatewayServices>,
-  ) => InboundHttpFramedValue,
-) =>
-  defineStep({
-    name,
+  ): InboundHttpFramedValue => {
+    if (!response.ok) {
+      return renderError(response.error);
+    }
+
+    const { head, body } = response.value;
+    const headers = options.okHeaders !== undefined ? options.okHeaders(head.headers) : head.headers;
+
+    if (isStream(body)) {
+      const { createSseHandlers } = options;
+      if (createSseHandlers === undefined) {
+        throw new Error(`${options.name}: expected scalar response`);
+      }
+      const sseStream = frameSseStream(
+        scope,
+        body as Stream<TEvent, OperationStreamError>,
+        producer => createSseHandlers(neededInput, producer),
+      );
+      return carryResources(
+        {
+          head: { status: options.sseStatus ?? head.status, headers },
+          body: {
+            kind: 'sse' as const,
+            stream: sseStream,
+            ...(options.keepAliveFrame === undefined ? {} : { keepAliveFrame: options.keepAliveFrame }),
+          },
+        },
+        sseStream,
+      );
+    }
+
+    const scalarBody: BufferedHttpBody = options.encodeScalar !== undefined
+      ? options.encodeScalar(body as TScalar)
+      : { kind: 'json', value: body };
+    return { head: { status: head.status, headers }, body: scalarBody };
+  };
+
+  return { needs, consumes, splitRequest, encodeResult };
+};
+
+export const createEncodeProtocolResponseStage = <
+  TEvent = never,
+  TScalar = unknown,
+  const ReqNeeds extends TypedKeySpec = Record<never, never>,
+  const ReqConsumes extends readonly (keyof ReqNeeds & string)[] = readonly [],
+>(
+  options: EncodeProtocolResponseStageOptions<TEvent, TScalar, ReqNeeds, ReqConsumes>,
+) => {
+  const { needs, consumes, splitRequest, encodeResult } = buildProtocolResponseEncoder(options);
+  return defineStep({
+    name: options.name,
     services: service<GatewayServices>(),
     request: { needs, consumes },
     response: {
@@ -120,26 +202,19 @@ const defineDirectProtocolResponseStep = <
       };
     },
   });
+};
 
-const defineCollectedProtocolResponseStep = <
-  const ReqNeeds extends TypedKeySpec,
-  const ReqConsumes extends readonly (keyof ReqNeeds & string)[],
+export const createEncodeInboundProtocolResponseStage = <
+  TEvent = never,
+  TScalar = unknown,
+  const ReqNeeds extends TypedKeySpec = Record<never, never>,
+  const ReqConsumes extends readonly (keyof ReqNeeds & string)[] = readonly [],
 >(
-  name: string,
-  needs: ReqNeeds,
-  consumes: ReqConsumes,
-  splitRequest: (reqRecord: Record<string, unknown>) => {
-    readonly neededInput: PickTypedSpec<ReqNeeds>;
-    readonly nextReq: Record<string, unknown>;
-  },
-  encodeResult: (
-    response: Result<OperationOk<unknown>, OperationError<unknown>>,
-    neededInput: PickTypedSpec<ReqNeeds>,
-    scope: StageScope<GatewayServices>,
-  ) => InboundHttpFramedValue,
-) =>
-  defineStep({
-    name,
+  options: EncodeProtocolResponseStageOptions<TEvent, TScalar, ReqNeeds, ReqConsumes>,
+) => {
+  const { needs, consumes, splitRequest, encodeResult } = buildProtocolResponseEncoder(options);
+  return defineStep({
+    name: options.name,
     services: service<GatewayServices>(),
     request: { needs, consumes },
     response: {
@@ -160,111 +235,4 @@ const defineCollectedProtocolResponseStep = <
       };
     },
   });
-
-type DirectProtocolResponseStep<
-  TEvent,
-  TScalar,
-  ReqNeeds extends TypedKeySpec,
-  ReqConsumes extends readonly (keyof ReqNeeds & string)[],
-> = ReturnType<typeof defineDirectProtocolResponseStep<TEvent, TScalar, ReqNeeds, ReqConsumes>>;
-
-type CollectedProtocolResponseStep<
-  ReqNeeds extends TypedKeySpec,
-  ReqConsumes extends readonly (keyof ReqNeeds & string)[],
-> = ReturnType<typeof defineCollectedProtocolResponseStep<ReqNeeds, ReqConsumes>>;
-
-// Inbound counterpart to `createDecodeProtocolResponseStage`: translates a
-// protocol response (error, scalar, or event stream) into the protocol-agnostic
-// `'inbound.http.framed'` value consumed by `encodeHttpStage`.
-export const createEncodeProtocolResponseStage = <
-  TEvent = never,
-  TScalar = unknown,
-  const ReqNeeds extends TypedKeySpec = Record<never, never>,
-  const ReqConsumes extends readonly (keyof ReqNeeds & string)[] = readonly [],
-  const TResponseKey extends EncodeProtocolResponseKey = 'response',
->(
-  options: EncodeProtocolResponseStageOptions<TEvent, TScalar, ReqNeeds, ReqConsumes, TResponseKey>,
-): TResponseKey extends 'inbound.response'
-  ? CollectedProtocolResponseStep<ReqNeeds, ReqConsumes>
-  : DirectProtocolResponseStep<TEvent, TScalar, ReqNeeds, ReqConsumes> => {
-  const needs = (options.needs ?? {}) as ReqNeeds;
-  const consumes = (options.consumes ?? []) as ReqConsumes;
-  const needKeys = Object.keys(needs);
-  const renderError = resolveErrorRenderer(options);
-
-  const splitRequest = (reqRecord: Record<string, unknown>) => {
-    const neededInput: Record<string, unknown> = {};
-    for (const key of needKeys) {
-      if (Object.hasOwn(reqRecord, key)) {
-        neededInput[key] = reqRecord[key];
-      }
-    }
-    const nextReq: Record<string, unknown> = { ...reqRecord };
-    for (const key of consumes) {
-      delete nextReq[key];
-    }
-    return { neededInput: neededInput as PickTypedSpec<ReqNeeds>, nextReq };
-  };
-
-  const encodeResult = (
-    response: Result<OperationOk<unknown>, OperationError<unknown>>,
-    neededInput: PickTypedSpec<ReqNeeds>,
-    scope: StageScope<GatewayServices>,
-  ): InboundHttpFramedValue => {
-    if (!response.ok) {
-      return renderError(response.error);
-    }
-
-    const { head, body } = response.value;
-    const headers = options.okHeaders !== undefined ? options.okHeaders(head.headers) : head.headers;
-
-    if (isStream(body)) {
-      const { createSseHandlers } = options;
-      if (createSseHandlers === undefined) {
-        scope.discard(body);
-        throw new Error(`${options.name}: expected scalar response`);
-      }
-      const sseStream = frameSseStream(
-        scope,
-        body as Stream<TEvent, OperationStreamError>,
-        producer => createSseHandlers(neededInput, producer),
-        `Mid-stream panic in ${options.name}`,
-      );
-      return inboundHttpFramedValue(
-        { status: options.sseStatus ?? head.status, headers },
-        {
-          kind: 'sse',
-          stream: sseStream,
-          ...(options.keepAliveFrame === undefined ? {} : { keepAliveFrame: options.keepAliveFrame }),
-        },
-      );
-    }
-
-    const scalarBody: BufferedHttpBody = options.encodeScalar !== undefined
-      ? options.encodeScalar(body as TScalar)
-      : { kind: 'json', value: body };
-    return inboundHttpFramedValue({ status: head.status, headers }, scalarBody);
-  };
-
-  if (options.responseKey === 'inbound.response') {
-    return defineCollectedProtocolResponseStep(
-      options.name,
-      needs,
-      consumes,
-      splitRequest,
-      encodeResult,
-    ) as TResponseKey extends 'inbound.response'
-      ? CollectedProtocolResponseStep<ReqNeeds, ReqConsumes>
-      : DirectProtocolResponseStep<TEvent, TScalar, ReqNeeds, ReqConsumes>;
-  }
-
-  return defineDirectProtocolResponseStep<TEvent, TScalar, ReqNeeds, ReqConsumes>(
-    options.name,
-    needs,
-    consumes,
-    splitRequest,
-    encodeResult,
-  ) as TResponseKey extends 'inbound.response'
-    ? CollectedProtocolResponseStep<ReqNeeds, ReqConsumes>
-    : DirectProtocolResponseStep<TEvent, TScalar, ReqNeeds, ReqConsumes>;
 };

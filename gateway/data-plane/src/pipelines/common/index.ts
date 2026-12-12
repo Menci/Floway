@@ -17,16 +17,12 @@ export {
   type RenderedHttpError,
 } from './lib/errors.ts';
 export {
-  inboundHttpFramedValue,
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
-  jsonResponseHeaders,
   serializeBufferedHttpResponseBody,
-  sseResponseHeaders,
   toOwnedBytes,
 } from './lib/http-response.ts';
 export {
-  COMMENT_KEEP_ALIVE_FRAME,
   createStreamKeepAliveWaiter,
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   type StreamKeepAliveWaiter,
@@ -44,11 +40,7 @@ export {
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
-export {
-  frameSseStream,
-  withSseKeepAlive,
-  type SseStreamHandlers,
-} from './lib/sse-stream.ts';
+export { type SseStreamHandlers } from './lib/sse-stream.ts';
 export { createGatewayServices, type ReauthenticateResult } from './services.ts';
 export {
   GATEWAY_CORE_REQUEST,
@@ -65,8 +57,6 @@ export {
   type GatewayRequest,
   type GatewayServices,
   type GatewayWebSocketServices,
-  type InboundHttpFramedBody,
-  type InboundHttpFramedValue,
   type InboundHttpRequest,
   type InboundHttpResponse,
   type InboundHttpResponseValue,
@@ -79,16 +69,14 @@ export {
 } from './space.ts';
 export {
   collectOperationStreamResponse,
-  collectStream,
   createCollectStreamStage,
   type StreamCollector,
 } from './stages/collect-stream.ts';
 export { createDispatchUpstreamStage } from './stages/dispatch-upstream.ts';
 export { encodeHttpStage } from './stages/encode-http.ts';
 export {
+  createEncodeInboundProtocolResponseStage,
   createEncodeProtocolResponseStage,
-  type EncodeProtocolResponseKey,
-  type EncodeProtocolResponseStageOptions,
 } from './stages/encode-protocol-response.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';

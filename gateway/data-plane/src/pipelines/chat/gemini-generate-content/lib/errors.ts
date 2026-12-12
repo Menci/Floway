@@ -4,13 +4,12 @@ import {
   type InternalDebugError,
 } from '../../../../shared/internal-error.ts';
 import {
-  filterResponseHeaders,
   jsonErrorHttpResponse,
   protocolError,
   type HostErrorRenderer,
   type RenderedHttpError,
 } from '../../../common/index.ts';
-import { setHeader, type Err } from '@floway-dev/pipeline';
+import { deleteHeader, type Err } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   geminiGenerateContentStatusForHttpStatus,
@@ -164,11 +163,7 @@ export const renderGeminiGenerateContentError = (
   }
 
   const { head } = error;
-  const headers = setHeader(
-    filterResponseHeaders(head.headers, { stripContentType: true }),
-    'content-type',
-    'application/json',
-  );
+  const headers = deleteHeader(head.headers, 'content-type');
 
   if (error.kind === 'protocol') {
     return {

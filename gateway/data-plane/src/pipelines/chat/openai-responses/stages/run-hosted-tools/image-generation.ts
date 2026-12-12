@@ -13,7 +13,7 @@ import {
   isAbortedOperationStreamError,
   toOwnedBytes,
 } from '../../../../common/index.ts';
-import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
+import { openaiResponsesStreamErrorMessage } from '../../lib/errors.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,
