@@ -12,7 +12,7 @@ import {
 } from '../../common/index.ts';
 import {
   localApiError,
-  openaiErrorResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
 import { compile, compose } from '@floway-dev/pipeline';
@@ -49,5 +49,5 @@ export const openaiAudioTranscriptionsEntry = {
       }),
     ],
   })),
-  errorResponse: openaiErrorResponse,
+  renderHostError: renderOpenAIHostError,
 };

@@ -24,7 +24,7 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from '../lib/affinity.ts';
 import {
-  anthropicMessagesErrorResponse,
+  renderAnthropicMessagesHostError,
   anthropicMessagesMissingModelError,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
@@ -113,5 +113,5 @@ export const anthropicMessagesCountTokensEntry = {
       }),
     ],
   })),
-  errorResponse: anthropicMessagesErrorResponse,
+  renderHostError: renderAnthropicMessagesHostError,
 };

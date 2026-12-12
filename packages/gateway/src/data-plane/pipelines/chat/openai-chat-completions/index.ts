@@ -20,7 +20,7 @@ import {
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
 } from '../../common/index.ts';
-import { openaiErrorResponse } from '../../common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from '../../common/lib/openai-errors.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
@@ -77,5 +77,5 @@ export const openaiChatCompletionsEntry = {
       }),
     ],
   })),
-  errorResponse: openaiErrorResponse,
+  renderHostError: renderOpenAIHostError,
 };

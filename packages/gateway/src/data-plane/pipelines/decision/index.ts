@@ -18,11 +18,11 @@ import {
   panicHttpStatus,
   runFailoverStage,
   usageEntryFromTokenUsage,
-  type HostErrorResponse,
+  type HostErrorRenderer,
 } from '../common/index.ts';
 import {
   localApiError,
-  openaiErrorResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../common/lib/openai-errors.ts';
@@ -88,7 +88,7 @@ const decisionTarget = compose({
   ],
 });
 
-const typesafeSystemOneErrorResponse: HostErrorResponse = error => {
+const renderTypesafeSystemOneHostError: HostErrorRenderer = error => {
   switch (error.kind) {
   case 'panic':
     return jsonErrorHttpResponse(panicHttpStatus(error.error), { error: toInternalDebugError(error.error) });
@@ -129,9 +129,9 @@ const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
       }),
     ],
   })),
-  errorResponse: sourceProtocol === 'openai-decisions'
-    ? openaiErrorResponse
-    : typesafeSystemOneErrorResponse,
+  renderHostError: sourceProtocol === 'openai-decisions'
+    ? renderOpenAIHostError
+    : renderTypesafeSystemOneHostError,
 });
 
 export const typesafeSystemOneEntry = createDecisionEntry('typesafe-systemone');

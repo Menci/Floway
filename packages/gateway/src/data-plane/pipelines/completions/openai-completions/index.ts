@@ -12,7 +12,7 @@ import {
 } from '../../common/index.ts';
 import {
   localApiError,
-  openaiErrorResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
 import {
@@ -93,5 +93,5 @@ export const openaiCompletionsEntry = {
       }),
     ],
   })),
-  errorResponse: openaiErrorResponse,
+  renderHostError: renderOpenAIHostError,
 };

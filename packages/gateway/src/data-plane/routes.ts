@@ -11,7 +11,7 @@ import {
   anthropicMessagesEntry,
 } from './pipelines/chat/anthropic-messages/index.ts';
 import { geminiGenerateContentEntry } from './pipelines/chat/gemini-generate-content/index.ts';
-import { geminiGenerateContentErrorResponse } from './pipelines/chat/gemini-generate-content/lib/encode-http.ts';
+import { renderGeminiGenerateContentHostError } from './pipelines/chat/gemini-generate-content/lib/encode-http.ts';
 import { openaiChatCompletionsEntry } from './pipelines/chat/openai-chat-completions/index.ts';
 import {
   openaiResponsesCompactEntry,
@@ -20,11 +20,11 @@ import {
 } from './pipelines/chat/openai-responses/index.ts';
 import type {
   GatewayServices,
-  HostErrorResponse,
+  HostErrorRenderer,
   InboundHttpRequest,
   InboundHttpResponse,
 } from './pipelines/common/index.ts';
-import { openaiErrorResponse } from './pipelines/common/lib/openai-errors.ts';
+import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';
 import { openaiCompletionsEntry } from './pipelines/completions/openai-completions/index.ts';
 import {
   openAiDecisionsEntry,
@@ -47,16 +47,16 @@ import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev
 
 interface HttpPipelineRoute {
   readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-  readonly errorResponse: HostErrorResponse;
+  readonly renderHostError: HostErrorRenderer;
 }
 
 export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   const mountRoute = (
     route: PublicDataPlaneRoute,
-    resolveErrorResponse: (c: AuthedContext) => HostErrorResponse,
+    resolveRenderHostError: (c: AuthedContext) => HostErrorRenderer,
     handler: (c: AuthedContext) => Response | Promise<Response>,
   ) => {
-    const auth = createDataPlaneAuthMiddleware(resolveErrorResponse);
+    const auth = createDataPlaneAuthMiddleware(resolveRenderHostError);
     for (const path of route.paths) app.on(route.method, path, auth, handler);
   };
 
@@ -64,14 +64,14 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
     route: PublicDataPlaneRoute,
     pipeline: HttpPipelineRoute,
   ) => {
-    const resolveErrorResponse = () => pipeline.errorResponse;
-    mountRoute(route, resolveErrorResponse, c => servePipelineHttp(c, pipeline));
+    const resolveRenderHostError = () => pipeline.renderHostError;
+    mountRoute(route, resolveRenderHostError, c => servePipelineHttp(c, pipeline));
   };
 
-  const openaiAuthError = () => openaiErrorResponse;
-  const geminiAuthError = () => geminiGenerateContentErrorResponse;
-  const modelsAuthError = (c: AuthedContext): HostErrorResponse =>
-    isGeminiClient(c.req.raw.headers) ? geminiGenerateContentErrorResponse : openaiErrorResponse;
+  const openaiHostError = () => renderOpenAIHostError;
+  const geminiHostError = () => renderGeminiGenerateContentHostError;
+  const modelsHostError = (c: AuthedContext): HostErrorRenderer =>
+    isGeminiClient(c.req.raw.headers) ? renderGeminiGenerateContentHostError : renderOpenAIHostError;
 
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
     entry: openaiResponsesWebSocketEntry,
@@ -83,7 +83,7 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesCompact, openaiResponsesCompactEntry);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.anthropicMessages, anthropicMessagesEntry);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.anthropicMessagesCountTokens, anthropicMessagesCountTokensEntry);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesWebSocket, openaiAuthError, openaiResponsesWebSocketHandler);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesWebSocket, openaiHostError, openaiResponsesWebSocketHandler);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.geminiGenerateContentAction, geminiGenerateContentEntry);
 
   // Codex model-provider compatibility namespace. Codex appends `models`,
@@ -102,13 +102,13 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexAlphaSearch, alphaSearchEntry);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponses, openaiResponsesEntry);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesCompact, openaiResponsesCompactEntry);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesWebSocket, openaiAuthError, openaiResponsesWebSocketHandler);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesWebSocket, openaiHostError, openaiResponsesWebSocketHandler);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesGenerations, openaiImagesGenerationsEntry);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesEdits, openaiImagesEditsEntry);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexModels, openaiAuthError, serveModels);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexModels, openaiHostError, serveModels);
 
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, modelsAuthError, serveModels);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, geminiAuthError, serveGeminiModelInfo);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, modelsHostError, serveModels);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, geminiHostError, serveGeminiModelInfo);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, openaiEmbeddingsEntry);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, openaiCompletionsEntry);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, openaiImagesGenerationsEntry);

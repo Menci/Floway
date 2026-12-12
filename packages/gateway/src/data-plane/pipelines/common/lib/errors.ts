@@ -29,7 +29,7 @@ export type HostError =
   | { readonly kind: 'panic'; readonly error: unknown }
   | { readonly kind: 'authorization_failed'; readonly failure: AuthFailure };
 
-export type HostErrorResponse = (error: HostError) => InboundHttpResponse;
+export type HostErrorRenderer = (error: HostError) => InboundHttpResponse;
 
 const forgivingUtf8Decoder = new TextDecoder();
 

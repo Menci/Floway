@@ -1,4 +1,4 @@
-import { panicHttpStatus, protocolError, type HostErrorResponse } from './errors.ts';
+import { panicHttpStatus, protocolError, type HostErrorRenderer } from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../shared/internal-error.ts';
 import type { GatewayServices } from '../space.ts';
@@ -24,7 +24,7 @@ export const openaiInternalErrorPayload = (error: unknown): OpenAIErrorBodyEx =>
   };
 };
 
-export const openaiErrorResponse: HostErrorResponse = error => {
+export const renderOpenAIHostError: HostErrorRenderer = error => {
   switch (error.kind) {
   case 'panic':
     return jsonErrorHttpResponse(panicHttpStatus(error.error), openaiInternalErrorPayload(error.error));

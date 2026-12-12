@@ -6,7 +6,7 @@ import {
   jsonErrorHttpResponse,
   panicHttpStatus,
   protocolError,
-  type HostErrorResponse,
+  type HostErrorRenderer,
 } from '../../common/index.ts';
 import type { Err } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
@@ -80,9 +80,9 @@ const rerankInternalErrorBody = (
   });
 };
 
-export const rerankErrorResponse = (
+export const renderRerankHostError = (
   sourceProtocol: RerankSourceProtocol,
-): HostErrorResponse => error => {
+): HostErrorRenderer => error => {
   switch (error.kind) {
   case 'panic':
     return jsonErrorHttpResponse(panicHttpStatus(error.error), rerankInternalErrorBody(sourceProtocol, error.error));

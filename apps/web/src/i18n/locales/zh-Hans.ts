@@ -391,17 +391,17 @@ const zhHansCN = {
               label: 'OpenAI Responses 协作兼容',
               description: '通过普通工具命名空间使用明文 Codex 协作消息。所有上游默认启用；如果某个上游或模型需要使用原生协作协议，可单独关闭。',
             },
-            'openai-responses-custom-tool-shim': {
-              label: 'OpenAI Responses 自定义工具兼容层',
-              description: '部分兼容 OpenAI Responses 的上游会直接拒绝 `custom` 工具，或仅允许特定工具名与语法格式。\n开启此开关后，Floway 会在转发前将所有 `custom` 工具声明、工具选择与历史记录改写为单字符串参数 `{ input: string }` 的 `function` 工具，并在返回时还原为原生 `custom_tool_call` 输出与回显。\n当上游不提供 OpenAI Responses API 时，此开关被视为开启。',
+            'custom-tool-shim': {
+              label: '自定义工具兼容层',
+              description: '许多 OpenAI Responses 和 Chat Completions 上游会直接拒绝 `custom` 工具，或仅允许特定工具名与语法格式。\n开启此开关后，Floway 会在转发前将所有 `custom` 工具声明、工具选择与历史记录改写为单字符串参数 `{ input: string }` 的 `function` 工具，并在返回时还原为原生 `custom` 工具输出。\n不具备原生 `custom` 工具的目标协议（如 Anthropic Messages 或 Gemini）会在协议翻译阶段自动完成该改写。',
             },
             'openai-responses-agent-message-shim': {
               label: 'OpenAI Responses 智能体消息兼容层',
-              description: 'Codex 会以 `agent_message` 输入项发送子智能体任务和智能体之间的消息，部分兼容 OpenAI Responses 的上游会丢弃或拒绝该类型。\n开启此开关，以在转发到上游前，将其改写为明确标注来自其他智能体的普通用户消息。\n当上游不提供 OpenAI Responses API 时，此开关被视为开启。',
+              description: 'Codex 会以 `agent_message` 输入项发送子智能体任务和智能体之间的消息，部分兼容 OpenAI Responses 的上游会丢弃或拒绝该类型。\n开启此开关，以在转发到上游前，将其改写为明确标注来自其他智能体的普通用户消息。\n目标上游不使用 OpenAI Responses API 时，协议翻译阶段会自动完成该改写。',
             },
             'openai-responses-standalone-tool-output-shim': {
               label: 'OpenAI Responses 独立工具输出兼容层',
-              description: 'Codex 会以不带 `call_id` 的 `function_call_output` 输入项注入 `/goal` 目标、伴随页面等上下文，部分兼容 OpenAI Responses 的上游会拒绝该输入项。\n开启此开关，以在转发到上游前，将其改写为以 `<external_{name}>` 标签包裹内容的用户消息。\n当上游不提供 OpenAI Responses API 时，此开关被视为开启。',
+              description: 'Codex 会以不带 `call_id` 的 `function_call_output` 输入项注入 `/goal` 目标、伴随页面等上下文，部分兼容 OpenAI Responses 的上游会拒绝该输入项。\n开启此开关，以在转发到上游前，将其改写为以 `<external_{name}>` 标签包裹内容的用户消息。\n目标上游不使用 OpenAI Responses API 时，协议翻译阶段会自动完成该改写。',
             },
             'openai-responses-compact-shim': {
               label: 'OpenAI Responses 上下文压缩兼容层',

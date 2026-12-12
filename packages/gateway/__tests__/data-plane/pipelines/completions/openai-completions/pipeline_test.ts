@@ -355,9 +355,9 @@ describe('completions/openai-completions flat pipeline', () => {
       expect(nativeErr.bodyText).toContain('"vendor_failure"');
       expect(nativeErr.bodyText).not.toContain('data: [DONE]');
 
-      const panicResp = openaiCompletionsEntry.errorResponse({ kind: 'panic', error: new Error('completions panic') })['inbound.http.response'];
+      const panicResp = openaiCompletionsEntry.renderHostError({ kind: 'panic', error: new Error('completions panic') })['inbound.http.response'];
       expect(panicResp.head.status).toBe(500);
-      const transportPanicResp = openaiCompletionsEntry.errorResponse({ kind: 'panic', error: new HttpTransportError(new Error('reset')) })['inbound.http.response'];
+      const transportPanicResp = openaiCompletionsEntry.renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('reset')) })['inbound.http.response'];
       expect(transportPanicResp.head.status).toBe(502);
     });
   });

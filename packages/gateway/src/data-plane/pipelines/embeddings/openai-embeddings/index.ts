@@ -14,7 +14,7 @@ import {
 } from '../../common/index.ts';
 import {
   localApiError,
-  openaiErrorResponse,
+  renderOpenAIHostError,
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../../common/lib/openai-errors.ts';
@@ -63,5 +63,5 @@ export const openaiEmbeddingsEntry = {
       }),
     ],
   })),
-  errorResponse: openaiErrorResponse,
+  renderHostError: renderOpenAIHostError,
 };
