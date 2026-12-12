@@ -20,6 +20,7 @@ import {
   routeGeminiGenerateContentViaOpenAIResponses,
 } from '@floway-dev/translate';
 import type {
+  OpenAIResponsesAction,
   ProtocolOperationResult,
   UpstreamModel,
 } from '@floway-dev/upstream';
@@ -57,6 +58,7 @@ export const routeGeminiGenerateContentTargetStage = defineBranch({
       request: {
         provides: {
           payload: required<CanonicalOpenAIResponsesPayload>(),
+          action: required<OpenAIResponsesAction>(),
         },
       },
       response: chatTranslatedResponseEdge<'geminiGenerateContent', 'openaiResponses'>(),
@@ -106,7 +108,11 @@ export const routeGeminiGenerateContentTargetStage = defineBranch({
       scope,
       translate: routeGeminiGenerateContentViaOpenAIResponses,
       renderInputError: geminiGenerateContentInputError,
-      callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
+      callTarget: targetPayload => scope.to.openaiResponses({
+        ...req,
+        payload: targetPayload,
+        action: 'generate',
+      }),
     });
   },
 });

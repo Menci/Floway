@@ -13,7 +13,7 @@ import {
   createRunOpenAIResponsesHostedToolsStage,
   type HostedToolSubRequestEntries,
 } from './stages/run-hosted-tools/index.ts';
-import { shimOpenAIResponsesCompactTriggerStage } from './stages/shim-compact-trigger.ts';
+import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiResponsesTarget } from './target.ts';
 import {
@@ -26,7 +26,7 @@ import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  CHAT_TARGET_REQUEST,
+  CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
@@ -37,7 +37,7 @@ import { openaiChatCompletionsTarget } from '../openai-chat-completions/target.t
 import { compose, optional } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-const serializeStreamItemsStage = createSerializeStreamItemsStage('openaiResponses');
+export const serializeOpenAIResponsesStreamItemsStage = createSerializeStreamItemsStage('openaiResponses');
 
 export const openaiResponsesRoutingStages = (namePrefix?: string) => [
   createResolveCandidatesStage({
@@ -59,16 +59,15 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
     project: projectOpenAIResponsesAffinityIngress,
   }),
   stampOpenAIResponsesAffinityEgressStage,
-  serializeStreamItemsStage,
 ] as const;
 
 export const createOpenAIResponsesDispatchTail = (subRequests: HostedToolSubRequestEntries) => compose({
   name: 'gateway:openai-responses:dispatch',
   spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
-  request: CHAT_TARGET_REQUEST,
+  request: CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   response: { ...GATEWAY_CORE_RESPONSE, upstreamTranslation: optional },
   stages: [
-    shimOpenAIResponsesCompactTriggerStage,
+    shimOpenAIResponsesCompactStage,
     createRunOpenAIResponsesHostedToolsStage(subRequests),
     routeOpenAIResponsesTargetStage.to({
       self: openaiResponsesTarget,

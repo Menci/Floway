@@ -19,7 +19,6 @@ import {
   isOpenAIResponsesErrorEvent,
   isOpenAIResponsesTerminalEvent,
   openaiResponsesResultFromStreamEvent,
-  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
@@ -152,14 +151,6 @@ export const openaiResponsesUsageOptions: MeteringUsageOptions<'openaiResponses'
   },
 };
 
-export const openaiResponsesCompactUsageOptions: MeteringUsageOptions<'openaiResponsesCompact'> = {
-  extractFromResult: (result, ctx) => {
-    const billable = billableUsageFromOpenAIResponsesResult(result);
-    if (billable === null) return [requestOnlyUsageEntry(ctx.identity)];
-    return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(billable))];
-  },
-};
-
 export const createOpenAIResponsesStreamCompletenessTracker = (): StreamCompletenessTracker<OpenAIResponsesStreamEventEx> => {
   let complete = false;
   return {
@@ -234,15 +225,4 @@ export const rewriteOpenAIResponsesInboundUsageEvent = (
   const nextUsage = normalizeOpenAIResponsesUsageObject(usage, declaredExclusive, identity);
   if (nextUsage === usage) return event;
   return { ...event, response: { ...event.response, usage: nextUsage } };
-};
-
-export const rewriteOpenAIResponsesCompactionUsage = (
-  result: OpenAIResponsesCompactionResultEx,
-  declaredExclusive: boolean,
-  identity: string,
-): OpenAIResponsesCompactionResultEx => {
-  if (result.usage == null) return result;
-  const nextUsage = normalizeOpenAIResponsesUsageObject(result.usage, declaredExclusive, identity);
-  if (nextUsage === result.usage) return result;
-  return { ...result, usage: nextUsage };
 };

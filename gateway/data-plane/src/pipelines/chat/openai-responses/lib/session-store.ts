@@ -384,6 +384,11 @@ const createDurableBacking = (
     ? null
     : new RepoOpenAIResponsesStatefulBacking(repo, requestStartedAt, apiKey.openaiResponsesRetentionSeconds);
 
+export const httpSessionWritesState = (
+  apiKey: Pick<ApiKey, 'openaiResponsesRetentionSeconds'>,
+  store: boolean | null | undefined,
+): boolean => apiKey.openaiResponsesRetentionSeconds !== 0 && store !== false;
+
 export const createOpenAIResponsesHttpStore = (
   repo: Repo,
   apiKey: OpenAIResponsesStatePolicy,
@@ -394,7 +399,7 @@ export const createOpenAIResponsesHttpStore = (
   return new LayeredOpenAIResponsesStatefulStore({
     apiKeyId: apiKey.id,
     reads: durable === null ? [] : [durable],
-    writes: durable === null || store === false ? [] : [durable],
+    writes: durable !== null && httpSessionWritesState(apiKey, store) ? [durable] : [],
   });
 };
 

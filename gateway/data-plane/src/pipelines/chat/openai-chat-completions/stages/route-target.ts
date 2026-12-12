@@ -20,6 +20,7 @@ import {
   routeOpenAIChatCompletionsViaOpenAIResponses,
 } from '@floway-dev/translate';
 import type {
+  OpenAIResponsesAction,
   ProtocolOperationResult,
   UpstreamModel,
 } from '@floway-dev/upstream';
@@ -49,6 +50,7 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
       request: {
         provides: {
           payload: required<CanonicalOpenAIResponsesPayload>(),
+          action: required<OpenAIResponsesAction>(),
         },
       },
       response: chatTranslatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
@@ -100,7 +102,11 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
           options,
         ),
         renderInputError: openaiChatCompletionsInputError,
-        callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.openaiResponses({
+          ...req,
+          payload: targetPayload,
+          action: 'generate',
+        }),
       });
     }
 

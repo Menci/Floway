@@ -17,6 +17,7 @@ import {
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
+  createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   joinBaseAndPath,
   OPERATION_RESPONSE,
@@ -26,6 +27,7 @@ import {
   requireDecisionTarget,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
@@ -90,43 +92,25 @@ export const azurePipelines = {
   openaiResponses: compose({
     name: `azure:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      buildAzureHttpRequest('openaiResponses', ({ model, payload }, config) => ({
-        url: azureOpenAiV1Url(config.endpoint, '/responses'),
-        method: 'POST',
-        headers: openAIHeaders(config),
-        body: {
-          kind: 'json',
-          value: { ...fillEmptyNamespaceDescriptions(payload), stream: true, model: model.upstreamModelId },
-        },
-      })),
-      createDecodeProtocolResponseStage('openaiResponses'),
-      readHttpResponseStage,
-      sendHttpStage,
-    ],
-  }),
-
-  openaiResponsesCompact: compose({
-    name: `azure:${PROTOCOL_OPS.openaiResponsesCompact.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesCompact],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('openaiResponsesCompact', ({ model, payload }, config) => ({
-        url: azureOpenAiV1Url(config.endpoint, '/responses/compact'),
-        method: 'POST',
-        headers: openAIHeaders(config),
-        body: {
-          kind: 'json',
-          value: {
-            ...toCompactPayloadShape(fillEmptyNamespaceDescriptions(payload)),
-            model: model.upstreamModelId,
+      buildAzureHttpRequest('openaiResponses', ({ model, payload, action }, config) => {
+        const normalized = fillEmptyNamespaceDescriptions(payload);
+        const isCompact = action === 'compact';
+        return {
+          url: azureOpenAiV1Url(config.endpoint, isCompact ? '/responses/compact' : '/responses'),
+          method: 'POST',
+          headers: openAIHeaders(config),
+          body: {
+            kind: 'json',
+            value: isCompact
+              ? { ...toCompactPayloadShape(normalized), model: model.upstreamModelId }
+              : { ...normalized, stream: true, model: model.upstreamModelId },
           },
-        },
-      })),
-      createDecodeProtocolResponseStage('openaiResponsesCompact'),
+        };
+      }),
+      createDecodeOpenAIResponsesStage(),
       readHttpResponseStage,
       sendHttpStage,
     ],

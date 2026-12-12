@@ -24,6 +24,7 @@ import { chatTranslationSpace } from '../../../common/index.ts';
 import {
   createOpenAIResponsesDispatchTail,
   openaiResponsesRoutingStages,
+  serializeOpenAIResponsesStreamItemsStage,
 } from '../../dispatch.ts';
 import { extractResponseResourceRequestDefaults } from '../../lib/response-resource.ts';
 import type { OpenAIResponsesWebSocketSession } from '../../lib/session-store.ts';
@@ -39,6 +40,7 @@ import {
   compile,
   compose,
   getHeader,
+  required,
   type StreamReader,
 } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
@@ -51,10 +53,11 @@ export const compileWebSocketTurnEntry = (subRequests: HostedToolSubRequestEntri
   compile(compose({
     name: 'gateway:openai-responses-websocket:turn',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
-    request: GATEWAY_CORE_REQUEST,
+    request: { ...GATEWAY_CORE_REQUEST, action: required },
     response: GATEWAY_CORE_RESPONSE,
     stages: [
       ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
+      serializeOpenAIResponsesStreamItemsStage,
       answerOpenAIResponsesWebSocketWarmupStage,
       createOpenAIResponsesDispatchTail(subRequests),
     ],
@@ -156,6 +159,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
         'inbound.http.headers': ctx.headers,
         modelId: requestedModelId,
         payload: hydratedPayload,
+        action: 'generate',
       },
       turnServices,
     );

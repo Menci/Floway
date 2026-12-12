@@ -1,6 +1,7 @@
 import type { OutboundHttpRequest } from '../../http/types.ts';
 import {
   PROTOCOL_OPS,
+  type OpenAIResponsesAction,
   type ProtocolOp,
   type ProtocolOpMap,
 } from '../ops.ts';
@@ -17,6 +18,14 @@ import {
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import type { UpstreamSnapshot, UpstreamModel } from '@floway-dev/upstream-shared';
 
+type BuildHttpRequestOpExtraInput<Op extends ProtocolOp> = Op extends 'openaiResponses'
+  ? { readonly action: OpenAIResponsesAction }
+  : Record<never, never>;
+
+type BuildHttpRequestOpExtraNeeds<Op extends ProtocolOp> = Op extends 'openaiResponses'
+  ? { readonly action: RequiredSlot<OpenAIResponsesAction> }
+  : Record<never, never>;
+
 export type BuildHttpRequestInput<
   Op extends ProtocolOp,
   ExtraNeeds extends TypedKeySpec = Record<never, never>,
@@ -25,7 +34,7 @@ export type BuildHttpRequestInput<
   readonly model: UpstreamModel;
   readonly payload: ProtocolOpMap[Op]['request']['payload'];
   readonly headers: HttpHeaders;
-} & PickTypedSpec<ExtraNeeds>;
+} & BuildHttpRequestOpExtraInput<Op> & PickTypedSpec<ExtraNeeds>;
 
 export interface BuildHttpRequestStageOptions<
   Op extends ProtocolOp,
@@ -43,7 +52,7 @@ type BuildHttpRequestBaseNeeds<Op extends ProtocolOp> = {
   readonly model: RequiredSlot<UpstreamModel>;
   readonly payload: RequiredSlot<ProtocolOpMap[Op]['request']['payload']>;
   readonly 'outbound.http.headers': OptionalSlot<HttpHeaders>;
-};
+} & BuildHttpRequestOpExtraNeeds<Op>;
 
 // Pure synchronous outbound HTTP request projection with one static port
 // signature per stage instance. `build` must produce a complete absolute
@@ -62,12 +71,13 @@ export const createBuildHttpRequestStage = <
   const stageName = options.name ?? `upstream:${PROTOCOL_OPS[op].slug}:build-http-request`;
   const extraNeedKeys = options.needs === undefined ? [] : Object.keys(options.needs);
   const consumes = (options.consumes ?? []) as ExtraConsumes;
-  const baseNeeds: BuildHttpRequestBaseNeeds<Op> = {
+  const baseNeeds = {
     upstream: required<UpstreamSnapshot>(),
     model: required<UpstreamModel>(),
     payload: required<ProtocolOpMap[Op]['request']['payload']>(),
     'outbound.http.headers': optional<HttpHeaders>(),
-  };
+    ...(op === 'openaiResponses' ? { action: required<OpenAIResponsesAction>() } : {}),
+  } as unknown as BuildHttpRequestBaseNeeds<Op>;
   const needs = (options.needs === undefined
     ? baseNeeds
     : { ...baseNeeds, ...options.needs }) as unknown as BuildHttpRequestBaseNeeds<Op> & ExtraNeeds;
@@ -91,6 +101,7 @@ export const createBuildHttpRequestStage = <
         model: reqRecord.model,
         payload: reqRecord.payload,
         headers: (reqRecord['outbound.http.headers'] as HttpHeaders | undefined) ?? [],
+        ...(op === 'openaiResponses' ? { action: reqRecord.action } : {}),
       };
       for (const key of extraNeedKeys) {
         if (Object.hasOwn(reqRecord, key)) {

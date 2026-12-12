@@ -435,7 +435,7 @@ describe('ollamaUpstreamRegistration', () => {
     expect(seenPaths.slice(1).sort()).toEqual(['/api/balance', '/api/me', '/api/usage']);
   });
 
-  test('covers openaiResponses, openaiResponsesCompact, anthropicMessages, openaiCompletions, and openaiEmbeddings pipelines', async () => {
+  test('covers openaiResponses (generate + compact), anthropicMessages, openaiCompletions, and openaiEmbeddings pipelines', async () => {
     const record = buildRecord();
     const snapshot = toUpstreamSnapshot({ ...record, version: 1 });
     const [model] = await withMockedFetch(
@@ -455,6 +455,9 @@ describe('ollamaUpstreamRegistration', () => {
       if (path === '/v1/responses') {
         return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r1","object":"response","created_at":1,"status":"completed","model":"gpt-oss:120b","output":[]}}\n\n');
       }
+      if (path === '/v1/responses/compact') {
+        return jsonResponse({ id: 'cmp_1', object: 'response.compaction', output: [] });
+      }
       if (path === '/v1/messages') return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       return jsonResponse({ ok: true });
     };
@@ -468,14 +471,15 @@ describe('ollamaUpstreamRegistration', () => {
 
     await runPipeline(
       ollamaPipelines.openaiResponses,
-      { upstream: snapshot, model: model!, payload: { input: [] } },
+      { upstream: snapshot, model: model!, payload: { input: [] }, action: 'generate' },
       services,
       { onResponse: drain },
     );
     await runPipeline(
-      ollamaPipelines.openaiResponsesCompact,
-      { upstream: snapshot, model: model!, payload: { input: [], temperature: 0.5, store: false } },
+      ollamaPipelines.openaiResponses,
+      { upstream: snapshot, model: model!, payload: { input: [], temperature: 0.5, store: false }, action: 'compact' },
       services,
+      { onResponse: drain },
     );
     await runPipeline(
       ollamaPipelines.anthropicMessages,

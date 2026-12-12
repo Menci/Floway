@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-  chatgptOpenAIResponsesCompactEncodeLiteStage,
-  chatgptOpenAIResponsesLiteMembraneStage,
-} from '../../../../../src/pipelines/chat/openai-responses/stages/responses-lite.ts';
+import { chatgptOpenAIResponsesLiteMembraneStage } from '../../../../../src/pipelines/chat/openai-responses/stages/responses-lite.ts';
 import type { ChatGPTResponsesRequestContext } from '../../../../../src/pipelines/common/lib/codex-request.ts';
 import { chatgptResponsesContextSpace } from '../../../../../src/pipelines/index.ts';
 import {
@@ -71,7 +68,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     const pipeline = compose({
       name: 'test:chatgpt-lite-membrane',
       spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-      request: { payload: required, 'chatgpt.responsesContext': required },
+      request: { payload: required, action: required, 'chatgpt.responsesContext': required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesLiteMembraneStage,
@@ -104,6 +101,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
           tools: [tool],
           stream: true,
         },
+        action: 'generate',
         'chatgpt.responsesContext': makeContext(true),
       },
       stubUpstreamServices(),
@@ -142,7 +140,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     const pipeline = compose({
       name: 'test:chatgpt-lite-membrane-std',
       spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-      request: { payload: required, 'chatgpt.responsesContext': required },
+      request: { payload: required, action: required, 'chatgpt.responsesContext': required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesLiteMembraneStage,
@@ -174,6 +172,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
           instructions: 'Standard instructions',
           stream: true,
         },
+        action: 'generate',
         'chatgpt.responsesContext': makeContext(false),
       },
       stubUpstreamServices(),
@@ -194,7 +193,7 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
     const errorPipeline = compose({
       name: 'test:chatgpt-lite-membrane-error',
       spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
-      request: { payload: required, 'chatgpt.responsesContext': required },
+      request: { payload: required, action: required, 'chatgpt.responsesContext': required },
       response: { response: required },
       stages: [
         chatgptOpenAIResponsesLiteMembraneStage,
@@ -222,33 +221,36 @@ describe('chatgptOpenAIResponsesLiteMembraneStage', () => {
           instructions: 'Base',
           stream: true,
         },
+        action: 'generate',
         'chatgpt.responsesContext': makeContext(true),
       },
       stubUpstreamServices(),
     );
     expect(errorOutcome.response.response.ok).toBe(false);
   });
-});
-
-describe('chatgptOpenAIResponsesCompactEncodeLiteStage', () => {
-  test('encodes Lite compact payloads and leaves Standard compact payloads unchanged', async () => {
-    expect(chatgptOpenAIResponsesCompactEncodeLiteStage.name).toBe('chatgpt:openai-responses-compact:encode-responses-lite');
-
-    let observed: CanonicalOpenAIResponsesPayload | undefined;
+  test('encodes Lite compact payloads without projecting moved fields onto compaction responses', async () => {
+    let observedPayload: CanonicalOpenAIResponsesPayload | undefined;
+    const observedEvents: OpenAIResponsesStreamEventEx[] = [];
     const pipeline = compose({
-      name: 'test:chatgpt-compact-encode-lite',
-      spaces: [protocolOpSpaces.openaiResponsesCompact, chatgptResponsesContextSpace],
-      request: { payload: required, 'chatgpt.responsesContext': required },
-      response: {},
+      name: 'test:chatgpt-compact-lite-membrane',
+      spaces: [protocolOpSpaces.openaiResponses, chatgptResponsesContextSpace],
+      request: { payload: required, action: required, 'chatgpt.responsesContext': required },
+      response: { response: required },
       stages: [
-        chatgptOpenAIResponsesCompactEncodeLiteStage,
+        chatgptOpenAIResponsesLiteMembraneStage,
         defineTerminal({
-          name: 'test:capture',
+          name: 'test:emit-compact',
           request: { payload: required<CanonicalOpenAIResponsesPayload>() },
-          response: {},
-          execute: async req => {
-            observed = req.payload;
-            return {};
+          response: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
+          execute: async (req, scope) => {
+            observedPayload = req.payload;
+            const stream = createStream<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>(
+              scope,
+              () => (async function* () {
+                yield ok({ type: 'response.completed', response: baseResult });
+              })(),
+            );
+            return { response: operationOk({ status: 200, headers: [] }, stream) };
           },
         }),
       ],
@@ -258,22 +260,23 @@ describe('chatgptOpenAIResponsesCompactEncodeLiteStage', () => {
       pipeline,
       {
         payload: { input: [], instructions: 'Keep concise' },
+        action: 'compact',
         'chatgpt.responsesContext': makeContext(true),
       },
       stubUpstreamServices(),
-    );
-    expect(observed?.instructions).toBeUndefined();
-    expect(observed?.parallel_tool_calls).toBe(false);
-    expect(observed?.input[0]).toMatchObject({ type: 'additional_tools', role: 'developer' });
-
-    await runPipeline(
-      pipeline,
       {
-        payload: { input: [], instructions: 'Keep concise' },
-        'chatgpt.responsesContext': makeContext(false),
+        onResponse: async (res, host) => {
+          if (res.response.ok) {
+            for await (const item of host.open(res.response.value.body)) {
+              if (item.ok) observedEvents.push(item.value);
+            }
+          }
+        },
       },
-      stubUpstreamServices(),
     );
-    expect(observed).toEqual({ input: [], instructions: 'Keep concise' });
+    expect(observedPayload?.instructions).toBeUndefined();
+    expect(observedPayload?.parallel_tool_calls).toBe(false);
+    expect(observedPayload?.input[0]).toMatchObject({ type: 'additional_tools', role: 'developer' });
+    expect(observedEvents).toEqual([{ type: 'response.completed', response: baseResult }]);
   });
 });

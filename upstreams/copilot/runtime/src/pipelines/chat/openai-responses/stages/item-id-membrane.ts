@@ -1,6 +1,6 @@
 import {
   createStreamItemIdState,
-  normalizeCompactionResult,
+  normalizeCompactionStreamEvent,
   normalizeStreamEvent,
   restoreInputItemIds,
 } from '../lib/item-id-membrane.ts';
@@ -14,6 +14,7 @@ import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/open
 import {
   operationOk,
   PROTOCOL_OPS,
+  type OpenAIResponsesAction,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
@@ -22,6 +23,7 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
   request: {
     needs: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
+      action: required<OpenAIResponsesAction>(),
     },
     provides: {
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -36,6 +38,7 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
     },
   },
   execute: async (req, scope) => {
+    const normalize = req.action === 'compact' ? normalizeCompactionStreamEvent : normalizeStreamEvent;
     const res = await scope.next({
       ...req,
       payload: restoreInputItemIds(req.payload),
@@ -52,7 +55,7 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
             yield item;
             return;
           }
-          yield ok(normalizeStreamEvent(item.value, itemIdState));
+          yield ok(normalize(item.value, itemIdState));
         }
       } finally {
         reader.discard();
@@ -62,39 +65,6 @@ export const copilotOpenAIResponsesItemIdMembraneStage = defineStep({
     return {
       ...res,
       response: operationOk(head, normalized),
-    };
-  },
-});
-
-export const copilotOpenAIResponsesCompactItemIdMembraneStage = defineStep({
-  name: `copilot:${PROTOCOL_OPS.openaiResponsesCompact.slug}:apply-item-id-membrane`,
-  request: {
-    needs: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
-    },
-    provides: {
-      payload: required<CanonicalOpenAIResponsesPayload>(),
-    },
-  },
-  response: {
-    needs: {
-      response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
-    },
-    provides: {
-      response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
-    },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next({
-      ...req,
-      payload: restoreInputItemIds(req.payload),
-    });
-    if (!res.response.ok) return res;
-
-    const { head, body } = res.response.value;
-    return {
-      ...res,
-      response: operationOk(head, normalizeCompactionResult(body)),
     };
   },
 });

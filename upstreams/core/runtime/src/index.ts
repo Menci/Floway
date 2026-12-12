@@ -91,12 +91,16 @@ export { sendHttpStage } from './pipeline/stages/send-http.ts';
 
 export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 
-export { createDecodeProtocolResponseStage } from './pipeline/stages/decode-protocol-response.ts';
+export {
+  createDecodeOpenAIResponsesStage,
+  createDecodeProtocolResponseStage,
+} from './pipeline/stages/decode-protocol-response.ts';
+export type { DecodeOpenAIResponsesCompactFn } from './pipeline/stages/decode-protocol-response.ts';
 
 export { PROTOCOL_OPS } from './pipeline/ops.ts';
 export type {
-  DecodeProtocolScalarFn,
   DecodeProtocolStreamFn,
+  OpenAIResponsesAction,
   OperationStreamError,
   ProtocolError,
   ProtocolOp,
@@ -112,6 +116,7 @@ export {
   OPERATION_RESPONSE,
   protocolOpSpaces,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   UPSTREAM_REQUEST,
   upstreamSpace,
 } from './pipeline/space.ts';

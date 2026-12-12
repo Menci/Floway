@@ -2,10 +2,7 @@ import { expect, test } from 'vitest';
 
 import { clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
 import { MAX_CONSECUTIVE_WHITESPACE } from '../../../../src/pipelines/chat/common/lib/whitespace-overflow.ts';
-import {
-  copilotOpenAIResponsesCompactPipeline,
-  copilotOpenAIResponsesPipeline,
-} from '../../../../src/pipelines/chat/openai-responses/index.ts';
+import { copilotOpenAIResponsesPipeline } from '../../../../src/pipelines/chat/openai-responses/index.ts';
 import { unwrapCopilotItemId } from '../../../../src/pipelines/chat/openai-responses/lib/item-id-carrier.ts';
 import { stubCopilotServices } from '../../../helpers.ts';
 import type { Result } from '@floway-dev/pipeline';
@@ -147,7 +144,7 @@ test('openaiResponses applies whitespace-overflow guard and Item-ID Membrane (in
     const events1: OpenAIResponsesStreamEventEx[] = [];
     await runPipeline(
       copilotOpenAIResponsesPipeline,
-      { upstream: snapshot, model, payload: { input: [], service_tier: 'priority' } },
+      { upstream: snapshot, model, payload: { input: [], service_tier: 'priority' }, action: 'generate' },
       stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
@@ -173,7 +170,7 @@ test('openaiResponses applies whitespace-overflow guard and Item-ID Membrane (in
     const events2: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [];
     await runPipeline(
       copilotOpenAIResponsesPipeline,
-      { upstream: snapshot, model, payload: { input: [] } },
+      { upstream: snapshot, model, payload: { input: [] }, action: 'generate' },
       stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       {
         onResponse: async (res, host) => {
@@ -189,7 +186,7 @@ test('openaiResponses applies whitespace-overflow guard and Item-ID Membrane (in
   });
 });
 
-test('openaiResponsesCompact decodes scalar compaction result, wraps compaction ids, and rejects malformed responses', async () => {
+test('openaiResponses compact action synthesizes SSE compaction stream, wraps compaction ids, and rejects malformed responses', async () => {
   clearInProcessCopilotTokenCache();
   const snapshot = copilotSnapshot();
   const repo = copilotRepo(snapshot);
@@ -235,19 +232,30 @@ test('openaiResponsesCompact decodes scalar compaction result, wraps compaction 
     }
     throw new Error(`Unhandled fetch ${request.url}`);
   }, async () => {
-    const { response } = await runPipeline(
-      copilotOpenAIResponsesCompactPipeline,
+    const compactEvents: OpenAIResponsesStreamEventEx[] = [];
+    await runPipeline(
+      copilotOpenAIResponsesPipeline,
       {
         upstream: snapshot,
         model,
+        action: 'compact',
         payload: {
           input: [{ type: 'message', role: 'user', content: 'remember this' }],
         },
       },
       stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
+      {
+        onResponse: async (res, host) => {
+          if (!res.response.ok) throw new Error('expected compaction ok');
+          for await (const item of host.open(res.response.value.body)) {
+            if (item.ok) compactEvents.push(item.value);
+          }
+        },
+      },
     );
-    if (!response.response.ok) throw new Error('expected compaction ok');
-    const result = response.response.value.body;
+    const terminal = compactEvents.find(event => event.type === 'response.completed');
+    if (terminal?.type !== 'response.completed') throw new Error('expected response.completed');
+    const result = terminal.response;
     assertEquals(result.object, 'response.compaction');
     assertEquals(result.output.length, 2);
     const compaction = result.output[1]!;
@@ -263,8 +271,8 @@ test('openaiResponsesCompact decodes scalar compaction result, wraps compaction 
 
     // Missing output array returns transport OperationError carrying UpstreamContractError.
     const missingOutput = await runPipeline(
-      copilotOpenAIResponsesCompactPipeline,
-      { upstream: snapshot, model, payload: { input: [] } },
+      copilotOpenAIResponsesPipeline,
+      { upstream: snapshot, model, payload: { input: [] }, action: 'compact' },
       stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
     );
     expect(missingOutput.response.response.ok).toBe(false);
@@ -277,8 +285,8 @@ test('openaiResponsesCompact decodes scalar compaction result, wraps compaction 
 
     // Non-object JSON returns transport OperationError carrying UpstreamContractError.
     const nonObject = await runPipeline(
-      copilotOpenAIResponsesCompactPipeline,
-      { upstream: snapshot, model, payload: { input: [] } },
+      copilotOpenAIResponsesPipeline,
+      { upstream: snapshot, model, payload: { input: [] }, action: 'compact' },
       stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
     );
     expect(nonObject.response.response.ok).toBe(false);
@@ -292,8 +300,8 @@ test('openaiResponsesCompact decodes scalar compaction result, wraps compaction 
     // Zero compaction items throws loudly.
     await assertRejects(
       () => runPipeline(
-        copilotOpenAIResponsesCompactPipeline,
-        { upstream: snapshot, model, payload: { input: [] } },
+        copilotOpenAIResponsesPipeline,
+        { upstream: snapshot, model, payload: { input: [] }, action: 'compact' },
         stubCopilotServices({ http: { fetcher: () => testFetcher }, repo }),
       ),
       Error,

@@ -29,7 +29,6 @@ import {
   type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
-  type OpenAIResponsesStoredItem,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
@@ -389,17 +388,14 @@ export const runSimulatedCompaction = async (args: {
 // Replays every opaque compaction item from a native compaction response through
 // the same model to recover plaintext and re-pack it into our portable base64url
 // container. Cancels every replay child call cleanly before returning.
-export const runDecryptCompactionOutput = async <
-  TItem extends OpenAIResponsesStoredItem,
-  TResult extends { readonly output: readonly TItem[]; readonly usage?: OpenAIResponsesResultEx['usage'] },
->(args: {
-  readonly nativeResult: TResult & { readonly output: readonly TItem[] };
+export const runDecryptCompactionOutput = async (args: {
+  readonly nativeResult: OpenAIResponsesResultEx;
   readonly scope: Pick<Scope, 'open' | 'cancel'>;
   readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<OpenAIResponsesCompactAttemptOutput>;
 }): Promise<
   | {
     readonly kind: 'ok';
-    readonly result: Omit<TResult, 'output'> & { output: (TItem | OpenAIResponsesCompactionItem)[] };
+    readonly result: OpenAIResponsesResultEx;
     readonly upstreamTranslation?: UpstreamTranslationMeta;
   }
   | {
@@ -411,7 +407,7 @@ export const runDecryptCompactionOutput = async <
   let usage = nativeResult.usage;
   let sawCompaction = false;
   let lastTranslation: UpstreamTranslationMeta | undefined;
-  const output: (TItem | OpenAIResponsesCompactionItem)[] = [];
+  const output: OpenAIResponsesOutputItemEx[] = [];
 
   for (const item of nativeResult.output) {
     if (!isOpenAIResponsesCompactionItem(item) || typeof item.encrypted_content !== 'string') {

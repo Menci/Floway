@@ -236,11 +236,12 @@ const compactJsonResponse = (): Response => new Response(JSON.stringify({
 const errorJson = (status: number, body: unknown, extraHeaders: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), { status, headers: new Headers({ 'content-type': 'application/json', ...extraHeaders }) });
 
-describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompact', () => {
+describe('ChatGPT composed pipelines — openaiResponses (generate & compact)', () => {
   test('refuses non-active state with synthetic 503', async () => {
     seedAccount({ state: 'session_terminated' });
     const { response } = await runOp('openaiResponses', {
       model,
+      action: 'generate',
       payload: { input: [], stream: true },
     });
     expect(response['outbound.http.dialStartedAt']).toBeUndefined();
@@ -253,7 +254,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     }
   });
 
-  test('rejects inactive or expired access-only account before payload shaping (malformed upstreamData not reached)', async () => {
+  test('rejects inactive account before payload shaping (malformed upstreamData not reached)', async () => {
     const brokenModel = stubUpstreamModel({
       id: 'gpt-5.4',
       upstreamModelId: 'gpt-5.4',
@@ -263,6 +264,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     seedAccount({ state: 'session_terminated' });
     const inactive = await runOp('openaiResponses', {
       model: brokenModel,
+      action: 'generate',
       payload: { input: [], stream: true },
     });
     expect(inactive.response['outbound.http.dialStartedAt']).toBeUndefined();
@@ -270,26 +272,13 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     if (!inactive.response.response.ok && inactive.response.response.error.kind === 'protocol') {
       expect(inactive.response.response.error.head.status).toBe(503);
     }
-
-    seedAccount({
-      refresh_token: null,
-      accessToken: { token: 'at_expired', expiresAt: Date.now() - 1000, refreshedAt: 'now' },
-    });
-    const expiredAccessOnly = await runOp('openaiResponsesCompact', {
-      model: brokenModel,
-      payload: { input: [] },
-    });
-    expect(expiredAccessOnly.response['outbound.http.dialStartedAt']).toBeUndefined();
-    expect(expiredAccessOnly.response.response.ok).toBe(false);
-    if (!expiredAccessOnly.response.response.ok && expiredAccessOnly.response.response.error.kind === 'protocol') {
-      expect(expiredAccessOnly.response.response.error.head.status).toBe(503);
-    }
   });
 
   test('reads session_id hint header into canonical session-id without leaking underscore header onto the wire', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
     await runOp('openaiResponses', {
       model,
+      action: 'generate',
       headers: [
         ['session_id', 'underscore-session'],
         ['x-codex-image-turn-id', 'img-turn-drop'],
@@ -318,6 +307,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
     const { response } = await runOp('openaiResponses', {
       model,
+      action: 'generate',
       payload: { input: [], stream: true },
     });
     expect(response.response.ok).toBe(true);
@@ -355,6 +345,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
 
     const { events } = await runOp('openaiResponses', {
       model,
+      action: 'generate',
       payload: {
         input: [{ type: 'compaction_trigger' } as unknown as CanonicalOpenAIResponsesInputItem],
         stream: true,
@@ -386,6 +377,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
 
     const { response, events } = await runOp('openaiResponses', {
       model: liteModel,
+      action: 'generate',
       headers: [[CHATGPT_RESPONSES_LITE_HEADER, 'false']],
       payload: {
         input: [],
@@ -426,6 +418,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     }));
     const htmlRes = await runOp('openaiResponses', {
       model,
+      action: 'generate',
       payload: { input: [], stream: true },
     });
     expect(htmlRes.response.response.ok).toBe(false);
@@ -437,7 +430,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     }
   });
 
-  test.each(['openaiResponses', 'openaiResponsesCompact'] as const)('%s reuses prepared bytes and excludes /oauth/token from HTTP capture across 401 retry', async op => {
+  test('openaiResponses compact reuses prepared bytes and excludes /oauth/token from HTTP capture across 401 retry', async () => {
     const tool = { type: 'function' as const, name: 'lookup', parameters: { type: 'object' } };
     const encodeSpy = vi.spyOn(responsesLite, 'encodeChatGPTResponsesLiteRequest');
     const bodies: string[] = [];
@@ -452,16 +445,17 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       if (bodies.length === 1) {
         return errorJson(401, { error: { code: 'expired_token', message: 'expired' } });
       }
-      return op === 'openaiResponses' ? sseEventsResponse([]) : compactJsonResponse();
+      return compactJsonResponse();
     });
 
-    const { response } = await runOp(op, {
+    const { response } = await runOp('openaiResponses', {
       model: liteModel,
+      action: 'compact',
       payload: {
         input: [],
         tools: [tool],
         instructions: 'Base',
-      } as unknown as ProtocolOpMap[typeof op]['request']['payload'],
+      } as unknown as ProtocolOpMap['openaiResponses']['request']['payload'],
       capturedRequests,
     });
 
@@ -488,6 +482,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     const toolNamespacesInfo = { namespaces: [{ name: 'shell', tools: ['exec'] }] };
     await runOp('openaiResponses', {
       model,
+      action: 'generate',
       headers: [
         ['cf-connecting-ip', '203.0.113.10'],
         ['forwarded', 'for=203.0.113.10'],
@@ -554,6 +549,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
 
     const { response } = await runOp('openaiResponses', {
       model,
+      action: 'generate',
       payload: { input: [], stream: true },
     });
 
@@ -561,11 +557,12 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     expect(getByIdSpy).toHaveBeenCalledTimes(1);
   });
 
-  test('openaiResponsesCompact posts to /codex/responses/compact with JSON accept header and compact payload shape', async () => {
+  test('openaiResponses compact posts to /codex/responses/compact with JSON accept header and synthesizes SSE', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(compactJsonResponse());
 
-    const { response } = await runOp('openaiResponsesCompact', {
+    const { response, events } = await runOp('openaiResponses', {
       model,
+      action: 'compact',
       headers: [['session-id', 'sess-compact']],
       payload: {
         input: [{ type: 'message', role: 'user', content: 'compact me' }],
@@ -574,6 +571,14 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     });
 
     expect(response.response.ok).toBe(true);
+    expect(events.at(-1)).toMatchObject({
+      type: 'response.completed',
+      response: {
+        id: 'resp_x',
+        object: 'response.compaction',
+        output: [{ id: 'cmp_x', type: 'compaction', encrypted_content: 'FULL_BLOB' }],
+      },
+    });
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://chatgpt.com/backend-api/codex/responses/compact');
     const headers = new Headers(init.headers);
@@ -597,6 +602,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
 
     const { response } = await runOp('openaiResponses', {
       model,
+      action: 'generate',
       payload: { input: [], stream: true },
     });
     expect(response.response.ok).toBe(false);
