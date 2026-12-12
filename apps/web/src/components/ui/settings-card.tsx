@@ -258,6 +258,7 @@ const useStyles = makeStyles({
     [WRAPPED]: {
       flexBasis: `calc(100% - ${ICON_COLUMN_VAR})`,
       marginInlineStart: ICON_COLUMN_VAR,
+      minWidth: 0,
       order: 1,
     },
   },
@@ -377,7 +378,7 @@ const useStyles = makeStyles({
   readoutDisabled: { color: 'var(--winui-text-fill-disabled)' },
 });
 
-function CardText({ description, header, icon, id }: { description?: string | undefined; header: ReactNode; icon?: ReactNode | undefined; id?: string | undefined }) {
+function CardText({ description, header, icon, id }: { description?: ReactNode; header: ReactNode; icon?: ReactNode | undefined; id?: string | undefined }) {
   const styles = useStyles();
   return <>
     {icon !== undefined && <span aria-hidden className={styles.icon} {...{ [ICON_MARKER]: '' }}>{icon}</span>}
@@ -448,7 +449,7 @@ export function SettingsExpander({ action, children, defaultOpen = false, descri
   action?: ReactNode | undefined;
   children: ReactNode;
   defaultOpen?: boolean | undefined;
-  description?: string | undefined;
+  description?: ReactNode;
   /** Disable the disclosure while leaving a trailing action operable. */
   disclosureDisabled?: boolean | undefined;
   header: ReactNode;
