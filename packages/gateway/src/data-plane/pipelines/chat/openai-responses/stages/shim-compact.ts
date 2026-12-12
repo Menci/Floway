@@ -18,7 +18,6 @@ import type {
   OpenAIResponsesResultEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  hasFlag,
   operationOk,
   type HttpResponseHead,
   type OpenAIResponsesAction,
@@ -63,11 +62,11 @@ export const shimOpenAIResponsesCompactStage = defineStep({
     }
 
     const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
-    const flagOn = hasFlag(req.model, 'openai-responses-compact-shim');
-    const decryptFlagOn = hasFlag(req.model, 'openai-responses-compact-decrypt');
-    const structurallyRequired = targetApi !== 'openaiResponses';
+    const compaction = targetApi !== 'openaiResponses'
+      ? 'shim'
+      : req.model.options.openaiResponsesCompaction;
 
-    if (flagOn || structurallyRequired) {
+    if (compaction === 'shim') {
       const simulated = await runSimulatedCompaction({
         originalPayload: expanded,
         scope,
@@ -87,7 +86,7 @@ export const shimOpenAIResponsesCompactStage = defineStep({
       };
     }
 
-    if (!decryptFlagOn) {
+    if (compaction === 'native') {
       return await scope.next(expandedReq);
     }
 

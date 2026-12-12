@@ -77,7 +77,7 @@ const CUSTOM_UPSTREAM: StoredUpstreamRecord = {
   sortOrder: 10,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  flagOverrides: { 'anthropic-messages-web-search-shim': true },
+  optionOverrides: { anthropicMessagesWebSearch: 'shim' },
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -106,7 +106,7 @@ const COPILOT_UPSTREAM: StoredUpstreamRecord = {
   sortOrder: 0,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -149,7 +149,7 @@ const AZURE_UPSTREAM: StoredUpstreamRecord = {
   sortOrder: 20,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: ['gpt-public'],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -172,7 +172,7 @@ const CHATGPT_UPSTREAM: StoredUpstreamRecord = {
   sortOrder: 30,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
@@ -602,11 +602,23 @@ test('import rejects invalid records before clearing existing data', async () =>
     searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
     siteSettings: { siteName: null },
   });
-  const badFixes = await doImport(app, 'replace', {
+  const badOptions = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
     users: [SEED_ADMIN],
     apiKeys: [],
-    upstreams: [{ ...upstreamRecordToFullJson(CUSTOM_UPSTREAM), flag_overrides: { 'made-up-fix': true } }],
+    upstreams: [{ ...upstreamRecordToFullJson(CUSTOM_UPSTREAM), option_overrides: { madeUpOption: true } }],
+    usage: [],
+    searchUsage: [],
+    upstreamMetrics: [],
+    performanceIncluded: false,
+    searchConfig: DEFAULT_WEB_SEARCH_CONFIG,
+    siteSettings: { siteName: null },
+  });
+  const legacyFlags = await doImport(app, 'replace', {
+    ...EMPTY_ACCESS_TRANSFER,
+    users: [SEED_ADMIN],
+    apiKeys: [],
+    upstreams: [{ ...upstreamRecordToFullJson(CUSTOM_UPSTREAM), flag_overrides: { 'vendor-qwen': true } }],
     usage: [],
     searchUsage: [],
     upstreamMetrics: [],
@@ -633,8 +645,10 @@ test('import rejects invalid records before clearing existing data', async () =>
   expect(badUsage.body.error).toContain('usage');
   assertEquals(badUpstream.status, 400);
   expect(badUpstream.body.error).toContain('upstreams');
-  assertEquals(badFixes.status, 400);
-  expect(badFixes.body.error).toContain('flag_overrides');
+  assertEquals(badOptions.status, 400);
+  expect(badOptions.body.error).toContain('option_overrides');
+  assertEquals(legacyFlags.status, 400);
+  expect(legacyFlags.body.error).toContain('flag_overrides');
   assertEquals(badWebSearchUsage.status, 400);
   expect(badWebSearchUsage.body.error).toContain('searchUsage');
   assertEquals(await repo.apiKeys.list(), [KEY_A]);

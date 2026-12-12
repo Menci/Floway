@@ -14,18 +14,18 @@
 
 import { ensureClaudeCodeAccessToken } from './access-token.ts';
 import { assertClaudeCodeUpstreamRecord } from './config.ts';
-import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
+import { CLAUDE_CODE_DEFAULT_OPTIONS } from './defaults.ts';
 import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from './headers.ts';
 import { pricingForClaudeCodePublicModelId } from './pricing.ts';
 import { assertClaudeCodeUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
-  resolveEffectiveFlags,
+  resolveEffectiveOptions,
   UpstreamModelsUnavailableError,
-  type FlagId,
   type UpstreamChatModelConfig,
   type UpstreamGetModelsOptions,
   type UpstreamModel,
+  type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -204,7 +204,7 @@ export const chatFromCapabilities = (
 
 export const buildClaudeCodeCatalog = (
   apiModels: readonly ClaudeCodeApiModel[],
-  enabledFlags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): UpstreamModel[] => apiModels.map(api => {
   const alias = aliasFromApiId(api.id);
   const pricing = pricingForClaudeCodePublicModelId(alias);
@@ -217,7 +217,7 @@ export const buildClaudeCodeCatalog = (
     owned_by: 'anthropic',
     kind: 'chat',
     endpoints: { anthropicMessages: {} },
-    enabledFlags,
+    options,
     opaqueBlobCompatibilityScope: { bindToUpstream: true },
     limits: { max_context_window_tokens: api.max_input_tokens },
     upstreamData,
@@ -232,7 +232,7 @@ export const getClaudeCodeModels = async (
 ): Promise<readonly UpstreamModel[]> => {
   assertClaudeCodeUpstreamRecord(record);
   assertClaudeCodeUpstreamState(record.state);
-  const enabledFlags = resolveEffectiveFlags([CLAUDE_CODE_DEFAULT_FLAGS, record.flagOverrides]);
+  const resolvedOptions = resolveEffectiveOptions(CLAUDE_CODE_DEFAULT_OPTIONS, [record.optionOverrides]);
 
   // Catalog refresh mints an access token and hits /v1/models on every
   // dispatcher poll. `ensureClaudeCodeAccessToken` flips the row to
@@ -245,5 +245,5 @@ export const getClaudeCodeModels = async (
     fetcher: options.fetcher,
   });
   const apiModels = await fetchClaudeCodeModelsList(access.entry.token, options.fetcher);
-  return buildClaudeCodeCatalog(apiModels, enabledFlags);
+  return buildClaudeCodeCatalog(apiModels, resolvedOptions);
 };

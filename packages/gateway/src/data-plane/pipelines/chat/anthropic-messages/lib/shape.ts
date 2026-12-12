@@ -5,10 +5,7 @@ import type {
   AnthropicMessagesPayloadEx,
   AnthropicMessagesSystemMessage,
 } from '@floway-dev/protocols/anthropic-messages';
-import {
-  hasFlag,
-  type FlagId,
-} from '@floway-dev/upstream';
+import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 export const anthropicMessagesGenerateTargetPicker = chatTargetPicker([
   'anthropicMessages',
@@ -28,9 +25,9 @@ const stripBillingText = (text: string): string =>
 export const stripBillingAttributionFromPayload = (
   payload: AnthropicMessagesPayloadEx,
   anthropicBeta: readonly string[],
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ) => {
-  if (!hasFlag(flags, 'strip-billing-attribution')) return { payload, anthropicBeta };
+  if (!options.anthropicMessagesStripBillingAttribution) return { payload, anthropicBeta };
   const nextBeta = anthropicBeta.filter(beta => beta !== CLAUDE_CODE_BETA);
 
   let nextPayload = payload;
@@ -51,9 +48,9 @@ export const stripBillingAttributionFromPayload = (
 
 export const disableReasoningOnForcedToolChoice = (
   payload: AnthropicMessagesPayloadEx,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): AnthropicMessagesPayloadEx => {
-  if (!hasFlag(flags, 'disable-reasoning-on-forced-tool-choice')) return payload;
+  if (!options.disableReasoningOnForcedToolChoice) return payload;
   const type = payload.tool_choice?.type;
   if (type !== 'tool' && type !== 'any') return payload;
 
@@ -68,9 +65,9 @@ export const disableReasoningOnForcedToolChoice = (
 
 export const normalizeEmptyToolsToolChoice = (
   payload: AnthropicMessagesPayloadEx,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): AnthropicMessagesPayloadEx => {
-  if (!hasFlag(flags, 'empty-tools-tool-choice-none')) return payload;
+  if (!options.emptyToolsToolChoiceNone) return payload;
   if (!Array.isArray(payload.tools) || payload.tools.length !== 0) return payload;
   return { ...payload, tool_choice: { type: 'none' } };
 };
@@ -130,13 +127,13 @@ const disallowedContentSystemMessageIndexes = (
 
 export const applyAnthropicRoleCompatibility = (
   payload: AnthropicMessagesPayloadEx,
-  flags: readonly FlagId[],
+  options: UpstreamOptionValues,
 ): AnthropicMessagesPayloadEx => {
-  const rewriteAllSystem = hasFlag(flags, 'rewrite-mid-conv-system-to-user');
-  const rewriteDisallowedSystem = hasFlag(flags, 'rewrite-disallowed-mid-conv-system-to-user');
-  if (!rewriteAllSystem && !rewriteDisallowedSystem) return payload;
+  const inlineSystem = options.inlineSystem;
+  if (inlineSystem === 'keep') return payload;
 
-  const disallowedIndexes = rewriteDisallowedSystem
+  const rewriteAllSystem = inlineSystem === 'rewrite-all';
+  const disallowedIndexes = inlineSystem === 'rewrite-disallowed'
     ? disallowedContentSystemMessageIndexes(payload.messages)
     : new Set<number>();
 

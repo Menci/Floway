@@ -2,8 +2,8 @@
 // process-wide `upstreamRegistry` singleton exported by `@floway-dev/upstream`.
 import {
   upstreamRegistry,
-  type FlagDefaults,
   type UpstreamKind,
+  type UpstreamOptionDefaults,
   type UpstreamRegistration,
 } from '@floway-dev/upstream';
 import '@floway-dev/upstream-azure';
@@ -18,5 +18,5 @@ import '@floway-dev/upstream-vertex';
 export const getUpstreamRegistration = (kind: UpstreamKind): UpstreamRegistration =>
   upstreamRegistry.get(kind);
 
-export const flagDefaultsForKind = (kind: UpstreamKind): FlagDefaults =>
-  upstreamRegistry.get(kind).defaultFlags;
+export const optionDefaultsForKind = (kind: UpstreamKind): UpstreamOptionDefaults =>
+  upstreamRegistry.get(kind).defaultOptions;

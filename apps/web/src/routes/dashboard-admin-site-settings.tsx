@@ -90,7 +90,7 @@ export default function DashboardAdminSiteSettings({ loaderData }: Route.Compone
 
   return (
     <section className="dashboard-page max-w-[960px]">
-      <DashboardPageHeader description={t('settings.site.description')} title={t('settings.site.title')} />
+      <DashboardPageHeader title={t('settings.site.title')} />
 
       {/* A failed read is not an empty setting: offering the form would let a
           save overwrite a name this page never saw. */}

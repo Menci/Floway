@@ -43,6 +43,7 @@ import type {
 } from '@floway-dev/protocols/anthropic-messages';
 import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
+import { stubUpstreamOptions } from '@floway-dev/test-utils';
 import {
   operationOk,
   type OperationStreamError,
@@ -61,7 +62,7 @@ const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRe
   sortOrder: 0,
   config: {},
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,
@@ -431,12 +432,12 @@ describe('chat/anthropic-messages pipeline', () => {
       makeTestUpstreamModel({
         id: 'claude-sonnet-4',
         endpoints: { anthropicMessages: {} },
-        enabledFlags: [
-          'anthropic-messages-web-search-shim',
-          'strip-billing-attribution',
-          'disable-reasoning-on-forced-tool-choice',
-          'rewrite-mid-conv-system-to-user',
-        ],
+        options: stubUpstreamOptions({
+          anthropicMessagesWebSearch: 'shim',
+          anthropicMessagesStripBillingAttribution: true,
+          disableReasoningOnForcedToolChoice: true,
+          inlineSystem: 'rewrite-all',
+        }),
       }),
     ]);
 

@@ -48,6 +48,7 @@ import type {
   GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
+import { stubUpstreamOptions } from '@floway-dev/test-utils';
 import {
   createDecodeProtocolResponseStage,
   operationOk,
@@ -73,7 +74,7 @@ const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRe
   sortOrder: 0,
   config: {},
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,
@@ -550,7 +551,10 @@ describe('chat/gemini-generate-content pipeline', () => {
       makeTestUpstreamModel({
         id: 'gemini-2.5-pro-shaped',
         endpoints: { geminiGenerateContent: {} },
-        enabledFlags: ['disable-reasoning-on-forced-tool-choice', 'empty-tools-tool-choice-none'],
+        options: stubUpstreamOptions({
+          disableReasoningOnForcedToolChoice: true,
+          emptyToolsToolChoiceNone: true,
+        }),
       }),
     ]);
 

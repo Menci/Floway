@@ -2,12 +2,10 @@ import { openaiResponsesInputError } from '../lib/encode-http.ts';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesAgentMessages } from '@floway-dev/translate/lowering';
-import {
-  hasFlag,
-  type ProtocolOperationResult,
-  type UpstreamModel,
+import type {
+  ProtocolOperationResult,
+  UpstreamModel,
 } from '@floway-dev/upstream';
-
 export const shimOpenAIResponsesAgentMessageStage = defineStep({
   name: 'gateway:openai-responses:shim-agent-message',
   request: {
@@ -23,7 +21,7 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    if (!hasFlag(req.model, 'openai-responses-agent-message-shim')) {
+    if (req.model.options.openaiResponsesAgentMessages !== 'shim') {
       return await scope.next(req);
     }
     const lowered = lowerOpenAIResponsesAgentMessages(req.payload);

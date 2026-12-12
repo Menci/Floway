@@ -2,7 +2,6 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { decodeUpstreamModel } from '../../src/repo/upstream-codecs.ts';
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
 
 const MIGRATION = '0103_rename_upstream_kind_and_search_backend.sql';
@@ -57,7 +56,7 @@ test('migration 0103 renames upstreams.kind, search_config/search_usage.backend,
 
   // upstream_models.model_json $.providerData -> $.upstreamData across JSON value types
   const modelRows = db.prepare('SELECT model_id, model_json FROM upstream_models ORDER BY model_id').all() as { model_id: string; model_json: string }[];
-  const byId = new Map(modelRows.map(row => [row.model_id, decodeUpstreamModel(row.model_json, row.model_id)]));
+  const byId = new Map(modelRows.map(row => [row.model_id, JSON.parse(row.model_json) as Record<string, unknown>]));
   for (const row of modelRows) {
     expect('providerData' in (JSON.parse(row.model_json) as Record<string, unknown>)).toBe(false);
   }

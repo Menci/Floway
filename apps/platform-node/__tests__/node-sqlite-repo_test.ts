@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { applyMigrations } from '../src/migrate.ts';
 import { createNodeSqliteDatabase } from '../src/node-sqlite-database.ts';
 import { MODEL_CATALOG_REVISION, SqlRepo } from '@floway-dev/gateway';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubUpstreamOptions } from '@floway-dev/test-utils';
 
 // The repo layer's own suite runs against sql.js, which — like D1 — coerces a
 // JS boolean to 0/1. `node:sqlite` rejects it outright, so a bind the Workers
@@ -99,7 +99,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
     updatedAt: '2026-08-05T00:00:00.000Z',
     config: { opaque: { value: true } },
     state: { cursor: ['a', 1] },
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     proxyFallbackList: [],
     modelPrefix: null,
@@ -123,7 +123,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
         kind: 'chat',
         endpoints: { openaiChatCompletions: {} },
         opaqueBlobCompatibilityScope: { bindToUpstream: true },
-        enabledFlags: ['vendor-qwen'],
+        options: stubUpstreamOptions({ vendorDialect: 'qwen' }),
       },
     }],
   });
@@ -152,7 +152,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
   assertEquals(upstream?.config, { opaque: { value: true } });
   assertEquals(upstream?.state, { cursor: ['a', 1] });
   assertEquals(cachedModels[0]?.model.id, 'node-model');
-  assertEquals(cachedModels[0]?.model.enabledFlags, ['vendor-qwen']);
+  assertEquals(cachedModels[0]?.model.options.vendorDialect, 'qwen');
   assertEquals((await repo.modelAliases.getById('alias_node'))?.announcedMetadata, { limits: { max_output_tokens: 4096 } });
   assertEquals((await repo.openaiResponsesSnapshots.lookup('key_node', 'resp_node', 0))?.itemIds, ['msg-a', 'msg-b']);
 }));

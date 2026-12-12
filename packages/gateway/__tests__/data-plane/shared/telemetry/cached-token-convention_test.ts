@@ -29,5 +29,5 @@ test('a declaration the totals contradict raises rather than over-charging', () 
 
 test('an unexplained underflow raises', () => {
   expect(() => foldsExclusiveCacheTokens(false, counts({ totalTokens: undefined }), 'up/model'))
-    .toThrowError(/enable usage-exclusive-cached-tokens/);
+    .toThrowError(/set usageCachedTokensAccounting to exclusive/);
 });

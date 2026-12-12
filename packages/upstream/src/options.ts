@@ -1,0 +1,312 @@
+// Stable schema and identities for every operator-configurable upstream and
+// per-model behavior option. Pipeline stages read resolved option values
+// directly from `UpstreamModel.options`; the dependency goes stage -> option,
+// never the other way. The dashboard owns presentation and translated copy,
+// while this package owns the option catalog, types, validators, and layer
+// resolution shared across upstreams, gateway persistence, and the browser.
+//
+// Defaults are NOT declared in this catalog. Each upstream package owns the
+// full opinion on every option for its own kind (and, when per-model
+// differentiation matters, per-model deltas). Vendor-specific knowledge lives
+// inside the owning upstream package (`UpstreamRegistration.defaultOptions`
+// and each upstream package's `defaults.ts`).
+
+export const UPSTREAM_OPTION_GROUPS = [
+  'general',
+  'messagesAndTools',
+  'openaiChatCompletions',
+  'openaiResponses',
+  'anthropicMessages',
+] as const;
+
+export type UpstreamOptionGroupId = (typeof UPSTREAM_OPTION_GROUPS)[number];
+
+export type UpstreamOptionSpec =
+  | {
+    readonly kind: 'boolean';
+    readonly group: UpstreamOptionGroupId;
+  }
+  | {
+    readonly kind: 'enum';
+    readonly values: readonly [string, ...string[]];
+    readonly group: UpstreamOptionGroupId;
+  }
+  | {
+    readonly kind: 'number';
+    readonly integer?: boolean;
+    readonly min?: number;
+    readonly max?: number;
+    readonly group: UpstreamOptionGroupId;
+  }
+  | {
+    readonly kind: 'string';
+    readonly minLength?: number;
+    readonly maxLength?: number;
+    readonly group: UpstreamOptionGroupId;
+  };
+
+export const UPSTREAM_OPTION_SPECS = {
+  // General
+  vendorDialect: {
+    kind: 'enum',
+    values: ['standard', 'deepseek', 'qwen', 'mistral'] as const,
+    group: 'general',
+  },
+  streamItemSerialization: {
+    kind: 'enum',
+    values: ['auto', 'always'] as const,
+    group: 'general',
+  },
+  usageCachedTokensAccounting: {
+    kind: 'enum',
+    values: ['auto', 'exclusive'] as const,
+    group: 'general',
+  },
+  stripPromptCacheKey: {
+    kind: 'boolean',
+    group: 'general',
+  },
+
+  // Messages & Tools
+  instructionRole: {
+    kind: 'enum',
+    values: ['preserve', 'system', 'developer'] as const,
+    group: 'messagesAndTools',
+  },
+  inlineSystem: {
+    kind: 'enum',
+    values: ['keep', 'rewrite-disallowed', 'rewrite-all'] as const,
+    group: 'messagesAndTools',
+  },
+  disableReasoningOnForcedToolChoice: {
+    kind: 'boolean',
+    group: 'messagesAndTools',
+  },
+  emptyToolsToolChoiceNone: {
+    kind: 'boolean',
+    group: 'messagesAndTools',
+  },
+
+  // OpenAI Chat Completions
+  openaiChatCompletionsCustomTools: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'openaiChatCompletions',
+  },
+
+  // OpenAI Responses
+  openaiResponsesCompaction: {
+    kind: 'enum',
+    values: ['native', 'native-decrypt', 'shim'] as const,
+    group: 'openaiResponses',
+  },
+  openaiResponsesWebSearch: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'openaiResponses',
+  },
+  openaiResponsesImageGeneration: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'openaiResponses',
+  },
+  openaiResponsesCollaboration: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'openaiResponses',
+  },
+  openaiResponsesCustomTools: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'openaiResponses',
+  },
+  openaiResponsesAgentMessages: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'openaiResponses',
+  },
+  openaiResponsesStandaloneToolOutput: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'openaiResponses',
+  },
+  openaiResponsesNullUnresolvedFunctionCallNamespace: {
+    kind: 'boolean',
+    group: 'openaiResponses',
+  },
+  openaiResponsesStore: {
+    kind: 'enum',
+    values: ['preserve', 'force-false'] as const,
+    group: 'openaiResponses',
+  },
+
+  // Anthropic Messages
+  anthropicMessagesWebSearch: {
+    kind: 'enum',
+    values: ['native', 'shim'] as const,
+    group: 'anthropicMessages',
+  },
+  anthropicMessagesStripBillingAttribution: {
+    kind: 'boolean',
+    group: 'anthropicMessages',
+  },
+} as const satisfies Record<string, UpstreamOptionSpec>;
+
+export type UpstreamOptionId = keyof typeof UPSTREAM_OPTION_SPECS;
+
+export const UPSTREAM_OPTION_IDS = Object.keys(UPSTREAM_OPTION_SPECS) as readonly UpstreamOptionId[];
+
+type ValueOfOptionSpec<S extends UpstreamOptionSpec> =
+  S extends { readonly kind: 'boolean' } ? boolean
+    : S extends { readonly kind: 'enum'; readonly values: readonly (infer V extends string)[] } ? V
+      : S extends { readonly kind: 'number' } ? number
+        : S extends { readonly kind: 'string' } ? string
+          : never;
+
+// Complete resolved value map for every option. Every upstream registration
+// declares a full `UpstreamOptionDefaults` so adding a new option to the
+// catalog is a compile-time error until every upstream decides its default.
+export type UpstreamOptionValues = {
+  readonly [K in UpstreamOptionId]: ValueOfOptionSpec<(typeof UPSTREAM_OPTION_SPECS)[K]>;
+};
+
+export type UpstreamOptionDefaults = UpstreamOptionValues;
+
+// Sparse override or partial-default layer. An absent key inherits from the
+// previous layer; a present key explicitly pins the option at this layer (even
+// when its value matches the inherited value).
+export type UpstreamOptionOverrides = {
+  [K in UpstreamOptionId]?: UpstreamOptionValues[K];
+};
+
+export type UpstreamOptionScope = 'default' | 'upstream' | 'model';
+
+export interface ResolvedUpstreamOptionValue<T> {
+  readonly value: T;
+  readonly source: UpstreamOptionScope;
+}
+
+export type ResolvedUpstreamOptions = {
+  readonly [K in UpstreamOptionId]: ResolvedUpstreamOptionValue<UpstreamOptionValues[K]>;
+};
+
+const KNOWN_OPTION_IDS: ReadonlySet<string> = new Set(UPSTREAM_OPTION_IDS);
+
+export const isKnownUpstreamOptionId = (id: string): id is UpstreamOptionId => KNOWN_OPTION_IDS.has(id);
+
+export const describeOptionValueError = (spec: UpstreamOptionSpec, value: unknown): string | null => {
+  switch (spec.kind) {
+  case 'boolean':
+    return typeof value === 'boolean' ? null : 'must be a boolean';
+  case 'enum':
+    return typeof value === 'string' && (spec.values as readonly string[]).includes(value)
+      ? null
+      : `must be one of ${spec.values.join(', ')}`;
+  case 'number':
+    if (typeof value !== 'number' || !Number.isFinite(value)) return 'must be a finite number';
+    if (spec.integer === true && !Number.isInteger(value)) return 'must be an integer';
+    if (spec.min !== undefined && value < spec.min) return `must be >= ${spec.min}`;
+    if (spec.max !== undefined && value > spec.max) return `must be <= ${spec.max}`;
+    return null;
+  case 'string':
+    if (typeof value !== 'string') return 'must be a string';
+    if (spec.minLength !== undefined && value.length < spec.minLength) return `must be at least ${spec.minLength} characters`;
+    if (spec.maxLength !== undefined && value.length > spec.maxLength) return `must be at most ${spec.maxLength} characters`;
+    return null;
+  }
+};
+
+// Shared validator and canonicalizer for every untrusted option-override map
+// (wire-form `parseOptionOverridesWire`, per-model `optionOverridesField`, and
+// storage normalization). Rejects non-object payloads, unknown option ids, and
+// values that violate their option spec; returns a copy with keys sorted
+// lexicographically so equal maps round-trip to identical JSON.
+export const validateOptionOverridesRecord = (
+  value: unknown,
+  msg: {
+    readonly notObject: string;
+    readonly invalidValue: (id: string, reason: string) => string;
+    readonly unknownIds: (ids: readonly string[]) => string;
+  },
+): UpstreamOptionOverrides => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(msg.notObject);
+  }
+  const result: Record<string, unknown> = {};
+  const unknown: string[] = [];
+  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!isKnownUpstreamOptionId(id)) {
+      unknown.push(id);
+      continue;
+    }
+    const reason = describeOptionValueError(UPSTREAM_OPTION_SPECS[id], entry);
+    if (reason !== null) throw new Error(msg.invalidValue(id, reason));
+    result[id] = entry;
+  }
+  if (unknown.length > 0) throw new Error(msg.unknownIds(unknown));
+  const sorted: Record<string, unknown> = {};
+  for (const id of Object.keys(result).sort()) sorted[id] = result[id];
+  return sorted as UpstreamOptionOverrides;
+};
+
+export const parseOptionOverridesWire = (value: unknown): UpstreamOptionOverrides =>
+  validateOptionOverridesRecord(value, {
+    notObject: 'option_overrides must be an object',
+    invalidValue: (id, reason) => `option_overrides.${id} ${reason}`,
+    unknownIds: ids => `Unknown option_overrides ids: ${ids.join(', ')}`,
+  });
+
+export const normalizeOptionOverrides = (overrides: UpstreamOptionOverrides): UpstreamOptionOverrides =>
+  validateOptionOverridesRecord(overrides, {
+    notObject: 'optionOverrides must be an object',
+    invalidValue: (id, reason) => `optionOverrides[${JSON.stringify(id)}] ${reason}`,
+    unknownIds: ids => `Unknown optionOverrides ids: ${ids.join(', ')}`,
+  });
+
+// Canonical layer order across every upstream:
+//   1. Upstream default (`UpstreamRegistration.defaultOptions`)
+//   2. Operator upstream override (`UpstreamRecord.optionOverrides`)
+//   3. Per-model layer — the upstream's per-model default for an auto row, or
+//      the operator's `UpstreamModelConfig.optionOverrides` for a manual row.
+//
+// Placing per-model last lets upstream-declared technical necessities survive
+// an upstream-wide operator override.
+export const resolveEffectiveOptions = (
+  defaults: UpstreamOptionDefaults,
+  layers: readonly (UpstreamOptionOverrides | undefined)[],
+): UpstreamOptionValues => {
+  const resolved: Record<string, unknown> = {};
+  for (const id of UPSTREAM_OPTION_IDS) {
+    resolved[id] = defaults[id];
+  }
+  for (const layer of layers) {
+    if (!layer) continue;
+    for (const [id, value] of Object.entries(layer)) {
+      if (value !== undefined && isKnownUpstreamOptionId(id)) {
+        resolved[id] = value;
+      }
+    }
+  }
+  const sorted: Record<string, unknown> = {};
+  for (const id of Object.keys(resolved).sort()) sorted[id] = resolved[id];
+  return sorted as UpstreamOptionValues;
+};
+
+export const resolveUpstreamOptionsWithSource = (
+  defaults: UpstreamOptionDefaults,
+  layers: ReadonlyArray<{
+    readonly scope: Exclude<UpstreamOptionScope, 'default'>;
+    readonly overrides: UpstreamOptionOverrides | undefined;
+  }>,
+): ResolvedUpstreamOptions => {
+  const resolved: Record<string, ResolvedUpstreamOptionValue<unknown>> = {};
+  for (const id of UPSTREAM_OPTION_IDS) {
+    let current: ResolvedUpstreamOptionValue<unknown> = { value: defaults[id], source: 'default' };
+    for (const { scope, overrides } of layers) {
+      const value = overrides?.[id];
+      if (value !== undefined) current = { value, source: scope };
+    }
+    resolved[id] = current;
+  }
+  return resolved as ResolvedUpstreamOptions;
+};

@@ -32,12 +32,12 @@ import {
   jsonResponse,
   runPipeline,
   stubUpstreamModel,
+  stubUpstreamOptions,
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
   operationOk,
   protocolOpSpaces,
-  type FlagId,
   type OperationResponse,
   type OperationStreamError,
   type UpstreamModel,
@@ -45,7 +45,7 @@ import {
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-const FLAG: readonly FlagId[] = ['custom-tool-shim'];
+const SHIM_OPTIONS = stubUpstreamOptions({ openaiResponsesCustomTools: 'shim' });
 
 const execCustomTool = (): OpenAIResponsesCustomTool => ({
   type: 'custom',
@@ -120,7 +120,7 @@ const runCustomToolShim = async (args: {
   const env = createTestPipelineEnv();
   const model = stubUpstreamModel({
     endpoints: { openaiResponses: {} },
-    enabledFlags: FLAG,
+    options: SHIM_OPTIONS,
     ...args.model,
   });
 
@@ -153,16 +153,16 @@ const runCustomToolShim = async (args: {
   return { downstreamPayload, downstreamCalled, status, errorBody, events };
 };
 
-test('leaves requests untouched when the flag is off or no custom surface exists', async () => {
+test('leaves requests untouched when the option is native or no custom surface exists', async () => {
   const payloadWithCustom: CanonicalOpenAIResponsesPayload = {
     input: [{ type: 'message', role: 'user', content: 'hi' }],
     tools: [execCustomTool()],
   };
-  const flagOffResult = await runCustomToolShim({
+  const nativeResult = await runCustomToolShim({
     payload: payloadWithCustom,
-    model: { enabledFlags: [] as readonly FlagId[], endpoints: { openaiResponses: {} } },
+    model: { options: stubUpstreamOptions({ openaiResponsesCustomTools: 'native' }), endpoints: { openaiResponses: {} } },
   });
-  assert(flagOffResult.downstreamPayload === payloadWithCustom);
+  assert(nativeResult.downstreamPayload === payloadWithCustom);
 
   const plainPayload: CanonicalOpenAIResponsesPayload = {
     input: [{ type: 'message', role: 'user', content: 'hi' }],
@@ -572,7 +572,10 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
     model: {
       id: 'kimi-k2.8-preview',
       upstreamModelId: 'kimi-for-coding',
-      enabledFlags: ['custom-tool-shim', 'openai-responses-web-search-shim'],
+      options: stubUpstreamOptions({
+        openaiResponsesCustomTools: 'shim',
+        openaiResponsesWebSearch: 'shim',
+      }),
     },
   });
 

@@ -1,5 +1,5 @@
 import { assertCopilotUpstreamRecord } from './config.ts';
-import { COPILOT_DEFAULT_FLAGS } from './defaults.ts';
+import { COPILOT_DEFAULT_OPTIONS } from './defaults.ts';
 import { getCopilotModels } from './models.ts';
 import { copilotPipelines } from './pipelines/index.ts';
 import {
@@ -36,7 +36,7 @@ const runCopilotScheduledTask = async (record: UpstreamRecord, options: Upstream
 
 export const copilotUpstreamRegistration: UpstreamRegistration = {
   kind: 'copilot',
-  defaultFlags: COPILOT_DEFAULT_FLAGS,
+  defaultOptions: COPILOT_DEFAULT_OPTIONS,
   pipelines: copilotPipelines,
   getModels: getCopilotModels,
   runScheduledTask: runCopilotScheduledTask,

@@ -150,11 +150,11 @@ export const foldsExclusiveCacheTokens = (
   const figures = `${identity}: input=${counts.inputTokens} cached=${cached} output=${counts.outputTokens} total=${counts.totalTokens ?? 'absent'}`;
 
   if (declaredExclusive && verdict === 'inclusive') {
-    throw new RangeError(`usage-exclusive-cached-tokens is enabled, but total_tokens says this upstream already counts the cache buckets inside the input total; folding would over-charge input by ${cached} tokens — turn the flag off for ${figures}`);
+    throw new RangeError(`usageCachedTokensAccounting is set to exclusive, but total_tokens says this upstream already counts the cache buckets inside the input total; folding would over-charge input by ${cached} tokens — set usageCachedTokensAccounting to auto for ${figures}`);
   }
   if (declaredExclusive || verdict === 'exclusive') return true;
   if (cached > counts.inputTokens) {
-    throw new RangeError(`cache counts exceed the input total and total_tokens does not say the cache buckets are reported outside it; if they are, enable usage-exclusive-cached-tokens for ${figures}`);
+    throw new RangeError(`cache counts exceed the input total and total_tokens does not say the cache buckets are reported outside it; if they are, set usageCachedTokensAccounting to exclusive for ${figures}`);
   }
   return false;
 };

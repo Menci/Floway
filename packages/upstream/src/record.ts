@@ -1,4 +1,4 @@
-import type { FlagOverrides } from './flags.ts';
+import type { UpstreamOptionOverrides } from './options.ts';
 import type { ModelPrefixConfig } from '@floway-dev/protocols/common';
 
 export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'vertex', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
@@ -39,7 +39,7 @@ export interface UpstreamRecord {
   // Gateway-written state that can change without an operator editing config;
   // null when an upstream has no runtime state.
   state: unknown;
-  flagOverrides: FlagOverrides;
+  optionOverrides: UpstreamOptionOverrides;
   // Model ids the operator switched off for this upstream, matched against the
   // upstream-emitted id before any model prefix is applied — so one entry hides
   // both the bare and the prefixed surface. Orthogonal to every per-model

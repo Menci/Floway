@@ -76,7 +76,7 @@ export const seedUpstreamModel = async (
     sortOrder: 0,
     config: {},
     state: {},
-    flagOverrides: {},
+    optionOverrides: {},
     disabledPublicModelIds: [],
     proxyFallbackList: [{ id: 'direct_fetch' }],
     modelPrefix: null,

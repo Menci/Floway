@@ -34,6 +34,7 @@ import type {
   OpenAICompletionsPayload,
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
+import { stubUpstreamOptions } from '@floway-dev/test-utils';
 import {
   operationOk,
   type OperationStreamError,
@@ -51,7 +52,7 @@ const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRe
   sortOrder: 0,
   config: {},
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,
@@ -273,7 +274,7 @@ describe('completions/openai-completions flat pipeline', () => {
       makeTestUpstreamModel({
         id: 'davinci-exclusive',
         endpoints: { openaiCompletions: {} },
-        enabledFlags: ['usage-exclusive-cached-tokens'],
+        options: stubUpstreamOptions({ usageCachedTokensAccounting: 'exclusive' }),
       }),
     ]);
 
@@ -336,7 +337,7 @@ describe('completions/openai-completions flat pipeline', () => {
         body: { kind: 'json', value: { model: 'davinci-exclusive', prompt: 'hi', stream: true } },
       }, { logs });
       expect(ssePanic.status).toBe(200);
-      expect(ssePanic.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
+      expect(ssePanic.bodyText).toContain('usageCachedTokensAccounting is set to exclusive');
       expect(logs.some(entry => entry.level === 'error')).toBe(true);
 
       // Premature EOF Err -> emits OpenAI SSE error frame without [DONE].

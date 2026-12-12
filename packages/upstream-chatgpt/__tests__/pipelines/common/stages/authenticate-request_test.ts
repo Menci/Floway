@@ -73,7 +73,7 @@ const makeRecord = (
   updatedAt: '2026-01-01T00:00:00Z',
   config: { accounts: [{ ...baseIdentity, chatgptAccountId: accountId }] },
   state,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,

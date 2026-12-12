@@ -10,17 +10,36 @@ import { useLocation, type NavigateOptions } from 'react-router';
 // button, since returning to an entry reached by a page change is itself one.
 const PAGE_CHANGE = 'flowayPageChange';
 const RESTORE_SCROLL = 'flowayRestoreScroll';
+const PAGE_TRANSITION = 'flowayPageTransition';
+
+export type PageTransitionKind =
+  | 'entrance'
+  | 'slide-forward'
+  | 'slide-back';
+
 export const pageNavigation = { state: { [PAGE_CHANGE]: true } } as const;
 // An in-app back link pushes a new entry rather than popping history, so it
 // carries its own mark to tell the destination page frame to restore the
 // scroll position the user left on that route.
 export const backNavigation = { state: { [PAGE_CHANGE]: true, [RESTORE_SCROLL]: true } } as const;
+export const slideForwardNavigation = { state: { [PAGE_CHANGE]: true, [PAGE_TRANSITION]: 'slide-forward' } } as const;
+export const slideBackNavigation = { state: { [PAGE_CHANGE]: true, [RESTORE_SCROLL]: true, [PAGE_TRANSITION]: 'slide-back' } } as const;
 
 export const isPageChange = (state: unknown): boolean =>
   typeof state === 'object' && state !== null && PAGE_CHANGE in state;
 
 export const shouldRestoreScroll = (state: unknown): boolean =>
   typeof state === 'object' && state !== null && RESTORE_SCROLL in state;
+
+export const readPageTransition = (state: unknown): PageTransitionKind | null => {
+  if (typeof state !== 'object' || state !== null && !(PAGE_TRANSITION in state)) return null;
+  if (state === null) return null;
+  const value = (state as Record<string, unknown>)[PAGE_TRANSITION];
+  if (value === 'entrance' || value === 'slide-forward' || value === 'slide-back') {
+    return value;
+  }
+  return null;
+};
 
 // The options a page replaces its own history entry with -- restating its query
 // string, or standing in the URL of the record it just created. An entry

@@ -1,0 +1,209 @@
+import { fireEvent, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  UpstreamOptionControl,
+  UpstreamOptionsEditor,
+} from '../../../src/components/upstream-editor/options';
+import { i18n } from '../../../src/i18n';
+import { renderInApp } from '../../render';
+import {
+  UPSTREAM_OPTION_GROUPS,
+  UPSTREAM_OPTION_IDS,
+  type UpstreamOptionDefaults,
+  type UpstreamOptionOverrides,
+} from '@floway-dev/upstream/browser';
+
+const BASE_DEFAULTS: UpstreamOptionDefaults = {
+  vendorDialect: 'standard',
+  streamItemSerialization: 'auto',
+  usageCachedTokensAccounting: 'auto',
+  stripPromptCacheKey: false,
+  instructionRole: 'preserve',
+  inlineSystem: 'keep',
+  disableReasoningOnForcedToolChoice: false,
+  emptyToolsToolChoiceNone: false,
+  openaiChatCompletionsCustomTools: 'shim',
+  openaiResponsesCompaction: 'shim',
+  openaiResponsesWebSearch: 'shim',
+  openaiResponsesImageGeneration: 'shim',
+  openaiResponsesCollaboration: 'shim',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesAgentMessages: 'shim',
+  openaiResponsesStandaloneToolOutput: 'shim',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: false,
+  openaiResponsesStore: 'force-false',
+  anthropicMessagesWebSearch: 'shim',
+  anthropicMessagesStripBillingAttribution: true,
+};
+
+function StatefulOptionsEditor({
+  defaults = BASE_DEFAULTS,
+  inherited,
+  initialValue = {},
+  onChangeSpy,
+  readOnly = false,
+}: {
+  defaults?: UpstreamOptionDefaults;
+  inherited?: UpstreamOptionOverrides;
+  initialValue?: UpstreamOptionOverrides;
+  onChangeSpy?: (next: UpstreamOptionOverrides) => void;
+  readOnly?: boolean;
+}) {
+  const [value, setValue] = useState<UpstreamOptionOverrides>(initialValue);
+  return (
+    <UpstreamOptionsEditor
+      defaults={defaults}
+      inherited={inherited}
+      onChange={next => {
+        setValue(next);
+        onChangeSpy?.(next);
+      }}
+      readOnly={readOnly}
+      value={value}
+    />
+  );
+}
+
+describe('UpstreamOptionsEditor', () => {
+  it('renders all 5 section headings and all 20 option controls with icons and default inherited labels', () => {
+    const { container } = renderInApp(<StatefulOptionsEditor />);
+
+    for (const groupId of UPSTREAM_OPTION_GROUPS) {
+      expect(screen.getByRole('heading', {
+        level: 4,
+        name: i18n.t(`upstreams.editor.options.groups.${groupId}`),
+      })).toBeTruthy();
+    }
+
+    expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
+    expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(UPSTREAM_OPTION_IDS.length);
+
+    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor wire dialect' });
+    expect(dialectControl.textContent).toContain('Standard OpenAI (Default)');
+
+    const billingControl = screen.getByRole('combobox', {
+      name: 'Anthropic Messages: Remove Claude Code billing attribution',
+    });
+    expect(billingControl.textContent).toContain('On (Default)');
+  });
+
+  it('distinguishes Upstream vs Default inherited sources and commits overrides or clears back to inherit', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(
+      <StatefulOptionsEditor
+        inherited={{ vendorDialect: 'deepseek', stripPromptCacheKey: true }}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor wire dialect' });
+    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+
+    const cacheKeyControl = screen.getByRole('combobox', { name: 'General: Remove prompt cache key' });
+    expect(cacheKeyControl.textContent).toContain('On (Upstream)');
+
+    const compactionControl = screen.getByRole('combobox', { name: 'OpenAI Responses: Context compaction' });
+    expect(compactionControl.textContent).toContain('Floway handled (Default)');
+
+    // Pinning the same value as inherited still stores an explicit override.
+    fireEvent.click(dialectControl);
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ vendorDialect: 'deepseek' });
+    expect(dialectControl.textContent).toBe('DeepSeek');
+
+    // Selecting the inherited option removes the override key.
+    fireEvent.click(dialectControl);
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek (Upstream)' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({});
+    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+  });
+
+  it('opens detailed technical explanations via the info button and respects readOnly', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} readOnly />);
+
+    const infoButton = screen.getByRole('button', { name: 'Details for Vendor wire dialect' });
+    fireEvent.click(infoButton);
+    expect(screen.getByText(/422 extra_forbidden/)).toBeTruthy();
+
+    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor wire dialect' });
+    expect(dialectControl.getAttribute('aria-readonly')).toBe('true');
+    fireEvent.click(dialectControl);
+    expect(screen.queryByRole('option', { name: 'Mistral' })).toBeNull();
+    expect(onChangeSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('UpstreamOptionControl input kinds', () => {
+  it('handles number and string specs with inherited placeholders, validation, and empty-to-inherit', () => {
+    const numberChanges: Array<boolean | number | string | undefined> = [];
+    function NumberHarness() {
+      const [val, setVal] = useState<boolean | number | string | undefined>(undefined);
+      return (
+        <UpstreamOptionControl
+          ariaLabel="General: Max retries"
+          onChange={next => {
+            setVal(next);
+            numberChanges.push(next);
+          }}
+          parent={{ value: 3, source: 'upstream' }}
+          spec={{ kind: 'number', integer: true, min: 0, max: 10, group: 'general' }}
+          value={val}
+        />
+      );
+    }
+
+    renderInApp(<NumberHarness />);
+    const input = screen.getByRole('textbox', { name: 'General: Max retries' }) as HTMLInputElement;
+    expect(input.placeholder).toBe('3 (Upstream)');
+    expect(input.value).toBe('');
+
+    fireEvent.change(input, { target: { value: '5' } });
+    expect(numberChanges.at(-1)).toBe(5);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.change(input, { target: { value: '99' } });
+    expect(numberChanges.at(-1)).toBe(5);
+    expect(screen.getByRole('alert').textContent).toBe('Enter a valid value');
+
+    fireEvent.change(input, { target: { value: '' } });
+    expect(numberChanges.at(-1)).toBeUndefined();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('commits string overrides and reverts to inherit when cleared', () => {
+    const stringChanges: Array<boolean | number | string | undefined> = [];
+    function StringHarness() {
+      const [val, setVal] = useState<boolean | number | string | undefined>(undefined);
+      return (
+        <UpstreamOptionControl
+          ariaLabel="General: Tag"
+          onChange={next => {
+            setVal(next);
+            stringChanges.push(next);
+          }}
+          parent={{ value: 'auto', source: 'default' }}
+          spec={{ kind: 'string', minLength: 2, group: 'general' }}
+          value={val}
+        />
+      );
+    }
+
+    renderInApp(<StringHarness />);
+    const input = screen.getByRole('textbox', { name: 'General: Tag' }) as HTMLInputElement;
+    expect(input.placeholder).toBe('auto (Default)');
+
+    fireEvent.change(input, { target: { value: 'x' } });
+    expect(stringChanges).toHaveLength(0);
+    expect(screen.getByRole('alert')).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: 'custom' } });
+    expect(stringChanges.at(-1)).toBe('custom');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.change(input, { target: { value: '' } });
+    expect(stringChanges.at(-1)).toBeUndefined();
+  });
+});

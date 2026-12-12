@@ -16,6 +16,7 @@ import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionResultEx,
 } from '@floway-dev/protocols/openai-responses';
+import { stubUpstreamOptions } from '@floway-dev/test-utils';
 import { operationOk } from '@floway-dev/upstream';
 
 describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => {
@@ -151,7 +152,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-compact-shim',
-        enabledFlags: ['openai-responses-compact-shim'],
+        options: stubUpstreamOptions({ openaiResponsesCompaction: 'shim' }),
       },
     });
 
@@ -245,7 +246,7 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     await seedUpstreamModel(env.repo, {
       model: {
         id: 'gpt-trigger-shim',
-        enabledFlags: ['openai-responses-compact-shim'],
+        options: stubUpstreamOptions({ openaiResponsesCompaction: 'shim' }),
       },
     });
 
@@ -282,12 +283,12 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       model: {
         id: 'gpt-compact-collab',
         endpoints: { openaiResponses: {} },
-        enabledFlags: [
-          'openai-responses-collaboration-shim',
-          'openai-responses-web-search-shim',
-          'disable-reasoning-on-forced-tool-choice',
-          'vendor-deepseek',
-        ],
+        options: stubUpstreamOptions({
+          openaiResponsesCollaboration: 'shim',
+          openaiResponsesWebSearch: 'shim',
+          disableReasoningOnForcedToolChoice: true,
+          vendorDialect: 'deepseek',
+        }),
       },
     });
 
@@ -356,11 +357,11 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       model: {
         id: 'gpt-compact-unified',
         endpoints: { openaiResponses: {} },
-        enabledFlags: [
-          'custom-tool-shim',
-          'openai-responses-web-search-shim',
-          'usage-exclusive-cached-tokens',
-        ],
+        options: stubUpstreamOptions({
+          openaiResponsesCustomTools: 'shim',
+          openaiResponsesWebSearch: 'shim',
+          usageCachedTokensAccounting: 'exclusive',
+        }),
       },
     });
 
@@ -460,7 +461,9 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
       model: {
         id: 'gpt-compact-decrypt',
         endpoints: { openaiResponses: {} },
-        enabledFlags: ['openai-responses-compact-decrypt'],
+        options: stubUpstreamOptions({
+          openaiResponsesCompaction: 'native-decrypt',
+        }),
       },
     });
 

@@ -167,7 +167,6 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   return <section className="dashboard-page">
     <DashboardPageHeader
       actions={<ResourceListActions appearance="subtle" onRefresh={() => void refresh()} refreshLabel={t('monitoring.usage.actions.refresh')} refreshing={refreshing} />}
-      description={t('monitoring.usage.description')}
       title={t('monitoring.usage.title')}
     />
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error.message}</OutcomeMessageBar>}

@@ -12,7 +12,7 @@ import { refreshModelsExplicit, upstreamRequiresNetworkForModels } from '../../s
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
 import { trackBackground } from '../test-utils/background-tracker.ts';
 import type { SqlDatabase } from '@floway-dev/platform';
-import { stubUpstreamModel, withMockedFetch } from '@floway-dev/test-utils';
+import { stubUpstreamModel, stubUpstreamOptions, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 
 const baseUpstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 'id' | 'kind'>): UpstreamRecord => ({
@@ -34,7 +34,7 @@ const baseUpstream = (overrides: Partial<UpstreamRecord> & Pick<UpstreamRecord, 
           modelsFetch: { enabled: true, authStyle: 'bearer' },
         },
   state: null,
-  flagOverrides: {},
+  optionOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,
@@ -86,8 +86,8 @@ test('migration 0102 splits catalogs, manual models, prefixes, and preserves pro
               revision: MODEL_CATALOG_REVISION,
               fetchedAt: 1_780_000_000_000,
               models: [
-                { ...customModel, enabledFlags: [...customModel.enabledFlags] },
-                { ...customAuto, enabledFlags: [...customAuto.enabledFlags] },
+                { ...customModel, enabledFlags: [] },
+                { ...customAuto, enabledFlags: [] },
               ],
               discovered: customDiscovered,
               lastError: null,
@@ -337,7 +337,9 @@ test('SQLite publishModelsRefresh writes zero upstream_models changes when uncha
   await saveUpstreamForTest(repo.upstreams, baseUpstream({ id: 'up_diff', kind: 'custom' }));
   const initial = (await repo.upstreams.getById('up_diff'))!;
 
-  const m1 = stubUpstreamModel({ id: 'm1', display_name: 'Model 1', enabledFlags: ['vendor-qwen', 'vendor-deepseek'] });
+  const m1Options = stubUpstreamOptions({ vendorDialect: 'deepseek', streamItemSerialization: 'always' });
+  const m1OptionsReordered = Object.fromEntries(Object.entries(m1Options).reverse()) as typeof m1Options;
+  const m1 = stubUpstreamModel({ id: 'm1', display_name: 'Model 1', options: m1Options });
   const m2 = stubUpstreamModel({ id: 'm2', display_name: 'Model 2', limits: { max_output_tokens: 4096, max_context_window_tokens: 64000 } });
   const m3 = stubUpstreamModel({ id: 'm3', display_name: 'Model 3' });
   const m4 = stubUpstreamModel({ id: 'm4', display_name: 'Model 4' });
@@ -353,7 +355,7 @@ test('SQLite publishModelsRefresh writes zero upstream_models changes when uncha
   expect(v1).not.toBeNull();
   expect(batchChanges).toEqual([[1, 0, 4]]);
 
-  const m1Reordered = stubUpstreamModel({ id: 'm1', display_name: 'Model 1', enabledFlags: ['vendor-deepseek', 'vendor-qwen'] });
+  const m1Reordered = stubUpstreamModel({ id: 'm1', display_name: 'Model 1', options: m1OptionsReordered });
   const m2Reordered = stubUpstreamModel({ id: 'm2', display_name: 'Model 2', limits: { max_context_window_tokens: 64000, max_output_tokens: 4096 } });
   batchChanges.length = 0;
   const v2 = await repo.upstreams.publishModelsRefresh({

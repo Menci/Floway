@@ -1,0 +1,100 @@
+import { describe, expect, test } from 'vitest';
+
+import {
+  describeOptionValueError,
+  normalizeOptionOverrides,
+  parseOptionOverridesWire,
+  resolveEffectiveOptions,
+  resolveUpstreamOptionsWithSource,
+  type UpstreamOptionDefaults,
+  type UpstreamOptionOverrides,
+} from '../src/options.ts';
+
+const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
+  anthropicMessagesStripBillingAttribution: true,
+  anthropicMessagesWebSearch: 'shim',
+  disableReasoningOnForcedToolChoice: false,
+  emptyToolsToolChoiceNone: false,
+  inlineSystem: 'keep',
+  instructionRole: 'preserve',
+  openaiChatCompletionsCustomTools: 'native',
+  openaiResponsesAgentMessages: 'native',
+  openaiResponsesCollaboration: 'shim',
+  openaiResponsesCompaction: 'shim',
+  openaiResponsesCustomTools: 'native',
+  openaiResponsesImageGeneration: 'shim',
+  openaiResponsesNullUnresolvedFunctionCallNamespace: true,
+  openaiResponsesStandaloneToolOutput: 'native',
+  openaiResponsesStore: 'preserve',
+  openaiResponsesWebSearch: 'shim',
+  streamItemSerialization: 'auto',
+  stripPromptCacheKey: false,
+  usageCachedTokensAccounting: 'auto',
+  vendorDialect: 'standard',
+};
+
+describe('upstream options', () => {
+  test('resolveEffectiveOptions applies defaults then layers left-to-right and skips undefined layers', () => {
+    const resolved = resolveEffectiveOptions(SAMPLE_DEFAULTS, [
+      undefined,
+      { vendorDialect: 'deepseek', openaiResponsesCompaction: 'native', stripPromptCacheKey: true },
+      { openaiResponsesCompaction: 'native-decrypt', stripPromptCacheKey: false },
+    ]);
+
+    expect(resolved.vendorDialect).toBe('deepseek');
+    expect(resolved.openaiResponsesCompaction).toBe('native-decrypt');
+    expect(resolved.stripPromptCacheKey).toBe(false);
+    expect(resolved.openaiResponsesWebSearch).toBe('shim');
+  });
+
+  test('resolveUpstreamOptionsWithSource tracks the owning scope for each option', () => {
+    const resolved = resolveUpstreamOptionsWithSource(SAMPLE_DEFAULTS, [
+      { scope: 'upstream', overrides: { vendorDialect: 'qwen', openaiResponsesCompaction: 'native' } },
+      { scope: 'model', overrides: { openaiResponsesCompaction: 'native-decrypt', inlineSystem: 'rewrite-all' } },
+    ]);
+
+    expect(resolved.vendorDialect).toEqual({ value: 'qwen', source: 'upstream' });
+    expect(resolved.openaiResponsesCompaction).toEqual({ value: 'native-decrypt', source: 'model' });
+    expect(resolved.inlineSystem).toEqual({ value: 'rewrite-all', source: 'model' });
+    expect(resolved.openaiResponsesWebSearch).toEqual({ value: 'shim', source: 'default' });
+  });
+
+  test('parseOptionOverridesWire and normalizeOptionOverrides canonicalize keys and reject invalid payloads', () => {
+    const parsed = parseOptionOverridesWire({
+      vendorDialect: 'mistral',
+      stripPromptCacheKey: true,
+    });
+    expect(Object.keys(parsed)).toEqual(['stripPromptCacheKey', 'vendorDialect']);
+    expect(normalizeOptionOverrides(parsed)).toEqual(parsed);
+
+    expect(() => parseOptionOverridesWire(null)).toThrow(/must be an object/);
+    expect(() => parseOptionOverridesWire([])).toThrow(/must be an object/);
+    expect(() => parseOptionOverridesWire({ unknownOption: true })).toThrow(/Unknown option_overrides ids: unknownOption/);
+    expect(() => parseOptionOverridesWire({ vendorDialect: 'invalid' })).toThrow(/option_overrides\.vendorDialect must be one of/);
+    expect(() => parseOptionOverridesWire({ stripPromptCacheKey: 'yes' })).toThrow(/option_overrides\.stripPromptCacheKey must be a boolean/);
+  });
+
+  test('describeOptionValueError validates boolean, enum, number, and string specs', () => {
+    expect(describeOptionValueError({ kind: 'boolean', group: 'general' }, true)).toBeNull();
+    expect(describeOptionValueError({ kind: 'boolean', group: 'general' }, 'true')).toBe('must be a boolean');
+
+    expect(describeOptionValueError({ kind: 'enum', values: ['a', 'b'], group: 'general' }, 'a')).toBeNull();
+    expect(describeOptionValueError({ kind: 'enum', values: ['a', 'b'], group: 'general' }, 'c')).toBe('must be one of a, b');
+
+    expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 5)).toBeNull();
+    expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 1.5)).toBe('must be an integer');
+    expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 0)).toBe('must be >= 1');
+    expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 11)).toBe('must be <= 10');
+    expect(describeOptionValueError({ kind: 'number', group: 'general' }, Number.NaN)).toBe('must be a finite number');
+
+    expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abc')).toBeNull();
+    expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'a')).toBe('must be at least 2 characters');
+    expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abcde')).toBe('must be at most 4 characters');
+    expect(describeOptionValueError({ kind: 'string', group: 'general' }, 123)).toBe('must be a string');
+  });
+
+  test('normalizeOptionOverrides preserves explicit overrides that equal the default', () => {
+    const overrides: UpstreamOptionOverrides = { vendorDialect: 'standard', stripPromptCacheKey: false };
+    expect(normalizeOptionOverrides(overrides)).toEqual({ stripPromptCacheKey: false, vendorDialect: 'standard' });
+  });
+});

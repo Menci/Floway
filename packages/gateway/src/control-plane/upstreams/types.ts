@@ -1,9 +1,9 @@
 import type { ModelEndpoints, ModelPrefixConfig } from '@floway-dev/protocols/common';
 import type {
-  FlagDefaults,
-  FlagOverrides,
   ProxyFallbackEntry,
   UpstreamModelConfig,
+  UpstreamOptionDefaults,
+  UpstreamOptionOverrides,
 } from '@floway-dev/upstream';
 import type { AzureUpstreamConfig as StoredAzureUpstreamConfig } from '@floway-dev/upstream-azure';
 import type {
@@ -152,8 +152,8 @@ interface SerializedUpstreamRecordBase {
   sort_order: number;
   created_at: string;
   updated_at: string;
-  flag_overrides: FlagOverrides;
-  flag_defaults: FlagDefaults;
+  option_overrides: UpstreamOptionOverrides;
+  option_defaults: UpstreamOptionDefaults;
   disabled_public_model_ids: string[];
   proxy_fallback_list: ProxyFallbackEntry[];
   model_prefix: ModelPrefixConfig | null;
