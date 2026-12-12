@@ -3,10 +3,7 @@ import {
   copilotAnthropicMessagesPipeline,
 } from './chat/anthropic-messages/index.ts';
 import { copilotOpenAIChatCompletionsPipeline } from './chat/openai-chat-completions/index.ts';
-import {
-  copilotOpenAIResponsesCompactPipeline,
-  copilotOpenAIResponsesPipeline,
-} from './chat/openai-responses/index.ts';
+import { copilotOpenAIResponsesPipeline } from './chat/openai-responses/index.ts';
 import {
   copilotAuthenticateRequestStage,
   copilotAuthSpace,
@@ -46,7 +43,6 @@ const copilotOpenAIEmbeddingsBody = (body: OpenAIEmbeddingsPayload): OpenAIEmbed
 export const copilotPipelines = {
   openaiChatCompletions: copilotOpenAIChatCompletionsPipeline,
   openaiResponses: copilotOpenAIResponsesPipeline,
-  openaiResponsesCompact: copilotOpenAIResponsesCompactPipeline,
   anthropicMessages: copilotAnthropicMessagesPipeline,
   anthropicMessagesCountTokens: copilotAnthropicMessagesCountTokensPipeline,
 

@@ -3,9 +3,7 @@ import { encodeHex } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesInputItem,
-  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
-  type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 
@@ -165,18 +163,50 @@ const trackObservedItem = (
   return existing;
 };
 
-const normalizeResponseOutput = (
-  response: OpenAIResponsesResultEx,
+const normalizeItemLifecycleEvent = (
+  event: OpenAIResponsesStreamEventEx,
   state: StreamItemIdState,
-): OpenAIResponsesResultEx => {
-  if (response.output.length === 0) return response;
-  return {
-    ...response,
-    output: response.output.map((item, outputIndex) => {
-      const tracked = trackObservedItem(state, outputIndex, item);
-      return normalizeObservedItem(item, tracked.publicId);
-    }),
-  };
+  shouldNormalizeItem: (item: OpenAIResponsesOutputItemEx) => boolean,
+): OpenAIResponsesStreamEventEx | null => {
+  if (event.type === 'response.output_item.added') {
+    if (!shouldNormalizeItem(event.item)) return event;
+    const tracked = trackObservedItem(state, event.output_index, event.item);
+    if (tracked.added) {
+      throw new TypeError(`Copilot OpenAI Responses emitted output_item.added twice for output_index ${event.output_index}`);
+    }
+    tracked.added = true;
+    return { ...event, item: normalizeObservedItem(event.item, tracked.publicId) };
+  }
+
+  if (event.type === 'response.output_item.done') {
+    if (!shouldNormalizeItem(event.item)) return event;
+    const tracked = trackObservedItem(state, event.output_index, event.item);
+    return { ...event, item: normalizeObservedItem(event.item, tracked.publicId) };
+  }
+
+  if (
+    event.type === 'response.queued'
+    || event.type === 'response.created'
+    || event.type === 'response.in_progress'
+    || event.type === 'response.completed'
+    || event.type === 'response.incomplete'
+    || event.type === 'response.failed'
+  ) {
+    if (event.response.output.length === 0) return event;
+    return {
+      ...event,
+      response: {
+        ...event.response,
+        output: event.response.output.map((item, outputIndex) => {
+          if (!shouldNormalizeItem(item)) return item;
+          const tracked = trackObservedItem(state, outputIndex, item);
+          return normalizeObservedItem(item, tracked.publicId);
+        }),
+      },
+    };
+  }
+
+  return null;
 };
 
 const ITEM_ID_EVENT_TYPES = new Set<OpenAIResponsesStreamEventEx['type']>([
@@ -240,30 +270,8 @@ export const normalizeStreamEvent = (
   event: OpenAIResponsesStreamEventEx,
   state: StreamItemIdState,
 ): OpenAIResponsesStreamEventEx => {
-  if (event.type === 'response.output_item.added') {
-    const tracked = trackObservedItem(state, event.output_index, event.item);
-    if (tracked.added) {
-      throw new TypeError(`Copilot OpenAI Responses emitted output_item.added twice for output_index ${event.output_index}`);
-    }
-    tracked.added = true;
-    return { ...event, item: normalizeObservedItem(event.item, tracked.publicId) };
-  }
-
-  if (event.type === 'response.output_item.done') {
-    const tracked = trackObservedItem(state, event.output_index, event.item);
-    return { ...event, item: normalizeObservedItem(event.item, tracked.publicId) };
-  }
-
-  if (
-    event.type === 'response.queued'
-    || event.type === 'response.created'
-    || event.type === 'response.in_progress'
-    || event.type === 'response.completed'
-    || event.type === 'response.incomplete'
-    || event.type === 'response.failed'
-  ) {
-    return { ...event, response: normalizeResponseOutput(event.response, state) };
-  }
+  const lifecycle = normalizeItemLifecycleEvent(event, state, () => true);
+  if (lifecycle !== null) return lifecycle;
 
   if (event.type === 'error') return event;
   const carrier = event as OpenAIResponsesStreamEventEx & { item_id?: unknown; output_index?: unknown };
@@ -290,12 +298,11 @@ export const normalizeStreamEvent = (
   return { ...carrier, item_id: trackedAt(state, carrier.output_index).publicId } as OpenAIResponsesStreamEventEx;
 };
 
-export const normalizeCompactionResult = (
-  response: OpenAIResponsesCompactionResultEx,
-): OpenAIResponsesCompactionResultEx => ({
-  ...response,
-  output: response.output.map(item => {
-    if (!isOpenAIResponsesCompactionItem(item)) return item;
-    return normalizeObservedItem(item, createPublicItemId('compaction'));
-  }),
-});
+// Synthesized compaction streams pair freshly minted client-safe retained
+// messages with raw Copilot compaction items. Rewrite only compaction items
+// through shared per-index state so every frame emits one consistent public ID.
+export const normalizeCompactionStreamEvent = (
+  event: OpenAIResponsesStreamEventEx,
+  state: StreamItemIdState,
+): OpenAIResponsesStreamEventEx =>
+  normalizeItemLifecycleEvent(event, state, isOpenAIResponsesCompactionItem) ?? event;

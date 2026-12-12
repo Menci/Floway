@@ -3,11 +3,6 @@ import {
   openaiResponsesItemId,
 } from './items.ts';
 import {
-  completeOpenAIResponsesEventResource,
-  extractResponseResourceRequestDefaults,
-  type ResponseResourceSources,
-} from './response-resource.ts';
-import {
   createOpenAIResponsesHttpStore,
   expandPreviousResponseId,
   hydrateOpenAIResponsesPayload,
@@ -28,8 +23,6 @@ import type { OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   type CanonicalOpenAIResponsesPayload,
-  type ClientOpenAIResponsesStreamEvent,
-  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesErrorBodyEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
@@ -230,7 +223,7 @@ export const isOpenAIResponsesSessionLifecycleEvent = (
   || type === 'response.incomplete'
   || type === 'response.failed';
 
-// Single shared stream-event persistence and resource-completion transition
+// Single shared stream-event persistence and response-id stamping transition
 // used by both HTTP (`wrapOpenAIResponsesSessionOutputStream`) and WebSocket
 // (`deliverWebSocketTurnStream`).
 export const applyOpenAIResponsesSessionEvent = async (
@@ -238,15 +231,12 @@ export const applyOpenAIResponsesSessionEvent = async (
   options: {
     readonly committer: OpenAIResponsesTurnCommitter;
     readonly responseId: string;
-    readonly resourceSources: ResponseResourceSources;
   },
 ): Promise<{
-  readonly event: ClientOpenAIResponsesStreamEvent;
+  readonly event: OpenAIResponsesStreamEventEx;
   readonly terminal: boolean;
 }> => {
-  const { committer, responseId, resourceSources } = options;
-  const complete = (event: OpenAIResponsesStreamEventEx): ClientOpenAIResponsesStreamEvent =>
-    completeOpenAIResponsesEventResource(event, resourceSources);
+  const { committer, responseId } = options;
   const withResponseId = (response: OpenAIResponsesResultEx): OpenAIResponsesResultEx => ({
     ...response,
     id: responseId,
@@ -258,37 +248,37 @@ export const applyOpenAIResponsesSessionEvent = async (
     || rawEvent.type === 'response.in_progress'
   ) {
     return {
-      event: complete({ ...rawEvent, response: withResponseId(rawEvent.response) }),
+      event: { ...rawEvent, response: withResponseId(rawEvent.response) },
       terminal: false,
     };
   }
 
   if (rawEvent.type === 'response.output_item.added') {
     committer.observeOutputItemAdded(rawEvent.item);
-    return { event: rawEvent as ClientOpenAIResponsesStreamEvent, terminal: false };
+    return { event: rawEvent, terminal: false };
   }
 
   if (rawEvent.type === 'response.output_item.done') {
     await committer.persistOutputItemDone(rawEvent.item, rawEvent.output_index);
-    return { event: rawEvent as ClientOpenAIResponsesStreamEvent, terminal: false };
+    return { event: rawEvent, terminal: false };
   }
 
   if (rawEvent.type === 'response.completed' || rawEvent.type === 'response.incomplete') {
     await committer.commitNormalTerminal(rawEvent.response);
     return {
-      event: complete({ ...rawEvent, response: withResponseId(rawEvent.response) }),
+      event: { ...rawEvent, response: withResponseId(rawEvent.response) },
       terminal: true,
     };
   }
 
   if (rawEvent.type === 'response.failed') {
     return {
-      event: complete({ ...rawEvent, response: withResponseId(rawEvent.response) }),
+      event: { ...rawEvent, response: withResponseId(rawEvent.response) },
       terminal: true,
     };
   }
 
-  return { event: rawEvent as ClientOpenAIResponsesStreamEvent, terminal: false };
+  return { event: rawEvent, terminal: false };
 };
 
 export const wrapOpenAIResponsesSessionOutputStream = <S>(
@@ -297,18 +287,9 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
   options: {
     readonly store: OpenAIResponsesStatefulStore;
     readonly responseId: string;
-    readonly originalRequest: CanonicalOpenAIResponsesPayload;
-    readonly createdAt: number;
   },
 ): Stream<OpenAIResponsesStreamEventEx, OperationStreamError> => {
-  const { store, responseId, originalRequest, createdAt } = options;
-  // Extract only scalar/config request defaults before creating the stream so
-  // `originalRequest.input` becomes eligible for GC as soon as the stage returns.
-  const resourceSources: ResponseResourceSources = {
-    request: extractResponseResourceRequestDefaults(originalRequest),
-    createdAt,
-    stored: store.writesState,
-  };
+  const { store, responseId } = options;
 
   return createStream(scope, producer =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
@@ -332,10 +313,9 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
           const applied = await applyOpenAIResponsesSessionEvent(item.value, {
             committer,
             responseId,
-            resourceSources,
           });
           if (applied.terminal) sawTerminal = true;
-          yield ok(applied.event as OpenAIResponsesStreamEventEx);
+          yield ok(applied.event);
           // Keep draining `reader` past terminal frames to native `{ done: true }`
           // so target metering and performance settle cleanly before teardown.
         }
@@ -343,30 +323,4 @@ export const wrapOpenAIResponsesSessionOutputStream = <S>(
         reader.discard();
       }
     })(), { moveResources: [source] });
-};
-
-export const persistCompactionOutput = async (
-  store: OpenAIResponsesStatefulStore,
-  result: OpenAIResponsesCompactionResultEx,
-  responseId: string,
-): Promise<OpenAIResponsesCompactionResultEx> => {
-  const output = result.output as OpenAIResponsesOutputItemEx[];
-  output.forEach(requireMessageId);
-
-  if (store.writesState) {
-    const finalizedIds: string[] = [];
-    let sawCompactionItem = false;
-    for (const item of output) {
-      if (isOpenAIResponsesCompactionItem(item)) sawCompactionItem = true;
-      const row = await finalizedRowForItem(store.apiKeyId, item);
-      await store.persistOutputItem(row);
-      finalizedIds.push(row.id);
-    }
-    await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', finalizedIds);
-  }
-
-  return {
-    ...result,
-    id: responseId,
-  };
 };

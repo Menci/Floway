@@ -309,6 +309,80 @@ interface DualModeBaseNeeds {
   readonly stream: RequiredSlot<boolean>;
 }
 
+const encodeCollectedJsonHttpResponse = async <TEvent, TCollected>(
+  scope: StageScope<GatewayServices>,
+  head: HttpResponseHead,
+  stream: Stream<TEvent, OperationStreamError>,
+  options: {
+    readonly collector: StreamCollector<TEvent, TCollected>;
+    readonly renderStreamError: (cause: Error) => RenderedHttpError;
+    readonly buildJsonHeaders: (head: HttpResponseHead) => HttpHeaders;
+    readonly mapValue?: (value: TCollected, services: GatewayServices) => unknown;
+  },
+): Promise<InboundHttpResponseValue> => {
+  const collected = await collectStream(
+    scope,
+    stream,
+    options.collector,
+    (streamError): RenderedHttpError => {
+      if (isAbortedOperationStreamError(streamError) || scope.signal.aborted) {
+        return { head: { status: 499, headers: [] }, body: { kind: 'none' } };
+      }
+      const cause = operationStreamErrorToError(streamError);
+      scope.services.dump?.failed(cause);
+      return options.renderStreamError(cause);
+    },
+  );
+  if (!collected.ok) {
+    return collected.error;
+  }
+  const value = options.mapValue !== undefined
+    ? options.mapValue(collected.value, scope.services)
+    : collected.value;
+  return encodeScalarHttpResponse(head, {
+    headers: options.buildJsonHeaders(head),
+    body: { kind: 'json', value },
+  });
+};
+
+// Shared HTTP encoder for unary JSON endpoints backed by a streaming protocol
+// pipeline. Uses the same abort-to-499 and failure-dump semantics as
+// `createEncodeDualModeHttpStage`'s non-stream path.
+export const createEncodeCollectedJsonHttpStage = <
+  Op extends DualModeStreamOp,
+  TCollected,
+>(
+  _op: Op,
+  options: {
+    readonly name: string;
+    readonly createCollector: (
+      head: HttpResponseHead,
+      dump: GatewayServices['dump'],
+    ) => StreamCollector<ProtocolStreamEvent<Op>, TCollected>;
+    readonly mapValue?: (value: TCollected, services: GatewayServices) => unknown;
+    readonly renderStreamError: (cause: Error) => RenderedHttpError;
+    readonly jsonHeaders?: (head: HttpResponseHead) => HttpHeaders;
+  } & HttpErrorRenderer<ProtocolOperationError<Op>>,
+) => {
+  const buildJsonHeaders = options.jsonHeaders ?? jsonResponseHeaders;
+  return defineEncodeHttpStage<ProtocolOperationResult<Op>>({
+    name: options.name,
+    renderError: resolveErrorRenderer(options),
+    encodeOk: ({ head, body }, _extraInput, scope) =>
+      encodeCollectedJsonHttpResponse(
+        scope,
+        head,
+        body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>,
+        {
+          collector: options.createCollector(head, scope.services.dump),
+          renderStreamError: options.renderStreamError,
+          buildJsonHeaders,
+          ...(options.mapValue === undefined ? {} : { mapValue: options.mapValue }),
+        },
+      ),
+  });
+};
+
 // Shared HTTP encoder for protocols whose internal pipeline always produces an
 // event stream and delivers either an SSE stream or a collected JSON body
 // according to the `stream` Space key. Abort during non-stream collection
@@ -356,25 +430,10 @@ export const createEncodeDualModeHttpStage = <
       const stream = body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>;
 
       if (!wantsStream) {
-        const collected = await collectStream(
-          scope,
-          stream,
-          options.createCollector(head, scope.services.dump),
-          (streamError): RenderedHttpError => {
-            if (isAbortedOperationStreamError(streamError) || scope.signal.aborted) {
-              return { head: { status: 499, headers: [] }, body: { kind: 'none' } };
-            }
-            const cause = operationStreamErrorToError(streamError);
-            scope.services.dump?.failed(cause);
-            return options.renderStreamError(cause);
-          },
-        );
-        if (!collected.ok) {
-          return collected.error;
-        }
-        return encodeScalarHttpResponse(head, {
-          headers: buildJsonHeaders(head),
-          body: { kind: 'json', value: collected.value },
+        return await encodeCollectedJsonHttpResponse(scope, head, stream, {
+          collector: options.createCollector(head, scope.services.dump),
+          renderStreamError: options.renderStreamError,
+          buildJsonHeaders,
         });
       }
 

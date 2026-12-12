@@ -45,6 +45,7 @@ export { createSerializeStreamItemsStage } from './stages/serialize-stream-items
 export { createUnwrapAffinityStage } from './stages/unwrap-affinity.ts';
 export {
   CHAT_ANTHROPIC_TARGET_REQUEST,
+  CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
   chatStreamSpace,
   chatTargetPicker,

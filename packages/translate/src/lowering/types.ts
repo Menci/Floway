@@ -3,9 +3,15 @@ export interface LoweringStreamRestorer<Event> {
   readonly flush: () => Event[];
 }
 
-export type LowerRequestResult<Payload, Restorers extends object = Record<never, never>> =
+export type LowerRequestResult<Payload, StreamEvent = never> =
   | { readonly kind: 'unchanged' }
-  | ({ readonly kind: 'rewritten'; readonly payload: Payload } & Restorers)
+  | ([StreamEvent] extends [never]
+    ? { readonly kind: 'rewritten'; readonly payload: Payload }
+    : {
+        readonly kind: 'rewritten';
+        readonly payload: Payload;
+        readonly createStreamRestorer: () => LoweringStreamRestorer<StreamEvent>;
+      })
   | {
     readonly kind: 'error';
     readonly message: string;

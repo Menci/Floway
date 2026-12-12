@@ -21,7 +21,7 @@ import {
   operationOk,
   protocolOpSpaces,
   OPERATION_RESPONSE,
-  UPSTREAM_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   upstreamSpace,
   type OperationStreamError,
   type ProtocolOperationResult,
@@ -34,7 +34,7 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
     const pipeline = compose({
       name: 'test:responses-guard-ws',
       spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-      request: UPSTREAM_REQUEST,
+      request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
       response: OPERATION_RESPONSE,
       stages: [
         copilotOpenAIResponsesGuardWhitespaceStage,
@@ -72,6 +72,7 @@ describe('copilotOpenAIResponsesGuardWhitespaceStage', () => {
       {
         upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
         model: stubUpstreamModel(),
+        action: 'generate',
         payload: { input: [] },
       },
       stubCopilotServices(),

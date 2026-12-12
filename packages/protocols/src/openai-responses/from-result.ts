@@ -1,5 +1,5 @@
 import { imageGenerationCallLifecycleEvents } from './image-generation-lifecycle.ts';
-import type { OpenAIResponsesOutputCustomToolCall, OpenAIResponsesOutputFunctionCallEx, OpenAIResponsesOutputImageGenerationCall, OpenAIResponsesOutputItemEx, OpenAIResponsesOutputMessageEx, OpenAIResponsesOutputReasoning, OpenAIResponsesOutputWebSearchCall, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from './index.ts';
+import type { OpenAIResponsesCompactionResultEx, OpenAIResponsesOutputCustomToolCall, OpenAIResponsesOutputFunctionCallEx, OpenAIResponsesOutputImageGenerationCall, OpenAIResponsesOutputItemEx, OpenAIResponsesOutputMessageEx, OpenAIResponsesOutputReasoning, OpenAIResponsesOutputWebSearchCall, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from './index.ts';
 import { webSearchCallLifecycleEvents } from './web-search-lifecycle.ts';
 import { type EventFrame, eventFrame } from '../common/index.ts';
 
@@ -338,3 +338,11 @@ export const openaiResponsesResultToEvents = (
 
   return events.map((event, sequenceNumber) => eventFrame({ ...event, sequence_number: sequenceNumber }));
 };
+
+export const openaiResponsesCompactionToEvents = (
+  compaction: OpenAIResponsesCompactionResultEx,
+): EventFrame<OpenAIResponsesStreamEventEx>[] =>
+  openaiResponsesResultToEvents(
+    compaction as unknown as OpenAIResponsesResultEx,
+    { genericOutputItems: true, terminal: 'response.completed' },
+  );

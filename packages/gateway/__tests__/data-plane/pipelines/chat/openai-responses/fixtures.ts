@@ -34,16 +34,18 @@ import type {
   OpenAIImagesEditsRequest,
   OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
-import type {
-  CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesCompactionResultEx,
-  OpenAIResponsesOutputItemEx,
-  OpenAIResponsesResultEx,
-  OpenAIResponsesStreamEventEx,
+import {
+  openaiResponsesCompactionToEvents,
+  type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesCompactionResultEx,
+  type OpenAIResponsesOutputItemEx,
+  type OpenAIResponsesResultEx,
+  type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
   type HttpResponseHead,
+  type OperationOk,
   type OperationResponse,
   type OperationStreamError,
   type ProtocolOperationError,
@@ -126,7 +128,9 @@ export interface StubResponsesHandlers {
     readonly model: UpstreamModel;
     readonly payload: CanonicalOpenAIResponsesPayload;
     readonly headers: HttpHeaders;
-  }) => Promise<OperationResponse<'openaiResponsesCompact'>>;
+  }) => Promise<{
+    readonly response: Result<OperationOk<OpenAIResponsesCompactionResultEx>, ProtocolOperationError<'openaiResponses'>>;
+  }>;
   readonly onChatCompletions?: (args: {
     readonly model: UpstreamModel;
     readonly payload: ProtocolOpMap['openaiChatCompletions']['request']['payload'];
@@ -254,6 +258,47 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
     [kind]: {
       openaiResponses: async (req, scope) => {
         const dialStartedAt = performance.now();
+        if (req.action === 'compact') {
+          const compactResult = handlers.onCompact !== undefined
+            ? await handlers.onCompact({
+                upstreamId: req.upstream.id,
+                model: req.model,
+                payload: req.payload,
+                headers: req['inbound.http.headers'],
+              })
+            : {
+                response: operationOk(
+                  { status: 200, headers: [['content-type', 'application/json']] },
+                  {
+                    id: 'resp_cmp_native_1',
+                    object: 'response.compaction' as const,
+                    created_at: 1_700_000_000,
+                    output: [
+                      { type: 'compaction' as const, id: 'cmp_1', encrypted_content: 'native_opaque_blob' },
+                    ],
+                    usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
+                  },
+                ),
+              };
+          if (!compactResult.response.ok) {
+            return {
+              'outbound.http.dialStartedAt': dialStartedAt,
+              response: compactResult.response,
+            };
+          }
+          const { head, body } = compactResult.response.value;
+          const stream = createStream(scope, () =>
+            (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+              for (const frame of openaiResponsesCompactionToEvents(body)) {
+                yield ok(frame.event);
+              }
+            })());
+          return {
+            'outbound.http.dialStartedAt': dialStartedAt,
+            response: operationOk(head, stream),
+          };
+        }
+
         if (handlers.onGenerate === undefined) {
           const events = makeSimpleResponseEvents({ model: req.model.id });
           const stream = createStream(scope, () => (async function* () {
@@ -295,31 +340,6 @@ export const createStubResponsesHandlers = (handlers: StubResponsesHandlers = {}
         return {
           'outbound.http.dialStartedAt': dialStartedAt,
           response: operationOk(head, stream),
-        };
-      },
-      openaiResponsesCompact: async req => {
-        const dialStartedAt = performance.now();
-        if (handlers.onCompact !== undefined) {
-          const result = await handlers.onCompact({
-            upstreamId: req.upstream.id,
-            model: req.model,
-            payload: req.payload,
-            headers: req['inbound.http.headers'],
-          });
-          return { 'outbound.http.dialStartedAt': dialStartedAt, ...result };
-        }
-        const result: OpenAIResponsesCompactionResultEx = {
-          id: 'resp_cmp_native_1',
-          object: 'response.compaction',
-          created_at: 1_700_000_000,
-          output: [
-            { type: 'compaction', id: 'cmp_1', encrypted_content: 'native_opaque_blob' },
-          ],
-          usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
-        };
-        return {
-          'outbound.http.dialStartedAt': dialStartedAt,
-          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, result),
         };
       },
       openaiChatCompletions: async (req, scope) => {

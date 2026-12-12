@@ -7,6 +7,7 @@ import {
   kimiCodeMapOpenAIChatCompletionsStreamStage,
   kimiCodeMapOpenAIResponsesStreamStage,
 } from './stages/map-stream.ts';
+import { kimiCodeRejectOpenAIResponsesCompactStage } from './stages/reject-openai-responses-compact.ts';
 import {
   kimiCodeSelectAnthropicModelStage,
   kimiCodeSelectOpenAIModelStage,
@@ -16,11 +17,13 @@ import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/comm
 import {
   attachAnthropicBetaHeaderStage,
   createBuildHttpRequestStage,
+  createDecodeOpenAIResponsesStage,
   createDecodeProtocolResponseStage,
   protocolOpSpaces,
   readHttpResponseStage,
   sendHttpStage,
   UPSTREAM_ANTHROPIC_REQUEST,
+  UPSTREAM_OPENAI_RESPONSES_REQUEST,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
   UPSTREAM_REQUEST,
@@ -70,8 +73,8 @@ const buildKimiCodeHttpRequest = <Op extends ProtocolOp>(
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 //
 // Fixed coding-service endpoints scoped strictly to the coding catalog. Kimi
-// Code exposes chat, responses, messages, and count-tokens endpoints and omits
-// `openaiResponsesCompact` statically from this map.
+// Code exposes chat, responses, messages, and count-tokens endpoints and has no
+// native `/responses/compact` endpoint.
 export const kimiCodePipelines = {
   openaiChatCompletions: compose({
     name: `kimi-code:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
@@ -107,9 +110,10 @@ export const kimiCodePipelines = {
   openaiResponses: compose({
     name: `kimi-code:${PROTOCOL_OPS.openaiResponses.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-    request: UPSTREAM_REQUEST,
+    request: UPSTREAM_OPENAI_RESPONSES_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
+      kimiCodeRejectOpenAIResponsesCompactStage,
       kimiCodeSelectOpenAIModelStage,
       kimiCodeMapOpenAIResponsesStreamStage,
       buildKimiCodeHttpRequest('openaiResponses', ({ model, payload }, config) => {
@@ -128,7 +132,7 @@ export const kimiCodePipelines = {
           },
         };
       }),
-      createDecodeProtocolResponseStage('openaiResponses'),
+      createDecodeOpenAIResponsesStage(),
       kimiCodeArmProbesStage,
       readHttpResponseStage,
       sendHttpStage,
