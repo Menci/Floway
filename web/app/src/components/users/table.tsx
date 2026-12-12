@@ -1,0 +1,108 @@
+import { DeleteRegular, EditRegular, KeyRegular } from '@fluentui/react-icons';
+
+import { UserIdentity } from './identity';
+import type { ControlPlaneGroup, ControlPlaneUser } from '../../api/types';
+import { useTranslation } from '../../i18n/translation';
+import { GroupMemberships } from '../groups/memberships';
+import { useLocale } from '@floway-dev/web-i18n';
+import { dateTime, shortDate } from '@floway-dev/web-lib';
+import {
+  ResourceListEmptyState,
+  TABLE_ACTIONS_WIDTH,
+  TableActions,
+  TableActionsHeader,
+  TableColumns,
+  TooltipIconButton,
+} from '@floway-dev/web-ui';
+import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
+import { fluentComponents } from '@floway-dev/web-winui';
+
+const {
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+  Tooltip,
+} = fluentComponents;
+
+export function UsersTable({
+  actorId,
+  disabled,
+  onDelete,
+  onEdit,
+  onResetPassword,
+  users,
+  groupsByUser,
+}: {
+  actorId: number;
+  disabled: boolean;
+  onDelete: (user: ControlPlaneUser) => void;
+  onEdit: (user: ControlPlaneUser) => void;
+  onResetPassword: (user: ControlPlaneUser) => void;
+  users: ControlPlaneUser[];
+  groupsByUser: ReadonlyMap<number, readonly ControlPlaneGroup[]>;
+}) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+
+  if (users.length === 0) {
+    return <ResourceListEmptyState>{t('directory.users.empty')}</ResourceListEmptyState>;
+  }
+
+  return (
+    <ScrollArea axes="horizontal" className="min-w-0">
+      <Table aria-label={t('directory.users.table.label')} className="min-w-[820px]" style={{ tableLayout: 'auto' }}>
+        <TableColumns widths={['22%', null, '50%', TABLE_ACTIONS_WIDTH]} />
+        <TableHeader>
+          <TableRow>
+            <TableHeaderCell>{t('directory.users.table.username')}</TableHeaderCell>
+            <TableHeaderCell className="whitespace-nowrap">{t('directory.users.table.created')}</TableHeaderCell>
+            <TableHeaderCell>{t('directory.users.table.groups')}</TableHeaderCell>
+            <TableActionsHeader />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {users.map(user => {
+            const protectedUser = user.id === 1 || user.id === actorId;
+            return (
+              <TableRow key={user.id}>
+                <TableCell><button aria-description={user.isAdmin ? t('directory.users.role.admin') : undefined} aria-label={user.username} className="winui-focus-rect floway-identity-action" disabled={disabled} onClick={() => onEdit(user)} type="button"><UserIdentity isAdmin={user.isAdmin} username={user.username} /></button></TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <Tooltip content={dateTime(user.createdAt, locale)} relationship="description">
+                    <time className="winui-focus-rect floway-control-label whitespace-nowrap" dateTime={user.createdAt} tabIndex={0}>{shortDate(user.createdAt, locale)}</time>
+                  </Tooltip>
+                </TableCell>
+                <TableCell><GroupMemberships groups={groupsByUser.get(user.id)!} /></TableCell>
+                <TableCell>
+                  <TableActions>
+                    <TooltipIconButton
+                      disabled={disabled}
+                      icon={<EditRegular />}
+                      label={t('directory.users.actions.editNamed', { name: user.username })}
+                      onClick={() => onEdit(user)}
+                    />
+                    <TooltipIconButton
+                      disabled={disabled}
+                      icon={<KeyRegular />}
+                      label={t('directory.users.actions.resetPasswordNamed', { name: user.username })}
+                      onClick={() => onResetPassword(user)}
+                    />
+                    <TooltipIconButton
+                      danger
+                      disabled={disabled || protectedUser}
+                      icon={<DeleteRegular />}
+                      label={t('directory.users.actions.deleteNamed', { name: user.username })}
+                      onClick={() => onDelete(user)}
+                    />
+                  </TableActions>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </ScrollArea>
+  );
+}

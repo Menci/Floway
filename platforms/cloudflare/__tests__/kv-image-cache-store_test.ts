@@ -1,0 +1,61 @@
+import { test } from 'vitest';
+
+import { KvImageCacheStore, type KvNamespace } from '../src/kv-image-cache-store.ts';
+import type { ImageCachePolicy } from '@floway-dev/platform';
+import { assert, assertEquals } from '@floway-dev/test-utils';
+
+const POLICY: ImageCachePolicy = {
+  ttlMs: 24 * 60 * 60 * 1000,
+  refreshIfOlderThanMs: 18 * 60 * 60 * 1000,
+};
+
+interface PutCall {
+  key: string;
+  value: Uint8Array;
+  options: { expirationTtl?: number; metadata?: { writtenAt: number } } | undefined;
+}
+
+const recordingKv = (initial?: { value: Uint8Array; metadata: { writtenAt: number } | null }): {
+  kv: KvNamespace;
+  puts: PutCall[];
+} => {
+  const puts: PutCall[] = [];
+  const kv: KvNamespace = {
+    getWithMetadata<TMetadata>(_key: string, _type: 'arrayBuffer') {
+      if (!initial) return Promise.resolve({ value: null, metadata: null });
+      const buffer = initial.value.buffer.slice(initial.value.byteOffset, initial.value.byteOffset + initial.value.byteLength) as ArrayBuffer;
+      return Promise.resolve({ value: buffer, metadata: initial.metadata as TMetadata | null });
+    },
+    put(key, value, options) {
+      const view = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array((value as ArrayBufferView).buffer);
+      puts.push({ key, value: view, options: options as PutCall['options'] });
+      return Promise.resolve();
+    },
+  };
+  return { kv, puts };
+};
+
+test('get hit older than the refresh threshold rewrites the entry with a fresh writtenAt', async () => {
+  const aged = Date.now() - 20 * 60 * 60 * 1000;
+  const { kv, puts } = recordingKv({ value: new Uint8Array([9]), metadata: { writtenAt: aged } });
+  const cache = new KvImageCacheStore(kv, POLICY);
+
+  const before = Date.now();
+  const hit = await cache.get('k');
+  const after = Date.now();
+
+  assertEquals([...hit!], [9]);
+  assertEquals(puts.length, 1);
+  assertEquals(puts[0].options?.expirationTtl, POLICY.ttlMs / 1000);
+  const writtenAt = puts[0].options?.metadata?.writtenAt;
+  assert(writtenAt !== undefined && writtenAt >= before && writtenAt <= after);
+});
+
+test('put rounds tiny TTLs up to the KV 60-second floor', async () => {
+  const { kv, puts } = recordingKv();
+  const cache = new KvImageCacheStore(kv, { ttlMs: 1000, refreshIfOlderThanMs: 500 });
+
+  await cache.put('k', new Uint8Array([1]));
+
+  assertEquals(puts[0].options?.expirationTtl, 60);
+});
