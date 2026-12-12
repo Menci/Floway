@@ -3,10 +3,13 @@ import {
   unwrapAnthropicMessagesAffinity,
 } from './lib/affinity.ts';
 import {
+  ANTHROPIC_SSE_KEEP_ALIVE_FRAME,
   anthropicMessagesMissingModelError,
   anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
   anthropicMessagesUnsupportedModelError,
+  encodeAnthropicSseFailure,
+  formatAnthropicEarlyError,
 } from './lib/encode-http.ts';
 import { anthropicMessagesGenerateTargetPicker } from './lib/shape.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
@@ -18,6 +21,7 @@ import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affini
 import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
 import { anthropicMessagesTarget } from './target.ts';
 import {
+  createEarlyStreamHttpStage,
   createResolveCandidatesStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -27,7 +31,6 @@ import {
 import {
   affinityCodecFor,
   applyChatTranslationDumpStage,
-  chatStreamSpace,
   chatTranslationSpace,
   createProjectAffinityIngressStage,
   createSerializeStreamItemsStage,
@@ -44,11 +47,19 @@ export { anthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
 export const anthropicMessagesEntry = {
   entry: compile(compose({
     name: 'gateway:anthropic-messages',
-    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatStreamSpace, chatTranslationSpace],
+    spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatTranslationSpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
       parseAnthropicMessagesHttpStage,
+      createEarlyStreamHttpStage({
+        name: 'gateway:anthropic-messages:early-stream',
+        protocol: 'anthropicMessages',
+        keepAliveFrame: () => ANTHROPIC_SSE_KEEP_ALIVE_FRAME,
+        formatErrorFrames: formatAnthropicEarlyError,
+        onPanic: (panic, producer) => [encodeAnthropicSseFailure(panic, producer.services.dump)],
+        panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
+      }),
       encodeAnthropicMessagesHttpStage,
       createResolveCandidatesStage({
         kind: 'chat',

@@ -45,7 +45,6 @@ export { createUnwrapAffinityStage } from './stages/unwrap-affinity.ts';
 export {
   CHAT_ANTHROPIC_TARGET_REQUEST,
   CHAT_TARGET_REQUEST,
-  chatStreamSpace,
   chatTargetPicker,
   chatTranslatedResponseEdge,
   chatTranslationSpace,
