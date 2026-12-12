@@ -1,1 +1,2 @@
 export { chatTargetPicker } from '../src/pipelines/chat/common/target.ts';
+export { resetCompiledDataPlaneForTesting } from '../src/pipelines/compiled.ts';

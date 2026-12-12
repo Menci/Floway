@@ -2,8 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
-import { compileHttpRoute } from '../../../../src/pipelines/common/index.ts';
-import { openaiEmbeddingsRoute } from '../../../../src/pipelines/embeddings/openai-embeddings/index.ts';
+import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -74,7 +73,7 @@ const mountEmbeddingsApp = (
     c.set('user', makeTestUser());
     await next();
   });
-  const entry = compileHttpRoute(openaiEmbeddingsRoute);
+  const entry = getCompiledDataPlane().httpRoutes.openaiEmbeddings;
   app.post('/v1/embeddings', c => servePipelineHttp(c, entry));
   return app;
 };

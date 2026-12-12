@@ -7,6 +7,7 @@ import type {
   HostedToolProducerContext,
   HostedToolRegistration,
 } from './index.ts';
+import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { shortId } from '@floway-dev/gateway-runtime';
 import { normalizeDomainEntry, truncatePreservingCodePoints } from '@floway-dev/gateway-web-search';
@@ -505,7 +506,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
   const { signal } = producerCtx.producer;
   if (signal.aborted) return abortedResolution(signal);
 
-  const res = await producerCtx.runSubRequest(producerCtx.subRequests.alphaSearch, {
+  const res = await producerCtx.runSubRequest(getCompiledDataPlane().subRequests.alphaSearch, {
     'inbound.http.headers': [],
     payload: {
       id: sessionId,

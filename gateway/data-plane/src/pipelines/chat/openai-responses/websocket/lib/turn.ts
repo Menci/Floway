@@ -20,9 +20,10 @@ import {
   type WebSocketMessage,
   type WebSocketSessionContext,
 } from '../../../../common/index.ts';
+import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { chatTranslationSpace } from '../../../common/index.ts';
 import {
-  createOpenAIResponsesDispatchTail,
+  openaiResponsesDispatchTail,
   openaiResponsesRoutingStages,
   serializeOpenAIResponsesStreamItemsStage,
 } from '../../dispatch.ts';
@@ -33,11 +34,9 @@ import {
   describeOpenAIResponsesSessionError,
   resolveSessionInput,
 } from '../../lib/session.ts';
-import type { HostedToolSubRequestEntries } from '../../stages/run-hosted-tools/index.ts';
 import { answerOpenAIResponsesWebSocketWarmupStage } from '../stages/answer-websocket-warmup.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
-  compile,
   compose,
   getHeader,
   required,
@@ -49,21 +48,18 @@ import {
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
-export const compileWebSocketTurnEntry = (subRequests: HostedToolSubRequestEntries) =>
-  compile(compose({
-    name: 'gateway:openai-responses-websocket:turn',
-    spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
-    request: { ...GATEWAY_CORE_REQUEST, action: required },
-    response: GATEWAY_CORE_RESPONSE,
-    stages: [
-      ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
-      serializeOpenAIResponsesStreamItemsStage,
-      answerOpenAIResponsesWebSocketWarmupStage,
-      createOpenAIResponsesDispatchTail(subRequests),
-    ],
-  }));
-
-export type WebSocketTurnEntry = ReturnType<typeof compileWebSocketTurnEntry>;
+export const openaiResponsesWebSocketTurnPipeline = compose({
+  name: 'gateway:openai-responses-websocket:turn',
+  spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
+  request: { ...GATEWAY_CORE_REQUEST, action: required },
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    ...openaiResponsesRoutingStages('gateway:openai-responses-websocket'),
+    serializeOpenAIResponsesStreamItemsStage,
+    answerOpenAIResponsesWebSocketWarmupStage,
+    openaiResponsesDispatchTail,
+  ],
+});
 
 // Orchestrates one logical WebSocket `response.create` turn: per-turn
 // re-authentication, frame parsing, shared session hydration, shared
@@ -73,9 +69,8 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
   readonly wsSession: OpenAIResponsesWebSocketSession;
   readonly rawMessage: WebSocketMessage;
   readonly turn: ActiveOpenAIResponsesTurnState;
-  readonly turnEntry: WebSocketTurnEntry;
 }): Promise<void> => {
-  const { ctx, wsSession, rawMessage, turn, turnEntry } = options;
+  const { ctx, wsSession, rawMessage, turn } = options;
   const connectionSignal = ctx.scope.signal;
   let eventId: string | undefined;
   let dump: DumpAccumulator | null = null;
@@ -154,7 +149,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     };
 
     const turnCall = ctx.scope.run(
-      turnEntry,
+      getCompiledDataPlane().openaiResponsesWebSocketTurn,
       {
         'inbound.http.headers': ctx.headers,
         modelId: requestedModelId,

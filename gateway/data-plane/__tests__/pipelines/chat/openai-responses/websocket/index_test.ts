@@ -2,13 +2,13 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineWebSocket } from '../../../../../src/hosts/websocket.ts';
-import { compileOpenAIResponsesWebSocketEntry } from '../../../../../src/pipelines/chat/openai-responses/index.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from '../../../../../src/pipelines/chat/openai-responses/lib/items.ts';
 import { KEEP_ALIVE_EVENT_TYPE } from '../../../../../src/pipelines/chat/openai-responses/websocket/lib/protocol.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../../src/pipelines/common/index.ts';
+import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv, makeTestApiKey } from '../../../common/test-fixtures.ts';
 import {
   makeSimpleResponseEvents,
@@ -75,7 +75,7 @@ const openFakeWebSocket = async (args: {
     c.set('user', env.services.auth.user);
     return await next();
   });
-  app.get('/v1/responses', c => servePipelineWebSocket(c, { entry: compileOpenAIResponsesWebSocketEntry() }));
+  app.get('/v1/responses', c => servePipelineWebSocket(c, { entry: getCompiledDataPlane().openaiResponsesWebSocket }));
 
   const upgradeRes = await app.fetch(new Request('https://gateway.test/v1/responses', {
     method: 'GET',

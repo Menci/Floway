@@ -4,50 +4,15 @@ import { createDataPlaneAuthMiddleware, servePipelineHttp } from './hosts/http.t
 import { servePipelineWebSocket } from './hosts/websocket.ts';
 import { serveGeminiModelInfo } from './models/gemini.ts';
 import { isGeminiClient, serveModels } from './models/http.ts';
-import { openaiAudioTranscriptionsRoute } from './pipelines/audio/openai-audio-transcriptions/index.ts';
-import {
-  anthropicMessagesCountTokensRoute,
-  anthropicMessagesRoute,
-} from './pipelines/chat/anthropic-messages/index.ts';
-import { geminiGenerateContentRoute } from './pipelines/chat/gemini-generate-content/index.ts';
 import { renderGeminiGenerateContentHostError } from './pipelines/chat/gemini-generate-content/lib/errors.ts';
-import { openaiChatCompletionsRoute } from './pipelines/chat/openai-chat-completions/index.ts';
-import {
-  compileHostedToolSubRequests,
-  compileOpenAIResponsesCompactRoute,
-  compileOpenAIResponsesRoute,
-  compileOpenAIResponsesWebSocketEntry,
-} from './pipelines/chat/openai-responses/index.ts';
-import {
-  compileHttpRoute,
-  type CompiledGatewayHttpRoute,
-  type GatewayHttpRoute,
-  type HostErrorRenderer,
-} from './pipelines/common/index.ts';
+import type { CompiledGatewayHttpRoute, HostErrorRenderer } from './pipelines/common/index.ts';
 import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';
-import { openaiCompletionsRoute } from './pipelines/completions/openai-completions/index.ts';
-import {
-  openAiDecisionsRoute,
-  typesafeSystemOneRoute,
-} from './pipelines/decision/index.ts';
-import { openaiEmbeddingsRoute } from './pipelines/embeddings/openai-embeddings/index.ts';
-import {
-  openaiImagesEditsRoute,
-  openaiImagesGenerationsRoute,
-} from './pipelines/image/openai-images/index.ts';
-import {
-  cohereV1RerankRoute,
-  cohereV2RerankRoute,
-  jinaV1RerankRoute,
-  voyageV1RerankRoute,
-} from './pipelines/rerank/index.ts';
-import { alphaSearchRoute } from './pipelines/search/alpha-search/index.ts';
+import { getCompiledDataPlane } from './pipelines/compiled.ts';
 import type { AuthedContext, AuthVars } from '@floway-dev/gateway-runtime';
 import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/protocols/common';
 
 export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
-  const hostedToolSubRequests = compileHostedToolSubRequests();
-  const openaiResponsesWebSocketEntry = compileOpenAIResponsesWebSocketEntry(hostedToolSubRequests);
+  const { httpRoutes, openaiResponsesWebSocket } = getCompiledDataPlane();
 
   const mountRoute = (
     route: PublicDataPlaneRoute,
@@ -60,9 +25,8 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
 
   const mountPipelineHttp = (
     route: PublicDataPlaneRoute,
-    httpRoute: GatewayHttpRoute | CompiledGatewayHttpRoute,
+    compiled: CompiledGatewayHttpRoute,
   ) => {
-    const compiled = 'pipeline' in httpRoute ? compileHttpRoute(httpRoute) : httpRoute;
     const resolveRenderHostError = () => compiled.renderHostError;
     mountRoute(route, resolveRenderHostError, c => servePipelineHttp(c, compiled));
   };
@@ -72,24 +36,18 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   const modelsHostError = (c: AuthedContext): HostErrorRenderer =>
     isGeminiClient(c.req.raw.headers) ? renderGeminiGenerateContentHostError : renderOpenAIHostError;
 
-  const alphaSearchCompiled = compileHttpRoute(alphaSearchRoute);
-  const openaiResponsesCompiled = compileOpenAIResponsesRoute(hostedToolSubRequests);
-  const openaiResponsesCompactCompiled = compileOpenAIResponsesCompactRoute(hostedToolSubRequests);
-  const openaiImagesGenerationsCompiled = compileHttpRoute(openaiImagesGenerationsRoute);
-  const openaiImagesEditsCompiled = compileHttpRoute(openaiImagesEditsRoute);
-
   const openaiResponsesWebSocketHandler = (c: AuthedContext) => servePipelineWebSocket(c, {
-    entry: openaiResponsesWebSocketEntry,
+    entry: openaiResponsesWebSocket,
   });
 
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.alphaSearch, alphaSearchCompiled);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiChatCompletions, openaiChatCompletionsRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiResponses, openaiResponsesCompiled);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesCompact, openaiResponsesCompactCompiled);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.anthropicMessages, anthropicMessagesRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.anthropicMessagesCountTokens, anthropicMessagesCountTokensRoute);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.alphaSearch, httpRoutes.alphaSearch);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiChatCompletions, httpRoutes.openaiChatCompletions);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiResponses, httpRoutes.openaiResponses);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesCompact, httpRoutes.openaiResponsesCompact);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.anthropicMessages, httpRoutes.anthropicMessages);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.anthropicMessagesCountTokens, httpRoutes.anthropicMessagesCountTokens);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesWebSocket, openaiHostError, openaiResponsesWebSocketHandler);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.geminiGenerateContentAction, geminiGenerateContentRoute);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.geminiGenerateContentAction, httpRoutes.geminiGenerateContent);
 
   // Codex model-provider compatibility namespace. Codex appends `models`,
   // `responses`, `responses/compact`, `images/generations`, `images/edits`,
@@ -104,25 +62,25 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
   // https://github.com/openai/codex/blob/1bbdb32789e1f79932df44941236ea3658f6e965/codex-rs/core/src/client.rs#L890-L906
   // https://github.com/openai/codex/blob/1bbdb32789e1f79932df44941236ea3658f6e965/codex-rs/models-manager/src/manager.rs#L394-L415
   // https://github.com/openai/codex/blob/1bbdb32789e1f79932df44941236ea3658f6e965/codex-rs/model-provider/src/auth.rs#L166-L196
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexAlphaSearch, alphaSearchCompiled);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponses, openaiResponsesCompiled);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesCompact, openaiResponsesCompactCompiled);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexAlphaSearch, httpRoutes.alphaSearch);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponses, httpRoutes.openaiResponses);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesCompact, httpRoutes.openaiResponsesCompact);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesWebSocket, openaiHostError, openaiResponsesWebSocketHandler);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesGenerations, openaiImagesGenerationsCompiled);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesEdits, openaiImagesEditsCompiled);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesGenerations, httpRoutes.openaiImagesGenerations);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesEdits, httpRoutes.openaiImagesEdits);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexModels, openaiHostError, serveModels);
 
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, modelsHostError, serveModels);
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, geminiHostError, serveGeminiModelInfo);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, openaiEmbeddingsRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, openaiCompletionsRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, openaiImagesGenerationsCompiled);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesEdits, openaiImagesEditsCompiled);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions, openaiAudioTranscriptionsRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank, cohereV1RerankRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank, cohereV2RerankRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.jinaV1Rerank, jinaV1RerankRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.voyageV1Rerank, voyageV1RerankRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.typesafeSystemOne, typesafeSystemOneRoute);
-  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openAiDecisions, openAiDecisionsRoute);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, httpRoutes.openaiEmbeddings);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, httpRoutes.openaiCompletions);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, httpRoutes.openaiImagesGenerations);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesEdits, httpRoutes.openaiImagesEdits);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions, httpRoutes.openaiAudioTranscriptions);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank, httpRoutes.cohereV1Rerank);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank, httpRoutes.cohereV2Rerank);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.jinaV1Rerank, httpRoutes.jinaV1Rerank);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.voyageV1Rerank, httpRoutes.voyageV1Rerank);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.typesafeSystemOne, httpRoutes.typesafeSystemOne);
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openAiDecisions, httpRoutes.openAiDecisions);
 };

@@ -4,7 +4,7 @@ import type {
   InboundHttpRequest,
   InboundHttpResponse,
 } from '../space.ts';
-import { compile, type CompiledPipeline, type Pipeline } from '@floway-dev/pipeline';
+import type { CompiledPipeline, Pipeline } from '@floway-dev/pipeline';
 
 export interface GatewayHttpRoute {
   readonly pipeline: Pipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
@@ -22,9 +22,4 @@ export const defineHttpRoute = (
 ): GatewayHttpRoute => ({
   pipeline,
   renderHostError,
-});
-
-export const compileHttpRoute = (route: GatewayHttpRoute): CompiledGatewayHttpRoute => ({
-  entry: compile(route.pipeline),
-  renderHostError: route.renderHostError,
 });

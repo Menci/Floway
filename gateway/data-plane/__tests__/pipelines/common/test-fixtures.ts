@@ -4,6 +4,7 @@ import {
   type UpstreamDispatchTestHandler,
   type UpstreamDispatchTestOverrides,
 } from '../../../src/pipelines/common/stages/dispatch-upstream.ts';
+import { resetCompiledDataPlaneForTesting } from '../../../src/pipelines/compiled.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import { installDumpStubs, type DumpStubHandle } from '@floway-dev/gateway-dump/testing';
@@ -103,6 +104,7 @@ export const createTestPipelineEnv = (options: {
   readonly repo?: InMemoryRepo;
 } = {}): TestPipelineEnv => {
   installMockUpstreamRegistrations();
+  resetCompiledDataPlaneForTesting();
   const repo = options.repo ?? new InMemoryRepo();
   const dumpStubs = installDumpStubs(() => {}, () => {});
   const bindings: GatewayRuntimeBindings = {
@@ -140,10 +142,12 @@ export const withUpstreamRegistrations = <T>(
 ): T => {
   const previous = upstreamRegistry.list();
   upstreamRegistry.replaceAllForTesting(registrations);
+  resetCompiledDataPlaneForTesting();
   try {
     return fn();
   } finally {
     upstreamRegistry.replaceAllForTesting(previous);
+    resetCompiledDataPlaneForTesting();
   }
 };
 
