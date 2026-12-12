@@ -9,8 +9,8 @@
 //      user-agent, GitHub 404 (unreleased version), network error
 //
 // The bundled snapshot is a frozen copy of
-//   https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/models-manager/models.json
-// (`rust-v0.174.0`, Apache-2.0). It is the working fallback for cold starts,
+//   https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/models-manager/models.json
+// (`rust-v0.177.3`, Apache-2.0). It is the working fallback for cold starts,
 // clients running unreleased prerelease builds, and operators behind network
 // egress restrictions. Refresh it whenever a newer Codex commit ships material
 // changes that clients need before the next release tag contains them:

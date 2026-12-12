@@ -67,6 +67,28 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
   // https://platform.claude.com/docs/en/models/fable-5-1/overview
   ['claude-fable-5-1', tokenBasePricing({ input_tokens: '10', input_cache_read_tokens: '0.25', input_cache_write_tokens: '12.5', output_tokens: '50' })],
+  // GPT-6.3 Astra reached GitHub Copilot GA on 2026-12-11, billed at provider
+  // list pricing under usage-based billing. Gradual rollout had not reached
+  // the probed enterprise Copilot catalog yet (`gpt-6.3-astra` was absent from
+  // `/models` and answered `model_not_supported` on `/responses`), so this
+  // entry carries OpenAI's published Standard and Fast (`priority`) rates
+  // across both context bands — matching how Copilot bills every GPT-6 model
+  // (e.g. `gpt-6.2-astra` quotes the exact same 800/40/1000/4000 and
+  // 1600/80/2000/6000 credits/1M bands). The Fast pair becomes reachable only
+  // once Copilot publishes a `-fast` raw sibling; OpenAI publishes neither Flex
+  // nor Ultrafast for GPT-6.3 Astra. Audio inputs bill at the Standard input /
+  // cached-input rates within the normal input token counters.
+  // https://github.blog/changelog/2026-12-11-gpt-6-3-astra-in-github-copilot/
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  // https://developers.openai.com/api/docs/pricing
+  // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
+  // https://github.com/anomalyco/models.dev/blob/b73d94632480f2819a9c61cf9e62751a1480e369/providers/openai/models/gpt-6.3-astra.toml
+  ['gpt-6.3-astra', modelPricing(
+    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.4', input_cache_write_tokens: '10', output_tokens: '40' }),
+    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', input_cache_write_tokens: '20', output_tokens: '60' }, { inputTokens: { operator: 'gt', value: 272000 } }),
+    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', input_cache_write_tokens: '20', output_tokens: '80' }, { serviceTier: 'priority' }),
+    tokenPricingEntry({ input_tokens: '32', input_cache_read_tokens: '1.6', input_cache_write_tokens: '40', output_tokens: '120' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
+  )],
   // GPT-6.2 Astra and Sol launched on 2026-11-17, and neither GitHub's
   // changelog nor its pricing reference listed them yet when these entries
   // were written; no Copilot catalog was probed. They therefore carry OpenAI's
