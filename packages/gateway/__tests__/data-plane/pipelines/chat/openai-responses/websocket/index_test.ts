@@ -33,24 +33,19 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 
-const waitFor = async (
-  predicate: () => boolean,
-  label: string | (() => string) = 'WebSocket condition',
-  timeoutMs = 800,
-): Promise<void> => {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) {
-      const msg = typeof label === 'function' ? label() : label;
-      throw new Error(`Timed out waiting for ${msg}`);
-    }
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
-};
+// Capture unmocked timer functions so frame waits keep a real wall-clock
+// timeout even while a test fakes `setTimeout`/`Date` for keepalive checks.
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
 
 interface FakeWsHarness {
   readonly sent: Record<string, unknown>[];
   readonly sendClient: (payload: unknown) => void;
+  readonly waitFor: (
+    predicate: () => boolean,
+    label?: string | (() => string),
+    timeoutMs?: number,
+  ) => Promise<void>;
   readonly close: () => Promise<void>;
   readonly bg: Promise<unknown>[];
 }
@@ -92,11 +87,21 @@ const openFakeWebSocket = async (args: {
   expect(capturedHandlers).not.toBeNull();
 
   const sent: Record<string, unknown>[] = [];
+  const waiters = new Set<{ readonly predicate: () => boolean; readonly resolve: () => void }>();
+  const notifyWaiters = (): void => {
+    for (const waiter of [...waiters]) {
+      if (waiter.predicate()) {
+        waiters.delete(waiter);
+        waiter.resolve();
+      }
+    }
+  };
   const socket: WebSocketSocket = {
     readyState: 1,
     send: data => {
       const text = typeof data === 'string' ? data : new TextDecoder().decode(data);
       sent.push(JSON.parse(text) as Record<string, unknown>);
+      notifyWaiters();
     },
   };
 
@@ -105,6 +110,24 @@ const openFakeWebSocket = async (args: {
     bg,
     sendClient: payload => {
       capturedHandlers!.onMessage({ data: JSON.stringify(payload) }, socket);
+    },
+    waitFor: (predicate, label = 'WebSocket condition', timeoutMs = 2_000) => {
+      if (predicate()) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        const waiter = {
+          predicate,
+          resolve: () => {
+            realClearTimeout(timer);
+            resolve();
+          },
+        };
+        const timer = realSetTimeout(() => {
+          waiters.delete(waiter);
+          const msg = typeof label === 'function' ? label() : label;
+          reject(new Error(`Timed out waiting for ${msg}`));
+        }, timeoutMs);
+        waiters.add(waiter);
+      });
     },
     close: async () => {
       capturedHandlers!.onClose({}, socket);
@@ -151,7 +174,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         input: 'First WS message',
       });
 
-      await waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
       const completed1 = ws.sent.find(m => m.type === 'response.completed') as { response: { id: string } };
       expect(completed1.response.id).toMatch(/^resp_/);
 
@@ -165,7 +188,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         input: 'Second WS message',
       });
 
-      await waitFor(() => ws.sent.filter(m => m.type === 'response.completed').length === 2);
+      await ws.waitFor(() => ws.sent.filter(m => m.type === 'response.completed').length === 2);
       await ws.close();
     });
 
@@ -200,7 +223,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         input: 'Warmup context',
       });
 
-      await waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
       await ws.close();
     });
 
@@ -279,7 +302,11 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         input: 'Long task to interrupt',
       });
 
-      await waitFor(() => ws.sent.some(m => m.type === 'response.output_item.added'));
+      // Affinity egress inserts a synthetic reasoning prefix item before the
+      // partial message, so wait specifically for the message item to open.
+      await ws.waitFor(() => ws.sent.some(m =>
+        m.type === 'response.output_item.added'
+        && (m.item as { type?: string } | undefined)?.type === 'message'));
       const createdFrame = ws.sent.find(m => m.type === 'response.created') as { response: { id: string } };
       const responseId = createdFrame.response.id;
 
@@ -289,16 +316,16 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         response_id: responseId,
         mode: 'discard_partial_items',
       });
-      await waitFor(
+      await ws.waitFor(
         () => ws.sent.some(m => m.type === 'response.interrupt.accepted' && m.response_id === responseId),
         () => `interrupt accepted; sent=${JSON.stringify(ws.sent)}`,
       );
       releasePause?.();
 
-      await waitFor(() => ws.sent.some(m => m.type === 'response.incomplete'));
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.incomplete'));
 
       expect(ws.sent.some(m => m.type === 'response.interrupt.accepted' && m.response_id === responseId)).toBe(true);
-      expect(ws.sent.some(m => m.type === 'response.output_item.interrupted')).toBe(true);
+      expect(ws.sent.map(m => m.type)).toContain('response.output_item.interrupted');
       const incompleteFrame = ws.sent.find(m => m.type === 'response.incomplete') as {
         response: { id: string; incomplete_details: { reason: string } };
       };
@@ -313,7 +340,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         previous_response_id: responseId,
         input: 'Try a shorter approach',
       });
-      await waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'));
       await ws.close();
     });
 
@@ -369,7 +396,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         model: 'gpt-test',
         input: 'Trigger pre-header panic',
       });
-      await waitFor(() => ws.sent.some(m => m.type === 'error'));
+      await ws.waitFor(() => ws.sent.some(m => m.type === 'error'));
       const panicFrame = ws.sent.find(m => m.type === 'error') as { status: number; error: { message: string } };
       expect(panicFrame.status).toBe(500);
       expect(panicFrame.error.message).toContain('pre-header ws panic');
@@ -381,30 +408,31 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         model: 'gpt-test',
         input: 'Trigger pre-header transport exhaustion',
       });
-      await waitFor(() => ws.sent.filter(m => m.type === 'error').length > errorCountBeforeTransport);
+      await ws.waitFor(() => ws.sent.filter(m => m.type === 'error').length > errorCountBeforeTransport);
       const transportFrame = ws.sent.filter(m => m.type === 'error').at(-1) as { status: number; error: { message: string } };
       expect(transportFrame.status).toBe(502);
       expect(transportFrame.error.message).toContain('upstream dial reset');
 
       // Turn 3: slow stream emits floway:keep_alive after first event with monotonic sequence_number.
-      vi.useFakeTimers();
-      ws.sendClient({
-        type: 'response.create',
-        model: 'gpt-test',
-        input: 'Trigger keepalive',
-      });
-      for (let i = 0; i < 20 && !ws.sent.some(m => m.type === 'response.created'); i++) {
-        await vi.advanceTimersByTimeAsync(0);
+      // Fake only the timer/Date primitives keepalive reads so `performance.now()`
+      // stays monotonic for stream metering, and await frames via `ws.waitFor` so
+      // libuv threadpool work (`crypto.subtle.digest` in session item hashing) is
+      // never raced against a fixed microtask spin count.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        ws.sendClient({
+          type: 'response.create',
+          model: 'gpt-test',
+          input: 'Trigger keepalive',
+        });
+        await ws.waitFor(() => ws.sent.some(m => m.type === 'response.created'), 'response.created');
+        await vi.advanceTimersByTimeAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+        await ws.waitFor(() => ws.sent.some(m => m.type === KEEP_ALIVE_EVENT_TYPE), KEEP_ALIVE_EVENT_TYPE);
+        releaseKeepAliveGate();
+        await ws.waitFor(() => ws.sent.some(m => m.type === 'response.completed'), 'response.completed');
+      } finally {
+        vi.useRealTimers();
       }
-      expect(ws.sent.some(m => m.type === 'response.created')).toBe(true);
-      await vi.advanceTimersByTimeAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
-      expect(ws.sent.some(m => m.type === KEEP_ALIVE_EVENT_TYPE)).toBe(true);
-      releaseKeepAliveGate();
-      for (let i = 0; i < 20 && !ws.sent.some(m => m.type === 'response.completed'); i++) {
-        await vi.advanceTimersByTimeAsync(0);
-      }
-      expect(ws.sent.some(m => m.type === 'response.completed')).toBe(true);
-      vi.useRealTimers();
 
       // Revoke API key in per-request bindings.repo before turn 3 -> rejected with 401!
       await env.repo.apiKeys.softDelete(apiKey.id);
@@ -414,7 +442,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
         model: 'gpt-test',
         input: 'Should be rejected after key revocation',
       });
-      await waitFor(() => ws.sent.filter(m => m.type === 'error').length > errorCountBefore);
+      await ws.waitFor(() => ws.sent.filter(m => m.type === 'error').length > errorCountBefore);
       const authErr = ws.sent.filter(m => m.type === 'error').at(-1) as { status: number };
       expect(authErr.status).toBe(401);
 
