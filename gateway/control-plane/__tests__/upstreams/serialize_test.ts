@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { upstreamRecordToJson } from '../../src/upstreams/serialize.ts';
+import { upstreamRecordToJson } from '../test-utils/app.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 

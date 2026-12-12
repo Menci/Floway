@@ -7,9 +7,6 @@
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
-    },
-    "./app-type": {
-      "types": "./src/app-type.ts"
     }
   },
   "scripts": {
@@ -32,14 +29,7 @@
     "@floway-dev/proxy": "workspace:*",
     "@floway-dev/proxy-config": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "@floway-dev/upstream-azure": "workspace:*",
-    "@floway-dev/upstream-chatgpt": "workspace:*",
-    "@floway-dev/upstream-claude-code": "workspace:*",
-    "@floway-dev/upstream-copilot": "workspace:*",
-    "@floway-dev/upstream-custom": "workspace:*",
-    "@floway-dev/upstream-kimi-code": "workspace:*",
-    "@floway-dev/upstream-ollama": "workspace:*",
-    "@floway-dev/upstream-vertex": "workspace:*",
+    "@floway-dev/upstream-control-plane": "workspace:*",
     "@hono/zod-validator": "^0.8.0",
     "hono": "^4.13.20",
     "http-dates": "1.2.0",
@@ -47,6 +37,16 @@
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*",
+    "@floway-dev/upstream-azure-control-plane": "workspace:*",
+    "@floway-dev/upstream-chatgpt-control-plane": "workspace:*",
+    "@floway-dev/upstream-claude-code-control-plane": "workspace:*",
+    "@floway-dev/upstream-copilot": "workspace:*",
+    "@floway-dev/upstream-copilot-control-plane": "workspace:*",
+    "@floway-dev/upstream-custom": "workspace:*",
+    "@floway-dev/upstream-custom-control-plane": "workspace:*",
+    "@floway-dev/upstream-kimi-code-control-plane": "workspace:*",
+    "@floway-dev/upstream-ollama-control-plane": "workspace:*",
+    "@floway-dev/upstream-vertex-control-plane": "workspace:*",
     "@types/culori": "^4.0.1",
     "culori": "^4.0.2"
   }

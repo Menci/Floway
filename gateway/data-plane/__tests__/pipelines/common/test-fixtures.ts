@@ -132,6 +132,7 @@ export const makeTestUpstreamRegistration = (
 ): UpstreamRegistration => ({
   kind,
   defaultFlags: EMPTY_FLAG_DEFAULTS,
+  catalogMode: 'remote',
   pipelines,
   getModels: async () => [],
 });

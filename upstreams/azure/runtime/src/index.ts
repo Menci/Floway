@@ -6,6 +6,7 @@ import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstrea
 export const azureUpstreamRegistration: UpstreamRegistration = {
   kind: 'azure',
   defaultFlags: AZURE_DEFAULT_FLAGS,
+  catalogMode: 'local-manual',
   pipelines: azurePipelines,
   getModels: (record, { manualModels = [] }) => Promise.resolve(projectAzureModels(record, manualModels)),
   projectManualModels: projectAzureModels,

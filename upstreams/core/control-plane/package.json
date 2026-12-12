@@ -1,0 +1,26 @@
+{
+  "name": "@floway-dev/upstream-control-plane",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@floway-dev/gateway-dial": "workspace:*",
+    "@floway-dev/gateway-repo": "workspace:*",
+    "@floway-dev/gateway-runtime": "workspace:*",
+    "@floway-dev/http": "workspace:*",
+    "@floway-dev/platform": "workspace:*",
+    "@floway-dev/protocols": "workspace:*",
+    "@floway-dev/upstream": "workspace:*",
+    "hono": "^4.13.20",
+    "zod": "^4.4.3"
+  }
+}

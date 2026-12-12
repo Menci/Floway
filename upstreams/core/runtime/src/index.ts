@@ -133,8 +133,15 @@ export type {
   UpstreamServices,
 } from './pipeline/space.ts';
 
+export type {
+  CodexModelMetadata,
+  CodexModelServiceTier,
+  CodexModelSettings,
+} from './codex.ts';
+
 export { upstreamRegistry } from './registry.ts';
 export type {
+  UpstreamCatalogMode,
   UpstreamGetModelsOptions,
   UpstreamRegistration,
   UpstreamRegistry,

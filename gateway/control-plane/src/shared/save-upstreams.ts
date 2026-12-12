@@ -1,45 +1,16 @@
 import { HTTPException } from 'hono/http-exception';
 
-import { scheduleUpstreamModelsRefresh, supportsManualModels, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
+import { scheduleUpstreamModelsRefresh, upstreamRequiresNetworkForModels } from '@floway-dev/gateway-catalog';
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '@floway-dev/gateway-repo';
 import { getRepo, isModelsCacheDue, MODEL_CATALOG_REVISION, serializeStoredConfig, serializeStoredState } from '@floway-dev/gateway-repo';
-import type { BackgroundScheduler } from '@floway-dev/platform';
 import { resolveEffectiveFlags, upstreamRegistry, type UpstreamKind, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
-import { assertOllamaUpstreamRecord } from '@floway-dev/upstream-ollama';
+import type { SaveRefreshContext, UpstreamChange } from '@floway-dev/upstream-control-plane';
+
+export type { SaveRefreshContext, UpstreamChange };
 
 const getUpstreamRegistration = (kind: UpstreamKind) => upstreamRegistry.get(kind);
 const flagDefaultsForKind = (kind: UpstreamKind) => upstreamRegistry.get(kind).defaultFlags;
-
-export interface SaveRefreshContext {
-  readonly runtimeLocation: string | null;
-  readonly scheduler: BackgroundScheduler;
-}
-
-export interface UpstreamChange {
-  readonly previous: StoredUpstreamRecord | null;
-  readonly next: UpstreamRecord;
-  readonly manualModels?: readonly UpstreamModelConfig[];
-  readonly refreshContext: SaveRefreshContext;
-}
-
-const sameRemoteConnection = (previous: UpstreamRecord, next: UpstreamRecord): boolean => {
-  if (previous.kind !== next.kind) return false;
-  if (previous.kind === 'custom') {
-    const prevCfg = assertCustomUpstreamRecord(previous).config;
-    const nextCfg = assertCustomUpstreamRecord(next).config;
-    return prevCfg.baseUrl === nextCfg.baseUrl
-      && prevCfg.apiKey === nextCfg.apiKey
-      && serializeStoredConfig(prevCfg.endpoints) === serializeStoredConfig(nextCfg.endpoints)
-      && serializeStoredConfig(prevCfg.modelsFetch) === serializeStoredConfig(nextCfg.modelsFetch);
-  }
-  if (previous.kind === 'ollama') {
-    const prevCfg = assertOllamaUpstreamRecord(previous).config;
-    const nextCfg = assertOllamaUpstreamRecord(next).config;
-    return prevCfg.baseUrl === nextCfg.baseUrl && prevCfg.apiKey === nextCfg.apiKey;
-  }
-  return false;
-};
+const supportsManualModelsForKind = (kind: UpstreamKind) => getUpstreamRegistration(kind).catalogMode !== 'remote';
 
 const projectManualEntries = (
   record: UpstreamRecord,
@@ -93,8 +64,8 @@ const planReplaceModelsWrite = async (
 
   let previousManualModels: readonly UpstreamModelConfig[] = [];
   let manualModelsChanged = false;
-  if (supportsManualModels(next.kind)) {
-    previousManualModels = supportsManualModels(previous.kind)
+  if (supportsManualModelsForKind(next.kind)) {
+    previousManualModels = supportsManualModelsForKind(previous.kind)
       ? await repo.upstreamModels.listManualModels(previous.id)
       : [];
     if (nextManualModels !== undefined) {
@@ -143,12 +114,13 @@ const planReplaceModelsWrite = async (
     };
   }
 
-  // Hybrid upstreams (Custom with modelsFetch enabled, Ollama): when the remote
-  // connection stays unchanged, overlay manual edits onto the kept auto rows
-  // synchronously; removing a manual override marks stale and triggers a
-  // background refresh to restore any shadowed auto model.
-  if (next.kind === 'custom' || next.kind === 'ollama') {
-    if (sameRemoteConnection(previous, next)) {
+  // Hybrid upstreams: when the remote connection stays unchanged, overlay
+  // manual edits onto the kept auto rows synchronously; removing a manual
+  // override marks stale and triggers a background refresh to restore any
+  // shadowed auto model.
+  const nextRegistration = getUpstreamRegistration(next.kind);
+  if (nextRegistration.catalogMode === 'hybrid') {
+    if (previous.kind === next.kind && (nextRegistration.sameRemoteConnection?.(previous, next) ?? false)) {
       const existingAuto = await repo.upstreamModels.listByUpstream(next.id, { source: 'auto' });
       const overriddenIds = new Set(effectiveManual.map(model => model.upstreamModelId));
       const upstreamFlags = resolveEffectiveFlags([flagDefaultsForKind(next.kind), next.flagOverrides]);
@@ -225,7 +197,7 @@ export const saveUpstream = async ({ previous, next, manualModels, refreshContex
   const plan = await planReplaceModelsWrite(previous, next, manualModels);
   const replaceState = serializeStoredState(previous.state) !== serializeStoredState(next.state);
   const effectiveManualWrite = manualModels
-    ?? (supportsManualModels(previous.kind) && !supportsManualModels(next.kind) ? [] : undefined);
+    ?? (supportsManualModelsForKind(previous.kind) && !supportsManualModelsForKind(next.kind) ? [] : undefined);
   const saved = await getRepo().upstreams.replace({
     previous,
     upstream: next,

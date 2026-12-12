@@ -1,5 +1,5 @@
 import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
-import { getChatGPTModels } from './models.ts';
+import { chatgptCodexModelMetadata, getChatGPTModels } from './models.ts';
 import { chatgptPipelines } from './pipelines/index.ts';
 import { runChatGPTScheduledTask } from './usage-probe.ts';
 import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstream';
@@ -7,9 +7,11 @@ import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstrea
 export const chatgptUpstreamRegistration: UpstreamRegistration = {
   kind: 'chatgpt',
   defaultFlags: CHATGPT_DEFAULT_FLAGS,
+  catalogMode: 'remote',
   pipelines: chatgptPipelines,
   getModels: getChatGPTModels,
   runScheduledTask: runChatGPTScheduledTask,
+  codexModelMetadata: chatgptCodexModelMetadata,
 };
 
 upstreamRegistry.register(chatgptUpstreamRegistration);

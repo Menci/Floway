@@ -30,12 +30,10 @@ export type ModelsRefreshResult =
   | { readonly kind: 'backoff' | 'not-due' | 'superseded' };
 
 export const upstreamRequiresNetworkForModels = (record: Pick<UpstreamRecord, 'kind' | 'config'>): boolean => {
-  if (hasLocalManualCatalog(record.kind)) return false;
-  if (record.kind === 'custom') {
-    const cfg = record.config as { modelsFetch?: { enabled?: boolean } } | null | undefined;
-    return cfg?.modelsFetch?.enabled !== false;
-  }
-  return true;
+  const registration = getUpstreamRegistration(record.kind);
+  return registration.requiresNetworkForModels
+    ? registration.requiresNetworkForModels(record)
+    : registration.catalogMode !== 'local-manual';
 };
 
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
@@ -146,8 +144,9 @@ const tagModelEntries = (
   manualModels: readonly UpstreamModelConfig[],
   models: readonly UpstreamModel[],
 ): UpstreamModelEntry[] => {
-  if (hasLocalManualCatalog(kind)) return models.map(model => ({ source: 'manual', model }));
-  if (kind !== 'custom' && kind !== 'ollama') return models.map(model => ({ source: 'auto', model }));
+  const { catalogMode } = getUpstreamRegistration(kind);
+  if (catalogMode === 'local-manual') return models.map(model => ({ source: 'manual', model }));
+  if (catalogMode === 'remote') return models.map(model => ({ source: 'auto', model }));
   const manualUpstreamIds = new Set(manualModels.map(model => model.upstreamModelId));
   return models.map(model => ({
     source: manualUpstreamIds.has(model.upstreamModelId) ? 'manual' : 'auto',

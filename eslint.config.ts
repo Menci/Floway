@@ -47,9 +47,9 @@ const WEB_REACT_I18NEXT_RESTRICTION = {
   message: 'Reach react-i18next through @floway-dev/web-i18n or the owning package\'s typed translation boundary so locale keys and interpolation values remain type-checked.',
 };
 
-const WEB_CONTROL_PLANE_PATTERN = {
-  regex: '^@floway-dev/gateway-control-plane(?:$|/(?!app-type$))',
-  message: 'Web packages may only import types from @floway-dev/gateway-control-plane/app-type.',
+const WEB_GATEWAY_PATTERN = {
+  regex: '^@floway-dev/gateway(?:$|-(?!contracts$)|/(?!app-type$))',
+  message: 'Web packages may only import runtime code from @floway-dev/gateway-contracts and types from @floway-dev/gateway/app-type.',
 };
 
 const WEB_RESTRICTED_IMPORT_PATTERNS = [
@@ -58,7 +58,7 @@ const WEB_RESTRICTED_IMPORT_PATTERNS = [
     group: ['@floway-dev/*/browser'],
     message: 'The /browser subpath pattern has been replaced by dedicated shared workspace packages.',
   },
-  WEB_CONTROL_PLANE_PATTERN,
+  WEB_GATEWAY_PATTERN,
 ];
 
 const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
@@ -67,7 +67,7 @@ const WEB_TEST_RESTRICTED_IMPORT_PATTERNS = [
     group: ['@floway-dev/*/browser'],
     message: 'The /browser subpath pattern has been replaced by dedicated shared workspace packages.',
   },
-  WEB_CONTROL_PLANE_PATTERN,
+  WEB_GATEWAY_PATTERN,
 ];
 
 const projectList = discoverWorkspaceTsconfigs();
@@ -287,16 +287,33 @@ const config: Linter.Config[] = [
   },
   {
     files: [
-      'gateway/data-plane/src/pipelines/**/*.ts',
-      'gateway/data-plane/src/routes.ts',
+      'gateway/data-plane/src/**/*.ts',
+      'gateway/catalog/src/**/*.ts',
+      'gateway/scheduled/src/**/*.ts',
     ],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
           {
-            group: ['@floway-dev/upstream-*'],
-            message: 'Gateway data-plane pipelines, routes, and GatewayServices must have no static dependency on @floway-dev/upstream-*; read registered upstreams from upstreamRegistry in @floway-dev/upstream.',
+            regex: '^@floway-dev/upstream-(?!shared$)',
+            message: 'Gateway data-plane, catalog, and scheduled packages must have no static dependency on concrete upstream packages; read registered upstreams through upstreamRegistry in @floway-dev/upstream.',
+          },
+        ],
+      }],
+    },
+  },
+  {
+    files: [
+      'gateway/control-plane/src/**/*.ts',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            regex: '^@floway-dev/upstream-(?!control-plane$|shared$)',
+            message: 'Gateway control-plane must have no static dependency on concrete upstream packages; delegate vendor behavior through UpstreamControlPlanePlugin in @floway-dev/upstream-control-plane.',
           },
         ],
       }],
@@ -342,11 +359,11 @@ const config: Linter.Config[] = [
       // Inline type specifiers leave the declaration's importKind as value;
       // require declaration-level type imports for types-only boundaries.
       'no-restricted-syntax': ['error', {
-        selector: 'ImportDeclaration[importKind!="type"][source.value="@floway-dev/gateway-control-plane/app-type"]',
-        message: 'Web packages must use import type for @floway-dev/gateway-control-plane/app-type.',
+        selector: 'ImportDeclaration[importKind!="type"][source.value="@floway-dev/gateway/app-type"]',
+        message: 'Web packages must use import type for @floway-dev/gateway/app-type.',
       }, {
-        selector: 'ExportNamedDeclaration[exportKind!="type"][source.value="@floway-dev/gateway-control-plane/app-type"]',
-        message: 'Web packages must use export type for @floway-dev/gateway-control-plane/app-type.',
+        selector: 'ExportNamedDeclaration[exportKind!="type"][source.value="@floway-dev/gateway/app-type"]',
+        message: 'Web packages must use export type for @floway-dev/gateway/app-type.',
       }, {
         selector: 'ImportDeclaration[importKind!="type"][source.value="@fluentui/react-components"]',
         message: 'Import Fluent values through @floway-dev/web-winui (`fluentComponents`) so WinUI appearance, motion, and decorators reach every instance. Use `import type` when only types are needed.',

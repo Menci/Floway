@@ -6,6 +6,7 @@ import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstrea
 export const vertexUpstreamRegistration: UpstreamRegistration = {
   kind: 'vertex',
   defaultFlags: VERTEX_DEFAULT_FLAGS,
+  catalogMode: 'local-manual',
   pipelines: vertexPipelines,
   getModels: (record, { manualModels = [] }) => Promise.resolve(projectVertexModels(record, manualModels)),
   projectManualModels: projectVertexModels,

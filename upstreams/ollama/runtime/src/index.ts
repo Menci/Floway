@@ -1,3 +1,4 @@
+import { assertOllamaUpstreamRecord } from './config.ts';
 import { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
 import { getOllamaModels, projectOllamaManualModels } from './models.ts';
 import { ollamaPipelines } from './pipelines/index.ts';
@@ -7,6 +8,12 @@ import { upstreamRegistry, type UpstreamRegistration } from '@floway-dev/upstrea
 export const ollamaUpstreamRegistration: UpstreamRegistration = {
   kind: 'ollama',
   defaultFlags: OLLAMA_DEFAULT_FLAGS,
+  catalogMode: 'hybrid',
+  sameRemoteConnection: (previous, next) => {
+    const prevCfg = assertOllamaUpstreamRecord(previous).config;
+    const nextCfg = assertOllamaUpstreamRecord(next).config;
+    return prevCfg.baseUrl === nextCfg.baseUrl && prevCfg.apiKey === nextCfg.apiKey;
+  },
   pipelines: ollamaPipelines,
   getModels: getOllamaModels,
   projectManualModels: projectOllamaManualModels,

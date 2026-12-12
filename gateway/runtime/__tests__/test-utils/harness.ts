@@ -377,8 +377,9 @@ export const createAppTestHarness = <App extends RequestableApp>(config: {
 
     const adminKey = 'adminKey' in options ? options.adminKey : 'admin-test-key';
     initEnv(name => {
-      if (name !== 'ADMIN_KEY') return '';
-      return adminKey ?? undefined;
+      if (name === 'ADMIN_KEY') return adminKey ?? undefined;
+      if (name === 'NODE_ENV') return process.env.NODE_ENV;
+      return '';
     });
 
     onReset?.();

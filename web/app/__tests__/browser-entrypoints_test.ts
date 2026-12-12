@@ -73,14 +73,14 @@ test('browser-shared workspace packages exclude backend modules even without tre
   expect(modules.size).toBeGreaterThan(browserPackages.length);
   expect([...modules].filter(id =>
     /\/core\/(http|pipeline|platform|proxy|agent-setup|translate|test-utils)\//.test(id)
-    || /\/upstreams\/[^/]+\/runtime\//.test(id)
+    || /\/upstreams\/[^/]+\/(runtime|control-plane)\//.test(id)
     || /\/gateway\/(repo|runtime|dial|catalog|web-search|data-plane|control-plane|scheduled|app|dump)\//.test(id)
     || /\/platforms\/(node|cloudflare)\//.test(id))).toEqual([]);
 });
 
 test.each([
   ['node-builtin', 'export { readFileSync } from "node:fs";', /node:fs/],
-  ['control-plane-types-only', 'export * from "@floway-dev/gateway-control-plane/app-type";', /"\.\/app-type" is not exported under the conditions/],
+  ['gateway-types-only', 'export * from "@floway-dev/gateway/app-type";', /"\.\/app-type" is not exported under the conditions/],
 ] as const)('browser build rejects %s', async (name, source, expected) => {
   const id = `\0${name}`;
   await expect(build({

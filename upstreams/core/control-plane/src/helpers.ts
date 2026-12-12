@@ -1,7 +1,25 @@
 import { createDetachedFetcher, createPerRequestFetcher } from '@floway-dev/gateway-dial';
 import { getRepo } from '@floway-dev/gateway-repo';
 import type { Fetcher } from '@floway-dev/http';
-import type { ProxyFallbackEntry } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export const hasSecret = (value: string | undefined | null): boolean =>
+  typeof value === 'string' && value.length > 0;
+
+export const cloneValue = <T>(value: T): T => structuredClone(value);
+
+export const statelessUpstream = (upstream: UpstreamRecord): null => {
+  if (upstream.state !== null) {
+    throw new Error(`Upstream ${upstream.id} (${upstream.kind}) must not carry runtime state`);
+  }
+  return null;
+};
+
+export const upstreamErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 // Fetcher resolution for control-plane operations that fire from the
 // dashboard edit form, where the in-progress proxy_fallback_list must take

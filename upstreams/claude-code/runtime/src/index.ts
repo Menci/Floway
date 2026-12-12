@@ -27,6 +27,7 @@ const runClaudeCodeScheduledTask = async (record: UpstreamRecord, options: Upstr
 export const claudeCodeUpstreamRegistration: UpstreamRegistration = {
   kind: 'claude-code',
   defaultFlags: CLAUDE_CODE_DEFAULT_FLAGS,
+  catalogMode: 'remote',
   pipelines: claudeCodePipelines,
   getModels: getClaudeCodeModels,
   runScheduledTask: runClaudeCodeScheduledTask,
