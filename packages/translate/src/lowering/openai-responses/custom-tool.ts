@@ -6,6 +6,10 @@ import {
   wrapCustomToolInput,
   type CustomToolFormatSpec,
 } from '../custom-tool.ts';
+import type {
+  LoweringStreamRestorer,
+  LowerRequestResult,
+} from '../types.ts';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesInputItem,
@@ -46,25 +50,20 @@ interface LoweredCustomTool {
   originalTool?: OpenAIResponsesCustomTool;
 }
 
-export interface OpenAIResponsesCustomToolLoweringPlan {
+interface OpenAIResponsesCustomToolLoweringPlan {
   readonly loweredByOriginal: Map<string, LoweredCustomTool>;
   readonly originalByWire: Map<string, LoweredCustomTool>;
   readonly flatFunctionNames: Set<string>;
   readonly undeclaredChoiceNames: Set<string>;
 }
 
-export type LowerOpenAIResponsesCustomToolsResult =
-  | { readonly kind: 'unchanged' }
-  | {
-    readonly kind: 'rewritten';
-    readonly payload: CanonicalOpenAIResponsesPayload;
-    readonly plan: OpenAIResponsesCustomToolLoweringPlan;
+export type LowerOpenAIResponsesCustomToolsResult = LowerRequestResult<
+  CanonicalOpenAIResponsesPayload,
+  {
+    readonly createStreamRestorer: () => LoweringStreamRestorer<OpenAIResponsesStreamEventEx>;
+    readonly restoreCompaction: (result: OpenAIResponsesCompactionResultEx) => OpenAIResponsesCompactionResultEx;
   }
-  | {
-    readonly kind: 'error';
-    readonly message: string;
-    readonly param: string;
-  };
+>;
 
 const toolListsOf = (
   payload: CanonicalOpenAIResponsesPayload,
@@ -448,7 +447,9 @@ interface TrackedCustomCall {
   unwrappedInput?: string;
 }
 
-export const createOpenAIResponsesCustomToolStreamRestorer = (plan: OpenAIResponsesCustomToolLoweringPlan) => {
+const createOpenAIResponsesCustomToolStreamRestorer = (
+  plan: OpenAIResponsesCustomToolLoweringPlan,
+): LoweringStreamRestorer<OpenAIResponsesStreamEventEx> => {
   const trackedByIndex = new Map<number, TrackedCustomCall>();
   const trackedByUpstreamId = new Map<string, TrackedCustomCall>();
   const clientIdByUpstreamId = new Map<string, string>();
@@ -534,7 +535,7 @@ export const createOpenAIResponsesCustomToolStreamRestorer = (plan: OpenAIRespon
     } as OpenAIResponsesResultEx;
   };
 
-  return (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx[] => {
+  const push = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx[] => {
     if (typeof event.sequence_number === 'number') hasSequenceNumbers = true;
 
     if (event.type === 'response.output_item.added') {
@@ -655,7 +656,16 @@ export const createOpenAIResponsesCustomToolStreamRestorer = (plan: OpenAIRespon
 
     return [stampSequence(event)];
   };
+
+  return { push, flush: () => [] };
 };
+
+const bindResponsesCustomToolRestorers = (plan: OpenAIResponsesCustomToolLoweringPlan) => ({
+  createStreamRestorer: (): LoweringStreamRestorer<OpenAIResponsesStreamEventEx> =>
+    createOpenAIResponsesCustomToolStreamRestorer(plan),
+  restoreCompaction: (result: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx =>
+    restoreOpenAIResponsesCustomToolCompactionOutput(result, plan),
+});
 
 export const lowerOpenAIResponsesCustomTools = (
   payload: CanonicalOpenAIResponsesPayload,
@@ -673,7 +683,11 @@ export const lowerOpenAIResponsesCustomTools = (
       ...(toolChoice === undefined ? {} : { tool_choice: lowerToolChoice(toolChoice, plan, declaredFunctionSelectors) }),
       input: payload.input.map((item, index) => lowerInputItem(item, index, plan)),
     };
-    return { kind: 'rewritten', payload: rewrittenPayload, plan };
+    return {
+      kind: 'rewritten',
+      payload: rewrittenPayload,
+      ...bindResponsesCustomToolRestorers(plan),
+    };
   } catch (error) {
     if (error instanceof CustomToolLoweringError) {
       return { kind: 'error', message: error.message, param: error.param };
@@ -682,7 +696,7 @@ export const lowerOpenAIResponsesCustomTools = (
   }
 };
 
-export const restoreOpenAIResponsesCustomToolCompactionOutput = (
+const restoreOpenAIResponsesCustomToolCompactionOutput = (
   result: OpenAIResponsesCompactionResultEx,
   plan: OpenAIResponsesCustomToolLoweringPlan,
 ): OpenAIResponsesCompactionResultEx => {

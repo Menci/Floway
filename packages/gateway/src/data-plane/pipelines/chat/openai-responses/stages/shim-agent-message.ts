@@ -26,7 +26,7 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
     if (!hasFlag(req.model, 'openai-responses-agent-message-shim')) {
       return await scope.next(req);
     }
-    const lowered = lowerOpenAIResponsesAgentMessages(req.payload.input);
+    const lowered = lowerOpenAIResponsesAgentMessages(req.payload);
     if (lowered.kind === 'error') {
       return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
     }
@@ -35,7 +35,7 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
     }
     return await scope.next({
       ...req,
-      payload: { ...req.payload, input: lowered.input },
+      payload: lowered.payload,
     });
   },
 });

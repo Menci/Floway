@@ -1,6 +1,8 @@
+import type { LowerRequestResult } from '../types.ts';
 import {
   isCodexAudioReference,
   type CanonicalOpenAIResponsesInputItem,
+  type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesInputAgentMessageItem,
   type OpenAIResponsesInputContent,
   type OpenAIResponsesInputImage,
@@ -164,19 +166,14 @@ export const lowerOpenAIResponsesAgentMessageContent = (
   return { ok: true, content };
 };
 
-export type LowerOpenAIResponsesInputResult =
-  | { readonly kind: 'unchanged' }
-  | { readonly kind: 'rewritten'; readonly input: CanonicalOpenAIResponsesInputItem[] }
-  | { readonly kind: 'error'; readonly message: string; readonly param: string };
-
 export const lowerOpenAIResponsesAgentMessages = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
-): LowerOpenAIResponsesInputResult => {
-  if (!input.some(item => item.type === 'agent_message')) {
+  payload: CanonicalOpenAIResponsesPayload,
+): LowerRequestResult<CanonicalOpenAIResponsesPayload> => {
+  if (!payload.input.some(item => item.type === 'agent_message')) {
     return { kind: 'unchanged' };
   }
   const loweredInput: CanonicalOpenAIResponsesInputItem[] = [];
-  for (const item of input) {
+  for (const item of payload.input) {
     if (item.type !== 'agent_message') {
       loweredInput.push(item);
       continue;
@@ -185,5 +182,5 @@ export const lowerOpenAIResponsesAgentMessages = (
     if (!lowered.ok) return { kind: 'error', message: lowered.message, param: lowered.param };
     loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
   }
-  return { kind: 'rewritten', input: loweredInput };
+  return { kind: 'rewritten', payload: { ...payload, input: loweredInput } };
 };

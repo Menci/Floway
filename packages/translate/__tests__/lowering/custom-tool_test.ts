@@ -7,11 +7,8 @@ import {
   wrapCustomToolInput,
 } from '../../src/lowering/custom-tool.ts';
 import {
-  createOpenAIChatCompletionsCustomToolStreamRestorer,
-  createOpenAIResponsesCustomToolStreamRestorer,
   lowerOpenAIChatCompletionsCustomTools,
   lowerOpenAIResponsesCustomTools,
-  restoreOpenAIResponsesCustomToolCompactionOutput,
 } from '../../src/lowering/index.ts';
 import type {
   OpenAIChatCompletionsPayloadEx,
@@ -98,8 +95,8 @@ test('OpenAI Responses custom-tool lowering and restoration handles collisions, 
     { type: 'function_call_output', call_id: 'call_1', output: 'ok' },
   ]);
 
-  const restoreEvent = createOpenAIResponsesCustomToolStreamRestorer(lowered.plan);
-  const restored = restoreEvent({
+  const restorer = lowered.createStreamRestorer();
+  const restored = restorer.push({
     type: 'response.output_item.done',
     output_index: 0,
     item: { type: 'function_call', id: 'fc_2', call_id: 'call_2', name: 'edit_2', arguments: '{"input":"hello"}', status: 'completed' },
@@ -116,6 +113,7 @@ test('OpenAI Responses custom-tool lowering and restoration handles collisions, 
       status: 'completed',
     },
   }]);
+  assertEquals(restorer.flush(), []);
 
   const compactionInput: OpenAIResponsesCompactionResultEx = {
     id: 'cmp_1',
@@ -126,7 +124,7 @@ test('OpenAI Responses custom-tool lowering and restoration handles collisions, 
     ],
     usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
   };
-  const compacted = restoreOpenAIResponsesCustomToolCompactionOutput(compactionInput, lowered.plan);
+  const compacted = lowered.restoreCompaction(compactionInput);
   assertEquals(compacted.output, [
     { type: 'custom_tool_call', id: 'ctc_2', call_id: 'call_2', name: 'edit', input: 'hello' },
   ]);
@@ -254,7 +252,7 @@ test('OpenAI Chat Completions stream restorer handles multi-chunk, late-name, pa
   });
   assert(lowered.kind === 'rewritten');
 
-  const restorer = createOpenAIChatCompletionsCustomToolStreamRestorer(lowered.plan);
+  const restorer = lowered.createStreamRestorer();
   assertEquals(toolCallDeltasOf(restorer.push(chatChunk([
     { index: 0, id: 'call_0', type: 'function', function: { name: 'patch', arguments: '{"input":' } },
   ]))), [{
@@ -294,7 +292,7 @@ test('OpenAI Chat Completions stream restorer handles multi-chunk, late-name, pa
   ]);
   assertEquals(restorer.flush(), []);
 
-  const eofRestorer = createOpenAIChatCompletionsCustomToolStreamRestorer(lowered.plan);
+  const eofRestorer = lowered.createStreamRestorer();
   eofRestorer.push(chatChunk([
     { index: 0, id: 'call_eof', type: 'function', function: { name: 'patch', arguments: '{broken' } },
   ]));
@@ -312,7 +310,7 @@ test('OpenAI Chat Completions stream restorer drains unresolved before native cu
   });
   assert(lowered.kind === 'rewritten');
 
-  const nativeRestorer = createOpenAIChatCompletionsCustomToolStreamRestorer(lowered.plan);
+  const nativeRestorer = lowered.createStreamRestorer();
   assertEquals(nativeRestorer.push(chatChunk([{ index: 0, id: 'call_native' }])), []);
   assertEquals(toolCallDeltasOf(nativeRestorer.push(chatChunk([
     { index: 0, type: 'custom', custom: { name: 'external', input: 'raw' } },
@@ -325,7 +323,7 @@ test('OpenAI Chat Completions stream restorer drains unresolved before native cu
   }]);
   assertEquals(nativeRestorer.flush(), []);
 
-  const terminalRestorer = createOpenAIChatCompletionsCustomToolStreamRestorer(lowered.plan);
+  const terminalRestorer = lowered.createStreamRestorer();
   terminalRestorer.push(chatChunk([
     { index: 0, id: 'call_meta', type: 'function', function: { name: 'patch', arguments: '{"input":"he' } },
   ]));
@@ -356,7 +354,7 @@ test('OpenAI Chat Completions stream restorer drains unresolved before native cu
   });
 
   const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const errorRestorer = createOpenAIChatCompletionsCustomToolStreamRestorer(lowered.plan);
+  const errorRestorer = lowered.createStreamRestorer();
   errorRestorer.push(chatChunk([
     { index: 0, id: 'call_err', type: 'function', function: { name: 'patch', arguments: '{"input":"trun' } },
   ]));

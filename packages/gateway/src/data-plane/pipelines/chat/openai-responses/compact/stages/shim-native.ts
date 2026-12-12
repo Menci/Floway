@@ -16,7 +16,6 @@ import {
   lowerOpenAIResponsesAgentMessages,
   lowerOpenAIResponsesCustomTools,
   lowerOpenAIResponsesStandaloneToolOutputs,
-  restoreOpenAIResponsesCustomToolCompactionOutput,
 } from '@floway-dev/translate/lowering';
 import {
   hasFlag,
@@ -40,26 +39,25 @@ export const shimOpenAIResponsesCompactInputStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponsesCompact'>>(),
   },
   execute: async (req, scope) => {
-    let input = req.payload.input;
+    let payload = req.payload;
 
     if (hasFlag(req.model, 'openai-responses-agent-message-shim')) {
-      const lowered = lowerOpenAIResponsesAgentMessages(input);
+      const lowered = lowerOpenAIResponsesAgentMessages(payload);
       if (lowered.kind === 'error') {
         return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
       }
-      if (lowered.kind === 'rewritten') input = lowered.input;
+      if (lowered.kind === 'rewritten') payload = lowered.payload;
     }
 
     if (hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
-      const lowered = lowerOpenAIResponsesStandaloneToolOutputs(input);
+      const lowered = lowerOpenAIResponsesStandaloneToolOutputs(payload);
       if (lowered.kind === 'error') {
         return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
       }
-      if (lowered.kind === 'rewritten') input = lowered.input;
+      if (lowered.kind === 'rewritten') payload = lowered.payload;
     }
 
-    const nextPayload = input === req.payload.input ? req.payload : { ...req.payload, input };
-    const expanded = expandShimCompactionItems(nextPayload);
+    const expanded = expandShimCompactionItems(payload);
     return await scope.next(
       expanded === req.payload
         ? req
@@ -145,7 +143,7 @@ export const shimOpenAIResponsesCompactCustomToolStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const restored = restoreOpenAIResponsesCustomToolCompactionOutput(body, customTool.plan);
+    const restored = customTool.restoreCompaction(body);
     return restored === body
       ? res
       : { ...res, response: operationOk(head, restored) };

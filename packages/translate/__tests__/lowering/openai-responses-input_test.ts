@@ -66,9 +66,9 @@ test('lowerOpenAIResponsesAgentMessages rewrites only agent_message items', () =
       content: [{ type: 'input_text', text: 'ping' }],
     },
   ];
-  const result = lowerOpenAIResponsesAgentMessages(input);
+  const result = lowerOpenAIResponsesAgentMessages({ input });
   assert(result.kind === 'rewritten');
-  assertEquals(result.input, [
+  assertEquals(result.payload.input, [
     { type: 'message', role: 'user', content: 'hi' },
     {
       type: 'message',
@@ -128,9 +128,9 @@ test('lowerOpenAIResponsesStandaloneToolOutputs leaves paired function_call_outp
     { type: 'function_call_output', call_id: 'call_1', output: 'paired' },
     { type: 'function_call_output', name: 'note', output: 'standalone' },
   ];
-  const result = lowerOpenAIResponsesStandaloneToolOutputs(input);
+  const result = lowerOpenAIResponsesStandaloneToolOutputs({ input });
   assert(result.kind === 'rewritten');
-  assertEquals(result.input, [
+  assertEquals(result.payload.input, [
     { type: 'function_call_output', call_id: 'call_1', output: 'paired' },
     { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<external_note>standalone</external_note>' }] },
   ]);

@@ -1,23 +1,11 @@
+import { restoreLoweredStream } from '../../common/index.ts';
 import { openaiChatCompletionsInputError } from '../lib/encode-http.ts';
-import {
-  createStream,
-  defineStep,
-  ok,
-  required,
-  type Result,
-} from '@floway-dev/pipeline';
-import type {
-  OpenAIChatCompletionsPayloadEx,
-  OpenAIChatCompletionsStreamEventEx,
-} from '@floway-dev/protocols/openai-chat-completions';
-import {
-  createOpenAIChatCompletionsCustomToolStreamRestorer,
-  lowerOpenAIChatCompletionsCustomTools,
-} from '@floway-dev/translate/lowering';
+import { defineStep, required } from '@floway-dev/pipeline';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import { lowerOpenAIChatCompletionsCustomTools } from '@floway-dev/translate/lowering';
 import {
   hasFlag,
   operationOk,
-  type OperationStreamError,
   type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
@@ -47,10 +35,7 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return {
-        response: openaiChatCompletionsInputError({
-          message: rewritten.message,
-          param: rewritten.param,
-        }),
+        response: openaiChatCompletionsInputError({ message: rewritten.message, param: rewritten.param }),
       };
     }
 
@@ -61,31 +46,9 @@ export const shimOpenAIChatCompletionsCustomToolStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body: stream } = res.response.value;
-    const restorer = createOpenAIChatCompletionsCustomToolStreamRestorer(rewritten.plan);
-    const wrappedStream = createStream(scope, producer =>
-      (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
-        const reader = producer.open(stream);
-        try {
-          for await (const item of reader) {
-            if (!item.ok) {
-              yield item;
-              return;
-            }
-            for (const event of restorer.push(item.value)) {
-              yield event === item.value ? item : ok(event);
-            }
-          }
-          for (const event of restorer.flush()) {
-            yield ok(event);
-          }
-        } finally {
-          reader.discard();
-        }
-      })(), { moveResources: [stream] });
-
     return {
       ...res,
-      response: operationOk(head, wrappedStream),
+      response: operationOk(head, restoreLoweredStream(scope, stream, rewritten.createStreamRestorer())),
     };
   },
 });

@@ -26,7 +26,7 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
     if (!hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
       return await scope.next(req);
     }
-    const lowered = lowerOpenAIResponsesStandaloneToolOutputs(req.payload.input);
+    const lowered = lowerOpenAIResponsesStandaloneToolOutputs(req.payload);
     if (lowered.kind === 'error') {
       return { response: openaiResponsesInputError({ message: lowered.message, param: lowered.param }) };
     }
@@ -35,7 +35,7 @@ export const shimOpenAIResponsesStandaloneToolOutputStage = defineStep({
     }
     return await scope.next({
       ...req,
-      payload: { ...req.payload, input: lowered.input },
+      payload: lowered.payload,
     });
   },
 });

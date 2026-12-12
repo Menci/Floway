@@ -6,6 +6,10 @@ import {
   wrapCustomToolInput,
   type CustomToolFormatSpec,
 } from '../custom-tool.ts';
+import type {
+  LoweringStreamRestorer,
+  LowerRequestResult,
+} from '../types.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   isOpenAIChatCompletionsErrorEvent,
@@ -31,22 +35,16 @@ import {
 
 const KNOWN_TOOL_CALL_DELTA_KEYS = new Set(['index', 'id', 'type', 'function', 'custom']);
 
-export interface OpenAIChatCompletionsCustomToolLoweringPlan {
+interface OpenAIChatCompletionsCustomToolLoweringPlan {
   readonly originalByWire: ReadonlyMap<string, string>;
 }
 
-export type LowerOpenAIChatCompletionsCustomToolsResult =
-  | { readonly kind: 'unchanged' }
-  | {
-    readonly kind: 'rewritten';
-    readonly payload: OpenAIChatCompletionsPayloadEx;
-    readonly plan: OpenAIChatCompletionsCustomToolLoweringPlan;
+export type LowerOpenAIChatCompletionsCustomToolsResult = LowerRequestResult<
+  OpenAIChatCompletionsPayloadEx,
+  {
+    readonly createStreamRestorer: () => LoweringStreamRestorer<OpenAIChatCompletionsStreamEventEx>;
   }
-  | {
-    readonly kind: 'error';
-    readonly message: string;
-    readonly param: string;
-  };
+>;
 
 const hasCustomToolChoice = (choice: OpenAIChatCompletionsToolChoice | undefined): boolean => {
   if (!isJsonObject(choice)) return false;
@@ -202,6 +200,11 @@ const lowerMessage = (
   return { ...message, tool_calls: toolCalls };
 };
 
+const bindChatCustomToolRestorer = (plan: OpenAIChatCompletionsCustomToolLoweringPlan) => ({
+  createStreamRestorer: (): LoweringStreamRestorer<OpenAIChatCompletionsStreamEventEx> =>
+    createOpenAIChatCompletionsCustomToolStreamRestorer(plan),
+});
+
 export const lowerOpenAIChatCompletionsCustomTools = (
   payload: OpenAIChatCompletionsPayloadEx,
 ): LowerOpenAIChatCompletionsCustomToolsResult => {
@@ -217,7 +220,11 @@ export const lowerOpenAIChatCompletionsCustomTools = (
       ...(payload.tool_choice === undefined ? {} : { tool_choice: lowerToolChoice(payload.tool_choice, wireByOriginal, declaredFunctionNames) }),
       messages: payload.messages.map(message => lowerMessage(message, wireByOriginal)),
     };
-    return { kind: 'rewritten', payload: rewrittenPayload, plan };
+    return {
+      kind: 'rewritten',
+      payload: rewrittenPayload,
+      ...bindChatCustomToolRestorer(plan),
+    };
   } catch (error) {
     if (error instanceof CustomToolLoweringError) {
       return { kind: 'error', message: error.message, param: error.param };
@@ -272,14 +279,9 @@ const drainUnflushedCustomDeltas = (state: ChoiceRestoreState): OpenAIChatComple
   return out;
 };
 
-export interface OpenAIChatCompletionsCustomToolStreamRestorer {
-  readonly push: (event: OpenAIChatCompletionsStreamEventEx) => OpenAIChatCompletionsStreamEventEx[];
-  readonly flush: () => OpenAIChatCompletionsStreamEventEx[];
-}
-
-export const createOpenAIChatCompletionsCustomToolStreamRestorer = (
+const createOpenAIChatCompletionsCustomToolStreamRestorer = (
   plan: OpenAIChatCompletionsCustomToolLoweringPlan,
-): OpenAIChatCompletionsCustomToolStreamRestorer => {
+): LoweringStreamRestorer<OpenAIChatCompletionsStreamEventEx> => {
   const choiceStates = new Map<number, ChoiceRestoreState>();
 
   const stateForChoice = (index: number, envelope: StreamEnvelope): ChoiceRestoreState => {

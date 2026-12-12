@@ -1,9 +1,8 @@
-import type {
-  LowerOpenAIResponsesInputResult,
-  OpenAIResponsesLoweredContentResult,
-} from './agent-message.ts';
+import type { OpenAIResponsesLoweredContentResult } from './agent-message.ts';
+import type { LowerRequestResult } from '../types.ts';
 import type {
   CanonicalOpenAIResponsesInputItem,
+  CanonicalOpenAIResponsesPayload,
   OpenAIResponsesFunctionCallOutputItem,
   OpenAIResponsesInputContent,
 } from '@floway-dev/protocols/openai-responses';
@@ -45,13 +44,13 @@ export const lowerOpenAIResponsesStandaloneToolOutputContent = (
 };
 
 export const lowerOpenAIResponsesStandaloneToolOutputs = (
-  input: readonly CanonicalOpenAIResponsesInputItem[],
-): LowerOpenAIResponsesInputResult => {
-  if (!input.some(item => item.type === 'function_call_output' && item.call_id == null)) {
+  payload: CanonicalOpenAIResponsesPayload,
+): LowerRequestResult<CanonicalOpenAIResponsesPayload> => {
+  if (!payload.input.some(item => item.type === 'function_call_output' && item.call_id == null)) {
     return { kind: 'unchanged' };
   }
   const loweredInput: CanonicalOpenAIResponsesInputItem[] = [];
-  for (const [index, item] of input.entries()) {
+  for (const [index, item] of payload.input.entries()) {
     if (item.type !== 'function_call_output' || item.call_id != null) {
       loweredInput.push(item);
       continue;
@@ -60,5 +59,5 @@ export const lowerOpenAIResponsesStandaloneToolOutputs = (
     if (!lowered.ok) return { kind: 'error', message: lowered.message, param: lowered.param };
     loweredInput.push({ type: 'message', role: 'user', content: lowered.content });
   }
-  return { kind: 'rewritten', input: loweredInput };
+  return { kind: 'rewritten', payload: { ...payload, input: loweredInput } };
 };
