@@ -3,12 +3,13 @@ import type { Context, Next } from 'hono';
 import type { ApiKey, Repo, User } from '../repo/types.ts';
 import { gatewayRuntimeBindingsFromContext } from '../runtime/bindings.ts';
 import { getEnvOptional, timingSafeEqual } from '@floway-dev/platform';
+import { resolveClientSettings, type ResolvedClientSettings } from '@floway-dev/protocols/common';
 
 // The site name is branding the sign-in page needs before anyone authenticates.
 const PUBLIC_PATHS = new Set(['/api/health', '/api/site-settings', '/favicon.ico']);
 const AUTH_VALIDATE_PATHS = new Set(['/auth/login']);
 
-// The three slots auth middleware stamps on every authenticated request. All
+// The slots auth middleware stamps on every authenticated request. All
 // optional because public / login routes carry none; handlers that require
 // one assert via the typed accessors below rather than reading c.get raw.
 // Hono's `Variables` generic makes c.set / c.get type-checked at the key
@@ -17,6 +18,7 @@ export interface AuthVars {
   apiKey: ApiKey | undefined;
   user: User | undefined;
   sessionId: string | undefined;
+  clientSettings: ResolvedClientSettings | undefined;
 }
 
 // The optional `Path` generic threads a route's literal path through so
@@ -69,20 +71,26 @@ export const authMiddleware = async (c: AuthedContext, next: Next) => {
   if (resolved === null) return c.json({ error: 'Unauthorized' }, 401);
   c.set('apiKey', resolved.apiKey);
   c.set('user', resolved.user);
+  c.set('clientSettings', resolved.clientSettings);
   await next();
 };
 
 // Re-resolving the presented credential at each logical WebSocket request
 // revokes rotated/deleted keys and applies the current key and user policies.
 export const resolveAuthenticatedApiKey = async (
-  repo: Pick<Repo, 'apiKeys' | 'users'>,
+  repo: Pick<Repo, 'apiKeys' | 'users' | 'clientSettings'>,
   rawKey: string,
-): Promise<{ readonly apiKey: ApiKey; readonly user: User } | null> => {
+): Promise<{
+  readonly apiKey: ApiKey;
+  readonly user: User;
+  readonly clientSettings: ResolvedClientSettings;
+} | null> => {
   const apiKey = await repo.apiKeys.findByRawKey(rawKey);
   if (!apiKey) return null;
   const user = await repo.users.getById(apiKey.userId);
   if (!user) return null;
-  return { apiKey, user };
+  const clientSettings = resolveClientSettings(await repo.clientSettings.getEffectiveLayers(user.id, apiKey.id));
+  return { apiKey, user, clientSettings };
 };
 
 // Normalize a present-but-empty / whitespace-only credential source to
@@ -126,6 +134,12 @@ export const userFromContext = (c: AuthedContext): User => {
 };
 
 export const sessionIdFromContext = (c: AuthedContext): string | undefined => c.get('sessionId');
+
+export const clientSettingsFromContext = (c: AuthedContext): ResolvedClientSettings => {
+  const clientSettings = c.get('clientSettings');
+  if (!clientSettings) throw new Error('clientSettingsFromContext: no client settings on this request; this route must be reached via API-key auth');
+  return clientSettings;
+};
 
 // A key can only narrow the subject's Model.Use grants. Sessions carry no key
 // restriction, so null means the access-control resolver may consider every

@@ -79,6 +79,7 @@ const openFakeWebSocket = async (args: {
   app.use('*', async (c, next) => {
     c.set('apiKey', env.services.auth.apiKey);
     c.set('user', env.services.auth.user);
+    c.set('clientSettings', env.services.auth.clientSettings);
     return await next();
   });
   app.get('/v1/responses', c => servePipelineWebSocket(c, { entry: openaiResponsesWebSocketEntry }));
