@@ -9,6 +9,6 @@ export default defineConfig({
     environment: 'node',
     include: ['__tests__/**/*_test.ts'],
     testTimeout: 30_000,
-    setupFiles: ['../runtime/__tests__/vitest.setup.ts'],
+    setupFiles: ['./__tests__/vitest.setup.ts'],
   },
 });

@@ -770,7 +770,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     });
 
     // 1. Anthropic count-tokens with flat anthropicBeta.
-    const anthropicCore = withUpstreamRegistrations([mockRegistration], () => compose({
+    const compiledAnthropicCore = withUpstreamRegistrations([mockRegistration], () => compile(compose({
       name: 'test:anthropic-core',
       spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens],
       request: { ...GATEWAY_CORE_REQUEST, anthropicBeta: required },
@@ -802,10 +802,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
             }),
         }),
       ],
-    }));
+    })));
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const call = host.run(compile(anthropicCore), {
+    const call = host.run(compiledAnthropicCore, {
       'inbound.http.headers': [['x-client', 'yes']],
       modelId: 'claude-3-7',
       payload: { max_tokens: 1, messages: [] },
@@ -824,7 +824,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     expect(res['outbound.http.dialStartedAt']).toBe(100);
 
     // 2. Flat openaiResponsesCompact HTTP pipeline with encode-json-http.
-    const compactHttp = withUpstreamRegistrations([mockRegistration], () => compose({
+    const compiledCompactHttp = withUpstreamRegistrations([mockRegistration], () => compile(compose({
       name: 'test:compact-http',
       spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact],
       request: INBOUND_HTTP_REQUEST,
@@ -878,10 +878,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
           unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponsesCompact'),
         }),
       ],
-    }));
+    })));
 
     const compactHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const compactCall = compactHost.run(compile(compactHttp), {
+    const compactCall = compactHost.run(compiledCompactHttp, {
       'inbound.http.url': 'https://localhost/v1/responses/compact',
       'inbound.http.method': 'POST',
       'inbound.http.headers': [],
@@ -897,12 +897,20 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       value: { id: 'cmp_1', object: 'response.compaction', created_at: 1, output: [] },
     });
 
-    // 3. Empty upstreamRegistry fails loud at composition time; registered kinds lacking the op return protocol 400 in-place.
-    expect(() => withUpstreamRegistrations([], () => createDispatchUpstreamStage('openaiEmbeddings', {
-      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiEmbeddings'),
-    }))).toThrow('upstreamRegistry is empty when composing dispatch-upstream for "openaiEmbeddings"');
+    // 3. Empty upstreamRegistry fails loud at compile time; registered kinds lacking the op return protocol 400 in-place.
+    const emptyDispatchPipeline = compose({
+      name: 'test:empty-registry-dispatch',
+      spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
+      request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+      response: OPERATION_RESPONSE,
+      stages: [createDispatchUpstreamStage('openaiEmbeddings', {
+        unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiEmbeddings'),
+      })],
+    });
+    expect(() => withUpstreamRegistrations([], () => compile(emptyDispatchPipeline)))
+      .toThrow('upstreamRegistry is empty when composing dispatch-upstream for "openaiEmbeddings"');
 
-    const unsupportedOpPipeline = withUpstreamRegistrations([mockRegistration], () => compose({
+    const unsupportedOpPipeline = compose({
       name: 'test:unsupported-op-dispatch',
       spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
       request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
@@ -910,9 +918,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       stages: [createDispatchUpstreamStage('openaiEmbeddings', {
         unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiEmbeddings'),
       })],
-    }));
+    });
+    const compiledUnsupportedOp = withUpstreamRegistrations([mockRegistration], () => compile(unsupportedOpPipeline));
     const emptyHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const emptyCall = emptyHost.run(compile(unsupportedOpPipeline), {
+    const emptyCall = emptyHost.run(compiledUnsupportedOp, {
       'inbound.http.headers': [],
       upstream: candidate.upstream,
       model: candidate.model,

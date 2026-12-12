@@ -1,8 +1,10 @@
 import { parseOpenAIImagesEditsHttpStage } from './stages/parse-http.ts';
 import {
+  compileGatewayPipeline,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -17,7 +19,7 @@ import {
 } from '../../../common/lib/openai-errors.ts';
 import { openaiImagesUsageOptions } from '../lib/usage.ts';
 import { createEncodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
-import { compile, compose } from '@floway-dev/pipeline';
+import { compose } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -47,10 +49,11 @@ const openaiImagesEditsCore = compose({
   ],
 });
 
-export const openaiImagesEditsSubRequestEntry = compile(openaiImagesEditsCore);
+export const getOpenAIImagesEditsSubRequestEntry = () =>
+  compileGatewayPipeline(openaiImagesEditsCore);
 
-export const openaiImagesEditsEntry = {
-  entry: compile(compose({
+export const openaiImagesEditsEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:openai-images-edits',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesEdits],
     request: INBOUND_HTTP_REQUEST,
@@ -60,6 +63,6 @@ export const openaiImagesEditsEntry = {
       createEncodeOpenAIImagesHttpStage('openaiImagesEdits'),
       openaiImagesEditsCore,
     ],
-  })),
-  panicResponse: openaiPanicResponse,
-};
+  }),
+  openaiPanicResponse,
+);

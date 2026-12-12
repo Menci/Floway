@@ -7,7 +7,7 @@ import { i18n } from '../../../src/i18n';
 import type { DumpRecord } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-vi.mock('../../../src/components/ui/body-editor', () => ({ default: ({ text, toolbarStart }: { text: string; toolbarStart?: ReactNode }) => <>{toolbarStart}<pre data-testid="body-content">{text}</pre></> }));
+vi.mock('@floway-dev/web-ui/body-editor', () => ({ default: ({ text, toolbarStart }: { text: string; toolbarStart?: ReactNode }) => <>{toolbarStart}<pre data-testid="body-content">{text}</pre></> }));
 
 const record: DumpRecord = {
   meta: { id: 'detail', method: 'POST', path: '/v1/chat/completions', startedAt: 0, completedAt: 1, status: 200, upstream: null, model: 'm', inputTokens: null, outputTokens: null, requestBytes: 0, responseBytes: 0, durationMs: 1, error: null },

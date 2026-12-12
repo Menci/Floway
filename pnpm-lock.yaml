@@ -760,9 +760,30 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../core/test-utils
+      '@floway-dev/upstream-azure':
+        specifier: workspace:*
+        version: link:../../upstreams/azure/runtime
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../../upstreams/chatgpt/runtime
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../../upstreams/claude-code/runtime
       '@floway-dev/upstream-copilot':
         specifier: workspace:*
         version: link:../../upstreams/copilot/runtime
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/runtime
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../../upstreams/kimi-code/runtime
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../../upstreams/ollama/runtime
+      '@floway-dev/upstream-vertex':
+        specifier: workspace:*
+        version: link:../../upstreams/vertex/runtime
 
   gateway/web-search:
     dependencies:

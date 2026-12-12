@@ -12,15 +12,12 @@ import {
 import { geminiGenerateContentEntry } from './pipelines/chat/gemini-generate-content/index.ts';
 import { openaiChatCompletionsEntry } from './pipelines/chat/openai-chat-completions/index.ts';
 import {
+  getOpenAIResponsesWebSocketEntry,
+  getWebSocketTurnEntry,
   openaiResponsesCompactEntry,
   openaiResponsesEntry,
-  openaiResponsesWebSocketEntry,
 } from './pipelines/chat/openai-responses/index.ts';
-import type {
-  GatewayServices,
-  InboundHttpRequest,
-  InboundHttpResponse,
-} from './pipelines/common/index.ts';
+import type { GatewayHttpRouteEntry } from './pipelines/common/index.ts';
 import { openaiCompletionsEntry } from './pipelines/completions/openai-completions/index.ts';
 import {
   openAiDecisionsEntry,
@@ -28,6 +25,8 @@ import {
 } from './pipelines/decision/index.ts';
 import { openaiEmbeddingsEntry } from './pipelines/embeddings/openai-embeddings/index.ts';
 import {
+  getOpenAIImagesEditsSubRequestEntry,
+  getOpenAIImagesGenerationsSubRequestEntry,
   openaiImagesEditsEntry,
   openaiImagesGenerationsEntry,
 } from './pipelines/image/openai-images/index.ts';
@@ -37,12 +36,20 @@ import {
   jinaV1RerankEntry,
   voyageV1RerankEntry,
 } from './pipelines/rerank/index.ts';
-import { alphaSearchEntry } from './pipelines/search/alpha-search/index.ts';
+import { alphaSearchEntry, getAlphaSearchSubRequestEntry } from './pipelines/search/alpha-search/index.ts';
 import type { AuthedContext, AuthVars } from '@floway-dev/gateway-runtime';
-import type { CompiledPipeline } from '@floway-dev/pipeline';
 import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/protocols/common';
 
 export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
+  // Validate and cache every sub-request and turn pipeline eagerly at startup
+  // alongside the HTTP and WebSocket routes so miswired upstream registrations
+  // fail fast at boot rather than on the first request.
+  getOpenAIImagesEditsSubRequestEntry();
+  getOpenAIImagesGenerationsSubRequestEntry();
+  getAlphaSearchSubRequestEntry();
+  getWebSocketTurnEntry();
+  const openaiResponsesWebSocketEntry = getOpenAIResponsesWebSocketEntry();
+
   const mountRoute = (
     route: PublicDataPlaneRoute,
     handler: (c: AuthedContext) => Response | Promise<Response>,
@@ -50,10 +57,10 @@ export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
     for (const path of route.paths) app.on(route.method, path, handler);
   };
 
-  const httpRoute = (route: {
-    readonly entry: CompiledPipeline<InboundHttpRequest, InboundHttpResponse, GatewayServices>;
-    readonly panicResponse: (error: unknown) => InboundHttpResponse;
-  }) => (c: AuthedContext) => servePipelineHttp(c, route);
+  const httpRoute = (route: GatewayHttpRouteEntry) => {
+    const { entry, panicResponse } = route;
+    return (c: AuthedContext) => servePipelineHttp(c, { entry, panicResponse });
+  };
 
   const alphaSearchHandler = httpRoute(alphaSearchEntry);
   const openaiResponsesHandler = httpRoute(openaiResponsesEntry);

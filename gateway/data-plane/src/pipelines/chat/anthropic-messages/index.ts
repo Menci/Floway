@@ -19,6 +19,7 @@ import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-bi
 import { anthropicMessagesTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -36,13 +37,13 @@ import {
 import { geminiGenerateContentTarget } from '../gemini-generate-content/target.ts';
 import { openaiChatCompletionsTarget } from '../openai-chat-completions/target.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
-import { compile, compose } from '@floway-dev/pipeline';
+import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export { anthropicMessagesCountTokensEntry } from './count-tokens/index.ts';
 
-export const anthropicMessagesEntry = {
-  entry: compile(compose({
+export const anthropicMessagesEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:anthropic-messages',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages, chatStreamSpace, chatTranslationSpace],
     request: INBOUND_HTTP_REQUEST,
@@ -77,6 +78,6 @@ export const anthropicMessagesEntry = {
         geminiGenerateContent: geminiGenerateContentTarget,
       }),
     ],
-  })),
-  panicResponse: anthropicMessagesPanicResponse,
-};
+  }),
+  anthropicMessagesPanicResponse,
+);

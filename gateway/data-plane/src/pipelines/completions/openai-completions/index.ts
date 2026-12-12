@@ -5,6 +5,7 @@ import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -16,7 +17,6 @@ import {
   openaiUnsupportedUpstreamError,
 } from '../../common/lib/openai-errors.ts';
 import {
-  compile,
   compose,
   defineSpace,
   defineStep,
@@ -64,8 +64,8 @@ const forceOpenAICompletionsStreamUsageStage = defineStep({
 
 // OpenAI Completions is never a cross-protocol translation target, so its
 // pipeline dispatches directly to the upstream without target routing.
-export const openaiCompletionsEntry = {
-  entry: compile(compose({
+export const openaiCompletionsEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:openai-completions',
     spaces: [gatewaySpace, protocolOpSpaces.openaiCompletions, openaiStreamUsageSpace],
     request: INBOUND_HTTP_REQUEST,
@@ -92,6 +92,6 @@ export const openaiCompletionsEntry = {
         unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiCompletions'),
       }),
     ],
-  })),
-  panicResponse: openaiPanicResponse,
-};
+  }),
+  openaiPanicResponse,
+);

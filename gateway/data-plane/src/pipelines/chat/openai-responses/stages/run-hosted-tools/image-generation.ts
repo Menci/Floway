@@ -13,8 +13,8 @@ import {
   isAbortedOperationStreamError,
   toOwnedBytes,
 } from '../../../../common/index.ts';
-import { openaiImagesEditsSubRequestEntry } from '../../../../image/openai-images/edits/index.ts';
-import { openaiImagesGenerationsSubRequestEntry } from '../../../../image/openai-images/generations/index.ts';
+import { getOpenAIImagesEditsSubRequestEntry } from '../../../../image/openai-images/edits/index.ts';
+import { getOpenAIImagesGenerationsSubRequestEntry } from '../../../../image/openai-images/generations/index.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/encode-http.ts';
 import {
   createExternalImageFetcher,
@@ -1136,12 +1136,12 @@ const runImageSubRequestWithRetries = async function* (args: {
       if (signal.aborted) return abortedSlotReturn(signal);
 
       const sub = isEdit
-        ? await producerCtx.openSubRequest(openaiImagesEditsSubRequestEntry, {
+        ? await producerCtx.openSubRequest(getOpenAIImagesEditsSubRequestEntry(), {
             'inbound.http.headers': [],
             modelId: config.model,
             payload: editRequest!,
           })
-        : await producerCtx.openSubRequest(openaiImagesGenerationsSubRequestEntry, {
+        : await producerCtx.openSubRequest(getOpenAIImagesGenerationsSubRequestEntry(), {
             'inbound.http.headers': [],
             modelId: config.model,
             payload: generationsPayload!,

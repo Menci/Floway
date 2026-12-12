@@ -1,8 +1,10 @@
 import { parseOpenAIImagesGenerationsHttpStage } from './stages/parse-http.ts';
 import {
+  compileGatewayPipeline,
   createDispatchUpstreamStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -17,7 +19,7 @@ import {
 } from '../../../common/lib/openai-errors.ts';
 import { openaiImagesUsageOptions } from '../lib/usage.ts';
 import { createEncodeOpenAIImagesHttpStage } from '../stages/encode-http.ts';
-import { compile, compose } from '@floway-dev/pipeline';
+import { compose } from '@floway-dev/pipeline';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
@@ -47,10 +49,11 @@ const openaiImagesGenerationsCore = compose({
   ],
 });
 
-export const openaiImagesGenerationsSubRequestEntry = compile(openaiImagesGenerationsCore);
+export const getOpenAIImagesGenerationsSubRequestEntry = () =>
+  compileGatewayPipeline(openaiImagesGenerationsCore);
 
-export const openaiImagesGenerationsEntry = {
-  entry: compile(compose({
+export const openaiImagesGenerationsEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:openai-images-generations',
     spaces: [gatewaySpace, protocolOpSpaces.openaiImagesGenerations],
     request: INBOUND_HTTP_REQUEST,
@@ -60,6 +63,6 @@ export const openaiImagesGenerationsEntry = {
       createEncodeOpenAIImagesHttpStage('openaiImagesGenerations'),
       openaiImagesGenerationsCore,
     ],
-  })),
-  panicResponse: openaiPanicResponse,
-};
+  }),
+  openaiPanicResponse,
+);

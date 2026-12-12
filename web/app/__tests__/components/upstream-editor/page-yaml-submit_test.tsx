@@ -42,7 +42,8 @@ vi.mock('../../../src/components/upstream-editor/models-yaml-editor', () => ({
   ),
 }));
 
-vi.mock('../../../src/components/ui/scroll-area', () => ({
+vi.mock('@floway-dev/web-ui', async importOriginal => ({
+  ...(await importOriginal<typeof import('@floway-dev/web-ui')>()),
   ScrollArea: forwardRef<HTMLDivElement, PropsWithChildren>(({ children }, ref) => <div ref={ref}>{children}</div>),
 }));
 

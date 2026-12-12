@@ -12,7 +12,7 @@ import { withWinuiMotion } from './winui/presence';
 import { withWinuiDrag } from './winui/switch-drag';
 import { withTextTrim } from './winui/text-trim';
 import { withWinuiToaster } from './winui/toaster';
-import type { FluentComponents } from './winui/wrap';
+import { copyFluentComponentMetadata, type FluentComponents } from './winui/wrap';
 
 if (!(fluentNamespace as Partial<FluentComponents>).FluentProvider) {
   throw new Error('@fluentui/react-components exposes no component surface.');
@@ -41,9 +41,7 @@ const delegateFluent = <K extends OverridableFluentKey>(key: K): FluentComponent
   const baseType = base as React.ElementType;
   const delegated = (props: Record<string, unknown>) =>
     React.createElement((activeOverrides[key] ?? baseType) as React.ElementType, props);
-  return Object.assign(delegated, {
-    displayName: (base as { displayName?: string }).displayName,
-  }) as FluentComponents[K];
+  return copyFluentComponentMetadata(base, delegated);
 };
 
 // Registers boot-time component decorators (such as the UI text editor freeze

@@ -9,7 +9,7 @@ import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const controllers = vi.hoisted(() => [] as Array<Parameters<typeof useReorderList>[0]>);
 const handleIndices = vi.hoisted(() => [] as number[]);
-vi.mock('../../../src/components/ui/reorder-list', async importOriginal => {
+vi.mock('@floway-dev/web-ui', async importOriginal => {
   const actual = await importOriginal<typeof import('@floway-dev/web-ui')>();
   return {
     ...actual,

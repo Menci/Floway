@@ -19,6 +19,7 @@ import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-af
 import { geminiGenerateContentTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -35,7 +36,7 @@ import {
 } from '../common/index.ts';
 import { openaiChatCompletionsTarget } from '../openai-chat-completions/target.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
-import { compile, compose, required } from '@floway-dev/pipeline';
+import { compose, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const geminiGenerateContentGeneratePipeline = compose({
@@ -77,8 +78,8 @@ const geminiGenerateContentGeneratePipeline = compose({
   ],
 });
 
-export const geminiGenerateContentEntry = {
-  entry: compile(compose({
+export const geminiGenerateContentEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:gemini-generate-content:action',
     spaces: [gatewaySpace, chatStreamSpace],
     request: INBOUND_HTTP_REQUEST,
@@ -89,6 +90,6 @@ export const geminiGenerateContentEntry = {
         countTokens: geminiGenerateContentCountTokensPipeline,
       }),
     ],
-  })),
-  panicResponse: geminiGenerateContentPanicResponse,
-};
+  }),
+  geminiGenerateContentPanicResponse,
+);

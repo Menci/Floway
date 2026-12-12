@@ -12,6 +12,7 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -21,7 +22,6 @@ import {
 } from '../common/index.ts';
 import type { UsageQuantities } from '@floway-dev/gateway-repo';
 import {
-  compile,
   compose,
   defineSpace,
   type Result,
@@ -73,8 +73,8 @@ const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
     ],
   });
 
-const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => ({
-  entry: compile(compose({
+const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => defineHttpRouteEntry(
+  compose({
     name: `gateway:rerank:${sourceProtocol}`,
     spaces: [gatewaySpace, rerankRenderedSpace],
     request: INBOUND_HTTP_REQUEST,
@@ -101,9 +101,9 @@ const createRerankEntry = (sourceProtocol: RerankSourceProtocol) => ({
         target: createRerankTarget(sourceProtocol),
       }),
     ],
-  })),
-  panicResponse: rerankPanicResponse(sourceProtocol),
-});
+  }),
+  rerankPanicResponse(sourceProtocol),
+);
 
 export const cohereV1RerankEntry = createRerankEntry('cohere-v1');
 export const cohereV2RerankEntry = createRerankEntry('cohere-v2');

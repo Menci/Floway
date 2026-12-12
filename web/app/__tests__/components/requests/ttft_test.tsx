@@ -8,7 +8,7 @@ import { RequestListPanel } from '../../../src/components/requests/list';
 import type { DumpMetadata } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-vi.mock('../../../src/components/ui/body-editor', () => ({
+vi.mock('@floway-dev/web-ui/body-editor', () => ({
   default: ({ text, toolbarStart }: { text: string; toolbarStart?: ReactNode }) => (
     <>{toolbarStart}<pre data-testid="body-content">{text}</pre></>
   ),

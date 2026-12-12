@@ -7,7 +7,10 @@ import type { Fetcher } from '@floway-dev/http';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn<Fetcher>() }));
-vi.mock('../../src/dial/per-request.ts', () => ({ createPerRequestFetcher: async () => () => mocks.fetch }));
+vi.mock('@floway-dev/gateway-dial', async importOriginal => ({
+  ...(await importOriginal<typeof import('@floway-dev/gateway-dial')>()),
+  createPerRequestFetcher: async () => () => mocks.fetch,
+}));
 
 const usageBody = (amount = 3.5) => ({ range: '7d', scope: 'self', from: '2026-10-04T00:00:00Z', until: '2026-10-11T12:00:00Z', totals: { request_count: 15, usage_usd: amount } });
 const balanceBody = (amount = 3.5) => ({ included: { balance_usd: 60 - amount, allowance_usd: 60, period: { from: '2026-10-01T00:00:00Z', until: '2026-11-01T00:00:00Z' } }, purchased: { balance_usd: 25 } });

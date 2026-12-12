@@ -6,6 +6,7 @@ import { encodeOpenAIResponsesHttpStage } from './stages/encode-http.ts';
 import { manageOpenAIResponsesHttpSessionStage } from './stages/manage-session.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
 import {
+  defineHttpRouteEntry,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -15,14 +16,14 @@ import {
   chatStreamSpace,
   chatTranslationSpace,
 } from '../common/index.ts';
-import { compile, compose } from '@floway-dev/pipeline';
+import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 export { openaiResponsesCompactEntry } from './compact/index.ts';
-export { openaiResponsesWebSocketEntry } from './websocket/index.ts';
+export { getOpenAIResponsesWebSocketEntry, getWebSocketTurnEntry } from './websocket/index.ts';
 
-export const openaiResponsesEntry = {
-  entry: compile(compose({
+export const openaiResponsesEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:openai-responses',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatStreamSpace, chatTranslationSpace],
     request: INBOUND_HTTP_REQUEST,
@@ -34,6 +35,6 @@ export const openaiResponsesEntry = {
       ...openaiResponsesRoutingStages(),
       openaiResponsesDispatchTail,
     ],
-  })),
-  panicResponse: openaiPanicResponse,
-};
+  }),
+  openaiPanicResponse,
+);

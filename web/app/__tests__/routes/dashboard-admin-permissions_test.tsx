@@ -12,7 +12,7 @@ import { defaultUserPreferences } from '@floway-dev/protocols/common';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-vi.mock('../../src/components/ui/json-editor', () => ({ JsonEditor: () => null }));
+vi.mock('@floway-dev/web-ui/json-editor', () => ({ JsonEditor: () => null }));
 
 const scope = { kind: 'upstream', upstreamId: 'a' } as const;
 const initial: PermissionsData = {

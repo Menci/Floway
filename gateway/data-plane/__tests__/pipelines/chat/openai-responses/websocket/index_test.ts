@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { servePipelineWebSocket } from '../../../../../src/hosts/websocket.ts';
-import { openaiResponsesWebSocketEntry } from '../../../../../src/pipelines/chat/openai-responses/index.ts';
+import { getOpenAIResponsesWebSocketEntry } from '../../../../../src/pipelines/chat/openai-responses/index.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
@@ -80,7 +80,7 @@ const openFakeWebSocket = async (args: {
     c.set('user', env.services.auth.user);
     return await next();
   });
-  app.get('/v1/responses', c => servePipelineWebSocket(c, { entry: openaiResponsesWebSocketEntry }));
+  app.get('/v1/responses', c => servePipelineWebSocket(c, { entry: getOpenAIResponsesWebSocketEntry() }));
 
   const upgradeRes = await app.fetch(new Request('https://gateway.test/v1/responses', {
     method: 'GET',

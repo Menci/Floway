@@ -133,6 +133,10 @@ export interface StaticBranch<
   >;
 }
 
+type DynamicBranchTargets<Edge extends BranchEdgeDecl, TIn, TOut, TS> =
+  & Readonly<Record<string, PipelineTarget<TIn, TOut, TS>>>
+  & Readonly<Record<string, NoInfer<ValidTargetForEdge<Edge, TIn, PipelineTarget<TIn, TOut, TS>>>>>;
+
 export interface DynamicBranch<
   in OwnReqRead,
   out OwnReqKeys extends string,
@@ -147,8 +151,9 @@ export interface DynamicBranch<
     TOut extends PickTypedSpec<EdgeSpec<Edge, 'response', 'needs'>> = PickTypedSpec<EdgeSpec<Edge, 'response', 'needs'>>,
     TS = unknown,
   >(
-    targets: Readonly<Record<string, PipelineTarget<TIn, TOut, TS>>>
-      & Readonly<Record<string, NoInfer<ValidTargetForEdge<Edge, TIn, PipelineTarget<TIn, TOut, TS>>>>>,
+    targets:
+      | DynamicBranchTargets<Edge, TIn, TOut, TS>
+      | (() => DynamicBranchTargets<Edge, TIn, TOut, TS>),
   ) => Tail<
     OwnReqRead & EdgeTargetReqRead<Edge, TIn>,
     OwnReqKeys | EdgeTargetReqKeys<Edge, TIn>,

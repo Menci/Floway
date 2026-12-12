@@ -7,7 +7,7 @@ import type {
   HostedToolProducerContext,
   HostedToolRegistration,
 } from './index.ts';
-import { alphaSearchSubRequestEntry } from '../../../../search/alpha-search/index.ts';
+import { getAlphaSearchSubRequestEntry } from '../../../../search/alpha-search/index.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { shortId } from '@floway-dev/gateway-contracts';
 import { normalizeDomainEntry, truncatePreservingCodePoints } from '@floway-dev/gateway-web-search';
@@ -506,7 +506,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
   const { signal } = producerCtx.producer;
   if (signal.aborted) return abortedResolution(signal);
 
-  const res = await producerCtx.runSubRequest(alphaSearchSubRequestEntry, {
+  const res = await producerCtx.runSubRequest(getAlphaSearchSubRequestEntry(), {
     'inbound.http.headers': [],
     payload: {
       id: sessionId,

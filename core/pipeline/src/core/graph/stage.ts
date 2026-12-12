@@ -58,6 +58,18 @@ const bindBranchTargets = <
   branch: BranchInternal,
   rawTargets: unknown,
 ): Tail<ReqRead, ReqKeys, ResWrite, ResKeys, S> => {
+  if (typeof rawTargets === 'function') {
+    if (branch.edges.kind !== 'dynamic') {
+      throw new Error(`Named branch "${branch.name}".to() requires a targets object`);
+    }
+    const tailHandle = createTailHandle<ReqRead, ReqKeys, ResWrite, ResKeys, S>(branch.name);
+    tailInternals.set(tailHandle, {
+      kind: 'branch',
+      ...branch,
+      targets: rawTargets as () => Readonly<Record<string, RawTargetRef>>,
+    });
+    return tailHandle;
+  }
   if (rawTargets === undefined || typeof rawTargets !== 'object' || rawTargets === null) {
     throw new Error(`Branch "${branch.name}".to() requires a targets object`);
   }

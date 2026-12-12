@@ -14,6 +14,21 @@ export type FluentComponents = typeof import('@fluentui/react-components');
 
 export type PropCarrier = Record<string, unknown>;
 
+type FluentComponentMetadata = {
+  displayName?: string;
+  isFluentTriggerComponent?: boolean;
+};
+
+export const copyFluentComponentMetadata = <Component>(source: Component, target: unknown): Component => {
+  const meta = source as FluentComponentMetadata;
+  return Object.assign(target as object, {
+    displayName: meta.displayName,
+    ...(meta.isFluentTriggerComponent !== undefined
+      ? { isFluentTriggerComponent: meta.isFluentTriggerComponent }
+      : {}),
+  }) as Component;
+};
+
 export const wrapFluent = <Component, Props extends object = PropCarrier>(
   component: Component,
   mapProps: (props: Props) => object,
@@ -22,7 +37,5 @@ export const wrapFluent = <Component, Props extends object = PropCarrier>(
 
   const wrapped = (props: Props) => React.createElement(elementType, mapProps(props));
 
-  return Object.assign(wrapped, {
-    displayName: (component as { displayName?: string }).displayName,
-  }) as Component;
+  return copyFluentComponentMetadata(component, wrapped);
 };

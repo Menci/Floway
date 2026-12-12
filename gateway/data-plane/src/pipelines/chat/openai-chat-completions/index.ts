@@ -15,6 +15,7 @@ import { stampOpenAIChatCompletionsAffinityEgressStage } from './stages/stamp-af
 import { openaiChatCompletionsTarget } from './target.ts';
 import {
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -32,14 +33,14 @@ import {
 } from '../common/index.ts';
 import { geminiGenerateContentTarget } from '../gemini-generate-content/target.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
-import { compile, compose, defineSpace } from '@floway-dev/pipeline';
+import { compose, defineSpace } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 // Protocol-private request metadata for `stream_options.include_usage`.
 const openaiStreamUsageSpace = defineSpace<{ includeUsage: boolean }, Record<never, never>>();
 
-export const openaiChatCompletionsEntry = {
-  entry: compile(compose({
+export const openaiChatCompletionsEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:openai-chat-completions',
     spaces: [
       gatewaySpace,
@@ -76,6 +77,6 @@ export const openaiChatCompletionsEntry = {
         geminiGenerateContent: geminiGenerateContentTarget,
       }),
     ],
-  })),
-  panicResponse: openaiPanicResponse,
-};
+  }),
+  openaiPanicResponse,
+);

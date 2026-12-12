@@ -3,8 +3,10 @@ import { parseAlphaSearchHttpStage } from './stages/parse-http.ts';
 import { prepareAlphaSearchPassthroughStage } from './stages/prepare-passthrough.ts';
 import { routeAlphaSearchStage } from './stages/route-search.ts';
 import {
+  compileGatewayPipeline,
   createDispatchUpstreamStage,
   createEncodeBufferedHttpStage,
+  defineHttpRouteEntry,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -16,7 +18,7 @@ import {
   openaiUnsupportedUpstreamError,
   wrapNonJsonApiError,
 } from '../../common/lib/openai-errors.ts';
-import { compile, compose, optional, required } from '@floway-dev/pipeline';
+import { compose, optional, required } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const GATEWAY_ALPHA_SEARCH_CORE_REQUEST = {
@@ -51,10 +53,11 @@ const alphaSearchLocalBranch = compose({
   stages: [executeLocalAlphaSearchStage],
 });
 
-export const alphaSearchSubRequestEntry = compile(alphaSearchPassthroughBranch);
+export const getAlphaSearchSubRequestEntry = () =>
+  compileGatewayPipeline(alphaSearchPassthroughBranch);
 
-export const alphaSearchEntry = {
-  entry: compile(compose({
+export const alphaSearchEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:alpha-search',
     spaces: [gatewaySpace, protocolOpSpaces.alphaSearch],
     request: INBOUND_HTTP_REQUEST,
@@ -70,6 +73,6 @@ export const alphaSearchEntry = {
         local: alphaSearchLocalBranch,
       }),
     ],
-  })),
-  panicResponse: openaiPanicResponse,
-};
+  }),
+  openaiPanicResponse,
+);

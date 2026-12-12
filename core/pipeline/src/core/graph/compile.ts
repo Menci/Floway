@@ -234,8 +234,12 @@ export const compile = <Req, Res, S>(pipeline: Pipeline<Req, Res, S>): CompiledP
     if (current.tail.kind !== 'branch') continue;
 
     const { tail } = current;
+    const rawTargets = typeof tail.targets === 'function' ? tail.targets() : tail.targets;
+    if (rawTargets === undefined || typeof rawTargets !== 'object' || rawTargets === null) {
+      throw new Error(`Dynamic branch "${tail.name}" in pipeline "${current.name}" target factory did not return a targets object`);
+    }
     const targetMap = new Map<string, PipelineInternal>();
-    for (const [targetKey, ref] of Object.entries(tail.targets)) {
+    for (const [targetKey, ref] of Object.entries(rawTargets)) {
       const targetInternal = getInternal(pipelineInternals, typeof ref === 'function' ? ref() : ref);
       if (targetInternal === undefined) {
         throw new Error(`Branch target "${targetKey}" on branch "${tail.name}" in pipeline "${current.name}" did not resolve to a Pipeline`);

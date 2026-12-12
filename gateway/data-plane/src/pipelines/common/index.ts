@@ -1,5 +1,10 @@
 export { createAsyncMessageQueue } from './lib/async-queue.ts';
 export {
+  compileGatewayPipeline,
+  defineHttpRouteEntry,
+  type GatewayHttpRouteEntry,
+} from './lib/compile.ts';
+export {
   filterResponseHeaders,
   isAbortedOperationStreamError,
   operationStreamErrorToError,

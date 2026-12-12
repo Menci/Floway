@@ -9,7 +9,7 @@ import { defaultUserPreferences } from '@floway-dev/protocols/common';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
-vi.mock('../../../src/components/ui/json-editor', () => ({
+vi.mock('@floway-dev/web-ui/json-editor', () => ({
   JsonEditor: ({ active, invalid, label, onChange, readOnly, value }: { active: boolean; invalid: boolean; label: string; onChange: (value: string) => void; readOnly?: boolean; value: string }) =>
     <textarea aria-invalid={invalid} aria-label={label} hidden={!active} onChange={event => onChange(event.target.value)} readOnly={readOnly} value={value} />,
 }));

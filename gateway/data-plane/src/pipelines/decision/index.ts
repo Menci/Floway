@@ -8,6 +8,7 @@ import {
   createEncodeJsonHttpStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
   gatewaySpace,
@@ -26,7 +27,6 @@ import {
 } from '../common/lib/openai-errors.ts';
 import type { TokenUsage } from '@floway-dev/gateway-repo';
 import {
-  compile,
   compose,
   defineSpace,
   type Result,
@@ -86,8 +86,8 @@ const decisionTarget = compose({
   ],
 });
 
-const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
-  entry: compile(compose({
+const createDecisionEntry = (sourceProtocol: DecisionProtocol) => defineHttpRouteEntry(
+  compose({
     name: `gateway:decision:${sourceProtocol}`,
     spaces: [gatewaySpace, decisionRenderedSpace],
     request: INBOUND_HTTP_REQUEST,
@@ -114,11 +114,11 @@ const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
         target: decisionTarget,
       }),
     ],
-  })),
-  panicResponse: sourceProtocol === 'openai-decisions'
+  }),
+  sourceProtocol === 'openai-decisions'
     ? openaiPanicResponse
     : (error: unknown) => jsonErrorHttpResponse(panicHttpStatus(error), { error: toInternalDebugError(error) }),
-});
+);
 
 export const typesafeSystemOneEntry = createDecisionEntry('typesafe-systemone');
 export const openAiDecisionsEntry = createDecisionEntry('openai-decisions');

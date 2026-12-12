@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { servePipelineHttp } from '../../../../src/hosts/http.ts';
 import {
   alphaSearchEntry,
-  alphaSearchSubRequestEntry,
+  getAlphaSearchSubRequestEntry,
 } from '../../../../src/pipelines/search/alpha-search/index.ts';
 import {
   createTestPipelineEnv,
@@ -18,8 +18,8 @@ import { saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import type { AuthVars } from '@floway-dev/gateway-runtime';
 import { initBackgroundSchedulerResolver, initGatewayRuntimeBindingsResolver } from '@floway-dev/gateway-runtime';
 import { trackBackground } from '@floway-dev/gateway-runtime/testing';
-import { resolveConfiguredWebSearchBackend } from '@floway-dev/gateway-web-search';
 import type {
+  resolveConfiguredWebSearchBackend,
   WebSearchBackend,
   WebSearchBackendRequest,
   WebSearchConfig,
@@ -35,8 +35,15 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
-vi.mock('../../../../../src/data-plane/tools/web-search/backend.ts');
-const mockResolveConfigured = vi.mocked(resolveConfiguredWebSearchBackend);
+const mockResolveConfigured = vi.hoisted(() => vi.fn<typeof resolveConfiguredWebSearchBackend>());
+vi.mock('@floway-dev/gateway-web-search', async importOriginal => {
+  const actual = await importOriginal<typeof import('@floway-dev/gateway-web-search')>();
+  return {
+    ...actual,
+    createLocalWebSearchService: (options: Parameters<typeof actual.createLocalWebSearchService>[0]) =>
+      actual.createLocalWebSearchService({ ...options, resolveBackend: mockResolveConfigured }),
+  };
+});
 
 const LOCAL_CONFIG: WebSearchConfig = {
   backend: 'tavily',
@@ -318,7 +325,7 @@ describe('pipelines/search/alpha-search', () => {
       // Sub-request entry runs cleanly with zero model usage rows.
       const subBg: Promise<unknown>[] = [];
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const call = host.run(alphaSearchSubRequestEntry, {
+      const call = host.run(getAlphaSearchSubRequestEntry(), {
         'inbound.http.headers': [],
         payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
       }, env.services.subRequestServices());
@@ -379,7 +386,7 @@ describe('pipelines/search/alpha-search', () => {
       // Sub-request entry preserves optional outbound.http.dialStartedAt as a transport fact.
       const subBg: Promise<unknown>[] = [];
       const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const subCall = subHost.run(alphaSearchSubRequestEntry, {
+      const subCall = subHost.run(getAlphaSearchSubRequestEntry(), {
         'inbound.http.headers': [],
         payload: { id: 'sub-dial', commands: { search_query: [{ q: 'dial timing' }] } },
       }, env.services.subRequestServices());
@@ -437,7 +444,7 @@ describe('pipelines/search/alpha-search', () => {
     }, async () => {
       const subBg: Promise<unknown>[] = [];
       const subHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
-      const subCall = subHost.run(alphaSearchSubRequestEntry, {
+      const subCall = subHost.run(getAlphaSearchSubRequestEntry(), {
         'inbound.http.headers': [],
         payload: { id: 'sub-no-dial', commands: { search_query: [{ q: 'no dial' }] } },
       }, env.services.subRequestServices());

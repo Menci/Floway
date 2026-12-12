@@ -223,7 +223,10 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['core/agent-setup/scripts/**/*.ts'],
+    files: [
+      'core/agent-setup/scripts/**/*.ts',
+      'core/agent-setup/installers/node/*.mjs',
+    ],
     languageOptions: {
       parserOptions: {
         ...parserOptions,

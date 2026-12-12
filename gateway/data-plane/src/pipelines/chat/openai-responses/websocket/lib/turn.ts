@@ -10,6 +10,7 @@ import {
   type ActiveOpenAIResponsesTurnState,
 } from './stream.ts';
 import {
+  compileGatewayPipeline,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -35,7 +36,6 @@ import {
 import { answerOpenAIResponsesWebSocketWarmupStage } from '../stages/answer-websocket-warmup.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
 import {
-  compile,
   compose,
   getHeader,
   type StreamReader,
@@ -46,7 +46,7 @@ import {
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
-const webSocketTurn = compile(compose({
+const webSocketTurnPipeline = compose({
   name: 'gateway:openai-responses-websocket:turn',
   spaces: [gatewaySpace, protocolOpSpaces.openaiResponses, chatTranslationSpace],
   request: GATEWAY_CORE_REQUEST,
@@ -56,7 +56,10 @@ const webSocketTurn = compile(compose({
     answerOpenAIResponsesWebSocketWarmupStage,
     openaiResponsesDispatchTail,
   ],
-}));
+});
+
+export const getWebSocketTurnEntry = () =>
+  compileGatewayPipeline(webSocketTurnPipeline);
 
 // Orchestrates one logical WebSocket `response.create` turn: per-turn
 // re-authentication, frame parsing, shared session hydration, shared
@@ -146,7 +149,7 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     };
 
     const turnCall = ctx.scope.run(
-      webSocketTurn,
+      getWebSocketTurnEntry(),
       {
         'inbound.http.headers': ctx.headers,
         modelId: requestedModelId,

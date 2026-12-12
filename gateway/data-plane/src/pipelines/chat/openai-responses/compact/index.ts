@@ -5,6 +5,7 @@ import { stampOpenAIResponsesCompactAffinityEgressStage } from './stages/stamp-a
 import {
   createEncodeJsonHttpStage,
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -31,11 +32,11 @@ import {
 } from '../lib/encode-http.ts';
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
 import { openaiResponsesCompactTarget } from '../target.ts';
-import { compile, compose } from '@floway-dev/pipeline';
+import { compose } from '@floway-dev/pipeline';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
-export const openaiResponsesCompactEntry = {
-  entry: compile(compose({
+export const openaiResponsesCompactEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:openai-responses-compact',
     spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesCompact, chatTranslationSpace],
     request: INBOUND_HTTP_REQUEST,
@@ -68,6 +69,6 @@ export const openaiResponsesCompactEntry = {
         generate: openaiResponsesDispatchTail,
       }),
     ],
-  })),
-  panicResponse: openaiPanicResponse,
-};
+  }),
+  openaiPanicResponse,
+);

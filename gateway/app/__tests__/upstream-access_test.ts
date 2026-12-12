@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { buildCustomUpstreamRecord, requestApp, setupAppTest, sseOpenAIChatCompletionsResponse } from '../test-utils/app.ts';
+import { buildCustomUpstreamRecord, requestApp, setupAppTest, sseOpenAIChatCompletionsResponse } from './test-utils/app.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
 import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';

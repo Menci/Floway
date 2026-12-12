@@ -6,6 +6,7 @@ import {
 import {
   createEncodeJsonHttpStage,
   createResolveCandidatesStage,
+  defineHttpRouteEntry,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -37,7 +38,7 @@ import {
 } from '../lib/web-search-shim.ts';
 import { stripAnthropicMessagesBillingAttributionStage } from '../stages/strip-billing-attribution.ts';
 import { anthropicMessagesCountTokensTarget } from '../target.ts';
-import { compile, compose, defineStep, required } from '@floway-dev/pipeline';
+import { compose, defineStep, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayloadEx } from '@floway-dev/protocols/anthropic-messages';
 import {
   protocolOpSpaces,
@@ -81,8 +82,8 @@ const prepareAnthropicMessagesCountTokensWebSearchStage = defineStep({
   },
 });
 
-export const anthropicMessagesCountTokensEntry = {
-  entry: compile(compose({
+export const anthropicMessagesCountTokensEntry = defineHttpRouteEntry(
+  compose({
     name: 'gateway:anthropic-messages-count-tokens',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessagesCountTokens, chatTranslationSpace],
     request: INBOUND_HTTP_REQUEST,
@@ -112,6 +113,6 @@ export const anthropicMessagesCountTokensEntry = {
         geminiGenerateContent: geminiGenerateContentCountTokensTarget,
       }),
     ],
-  })),
-  panicResponse: anthropicMessagesPanicResponse,
-};
+  }),
+  anthropicMessagesPanicResponse,
+);

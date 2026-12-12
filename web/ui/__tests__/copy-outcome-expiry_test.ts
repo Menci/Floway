@@ -5,7 +5,7 @@ import { copyToClipboard } from '../src/copy-to-clipboard';
 import { useCopyToClipboard } from '../src/use-copy-to-clipboard';
 import { advance } from '@floway-dev/web-lib/testing';
 
-vi.mock('../../../src/components/ui/copy-to-clipboard', () => ({ copyToClipboard: vi.fn() }));
+vi.mock('../src/copy-to-clipboard', () => ({ copyToClipboard: vi.fn() }));
 
 const copyResult = vi.mocked(copyToClipboard);
 

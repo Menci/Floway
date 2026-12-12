@@ -42,8 +42,12 @@ const wrapComponent = <Component, Props extends object = PropCarrier>(
 ): Component => {
   const elementType = component as React.ElementType;
   const wrapped = (props: Props) => React.createElement(elementType, mapProps(props));
+  const meta = component as { displayName?: string; isFluentTriggerComponent?: boolean };
   return Object.assign(wrapped, {
-    displayName: (component as { displayName?: string }).displayName,
+    displayName: meta.displayName,
+    ...(meta.isFluentTriggerComponent !== undefined
+      ? { isFluentTriggerComponent: meta.isFluentTriggerComponent }
+      : {}),
   }) as Component;
 };
 

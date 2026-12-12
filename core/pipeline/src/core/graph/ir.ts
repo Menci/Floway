@@ -59,9 +59,13 @@ export interface BranchInternal {
 
 export type RawTargetRef = Pipeline<any, any, any> | (() => Pipeline<any, any, any>);
 
+export type RawBranchTargets =
+  | Readonly<Record<string, RawTargetRef>>
+  | (() => Readonly<Record<string, RawTargetRef>>);
+
 export interface BoundBranchInternal extends BranchInternal {
   readonly kind: 'branch';
-  readonly targets: Readonly<Record<string, RawTargetRef>>;
+  readonly targets: RawBranchTargets;
 }
 
 interface PipelineTailInternal {
