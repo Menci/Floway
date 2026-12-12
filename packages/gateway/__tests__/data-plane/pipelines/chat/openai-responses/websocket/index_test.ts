@@ -24,6 +24,7 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from '../fixtures.ts';
+import { HttpTransportError } from '@floway-dev/http';
 import { ok } from '@floway-dev/pipeline';
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import type {
@@ -335,8 +336,17 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       onGenerate: async () => {
         turnNumber += 1;
         if (turnNumber === 1) {
-          // Pre-header panic!
+          // Pre-header local panic -> status 500.
           throw new Error('pre-header ws panic');
+        }
+        if (turnNumber === 2) {
+          // Pre-header upstream transport exhaustion -> status 502.
+          return {
+            response: {
+              kind: 'error',
+              error: { kind: 'transport', error: new HttpTransportError(new Error('upstream dial reset')) },
+            },
+          };
         }
         return {
           response: {
@@ -353,7 +363,7 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
     }, async () => {
       const ws = await openFakeWebSocket({ env });
 
-      // Turn 1: pre-header panic -> status 500 (NOT 502!).
+      // Turn 1: pre-header local panic -> status 500.
       ws.sendClient({
         type: 'response.create',
         model: 'gpt-test',
@@ -364,7 +374,19 @@ describe('OpenAI Responses WebSocket pipeline and host controller', () => {
       expect(panicFrame.status).toBe(500);
       expect(panicFrame.error.message).toContain('pre-header ws panic');
 
-      // Turn 2: slow stream emits floway:keep_alive after first event with monotonic sequence_number.
+      // Turn 2: pre-header upstream transport exhaustion -> status 502.
+      const errorCountBeforeTransport = ws.sent.filter(m => m.type === 'error').length;
+      ws.sendClient({
+        type: 'response.create',
+        model: 'gpt-test',
+        input: 'Trigger pre-header transport exhaustion',
+      });
+      await waitFor(() => ws.sent.filter(m => m.type === 'error').length > errorCountBeforeTransport);
+      const transportFrame = ws.sent.filter(m => m.type === 'error').at(-1) as { status: number; error: { message: string } };
+      expect(transportFrame.status).toBe(502);
+      expect(transportFrame.error.message).toContain('upstream dial reset');
+
+      // Turn 3: slow stream emits floway:keep_alive after first event with monotonic sequence_number.
       vi.useFakeTimers();
       ws.sendClient({
         type: 'response.create',

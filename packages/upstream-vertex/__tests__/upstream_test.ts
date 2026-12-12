@@ -593,7 +593,7 @@ describe('vertexUpstreamRegistration', () => {
     const doubleReject = setup({
       initialState: { accessToken: { token: 'ya29.stale-double', expiresAt: Date.now() + 3_600_000 } },
     });
-    const doubleNet = recordingFetcher(() => new Response('{"error":"still-401"}', { status: 401 }));
+    const doubleNet = recordingFetcher(() => jsonResponse({ error: 'still-401' }, 401));
     const res = await runPipeline(
       vertexPipelines.geminiGenerateContentCountTokens,
       { upstream: doubleReject.snapshot(), model: doubleReject.model('gemini-2.5-pro'), payload: GEMINI_BODY },

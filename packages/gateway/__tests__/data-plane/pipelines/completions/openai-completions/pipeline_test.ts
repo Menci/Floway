@@ -18,6 +18,7 @@ import {
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
+import { HttpTransportError } from '@floway-dev/http';
 import {
   createHostScope,
   createStream,
@@ -355,7 +356,9 @@ describe('completions/openai-completions flat pipeline', () => {
       expect(nativeErr.bodyText).not.toContain('data: [DONE]');
 
       const panicResp = openaiCompletionsEntry.panicResponse(new Error('completions panic'))['inbound.http.response'];
-      expect(panicResp.head.status).toBe(502);
+      expect(panicResp.head.status).toBe(500);
+      const transportPanicResp = openaiCompletionsEntry.panicResponse(new HttpTransportError(new Error('reset')))['inbound.http.response'];
+      expect(transportPanicResp.head.status).toBe(502);
     });
   });
 });

@@ -313,7 +313,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       error: { message: '<html>Bad Gateway</html>', type: 'api_error' },
     });
 
-    // Unhandled upstream panic returns HTTP 502 with the OpenAI internal error envelope.
+    // Unhandled local panic returns HTTP 500 with the OpenAI internal error envelope.
     const panicRes = await withUpstreamHandlers({
       custom: {
         openaiEmbeddings: async () => {
@@ -324,7 +324,7 @@ describe('pipelines/embeddings/openai-embeddings', () => {
       method: 'POST',
       body: JSON.stringify({ model: 'embed-shared', input: 'hi' }),
     }));
-    expect(panicRes.status).toBe(502);
+    expect(panicRes.status).toBe(500);
     expect(await panicRes.json()).toMatchObject({
       error: {
         type: 'internal_error',

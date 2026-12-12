@@ -333,7 +333,7 @@ describe('pipelines/search/alpha-search', () => {
       expect(await env.repo.performance.listAll()).toHaveLength(0);
     });
 
-    // Unhandled upstream panic returns HTTP 502 with the OpenAI internal error envelope.
+    // Unhandled local panic returns HTTP 500 with the OpenAI internal error envelope.
     const panicRes = await withUpstreamHandlers({
       custom: {
         alphaSearch: async () => {
@@ -345,7 +345,7 @@ describe('pipelines/search/alpha-search', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ commands: { search_query: [{ q: 'Floway' }] } }),
     }));
-    expect(panicRes.status).toBe(502);
+    expect(panicRes.status).toBe(500);
     expect(await panicRes.json()).toMatchObject({
       error: {
         type: 'internal_error',

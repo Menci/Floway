@@ -9,6 +9,7 @@ export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 export {
   decodeJsonObjectFromBufferedBody,
   formatBufferedBodySnippet,
+  jsonReplayableBody,
   parseBufferedHttpBody,
   serializeHttpRequestBody,
 } from './http/body.ts';

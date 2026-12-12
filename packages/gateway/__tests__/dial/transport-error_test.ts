@@ -14,13 +14,24 @@ test('network failures are wrapped in HttpTransportError preserving cause while 
   expect(await runUpstreamTransport(async () => response)).toBe(response);
 });
 
-test('transport classification excludes cancellations, configuration errors and mixed internal failures', async () => {
+test('transport classification excludes caller cancellations, configuration errors and mixed internal failures', async () => {
   const abort = new DOMException('cancelled', 'AbortError');
+  const aborted = new AbortController();
+  aborted.abort(abort);
+  const active = new AbortController();
   const dial = new ProxyDialError('refused', 'tcp-connect');
   const configDial = new ProxyDialError('invalid proxy', 'config');
   const existingTransport = new HttpTransportError(new Error('already wrapped'));
 
-  await expect(runUpstreamTransport(async () => { throw abort; })).rejects.toBe(abort);
+  await expect(runUpstreamTransport(async () => { throw abort; }, aborted.signal)).rejects.toBe(abort);
+  await expect(runUpstreamTransport(async () => { throw abort; }, active.signal)).rejects.toMatchObject({
+    name: HttpTransportError.name,
+    cause: abort,
+  });
+  await expect(runUpstreamTransport(async () => { throw abort; })).rejects.toMatchObject({
+    name: HttpTransportError.name,
+    cause: abort,
+  });
   await expect(runUpstreamTransport(async () => { throw dial; })).rejects.toBe(dial);
   await expect(runUpstreamTransport(async () => { throw configDial; })).rejects.toBe(configDial);
   await expect(runUpstreamTransport(async () => { throw existingTransport; })).rejects.toBe(existingTransport);

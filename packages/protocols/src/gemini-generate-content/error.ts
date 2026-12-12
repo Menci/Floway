@@ -55,8 +55,5 @@ export const decodeGeminiGenerateContentError = (
   if (body.kind !== 'json') return null;
   const candidate = Array.isArray(body.value) && body.value.length === 1 ? body.value[0] : body.value;
   if (!isGeminiGenerateContentErrorResponse(candidate)) return null;
-  return {
-    error: candidate,
-    httpStatus: googleRpcHttpStatusCode(candidate.error.code),
-  };
+  return { error: candidate };
 };

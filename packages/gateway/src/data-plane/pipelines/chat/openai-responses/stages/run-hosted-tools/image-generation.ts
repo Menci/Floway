@@ -1089,6 +1089,25 @@ const consumeImageStream = async function* (
   return { ok: true, b64: finalB64, echo: finalEcho };
 };
 
+const abortedSlotReturn = (signal: AbortSignal): HostedToolSlotReturn => ({
+  aborted: true,
+  ...(signal.reason === undefined ? {} : { reason: signal.reason }),
+});
+
+const imageServerErrorTerminal = (
+  prompt: string,
+  action: 'generate' | 'edit',
+  error: unknown,
+): HostedToolSlotResult => imageTerminal(prompt, action, {
+  ok: false,
+  error: {
+    type: 'server_error',
+    code: 'server_error',
+    message: error instanceof Error ? error.message : String(error),
+    retryable: true,
+  },
+});
+
 const runImageSubRequestWithRetries = async function* (args: {
   readonly prompt: string;
   readonly action: 'generate' | 'edit';
@@ -1098,80 +1117,80 @@ const runImageSubRequestWithRetries = async function* (args: {
   readonly producerCtx: HostedToolProducerContext;
 }): AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotReturn> {
   const { prompt, action, isEdit, sources, config, producerCtx } = args;
+  const { signal } = producerCtx.producer;
   const wantsPartials = (config.partial_images ?? 0) > 0;
   let editRequest: OpenAIImagesEditsRequest | undefined;
   let generationsPayload: OpenAIImagesGenerationsPayload | undefined;
 
-  if (isEdit) {
-    const prepared = await prepareEditRequest(sources, config, producerCtx.producer.services.imageProcessor);
-    editRequest = buildEditsRequest(prompt, config, prepared.sources, prepared.mask, wantsPartials);
-  } else {
-    generationsPayload = buildGenerationsPayload(prompt, config, wantsPartials);
-  }
+  try {
+    if (signal.aborted) return abortedSlotReturn(signal);
 
-  for (let retry = 0; ; retry += 1) {
-    const sub = isEdit
-      ? await producerCtx.openSubRequest(openaiImagesEditsSubRequestEntry, {
-          'inbound.http.headers': [],
-          modelId: config.model,
-          payload: editRequest!,
-        })
-      : await producerCtx.openSubRequest(openaiImagesGenerationsSubRequestEntry, {
-          'inbound.http.headers': [],
-          modelId: config.model,
-          payload: generationsPayload!,
-        });
+    if (isEdit) {
+      const prepared = await prepareEditRequest(sources, config, producerCtx.producer.services.imageProcessor);
+      editRequest = buildEditsRequest(prompt, config, prepared.sources, prepared.mask, wantsPartials);
+    } else {
+      generationsPayload = buildGenerationsPayload(prompt, config, wantsPartials);
+    }
 
-    let retryDelayMs: number | null = null;
-    try {
-      const { response: res } = sub;
-      if (res.response.ok) {
-        const { body } = res.response.value;
-        if (isStream(body)) {
-          const outcome = yield* consumeImageStream(
-            producerCtx.producer.open(body),
-            producerCtx.producer.signal,
-          );
-          if ('aborted' in outcome) {
-            return { aborted: true, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) };
+    for (let retry = 0; ; retry += 1) {
+      if (signal.aborted) return abortedSlotReturn(signal);
+
+      const sub = isEdit
+        ? await producerCtx.openSubRequest(openaiImagesEditsSubRequestEntry, {
+            'inbound.http.headers': [],
+            modelId: config.model,
+            payload: editRequest!,
+          })
+        : await producerCtx.openSubRequest(openaiImagesGenerationsSubRequestEntry, {
+            'inbound.http.headers': [],
+            modelId: config.model,
+            payload: generationsPayload!,
+          });
+
+      let retryDelayMs: number | null = null;
+      try {
+        const { response: res } = sub;
+        if (res.response.ok) {
+          const { body } = res.response.value;
+          if (isStream(body)) {
+            const outcome = yield* consumeImageStream(
+              producerCtx.producer.open(body),
+              signal,
+            );
+            if ('aborted' in outcome) {
+              return { aborted: true, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) };
+            }
+            return imageTerminal(prompt, action, outcome);
           }
-          return imageTerminal(prompt, action, outcome);
+          if (signal.aborted) return abortedSlotReturn(signal);
+          return imageTerminal(prompt, action, extractImageOutcomeFromResult(body));
         }
-        return imageTerminal(prompt, action, extractImageOutcomeFromResult(body));
+
+        const error = res.response.error;
+        if (error.kind === 'aborted') {
+          return { aborted: true, ...(error.reason === undefined ? {} : { reason: error.reason }) };
+        }
+        if (signal.aborted) return abortedSlotReturn(signal);
+        if (error.kind === 'transport') {
+          return imageServerErrorTerminal(prompt, action, error.error);
+        }
+        const { status, headers } = error.head;
+        if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
+          return imageTerminal(prompt, action, imageOutcomeFromOperationError(error));
+        }
+
+        const base = 1000 * 2 ** retry;
+        const backoffMs = base + Math.random() * base * 0.25;
+        retryDelayMs = Math.min(parseRetryAfterMs(headers) ?? backoffMs, RETRY_CAP_MS);
+      } finally {
+        sub.release();
       }
 
-      const error = res.response.error;
-      if (error.kind === 'transport') {
-        throw error.error;
-      }
-      if (error.kind === 'aborted') {
-        return { aborted: true, ...(error.reason === undefined ? {} : { reason: error.reason }) };
-      }
-      const { status, headers } = error.head;
-      if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
-        return imageTerminal(prompt, action, imageOutcomeFromOperationError(error));
-      }
-
-      const base = 1000 * 2 ** retry;
-      const backoffMs = base + Math.random() * base * 0.25;
-      retryDelayMs = Math.min(parseRetryAfterMs(headers) ?? backoffMs, RETRY_CAP_MS);
-    } finally {
-      sub.release();
+      await sleep(retryDelayMs, signal);
     }
-
-    try {
-      await sleep(retryDelayMs, producerCtx.producer.signal);
-    } catch (error) {
-      if (producerCtx.producer.signal.aborted) {
-        return {
-          aborted: true,
-          ...(producerCtx.producer.signal.reason === undefined
-            ? {}
-            : { reason: producerCtx.producer.signal.reason }),
-        };
-      }
-      throw error;
-    }
+  } catch (error) {
+    if (signal.aborted) return abortedSlotReturn(signal);
+    return imageServerErrorTerminal(prompt, action, error);
   }
 };
 

@@ -4,6 +4,7 @@ import {
 } from '../../../shared/internal-error.ts';
 import {
   jsonErrorHttpResponse,
+  panicHttpStatus,
   protocolError,
   type InboundHttpResponse,
 } from '../../common/index.ts';
@@ -82,4 +83,4 @@ const rerankInternalErrorBody = (
 export const rerankPanicResponse = (
   sourceProtocol: RerankSourceProtocol,
 ) => (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(502, rerankInternalErrorBody(sourceProtocol, error));
+  jsonErrorHttpResponse(panicHttpStatus(error), rerankInternalErrorBody(sourceProtocol, error));

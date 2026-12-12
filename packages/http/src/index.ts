@@ -24,8 +24,8 @@
 // the rest of the workspace happens to call — a root export with no in-repo
 // consumer is deliberate public API, not dead surface.
 
-export type { DuplexStream, Fetcher, FetchInit, HttpContentDecoders, HttpHeaderLines, HttpRequest, RawHttpResponse } from './types.ts';
-export { toRequestInit } from './request-body.ts';
+export type { DuplexStream, Fetcher, FetchInit, HttpContentDecoders, HttpHeaderLines, HttpRequest, RawHttpResponse, ReplayableBody } from './types.ts';
+export { isReplayableBody, readReplayableBody, toRequestInit } from './request-body.ts';
 export { directFetcher } from './direct-fetcher.ts';
 
 export { fetchOnStream } from './fetch-on-stream.ts';

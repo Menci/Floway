@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { ollamaPipelines } from '../../src/pipelines/index.ts';
+import { isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import {
   jsonResponse,
@@ -34,7 +35,8 @@ describe('ollamaPipelines', () => {
         capture: captureRecorder(captured),
         fetcher: () => async (url, init) => {
           if (url.endsWith('/v1/embeddings')) {
-            observedEmbeddingBody = JSON.parse(await new Response(init.body).text());
+            const wireBody = isReplayableBody(init.body) ? await readReplayableBody(init.body) : (init.body ?? null);
+            observedEmbeddingBody = JSON.parse(await new Response(wireBody).text());
             return jsonResponse({ object: 'list', data: [] });
           }
           return jsonResponse({ input_tokens: 12 });

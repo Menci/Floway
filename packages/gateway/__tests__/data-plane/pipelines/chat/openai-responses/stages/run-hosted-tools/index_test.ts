@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { openaiResponsesEntry } from '../../../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
+import { createGatewayServices } from '../../../../../../../src/data-plane/pipelines/common/services.ts';
+import { createLocalWebSearchService } from '../../../../../../../src/data-plane/tools/web-search/service.ts';
 import type { WebSearchConfig } from '../../../../../../../src/data-plane/tools/web-search/types.ts';
 import { createTestPipelineEnv } from '../../../../common/test-fixtures.ts';
 import {
@@ -10,7 +12,7 @@ import {
   seedUpstreamModel,
   withStubResponses,
 } from '../../fixtures.ts';
-import { createStream, err, ok, type Result } from '@floway-dev/pipeline';
+import { createHostScope, createStream, err, ok, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
@@ -20,7 +22,7 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { operationOk, type OperationStreamError } from '@floway-dev/upstream';
+import { operationOk, transportError, type OperationStreamError } from '@floway-dev/upstream';
 
 const makeFunctionCallTurnEvents = (args: {
   readonly model: string;
@@ -594,5 +596,470 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(imageItem).toBeDefined();
     expect(imageItem!.status).toBe('failed');
     expect(imageItem!.error?.code).toBe(scenario.expectedCode);
+  });
+
+  it('converges image_generation sub-request transport failure into a failed image_generation_call and lets round 2 recover', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-img-transport',
+        enabledFlags: ['openai-responses-image-generation-shim'],
+      },
+      extraModels: [
+        {
+          id: 'gpt-image-transport',
+          kind: 'image',
+          endpoints: { openaiImagesGenerations: {} },
+        },
+      ],
+    });
+
+    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        seenRounds.push(payload);
+        if (seenRounds.length === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-transport',
+                callId: 'call_img_transport',
+                itemId: 'fc_img_transport',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'stormy lighthouse' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({
+              model: 'gpt-img-transport',
+              text: 'Image service was temporarily unreachable.',
+            }).map(e => ok(e)),
+          },
+        };
+      },
+      onImageGenerations: async () => ({
+        response: transportError(new Error('image upstream socket hang up')),
+      }),
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+      body: {
+        model: 'gpt-img-transport',
+        stream: false,
+        tools: [{ type: 'image_generation', model: 'gpt-image-transport' }],
+        input: 'Draw a stormy lighthouse',
+      },
+    }));
+
+    expect(response.status, bodyText).toBe(200);
+    expect(seenRounds).toHaveLength(2);
+    const fnOutput = seenRounds[1]!.input.find(
+      item => item.type === 'function_call_output' && item.call_id === 'call_img_transport',
+    );
+    expect(fnOutput).toBeDefined();
+    expect(JSON.parse(String(fnOutput!.type === 'function_call_output' ? fnOutput!.output : ''))).toEqual({
+      ok: false,
+      error: {
+        type: 'server_error',
+        code: 'server_error',
+        message: 'image upstream socket hang up',
+        retryable: true,
+      },
+    });
+
+    const parsed = JSON.parse(bodyText) as {
+      output: { type: string; status?: string; result?: string | null; error?: { type: string; code: string | null; message: string } }[];
+    };
+    expect(parsed.output.find(item => item.type === 'image_generation_call')).toMatchObject({
+      status: 'failed',
+      result: null,
+      error: {
+        type: 'server_error',
+        code: 'server_error',
+        message: 'image upstream socket hang up',
+      },
+    });
+    expect(parsed.output.some(item => item.type === 'message')).toBe(true);
+  });
+
+  it('converges image_generation prepareEditRequest transcode throw into a failed image_generation_call and lets round 2 recover', async () => {
+    const baseEnv = createTestPipelineEnv();
+    const env = {
+      ...baseEnv,
+      bindings: {
+        ...baseEnv.bindings,
+        imageProcessor: {
+          ...baseEnv.bindings.imageProcessor,
+          compressToWebp: async () => {
+            throw new Error('webp transcode failed');
+          },
+        },
+      },
+    };
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-img-edit-transcode',
+        enabledFlags: ['openai-responses-image-generation-shim'],
+      },
+      extraModels: [
+        {
+          id: 'gpt-image-edit',
+          kind: 'image',
+          endpoints: { openaiImagesEdits: {} },
+        },
+      ],
+    });
+
+    const tinyGifDataUrl = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    let editCalls = 0;
+    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        seenRounds.push(payload);
+        if (seenRounds.length === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-img-edit-transcode',
+                callId: 'call_img_edit_transcode',
+                itemId: 'fc_img_edit_transcode',
+                name: 'image_generation',
+                argumentsJson: JSON.stringify({ prompt: 'recolor the gif' }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({
+              model: 'gpt-img-edit-transcode',
+              text: 'Could not transcode the source image.',
+            }).map(e => ok(e)),
+          },
+        };
+      },
+      onImageEdits: async () => {
+        editCalls += 1;
+        return {
+          response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, {
+            created: 1_700_000_000,
+            data: [{ b64_json: '' }],
+          }),
+        };
+      },
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+      body: {
+        model: 'gpt-img-edit-transcode',
+        stream: false,
+        tools: [{ type: 'image_generation', model: 'gpt-image-edit', action: 'edit' }],
+        input: [
+          {
+            type: 'message',
+            role: 'user',
+            content: [
+              { type: 'input_text', text: 'Recolor this gif' },
+              { type: 'input_image', image_url: tinyGifDataUrl },
+            ],
+          },
+        ],
+      },
+    }));
+
+    expect(response.status, bodyText).toBe(200);
+    expect(editCalls).toBe(0);
+    expect(seenRounds).toHaveLength(2);
+    const fnOutput = seenRounds[1]!.input.find(
+      item => item.type === 'function_call_output' && item.call_id === 'call_img_edit_transcode',
+    );
+    expect(fnOutput).toBeDefined();
+    expect(JSON.parse(String(fnOutput!.type === 'function_call_output' ? fnOutput!.output : ''))).toEqual({
+      ok: false,
+      error: {
+        type: 'server_error',
+        code: 'server_error',
+        message: 'webp transcode failed',
+        retryable: true,
+      },
+    });
+
+    const parsed = JSON.parse(bodyText) as {
+      output: { type: string; status?: string; result?: string | null; error?: { type: string; code: string | null; message: string } }[];
+    };
+    expect(parsed.output.find(item => item.type === 'image_generation_call')).toMatchObject({
+      status: 'failed',
+      result: null,
+      error: {
+        type: 'server_error',
+        code: 'server_error',
+        message: 'webp transcode failed',
+      },
+    });
+    expect(parsed.output.some(item => item.type === 'message')).toBe(true);
+  });
+
+  it.each([
+    {
+      label: 'transport failure',
+      failAlpha: () => transportError(new Error('alpha search TCP reset')),
+      expectedDetail: 'alpha search TCP reset',
+    },
+    {
+      label: 'HTTP 500 response',
+      failAlpha: () => err({
+        kind: 'raw' as const,
+        head: { status: 500, headers: [['content-type', 'text/plain']] as const },
+        body: { kind: 'text' as const, text: 'alpha search backend 500' },
+      }),
+      expectedDetail: 'OpenAI search upstream returned HTTP 500: alpha search backend 500',
+    },
+  ])('converges web_search alpha-search sub-request $label into a failed web_search_call and lets round 2 recover', async scenario => {
+    const env = createTestPipelineEnv();
+    await env.repo.webSearchConfig.save(makeWebSearchConfig(true));
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-alpha',
+        enabledFlags: ['openai-responses-web-search-shim'],
+      },
+    });
+
+    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        seenRounds.push(payload);
+        if (seenRounds.length === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-alpha',
+                callId: 'call_alpha_fail',
+                itemId: 'fc_alpha_fail',
+                name: 'web_search',
+                argumentsJson: JSON.stringify({ search_query: [{ q: 'alpha fail query' }] }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'events',
+            events: makeSimpleResponseEvents({
+              model: 'gpt-alpha',
+              text: 'Web search failed; answering from existing knowledge.',
+            }).map(e => ok(e)),
+          },
+        };
+      },
+      onAlphaSearch: async () => ({
+        response: scenario.failAlpha(),
+      }),
+    }, async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+      body: {
+        model: 'gpt-alpha',
+        stream: true,
+        tools: [{ type: 'web_search' }],
+        input: 'Search via alpha with failure',
+      },
+    }));
+
+    expect(response.status, bodyText).toBe(200);
+    expect(seenRounds).toHaveLength(2);
+    const fnOutput = seenRounds[1]!.input.find(
+      item => item.type === 'function_call_output' && item.call_id === 'call_alpha_fail',
+    );
+    expect(fnOutput).toBeDefined();
+    expect(fnOutput!.type === 'function_call_output' ? fnOutput!.output : '').toBe(
+      `Error: web_search failed: ${scenario.expectedDetail}`,
+    );
+
+    const frames = parseSseEvents(bodyText);
+    expect(frames.some(f => f.event === 'response.web_search_call.completed')).toBe(true);
+    const completedFrame = frames.find(f => f.event === 'response.completed');
+    expect(completedFrame).toBeDefined();
+    const completed = JSON.parse(completedFrame!.data) as {
+      response: {
+        output: { type: string; status?: string; action?: unknown }[];
+      };
+    };
+    expect(completed.response.output.find(item => item.type === 'web_search_call')).toMatchObject({
+      status: 'failed',
+      action: { type: 'search', query: 'alpha fail query', queries: ['alpha fail query'] },
+    });
+    expect(completed.response.output.some(item => item.type === 'message')).toBe(true);
+  });
+
+  it('converges local web_search backend throw into a failed web_search_call and lets round 2 recover', async () => {
+    const env = createTestPipelineEnv();
+    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-local-ws-throw',
+        enabledFlags: ['openai-responses-web-search-shim'],
+      },
+    });
+
+    const baseLocalWebSearch = createLocalWebSearchService({ repo: env.bindings.repo });
+    const failingServices = createGatewayServices({
+      auth: env.services.auth,
+      startedAt: env.services.startedAt,
+      runtimeLocation: env.services.runtimeLocation,
+      bindings: env.bindings,
+      dump: null,
+      localWebSearch: {
+        ...baseLocalWebSearch,
+        createSession: opts => ({
+          ...baseLocalWebSearch.createSession(opts),
+          getBackend: async () => {
+            throw new Error('local web search backend crashed');
+          },
+        }),
+      },
+    });
+
+    const seenRounds: CanonicalOpenAIResponsesPayload[] = [];
+    const bg: Promise<unknown>[] = [];
+    const host = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: p => { bg.push(p); },
+    });
+
+    try {
+      const httpRes = await withStubResponses({
+        onGenerate: async ({ payload }) => {
+          seenRounds.push(payload);
+          if (seenRounds.length === 1) {
+            return {
+              response: {
+                kind: 'events',
+                events: makeFunctionCallTurnEvents({
+                  model: 'gpt-local-ws-throw',
+                  callId: 'call_ws_local_throw',
+                  itemId: 'fc_ws_local_throw',
+                  name: 'web_search',
+                  argumentsJson: JSON.stringify({ search_query: [{ q: 'local crash query' }] }),
+                }).map(e => ok(e)),
+              },
+            };
+          }
+          return {
+            response: {
+              kind: 'events',
+              events: makeSimpleResponseEvents({
+                model: 'gpt-local-ws-throw',
+                text: 'Local search backend failed; recovering gracefully.',
+              }).map(e => ok(e)),
+            },
+          };
+        },
+      }, async () => {
+        const call = host.run(openaiResponsesEntry.entry, {
+          'inbound.http.url': 'https://gateway.test/v1/responses',
+          'inbound.http.method': 'POST',
+          'inbound.http.headers': [['content-type', 'application/json']],
+          'inbound.http.body': {
+            kind: 'json',
+            value: {
+              model: 'gpt-local-ws-throw',
+              stream: false,
+              tools: [{ type: 'web_search' }],
+              input: 'Run local search with backend crash',
+            },
+          },
+        }, failingServices);
+        try {
+          return await call;
+        } finally {
+          host.cancel(call);
+        }
+      });
+      await Promise.all(bg);
+
+      const { head, body } = httpRes['inbound.http.response'];
+      expect(head.status).toBe(200);
+      expect(body.kind).toBe('json');
+      const parsed = (body.kind === 'json' ? body.value : {}) as {
+        output: { type: string; status?: string; action?: unknown }[];
+      };
+
+      expect(seenRounds).toHaveLength(2);
+      const fnOutput = seenRounds[1]!.input.find(
+        item => item.type === 'function_call_output' && item.call_id === 'call_ws_local_throw',
+      );
+      expect(fnOutput).toBeDefined();
+      expect(fnOutput!.type === 'function_call_output' ? fnOutput!.output : '').toBe(
+        'Error: web_search failed: local web search backend crashed',
+      );
+
+      expect(parsed.output.find(item => item.type === 'web_search_call')).toMatchObject({
+        status: 'failed',
+        action: { type: 'search', query: 'local crash query', queries: ['local crash query'] },
+      });
+      expect(parsed.output.some(item => item.type === 'message')).toBe(true);
+    } finally {
+      host.close();
+    }
+  });
+
+  it('propagates a second-round producer.next transport failure as a stream panic without swallowing it', async () => {
+    const env = createTestPipelineEnv();
+    await env.repo.webSearchConfig.save(makeWebSearchConfig(false));
+    await seedUpstreamModel(env.repo, {
+      model: {
+        id: 'gpt-transport-r2',
+        enabledFlags: ['openai-responses-web-search-shim'],
+      },
+    });
+
+    let round = 0;
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async () => {
+        round += 1;
+        if (round === 1) {
+          return {
+            response: {
+              kind: 'events',
+              events: makeFunctionCallTurnEvents({
+                model: 'gpt-transport-r2',
+                callId: 'call_ws_r2_transport',
+                itemId: 'fc_ws_r2_transport',
+                name: 'web_search',
+                argumentsJson: JSON.stringify({ search_query: [{ q: 'trigger round 2 transport failure' }] }),
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          response: {
+            kind: 'error',
+            error: transportError(new Error('round 2 upstream transport reset')).error,
+          },
+        };
+      },
+    }, async () => await withMockedTavily(
+      () => {},
+      async () => await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: {
+          model: 'gpt-transport-r2',
+          stream: true,
+          tools: [{ type: 'web_search' }],
+          input: 'Trigger transport failure on round 2',
+        },
+      }),
+    ));
+
+    expect(response.status).toBe(200);
+    const frames = parseSseEvents(bodyText);
+    const errFrame = frames.find(f => f.event === 'error');
+    expect(errFrame).toBeDefined();
+    expect(errFrame!.data).toContain('round 2 upstream transport reset');
+    expect(errFrame!.data).not.toContain('uncancelled');
+    expect(frames.some(f => f.event === 'response.failed')).toBe(true);
+    expect(frames.some(f => f.event === 'response.completed')).toBe(false);
+    expect(frames.at(-1)?.data).toBe('[DONE]');
   });
 });

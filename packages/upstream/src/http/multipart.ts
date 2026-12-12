@@ -1,9 +1,11 @@
-// Pure Uint8Array RFC 7578 multipart/form-data serializer and immutable
-// byte-valued upload carrier. Avoids Blob and FormData allocation so uploaded
-// files remain plain immutable bytes across retries and pipeline handoffs.
+// Streaming RFC 7578 multipart/form-data serializer returning a ReplayableBody
+// without copying uploaded file bytes into one contiguous buffer. Avoids Blob
+// and FormData allocation so uploaded files remain plain immutable bytes across
+// retries and pipeline handoffs.
 // https://www.rfc-editor.org/rfc/rfc7578
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
 
+import type { ReplayableBody } from '@floway-dev/http';
 import type { HttpMultipartPart } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
@@ -58,7 +60,7 @@ const pickSafeBoundary = (payloads: readonly Uint8Array[]): string => {
 
 export const encodeMultipartBody = (
   entries: readonly HttpMultipartPart[],
-) => {
+): { readonly body: ReplayableBody; readonly contentType: string } => {
   const encodedParts: { readonly header: Uint8Array; readonly payload: Uint8Array }[] = [];
   const payloads: Uint8Array[] = [];
 
@@ -86,27 +88,40 @@ export const encodeMultipartBody = (
   const openingDelimiter = textEncoder.encode(`--${boundary}\r\n`);
   const closingDelimiter = textEncoder.encode(`--${boundary}--\r\n`);
 
-  let totalLength = closingDelimiter.byteLength;
+  const chunks: Uint8Array[] = [];
   for (const part of encodedParts) {
-    totalLength += openingDelimiter.byteLength
-      + part.header.byteLength
-      + part.payload.byteLength
-      + CRLF.byteLength;
+    chunks.push(openingDelimiter, part.header);
+    if (part.payload.byteLength > 0) {
+      chunks.push(part.payload);
+    }
+    chunks.push(CRLF);
+  }
+  chunks.push(closingDelimiter);
+
+  let contentLength = 0;
+  for (const chunk of chunks) {
+    contentLength += chunk.byteLength;
+    if (!Number.isSafeInteger(contentLength)) {
+      throw new RangeError('Multipart body exceeds safe content length');
+    }
   }
 
-  const body = new Uint8Array(totalLength);
-  let offset = 0;
-  for (const part of encodedParts) {
-    body.set(openingDelimiter, offset);
-    offset += openingDelimiter.byteLength;
-    body.set(part.header, offset);
-    offset += part.header.byteLength;
-    body.set(part.payload, offset);
-    offset += part.payload.byteLength;
-    body.set(CRLF, offset);
-    offset += CRLF.byteLength;
-  }
-  body.set(closingDelimiter, offset);
+  const body: ReplayableBody = {
+    contentLength,
+    open: () => {
+      let index = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (index >= chunks.length) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunks[index]!);
+          index += 1;
+        },
+      });
+    },
+  };
 
   return {
     body,

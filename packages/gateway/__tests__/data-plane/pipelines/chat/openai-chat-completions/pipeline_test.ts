@@ -21,6 +21,7 @@ import {
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
+import { HttpTransportError } from '@floway-dev/http';
 import {
   createHostScope,
   createStream,
@@ -259,7 +260,9 @@ describe('chat/openai-chat-completions pipeline', () => {
       expect(logs.some(entry => entry.level === 'error')).toBe(true);
 
       const panicResp = openaiChatCompletionsEntry.panicResponse(new RangeError('exclusive mismatch'))['inbound.http.response'];
-      expect(panicResp.head.status).toBe(502);
+      expect(panicResp.head.status).toBe(500);
+      const transportPanicResp = openaiChatCompletionsEntry.panicResponse(new HttpTransportError(new Error('reset')))['inbound.http.response'];
+      expect(transportPanicResp.head.status).toBe(502);
     });
   });
 

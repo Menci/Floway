@@ -6,12 +6,34 @@ import {
 } from './auth.ts';
 import type { CopilotModelsResponse } from './types.ts';
 import type { Fetcher } from '@floway-dev/http';
-import { headersToPlainEntries } from '@floway-dev/pipeline';
+import { hasHeader, headersToPlainEntries, setHeader } from '@floway-dev/pipeline';
+import { encodeJsonBody, type BufferedHttpBody } from '@floway-dev/protocols/common';
 import {
   fetchUpstreamModels,
-  serializeHttpRequestBody,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+
+const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+};
+
+const bufferedBodyToResponseBody = (body: BufferedHttpBody): BodyInit | null => {
+  switch (body.kind) {
+  case 'none':
+    return null;
+  case 'json':
+    return toOwnedBytes(encodeJsonBody(body.value));
+  case 'text':
+    return body.text;
+  case 'bytes':
+    return toOwnedBytes(body.bytes);
+  }
+};
 
 const isCopilotModelsResponse = (value: unknown): value is CopilotModelsResponse => {
   const response = value as CopilotModelsResponse;
@@ -41,10 +63,12 @@ const copilotFetchModels = async (
     });
   } catch (error) {
     if (!isCopilotTokenFetchError(error)) throw error;
-    const serialized = serializeHttpRequestBody(error.body, error.head.headers);
-    return new Response(serialized.body ?? null, {
+    const headers = error.body.kind === 'json' && !hasHeader(error.head.headers, 'content-type')
+      ? setHeader(error.head.headers, 'content-type', 'application/json')
+      : error.head.headers;
+    return new Response(bufferedBodyToResponseBody(error.body), {
       status: error.head.status,
-      headers: new Headers(headersToPlainEntries(serialized.headers)),
+      headers: new Headers(headersToPlainEntries(headers)),
     });
   }
 };

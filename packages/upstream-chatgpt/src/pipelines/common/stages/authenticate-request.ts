@@ -17,7 +17,7 @@ import {
   parseChatGPTUpstreamError,
   type ChatGPTActiveAccount,
 } from '../lib/codex-request.ts';
-import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
+import { isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,
   ok,
@@ -128,9 +128,6 @@ export const chatgptAuthenticateRequestStage = defineStep({
       }
       if (isFailoverTransportError(error)) {
         return transportError(error);
-      }
-      if (isAbortError(error)) {
-        return abortedError(scope.signal, error);
       }
       return null;
     };

@@ -3,6 +3,7 @@ export {
   filterResponseHeaders,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
+  panicHttpStatus,
   protocolError,
   renderOperationErrorResponse,
   type RenderedHttpError,

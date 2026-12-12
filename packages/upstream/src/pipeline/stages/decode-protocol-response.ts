@@ -98,7 +98,7 @@ export const createDecodeProtocolResponseStage = <Op extends ProtocolOp>(
         return {
           ...rest,
           response: protocolError(
-            decoded.httpStatus ?? framed.head.status,
+            framed.head.status,
             decoded.error,
             framed.head.headers,
           ),

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { sendHttp } from '../../src/http/send.ts';
 import type { HttpCaptureRecorder, HttpCaptureRequest } from '../../src/http/types.ts';
 import { OAuthRefreshTimeoutError } from '../../src/oauth.ts';
-import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
+import { HTTP_TRANSPORT_FAILURE, HttpTransportError, isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { getHeaders, isSecret, secret } from '@floway-dev/pipeline';
 
 const textEncoder = new TextEncoder();
@@ -66,7 +66,9 @@ describe('sendHttp', () => {
         seenHeaders = init.headers;
         seenBody = init.body === undefined || init.body === null
           ? null
-          : new Uint8Array(await new Response(init.body).arrayBuffer());
+          : isReplayableBody(init.body)
+            ? await readReplayableBody(init.body)
+            : new Uint8Array(await new Response(init.body).arrayBuffer());
 
         const headers = new Headers();
         headers.set('content-type', 'application/json');
@@ -106,6 +108,69 @@ describe('sendHttp', () => {
 
     expect(await new Response(sent.body).text()).toBe('{"ok":true}');
     expect(captureSpy.events).toEqual(['start', 'response:201']);
+  });
+
+  test('streams JSON and multipart bodies as ReplayableBody without capture and materializes once when capture is attached', async () => {
+    const multipartParts = [
+      { name: 'file', value: { name: 'clip.wav', mediaType: 'audio/wav', bytes: new Uint8Array([9, 8, 7]) } },
+      { name: 'model', value: 'whisper-1' },
+    ] as const;
+
+    for (const body of [
+      { kind: 'json', value: { stream: true, items: [1, 2, 3] } } as const,
+      { kind: 'multipart', parts: multipartParts } as const,
+    ]) {
+      let streamingInitBody: unknown;
+      const streamingRes = await sendHttp({
+        upstreamId: 'up-stream',
+        url: 'https://api.example.test/v1/stream',
+        method: 'POST',
+        headers: [],
+        body,
+      }, {
+        fetcher: async (_url, init) => {
+          streamingInitBody = init.body;
+          return new Response('ok', { status: 200 });
+        },
+        signal: new AbortController().signal,
+      });
+
+      expect(streamingRes.ok).toBe(true);
+      expect(isReplayableBody(streamingInitBody)).toBe(true);
+      if (isReplayableBody(streamingInitBody)) {
+        const first = await readReplayableBody(streamingInitBody);
+        const second = await readReplayableBody(streamingInitBody);
+        expect(first.byteLength).toBe(streamingInitBody.contentLength);
+        expect(second).toEqual(first);
+      }
+
+      const captureSpy = makeCaptureSpy();
+      let capturedInitBody: unknown;
+      const capturedRes = await sendHttp({
+        upstreamId: 'up-capture',
+        url: 'https://api.example.test/v1/capture',
+        method: 'POST',
+        headers: [],
+        body,
+      }, {
+        fetcher: async (_url, init) => {
+          capturedInitBody = init.body;
+          return new Response('ok', { status: 200 });
+        },
+        signal: new AbortController().signal,
+        capture: captureSpy.capture,
+      });
+
+      expect(capturedRes.ok).toBe(true);
+      expect(isReplayableBody(capturedInitBody)).toBe(false);
+      expect(capturedInitBody).toBeInstanceOf(Uint8Array);
+      expect(capturedInitBody).toBe(captureSpy.request?.body);
+      if (body.kind === 'json') {
+        expect(capturedInitBody).toEqual(textEncoder.encode('{"stream":true,"items":[1,2,3]}'));
+      } else if (capturedInitBody instanceof Uint8Array) {
+        expect(new TextDecoder().decode(capturedInitBody)).toContain('name="model"\r\n\r\nwhisper-1');
+      }
+    }
   });
 
   test('returns aborted failure without dialStartedAt on pre-aborted signal without invoking capture or fetcher', async () => {
@@ -148,7 +213,7 @@ describe('sendHttp', () => {
     expect(fetcherCalled).toBe(false);
   });
 
-  test('cancels capture and returns aborted failure with dialStartedAt when aborted mid-dial or fetcher throws AbortError', async () => {
+  test('cancels capture and returns aborted failure only when signal.aborted is true, not on stray AbortError', async () => {
     const controller = new AbortController();
     const abortReason = new DOMException('client gone', 'AbortError');
     const captureSpy = makeCaptureSpy();
@@ -175,26 +240,42 @@ describe('sendHttp', () => {
     }
     expect(captureSpy.events).toEqual(['start', 'cancel:client gone']);
 
-    const fetcherAbortError = new DOMException('dial timed out', 'AbortError');
-    const fetcherAbortSpy = makeCaptureSpy();
-    const fetcherAbortResult = await sendHttp({
+    // A stray untagged AbortError when signal.aborted is false must NOT be classified as aborted.
+    const strayAbortError = new DOMException('dial timed out', 'AbortError');
+    const straySpy = makeCaptureSpy();
+    await expect(sendHttp({
       upstreamId: 'test-upstream',
-      url: 'https://api.example.test/v1/fetcher-abort',
+      url: 'https://api.example.test/v1/stray-abort',
       method: 'POST',
       headers: [],
       body: { kind: 'none' },
     }, {
-      fetcher: async () => { throw fetcherAbortError; },
+      fetcher: async () => { throw strayAbortError; },
       signal: new AbortController().signal,
-      capture: fetcherAbortSpy.capture,
-    });
+      capture: straySpy.capture,
+    })).rejects.toBe(strayAbortError);
+    expect(straySpy.events).toEqual(['start', 'fail:dial timed out']);
 
-    expect(fetcherAbortResult.ok).toBe(false);
-    if (!fetcherAbortResult.ok) {
-      expect(fetcherAbortResult.error).toEqual({ kind: 'aborted', reason: fetcherAbortError });
-      expect(typeof fetcherAbortResult.dialStartedAt).toBe('number');
+    // A failover-tagged HttpTransportError wrapping an AbortError when signal.aborted is false maps to transport.
+    const transportAbortError = new HttpTransportError(strayAbortError);
+    const transportSpy = makeCaptureSpy();
+    const transportResult = await sendHttp({
+      upstreamId: 'test-upstream',
+      url: 'https://api.example.test/v1/transport-abort',
+      method: 'POST',
+      headers: [],
+      body: { kind: 'none' },
+    }, {
+      fetcher: async () => { throw transportAbortError; },
+      signal: new AbortController().signal,
+      capture: transportSpy.capture,
+    });
+    expect(transportResult.ok).toBe(false);
+    if (!transportResult.ok) {
+      expect(transportResult.error).toEqual({ kind: 'transport', error: transportAbortError });
+      expect(typeof transportResult.dialStartedAt).toBe('number');
     }
-    expect(fetcherAbortSpy.events).toEqual(['start', 'cancel:dial timed out']);
+    expect(transportSpy.events).toEqual(['start', `fail:${transportAbortError.message}`]);
   });
 
   test('returns { ok: false, error: { kind: "transport", error }, dialStartedAt } and fails capture on failover transport errors', async () => {

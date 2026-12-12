@@ -1,4 +1,4 @@
-import type { FetchInit, HttpRequest } from '@floway-dev/http';
+import { isReplayableBody, type FetchInit, type HttpRequest, type ReplayableBody } from '@floway-dev/http';
 import { normalizeDialHost } from '@floway-dev/platform';
 import type { ProxyRequestTarget } from '@floway-dev/proxy';
 
@@ -73,17 +73,20 @@ const rebuildInitFromPrepared = (original: FetchInit, prepared: PreparedRequest)
   if (targetCt !== undefined && !headers.some(([name]) => name.toLowerCase() === 'content-type')) {
     headers.push(['content-type', targetCt]);
   }
-  // Copy into a freshly-allocated ArrayBuffer-backed Uint8Array so the
-  // BodyInit slot accepts it under TypeScript's stricter typing — and so
-  // the buffer we hand to runtime fetch never aliases a backing buffer
-  // that's also referenced elsewhere.
-  let body: Uint8Array<ArrayBuffer> | null = null;
   const preparedBody = prepared.request.body;
+  let body: Uint8Array<ArrayBuffer> | ReplayableBody | null = null;
   if (preparedBody !== undefined) {
-    if (!(preparedBody instanceof Uint8Array)) throw new Error('prepared native request body is not buffered bytes');
-    const owned = new Uint8Array(preparedBody.byteLength);
-    owned.set(preparedBody);
-    body = owned;
+    if (isReplayableBody(preparedBody)) {
+      body = preparedBody;
+    } else {
+      // Copy into a freshly-allocated ArrayBuffer-backed Uint8Array so the
+      // BodyInit slot accepts it under TypeScript's stricter typing — and so
+      // the buffer we hand to runtime fetch never aliases a backing buffer
+      // that's also referenced elsewhere.
+      const owned = new Uint8Array(preparedBody.byteLength);
+      owned.set(preparedBody);
+      body = owned;
+    }
   }
   return {
     ...original,
@@ -154,6 +157,7 @@ const prepareBody = async (
   body: FetchInit['body'],
 ): Promise<PreparedBody | undefined> => {
   if (body == null) return undefined;
+  if (isReplayableBody(body)) return { body };
   if (typeof body === 'string') return { body: new TextEncoder().encode(body) };
   if (body instanceof Uint8Array) return { body };
   if (body instanceof ArrayBuffer) return { body: new Uint8Array(body) };

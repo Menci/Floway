@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customUpstreamRegistration } from '../src/index.ts';
-import { directFetcher, type Fetcher } from '@floway-dev/http';
+import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import { isStream, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
@@ -21,6 +21,9 @@ import {
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+
+const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
+  JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());
 
 interface BuildOptions {
   ingressHeadersRules?: { key: string; value: string | null }[];
@@ -217,7 +220,7 @@ describe('customUpstreamRegistration', () => {
       },
       async (url, init) => {
         requestUrl = url;
-        requestBody = JSON.parse(await new Response(init.body).text());
+        requestBody = await readBodyJson(init.body);
         return jsonResponse({ results: [] });
       },
     );
@@ -247,7 +250,7 @@ describe('customUpstreamRegistration', () => {
     const bodies: Record<string, Record<string, unknown>> = {};
     const fetcher: Fetcher = async (url, init) => {
       const path = new URL(url).pathname;
-      bodies[path] = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+      bodies[path] = await readBodyJson(init.body) as Record<string, unknown>;
       if (path === '/v1/responses') {
         return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r1","object":"response","created_at":1,"status":"completed","model":"gpt-5","output":[]}}\n\n');
       }
@@ -323,7 +326,7 @@ describe('customUpstreamRegistration', () => {
     const betas: Record<string, string | null> = {};
     const fetcher: Fetcher = async (url, init) => {
       const path = new URL(url).pathname;
-      bodies[path] = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+      bodies[path] = await readBodyJson(init.body) as Record<string, unknown>;
       betas[path] = new Headers(init.headers).get('anthropic-beta');
       if (path === '/v1/chat/completions') {
         return sseResponse(

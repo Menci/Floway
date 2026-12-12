@@ -3,6 +3,7 @@ import {
   UpstreamContractError,
   type HttpResponseHead,
 } from './types.ts';
+import type { ReplayableBody } from '@floway-dev/http';
 import {
   err,
   getHeader,
@@ -13,9 +14,9 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  encodeJsonBody,
   isJsonMediaType,
   isJsonObject,
+  jsonByteChunks,
   parseJSONWithRawNumbers,
   type BufferedHttpBody,
   type HttpRequestBody,
@@ -34,12 +35,58 @@ const toOwnedBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   return copy;
 };
 
+export const jsonReplayableBody = (value: unknown): ReplayableBody => {
+  let contentLength = 0;
+  for (const chunk of jsonByteChunks(value)) {
+    contentLength += chunk.byteLength;
+    if (!Number.isSafeInteger(contentLength)) {
+      throw new RangeError('JSON body exceeds safe content length');
+    }
+  }
+  return {
+    contentLength,
+    open: () => {
+      const iterator = jsonByteChunks(value);
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          while (true) {
+            const step = iterator.next();
+            if (step.done) {
+              controller.close();
+              return;
+            }
+            if (step.value.byteLength > 0) {
+              controller.enqueue(step.value);
+              return;
+            }
+          }
+        },
+        cancel() {
+          iterator.return(undefined);
+        },
+      });
+    },
+  };
+};
+
 export const formatBufferedBodySnippet = (
   body: BufferedHttpBody,
   maxChars = 1024,
 ): string => {
-  if (body.kind === 'none') return '<empty>';
-  const text = body.kind === 'text' ? body.text : JSON.stringify(body.value);
+  let text: string;
+  switch (body.kind) {
+  case 'none':
+    return '<empty>';
+  case 'text':
+    text = body.text;
+    break;
+  case 'bytes':
+    text = forgivingUtf8Decoder.decode(body.bytes);
+    break;
+  case 'json':
+    text = JSON.stringify(body.value);
+    break;
+  }
   if (text.length === 0) return '<empty>';
   if (text.length > maxChars) {
     return `${text.slice(0, maxChars)}...[truncated]`;
@@ -48,8 +95,7 @@ export const formatBufferedBodySnippet = (
 };
 
 // Lossless HTTP body decoding preserving raw JSON numbers (`JSON.rawJSON`)
-// into structured `HttpRequestBody` / `BufferedHttpBody` variants across
-// arbitrary upstream response sizes.
+// and non-UTF-8 binary payloads into structured `BufferedHttpBody` variants.
 export const parseBufferedHttpBody = (
   input: Uint8Array | string | null,
   contentType?: string | null,
@@ -65,18 +111,21 @@ export const parseBufferedHttpBody = (
     try {
       text = fatalUtf8Decoder.decode(input);
     } catch {
-      return { kind: 'text', text: forgivingUtf8Decoder.decode(input) };
+      return { kind: 'bytes', bytes: toOwnedBytes(input) };
     }
+  }
+
+  const hasContentType = contentType !== undefined && contentType !== null && contentType.trim() !== '';
+  const isJsonContentType = hasContentType && isJsonMediaType(contentType);
+  if (hasContentType && !isJsonContentType) {
+    return { kind: 'text', text };
   }
 
   const trimmed = text.trim();
   if (trimmed.length > 0) {
     try {
       const parsed = parseJSONWithRawNumbers(trimmed);
-      if (
-        (contentType !== undefined && contentType !== null && contentType !== '' && isJsonMediaType(contentType))
-        || (typeof parsed === 'object' && parsed !== null)
-      ) {
+      if (isJsonContentType || (typeof parsed === 'object' && parsed !== null)) {
         return { kind: 'json', value: parsed };
       }
     } catch {
@@ -112,6 +161,13 @@ export const decodeJsonObjectFromBufferedBody = <T = Record<string, unknown>>(
       { status: head.status, contentType, bodySnippet: snippet, headers: head.headers },
     ));
   }
+  if (body.kind === 'bytes') {
+    const snippet = formatBufferedBodySnippet(body);
+    return err(new UpstreamContractError(
+      `Upstream returned invalid JSON (${head.status}): ${snippet}`,
+      { status: head.status, contentType, bodySnippet: snippet, headers: head.headers },
+    ));
+  }
   if (!isJsonObject(body.value)) {
     const snippet = formatBufferedBodySnippet(body);
     return err(new UpstreamContractError(
@@ -125,13 +181,13 @@ export const decodeJsonObjectFromBufferedBody = <T = Record<string, unknown>>(
 export const serializeHttpRequestBody = (
   body: HttpRequestBody,
   headers: HttpHeaders,
-) => {
+): { readonly body: ReplayableBody | Uint8Array<ArrayBuffer> | undefined; readonly headers: HttpHeaders } => {
   switch (body.kind) {
   case 'none':
     return { body: undefined, headers };
   case 'json':
     return {
-      body: toOwnedBytes(encodeJsonBody(body.value)),
+      body: jsonReplayableBody(body.value),
       headers: hasHeader(headers, 'content-type')
         ? headers
         : setHeader(headers, 'content-type', 'application/json'),
@@ -139,7 +195,7 @@ export const serializeHttpRequestBody = (
   case 'multipart': {
     const encoded = encodeMultipartBody(body.parts);
     return {
-      body: toOwnedBytes(encoded.body),
+      body: encoded.body,
       headers: setHeader(headers, 'content-type', encoded.contentType),
     };
   }

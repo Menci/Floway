@@ -127,12 +127,16 @@ export const geminiGenerateContentRoutingUnavailableError = (
 ): Err<OperationError<GeminiGenerateContentErrorResponse>> =>
   geminiGenerateContentGatewayError(400, message);
 
+const forgivingUtf8Decoder = new TextDecoder();
+
 const rawErrorSnippet = (body: BufferedHttpBody): string => {
   switch (body.kind) {
   case 'none':
     return '';
   case 'text':
     return body.text.trim();
+  case 'bytes':
+    return forgivingUtf8Decoder.decode(body.bytes).trim();
   case 'json':
     return JSON.stringify(body.value);
   }

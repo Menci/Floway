@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
 import { ollamaUpstreamRegistration } from '../src/index.ts';
 import { ollamaPipelines } from '../src/pipelines/index.ts';
-import type { Fetcher } from '@floway-dev/http';
+import { isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import { isStream, type HostScope } from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -24,6 +24,12 @@ import {
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
+
+const readBodyInit = async (body: FetchInit['body']): Promise<BodyInit | null> =>
+  isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null);
+
+const readBodyJson = async (body: FetchInit['body']): Promise<Record<string, unknown>> =>
+  JSON.parse(await new Response(await readBodyInit(body)).text()) as Record<string, unknown>;
 
 const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_ollama',
@@ -179,7 +185,7 @@ describe('ollamaUpstreamRegistration', () => {
             observedForm = await new Request(url, {
               method: init.method ?? 'POST',
               headers: init.headers as [string, string][],
-              body: init.body as BodyInit,
+              body: await readBodyInit(init.body),
             }).formData();
             return jsonResponse({ text: 'hello' });
           },
@@ -219,7 +225,7 @@ describe('ollamaUpstreamRegistration', () => {
           fetcher: () => async (url, init) => {
             chatUrl = url;
             chatHeaders = new Headers(init.headers);
-            chatBody = JSON.parse(await new Response(init.body).text()) as typeof chatBody;
+            chatBody = await readBodyJson(init.body) as typeof chatBody;
             return sseResponse(
               'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-oss:120b","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n',
             );
@@ -282,7 +288,7 @@ describe('ollamaUpstreamRegistration', () => {
       stubUpstreamServices({
         http: {
           fetcher: () => async (_url, init) => {
-            sentBody = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+            sentBody = await readBodyJson(init.body);
             return sseResponse('data: [DONE]\n\n');
           },
         },
@@ -445,7 +451,7 @@ describe('ollamaUpstreamRegistration', () => {
         path,
         auth: headers.get('authorization'),
         beta: headers.get('anthropic-beta'),
-        body: JSON.parse(await new Response(init.body).text()) as Record<string, unknown>,
+        body: await readBodyJson(init.body),
       });
       if (path === '/v1/responses') {
         return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r1","object":"response","created_at":1,"status":"completed","model":"gpt-oss:120b","output":[]}}\n\n');

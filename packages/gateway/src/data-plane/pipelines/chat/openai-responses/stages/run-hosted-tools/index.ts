@@ -50,6 +50,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import type { SidecarCodec } from '@floway-dev/translate';
 import {
+  formatBufferedBodySnippet,
   operationOk,
   type OperationError,
   type OperationStreamError,
@@ -1050,6 +1051,14 @@ const errorEventFromOperationError = (
       type: 'error',
       code: 'server_error',
       message: error.body.text,
+      param: null,
+    };
+  }
+  if (error.body.kind === 'bytes' && error.body.bytes.byteLength > 0) {
+    return {
+      type: 'error',
+      code: 'server_error',
+      message: formatBufferedBodySnippet(error.body),
       param: null,
     };
   }

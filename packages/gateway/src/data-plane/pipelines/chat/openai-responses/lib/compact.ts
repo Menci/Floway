@@ -39,6 +39,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
+  UpstreamContractError,
   type FlagId,
   type HttpResponseHead,
   type OperationError,
@@ -167,7 +168,14 @@ const buildCompactionEnvelope = (
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2384-L2429
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L3935-L4008
 const missingCompactionUsage = (): never => {
-  throw new TypeError('OpenAI Responses compaction upstream reported no token usage; the compaction resource requires it');
+  throw new UpstreamContractError(
+    'OpenAI Responses compaction upstream reported no token usage; the compaction resource requires it',
+    {
+      status: 200,
+      contentType: 'application/json',
+      bodySnippet: '',
+    },
+  );
 };
 
 export const completeOpenAIResponsesCompaction = (

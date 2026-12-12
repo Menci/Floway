@@ -503,7 +503,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
       errorSpy.mockRestore();
     }
 
-    // Pre-headers panic returns HTTP 502 with the OpenAI internal error envelope.
+    // Pre-headers local panic returns HTTP 500 with the OpenAI internal error envelope.
     const envPrePanic = createTestPipelineEnv();
     const bgPrePanic: Promise<unknown>[] = [];
     await seedAudioModel(envPrePanic);
@@ -518,7 +518,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
       method: 'POST',
       body: makeTranscriptionForm(),
     }));
-    expect(prePanicRes.status).toBe(502);
+    expect(prePanicRes.status).toBe(500);
     expect(await prePanicRes.json()).toMatchObject({
       error: {
         type: 'internal_error',

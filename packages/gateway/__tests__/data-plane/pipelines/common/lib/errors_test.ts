@@ -2,14 +2,18 @@ import { describe, expect, it } from 'vitest';
 
 import {
   filterResponseHeaders,
+  panicHttpStatus,
   protocolError,
   renderOperationErrorResponse,
 } from '../../../../../src/data-plane/pipelines/common/lib/errors.ts';
+import { HttpTransportError } from '@floway-dev/http';
 import {
   encodeJsonBody,
   openaiErrorBody,
   parseJSONWithRawNumbers,
 } from '@floway-dev/protocols/common';
+import { ProxyDialError } from '@floway-dev/proxy';
+import { UpstreamContractError } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
 
@@ -134,6 +138,24 @@ describe('common/errors', () => {
       },
     });
 
+    const bytesRendered = renderOperationErrorResponse(
+      {
+        kind: 'raw',
+        head: { status: 502, headers: [['content-type', 'application/octet-stream'], ['x-trace', 'bin']] },
+        body: { kind: 'bytes', bytes: new Uint8Array([0xff, 0x42, 0x61, 0x64]) },
+      },
+      { wrapNonJson: (text, status) => ({ error: { type: 'upstream_error', status, message: text } }) },
+    );
+    expect(bytesRendered.head.status).toBe(502);
+    expect(bytesRendered.head.headers).toContainEqual(['x-trace', 'bin']);
+    expect(bytesRendered.head.headers).toContainEqual(['content-type', 'application/json']);
+    expect(bytesRendered.body).toEqual({
+      kind: 'json',
+      value: {
+        error: { type: 'upstream_error', status: 502, message: '\ufffdBad' },
+      },
+    });
+
     expect(renderOperationErrorResponse(
       { kind: 'aborted' },
       { wrapNonJson: text => ({ error: { message: text } }) },
@@ -160,5 +182,23 @@ describe('common/errors', () => {
       { stripContentType: true },
     );
     expect(filtered).toEqual([['x-request-id', 'req_1']]);
+  });
+
+  it('maps upstream transport and contract failures to 502 and local panics to 500', () => {
+    const transport = new HttpTransportError(new Error('reset'));
+    const dial = new ProxyDialError('refused', 'tcp-connect');
+    expect(panicHttpStatus(transport)).toBe(502);
+    expect(panicHttpStatus(dial)).toBe(502);
+    expect(panicHttpStatus(new AggregateError([transport, dial]))).toBe(502);
+    expect(panicHttpStatus(new UpstreamContractError('bad upstream payload', {
+      status: 200,
+      contentType: 'application/json',
+      bodySnippet: '{}',
+    }))).toBe(502);
+
+    expect(panicHttpStatus(new Error('local bug'))).toBe(500);
+    expect(panicHttpStatus(new ProxyDialError('bad config', 'config'))).toBe(500);
+    expect(panicHttpStatus(new DOMException('stray abort', 'AbortError'))).toBe(500);
+    expect(panicHttpStatus('non-error')).toBe(500);
   });
 });

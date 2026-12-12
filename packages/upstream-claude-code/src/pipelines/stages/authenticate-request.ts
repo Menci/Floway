@@ -5,7 +5,7 @@ import {
 import { ClaudeCodeOAuthSessionTerminatedError } from '../../auth/oauth.ts';
 import type { ClaudeCodeAccountCredential } from '../../state.ts';
 import { claudeCodeSynthetic503 } from '../lib/errors.ts';
-import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
+import { isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,
   ok,
@@ -97,9 +97,6 @@ export const claudeCodeAuthenticateRequestStage = defineStep({
         }
         if (isFailoverTransportError(error)) {
           return transportError(error);
-        }
-        if (isAbortError(error)) {
-          return abortedError(scope.signal, error);
         }
         throw error;
       }

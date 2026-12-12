@@ -508,7 +508,7 @@ describe('pipelines/rerank', () => {
       [messageField]: "Upstream kind 'custom' does not support operation 'rerank'.",
     });
 
-    // 3. 502 panic response uses the protocol-native envelope with provider_specific_fields.
+    // 3. Local panic response returns HTTP 500 using the protocol-native envelope with provider_specific_fields.
     const panicRes = await withUpstreamHandlers({
       custom: {
         rerank: async () => {
@@ -516,7 +516,7 @@ describe('pipelines/rerank', () => {
         },
       },
     }, () => app.request('http://localhost/rerank', { method: 'POST', body: validBody }));
-    expect(panicRes.status).toBe(502);
+    expect(panicRes.status).toBe(500);
     const panicBody = await panicRes.json() as Record<string, unknown>;
     expect(panicBody).toMatchObject({
       [messageField]: 'rerank crashed',

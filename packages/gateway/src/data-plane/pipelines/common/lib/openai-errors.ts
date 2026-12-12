@@ -1,4 +1,4 @@
-import { protocolError } from './errors.ts';
+import { panicHttpStatus, protocolError } from './errors.ts';
 import { jsonErrorHttpResponse } from './http-response.ts';
 import { internalDebugErrorFields, toInternalDebugError } from '../../../shared/internal-error.ts';
 import type {
@@ -28,7 +28,7 @@ export const openaiInternalErrorPayload = (error: unknown): OpenAIErrorBodyEx =>
 };
 
 export const openaiPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(502, openaiInternalErrorPayload(error));
+  jsonErrorHttpResponse(panicHttpStatus(error), openaiInternalErrorPayload(error));
 
 export const localApiError = (
   status: number,

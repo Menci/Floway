@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { azurePipelines } from '../../src/pipelines/index.ts';
+import { isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import {
   jsonResponse,
@@ -45,7 +46,8 @@ describe('azurePipelines', () => {
         http: {
           capture: captureRecorder(captured),
           fetcher: () => async (_url, init) => {
-            observedBody = JSON.parse(await new Response(init.body).text());
+            const wireBody = isReplayableBody(init.body) ? await readReplayableBody(init.body) : (init.body ?? null);
+            observedBody = JSON.parse(await new Response(wireBody).text());
             return jsonResponse({ object: 'list', data: [] });
           },
         },

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { azureUpstreamRegistration } from '../src/index.ts';
 import { azurePipelines } from '../src/pipelines/index.ts';
-import { directFetcher, type Fetcher } from '@floway-dev/http';
+import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import {
   compose,
   defineBranch,
@@ -42,6 +42,12 @@ import {
 type AzureOp = keyof typeof azurePipelines;
 type AzureDirectRequest<Op extends AzureOp> =
   (typeof azurePipelines)[Op] extends Pipeline<infer Req, any, any> ? Req : never;
+
+const readBodyInit = async (body: FetchInit['body']): Promise<BodyInit | null> =>
+  isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null);
+
+const readBodyJson = async (body: FetchInit['body']): Promise<Record<string, unknown>> =>
+  JSON.parse(await new Response(await readBodyInit(body)).text()) as Record<string, unknown>;
 
 const defaultAzureModels: UpstreamModelConfig[] = [
   {
@@ -231,7 +237,7 @@ describe('azureUpstreamRegistration', () => {
 
     const fetcher: Fetcher = async (url, init) => {
       const headers = new Headers(init.headers);
-      const body = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+      const body = await readBodyJson(init.body);
       seen.push({ url, headers, body });
       if (url.endsWith('/chat/completions')) {
         return sseResponse(
@@ -383,7 +389,7 @@ describe('azureUpstreamRegistration', () => {
       },
       async (url, init) => {
         observedUrl = url;
-        observedBody = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+        observedBody = await readBodyJson(init.body);
         return jsonResponse({ id: 'cmp_1', object: 'response.compaction', output: [] });
       },
     );
@@ -456,7 +462,7 @@ describe('azureUpstreamRegistration', () => {
         url,
         xApiKey: headers.get('x-api-key'),
         version: headers.get('anthropic-version'),
-        body: JSON.parse(await new Response(init.body).text()) as Record<string, unknown>,
+        body: await readBodyJson(init.body),
         beta: headers.get('anthropic-beta'),
       });
       if (url.endsWith('/count_tokens')) return jsonResponse({ input_tokens: 10 });
@@ -538,7 +544,7 @@ describe('azureUpstreamRegistration', () => {
       observedForm = await new Request(url, {
         method: init.method ?? 'POST',
         headers: init.headers as [string, string][],
-        body: init.body as BodyInit,
+        body: await readBodyInit(init.body),
       }).formData();
       return jsonResponse({ data: [{ b64_json: 'x' }], usage: { input_tokens: 3, output_tokens: 4 } });
     };
@@ -588,7 +594,7 @@ describe('azureUpstreamRegistration', () => {
       observedForm = await new Request(url, {
         method: init.method ?? 'POST',
         headers: init.headers as [string, string][],
-        body: init.body as BodyInit,
+        body: await readBodyInit(init.body),
       }).formData();
       return new Response('hello world', { status: 200, headers: { 'content-type': 'text/plain' } });
     };

@@ -15,6 +15,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   jsonErrorHttpResponse,
+  panicHttpStatus,
   runFailoverStage,
   usageEntryFromTokenUsage,
 } from '../common/index.ts';
@@ -116,7 +117,7 @@ const createDecisionEntry = (sourceProtocol: DecisionProtocol) => ({
   })),
   panicResponse: sourceProtocol === 'openai-decisions'
     ? openaiPanicResponse
-    : (error: unknown) => jsonErrorHttpResponse(502, { error: toInternalDebugError(error) }),
+    : (error: unknown) => jsonErrorHttpResponse(panicHttpStatus(error), { error: toInternalDebugError(error) }),
 });
 
 export const typesafeSystemOneEntry = createDecisionEntry('typesafe-systemone');

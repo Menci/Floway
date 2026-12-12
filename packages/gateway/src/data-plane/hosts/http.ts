@@ -20,7 +20,6 @@ import {
   type InboundHttpRequest,
   type InboundHttpResponse,
 } from '../pipelines/common/index.ts';
-import { isAbortError } from '@floway-dev/http';
 import {
   createHostScope,
   filterHeaders,
@@ -235,8 +234,8 @@ export const servePipelineHttp = async (
     host.close();
 
     // Client disconnect before response headers: terminate cleanly without
-    // synthesizing a 502 panic response or archiving a panic dump.
-    if (inboundSignal.aborted || isAbortError(error)) {
+    // synthesizing a panic response or archiving a panic dump.
+    if (inboundSignal.aborted) {
       return new Response(null, { status: 499 });
     }
 

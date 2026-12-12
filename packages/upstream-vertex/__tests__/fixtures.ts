@@ -1,4 +1,4 @@
-import type { FetchInit } from '@floway-dev/http';
+import { isReplayableBody, readReplayableBody, type FetchInit } from '@floway-dev/http';
 import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
@@ -110,11 +110,12 @@ export const vertexRuntimeRepo = (initial: VertexTestRecord): {
 
 const textDecoder = new TextDecoder();
 
-const bodyText = (init: FetchInit): string => {
+const bodyText = async (init: FetchInit): Promise<string> => {
   const body = init.body;
   if (body === undefined || body === null) return '';
   if (typeof body === 'string') return body;
   if (body instanceof Uint8Array) return textDecoder.decode(body);
+  if (isReplayableBody(body)) return textDecoder.decode(await readReplayableBody(body));
   throw new Error(`Unexpected request body: ${String(body)}`);
 };
 
@@ -136,7 +137,7 @@ export const recordingFetcher = (
       url,
       method: init.method ?? 'GET',
       headers: new Headers(init.headers),
-      body: bodyText(init),
+      body: await bodyText(init),
     };
     if (url === 'https://oauth2.googleapis.com/token' || url === 'https://accounts.google.com/o/oauth2/token') {
       token.push(request);

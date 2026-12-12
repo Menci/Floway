@@ -8,8 +8,9 @@ import {
   type OutboundHttpRequest,
 } from './types.ts';
 import {
-  isAbortError,
   isFailoverTransportError,
+  isReplayableBody,
+  readReplayableBody,
   type Fetcher,
   type FetchInit,
 } from '@floway-dev/http';
@@ -58,19 +59,30 @@ export const sendHttp = async (
   }
 
   const serialized = serializeHttpRequestBody(req.body, req.headers);
-  const recorder = options.capture?.({
-    upstreamId: req.upstreamId,
-    url: req.url,
-    method: req.method,
-    headers: serialized.headers,
-    body: serialized.body,
-  });
+  let wireBody: FetchInit['body'] = serialized.body;
+  let recorder: HttpCaptureRecorder | undefined;
+  if (options.capture !== undefined) {
+    const capturedBody = isReplayableBody(serialized.body)
+      ? await readReplayableBody(serialized.body)
+      : serialized.body;
+    if (options.signal.aborted) {
+      return { ok: false, error: abortedHttpTransportFailure(options.signal) };
+    }
+    wireBody = capturedBody;
+    recorder = options.capture({
+      upstreamId: req.upstreamId,
+      url: req.url,
+      method: req.method,
+      headers: serialized.headers,
+      body: capturedBody,
+    });
+  }
 
   const init: FetchInit = {
     method: req.method,
     headers: headersToWireLines(serialized.headers),
     signal: options.signal,
-    ...(serialized.body === undefined ? {} : { body: serialized.body }),
+    ...(wireBody === undefined ? {} : { body: wireBody }),
   };
 
   const dialStartedAt = performance.now();
@@ -78,8 +90,8 @@ export const sendHttp = async (
   try {
     response = await options.fetcher(req.url, init);
   } catch (error) {
-    if (options.signal.aborted || isAbortError(error)) {
-      recorder?.cancel(options.signal.aborted ? options.signal.reason : error);
+    if (options.signal.aborted) {
+      recorder?.cancel(options.signal.reason);
       return {
         ok: false,
         error: abortedHttpTransportFailure(options.signal, error),

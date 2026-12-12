@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { geminiGenerateContentEntry } from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/index.ts';
+import { renderGeminiGenerateContentError } from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/lib/encode-http.ts';
 import {
   stripSafetySettingsFromPayload,
   stripUnsupportedPartFieldsFromPayload,
@@ -23,6 +24,7 @@ import {
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
+import { HttpTransportError } from '@floway-dev/http';
 import {
   compile,
   compose,
@@ -193,7 +195,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       expect(badJsonRes.status).toBe(400);
       expect(JSON.parse(badJsonRes.bodyText)).toMatchObject({ error: { code: 400, status: 'INVALID_ARGUMENT' } });
 
-      // Pre-header panic response -> HTTP 500 Google RPC
+      // Pre-header panic response -> HTTP 500 Google RPC (AIP-193 INTERNAL) for both local and transport errors
       const panicResp = geminiGenerateContentEntry.panicResponse(new Error('gemini pre-header panic'))['inbound.http.response'];
       expect(panicResp.head.status).toBe(500);
       expect(panicResp.body).toMatchObject({
@@ -202,6 +204,8 @@ describe('chat/gemini-generate-content pipeline', () => {
           error: { code: 500, status: 'INTERNAL', message: 'gemini pre-header panic' },
         },
       });
+      const transportPanicResp = geminiGenerateContentEntry.panicResponse(new HttpTransportError(new Error('dial reset')))['inbound.http.response'];
+      expect(transportPanicResp.head.status).toBe(500);
 
       // models/ prefix tolerated on :generateContent + stray model stripped + usage metering (candidates + thoughts, cached split)
       const genRes = await runHttpEntry(geminiGenerateContentEntry, env.services, {
@@ -394,10 +398,21 @@ describe('chat/gemini-generate-content pipeline', () => {
       url: 'http://localhost/v1beta/models/gemini-2.5-pro:generateContent',
       body: jsonBody({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
     }));
-    expect(errRes.status).toBe(412);
+    expect(errRes.status).toBe(400);
     expect(errRes.headers.some(([name, v]) => name.toLowerCase() === 'request-id' && v === 'req_rpc_412')).toBe(true);
     expect(JSON.parse(errRes.bodyText)).toEqual({
       error: { code: 412, status: 'FAILED_PRECONDITION', message: 'not ready' },
+    });
+
+    const bytesErr = renderGeminiGenerateContentError({
+      kind: 'raw',
+      head: { status: 503, headers: [['content-type', 'application/octet-stream']] },
+      body: { kind: 'bytes', bytes: new Uint8Array([0xff, 0x20, 0x62, 0x61, 0x64, 0x20]) },
+    });
+    expect(bytesErr.head.status).toBe(503);
+    expect(bytesErr.body).toEqual({
+      kind: 'json',
+      value: { error: { code: 503, status: 'UNAVAILABLE', message: '\ufffd bad' } },
     });
 
     let mode: 'truncated' | 'panic' = 'truncated';

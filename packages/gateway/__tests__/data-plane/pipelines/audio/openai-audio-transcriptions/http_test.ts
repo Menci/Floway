@@ -258,3 +258,51 @@ test('/v1/audio/transcriptions treats a string-valued SSE error event as an in-b
   assertEquals(performance.neutral, 0);
   assertEquals(performance.errorsNoOutput, 1);
 });
+
+test('/v1/audio/transcriptions preserves text/plain for JSON-looking 2xx bodies and passes invalid UTF-8 2xx bytes losslessly', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await registerAudioModel(repo);
+
+  await withMockedFetch(
+    () => new Response('{"ok":true}', {
+      status: 200,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'x-plain-trace': 'trace-plain' },
+    }),
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { 'x-api-key': apiKey.key },
+        body: transcriptionForm([['response_format', 'text']]),
+      });
+      assertEquals(response.status, 200);
+      assertEquals(response.headers.get('content-type'), 'text/plain; charset=utf-8');
+      assertEquals(response.headers.get('x-plain-trace'), 'trace-plain');
+      assertEquals(await response.text(), '{"ok":true}');
+    },
+  );
+
+  const rawBinary = new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0x41, 0xc3, 0x28]);
+  await withMockedFetch(
+    () => new Response(rawBinary, {
+      status: 200,
+      headers: { 'content-type': 'application/octet-stream', 'x-bin-trace': 'trace-bin' },
+    }),
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { 'x-api-key': apiKey.key },
+        body: transcriptionForm(),
+      });
+      assertEquals(response.status, 200);
+      assertEquals(response.headers.get('content-type'), 'application/octet-stream');
+      assertEquals(response.headers.get('x-bin-trace'), 'trace-bin');
+      assertEquals(new Uint8Array(await response.arrayBuffer()), rawBinary);
+    },
+  );
+
+  await flushAsyncWork();
+  const usageRows = await repo.usage.listAll();
+  assertEquals(usageRows.length, 1);
+  assertEquals(usageRows[0].requests, 2);
+  assertEquals(usageRows[0].metrics, []);
+});

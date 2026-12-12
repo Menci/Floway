@@ -14,6 +14,7 @@ import {
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
+  panicHttpStatus,
   webSocketMessageBytes,
   webSocketMessageText,
   type GatewayCoreOutput,
@@ -175,11 +176,11 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     } catch (error) {
       teardownTurnCall();
       if (connectionSignal.aborted) return;
-      // Pre-header internal panics preserve HTTP status 500 on WebSocket.
-      failTurn(500, serverErrorEnvelope(error));
+      const status = panicHttpStatus(error);
+      failTurn(status, serverErrorEnvelope(error));
       if (dump !== null) {
         dump.failed(error);
-        ctx.scope.services.persistTurnDump(dump, 500);
+        ctx.scope.services.persistTurnDump(dump, status);
       }
       return;
     }
@@ -209,10 +210,11 @@ export const runOpenAIResponsesWebSocketTurn = async (options: {
     });
   } catch (error) {
     if (connectionSignal.aborted) return;
-    failTurn(500, serverErrorEnvelope(error));
+    const status = panicHttpStatus(error);
+    failTurn(status, serverErrorEnvelope(error));
     if (dump !== null) {
       dump.failed(error);
-      ctx.scope.services.persistTurnDump(dump, 500);
+      ctx.scope.services.persistTurnDump(dump, status);
     }
   }
 };

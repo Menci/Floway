@@ -151,17 +151,35 @@ describe('Copilot token exchange retries and validation', () => {
     expect(tokenAttempts).toBe(1);
   });
 
-  test('preserves an AbortError thrown by the token fetcher without retrying', async () => {
+  test('stops without retrying on caller signal abort, but retries a stray AbortError when signal is not aborted', async () => {
     const { repo } = createRepoAndClearCache();
+    const controller = new AbortController();
     const reason = new DOMException('fetch cancelled', 'AbortError');
     let tokenAttempts = 0;
-    const fetcher: Fetcher = async () => {
+    const abortingFetcher: Fetcher = async () => {
       tokenAttempts++;
+      controller.abort(reason);
       throw reason;
     };
 
-    await expect(acquireCopilotToken(defaultAuth(), fetcher, repo)).rejects.toBe(reason);
+    await expect(acquireCopilotToken(defaultAuth(), abortingFetcher, repo, { signal: controller.signal })).rejects.toBe(reason);
     expect(tokenAttempts).toBe(1);
+
+    // When signal.aborted is false, a stray AbortError is not treated as caller abort and retries.
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const strayAbort = new DOMException('upstream timeout', 'AbortError');
+    let strayAttempts = 0;
+    const retryingFetcher: Fetcher = async () => {
+      strayAttempts++;
+      if (strayAttempts === 1) throw strayAbort;
+      return tokenResponse('tok-after-stray-abort');
+    };
+    const retryPromise = acquireCopilotToken(defaultAuth(), retryingFetcher, repo, { signal: new AbortController().signal });
+    await vi.runAllTimersAsync();
+    const recovered = await retryPromise;
+    expect(strayAttempts).toBe(2);
+    expect(recovered.token.token).toBe('tok-after-stray-abort');
   });
 
   test('preserves a signal reason when cancelled during backoff', async () => {

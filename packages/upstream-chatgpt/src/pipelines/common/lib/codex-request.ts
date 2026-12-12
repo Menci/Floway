@@ -27,6 +27,8 @@ import {
   type UpstreamStateRepo,
 } from '@floway-dev/upstream';
 
+const utf8Decoder = new TextDecoder();
+
 export interface ChatGPTActiveAccount {
   readonly identity: ChatGPTAccountIdentity;
   readonly account: ChatGPTAccountCredential;
@@ -329,9 +331,16 @@ export const parseChatGPTUpstreamError = (
   case 'protocol':
     return extractChatGPTErrorFromJson(error.error);
   case 'raw':
-    if (error.body.kind === 'none') return { code: null, message: '' };
-    if (error.body.kind === 'text') return { code: null, message: error.body.text.slice(0, 256) };
-    return extractChatGPTErrorFromJson(error.body.value);
+    switch (error.body.kind) {
+    case 'none':
+      return { code: null, message: '' };
+    case 'text':
+      return { code: null, message: error.body.text.slice(0, 256) };
+    case 'bytes':
+      return { code: null, message: utf8Decoder.decode(error.body.bytes).slice(0, 256) };
+    case 'json':
+      return extractChatGPTErrorFromJson(error.body.value);
+    }
   case 'transport':
     return { code: null, message: error.error.message };
   case 'aborted':

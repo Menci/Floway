@@ -49,7 +49,7 @@ import {
   type OpenAIResponsesWebSearchAction,
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, type OperationError } from '@floway-dev/upstream';
+import { formatBufferedBodySnippet, hasFlag, type OperationError } from '@floway-dev/upstream';
 
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_tool.py
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_preview_tool.py
@@ -436,7 +436,47 @@ const expandWebSearchCall = (
 
 type WebSearchSlotResolution =
   | { readonly kind: 'ok'; readonly ir: WebSearchCallIR }
+  | { readonly kind: 'failed'; readonly ir: WebSearchCallIR }
   | { readonly kind: 'aborted'; readonly reason?: unknown };
+
+const errorMessage = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error));
+
+const abortedResolution = (signal: AbortSignal): WebSearchSlotResolution => ({
+  kind: 'aborted',
+  ...(signal.reason === undefined ? {} : { reason: signal.reason }),
+});
+
+const executionErrorIr = (
+  action: OpenAIResponsesWebSearchAction,
+  message: string,
+): WebSearchCallIR => ({
+  action,
+  results: [],
+  outputText: `Error: web_search failed: ${message}`,
+});
+
+const derivePlannedWebSearchAction = (
+  parsed: ParsedWebSearchOperations,
+  commands: Record<string, unknown>,
+): OpenAIResponsesWebSearchAction => {
+  if (parsed.kind === 'ops' && parsed.ops.length > 0) {
+    const first = parsed.ops[0]!;
+    if (first.kind === 'search') {
+      const queries = parsed.ops
+        .filter((op): op is Extract<WebSearchOperation, { kind: 'search' }> => op.kind === 'search')
+        .map(op => op.query);
+      return { type: 'search', query: queries.join(' | '), queries };
+    }
+    if (first.kind === 'open') {
+      return first.url.length > 0 ? { type: 'open_page', url: first.url } : { type: 'open_page' };
+    }
+    if (first.kind === 'find') {
+      return { type: 'find_in_page', url: first.url, pattern: first.pattern };
+    }
+  }
+  return { type: 'search', query: Object.keys(commands).join(', ') };
+};
 
 const parseAlphaUpstreamError = (
   error: Extract<OperationError<OpenAIErrorBodyEx>, { readonly kind: 'protocol' | 'raw' }>,
@@ -464,6 +504,9 @@ const executeAlphaSearchViaSubRequest = async (args: {
   readonly action: OpenAIResponsesWebSearchAction;
 }): Promise<WebSearchSlotResolution> => {
   const { producerCtx, sessionId, commands, settings, input, action } = args;
+  const { signal } = producerCtx.producer;
+  if (signal.aborted) return abortedResolution(signal);
+
   const res = await producerCtx.runSubRequest(alphaSearchSubRequestEntry, {
     'inbound.http.headers': [],
     payload: {
@@ -476,11 +519,12 @@ const executeAlphaSearchViaSubRequest = async (args: {
 
   if (!res.response.ok) {
     const error = res.response.error;
-    if (error.kind === 'transport') {
-      throw error.error;
-    }
     if (error.kind === 'aborted') {
       return { kind: 'aborted', ...(error.reason === undefined ? {} : { reason: error.reason }) };
+    }
+    if (signal.aborted) return abortedResolution(signal);
+    if (error.kind === 'transport') {
+      return { kind: 'failed', ir: executionErrorIr(action, errorMessage(error.error)) };
     }
     const status = error.head.status;
     const details = parseAlphaUpstreamError(error);
@@ -493,16 +537,28 @@ const executeAlphaSearchViaSubRequest = async (args: {
         ? JSON.stringify(error.body.value)
         : error.body.kind === 'text'
           ? error.body.text
-          : '';
-    throw new Error(details?.message ?? `OpenAI search upstream returned HTTP ${status}: ${raw}`);
+          : error.body.kind === 'bytes' && error.body.bytes.byteLength > 0
+            ? formatBufferedBodySnippet(error.body)
+            : '';
+    return {
+      kind: 'failed',
+      ir: executionErrorIr(action, details?.message ?? `OpenAI search upstream returned HTTP ${status}: ${raw}`),
+    };
   }
 
+  if (signal.aborted) return abortedResolution(signal);
   const bodyValue = res.response.value.body;
   if (bodyValue.kind !== 'json') {
-    throw new Error('OpenAI search upstream returned a non-JSON success body');
+    return {
+      kind: 'failed',
+      ir: executionErrorIr(action, 'OpenAI search upstream returned a non-JSON success body'),
+    };
   }
   if (!isJsonObject(bodyValue.value) || typeof bodyValue.value.output !== 'string') {
-    throw new Error('OpenAI search upstream response must include an output string');
+    return {
+      kind: 'failed',
+      ir: executionErrorIr(action, 'OpenAI search upstream response must include an output string'),
+    };
   }
   const output = bodyValue.value.output;
   return {
@@ -519,16 +575,32 @@ const executeAlphaSearchViaSubRequest = async (args: {
 
 const ITERATION_CAP = 30;
 
-const eagerResolver = <T>(promise: Promise<T>): (() => Promise<T>) => {
-  const settled = promise.then(
-    value => ({ ok: true as const, value }),
-    error => ({ ok: false as const, error }),
-  );
-  return async () => {
-    const result = await settled;
-    if (result.ok) return result.value;
-    throw result.error;
+const settleSlot = (
+  run: () => Promise<WebSearchSlotResolution>,
+  action: OpenAIResponsesWebSearchAction,
+  signal: AbortSignal,
+): (() => Promise<WebSearchSlotResolution>) => {
+  if (signal.aborted) {
+    const aborted = Promise.resolve(abortedResolution(signal));
+    return () => aborted;
+  }
+  const handleError = (error: unknown): WebSearchSlotResolution => {
+    if (signal.aborted) return abortedResolution(signal);
+    if (error instanceof UnsupportedLocalWebSearchFeatureError) {
+      return { kind: 'ok', ir: unsupportedLocalWebSearchFeatureIr(action, error.message) };
+    }
+    return { kind: 'failed', ir: executionErrorIr(action, errorMessage(error)) };
   };
+  let promise: Promise<WebSearchSlotResolution>;
+  try {
+    promise = run().then(
+      resolution => (signal.aborted && resolution.kind !== 'aborted' ? abortedResolution(signal) : resolution),
+      handleError,
+    );
+  } catch (error) {
+    promise = Promise.resolve(handleError(error));
+  }
+  return () => promise;
 };
 
 const planShimSlot = (args: {
@@ -558,9 +630,12 @@ const planShimSlot = (args: {
     producerCtx,
   } = args;
 
-  const callSession: WebSearchExecutionSession = responseLength === undefined
-    ? session
-    : { ...session, responseLength };
+  const { signal } = producerCtx.producer;
+  const callSession: WebSearchExecutionSession = {
+    ...session,
+    signal,
+    ...(responseLength === undefined ? {} : { responseLength }),
+  };
 
   if (loopState.iterationCount > ITERATION_CAP) {
     return {
@@ -590,33 +665,23 @@ const planShimSlot = (args: {
     };
   }
 
+  const plannedAction = derivePlannedWebSearchAction(parsed, commands);
+
   if (passthroughAlpha) {
-    const first = parsed.ops[0]!;
-    let action: OpenAIResponsesWebSearchAction;
-    if (first.kind === 'search') {
-      const queries = parsed.ops
-        .filter((op): op is Extract<WebSearchOperation, { kind: 'search' }> => op.kind === 'search')
-        .map(op => op.query);
-      action = queries.length === 1
-        ? { type: 'search', query: queries[0]!, queries }
-        : { type: 'search', query: queries.join(' | '), queries };
-    } else if (first.kind === 'open') {
-      action = { type: 'open_page', url: first.url };
-    } else if (first.kind === 'find') {
-      action = { type: 'find_in_page', url: first.url, pattern: first.pattern };
-    } else {
-      action = { type: 'search', query: Object.keys(commands).join(', ') };
-    }
     return {
       id: synthesizeWebSearchCallId(),
-      resolve: eagerResolver(executeAlphaSearchViaSubRequest({
-        producerCtx,
-        sessionId,
-        commands,
-        settings,
-        input: currentInput,
-        action,
-      })),
+      resolve: settleSlot(
+        () => executeAlphaSearchViaSubRequest({
+          producerCtx,
+          sessionId,
+          commands,
+          settings,
+          input: currentInput,
+          action: plannedAction,
+        }),
+        plannedAction,
+        signal,
+      ),
     };
   }
 
@@ -637,7 +702,9 @@ const planShimSlot = (args: {
     }
     return {
       id: synthesizeWebSearchCallId(),
-      resolve: async () => { throw error; },
+      resolve: async () => (signal.aborted
+        ? abortedResolution(signal)
+        : { kind: 'failed', ir: executionErrorIr(plannedAction, errorMessage(error)) }),
     };
   }
 
@@ -645,8 +712,10 @@ const planShimSlot = (args: {
     const searchOps = parsed.ops as Array<Extract<WebSearchOperation, { kind: 'search' }>>;
     return {
       id: synthesizeWebSearchCallId(),
-      resolve: eagerResolver(
-        runBackendSearchMulti(searchOps, callSession).then(ir => ({ kind: 'ok' as const, ir })),
+      resolve: settleSlot(
+        () => runBackendSearchMulti(searchOps, callSession).then(ir => ({ kind: 'ok' as const, ir })),
+        plannedAction,
+        signal,
       ),
     };
   }
@@ -669,10 +738,14 @@ const planShimSlot = (args: {
 
   return {
     id: synthesizeWebSearchCallId(),
-    resolve: eagerResolver(
-      startBatchFetch(parsed, callSession)
-        .then(async batch => await executeOperationToIr(parsed.ops[0]!, callSession, batch))
-        .then(ir => ({ kind: 'ok' as const, ir })),
+    resolve: settleSlot(
+      async () => {
+        const batch = await startBatchFetch(parsed, callSession);
+        const ir = await executeOperationToIr(parsed.ops[0]!, callSession, batch);
+        return { kind: 'ok' as const, ir };
+      },
+      plannedAction,
+      signal,
     ),
   };
 };
@@ -761,10 +834,20 @@ export const webSearchHostedTool: HostedToolRegistration = async ({ payload, mod
                       ...(resolved.reason === undefined ? {} : { reason: resolved.reason }),
                     };
                   }
+                  if (producerCtx.producer.signal.aborted) {
+                    const { reason } = producerCtx.producer.signal;
+                    return {
+                      aborted: true as const,
+                      ...(reason === undefined ? {} : { reason }),
+                    };
+                  }
                   const ir = resolved.ir;
+                  const status: OpenAIResponsesOutputWebSearchCall['status'] = resolved.kind === 'failed'
+                    ? 'failed'
+                    : 'completed';
                   const item: HostedToolOutputItem & Omit<OpenAIResponsesOutputWebSearchCall, 'id'> = includeSearchResults
-                    ? { type: 'web_search_call', status: 'completed', action: ir.action, results: ir.results }
-                    : { type: 'web_search_call', status: 'completed', action: ir.action };
+                    ? { type: 'web_search_call', status, action: ir.action, results: ir.results }
+                    : { type: 'web_search_call', status, action: ir.action };
                   return {
                     item,
                     endEvents: [{ type: 'response.web_search_call.completed' }],

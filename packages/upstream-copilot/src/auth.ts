@@ -2,7 +2,6 @@ import { githubApiOrigin } from './github-host.ts';
 import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamState } from './state.ts';
 import {
   HTTP_TRANSPORT_FAILURE,
-  isAbortError,
   isFailoverTransportError,
   signalAbortReason,
   type Fetcher,
@@ -146,8 +145,7 @@ const retryCopilotTokenFetch = async <T>(
       return await fn();
     } catch (error) {
       if (
-        isAbortError(error)
-        || signal?.aborted
+        signal?.aborted === true
         || (isCopilotTokenFetchError(error) && !isRetryableTokenFetchStatus(error.head.status))
         || error instanceof CopilotTokenResponseError
         || isNonRetryableTransportConfigError(error)

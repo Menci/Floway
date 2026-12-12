@@ -3,7 +3,7 @@ import { createReplayableRequest, type ReplayableRequest } from './replayable-re
 import { runUpstreamTransport } from './transport-error.ts';
 import { DIRECT_CONNECT_ID, DIRECT_FETCH_ID, entryMatchesColo, isDirectFallbackId } from '../repo/proxy-fallback-list.ts';
 import type { Repo } from '../repo/types.ts';
-import { isAbortError, type Fetcher, type FetchInit, type HttpContentDecoders, type HttpRequest } from '@floway-dev/http';
+import type { Fetcher, FetchInit, HttpContentDecoders, HttpRequest } from '@floway-dev/http';
 import type { SocketDial } from '@floway-dev/platform';
 import { ProxyDialError, type ProxyConfig, type ProxyRequestTarget, type RunDirectConnectRequestOptions, type RunProxiedRequestOptions } from '@floway-dev/proxy';
 import type { ProxyFallbackEntry } from '@floway-dev/upstream';
@@ -174,7 +174,7 @@ const tryOne = async (
       // Direct egress is the runtime's fetch — it never raises ProxyDialError,
       // so we don't touch the backoff table for this entry.
       const init = request.fetchInit();
-      return await runUpstreamTransport(() => input.runDirectFetch(url, init));
+      return await runUpstreamTransport(() => input.runDirectFetch(url, init), request.signal);
     }
     if (id === DIRECT_CONNECT_ID) {
       const prepared = await request.prepared();
@@ -185,7 +185,7 @@ const tryOne = async (
         prepared.target,
         prepared.request,
         options,
-      ));
+      ), request.signal);
     }
     const config = input.proxyById.get(id);
     if (!config) {
@@ -213,7 +213,7 @@ const tryOne = async (
       prepared.target,
       prepared.request,
       options,
-    ));
+    ), request.signal);
     // A successful dial after a previous failure must clear the backoff so
     // the next failure restarts at n=1 instead of resuming the geometric
     // schedule from where it left off. Mirror the failure-path policy: a
@@ -232,7 +232,7 @@ const tryOne = async (
     // Caller-driven cancellation must propagate up immediately. Without
     // this, a client disconnect would let the dial chain continue burning
     // the deadline budget against every other entry in the list.
-    if (isAbortError(err)) {
+    if (request.signal?.aborted) {
       throw err;
     }
     if (id === DIRECT_FETCH_ID) {
@@ -252,7 +252,7 @@ const tryOne = async (
         // Fetch owns the outcome here, including an HTTP error or rejection.
         if (!hasDirectFetch && err.stage === 'tcp-connect' && directSocketDial?.shouldConnectErrorFallbackToFetch?.(err.cause)) {
           const init = request.fetchInit();
-          return await runUpstreamTransport(() => input.runDirectFetch(url, init));
+          return await runUpstreamTransport(() => input.runDirectFetch(url, init), request.signal);
         }
         errors.push(err);
         return null;

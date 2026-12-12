@@ -1143,7 +1143,7 @@ describe('createDecodeProtocolResponseStage', () => {
       }
     }
 
-    // Single-element array wrapped [{ error }] with HTTP status differing from valid 4xx/5xx RPC code -> normalizes head.status
+    // Single-element array wrapped [{ error }] preserves wire HTTP status even when body error.code differs
     const arrayGeminiErr = { error: { code: 503, message: 'Service unavailable', status: 'UNAVAILABLE' } };
     const arrayGeminiRun = await runPipeline(
       geminiPipeline,
@@ -1165,14 +1165,14 @@ describe('createDecodeProtocolResponseStage', () => {
     if (!arrayGeminiRun.response.response.ok) {
       expect(arrayGeminiRun.response.response.error.kind).toBe('protocol');
       if (arrayGeminiRun.response.response.error.kind === 'protocol') {
-        expect(arrayGeminiRun.response.response.error.head.status).toBe(503);
+        expect(arrayGeminiRun.response.response.error.head.status).toBe(400);
         expect(getHeader(arrayGeminiRun.response.response.error.head.headers, 'x-google-trace')).toBe('g-2');
         expect(arrayGeminiRun.response.response.error.error).toEqual(arrayGeminiErr);
       }
     }
 
-    // Out-of-range gRPC error.code (e.g., 8 = RESOURCE_EXHAUSTED in gRPC numbering) normalizes head.status to 500
-    const grpcCodeErr = { error: { code: 8, message: 'gRPC resource exhausted', status: 'RESOURCE_EXHAUSTED' } };
+    // Out-of-range gRPC error.code (e.g., 16 = UNAUTHENTICATED on HTTP 401) preserves wire HTTP status 401
+    const grpcCodeErr = { error: { code: 16, message: 'Request had invalid authentication credentials.', status: 'UNAUTHENTICATED' } };
     const grpcCodeRun = await runPipeline(
       geminiPipeline,
       {
@@ -1183,7 +1183,7 @@ describe('createDecodeProtocolResponseStage', () => {
       stubUpstreamServices({
         http: {
           fetcher: () => async () => new Response(JSON.stringify([grpcCodeErr]), {
-            status: 400,
+            status: 401,
             headers: { 'content-type': 'application/json', 'x-google-trace': 'g-3' },
           }),
         },
@@ -1193,7 +1193,7 @@ describe('createDecodeProtocolResponseStage', () => {
     if (!grpcCodeRun.response.response.ok) {
       expect(grpcCodeRun.response.response.error.kind).toBe('protocol');
       if (grpcCodeRun.response.response.error.kind === 'protocol') {
-        expect(grpcCodeRun.response.response.error.head.status).toBe(500);
+        expect(grpcCodeRun.response.response.error.head.status).toBe(401);
         expect(getHeader(grpcCodeRun.response.response.error.head.headers, 'x-google-trace')).toBe('g-3');
         expect(grpcCodeRun.response.response.error.error).toEqual(grpcCodeErr);
       }

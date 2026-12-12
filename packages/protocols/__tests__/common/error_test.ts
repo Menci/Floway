@@ -8,6 +8,7 @@ describe('decodeOpenAIError', () => {
     expect(decodeOpenAIError({ kind: 'json', value: body })).toEqual({ error: body });
     expect(decodeOpenAIError({ kind: 'json', value: { type: 'error', message: 'flat' } })).toBeNull();
     expect(decodeOpenAIError({ kind: 'text', text: 'bad gateway' })).toBeNull();
+    expect(decodeOpenAIError({ kind: 'bytes', bytes: new Uint8Array([0xff, 0x00]) })).toBeNull();
     expect(decodeOpenAIError({ kind: 'none' })).toBeNull();
   });
 });

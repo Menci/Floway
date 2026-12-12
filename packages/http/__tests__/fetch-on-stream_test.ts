@@ -264,6 +264,135 @@ describe('fetchOnStream — request body serialization', () => {
 
     expect(writable.locked).toBe(false);
   });
+
+  it('streams a ReplayableBody with exact Content-Length and replays identically across attempts', async () => {
+    const chunks = ['streamed ', 'body'];
+    let opens = 0;
+    const body = {
+      contentLength: 13,
+      open: () => {
+        opens += 1;
+        let index = 0;
+        return new ReadableStream<Uint8Array>({
+          pull(controller) {
+            const chunk = chunks[index++];
+            if (chunk === undefined) controller.close();
+            else controller.enqueue(new TextEncoder().encode(chunk));
+          },
+        });
+      },
+    };
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const fake = makeFakeDuplex();
+      const promise = fetchOnStream(
+        { readable: fake.readable, writable: fake.writable },
+        { method: 'POST', path: '/', headers: [['Host', 'h']], body },
+      );
+      fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+      fake.endResponse();
+      await promise;
+
+      const text = decodeAscii(fake.written());
+      expect(text).toContain('Content-Length: 13\r\n');
+      expect(text.endsWith('\r\n\r\nstreamed body')).toBe(true);
+    }
+    expect(opens).toBe(2);
+  });
+
+  it('does not pull the next ReplayableBody chunk while the writer is backpressured', async () => {
+    const fake = makeFakeDuplex();
+    const blocked = Promise.withResolvers<void>();
+    let pulls = 0;
+    let writes = 0;
+    const writable = new WritableStream<Uint8Array>({
+      async write(chunk) {
+        writes += 1;
+        if (writes === 2) await blocked.promise;
+        const writer = fake.writable.getWriter();
+        try {
+          await writer.write(chunk);
+        } finally {
+          writer.releaseLock();
+        }
+      },
+    });
+    const body = {
+      contentLength: 2,
+      open: () => new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          if (pulls <= 2) controller.enqueue(new Uint8Array([0x60 + pulls]));
+          else controller.close();
+        },
+      }, { highWaterMark: 0 }),
+    };
+    const promise = fetchOnStream(
+      { readable: fake.readable, writable },
+      { method: 'POST', path: '/', headers: [['Host', 'h']], body },
+    );
+
+    await vi.waitFor(() => expect(writes).toBe(2));
+    expect(pulls).toBe(1);
+    blocked.resolve();
+    fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+    fake.endResponse();
+
+    await promise;
+    expect(pulls).toBe(3);
+  });
+
+  it.each([
+    { contentLength: 2, payload: 'one', title: 'exceeds' },
+    { contentLength: 4, payload: 'one', title: 'ends before' },
+  ])('rejects a ReplayableBody stream that $title its declared length', async ({ contentLength, payload }) => {
+    const fake = makeFakeDuplex();
+    const body = {
+      contentLength,
+      open: () => new Blob([payload]).stream(),
+    };
+
+    await expect(fetchOnStream(
+      { readable: fake.readable, writable: fake.writable },
+      { method: 'POST', path: '/', headers: [['Host', 'h']], body },
+    )).rejects.toThrow(RangeError);
+  });
+
+  it('cancels a ReplayableBody source with the original writer failure', async () => {
+    const fake = makeFakeDuplex();
+    const failure = new Error('socket write failed');
+    const cancel = vi.fn(() => {
+      throw new Error('source cancellation failed');
+    });
+    let writes = 0;
+    const writable = new WritableStream<Uint8Array>({
+      write() {
+        writes += 1;
+        if (writes === 2) throw failure;
+      },
+    });
+
+    const promise = fetchOnStream(
+      { readable: fake.readable, writable },
+      {
+        method: 'POST',
+        path: '/',
+        headers: [['Host', 'h']],
+        body: {
+          contentLength: 1,
+          open: () => new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1]));
+            },
+            cancel,
+          }),
+        },
+      },
+    );
+
+    await expect(promise).rejects.toBe(failure);
+    expect(cancel).toHaveBeenCalledWith(failure);
+  });
 });
 
 describe('fetchOnStream — writer-lock release on rejected calls', () => {

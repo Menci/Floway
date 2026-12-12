@@ -23,6 +23,7 @@ import type { AuthVars } from '../../../src/middleware/auth.ts';
 import { initBackgroundSchedulerResolver } from '../../../src/runtime/background.ts';
 import { trackBackground } from '../../test-utils/background-tracker.ts';
 import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from './../pipelines/common/test-fixtures.ts';
+import { HttpTransportError } from '@floway-dev/http';
 import {
   compile,
   compose,
@@ -240,9 +241,29 @@ describe('servePipelineHttp & DumpAccumulator', () => {
       panicResponse: openaiPanicResponse,
     }));
     const openaiRes = await openaiPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
-    expect(openaiRes.status).toBe(502);
+    expect(openaiRes.status).toBe(500);
     const openaiJson = await openaiRes.json() as { error: { message: string } };
     expect(openaiJson.error.message).toContain('pre-header boom');
+
+    const transportPanicEntry = compile(compose({
+      name: 'test:transport-panic',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:transport-panic',
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async () => {
+          throw new HttpTransportError(new Error('upstream connection reset'));
+        },
+      })],
+    }));
+    const transportPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
+      entry: transportPanicEntry,
+      panicResponse: openaiPanicResponse,
+    }));
+    const transportRes = await transportPanicApp.request('http://localhost/v1/test', { method: 'POST', body: '{}' });
+    expect(transportRes.status).toBe(502);
 
     const geminiPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry: panicEntry,
@@ -253,7 +274,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     await Promise.allSettled(bg);
   });
 
-  it('terminates cleanly on pre-header client abort without rendering a 502 panic or archiving a panic dump', async () => {
+  it('terminates cleanly on pre-header client abort without rendering a panic or archiving a panic dump, while a stray AbortError with an active signal panics', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
@@ -290,6 +311,32 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(res.status).toBe(499);
     expect(panicSpy).not.toHaveBeenCalled();
     expect(env.dumpStubs.stored).toHaveLength(0);
+
+    const strayAbortEntry = compile(compose({
+      name: 'test:stray-abort',
+      spaces: [gatewaySpace],
+      request: INBOUND_HTTP_REQUEST,
+      response: INBOUND_HTTP_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:stray-abort',
+        response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
+        execute: async () => {
+          throw new HttpTransportError(new DOMException('upstream timed out', 'AbortError'));
+        },
+      })],
+    }));
+    const strayAbortApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
+      entry: strayAbortEntry,
+      panicResponse: openaiPanicResponse,
+    }));
+    const activeController = new AbortController();
+    const strayRes = await strayAbortApp.request(new Request('http://localhost/v1/test', {
+      method: 'POST',
+      body: '{}',
+      signal: activeController.signal,
+    }));
+    await Promise.allSettled(bg);
+    expect(strayRes.status).toBe(502);
   });
 
   it('surfaces dump archive write failures to waitUntil and logs to console.error', async () => {

@@ -45,6 +45,8 @@ export const serializeBufferedHttpResponseBody = (
     return toOwnedBytes(encodeJsonBody(body.value));
   case 'text':
     return toOwnedBytes(textEncoder.encode(body.text));
+  case 'bytes':
+    return toOwnedBytes(body.bytes);
   }
 };
 

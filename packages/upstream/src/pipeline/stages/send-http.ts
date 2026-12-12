@@ -6,7 +6,7 @@ import {
 import type { UpstreamSnapshot } from '../../record.ts';
 import type { OutboundHttpRawResponse } from '../http.ts';
 import type { UpstreamServices } from '../space.ts';
-import { HttpTransportError, isAbortError } from '@floway-dev/http';
+import { HttpTransportError } from '@floway-dev/http';
 import {
   carryResources,
   createStream,
@@ -101,9 +101,9 @@ export const sendHttpStage = defineTerminal({
           try {
             step = await reader.read();
           } catch (error) {
-            if (cancelledByAbort || producer.signal.aborted || isAbortError(error)) {
+            if (cancelledByAbort || producer.signal.aborted) {
               cancelledByAbort = true;
-              terminateRecorderCancel(producer.signal.aborted ? producer.signal.reason : error);
+              terminateRecorderCancel(producer.signal.reason);
               yield err(abortedHttpTransportFailure(producer.signal, error));
               return;
             }

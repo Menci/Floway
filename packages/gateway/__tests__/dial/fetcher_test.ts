@@ -4,6 +4,13 @@ import { createFetcher } from '../../src/dial/fetcher.ts';
 import type { ProxyEntry } from '../../src/dial/proxy-catalog.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
+import {
+  HttpTransportError,
+  isFailoverTransportError,
+  isReplayableBody,
+  readReplayableBody,
+  type ReplayableBody,
+} from '@floway-dev/http';
 import { ProxyDialError, type ProxyConfig, type SocketDial } from '@floway-dev/proxy';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 
@@ -191,9 +198,10 @@ describe('createFetcher', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('rethrows AbortError without continuing the chain', async () => {
+  it('rethrows AbortError without continuing the chain when request signal is aborted', async () => {
     const repo = await seededRepo();
     const calls: string[] = [];
+    const controller = new AbortController();
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
@@ -206,16 +214,115 @@ describe('createFetcher', () => {
       },
       runDirectFetch: async () => {
         calls.push('direct');
-        throw new DOMException('client gone', 'AbortError');
+        const reason = new DOMException('client gone', 'AbortError');
+        controller.abort(reason);
+        throw reason;
       },
       runDirectConnect: async () => new Response('direct connect'),
       socketDial: () => stubSocketDial,
     });
-    await expect(fetcher('https://api.openai.com', { method: 'GET' }))
+    await expect(fetcher('https://api.openai.com', { method: 'GET', signal: controller.signal }))
       .rejects.toMatchObject({ name: 'AbortError' });
     expect(calls).toEqual(['direct']);
     // No proxy was attempted, so backoff stays empty.
     expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
+  });
+
+  it('treats a stray AbortError with an unaborted signal as a transport failure eligible for fallback and failover', async () => {
+    const repo = await seededRepo();
+    const calls: string[] = [];
+    const controller = new AbortController();
+    const fetcherWithFallback = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'direct_fetch' }, { id: 'a' }],
+      runtimeLocation: 'TEST',
+      proxyById: new Map([['a', proxyA]]),
+      runProxied: async (config: ProxyConfig) => {
+        calls.push(`proxy:${config.host}`);
+        return new Response('recovered-via-proxy');
+      },
+      runDirectFetch: async () => {
+        calls.push('direct');
+        throw new DOMException('internal fetch abort', 'AbortError');
+      },
+      runDirectConnect: async () => new Response('direct connect'),
+      socketDial: () => stubSocketDial,
+    });
+
+    const recovered = await fetcherWithFallback('https://api.openai.com', { method: 'GET', signal: controller.signal });
+    expect(await recovered.text()).toBe('recovered-via-proxy');
+    expect(calls).toEqual(['direct', 'proxy:a']);
+
+    const exhaustedFetcher = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'direct_fetch' }],
+      runtimeLocation: 'TEST',
+      proxyById: new Map(),
+      runProxied: async () => new Response('unreachable'),
+      runDirectFetch: async () => {
+        throw new DOMException('internal fetch abort', 'AbortError');
+      },
+      runDirectConnect: async () => new Response('direct connect'),
+      socketDial: () => stubSocketDial,
+    });
+    const error = await exhaustedFetcher('https://api.openai.com', { method: 'GET', signal: controller.signal }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HttpTransportError);
+    expect(isFailoverTransportError(error)).toBe(true);
+  });
+
+  it('replays a streaming ReplayableBody from proxy failure to direct_fetch fallback without buffering', async () => {
+    const repo = await seededRepo();
+    const payload = new TextEncoder().encode('streamed-multipart-payload');
+    let openCount = 0;
+    const replayableBody: ReplayableBody = {
+      contentLength: payload.byteLength,
+      open: () => {
+        openCount += 1;
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(payload.slice(0, 9));
+            controller.enqueue(payload.slice(9));
+            controller.close();
+          },
+        });
+      },
+    };
+    const observed: string[] = [];
+    const fetcher = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'a' }, { id: 'direct_fetch' }],
+      runtimeLocation: 'TEST',
+      proxyById: new Map([['a', proxyA]]),
+      runProxied: async (_config, _target, request) => {
+        expect(request.body).toBe(replayableBody);
+        expect(openCount).toBe(0);
+        if (!isReplayableBody(request.body)) throw new Error('expected ReplayableBody');
+        observed.push(new TextDecoder().decode(await readReplayableBody(request.body)));
+        throw new ProxyDialError('proxy unavailable', 'tcp-connect');
+      },
+      runDirectFetch: async (_url, init) => {
+        expect(init.body).toBe(replayableBody);
+        expect(openCount).toBe(1);
+        if (!isReplayableBody(init.body)) throw new Error('expected ReplayableBody on direct_fetch fallback');
+        observed.push(new TextDecoder().decode(await readReplayableBody(init.body)));
+        return new Response('direct-replayable-ok');
+      },
+      runDirectConnect: async () => new Response('direct connect'),
+      socketDial: () => stubSocketDial,
+    });
+
+    const response = await fetcher('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: [['content-type', 'multipart/form-data; boundary=test']],
+      body: replayableBody,
+    });
+
+    expect(await response.text()).toBe('direct-replayable-ok');
+    expect(openCount).toBe(2);
+    expect(observed).toEqual(['streamed-multipart-payload', 'streamed-multipart-payload']);
   });
 
   it('replays a buffered byte body cleanly across fallback attempts', async () => {

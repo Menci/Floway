@@ -11,7 +11,7 @@ import {
   stubUpstreamServices,
   stubUpstreamSnapshot,
 } from '../helpers.ts';
-import { HTTP_TRANSPORT_FAILURE, HttpTransportError } from '@floway-dev/http';
+import { HTTP_TRANSPORT_FAILURE, HttpTransportError, isReplayableBody, readReplayableBody } from '@floway-dev/http';
 import { compose, defineStep, getHeader, getHeaders, isStream, optional, required, type Result } from '@floway-dev/pipeline';
 
 const textEncoder = new TextEncoder();
@@ -64,7 +64,9 @@ describe('sendHttpStage', () => {
             seenMethod = init.method ?? '';
             seenBody = init.body === undefined || init.body === null
               ? ''
-              : await new Response(init.body).text();
+              : isReplayableBody(init.body)
+                ? textDecoder.decode(await readReplayableBody(init.body))
+                : await new Response(init.body).text();
             const headers = new Headers();
             headers.set('content-type', 'application/json');
             headers.append('set-cookie', 'a=1');
@@ -369,6 +371,52 @@ describe('sendHttpStage', () => {
       expect(errItems[0].error.error.message).toBe('raw-string-error');
     }
     expect(errCaptureEvents).toEqual(['response:200', 'fail:raw-string-error']);
+
+    // A stray AbortError from the response stream while signal.aborted is false maps to transport, not aborted.
+    const strayAbortErr = new DOMException('stream timeout', 'AbortError');
+    const strayAbortCaptureEvents: string[] = [];
+    const strayAbortItems: Result<Uint8Array, HttpTransportFailure>[] = [];
+    await runTerminalStage({
+      space: upstreamSpace,
+      stage: sendHttpStage,
+      requestSpec: SEND_HTTP_REQUEST_SPEC,
+      responseSpec: SEND_HTTP_RESPONSE_SPEC,
+      request: {
+        upstream: stubUpstreamSnapshot(),
+        'outbound.http.url': 'https://api.example.test/v1/body-stray-abort',
+        'outbound.http.method': 'POST',
+        'outbound.http.headers': [],
+        'outbound.http.body': { kind: 'none' },
+      },
+      services: stubUpstreamServices({
+        http: {
+          fetcher: () => async () => new Response(
+            new ReadableStream<Uint8Array>({
+              start(ctrl) {
+                ctrl.error(strayAbortErr);
+              },
+            }),
+            { status: 200 },
+          ),
+          capture: (): HttpCaptureRecorder => ({
+            recordResponse: head => { strayAbortCaptureEvents.push(`response:${head.status}`); },
+            recordChunk: () => { strayAbortCaptureEvents.push('chunk'); },
+            finish: () => { strayAbortCaptureEvents.push('finish'); },
+            cancel: () => { strayAbortCaptureEvents.push('cancel'); },
+            fail: error => { strayAbortCaptureEvents.push(`fail:${error instanceof Error ? error.message : String(error)}`); },
+          }),
+        },
+      }),
+      onResponse: async (res, host) => {
+        if (!res['outbound.http.raw'].ok || res['outbound.http.raw'].value.body === null) return;
+        for await (const item of host.open(res['outbound.http.raw'].value.body)) {
+          strayAbortItems.push(item);
+        }
+      },
+    });
+
+    expect(strayAbortItems).toEqual([{ ok: false, error: { kind: 'transport', error: strayAbortErr } }]);
+    expect(strayAbortCaptureEvents).toEqual(['response:200', 'fail:stream timeout']);
   });
 
   test('returns E1 transport err with dialStartedAt on post-dial failover errors and rethrows non-failover errors', async () => {

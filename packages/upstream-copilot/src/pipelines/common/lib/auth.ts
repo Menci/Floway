@@ -4,7 +4,6 @@ import {
   type CopilotAuth,
 } from '../../../auth.ts';
 import {
-  isAbortError,
   isFailoverTransportError,
   type Fetcher,
 } from '@floway-dev/http';
@@ -47,7 +46,7 @@ export const resolveCopilotToken = async (
       ...(options?.log === undefined ? {} : { log: options.log }),
     }));
   } catch (error) {
-    if (signal.aborted || isAbortError(error)) {
+    if (signal.aborted) {
       return abortedError(signal, error);
     }
     if (isCopilotTokenFetchError(error)) {

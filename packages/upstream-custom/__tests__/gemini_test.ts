@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customUpstreamRegistration } from '../src/index.ts';
-import { directFetcher, type Fetcher } from '@floway-dev/http';
+import { directFetcher, isReplayableBody, readReplayableBody, type Fetcher, type FetchInit } from '@floway-dev/http';
 import type { HostScope } from '@floway-dev/pipeline';
 import {
   jsonResponse,
@@ -19,6 +19,9 @@ import {
   type OperationResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+
+const readBodyJson = async (body: FetchInit['body']): Promise<unknown> =>
+  JSON.parse(await new Response(isReplayableBody(body) ? await readReplayableBody(body) : (body ?? null)).text());
 
 const defaultGeminiModels: UpstreamModelConfig[] = [
   { upstreamModelId: 'gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
@@ -94,7 +97,7 @@ describe('custom Gemini support', () => {
         observedUrl = url;
         observedMethod = init.method ?? '';
         observedHeaders = new Headers(init.headers);
-        observedBody = JSON.parse(await new Response(init.body).text());
+        observedBody = await readBodyJson(init.body);
         return sseResponse('data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}]}\n\n');
       },
       async (result, host) => {
@@ -175,7 +178,7 @@ describe('custom Gemini support', () => {
       },
       async (url, init) => {
         observedUrl = url;
-        observedBody = JSON.parse(await new Response(init.body).text());
+        observedBody = await readBodyJson(init.body);
         return jsonResponse({ totalTokens: 12 });
       },
     );

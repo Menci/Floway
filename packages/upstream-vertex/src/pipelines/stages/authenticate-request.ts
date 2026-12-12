@@ -6,7 +6,7 @@ import {
   type VertexAccessTokenLease,
   type VertexCredentials,
 } from '../../credentials.ts';
-import { isAbortError, isFailoverTransportError } from '@floway-dev/http';
+import { isFailoverTransportError } from '@floway-dev/http';
 import {
   defineStep,
   headersFromWebHeaders,
@@ -72,7 +72,7 @@ const acquireLease = async (
     });
     return ok(lease);
   } catch (error) {
-    if (scope.signal.aborted || isAbortError(error)) {
+    if (scope.signal.aborted) {
       return abortedError(scope.signal, error);
     }
     if (error instanceof VertexTokenExchangeError) {

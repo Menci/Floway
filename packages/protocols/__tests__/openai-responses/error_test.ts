@@ -9,5 +9,7 @@ describe('decodeOpenAIResponsesError', () => {
     expect(decodeOpenAIResponsesError({ kind: 'json', value: nested })).toEqual({ error: nested });
     expect(decodeOpenAIResponsesError({ kind: 'json', value: flat })).toEqual({ error: flat });
     expect(decodeOpenAIResponsesError({ kind: 'json', value: { message: 'missing type' } })).toBeNull();
+    expect(decodeOpenAIResponsesError({ kind: 'bytes', bytes: new Uint8Array([0xff, 0x00]) })).toBeNull();
+    expect(decodeOpenAIResponsesError({ kind: 'none' })).toBeNull();
   });
 });

@@ -3,7 +3,6 @@ import type { BufferedHttpBody } from './request-body.ts';
 
 export interface DecodedProtocolError<TError> {
   readonly error: TError;
-  readonly httpStatus?: number;
 }
 
 export interface OpenAIErrorDetail {

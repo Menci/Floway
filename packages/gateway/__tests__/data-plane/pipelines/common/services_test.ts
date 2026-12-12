@@ -15,7 +15,7 @@ import { createOnDemandFetcherFactory } from '../../../../src/dial/per-request.t
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
-import { toRequestInit } from '@floway-dev/http';
+import { directFetcher } from '@floway-dev/http';
 import { compose, optional, required, secret } from '@floway-dev/pipeline';
 import { initFetch, initSocketDial, resetSocketDialForTesting, type SocketDial } from '@floway-dev/platform';
 import { runPipeline, withMockedFetch } from '@floway-dev/test-utils';
@@ -76,7 +76,7 @@ const stubSocketDial: SocketDial = {
 };
 
 afterEach(() => {
-  initFetch((url, init) => fetch(url, toRequestInit(init)));
+  initFetch(directFetcher);
   resetSocketDialForTesting();
 });
 

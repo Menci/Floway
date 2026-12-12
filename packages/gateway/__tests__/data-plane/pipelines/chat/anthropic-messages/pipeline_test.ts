@@ -27,6 +27,7 @@ import {
   makeTestUpstreamModel,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
+import { HttpTransportError } from '@floway-dev/http';
 import {
   createHostScope,
   createStream,
@@ -336,7 +337,7 @@ describe('chat/anthropic-messages pipeline', () => {
     });
   });
 
-  it('catches mid-stream panics in SSE encoder, enforces stream completeness, and exposes 502 panicResponse', async () => {
+  it('catches mid-stream panics in SSE encoder, enforces stream completeness, and classifies 500/502 panicResponse', async () => {
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
@@ -386,11 +387,13 @@ describe('chat/anthropic-messages pipeline', () => {
       expect(truncRes.bodyText).toContain('message_stop');
 
       const preHeaderPanic = anthropicMessagesEntry.panicResponse(new Error('pre-header crash'))['inbound.http.response'];
-      expect(preHeaderPanic.head.status).toBe(502);
+      expect(preHeaderPanic.head.status).toBe(500);
       expect(preHeaderPanic.body).toMatchObject({
         kind: 'json',
         value: { type: 'error', error: { message: 'pre-header crash' } },
       });
+      const transportPanic = anthropicMessagesEntry.panicResponse(new HttpTransportError(new Error('dial reset')))['inbound.http.response'];
+      expect(transportPanic.head.status).toBe(502);
     });
   });
 

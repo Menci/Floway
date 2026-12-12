@@ -1,3 +1,4 @@
+import { isFailoverTransportError } from '@floway-dev/http';
 import {
   filterHeaders,
   getHeader,
@@ -10,12 +11,32 @@ import {
 } from '@floway-dev/protocols/common';
 import {
   protocolError,
+  UpstreamContractError,
   type HttpResponseHead,
   type OperationError,
   type OperationStreamError,
 } from '@floway-dev/upstream';
 
 export { protocolError };
+
+const forgivingUtf8Decoder = new TextDecoder();
+
+// RFC 9110 §15.6.3 vs §15.6.1: upstream transport exhaustion and upstream
+// contract violations surface as 502 Bad Gateway; unexpected local gateway
+// panics surface as 500 Internal Server Error.
+export const panicHttpStatus = (error: unknown): 502 | 500 =>
+  isFailoverTransportError(error) || error instanceof UpstreamContractError ? 502 : 500;
+
+const nonJsonErrorText = (body: Exclude<BufferedHttpBody, { readonly kind: 'json' }>): string => {
+  switch (body.kind) {
+  case 'text':
+    return body.text;
+  case 'bytes':
+    return forgivingUtf8Decoder.decode(body.bytes);
+  case 'none':
+    return '';
+  }
+};
 
 // Headers that intermediaries must strip, that describe transport framing we
 // re-encode, or that would bind an upstream session cookie to a gateway client.
@@ -91,7 +112,7 @@ export const renderOperationErrorResponse = (
     };
   }
 
-  const text = error.body.kind === 'text' ? error.body.text : '';
+  const text = nonJsonErrorText(error.body);
   return {
     head: {
       status,

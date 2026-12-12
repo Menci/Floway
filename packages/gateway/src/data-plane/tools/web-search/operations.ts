@@ -10,7 +10,6 @@ import { runWebSearchAndRecordUsage } from './search.ts';
 import { truncatePreservingCodePoints } from './text.ts';
 import type { ConfiguredWebSearchBackend, WebSearchBackend, WebSearchBackendName } from './types.ts';
 import type { Repo } from '../../../repo/types.ts';
-import { isAbortError } from '@floway-dev/http';
 import {
   isOpenAIAlphaSearchContextSize,
   isOpenAIAlphaSearchResponseLength,
@@ -674,7 +673,7 @@ const runOneSearchQuery = async (
       : undefined;
     return sources !== undefined ? { results, sources } : { results };
   } catch (e) {
-    if (isAbortError(e)) throw e;
+    if (session.signal?.aborted) throw e;
     const msg = e instanceof Error ? e.message : String(e);
     return { results: [errorSnippet('Search error', searchFailedText(msg))] };
   }
@@ -844,7 +843,7 @@ const runBatchFetch = async (
     }
     return perUrl;
   } catch (e) {
-    if (isAbortError(e)) throw e;
+    if (session.signal?.aborted) throw e;
     const msg = e instanceof Error ? e.message : String(e);
     for (const url of needFetch) {
       perUrl.set(url, { ok: false, output: openFailedText(url, msg) });

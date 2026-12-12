@@ -667,7 +667,7 @@ describe('pipelines/decision', () => {
           questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
         }),
       });
-      expect(openaiPanicRes.status).toBe(502);
+      expect(openaiPanicRes.status).toBe(500);
       const openaiPanicBody = await openaiPanicRes.json() as { error: Record<string, unknown> };
       expect(openaiPanicBody).toMatchObject({
         error: {
@@ -689,7 +689,7 @@ describe('pipelines/decision', () => {
           questions: { flag: { type: 'noul', instructions: 'yes?' } },
         }),
       });
-      expect(s1PanicRes.status).toBe(502);
+      expect(s1PanicRes.status).toBe(500);
       const s1PanicBody = await s1PanicRes.json() as { error: Record<string, unknown> };
       expect(s1PanicBody).toMatchObject({
         error: {

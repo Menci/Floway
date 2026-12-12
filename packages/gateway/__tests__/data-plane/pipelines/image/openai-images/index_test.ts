@@ -287,7 +287,7 @@ describe('pipelines/image/openai-images', () => {
       expect(perf).toMatchObject({ operation: 'image_edit', requests: 3, errorsNoOutput: 0 });
     });
 
-    // 5. Unhandled upstream panic returns HTTP 502 with the OpenAI internal error envelope.
+    // 5. Unhandled local panic returns HTTP 500 with the OpenAI internal error envelope.
     const panicRes = await withUpstreamHandlers({
       custom: {
         openaiImagesEdits: async () => {
@@ -303,7 +303,7 @@ describe('pipelines/image/openai-images', () => {
         images: [{ image_url: 'data:image/png;base64,AQID' }],
       }),
     }));
-    expect(panicRes.status).toBe(502);
+    expect(panicRes.status).toBe(500);
     expect(await panicRes.json()).toMatchObject({
       error: {
         type: 'internal_error',

@@ -5,6 +5,7 @@ import {
 } from '../../../../shared/internal-error.ts';
 import {
   jsonErrorHttpResponse,
+  panicHttpStatus,
   protocolError,
   type InboundHttpResponse,
 } from '../../../common/index.ts';
@@ -108,7 +109,7 @@ export const internalAnthropicMessagesErrorPayload = (error: InternalDebugError)
 });
 
 export const anthropicMessagesPanicResponse = (error: unknown): InboundHttpResponse =>
-  jsonErrorHttpResponse(502, internalAnthropicMessagesErrorPayload(toInternalDebugError(error)));
+  jsonErrorHttpResponse(panicHttpStatus(error), internalAnthropicMessagesErrorPayload(toInternalDebugError(error)));
 
 export const wrapNonJsonAnthropicMessagesError = (
   text: string,
