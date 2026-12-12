@@ -36,17 +36,28 @@ export const isValidCodexAutoApprovalPattern = (pattern: string): boolean => {
   }
 };
 
-export const selectCodexAutoApprovalModel = (
+export interface CodexAutoApprovalMatch {
+  readonly patternIndex: number;
+  readonly slug: string;
+}
+
+export const matchCodexAutoApprovalModel = (
   slugs: readonly string[],
   patterns: readonly string[],
-): string | null => {
-  for (const pattern of patterns) {
+): CodexAutoApprovalMatch | null => {
+  for (let patternIndex = 0; patternIndex < patterns.length; patternIndex++) {
+    const pattern = patterns[patternIndex]!;
     const fullMatch = new RegExp(`^(?:${pattern})$`);
     const slug = slugs.find(candidate => fullMatch.test(candidate));
-    if (slug !== undefined) return slug;
+    if (slug !== undefined) return { patternIndex, slug };
   }
   return null;
 };
+
+export const selectCodexAutoApprovalModel = (
+  slugs: readonly string[],
+  patterns: readonly string[],
+): string | null => matchCodexAutoApprovalModel(slugs, patterns)?.slug ?? null;
 
 export const isOpenAIResponsesRetentionSeconds = (value: unknown): value is number =>
   typeof value === 'number'

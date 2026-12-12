@@ -6,6 +6,7 @@ import {
   STREAMING_HTTP_PROTOCOLS,
   isEarlyStreamResponseEnabled,
   isValidCodexAutoApprovalPattern,
+  matchCodexAutoApprovalModel,
   normalizeClientSettingsOverrides,
   parseClientSettingsOverrides,
   parseStoredClientSettingsOverrides,
@@ -210,6 +211,10 @@ describe('client settings parsing and serialization', () => {
 describe('selectCodexAutoApprovalModel', () => {
   test('uses pattern order first and catalog order to break ties', () => {
     const slugs = ['general', 'approval-9', 'approval-2'];
+    expect(matchCodexAutoApprovalModel(slugs, ['missing', 'approval-\\d+', 'general'])).toEqual({
+      patternIndex: 1,
+      slug: 'approval-9',
+    });
     expect(selectCodexAutoApprovalModel(slugs, ['missing', 'approval-\\d+', 'general'])).toBe('approval-9');
     expect(selectCodexAutoApprovalModel(['general', 'approval-2', 'approval-9'], ['approval-\\d+', 'general'])).toBe('approval-2');
     expect(selectCodexAutoApprovalModel(slugs, ['general', 'approval-\\d+'])).toBe('general');

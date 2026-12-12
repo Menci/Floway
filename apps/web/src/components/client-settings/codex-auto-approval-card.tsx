@@ -1,7 +1,7 @@
 import { DeleteRegular, Info16Regular, ShieldCheckmark24Regular } from '@fluentui/react-icons';
 import { useRef, useState } from 'react';
 
-import { findMatchedCodexApprovalRule, type CodexModelsPreviewState } from './codex-preview';
+import type { CodexModelsPreviewState } from './codex-preview';
 import { formatInheritedLabel } from './overridable-controls';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
@@ -14,10 +14,11 @@ import { TooltipIconButton } from '../ui/tooltip-icon-button';
 import {
   DEFAULT_CODEX_AUTO_APPROVAL_PATTERN,
   isValidCodexAutoApprovalPattern,
+  matchCodexAutoApprovalModel,
   type ResolvedSettingValue,
 } from '@floway-dev/protocols/browser';
 
-const { Button, Field, Option, Text, Tooltip, makeStyles } = fluentComponents;
+const { Button, Field, Option, Text, Tooltip, makeStyles, mergeClasses } = fluentComponents;
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 
@@ -171,7 +172,7 @@ export function CodexAutoApprovalCard({
   });
 
   const matched = !hasInvalid && preview?.status === 'ready'
-    ? findMatchedCodexApprovalRule(preview.slugs, effectiveRules)
+    ? matchCodexAutoApprovalModel(preview.slugs, effectiveRules)
     : null;
 
   const parentModeLabel = parent.value.length === 0
@@ -355,14 +356,14 @@ export function CodexAutoApprovalCard({
                         value=""
                       />
                     </Field>
-                    <div aria-hidden className={`${styles.rowActions} ${actionsWidthClass}`} />
+                    <div aria-hidden className={mergeClasses(styles.rowActions, actionsWidthClass)} />
                   </li>
                 );
               }
               const { index, pattern } = entry;
               const valid = isValidCodexAutoApprovalPattern(pattern);
               const showError = value !== undefined && !valid && (touched.has(index) || pattern !== '');
-              const isWinner = matched?.ruleIndex === index;
+              const isWinner = matched?.patternIndex === index;
               return (
                 <li
                   {...reorder.itemProps(index, styles.row)}
@@ -389,7 +390,7 @@ export function CodexAutoApprovalCard({
                       value={pattern}
                     />
                   </Field>
-                  <div className={`${styles.rowActions} ${actionsWidthClass}`}>
+                  <div className={mergeClasses(styles.rowActions, actionsWidthClass)}>
                     {effectiveRules.length > 1 && (
                       <ReorderHandle
                         {...reorder.handleProps(index)}
