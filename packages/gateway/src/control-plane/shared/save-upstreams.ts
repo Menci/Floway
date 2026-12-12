@@ -84,6 +84,7 @@ const planReplaceModelsWrite = async (
 ): Promise<{
   readonly modelsWrite?: UpstreamModelsWritePayload;
   readonly needsBackgroundRefresh: boolean;
+  readonly manualModelsChanged: boolean;
 }> => {
   const repo = getRepo();
   const kindChanged = previous.kind !== next.kind;
@@ -116,18 +117,20 @@ const planReplaceModelsWrite = async (
               cacheAction: { kind: 'set-fresh', revision: MODEL_CATALOG_REVISION, fetchedAt: Date.now() },
             },
             needsBackgroundRefresh: false,
+            manualModelsChanged,
           };
         }
-        return { needsBackgroundRefresh: true };
+        return { needsBackgroundRefresh: true, manualModelsChanged };
       }
     }
-    return { needsBackgroundRefresh: false };
+    return { needsBackgroundRefresh: false, manualModelsChanged };
   }
 
   if (!modelInputsChanged && transportChanged) {
     return {
       modelsWrite: { cacheAction: { kind: hadError ? 'mark-stale' : 'preserve' } },
       needsBackgroundRefresh: hadError || previous.modelsCache.fetchedAt === null,
+      manualModelsChanged,
     };
   }
 
@@ -140,6 +143,7 @@ const planReplaceModelsWrite = async (
         cacheAction: { kind: 'set-fresh', revision: MODEL_CATALOG_REVISION, fetchedAt: Date.now() },
       },
       needsBackgroundRefresh: false,
+      manualModelsChanged,
     };
   }
 
@@ -167,6 +171,7 @@ const planReplaceModelsWrite = async (
           cacheAction: shouldMarkStale ? { kind: 'mark-stale' } : { kind: 'preserve' },
         },
         needsBackgroundRefresh: shouldMarkStale || previous.modelsCache.fetchedAt === null,
+        manualModelsChanged,
       };
     }
     return {
@@ -175,6 +180,7 @@ const planReplaceModelsWrite = async (
         cacheAction: { kind: 'clear-cache' },
       },
       needsBackgroundRefresh: true,
+      manualModelsChanged,
     };
   }
 
@@ -185,6 +191,7 @@ const planReplaceModelsWrite = async (
     return {
       modelsWrite: { cacheAction: { kind: 'mark-stale' } },
       needsBackgroundRefresh: true,
+      manualModelsChanged,
     };
   }
   return {
@@ -193,6 +200,7 @@ const planReplaceModelsWrite = async (
       cacheAction: { kind: 'clear-cache' },
     },
     needsBackgroundRefresh: true,
+    manualModelsChanged,
   };
 };
 
@@ -224,8 +232,11 @@ export const saveUpstream = async ({ previous, next, manualModels, refreshContex
 
   const plan = await planReplaceModelsWrite(previous, next, manualModels);
   const replaceState = serializeStoredState(previous.state) !== serializeStoredState(next.state);
-  const effectiveManualWrite = manualModels
-    ?? (supportsManualModels(previous.kind) && !supportsManualModels(next.kind) ? [] : undefined);
+  const effectiveManualWrite = plan.manualModelsChanged
+    ? manualModels
+    : supportsManualModels(previous.kind) && !supportsManualModels(next.kind)
+      ? []
+      : undefined;
   const saved = await getRepo().upstreams.replace({
     previous,
     upstream: next,

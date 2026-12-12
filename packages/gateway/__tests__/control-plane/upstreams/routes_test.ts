@@ -808,6 +808,7 @@ test('custom upstream openaiResponsesRetentionSeconds defaults to 0, validates b
   const created = await createdRes.json() as JsonObject;
   assertEquals(created.config.openaiResponsesRetentionSeconds, 86400);
 
+  const storedCreated = (await repo.upstreams.getById(created.id as string))!;
   await repo.upstreamResponsesState.upsert({
     upstreamId: created.id as string,
     apiKeyId: 'key_1',
@@ -815,7 +816,7 @@ test('custom upstream openaiResponsesRetentionSeconds defaults to 0, validates b
     responseId: 'resp_1',
     parentPrefixHash: null,
     expiresAt: Date.now() + 60_000,
-  });
+  }, storedCreated.version);
 
   // Updating retention config invalidates upstream_responses_state for that upstream.
   const patchRes = await requestApp(`/api/upstreams/${created.id}`, {

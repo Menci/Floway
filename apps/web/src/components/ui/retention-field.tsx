@@ -11,10 +11,10 @@ import { useTranslation } from '../../i18n/translation';
 const { Text } = fluentComponents;
 
 const UNIT_KEYS = {
-  s: 'apiKeys.retention.units.second',
-  m: 'apiKeys.retention.units.minute',
-  h: 'apiKeys.retention.units.hour',
-  d: 'apiKeys.retention.units.day',
+  s: 'common.retention.units.second',
+  m: 'common.retention.units.minute',
+  h: 'common.retention.units.hour',
+  d: 'common.retention.units.day',
 } as const;
 
 // `null` and `0` both mean "off" depending on the field; the gateway
@@ -102,7 +102,7 @@ export function RetentionDurationControl({
       onChange(next);
       return comboboxValueFor(next, offValue);
     }}
-    placeholder={t('apiKeys.retention.durationPlaceholder')}
+    placeholder={t('common.retention.durationPlaceholder')}
     presets={presets}
     value={comboboxValue}
   />;
@@ -161,6 +161,6 @@ export function RetentionField({
 
   return <>
     <SettingsCard action={action} description={description} header={label} icon={icon} />
-    {invalid && <Text className={dangerText} id={errorId} role="alert" size={200}>{t('apiKeys.retention.invalid')}</Text>}
+    {invalid && <Text className={dangerText} id={errorId} role="alert" size={200}>{t('common.retention.invalid')}</Text>}
   </>;
 }

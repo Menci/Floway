@@ -747,14 +747,12 @@ export interface UpstreamResponsesStateBackend {
     candidateHashesDesc: readonly string[],
     nowMs: number,
   ): Promise<UpstreamResponsesStateMatch | null>;
-  upsert(record: StoredUpstreamResponsesState): Promise<void>;
+  upsert(record: StoredUpstreamResponsesState, expectedUpstreamVersion: number): Promise<void>;
   deleteAncestors(upstreamId: string, apiKeyId: string, prefixHash: string): Promise<number>;
 }
 
 export interface UpstreamResponsesStateRepo extends UpstreamResponsesStateBackend {
-  deleteByUpstream(upstreamId: string): Promise<number>;
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number>;
-  deleteAll(): Promise<void>;
 }
 
 export interface SpilledFilesRepo {

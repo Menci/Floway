@@ -1,6 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 
-import { getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import {
   encodeBase64url,
   isJsonObject,
@@ -77,7 +76,7 @@ const canonicalizeContentPart = (
   const effectiveType = next.type;
   if (effectiveType === 'output_text') {
     delete next.parsed;
-    if (Array.isArray(next.annotations) && next.annotations.length === 0) {
+    if (next.annotations === null || (Array.isArray(next.annotations) && next.annotations.length === 0)) {
       delete next.annotations;
     }
     if (next.logprobs === null || (Array.isArray(next.logprobs) && next.logprobs.length === 0)) {
@@ -115,6 +114,9 @@ export const canonicalizeOpenAIResponsesInputItem = (
 
   if (type === 'message') {
     const role = typeof record.role === 'string' ? record.role : null;
+    if (record.phase === null) {
+      delete record.phase;
+    }
     if (typeof record.content === 'string') {
       record.content = [
         canonicalizeContentPart(
@@ -126,12 +128,18 @@ export const canonicalizeOpenAIResponsesInputItem = (
       record.content = record.content.map(part => canonicalizeContentPart(part, role));
     }
   } else if (type === 'reasoning') {
-    if (Array.isArray(record.summary) && record.summary.length === 0) {
+    if (record.summary === null || (Array.isArray(record.summary) && record.summary.length === 0)) {
       delete record.summary;
     }
     if (record.content === null || (Array.isArray(record.content) && record.content.length === 0)) {
       delete record.content;
     }
+    if (record.encrypted_content === null) {
+      delete record.encrypted_content;
+    }
+  } else if (type === 'web_search_call') {
+    // `web_search_call.results` is output-only (rejected on input replay).
+    delete record.results;
   } else if (type === 'function_call') {
     delete record.parsed_arguments;
     // `nullOpenAIResponsesUnresolvedFunctionCallNamespace` sets explicit `null`
@@ -139,11 +147,20 @@ export const canonicalizeOpenAIResponsesInputItem = (
     if (record.namespace === null) {
       delete record.namespace;
     }
+    if (record.caller === null) {
+      delete record.caller;
+    }
   } else if (type === 'custom_tool_call') {
     if (record.namespace === null) {
       delete record.namespace;
     }
+    if (record.caller === null) {
+      delete record.caller;
+    }
   } else if (type === 'function_call_output' || type === 'custom_tool_call_output') {
+    if (record.caller === null) {
+      delete record.caller;
+    }
     if (Array.isArray(record.output)) {
       record.output = record.output.map(part => canonicalizeContentPart(part, null));
     }
@@ -159,16 +176,12 @@ export const canonicalizeOpenAIResponsesInputItem = (
 };
 
 // Seed the per-conversation Merkle chain with the upstream model id plus any
-// inbound OpenAI tenant-scoping headers so responses never cross model or
-// org/project boundaries under the same gateway API key.
+// upstream-declared passthrough tenant-scoping headers so responses never cross
+// model or tenant boundaries under the same gateway API key.
 export const computeUpstreamResponsesPrefixSeed = (
   upstreamModelId: string,
-  inboundHeaders: HttpHeaders,
-): string => {
-  const organization = getHeader(inboundHeaders, 'openai-organization')?.trim() ?? '';
-  const project = getHeader(inboundHeaders, 'openai-project')?.trim() ?? '';
-  return sha256Base64url([PREFIX_HASH_DOMAIN_TAG, upstreamModelId, organization, project]);
-};
+  scopeHeaders: readonly (readonly [string, string])[] = [],
+): string => sha256Base64url([PREFIX_HASH_DOMAIN_TAG, upstreamModelId, scopeHeaders]);
 
 export const advanceUpstreamResponsesPrefixHash = (
   previousHash: string,
@@ -255,13 +268,17 @@ export const scanOpenAIResponsesPrefixCandidates = (
   };
 };
 
+// Converts all response output items to replayable input items. Returns `null`
+// if any item cannot be replayed (e.g. failed computer_call_output), upholding
+// the strict 1:1 history invariant rather than silently dropping items.
 export const outputItemsToReplayableInputItems = (
   output: readonly OpenAIResponsesOutputItemEx[],
-): CanonicalOpenAIResponsesInputItem[] => {
+): CanonicalOpenAIResponsesInputItem[] | null => {
   const items: CanonicalOpenAIResponsesInputItem[] = [];
   for (const item of output) {
     const replayable = toOpenAIResponsesInputItem(item);
-    if (replayable !== null) items.push(replayable);
+    if (replayable === null) return null;
+    items.push(replayable);
   }
   return items;
 };
@@ -305,39 +322,59 @@ const extractOpenAIResponsesErrorFields = (
   };
 };
 
-const PREVIOUS_RESPONSE_NOT_FOUND_PATTERN = /previous response\b.*\bnot found/i;
-const PREVIOUS_RESPONSE_PARAM_MESSAGE_PATTERN =
-  /previous_response_id\b.*(not found|does not exist|invalid|expired|unknown|unsupported|not supported)/i;
-const NOT_FOUND_WITH_RESPONSE_REF_PATTERN = /response\b.*\bnot found/i;
+export type PreviousResponseMismatchKind = 'none' | 'not_found' | 'unsupported';
+
+const PREVIOUS_RESPONSE_MENTION_PATTERN = /\b(previous_response_id|previous response)\b/i;
+const UNSUPPORTED_MESSAGE_PATTERN = /\b(unsupported|not supported)\b/i;
+const PREVIOUS_RESPONSE_MISMATCH_KEYWORD_PATTERN =
+  /\b(not found|does not exist|invalid|expired|unknown|cannot be used|cannot be resolved)\b/i;
+const NOT_FOUND_WITH_RESPONSE_REF_PATTERN = /\bresponse\b.*\bnot found\b/i;
 const RESPONSE_REF_HINT_PATTERN = /\bresp_|previous/i;
 
-// Standard OpenAI / OpenResponses mismatch detector for a failed
-// `previous_response_id` attempt before a 2xx stream opens.
-export const isStandardOpenAIResponsesPreviousResponseMismatch = (
+// Standard OpenAI / OpenResponses mismatch classifier for a failed
+// `previous_response_id` attempt before a 2xx stream opens. Distinguishes
+// stale/expired references (`not_found`) from upstreams rejecting the feature
+// (`unsupported`) so the stage avoids re-seeding an infinite 2x retry loop.
+export const classifyStandardOpenAIResponsesPreviousResponseMismatch = (
   error: ProtocolOperationError<'openaiResponses'>,
-): boolean => {
-  if (error.kind !== 'protocol') return false;
+): PreviousResponseMismatchKind => {
+  if (error.kind !== 'protocol') return 'none';
   const status = error.head.status;
-  if (status !== 400 && status !== 404) return false;
+  if (status !== 400 && status !== 404) return 'none';
 
   const { code, param, message } = extractOpenAIResponsesErrorFields(error.error);
-  if (code === 'previous_response_not_found') return true;
-  if (param === 'previous_response_id') return true;
-  if (PREVIOUS_RESPONSE_NOT_FOUND_PATTERN.test(message)) return true;
-  if (PREVIOUS_RESPONSE_PARAM_MESSAGE_PATTERN.test(message)) return true;
+  const mentionsPreviousResponse = param === 'previous_response_id'
+    || PREVIOUS_RESPONSE_MENTION_PATTERN.test(message);
+
   if (
-    status === 404
-    && NOT_FOUND_WITH_RESPONSE_REF_PATTERN.test(message)
-    && RESPONSE_REF_HINT_PATTERN.test(message)
+    mentionsPreviousResponse
+    && (code === 'unsupported_parameter' || UNSUPPORTED_MESSAGE_PATTERN.test(message))
   ) {
-    return true;
+    return 'unsupported';
   }
-  return false;
+  if (code === 'previous_response_not_found') return 'not_found';
+  if (param === 'previous_response_id') return 'not_found';
+  if (mentionsPreviousResponse && PREVIOUS_RESPONSE_MISMATCH_KEYWORD_PATTERN.test(message)) {
+    return 'not_found';
+  }
+  if (NOT_FOUND_WITH_RESPONSE_REF_PATTERN.test(message) && RESPONSE_REF_HINT_PATTERN.test(message)) {
+    return 'not_found';
+  }
+  return 'none';
+};
+
+export const classifyOpenAIResponsesPreviousResponseMismatch = (
+  error: ProtocolOperationError<'openaiResponses'>,
+  registration: UpstreamRegistration,
+): PreviousResponseMismatchKind => {
+  const standard = classifyStandardOpenAIResponsesPreviousResponseMismatch(error);
+  if (standard !== 'none') return standard;
+  return registration.isOpenAIResponsesPreviousResponseMismatch?.(error) === true
+    ? 'not_found'
+    : 'none';
 };
 
 export const isOpenAIResponsesPreviousResponseMismatch = (
   error: ProtocolOperationError<'openaiResponses'>,
   registration: UpstreamRegistration,
-): boolean =>
-  registration.isOpenAIResponsesPreviousResponseMismatch?.(error) === true
-  || isStandardOpenAIResponsesPreviousResponseMismatch(error);
+): boolean => classifyOpenAIResponsesPreviousResponseMismatch(error, registration) !== 'none';

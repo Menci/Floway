@@ -79,6 +79,40 @@ interface DispatchUpstreamStageOptions<Op extends ProtocolOp> {
   readonly unsupportedUpstreamError: (upstreamKind: string) => Err<OperationError<ProtocolError<Op>>>;
 }
 
+interface DispatchUpstreamBranchScope<Op extends ProtocolOp> extends StageScope<GatewayServices> {
+  readonly to: Readonly<Record<string, ((req: UpstreamDispatchTestRequest<Op>) => Promise<UpstreamDispatchTestResponse<Op>>) | undefined>>;
+}
+
+const executeDispatchUpstream = async <Op extends ProtocolOp>(
+  op: Op,
+  options: DispatchUpstreamStageOptions<Op>,
+  req: UpstreamDispatchTestRequest<Op>,
+  scope: DispatchUpstreamBranchScope<Op>,
+): Promise<UpstreamDispatchTestResponse<Op>> => {
+  if (testOverrides !== null) {
+    const handler = testOverrides.get(req.upstream.kind)?.[op] as
+      | UpstreamDispatchTestHandler<Op>
+      | undefined;
+    if (handler === undefined) {
+      return { response: options.unsupportedUpstreamError(req.upstream.kind) } as UpstreamDispatchTestResponse<Op>;
+    }
+    const res = await handler(req, scope);
+    if (!res.response.ok) {
+      scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
+    }
+    return res;
+  }
+  const target = scope.to[req.upstream.kind];
+  if (target === undefined) {
+    return { response: options.unsupportedUpstreamError(req.upstream.kind) } as UpstreamDispatchTestResponse<Op>;
+  }
+  const res = await target(req);
+  if (!res.response.ok) {
+    scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
+  }
+  return res;
+};
+
 const createBaseDispatchUpstreamStage = <Op extends Exclude<ProtocolOp, 'openaiResponses'>>(
   op: Op,
   options: DispatchUpstreamStageOptions<Op>,
@@ -106,30 +140,12 @@ const createBaseDispatchUpstreamStage = <Op extends Exclude<ProtocolOp, 'openaiR
         },
       },
     }),
-    execute: async (req, scope) => {
-      if (testOverrides !== null) {
-        const handler = testOverrides.get(req.upstream.kind)?.[op] as
-          | UpstreamDispatchTestHandler<Op>
-          | undefined;
-        if (handler === undefined) {
-          return { response: options.unsupportedUpstreamError(req.upstream.kind) };
-        }
-        const res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
-        if (!res.response.ok) {
-          scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
-        }
-        return res;
-      }
-      const target = scope.to[req.upstream.kind];
-      if (target === undefined) {
-        return { response: options.unsupportedUpstreamError(req.upstream.kind) };
-      }
-      const res = await target(req);
-      if (!res.response.ok) {
-        scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
-      }
-      return res;
-    },
+    execute: (req, scope) => executeDispatchUpstream(
+      op,
+      options,
+      req as UpstreamDispatchTestRequest<Op>,
+      scope as unknown as DispatchUpstreamBranchScope<Op>,
+    ),
   }).to(targets);
 };
 
@@ -162,28 +178,12 @@ const createOpenAIResponsesDispatchUpstreamStage = (
         },
       },
     }),
-    execute: async (req, scope) => {
-      if (testOverrides !== null) {
-        const handler = testOverrides.get(req.upstream.kind)?.[op];
-        if (handler === undefined) {
-          return { response: options.unsupportedUpstreamError(req.upstream.kind) };
-        }
-        const res = await handler(req, scope);
-        if (!res.response.ok) {
-          scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
-        }
-        return res;
-      }
-      const target = scope.to[req.upstream.kind];
-      if (target === undefined) {
-        return { response: options.unsupportedUpstreamError(req.upstream.kind) };
-      }
-      const res = await target(req);
-      if (!res.response.ok) {
-        scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
-      }
-      return res;
-    },
+    execute: (req, scope) => executeDispatchUpstream(
+      op,
+      options,
+      req,
+      scope as unknown as DispatchUpstreamBranchScope<'openaiResponses'>,
+    ),
   }).to(targets);
 };
 

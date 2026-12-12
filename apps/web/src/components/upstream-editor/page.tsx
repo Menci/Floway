@@ -106,7 +106,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
       if ((config.openaiResponsesRetentionSeconds as unknown) === 'invalid') {
         ctx.addIssue({
           code: 'custom',
-          message: 'apiKeys.retention.invalid',
+          message: 'common.retention.invalid',
           path: ['config', 'openaiResponsesRetentionSeconds'],
         });
       }

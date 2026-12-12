@@ -49,12 +49,16 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
     };
   }
 
-  async upsert(record: StoredUpstreamResponsesState): Promise<void> {
+  async upsert(record: StoredUpstreamResponsesState, expectedUpstreamVersion: number): Promise<void> {
+    // Guard against completing an in-flight turn after the upstream was updated
+    // or deleted, which would otherwise re-insert stale or orphan state rows.
     await this.db
       .prepare(
         `INSERT INTO upstream_responses_state (
            upstream_id, api_key_id, prefix_hash, response_id, parent_prefix_hash, expires_at
-         ) VALUES (?, ?, ?, ?, ?, ?)
+         )
+         SELECT ?, ?, ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM upstreams WHERE id = ? AND version = ?)
          ON CONFLICT (upstream_id, api_key_id, prefix_hash) DO UPDATE SET
            response_id = excluded.response_id,
            parent_prefix_hash = excluded.parent_prefix_hash,
@@ -68,12 +72,14 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
         record.responseId,
         record.parentPrefixHash,
         record.expiresAt,
+        record.upstreamId,
+        expectedUpstreamVersion,
       )
       .run();
   }
 
   async deleteAncestors(upstreamId: string, apiKeyId: string, prefixHash: string): Promise<number> {
-    const { results } = await this.db
+    const result = await this.db
       .prepare(
         `WITH RECURSIVE ancestors(prefix_hash, parent_prefix_hash, depth) AS (
            SELECT prefix_hash, parent_prefix_hash, 0
@@ -94,8 +100,7 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
          DELETE FROM upstream_responses_state
          WHERE upstream_id = ?
            AND api_key_id = ?
-           AND prefix_hash IN (SELECT prefix_hash FROM ancestors)
-         RETURNING 1`,
+           AND prefix_hash IN (SELECT prefix_hash FROM ancestors)`,
       )
       .bind(
         upstreamId,
@@ -107,20 +112,12 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
         upstreamId,
         apiKeyId,
       )
-      .all<Record<string, unknown>>();
-    return results.length;
-  }
-
-  async deleteByUpstream(upstreamId: string): Promise<number> {
-    const { results } = await this.db
-      .prepare('DELETE FROM upstream_responses_state WHERE upstream_id = ? RETURNING 1')
-      .bind(upstreamId)
-      .all<Record<string, unknown>>();
-    return results.length;
+      .run();
+    return result.meta.changes ?? 0;
   }
 
   async deleteExpiredBatch(nowMs: number, limit: number): Promise<number> {
-    const { results } = await this.db
+    const result = await this.db
       .prepare(
         `DELETE FROM upstream_responses_state
          WHERE (upstream_id, api_key_id, prefix_hash) IN (
@@ -129,15 +126,10 @@ export class SqlUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo
            WHERE expires_at <= ?
            ORDER BY expires_at ASC
            LIMIT ?
-         )
-         RETURNING 1`,
+         )`,
       )
       .bind(nowMs, limit)
-      .all<Record<string, unknown>>();
-    return results.length;
-  }
-
-  async deleteAll(): Promise<void> {
-    await this.db.prepare('DELETE FROM upstream_responses_state').run();
+      .run();
+    return result.meta.changes ?? 0;
   }
 }

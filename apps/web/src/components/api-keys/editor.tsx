@@ -78,7 +78,7 @@ export function KeyDialog(props: KeyDialogProps) {
             if (value[field] === 'invalid') {
               ctx.addIssue({
                 code: 'custom',
-                message: 'apiKeys.retention.invalid',
+                message: 'common.retention.invalid',
                 path: [field],
               });
             }

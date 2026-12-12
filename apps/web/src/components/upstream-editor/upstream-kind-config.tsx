@@ -197,7 +197,7 @@ function CustomConfig({ readOnly }: { readOnly: boolean }) {
                   <InlineMarkdown>{t('upstreams.editor.openaiResponsesRetentionHint')}</InlineMarkdown>,
                 ),
               }}
-              {...(invalid ? { validationMessage: t('apiKeys.retention.invalid'), validationState: 'error' as const } : {})}
+              {...(invalid ? { validationMessage: t('common.retention.invalid'), validationState: 'error' as const } : {})}
             >
               <RetentionDurationControl
                 align="start"

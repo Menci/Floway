@@ -5,6 +5,7 @@ import type {
   ProtocolOperationError,
   ProtocolOpMap,
   ProtocolResponse,
+  ProtocolResponseFields,
 } from './ops.ts';
 import type {
   HttpCapture,
@@ -61,33 +62,9 @@ interface UpstreamResponse {
 export type ProtocolOperationResult<Op extends ProtocolOp> =
   Result<OperationOk<ProtocolResponse<Op>>, ProtocolOperationError<Op>>;
 
-interface ProtocolOpExtraResponseMap {
-  readonly openaiChatCompletions: Record<never, never>;
-  readonly openaiResponses: {
-    // Seconds the upstream promises to retain this specific stored response
-    // for `previous_response_id` chaining. Emitted only when the outbound
-    // request was sent with `store !== false` and the upstream carries a
-    // positive retention promise.
-    'openaiResponses.storedRetentionSeconds': number;
-  };
-  readonly openaiResponsesCompact: Record<never, never>;
-  readonly anthropicMessages: Record<never, never>;
-  readonly anthropicMessagesCountTokens: Record<never, never>;
-  readonly geminiGenerateContent: Record<never, never>;
-  readonly geminiGenerateContentCountTokens: Record<never, never>;
-  readonly openaiCompletions: Record<never, never>;
-  readonly openaiEmbeddings: Record<never, never>;
-  readonly openaiImagesGenerations: Record<never, never>;
-  readonly openaiImagesEdits: Record<never, never>;
-  readonly openaiAudioTranscriptions: Record<never, never>;
-  readonly rerank: Record<never, never>;
-  readonly decision: Record<never, never>;
-  readonly alphaSearch: Record<never, never>;
-}
-
 type ProtocolOpResponseSlot<Op extends ProtocolOp> = {
   response: ProtocolOperationResult<Op>;
-} & ProtocolOpExtraResponseMap[Op];
+} & ProtocolResponseFields<Op>;
 
 // Unified upstream infrastructure vocabulary: target snapshot/model, inbound
 // client headers, outbound HTTP transport keys, and `UpstreamServices`.
@@ -152,7 +129,7 @@ export type OperationResponse<Op extends ProtocolOp> = PickSpec<
   UpstreamResponse & { response: ProtocolOperationResult<Op> },
   typeof OPERATION_RESPONSE
 > & {
-  readonly [K in keyof ProtocolOpExtraResponseMap[Op]]?: ProtocolOpExtraResponseMap[Op][K];
+  readonly [K in keyof ProtocolResponseFields<Op>]?: ProtocolResponseFields<Op>[K];
 };
 
 export type UpstreamPipeline<

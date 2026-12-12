@@ -664,7 +664,8 @@ export class SqlUpstreamRepo implements UpstreamRepo {
     const nextFlagsJson = JSON.stringify(normalizeFlagOverrides(upstream.flagOverrides));
     const invalidateResponsesState = previous.kind !== upstream.kind
       || prevConfigJson !== nextConfigJson
-      || prevFlagsJson !== nextFlagsJson;
+      || prevFlagsJson !== nextFlagsJson
+      || manualModels !== undefined;
 
     const updateStmt = this.db
       .prepare(

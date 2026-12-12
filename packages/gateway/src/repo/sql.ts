@@ -262,19 +262,37 @@ class SqlApiKeyRepo implements ApiKeyRepo {
   }
 
   async softDelete(id: string): Promise<boolean> {
-    const result = await this.db
-      .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE id = ? AND deleted_at IS NULL')
-      .bind(new Date().toISOString(), id)
-      .run();
-    return (result.meta.changes ?? 0) > 0;
+    const results = await runStatements(this.db, [
+      this.db
+        .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE id = ? AND deleted_at IS NULL')
+        .bind(new Date().toISOString(), id),
+      // Drive the primary key `(upstream_id, api_key_id, prefix_hash)` through
+      // the small `upstreams` table so key deletion never full-scans the state table.
+      this.db
+        .prepare(
+          `DELETE FROM upstream_responses_state
+           WHERE upstream_id IN (SELECT id FROM upstreams)
+             AND api_key_id = ?`,
+        )
+        .bind(id),
+    ]);
+    return (results[0]?.meta.changes ?? 0) > 0;
   }
 
   async softDeleteByUserId(userId: number): Promise<number> {
-    const result = await this.db
-      .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE user_id = ? AND deleted_at IS NULL')
-      .bind(new Date().toISOString(), userId)
-      .run();
-    return result.meta.changes ?? 0;
+    const results = await runStatements(this.db, [
+      this.db
+        .prepare('UPDATE api_keys SET deleted_at = ?, responses_retention_seconds = 0 WHERE user_id = ? AND deleted_at IS NULL')
+        .bind(new Date().toISOString(), userId),
+      this.db
+        .prepare(
+          `DELETE FROM upstream_responses_state
+           WHERE upstream_id IN (SELECT id FROM upstreams)
+             AND api_key_id IN (SELECT id FROM api_keys WHERE user_id = ?)`,
+        )
+        .bind(userId),
+    ]);
+    return results[0]?.meta.changes ?? 0;
   }
 
   async deleteAll(): Promise<void> {

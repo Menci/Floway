@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
+import { customUpstreamRegistration } from '../../src/index.ts';
 import { customPipelines } from '../../src/pipelines/index.ts';
 import { getHeader, getHeaders, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import {
@@ -198,5 +199,34 @@ describe('customPipelines', () => {
     expect((await run(3600, false))['openaiResponses.storedRetentionSeconds']).toBeUndefined();
     expect((await run(0, true))['openaiResponses.storedRetentionSeconds']).toBeUndefined();
     expect((await run(3600, true, 400))['openaiResponses.storedRetentionSeconds']).toBeUndefined();
+  });
+
+  test('getOpenAIResponsesStateScopeHeaders scopes only by configured passthrough ingressHeadersRules in rule order', () => {
+    const snapshot = stubUpstreamSnapshot({
+      kind: 'custom',
+      config: {
+        baseUrl: 'https://custom.example.com',
+        apiKey: 'sk-test',
+        endpoints: { openaiResponses: {} },
+        ingressHeadersRules: [
+          { key: 'X-Tenant-Id', value: null },
+          { key: 'X-Static-Tag', value: 'fixed' },
+          { key: 'OpenAI-Organization', value: null },
+        ],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: 3600,
+      },
+    });
+    const scope = customUpstreamRegistration.getOpenAIResponsesStateScopeHeaders?.(snapshot, [
+      ['x-tenant-id', 't-1'],
+      ['X-Tenant-Id', 't-2'],
+      ['x-ignored', 'nope'],
+      ['openai-organization', 'org-1'],
+    ]);
+    expect(scope).toEqual([
+      ['x-tenant-id', 't-1'],
+      ['x-tenant-id', 't-2'],
+      ['openai-organization', 'org-1'],
+    ]);
   });
 });

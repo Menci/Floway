@@ -497,7 +497,10 @@ class MemorySessionsRepo implements SessionsRepo {
 class MemoryApiKeyRepo implements ApiKeyRepo {
   private keys: ApiKey[] = [];
 
-  constructor(private readonly expirationSweeps: ExpirationSweepsRepo) {}
+  constructor(
+    private readonly expirationSweeps: ExpirationSweepsRepo,
+    private readonly responsesState: MemoryUpstreamResponsesStateRepo,
+  ) {}
 
   private schedulePolicyChanges(previous: ApiKey, next: ApiKey): Promise<void> {
     const schedules: Promise<void>[] = [];
@@ -583,6 +586,7 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
       this.keys[i] = previous;
       throw error;
     }
+    this.responsesState.purgeByApiKey(id);
     return true;
   }
 
@@ -602,6 +606,9 @@ class MemoryApiKeyRepo implements ApiKeyRepo {
     } catch (error) {
       for (const update of updates) this.keys[update.index] = update.previous;
       throw error;
+    }
+    for (const key of this.keys) {
+      if (key.userId === userId) this.responsesState.purgeByApiKey(key.id);
     }
     return updates.length;
   }
@@ -1164,6 +1171,8 @@ class MemoryUpstreamStore {
 class MemoryUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo {
   private readonly rows = new Map<string, StoredUpstreamResponsesState>();
 
+  constructor(private readonly shared: MemoryUpstreamStore) {}
+
   private key(upstreamId: string, apiKeyId: string, prefixHash: string): string {
     return `${upstreamId}\0${apiKeyId}\0${prefixHash}`;
   }
@@ -1187,7 +1196,10 @@ class MemoryUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo {
     return Promise.resolve(null);
   }
 
-  upsert(record: StoredUpstreamResponsesState): Promise<void> {
+  upsert(record: StoredUpstreamResponsesState, expectedUpstreamVersion: number): Promise<void> {
+    if (this.shared.upstreams.get(record.upstreamId)?.version !== expectedUpstreamVersion) {
+      return Promise.resolve();
+    }
     const k = this.key(record.upstreamId, record.apiKeyId, record.prefixHash);
     const existing = this.rows.get(k);
     if (existing !== undefined && record.expiresAt < existing.expiresAt) {
@@ -1213,17 +1225,6 @@ class MemoryUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo {
     return Promise.resolve(deleted);
   }
 
-  deleteByUpstream(upstreamId: string): Promise<number> {
-    let deleted = 0;
-    for (const [k, row] of this.rows) {
-      if (row.upstreamId === upstreamId) {
-        this.rows.delete(k);
-        deleted++;
-      }
-    }
-    return Promise.resolve(deleted);
-  }
-
   deleteExpiredBatch(nowMs: number, limit: number): Promise<number> {
     const expired = [...this.rows.entries()]
       .filter(([, row]) => row.expiresAt <= nowMs)
@@ -1233,9 +1234,20 @@ class MemoryUpstreamResponsesStateRepo implements UpstreamResponsesStateRepo {
     return Promise.resolve(expired.length);
   }
 
-  deleteAll(): Promise<void> {
+  purgeByUpstream(upstreamId: string): void {
+    for (const [k, row] of this.rows) {
+      if (row.upstreamId === upstreamId) this.rows.delete(k);
+    }
+  }
+
+  purgeByApiKey(apiKeyId: string): void {
+    for (const [k, row] of this.rows) {
+      if (row.apiKeyId === apiKeyId) this.rows.delete(k);
+    }
+  }
+
+  clear(): void {
     this.rows.clear();
-    return Promise.resolve();
   }
 }
 
@@ -1369,9 +1381,10 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     this.applyChildWrites(upstream.id, manualModels, modelsWrite);
     const invalidateResponsesState = previous.kind !== upstream.kind
       || serializeStoredConfig(previous.config) !== serializeStoredConfig(upstream.config)
-      || JSON.stringify(normalizeFlagOverrides(previous.flagOverrides)) !== JSON.stringify(normalizeFlagOverrides(upstream.flagOverrides));
+      || JSON.stringify(normalizeFlagOverrides(previous.flagOverrides)) !== JSON.stringify(normalizeFlagOverrides(upstream.flagOverrides))
+      || manualModels !== undefined;
     if (invalidateResponsesState) {
-      void this.responsesState.deleteByUpstream(upstream.id);
+      this.responsesState.purgeByUpstream(upstream.id);
     }
     return Promise.resolve(cloneUpstreamRecord(next));
   }
@@ -1382,7 +1395,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
       this.shared.models.delete(id);
       this.shared.manualModels.delete(id);
       this.backoffs.deleteWhere(row => row.upstreamId === id);
-      void this.responsesState.deleteByUpstream(id);
+      this.responsesState.purgeByUpstream(id);
     }
     return Promise.resolve(deleted);
   }
@@ -1392,7 +1405,7 @@ class MemoryUpstreamRepo implements UpstreamRepo {
     this.shared.models.clear();
     this.shared.manualModels.clear();
     this.backoffs.clear();
-    void this.responsesState.deleteAll();
+    this.responsesState.clear();
     return Promise.resolve();
   }
 
@@ -2341,15 +2354,15 @@ export class InMemoryRepo implements Repo {
     this.sessions = new MemorySessionsRepo();
     this.expirationSweeps = new MemoryExpirationSweepsRepo();
     this.scheduledMaintenance = new MemoryScheduledMaintenanceRepo();
-    this.apiKeys = new MemoryApiKeyRepo(this.expirationSweeps);
+    const backoffRows = new MemoryProxyBackoffRows();
+    const upstreamStore = new MemoryUpstreamStore();
+    const upstreamResponsesState = new MemoryUpstreamResponsesStateRepo(upstreamStore);
+    this.apiKeys = new MemoryApiKeyRepo(this.expirationSweeps, upstreamResponsesState);
     this.usage = new MemoryUsageRepo(this.apiKeys);
     this.webSearchUsage = new MemoryWebSearchUsageRepo();
     this.performance = new MemoryPerformanceRepo(this.apiKeys);
     this.siteSettings = new MemorySiteSettingsRepo();
     this.webSearchConfig = new MemoryWebSearchConfigRepo();
-    const backoffRows = new MemoryProxyBackoffRows();
-    const upstreamStore = new MemoryUpstreamStore();
-    const upstreamResponsesState = new MemoryUpstreamResponsesStateRepo();
     const upstreams = new MemoryUpstreamRepo(upstreamStore, backoffRows, upstreamResponsesState);
     const proxies = new MemoryProxyRepo(upstreams, backoffRows);
     this.upstreams = upstreams;

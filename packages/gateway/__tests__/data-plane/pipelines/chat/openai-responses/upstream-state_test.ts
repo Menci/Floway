@@ -11,9 +11,10 @@ import { openaiResponsesEntry } from '../../../../../src/data-plane/pipelines/ch
 import {
   advanceUpstreamResponsesPrefixHash,
   advanceUpstreamResponsesPrefixHashMany,
+  classifyStandardOpenAIResponsesPreviousResponseMismatch,
   computeUpstreamResponsesPrefixSeed,
   findOpenAIResponsesBoundaryIndices,
-  isStandardOpenAIResponsesPreviousResponseMismatch,
+  outputItemsToReplayableInputItems,
   scanOpenAIResponsesPrefixCandidates,
 } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/upstream-state.ts';
 import {
@@ -37,6 +38,7 @@ const makeCustomEvents = (options: {
   readonly responseId: string;
   readonly output: readonly OpenAIResponsesOutputItemEx[];
   readonly store?: boolean;
+  readonly previousResponseId?: string;
 }): readonly OpenAIResponsesStreamEventEx[] => {
   const base: OpenAIResponsesResultEx = {
     id: options.responseId,
@@ -47,6 +49,7 @@ const makeCustomEvents = (options: {
     error: null,
     incomplete_details: null,
     ...(options.store !== undefined ? { store: options.store } : {}),
+    ...(options.previousResponseId !== undefined ? { previous_response_id: options.previousResponseId } : {}),
   };
   const events: OpenAIResponsesStreamEventEx[] = [
     { type: 'response.created', sequence_number: 0, response: base },
@@ -90,7 +93,15 @@ describe('OpenAI Responses upstream-state hashing & mismatch helpers', () => {
       id: 'msg_server_1',
       role: 'assistant',
       status: 'completed',
+      phase: null,
       content: [{ type: 'output_text', text: 'world', annotations: [], logprobs: [] }],
+    })!;
+    const assistantOutputNullAnnotations = toOpenAIResponsesInputItem({
+      type: 'message',
+      id: 'msg_server_2',
+      role: 'assistant',
+      status: 'completed',
+      content: [{ type: 'output_text', text: 'world', annotations: null as unknown as [] }],
     })!;
     const assistantReplayStr: CanonicalOpenAIResponsesInputItem = {
       type: 'message',
@@ -104,6 +115,9 @@ describe('OpenAI Responses upstream-state hashing & mismatch helpers', () => {
     };
     expect(advanceUpstreamResponsesPrefixHash(seed, assistantOutput)).toBe(
       advanceUpstreamResponsesPrefixHash(seed, assistantReplayStr),
+    );
+    expect(advanceUpstreamResponsesPrefixHash(seed, assistantOutput)).toBe(
+      advanceUpstreamResponsesPrefixHash(seed, assistantOutputNullAnnotations),
     );
     expect(advanceUpstreamResponsesPrefixHash(seed, assistantOutput)).toBe(
       advanceUpstreamResponsesPrefixHash(seed, assistantInputText),
@@ -134,7 +148,8 @@ describe('OpenAI Responses upstream-state hashing & mismatch helpers', () => {
       call_id: 'call_1',
       name: 'lookup',
       arguments: '{"q":"a"}',
-    };
+      caller: null,
+    } as CanonicalOpenAIResponsesInputItem;
     const fnReplayNullNs: CanonicalOpenAIResponsesInputItem = {
       type: 'function_call',
       call_id: 'call_1',
@@ -172,12 +187,62 @@ describe('OpenAI Responses upstream-state hashing & mismatch helpers', () => {
     expect(advanceUpstreamResponsesPrefixHash(seed, reasoningA)).toBe(advanceUpstreamResponsesPrefixHash(seed, reasoningAReplay));
     expect(advanceUpstreamResponsesPrefixHash(seed, reasoningA)).not.toBe(advanceUpstreamResponsesPrefixHash(seed, reasoningB));
 
-    // Seed isolates model id and OpenAI org/project headers.
+    // Null encrypted_content/summary on reasoning and output-only web_search_call.results match omitted replay shapes.
+    const reasoningNullFields = {
+      type: 'reasoning',
+      id: 'rs_null',
+      summary: null,
+      encrypted_content: null,
+    } as unknown as CanonicalOpenAIResponsesInputItem;
+    const reasoningEmptyReplay: CanonicalOpenAIResponsesInputItem = {
+      type: 'reasoning',
+      summary: [],
+    };
+    expect(advanceUpstreamResponsesPrefixHash(seed, reasoningNullFields)).toBe(
+      advanceUpstreamResponsesPrefixHash(seed, reasoningEmptyReplay),
+    );
+
+    const webSearchOutput = {
+      type: 'web_search_call',
+      id: 'ws_1',
+      status: 'completed',
+      action: { type: 'search', query: 'floway' },
+      results: [{ title: 'Floway', url: 'https://example.test' }],
+    } as unknown as CanonicalOpenAIResponsesInputItem;
+    const webSearchReplay = {
+      type: 'web_search_call',
+      id: 'ws_1',
+      status: 'completed',
+      action: { type: 'search', query: 'floway' },
+    } as unknown as CanonicalOpenAIResponsesInputItem;
+    expect(advanceUpstreamResponsesPrefixHash(seed, webSearchOutput)).toBe(
+      advanceUpstreamResponsesPrefixHash(seed, webSearchReplay),
+    );
+
+    // Non-replayable output items fail closed (`null`) rather than silently dropping items.
+    expect(outputItemsToReplayableInputItems([
+      {
+        type: 'computer_call_output',
+        id: 'cco_1',
+        call_id: 'call_c1',
+        output: { type: 'computer_screenshot' },
+        status: 'failed',
+      } as unknown as OpenAIResponsesOutputItemEx,
+      {
+        type: 'message',
+        id: 'msg_1',
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text: 'done', annotations: [] }],
+      },
+    ])).toBeNull();
+
+    // Seed isolates model id and upstream-declared scope headers.
     expect(computeUpstreamResponsesPrefixSeed('gpt-5', [])).not.toBe(
       computeUpstreamResponsesPrefixSeed('gpt-4.1', []),
     );
-    expect(computeUpstreamResponsesPrefixSeed('gpt-5', [['OpenAI-Organization', 'org-1']])).not.toBe(
-      computeUpstreamResponsesPrefixSeed('gpt-5', [['OpenAI-Organization', 'org-2']]),
+    expect(computeUpstreamResponsesPrefixSeed('gpt-5', [['x-tenant-id', 'tenant-1']])).not.toBe(
+      computeUpstreamResponsesPrefixSeed('gpt-5', [['x-tenant-id', 'tenant-2']]),
     );
     expect(computeUpstreamResponsesPrefixSeed('gpt-5', [['openai-project', 'proj-1']])).not.toBe(
       computeUpstreamResponsesPrefixSeed('gpt-5', []),
@@ -202,8 +267,8 @@ describe('OpenAI Responses upstream-state hashing & mismatch helpers', () => {
     expect(scan.candidatesDesc[0]!.prefixHash).toBe(scan.hashAtHashedThrough);
   });
 
-  it('identifies previous_response_id mismatch errors without false positives on unrelated errors', () => {
-    expect(isStandardOpenAIResponsesPreviousResponseMismatch(
+  it('classifies previous_response_id mismatch vs unsupported errors without false positives on unrelated errors', () => {
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
       protocolError(400, {
         error: {
           message: "Previous response with id 'resp_1' not found.",
@@ -212,39 +277,70 @@ describe('OpenAI Responses upstream-state hashing & mismatch helpers', () => {
           code: 'previous_response_not_found',
         },
       }).error,
-    )).toBe(true);
+    )).toBe('not_found');
 
-    expect(isStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+      protocolError(400, {
+        error: {
+          message: "Response with id 'resp_123' not found.",
+          type: 'invalid_request_error',
+          param: null,
+          code: 'not_found',
+        },
+      }).error,
+    )).toBe('not_found');
+
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+      protocolError(400, {
+        error: {
+          message: 'Invalid previous_response_id',
+          type: 'invalid_request_error',
+          param: null,
+        },
+      }).error,
+    )).toBe('not_found');
+
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
+      protocolError(400, {
+        error: {
+          message: "Previous response 'resp_123' cannot be used.",
+          type: 'invalid_request_error',
+          param: null,
+        },
+      }).error,
+    )).toBe('not_found');
+
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
       protocolError(400, {
         error: {
           message: "Unsupported parameter: 'previous_response_id'",
           type: 'invalid_request_error',
-          param: 'previous_response_id',
+          param: null,
           code: 'unsupported_parameter',
         },
       }).error,
-    )).toBe(true);
+    )).toBe('unsupported');
 
-    expect(isStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
       protocolError(400, {
         type: 'error' as const,
         message: "Previous response with id 'resp_abc' not found.",
       }).error,
-    )).toBe(true);
+    )).toBe('not_found');
 
     // Unrelated errors must not trigger mismatch fallback.
-    expect(isStandardOpenAIResponsesPreviousResponseMismatch(
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
       protocolError(404, { error: { message: 'Not Found', type: 'not_found_error' } }).error,
-    )).toBe(false);
-    expect(isStandardOpenAIResponsesPreviousResponseMismatch(
+    )).toBe('none');
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
       protocolError(429, { error: { message: 'Rate limit exceeded', type: 'rate_limit_error', code: 'rate_limit_exceeded' } }).error,
-    )).toBe(false);
-    expect(isStandardOpenAIResponsesPreviousResponseMismatch(
+    )).toBe('none');
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
       rawError({ status: 400, headers: [] }, { kind: 'text', text: 'bad' }).error,
-    )).toBe(false);
-    expect(isStandardOpenAIResponsesPreviousResponseMismatch(
+    )).toBe('none');
+    expect(classifyStandardOpenAIResponsesPreviousResponseMismatch(
       transportError(new Error('network reset')).error,
-    )).toBe(false);
+    )).toBe('none');
   });
 });
 
@@ -744,6 +840,251 @@ describe('manageOpenAIResponsesUpstreamStateStage integration', () => {
       expect(dumped.capture?.exchanges).toHaveLength(2);
       expect(dumped.capture?.exchanges?.[0]?.response?.status).toBe(400);
       expect(dumped.capture?.exchanges?.[1]?.response?.status).toBe(200);
+    });
+  });
+
+  it('scrubs injected upstream previous_response_id from client response resources on both stateless and ingress-stateful turns', async () => {
+    const apiKey = makeTestApiKey({ openaiResponsesRetentionSeconds: 86400 });
+    const env = createTestPipelineEnv({ auth: { apiKey } });
+    await env.repo.apiKeys.save(apiKey);
+    await seedUpstreamModel(env.repo, { config: statefulConfig(3600) });
+
+    let turn = 0;
+    await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        turn++;
+        return {
+          ...(payload.store === false ? {} : { storedRetentionSeconds: 3600 }),
+          response: {
+            kind: 'events',
+            events: makeCustomEvents({
+              responseId: `resp_up_${turn}`,
+              ...(payload.previous_response_id ? { previousResponseId: payload.previous_response_id } : {}),
+              output: [{
+                type: 'message',
+                id: `msg_up_${turn}`,
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: `Ans ${turn}`, annotations: [] }],
+              }],
+            }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => {
+      // Stateless client: Turn 2 with store: false still injects resp_up_1 upstream,
+      // yet client must observe previous_response_id: null (never resp_up_1).
+      const s1 = await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: { model: 'gpt-test', stream: false, input: 'Stateless 1' },
+      });
+      expect(s1.response.status).toBe(200);
+      const s2 = await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          store: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Stateless 1' },
+            { type: 'message', role: 'assistant', content: 'Ans 1' },
+            { type: 'message', role: 'user', content: 'Stateless 2' },
+          ],
+        },
+      });
+      expect(s2.response.status).toBe(200);
+      expect((JSON.parse(s2.bodyText) as { previous_response_id: string | null }).previous_response_id).toBeNull();
+
+      // Ingress-stateful client: Turn 2 must preserve gateway ID (not upstream resp_up_3).
+      const g1 = await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: { model: 'gpt-test', stream: false, store: true, input: 'Stateful 1' },
+      });
+      const g1Id = (JSON.parse(g1.bodyText) as { id: string }).id;
+      const g2 = await invokeHttpEntry(openaiResponsesEntry, env, {
+        body: { model: 'gpt-test', stream: false, store: true, previous_response_id: g1Id, input: 'Stateful 2' },
+      });
+      expect(g2.response.status).toBe(200);
+      expect((JSON.parse(g2.bodyText) as { previous_response_id: string | null }).previous_response_id).toBe(g1Id);
+    });
+  });
+
+  it('suppresses re-seeding after unsupported_parameter rejection, isolates passthrough tenant headers, and skips unsafe compaction/compaction_trigger writes', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstreamModel(env.repo, {
+      config: makeTestCustomUpstreamConfig({
+        openaiResponsesRetentionSeconds: 3600,
+        ingressHeadersRules: [{ key: 'x-tenant-id', value: null }],
+      }),
+    });
+
+    const seenPayloads: CanonicalOpenAIResponsesPayload[] = [];
+    let mode: 'normal' | 'unsupported' | 'retained_compaction' = 'normal';
+
+    await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        seenPayloads.push(structuredClone(payload));
+        const n = seenPayloads.length;
+        if (mode === 'unsupported' && payload.previous_response_id !== undefined) {
+          return {
+            response: {
+              kind: 'error',
+              error: protocolError(400, {
+                error: {
+                  message: "Unsupported parameter: 'previous_response_id'",
+                  type: 'invalid_request_error',
+                  param: null,
+                  code: 'unsupported_parameter',
+                },
+              }).error,
+            },
+          };
+        }
+        if (mode === 'retained_compaction') {
+          return {
+            storedRetentionSeconds: 3600,
+            response: {
+              kind: 'events',
+              events: makeCustomEvents({
+                responseId: `resp_rc_${n}`,
+                output: [
+                  {
+                    type: 'message',
+                    id: `msg_u_${n}`,
+                    role: 'user',
+                    status: 'completed',
+                    content: [{ type: 'input_text', text: 'Retained user' }],
+                  } as unknown as OpenAIResponsesOutputItemEx,
+                  { type: 'compaction', id: `cmp_${n}`, encrypted_content: 'cmp_blob_retained' },
+                  {
+                    type: 'message',
+                    id: `msg_a_${n}`,
+                    role: 'assistant',
+                    status: 'completed',
+                    content: [{ type: 'output_text', text: 'After retained', annotations: [] }],
+                  },
+                ],
+              }).map(e => ok(e)),
+            },
+          };
+        }
+        return {
+          storedRetentionSeconds: 3600,
+          response: {
+            kind: 'events',
+            events: makeCustomEvents({
+              responseId: `resp_${n}`,
+              output: [{
+                type: 'message',
+                id: `msg_${n}`,
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: `R${n}`, annotations: [] }],
+              }],
+            }).map(e => ok(e)),
+          },
+        };
+      },
+    }, async () => {
+      // Tenant isolation via custom passthrough ingressHeadersRules.
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-a' },
+        body: { model: 'gpt-test', stream: false, input: 'Tenant prompt' },
+      });
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-b' },
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Tenant prompt' },
+            { type: 'message', role: 'assistant', content: 'R1' },
+            { type: 'message', role: 'user', content: 'Follow-up' },
+          ],
+        },
+      });
+      expect(seenPayloads[1]!.previous_response_id).toBeUndefined();
+
+      // Unsupported previous_response_id suppresses writing on the stateless retry so Turn 3 avoids another 400 loop.
+      mode = 'unsupported';
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-a' },
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Tenant prompt' },
+            { type: 'message', role: 'assistant', content: 'R1' },
+            { type: 'message', role: 'user', content: 'Turn 2 unsupported' },
+          ],
+        },
+      });
+      const countAfterTurn2 = seenPayloads.length;
+      expect(seenPayloads[countAfterTurn2 - 2]!.previous_response_id).toBe('resp_1');
+      expect(seenPayloads[countAfterTurn2 - 1]!.previous_response_id).toBeUndefined();
+
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-a' },
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Tenant prompt' },
+            { type: 'message', role: 'assistant', content: 'R1' },
+            { type: 'message', role: 'user', content: 'Turn 2 unsupported' },
+            { type: 'message', role: 'assistant', content: `R${countAfterTurn2}` },
+            { type: 'message', role: 'user', content: 'Turn 3 direct stateless' },
+          ],
+        },
+      });
+      // Only 1 upstream call on Turn 3 (no repeated 400 round-trip).
+      expect(seenPayloads).toHaveLength(countAfterTurn2 + 1);
+      expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
+
+      // Compaction with preceding items (`lastCompactionIndex > 0`) must not store a sliced root.
+      mode = 'retained_compaction';
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-c' },
+        body: { model: 'gpt-test', stream: false, input: 'Trigger retained compaction' },
+      });
+      mode = 'normal';
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-c' },
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'compaction', encrypted_content: 'cmp_blob_retained' },
+            { type: 'message', role: 'assistant', content: 'After retained' },
+            { type: 'message', role: 'user', content: 'Must not resurrect dropped user item' },
+          ],
+        },
+      });
+      expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
+
+      // Ephemeral `compaction_trigger` in input with no compaction output must not store an unmatchable row.
+      const beforeTrigger = seenPayloads.length;
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-d' },
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Before trigger' },
+            { type: 'compaction_trigger' },
+          ],
+        },
+      });
+      await invokeHttpEntry(openaiResponsesEntry, env, {
+        headers: { 'x-tenant-id': 'tenant-d' },
+        body: {
+          model: 'gpt-test',
+          stream: false,
+          input: [
+            { type: 'message', role: 'user', content: 'Before trigger' },
+            { type: 'message', role: 'assistant', content: `R${beforeTrigger + 1}` },
+            { type: 'message', role: 'user', content: 'After trigger' },
+          ],
+        },
+      });
+      expect(seenPayloads.at(-1)!.previous_response_id).toBeUndefined();
     });
   });
 });

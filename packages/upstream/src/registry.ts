@@ -7,6 +7,7 @@ import type { UpstreamKind, UpstreamRecord, UpstreamSnapshot } from './record.ts
 import type { UpstreamRuntimeRepo } from './repo.ts';
 import type { UpstreamScheduledOptions } from './scheduled.ts';
 import type { Fetcher } from '@floway-dev/http';
+import type { HttpHeaders } from '@floway-dev/pipeline';
 
 export interface UpstreamGetModelsOptions {
   readonly fetcher: Fetcher;
@@ -27,6 +28,10 @@ export interface UpstreamRegistration {
   readonly projectManualModels?: (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]) => readonly UpstreamModel[];
   readonly runScheduledTask?: (record: UpstreamRecord, options: UpstreamScheduledOptions) => Promise<void>;
   readonly supportsOpenAIResponsesPreviousResponse?: (upstream: UpstreamSnapshot, model: UpstreamModel) => boolean;
+  readonly getOpenAIResponsesStateScopeHeaders?: (
+    upstream: UpstreamSnapshot,
+    inboundHeaders: HttpHeaders,
+  ) => readonly (readonly [string, string])[];
   readonly isOpenAIResponsesPreviousResponseMismatch?: (error: ProtocolOperationError<'openaiResponses'>) => boolean;
 }
 
