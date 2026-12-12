@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { ExpanderRegion } from './expander-region';
@@ -489,12 +489,83 @@ export function SettingsExpanderItem({ action, description, header, icon }: {
   </div>;
 }
 
+// Keep revealed expander content clear of the scrollport bottom edge. 24px
+// matches WinUI ContentDialogPadding and sits inside DashboardPageScroller's
+// page inset so expanded cards never kiss the viewport clip.
+const SCROLL_REVEAL_BOTTOM_MARGIN = 24;
+const SCROLL_REVEAL_TOP_MARGIN = 16;
+// Slightly longer than `--winui-expand-animation-duration` (333ms) as a safety
+// cap when transitionend does not fire (for example under reduced motion or in
+// non-animated environments).
+const EXPAND_REVEAL_SAFETY_MS = 450;
+
+const prefersReducedMotion = (): boolean =>
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const findVerticalScrollport = (element: HTMLElement): HTMLElement | null => {
+  if (typeof window === 'undefined') return null;
+  let node = element.parentElement;
+  while (node !== null && node !== document.documentElement) {
+    const style = window.getComputedStyle(node);
+    const scrollableY = style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay';
+    if (scrollableY && node.scrollHeight > node.clientHeight + 1) return node;
+    // Never scroll the background document behind a fixed overlay such as ContentDialog.
+    if (style.position === 'fixed') return null;
+    node = node.parentElement;
+  }
+  const root = document.scrollingElement;
+  if (root instanceof HTMLElement && root.scrollHeight > root.clientHeight + 1) return root;
+  return null;
+};
+
+const revealElementInScrollport = (
+  element: HTMLElement,
+  options: { behavior: 'auto' | 'smooth'; guardElement?: HTMLElement | null },
+) => {
+  const scrollport = findVerticalScrollport(element);
+  if (scrollport === null) return;
+  const isRoot = scrollport === document.scrollingElement;
+  const portRect = isRoot
+    ? { top: 0, bottom: window.innerHeight }
+    : scrollport.getBoundingClientRect();
+  const rect = element.getBoundingClientRect();
+  const overflowBottom = rect.bottom + SCROLL_REVEAL_BOTTOM_MARGIN - portRect.bottom;
+  if (overflowBottom <= 0.5) return;
+
+  // Never push the anchor edge (the expander header while opening, or the
+  // focused control while editing an already-open list) above the scrollport.
+  const guardTop = options.guardElement?.getBoundingClientRect().top ?? rect.top;
+  const maxScrollDown = Math.max(0, guardTop - SCROLL_REVEAL_TOP_MARGIN - portRect.top);
+  const delta = Math.min(overflowBottom, maxScrollDown);
+  if (delta <= 0.5) return;
+
+  if (options.behavior === 'smooth' && typeof scrollport.scrollBy === 'function') {
+    scrollport.scrollBy({ top: delta, behavior: 'smooth' });
+  } else {
+    scrollport.scrollTop += delta;
+  }
+};
+
 // The disclosure and the trailing control are independent: the switch can be
 // thrown without opening the row and the row can be opened without touching the
 // switch. In the toolkit that falls out of routed events, which the DOM does
 // not do on its own.
 // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml
-export function SettingsExpander({ action, children, contentFlush = false, defaultOpen = false, description, disclosureDisabled = false, header, icon, revealOn, toggledOn }: {
+export function SettingsExpander({
+  action,
+  children,
+  contentFlush = false,
+  defaultOpen = false,
+  description,
+  disclosureDisabled = false,
+  expandable = true,
+  header,
+  icon,
+  revealOn,
+  toggledOn,
+}: {
   action?: ReactNode | undefined;
   children: ReactNode;
   /** Render stacked `SettingsExpanderItem` rows flush against the border instead of inside the 16px body inset. */
@@ -503,13 +574,20 @@ export function SettingsExpander({ action, children, contentFlush = false, defau
   description?: ReactNode;
   /** Disable the disclosure while leaving a trailing action operable. */
   disclosureDisabled?: boolean | undefined;
+  /**
+   * When false, renders as a non-expandable `SettingsCard` row while keeping
+   * the header `action` and collapsed `ExpanderRegion` mounted so switching
+   * into an expandable option preserves control focus and runs the expand
+   * transition smoothly.
+   */
+  expandable?: boolean | undefined;
   header: ReactNode;
   icon?: ReactNode | undefined;
   /**
-   * Whether the region currently holds something that has to be seen -- a
-   * validation message that refused a submit. Rising, it opens the row.
-   * Falling, it does nothing: closing the row mid-correction would take the
-   * editing surface off the screen.
+   * Whether the region currently holds something that has to be seen -- such
+   * as switching a dropdown into a customizable option or surfacing a
+   * validation message. Rising, it opens the row. Falling, it does nothing:
+   * closing the row mid-correction would take the editing surface off screen.
    */
   revealOn?: boolean | undefined;
   /**
@@ -520,17 +598,102 @@ export function SettingsExpander({ action, children, contentFlush = false, defau
   toggledOn?: boolean | undefined;
 }) {
   const styles = useStyles();
-  const [open, setOpen] = useState(defaultOpen);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(() => expandable && defaultOpen);
+  if (!expandable && open) {
+    setOpen(false);
+  }
   const [toggleWas, setToggleWas] = useState(toggledOn);
   if (toggledOn !== undefined && toggledOn !== toggleWas) {
     setToggleWas(toggledOn);
-    setOpen(toggledOn);
+    setOpen(expandable && toggledOn);
   }
   const [revealWas, setRevealWas] = useState(revealOn);
   if (revealOn !== revealWas) {
     setRevealWas(revealOn);
-    if (revealOn === true) setOpen(true);
+    if (revealOn === true && expandable) setOpen(true);
   }
+  const isOpen = expandable && open;
+
+  const wasOpenRef = useRef(isOpen);
+  const openingRevealRef = useRef(false);
+
+  const handleExpanded = useCallback(() => {
+    if (!openingRevealRef.current) return;
+    const row = rowRef.current;
+    if (row !== null) {
+      revealElementInScrollport(row, { behavior: 'auto' });
+    }
+    openingRevealRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!isOpen || row === null) {
+      wasOpenRef.current = isOpen;
+      openingRevealRef.current = false;
+      return;
+    }
+
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    let lastHeight = row.getBoundingClientRect().height;
+    let rafId: number | null = null;
+    let timerId: number | null = null;
+    let scrollportForAbort: HTMLElement | null = null;
+
+    const stopOpeningReveal = () => {
+      openingRevealRef.current = false;
+    };
+
+    if (justOpened) {
+      openingRevealRef.current = true;
+      scrollportForAbort = findVerticalScrollport(row);
+      scrollportForAbort?.addEventListener('wheel', stopOpeningReveal, { passive: true, once: true });
+      scrollportForAbort?.addEventListener('touchstart', stopOpeningReveal, { passive: true, once: true });
+      rafId = window.requestAnimationFrame(() => {
+        if (!openingRevealRef.current) return;
+        revealElementInScrollport(row, { behavior: 'auto' });
+      });
+      timerId = window.setTimeout(() => {
+        if (!openingRevealRef.current) return;
+        revealElementInScrollport(row, { behavior: 'auto' });
+        openingRevealRef.current = false;
+      }, EXPAND_REVEAL_SAFETY_MS);
+    }
+
+    const observer = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(() => {
+          const nextHeight = row.getBoundingClientRect().height;
+          const grew = nextHeight > lastHeight + 0.5;
+          lastHeight = nextHeight;
+          if (openingRevealRef.current) {
+            // Track the 333ms expand transition frame-by-frame so the viewport
+            // glides in sync with the WinUI easing curve rather than fighting it.
+            revealElementInScrollport(row, { behavior: 'auto' });
+            return;
+          }
+          if (grew && row.contains(document.activeElement)) {
+            const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            revealElementInScrollport(row, {
+              behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+              guardElement: active,
+            });
+          }
+        });
+    observer?.observe(row);
+
+    return () => {
+      observer?.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (timerId !== null) window.clearTimeout(timerId);
+      scrollportForAbort?.removeEventListener('wheel', stopOpeningReveal);
+      scrollportForAbort?.removeEventListener('touchstart', stopOpeningReveal);
+      openingRevealRef.current = false;
+    };
+  }, [isOpen]);
+
   const contentId = useId();
   const headerId = useId();
   // The toolkit nests the trailing control inside the header's own click target,
@@ -541,27 +704,48 @@ export function SettingsExpander({ action, children, contentFlush = false, defau
   // which leaves the action a sibling that sits above it.
   // https://html.spec.whatwg.org/multipage/form-elements.html#the-button-element
   // https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsExpander/SettingsExpander.xaml
-  return <div className={styles.row}>
-    <div className={mergeClasses(styles.card, !disclosureDisabled && styles.interactive, styles.expanderHeader, open && styles.expanderHeaderOpen)}>
-      <button
+  return <div className={styles.row} ref={rowRef}>
+    <div className={mergeClasses(
+      styles.card,
+      expandable && !disclosureDisabled && styles.interactive,
+      expandable && styles.expanderHeader,
+      isOpen && styles.expanderHeaderOpen,
+    )}>
+      {expandable && <button
         aria-controls={contentId}
-        aria-expanded={open}
+        aria-expanded={isOpen}
         aria-labelledby={headerId}
         className={styles.expanderDisclosure}
         disabled={disclosureDisabled}
         onClick={() => setOpen(value => !value)}
         type="button"
-      />
+      />}
       <CardText description={description} header={header} icon={icon} id={headerId} />
       {action !== undefined && <span className={styles.action}>{action}</span>}
-      <span aria-hidden className={styles.chevron}>
-        <svg className={mergeClasses(styles.chevronGlyph, open && styles.chevronOpen)} width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+      {expandable && <span aria-hidden className={styles.chevron}>
+        <svg className={mergeClasses(styles.chevronGlyph, isOpen && styles.chevronOpen)} width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
           <path d="M3.15 5.65c.2-.2.5-.2.7 0L8 9.79l4.15-4.14a.5.5 0 0 1 .7.7l-4.5 4.5a.5.5 0 0 1-.7 0l-4.5-4.5a.5.5 0 0 1 0-.7Z" />
         </svg>
-      </span>
+      </span>}
     </div>
-    <ExpanderRegion open={open}>
-      <div aria-labelledby={headerId} className={mergeClasses(styles.content, contentFlush && styles.contentFlush)} id={contentId} role="group">{children}</div>
+    <ExpanderRegion onExpanded={handleExpanded} open={isOpen}>
+      {expandable && (
+        <div
+          aria-labelledby={headerId}
+          className={mergeClasses(styles.content, contentFlush && styles.contentFlush)}
+          id={contentId}
+          onFocusCapture={event => {
+            if (!(event.target instanceof HTMLElement)) return;
+            revealElementInScrollport(event.target, {
+              behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+              guardElement: event.target,
+            });
+          }}
+          role="group"
+        >
+          {children}
+        </div>
+      )}
     </ExpanderRegion>
   </div>;
 }
